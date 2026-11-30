@@ -73,13 +73,6 @@ and production refuses the fetch. Each result and request records its mode. Each
 limited to one call under the ten-variable, 336-hour bound. A named run counts any hours
 requested before the output window toward the bound. See [Open-Meteo fetch](flows/openmeteo-fetch.md).
 
-When customer output uses these inputs, place the credit next to the displayed data, including
-in emails and CSV exports. The planned wording is “Weather data by
-[Open-Meteo.com](https://open-meteo.com/) ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)),
-processed by Pyracast”. The Turkish wording for copy review is “Hava verisi: Open-Meteo.com
-(CC BY 4.0), Pyracast tarafından işlendi”. Confirm the DWD, ECMWF and NOAA credits before
-displaying the data. [Open-Meteo licence](https://open-meteo.com/en/licence)
-
 ## Irradiance baseline
 
 `power-capacity-proxy-v1` estimates each native interval as

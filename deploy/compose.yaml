@@ -172,7 +172,7 @@ services:
 
   worker:
     <<: *process
-    command: [pyracast, worker, --threads, "1", --queues, default, calibration, epias]
+    command: [pyracast, worker, --threads, "1", --queues, default, calibration, epias, method]
     stop_grace_period: 660s
     mem_limit: 768m
     cpus: 1.0

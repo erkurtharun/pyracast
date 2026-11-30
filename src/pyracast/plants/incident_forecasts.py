@@ -16,8 +16,9 @@ from pyracast.plants.forecasting import (
 )
 from pyracast.plants.incident_policy import exclusions_changed
 from pyracast.plants.models import CalibrationRun, PlantConfiguration
-from pyracast.plants.numerics import forecast
+from pyracast.plants.numerics import PowerInterval, forecast
 from pyracast.plants.operating_limits import OperatingLimit, affected_power
+from pyracast.solar import Daylight, TimeWindows, daylight_window
 
 SCENARIO_POLICY = "reported-operating-limits-v2"
 EVIDENCE_CHANGED_FLAG = "calibration_evidence_changed"
@@ -80,30 +81,24 @@ def operating_limits(
 def _limited_forecast(
     normal: dict[str, Any],
     configuration: PlantConfiguration,
-    snapshot: ForecastSnapshot,
-    source_intervals: tuple[dict[str, Any], ...] | None,
+    intervals: tuple[PowerInterval, ...],
     limits: tuple[OperatingLimit, ...],
     bounds: tuple[datetime, datetime],
     resolution_minutes: int,
+    daylight: Daylight,
+    *,
+    energy_windows: TimeWindows | None = None,
+    composed: bool = False,
+    method: bool = False,
 ) -> dict[str, Any]:
-    daylight, energy_windows = forecast_daylight(
-        configuration,
-        bounds[0].astimezone(ZoneInfo(configuration.binding.timezone)).date(),
-        snapshot_rows(snapshot) if source_intervals is None else source_intervals,
-    )
     result: dict[str, Any] = forecast(
         affected_power(
-            power_intervals(
-                snapshot,
-                configuration,
-                source_intervals=source_intervals,
-                model_version=normal["model_version"],
-            ),
+            intervals,
             limits,
             dc_capacity_mw=configuration.dc_capacity_mw,
-            normal_limit_mw=power_limit(configuration),
-            factor=normal["factor"],
-            net_export=configuration.measurement_basis == "net_export",
+            normal_limit_mw=normal["limit_mw"] if method else power_limit(configuration),
+            factor=1.0 if method else normal["factor"],
+            net_export=method or configuration.measurement_basis == "net_export",
         ),
         start=bounds[0],
         end=bounds[1],
@@ -114,7 +109,9 @@ def _limited_forecast(
     )
     for key in ("factor", "limit_mw", "model_version", "configuration"):
         result[key] = normal[key]
-    if source_intervals is not None:
+    if method:
+        result["quality_flags"].remove("unvalidated_plant_proxy")
+    if composed:
         source_ids = {row["start"]: row["source_snapshot_ids"] for row in normal["intervals"]}
         for row in result["intervals"]:
             row["source_snapshot_ids"] = source_ids[row["start"]]
@@ -125,6 +122,35 @@ def _limited_forecast(
     return result
 
 
+def _method_limits(
+    incidents: tuple[IncidentEvidence, ...],
+    configuration: PlantConfiguration,
+) -> tuple[OperatingLimit, ...]:
+    declared = PlantConfiguration.objects.filter(plant_id=configuration.plant_id).in_bulk(
+        {row.declared_configuration_id for row in incidents if row.available_dc_mw is not None}
+    )
+    return tuple(
+        OperatingLimit(
+            row.starts_at,
+            row.ends_at,
+            None
+            if row.available_dc_mw is None
+            else (
+                row.available_dc_mw
+                * configuration.dc_capacity_mw
+                / declared[row.declared_configuration_id].dc_capacity_mw
+            ),
+            row.available_inverter_mw,
+            row.available_export_mw,
+        )
+        for row in incidents
+        if any(
+            value is not None
+            for value in (row.available_dc_mw, row.available_inverter_mw, row.available_export_mw)
+        )
+    )
+
+
 def incident_scenario(
     outlook: Mapping[str, Any],
     target_date: date,
@@ -132,6 +158,7 @@ def incident_scenario(
     known_at: datetime,
     *,
     evidence_changed: bool | None = None,
+    steps: tuple[PowerInterval, ...] | None = None,
 ) -> ScenarioResult:
     normal: dict[str, Any] | None = outlook.get("result")
     if normal is None:
@@ -140,7 +167,7 @@ def incident_scenario(
         pk=outlook["configuration_id"], plant_id=outlook["plant_id"]
     )
     start, end = local_day_bounds(target_date, configuration.binding.timezone)
-    if evidence_changed is None and outlook["calibration_id"] is not None:
+    if steps is None and evidence_changed is None and outlook["calibration_id"] is not None:
         calibration = CalibrationRun.objects.select_related("binding").get(
             pk=outlook["calibration_id"], configuration=configuration
         )
@@ -156,21 +183,52 @@ def incident_scenario(
     )
     if not scenario_needed:
         return ScenarioResult(None, evidence_changed)
-    snapshot = ForecastSnapshot.objects.defer("raw_payload").get(
-        pk=normal["provenance"]["snapshot_id"], job__binding_id=configuration.binding_id
-    )
-    selected_sources = replay_composition(normal["provenance"], configuration, start, end)
-    holds = declared_capacity_holds(incidents, configuration)
-    result = _limited_forecast(
-        normal,
-        configuration,
-        snapshot,
-        selected_sources[0].intervals if selected_sources is not None else None,
-        operating_limits(incidents, holds),
-        (start, end),
-        resolution_minutes,
-    )
-    changed = not all(holds.values())
+    if steps is None:
+        snapshot = ForecastSnapshot.objects.defer("raw_payload").get(
+            pk=normal["provenance"]["snapshot_id"], job__binding_id=configuration.binding_id
+        )
+        selected_sources = replay_composition(normal["provenance"], configuration, start, end)
+        source_intervals = selected_sources[0].intervals if selected_sources is not None else None
+        holds = declared_capacity_holds(incidents, configuration)
+        daylight, energy_windows = forecast_daylight(
+            configuration,
+            start.astimezone(ZoneInfo(configuration.binding.timezone)).date(),
+            snapshot_rows(snapshot) if source_intervals is None else source_intervals,
+        )
+        intervals = power_intervals(
+            snapshot,
+            configuration,
+            source_intervals=source_intervals,
+            model_version=normal["model_version"],
+        )
+        result = _limited_forecast(
+            normal,
+            configuration,
+            intervals,
+            operating_limits(incidents, holds),
+            (start, end),
+            resolution_minutes,
+            daylight,
+            energy_windows=energy_windows,
+            composed=source_intervals is not None,
+        )
+        changed = not all(holds.values())
+    else:
+        binding = configuration.binding
+        daylight = daylight_window(
+            target_date, binding.timezone, binding.latitude, binding.longitude
+        )
+        result = _limited_forecast(
+            normal,
+            configuration,
+            steps,
+            _method_limits(incidents, configuration),
+            (start, end),
+            resolution_minutes,
+            daylight,
+            method=True,
+        )
+        changed = False
     unknown = changed or any(
         row.available_dc_mw is None
         and row.available_inverter_mw is None
@@ -192,7 +250,8 @@ def incident_scenario(
             + (["outage_configuration_changed"] if changed else [])
             + (
                 ["export_constraint_not_applied_to_ac_generation"]
-                if configuration.measurement_basis == "ac_generation"
+                if steps is None
+                and configuration.measurement_basis == "ac_generation"
                 and any(row.available_export_mw is not None for row in incidents)
                 else []
             )

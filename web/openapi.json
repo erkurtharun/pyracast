@@ -7222,13 +7222,14 @@
             "DispatcherPhaseEnum": {
                 "enum": [
                     "collection",
+                    "method",
                     "notifications",
                     "calibration",
                     "retention",
                     "metering"
                 ],
                 "type": "string",
-                "description": "* `collection` - Collection\n* `notifications` - Notifications\n* `calibration` - Calibration\n* `retention` - Retention\n* `metering` - Metering"
+                "description": "* `collection` - Collection\n* `method` - Shadow forecasts\n* `notifications` - Notifications\n* `calibration` - Calibration\n* `retention` - Retention\n* `metering` - Metering"
             },
             "EarlierConfigurationObservationOutput": {
                 "type": "object",

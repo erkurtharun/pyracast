@@ -10,12 +10,14 @@ from django.db import connection, models
 from django.db.models import QuerySet
 
 from pyracast import trash
+from pyracast.method_forecasts.models import MethodSlotJob
 from pyracast.notifications.models import RecipientRole
 from pyracast.notifications.scheduler import enqueue_due
-from pyracast.plants.models import Plant
+from pyracast.plants.models import MethodIssue, Plant, PlantMethodFacts
 from pyracast.regions.models import Region
 from pyracast.trash import RETENTION, trash_region
 from tests.support.domain import NOW
+from tests.support.method_issues import VERSION, enroll, pending_slot
 from tests.support.notification_groups import group, member
 from tests.support.notifications import SLOT, chosen
 from tests.support.plant_operations import make_plant, snapshot_for
@@ -197,6 +199,20 @@ def test_every_purge_statement_keeps_the_stated_references_consistent(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     system, plant = make_plant(monkeypatch)
+    facts = enroll(system, plant, monkeypatch, at=NOW)
+    job = pending_slot(plant, NOW)
+    issue = MethodIssue.objects.create(
+        plant=plant,
+        configuration_id=plant.current_configuration_id,
+        facts=facts,
+        version=VERSION,
+        slot_at=NOW,
+        issued_at=NOW,
+        mode="paid",
+        status="too_few_members",
+        target_date=NOW.date() + timedelta(days=1),
+        cutoff_at=NOW + timedelta(days=1),
+    )
     snapshot_for(system, NOW.date() - timedelta(days=1))
     revised_observation(system, plant, 2)
     holder = member(system, "holder@example.com")
@@ -222,6 +238,9 @@ def test_every_purge_statement_keeps_the_stated_references_consistent(
     monkeypatch.setattr(trash, "PURGE_CHUNK_SIZE", 1)
 
     assert trash.purge_expired(NOW + RETENTION) == {"regions": 1, "plants": 1}
+    assert not MethodIssue.objects.filter(pk=issue.pk).exists()
+    assert not MethodSlotJob.objects.filter(pk=job.pk).exists()
+    assert not PlantMethodFacts.objects.filter(pk=facts.pk).exists()
 
     def positions(label: str, *kinds: str) -> list[int]:
         return [

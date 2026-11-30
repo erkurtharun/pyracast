@@ -1,0 +1,205 @@
+import logging
+from collections.abc import Callable, Mapping
+from datetime import date, datetime
+from importlib import import_module
+from typing import Protocol, cast
+
+from django.utils import timezone
+
+from pyracast.background.failures import log_failure
+from pyracast.forecast_method.contract import DatedFacts, MethodInput, MethodOutput
+from pyracast.irradiance import local_day_bounds
+from pyracast.plants.forecast_archive import forecast_cutoff
+from pyracast.plants.models import MethodIssue, MethodIssueStatus, PlantConfiguration
+from pyracast.solar import daylight_window
+
+from .assemble import horizons
+from .inputs import Prepared, WeatherSite
+from .payloads import day_diagnostics, figures
+
+logger = logging.getLogger(__name__)
+
+
+class _MethodModule(Protocol):
+    VERSIONS: Mapping[str, Callable[[MethodInput], MethodOutput]]
+
+    def forecast(self, version: str, inputs: MethodInput) -> MethodOutput: ...
+
+
+def _method_package() -> _MethodModule:
+    return cast(_MethodModule, import_module("pyracast.forecast_method.method"))
+
+
+def _registered_versions() -> Mapping[str, Callable[[MethodInput], MethodOutput]]:
+    try:
+        return _method_package().VERSIONS
+    except ModuleNotFoundError as error:
+        if error.name != "pyracast.forecast_method.method":
+            raise
+        return {}
+
+
+VERSIONS = _registered_versions()
+
+
+def forecast(version: str, inputs: MethodInput) -> MethodOutput:
+    return _method_package().forecast(version, inputs)
+
+
+def _cutoff(day: date, site: WeatherSite, configuration: PlantConfiguration | None) -> datetime:
+    if configuration is not None:
+        return forecast_cutoff(day, configuration.binding)
+    plant = site.plant
+    daylight = daylight_window(day, plant.timezone, plant.site.latitude, plant.site.longitude)
+    return daylight.windows[0][0] if daylight.windows else local_day_bounds(day, plant.timezone)[0]
+
+
+def _row(
+    site: WeatherSite,
+    configuration: PlantConfiguration | None,
+    version: str,
+    day: date,
+    issued_at: datetime,
+    status: str,
+    inputs: dict[str, object],
+    diagnostics: dict[str, object],
+    **values: object,
+) -> MethodIssue:
+    return MethodIssue(
+        plant_id=site.facts.plant_id,
+        configuration=configuration,
+        facts=site.facts,
+        version=version,
+        slot_at=site.slot,
+        target_date=day,
+        cutoff_at=_cutoff(day, site, configuration),
+        issued_at=issued_at,
+        mode=site.mode.value,
+        status=status,
+        inputs=inputs,
+        diagnostics=diagnostics,
+        **values,
+    )
+
+
+def failure_rows(
+    site: WeatherSite,
+    configuration: PlantConfiguration | None,
+    status: MethodIssueStatus,
+    errors: dict[str, str],
+    *,
+    versions: tuple[str, ...] | None = None,
+    prepared: Prepared | None = None,
+) -> list[MethodIssue]:
+    now = max(timezone.now(), site.slot)
+    return [
+        _row(
+            site,
+            configuration,
+            version,
+            day,
+            now,
+            status,
+            {"provider_outcomes": errors} if prepared is None else _inputs(prepared, day),
+            {} if prepared is None else _diagnostics(site, prepared, day),
+        )
+        for version in (tuple(VERSIONS) if versions is None else versions)
+        for day in horizons(site.slot, site.plant.timezone)
+    ]
+
+
+def _inputs(prepared: Prepared, day: date) -> dict[str, object]:
+    return {**prepared.manifest, "target_runs": prepared.target_runs[day.isoformat()]}
+
+
+def _diagnostics(site: WeatherSite, prepared: Prepared, day: date) -> dict[str, object]:
+    elevations = prepared.elevations[day.isoformat()]
+    return {
+        "dropped_meter_intervals": prepared.dropped_meter,
+        "elevations_m": elevations,
+        "elevation_mismatch": any(
+            abs(value - site.plant.site.altitude_m) > 100 for value in elevations.values()
+        ),
+    }
+
+
+def _capacity_at(facts: tuple[DatedFacts, ...], day: date) -> DatedFacts:
+    return next(value for value in reversed(facts) if value.first_day <= day)
+
+
+def _version_rows(
+    site: WeatherSite,
+    configuration: PlantConfiguration,
+    prepared: Prepared,
+    version: str,
+    elapsed: Callable[[], float],
+) -> list[MethodIssue]:
+    output = forecast(version, prepared.inputs)
+    issued_at = max(timezone.now(), site.slot)
+    if (
+        output.version != version
+        or tuple(day.day for day in output.days) != prepared.inputs.target_days
+    ):
+        raise ValueError("The method returned a different version or target days")
+    rows = []
+    for day in output.days:
+        values = (
+            figures(
+                day,
+                _capacity_at(site.plant.facts_by_date, day.day),
+                configuration,
+                version,
+                site.slot,
+                issued_at,
+            )
+            if day.status == "issued"
+            else {}
+        )
+        rows.append(
+            _row(
+                site,
+                configuration,
+                version,
+                day.day,
+                issued_at,
+                day.status,
+                _inputs(prepared, day.day),
+                _diagnostics(site, prepared, day.day) | day_diagnostics(day),
+                **values,
+            )
+        )
+    compute_seconds = elapsed()
+    for row in rows:
+        row.diagnostics["compute_seconds"] = compute_seconds
+    return rows
+
+
+def compute_rows(
+    site: WeatherSite,
+    configuration: PlantConfiguration,
+    prepared: Prepared,
+    elapsed: Callable[[], float],
+) -> list[MethodIssue]:
+    rows: list[MethodIssue] = []
+    for version in VERSIONS:
+        try:
+            rows.extend(_version_rows(site, configuration, prepared, version, elapsed))
+        except Exception as error:
+            log_failure(
+                logger,
+                "method_version_failed",
+                error,
+                plant_id=site.facts.plant_id,
+                version=version,
+            )
+            rows.extend(
+                failure_rows(
+                    site,
+                    configuration,
+                    MethodIssueStatus.METHOD_ERROR,
+                    {},
+                    versions=(version,),
+                    prepared=prepared,
+                )
+            )
+    return rows

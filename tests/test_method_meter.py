@@ -19,6 +19,7 @@ def test_meter_selection_uses_the_production_and_outages_known_at_the_slot(
     from pyracast.plants.measurements import select_plant_meter
 
     system, plant = neutral_plant(monkeypatch)
+    assert plant.current_configuration_id is not None
     old = PlantConfiguration.objects.get(pk=plant.current_configuration_id)
     connection = EpiasConnection.objects.create(
         plant=plant,
@@ -91,3 +92,5 @@ def test_meter_selection_uses_the_production_and_outages_known_at_the_slot(
         *((hour(index), 26) for index in range(2, 8)),
     ]
     assert dropped == 1
+    assert select_plant_meter(plant, start, end, start) == ([], 0)
+    assert select_plant_meter(plant, start, end, start - timedelta(days=365)) == ([], 0)

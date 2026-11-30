@@ -2,7 +2,7 @@ import hashlib
 import json
 from collections.abc import Collection, Sequence
 from dataclasses import dataclass, replace
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from functools import reduce
 from math import isfinite
 from operator import or_
@@ -295,6 +295,41 @@ def _combine(
         provider_rows,
         [pk for pk in selected_ids if pk in used],
     )
+
+
+def select_plant_meter(
+    plant: Plant,
+    start: datetime,
+    end: datetime,
+    cutoff: datetime,
+    *,
+    snapshot_ids: list[int] | None = None,
+) -> tuple[list[Measurement], int]:
+    configurations = list(
+        PlantConfiguration.objects.filter(plant=plant, created_at__lte=cutoff).order_by("revision")
+    )
+    if not configurations or cutoff <= start:
+        return [], 0
+    selected = _select_sources(
+        configurations, start, end, cutoff, production_snapshot_ids=snapshot_ids
+    )
+    hours: dict[datetime, Measurement] = {}
+    dropped = 0
+    for configuration in configurations:
+        for row in selected[configuration.pk].effective:
+            start_at = row.starts_at.astimezone(UTC)
+            if row.quality != "valid":
+                continue
+            if (
+                row.ends_at - start_at != timedelta(hours=1)
+                or start_at.minute
+                or start_at.second
+                or start_at.microsecond
+            ):
+                dropped += 1
+                continue
+            hours[start_at] = replace(row, starts_at=start_at, ends_at=row.ends_at.astimezone(UTC))
+    return [hours[start_at] for start_at in sorted(hours)], dropped
 
 
 def select_provider_measurements(

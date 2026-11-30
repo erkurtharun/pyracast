@@ -77,7 +77,7 @@ from pyracast.notifications.recipients import recipient_key
 from pyracast.notifications.scheduler import enqueue_due
 from pyracast.orchestration import dispatcher
 from pyracast.plants.approval import approve_region
-from pyracast.plants.models import Plant, PlantSubmission
+from pyracast.plants.models import Plant, PlantMethodFacts, PlantSubmission
 from pyracast.plants.production_changes import ProductionChange
 from pyracast.regions.audit import record_audit
 from pyracast.regions.models import AuditAction, AuditEvent, Region, RegionLocationChangeRequest
@@ -485,6 +485,16 @@ def test_erasure_leaves_no_personal_data_and_keeps_the_history_that_points_at_th
 ) -> None:
     seed = seeded(monkeypatch)
     person = seed.person
+    PlantMethodFacts.objects.create(
+        plant=Plant.objects.get(region=seed.system.region),
+        revision=1,
+        altitude_m=1000,
+        history_from=NOW.date(),
+        facts=[{"first_day": NOW.date().isoformat(), "dc_mw": 92, "export_limit_mw": 70}],
+        recorded_at=NOW,
+        actor=person,
+        reason="Dated capacity",
+    )
     before = pointing_at(person)
     assert rows_holding(PERSONAL) == [
         "account_emailaddress.email",
@@ -526,6 +536,7 @@ def test_erasure_leaves_no_personal_data_and_keeps_the_history_that_points_at_th
         "notifications.ReminderSchedule.configured_by",
         "plants.PlantConfiguration.created_by",
         "plants.PlantEvent.actor",
+        "plants.PlantMethodFacts.actor",
         "plants.PlantSubmission.submitted_by",
         "regions.AuditEvent.actor",
         "regions.RegionLocationChangeRequest.requested_by",

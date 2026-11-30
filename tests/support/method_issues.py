@@ -15,9 +15,8 @@ from tests.support.hosted_weather import recorded_history, refuse_socket
 from tests.support.plant_operations import make_plant
 
 if TYPE_CHECKING:
-    from pyracast.method_forecasts.models import MethodSlotJob
-
     from pyracast.forecast_method.contract import DayStatus, MethodInput, MethodOutput
+    from pyracast.method_forecasts.models import MethodSlotJob
     from pyracast.plants.models import PlantMethodFacts
 
 SLOT = datetime(2026, 11, 28, 6, 50, tzinfo=UTC)
@@ -37,6 +36,7 @@ def neutral_plant(monkeypatch: pytest.MonkeyPatch) -> tuple[System, Plant]:
     system.binding.latitude = 39.0
     system.binding.longitude = 35.0
     system.binding.save(update_fields=("latitude", "longitude"))
+    assert plant.current_configuration_id is not None
     PlantConfiguration.objects.filter(pk=plant.current_configuration_id).update(
         mounting_type=MountingType.TRACKING
     )
@@ -82,7 +82,7 @@ def weather_transport(
     monkeypatch: pytest.MonkeyPatch,
     answer: Callable[[httpx.Request], httpx.Response] = recorded_history,
 ) -> list[httpx.Request]:
-    from pyracast.openmeteo.fetch import open_client
+    from pyracast.openmeteo.client import open_client
 
     received: list[httpx.Request] = []
 
@@ -103,8 +103,6 @@ def fake_version(
     status: DayStatus = "issued",
     before_return: Callable[[], None] | None = None,
 ) -> list[MethodInput]:
-    from pyracast.method_forecasts import issue
-
     from pyracast.forecast_method.contract import (
         DayDiagnostics,
         DayForecast,
@@ -112,6 +110,7 @@ def fake_version(
         Member,
         MethodOutput,
     )
+    from pyracast.method_forecasts import issue
 
     used = (Member.ICON_GLOBAL, Member.GFS)
     recorded: list[MethodInput] = []

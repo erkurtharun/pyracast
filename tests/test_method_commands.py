@@ -1,11 +1,15 @@
 import json
-from datetime import timedelta
+from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime, time, timedelta
 from io import StringIO
+from threading import Event
+from types import ModuleType
 
 import pytest
 from django.conf import LazySettings
 from django.core.management import call_command
 from django.core.management.base import CommandError
+from django.db import OperationalError, connections, transaction
 from django.utils import timezone
 
 from tests.support.method_issues import (
@@ -92,11 +96,18 @@ def test_only_platform_administrators_can_enrol_a_plant(
     assert stored.revision == 1
     assert stored.actor_id == system.admin.pk
     assert str(stored.pk) in output.getvalue()
+    call_command("set_method_facts", "--username", system.admin.username, *args, stdout=output)
+    assert list(
+        PlantMethodFacts.objects.filter(plant=plant)
+        .order_by("revision")
+        .values_list("revision", flat=True)
+    ) == [1, 2]
 
 
 def test_status_replays_the_same_inputs_after_another_run_is_stored(
     monkeypatch: pytest.MonkeyPatch, settings: LazySettings
 ) -> None:
+    from pyracast.hosted_weather.models import HostedRun
     from pyracast.method_forecasts.runtime import deliver_method_issue
 
     system, plant = neutral_plant(monkeypatch)
@@ -118,6 +129,26 @@ def test_status_replays_the_same_inputs_after_another_run_is_stored(
 
     later = SLOT + timedelta(days=1)
     monkeypatch.setattr(timezone, "now", lambda: later)
+    HostedRun.objects.create(
+        model="icon_global",
+        kind="fixed_24h",
+        first_hour=datetime.combine(HISTORY_FROM, time.min, UTC),
+        hour_count=24,
+        latitude=39,
+        longitude=35,
+        mode="paid",
+        cell_latitude=39,
+        cell_longitude=35,
+        elevation_m=1000,
+        ghi=[400.0] * 24,
+        dni=[500.0] * 24,
+        dhi=[100.0] * 24,
+        temperature_2m=[15.0] * 24,
+        wind_speed_10m=[2.0] * 24,
+        request={},
+        fetched_at=SLOT - timedelta(minutes=1),
+        sha256="f" * 64,
+    )
     deliver_method_issue(pending_slot(plant, later).pk)
     output = StringIO()
     call_command(
@@ -126,3 +157,124 @@ def test_status_replays_the_same_inputs_after_another_run_is_stored(
     replay = json.loads(output.getvalue())
     assert replay["digests_equal"] is True
     assert replay["inputs"]["slot_at"] == SLOT.isoformat()
+
+
+def test_status_refuses_invalid_arguments_and_has_an_empty_initial_report(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, plant = neutral_plant(monkeypatch)
+    scope = ("--username", system.admin.username, "--plant-id", str(plant.pk))
+    for args, message in (
+        (("--slots", "0"), "positive"),
+        (("--export-inputs", "2026-11-28T06:50"), "UTC offset"),
+        (("--export-inputs", SLOT.isoformat()), "No replayable inputs"),
+    ):
+        with pytest.raises(CommandError, match=message):
+            call_command("forecast_method_status", *scope, *args)
+    with pytest.raises(CommandError, match="not found"):
+        call_command(
+            "forecast_method_status",
+            "--username",
+            system.admin.username,
+            "--plant-id",
+            str(plant.pk + 1),
+        )
+    with pytest.raises(CommandError, match="platform administrator"):
+        call_command(
+            "forecast_method_status",
+            "--username",
+            system.member.username,
+            "--plant-id",
+            str(plant.pk),
+        )
+    output = StringIO()
+    call_command("forecast_method_status", *scope, stdout=output)
+    assert json.loads(output.getvalue()) == {"facts_revision": None, "slots": []}
+
+
+def test_enrolment_refuses_invalid_facts_and_a_plant_trashed_after_lookup(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pyracast.method_forecasts.operator import capacity_facts, store_facts
+    from pyracast.trash import trash_region
+
+    system, plant = neutral_plant(monkeypatch)
+    facts = capacity_facts(list(CAPACITY), HISTORY_FROM)
+    for altitude, reason, message in (
+        (float("nan"), "Dated capacity", "altitude"),
+        (1000.0, " ", "reason"),
+    ):
+        with pytest.raises(CommandError, match=message):
+            store_facts(system.admin, plant, altitude, HISTORY_FROM, facts, reason)
+    with pytest.raises(CommandError, match="date order"):
+        capacity_facts([], HISTORY_FROM)
+    trash_region(system.member, system.tenant.pk, system.region.pk)
+    with pytest.raises(CommandError, match="no longer active"):
+        store_facts(system.admin, plant, 1000, HISTORY_FROM, facts, "Dated capacity")
+
+
+def test_enrolment_refuses_a_busy_plant_and_surfaces_other_database_failures(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pyracast.accounts.models import Tenant
+    from pyracast.method_forecasts.operator import capacity_facts, store_facts
+
+    system, plant = neutral_plant(monkeypatch)
+    facts = capacity_facts(list(CAPACITY), HISTORY_FROM)
+    locked, release = Event(), Event()
+
+    def hold_workspace() -> None:
+        try:
+            with transaction.atomic():
+                Tenant.objects.select_for_update().get(pk=system.tenant.pk)
+                locked.set()
+                assert release.wait(timeout=5)
+        finally:
+            connections.close_all()
+
+    with ThreadPoolExecutor(max_workers=1) as workers:
+        holder = workers.submit(hold_workspace)
+        try:
+            assert locked.wait(timeout=5)
+            with pytest.raises(CommandError, match="busy") as error:
+                store_facts(system.admin, plant, 1000, HISTORY_FROM, facts, "Dated capacity")
+            assert error.value.returncode == 2
+        finally:
+            release.set()
+        holder.result(timeout=5)
+
+    def connection_lost(**kwargs: object) -> None:
+        raise OperationalError("Connection failed")
+
+    monkeypatch.setattr(Tenant.objects, "select_for_update", connection_lost)
+    with pytest.raises(OperationalError, match="Connection failed"):
+        store_facts(system.admin, plant, 1000, HISTORY_FROM, facts, "Dated capacity")
+
+
+def test_the_registry_uses_the_versioned_method_and_surfaces_a_missing_dependency(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pyracast.forecast_method.contract import MethodInput, MethodOutput, PlantFacts, Site
+    from pyracast.method_forecasts import issue
+
+    module = ModuleType("pyracast.forecast_method.method")
+    inputs = MethodInput(
+        PlantFacts(Site(39, 35, 1000), "Europe/Istanbul", ()), SLOT, (), (), (), ()
+    )
+
+    def forecast(version: str, received: MethodInput) -> MethodOutput:
+        assert received == inputs
+        return MethodOutput(version, ())
+
+    module.__dict__.update(VERSIONS={"open-blend-v2": forecast}, forecast=forecast)
+    monkeypatch.setattr(issue, "import_module", lambda name: module)
+    assert tuple(issue._registered_versions()) == ("open-blend-v2",)
+    assert issue.forecast("open-blend-v2", inputs) == MethodOutput("open-blend-v2", ())
+
+    def missing(name: str) -> ModuleType:
+        raise ModuleNotFoundError(name="missing_dependency")
+
+    monkeypatch.setattr(issue, "import_module", missing)
+    with pytest.raises(ModuleNotFoundError) as error:
+        issue._registered_versions()
+    assert error.value.name == "missing_dependency"

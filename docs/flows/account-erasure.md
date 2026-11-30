@@ -42,6 +42,7 @@ sequenceDiagram
 | Table | R/W | What |
 | --- | --- | --- |
 | `auth_user` | R/W | Locked; set to `username` `erased-<id>`, empty `email`, `first_name`, `last_name`, inactive, not staff or superuser, `last_login` null, unusable password. The row stays |
+| `plants_plantmethodfacts` | — | Fact revisions retain their historical actor reference to the anonymized account. |
 | `account_emailaddress`, `socialaccount_socialaccount`, `mfa_authenticator`, `usersessions_usersession`, `accounts_membership`, `accounts_userlanguagepreference`, `auth_user_groups`, `auth_user_user_permissions` | D | Every row of the account |
 | `django_session` | D | Sessions of the account's device rows, and unexpired sessions without a device row that are signed in as the account, hold its pending process or one of its addresses, or hold a pending provider sign-up under its first and last name (in that order) that names no other account |
 | `notifications_outboundmail` | D | Mail whose `recipient`, `from_email`, `to_email` or `deleted_email` equals one of the addresses, and mail of the invitations below |

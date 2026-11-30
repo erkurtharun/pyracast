@@ -21,9 +21,8 @@ def weather(
     missing: tuple[str, int] | None = None,
     fetched: datetime = SLOT,
 ) -> StoredWeather:
-    from pyracast.method_forecasts.assemble import StoredWeather
-
     from pyracast.forecast_method.contract import Member, WeatherHour
+    from pyracast.method_forecasts.assemble import StoredWeather
 
     hours = tuple(
         WeatherHour(
@@ -49,9 +48,8 @@ def weather(
 
 
 def test_one_run_preserves_local_midnights_for_both_target_days() -> None:
-    from pyracast.method_forecasts.assemble import select_targets
-
     from pyracast.forecast_method.contract import Site
+    from pyracast.method_forecasts.assemble import select_targets
 
     row = weather(1, datetime(2026, 11, 28, tzinfo=UTC))
     targets = select_targets(Site(39, 35, 1000), "Europe/Istanbul", SLOT, (TOMORROW, AFTER), (row,))
@@ -74,9 +72,8 @@ def test_one_run_preserves_local_midnights_for_both_target_days() -> None:
 def test_daylight_requires_all_radiation_components_and_temperature(
     missing: tuple[str, int] | None, chosen: int
 ) -> None:
-    from pyracast.method_forecasts.assemble import select_targets
-
     from pyracast.forecast_method.contract import Site
+    from pyracast.method_forecasts.assemble import select_targets
 
     midnight = datetime(2026, 11, 28, tzinfo=UTC)
     gate = weather(1, midnight, missing=missing)
@@ -93,9 +90,8 @@ def test_daylight_requires_all_radiation_components_and_temperature(
 
 
 def test_history_uses_the_gate_relation_and_retains_fixed_lead_gaps() -> None:
-    from pyracast.method_forecasts.assemble import assemble, history_digest
-
     from pyracast.forecast_method.contract import DatedFacts, PlantFacts, Site
+    from pyracast.method_forecasts.assemble import assemble, history_digest
 
     midnight = datetime(2026, 11, 28, tzinfo=UTC)
     rows = (
@@ -119,3 +115,19 @@ def test_history_uses_the_gate_relation_and_retains_fixed_lead_gaps() -> None:
     reordered = assemble(plant, SLOT, history_start, tuple(reversed(rows)), (), as_of=SLOT)
     assert history_digest(result.history) == history_digest(reordered.history)
     assert result == reordered
+
+
+def test_local_days_follow_clock_changes_and_require_whole_utc_hours() -> None:
+    from pyracast.method_forecasts.assemble import hours_on
+
+    assert len(hours_on(date(2026, 3, 29), "Europe/Berlin")) == 23
+    assert len(hours_on(date(2026, 10, 25), "Europe/Berlin")) == 25
+    with pytest.raises(ValueError, match="whole-hour UTC offsets"):
+        hours_on(TOMORROW, "Asia/Kathmandu")
+
+
+def test_canonical_json_rejects_unsupported_values() -> None:
+    from pyracast.method_forecasts.assemble import canonical_json
+
+    with pytest.raises(TypeError, match="object"):
+        canonical_json({"unexpected": object()})

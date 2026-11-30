@@ -277,6 +277,7 @@ def test_shadow_assembly_and_gate_use_only_pure_dependencies() -> None:
         }
         assert all(
             target.startswith("forecast_method.")
+            or (name == "method_forecasts.assemble" and target == "method_forecasts.gate")
             for target, _ in _internal(modules[name], set(modules))
         )
 

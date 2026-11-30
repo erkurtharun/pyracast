@@ -185,6 +185,17 @@ def forecast_daylight(
     return daylight, windows
 
 
+def configuration_payload(configuration: PlantConfiguration) -> dict[str, object]:
+    return {
+        "id": configuration.pk,
+        "revision": configuration.revision,
+        "dc_capacity_mw": configuration.dc_capacity_mw,
+        "inverter_capacity_mw": configuration.inverter_capacity_mw,
+        "export_limit_mw": configuration.export_limit_mw,
+        "measurement_basis": configuration.measurement_basis,
+    }
+
+
 def forecast_payload(
     configuration: PlantConfiguration,
     snapshot: ForecastSnapshot,
@@ -242,14 +253,7 @@ def forecast_payload(
     if power_limit(configuration) is None:
         flags.append("output_limit_unknown")
     result["quality_flags"] = flags
-    result["configuration"] = {
-        "id": configuration.pk,
-        "revision": configuration.revision,
-        "dc_capacity_mw": configuration.dc_capacity_mw,
-        "inverter_capacity_mw": configuration.inverter_capacity_mw,
-        "export_limit_mw": configuration.export_limit_mw,
-        "measurement_basis": configuration.measurement_basis,
-    }
+    result["configuration"] = configuration_payload(configuration)
     result["provenance"] = {
         "selection_policy": HISTORY_SELECTION_POLICY
         if snapshot.source_kind == "estimated_actuals"

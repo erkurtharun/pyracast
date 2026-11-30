@@ -1,7 +1,9 @@
 import ast
 import json
 from datetime import timedelta
+from os import PathLike
 from pathlib import Path
+from typing import TYPE_CHECKING
 from zipfile import ZipFile, ZipInfo
 
 import pytest
@@ -19,6 +21,9 @@ from tests.support.notification_report_data import report_delivery
 from tests.support.notifications import SLOT
 from tests.support.plant_operations import publish_snapshot, snapshot_for
 
+if TYPE_CHECKING:
+    from _typeshed import SizedBuffer
+
 pytestmark = pytest.mark.django_db(transaction=True)
 
 
@@ -26,7 +31,7 @@ class WorkbookZip(ZipFile):
     def writestr(
         self,
         zinfo_or_arcname: ZipInfo | str,
-        data: str | bytes,
+        data: str | SizedBuffer,
         compress_type: int | None = None,
         compresslevel: int | None = None,
     ) -> None:
@@ -38,8 +43,8 @@ class WorkbookZip(ZipFile):
 
     def write(
         self,
-        filename: str,
-        arcname: str | None = None,
+        filename: str | PathLike[str],
+        arcname: str | PathLike[str] | None = None,
         compress_type: int | None = None,
         compresslevel: int | None = None,
     ) -> None:
@@ -84,8 +89,11 @@ def customer_results(client: Client, path: str, delivery_id: int) -> tuple[bytes
         delivery = NotificationDelivery.objects.get(pk=delivery_id)
         assert delivery.prepared_message is None
         assert prepare_delivery(delivery, SLOT)
-        assert delivery.prepared_message is not None
-        message = json.dumps(delivery.prepared_message, sort_keys=True).encode()
+        payload = NotificationDelivery.objects.values_list("prepared_message", flat=True).get(
+            pk=delivery_id
+        )
+        assert payload is not None
+        message = json.dumps(payload, sort_keys=True).encode()
         transaction.set_rollback(True)
     return (*(response.content for response in outcomes), message)
 

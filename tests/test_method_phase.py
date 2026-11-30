@@ -157,3 +157,25 @@ def test_two_dispatchers_create_one_job_for_the_update_slot(
         for result in (workers.submit(dispatch), workers.submit(dispatch)):
             result.result(timeout=10)
     assert list(MethodSlotJob.objects.values_list("plant_id", "slot_at")) == [(plant.pk, SLOT)]
+
+
+def test_a_plant_scheduling_failure_keeps_ready_jobs_publishable(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pyracast.method_forecasts import scheduler
+    from tests.support.method_issues import pending_slot
+
+    system, plant = make_plant(monkeypatch)
+    enroll(system, plant, monkeypatch)
+    job = pending_slot(plant)
+    monkeypatch.setattr(timezone, "now", lambda: SLOT)
+
+    def unavailable(*args: object) -> None:
+        raise RuntimeError("Scheduling was interrupted")
+
+    monkeypatch.setattr(scheduler, "collection_gate", unavailable)
+    broker, dispatch = method_phase()
+    first = dispatch()
+    assert first == PhaseOutcome(published=1, error="method_plants_failed:1")
+    assert Message.decode(broker.queues["method"].get_nowait()).args == (job.pk,)
+    assert dispatch() == PhaseOutcome(published=1)
