@@ -277,8 +277,8 @@ hold gains from an independent pvlib 0.16.1 chain: the same GHI estimate, `erbs`
 (axis azimuth 180°, ±55°, backtracking, GCR 0.4), Hay–Davies `get_total_irradiance` with pvlib's
 extraterrestrial irradiance (solar constant 1366.1 W/m²) and albedo 0.20, and the `pvsyst_cell`
 temperature factor at 29 W/m²K, rounded to four decimals. `scripts/check_scientific.py` recomputes
-both chains in CI on Windows and Ubuntu and requires the stored gains within 0.0001 and the
-pure-Python gain within 0.012; the unit tests hold the model to the stored gains within 0.012.
+both chains in Ubuntu CI and requires the stored gains within 0.0001 and the pure-Python gain
+within 0.012; the unit tests hold the model to the stored gains within 0.012.
 `tests/fixtures/tracking_v1_golden.json` (400 gains, 192 interval gains, 25 reference powers,
 including night, twilight and the 87° edge) holds v1 within a relative 1e-12 on every platform,
 not bit for bit, because platform maths libraries differ in the last bits; stored results are never
@@ -304,6 +304,45 @@ calibrated quantity. This is transfer accuracy against estimated actuals, not da
 Known limit: the rooftop reference includes dynamic snow soiling. In the case year 57 days had
 reference power near zero while the plant produced 280–530 MWh; the gain cannot restore that
 energy, so such days stay large underestimates.
+
+### Forecast method chain
+
+`forecast_method.chain.hourly_chain` returns six uncapped DC power values in MW and six
+clear-sky reference values in MW for each UTC weather hour. Hour starts are strictly increasing
+and may have gaps. GHI, DNI and DHI are mean W/m² over the labelled hour. The 2 m temperature
+in °C and 10 m wind in m/s are labelled by the end of that same hour and held constant in it.
+Every row uses the DC capacity in service for that hour. Missing GHI, DNI, DHI or temperature
+makes the entire row NaN in both matrices. Missing wind uses 1 m/s. A present DHI only establishes
+that the row is complete.
+
+1. Evaluate NREL SPA at each ten-minute interval midpoint with pressure from site altitude,
+   delta T of 67 s and a 0.5667° refraction parameter. The same geometric position gives the
+   apparent angles at 12 °C for the clear-sky shape and at the hour's temperature for power.
+2. Use Ineichen clear sky (Linke turbidity 3.0 by default), Kasten–Young 1989 pressure-adjusted
+   airmass and Spencer extraterrestrial irradiance at each midpoint. For GHI and DNI separately,
+   when the mean clear-sky value exceeds 5 W/m², multiply the hourly mean by the clear-sky step
+   divided by the hourly clear-sky mean. Otherwise hold the hourly value constant. After shaping,
+   set DNI to zero where the true zenith has a non-positive cosine and recompute DHI by closure,
+   floored at zero. Cutting beam below the true horizon can reduce the shaped DNI hour mean.
+3. Rotate the horizontal single-axis tracker with slope-free backtracking at the apparent zenith
+   and azimuth. Below the apparent horizon use a flat plane facing 90° east. Transpose with Perez
+   `allsitescomposite1990` and ground reflection, using apparent zenith and relative airmass.
+   Use zero for missing components and apply physical incidence-angle loss to beam and the
+   diffuse incidence-angle factor to sky and ground light.
+4. Use PVsyst cell temperature with 0.9 absorption and 0.1 efficiency. Multiply DC capacity by
+   effective irradiance divided by 1000 W/m² and by the temperature factor relative to 25 °C.
+   Floor power at zero. Run the same plane and power calculation on the clear-sky components
+   with the hour's temperature and wind to obtain the reference matrix.
+
+`daylight_hours` selects an hour if apparent elevation at 12 °C exceeds −0.27° at any of its
+quarter-hour samples, including both endpoints. `hour_mid_elevation` uses the true solar
+elevation at minute 30. The production forecast uses the transfer models above. The scientific
+check exercises the new chain before it is wired into forecast issuance.
+
+The synthetic golden tables cover 400 solar positions and 96 complete or missing weather hours
+at two sites. The scientific job recomputes each stored result with pvlib 0.16.1 to an absolute
+tolerance of 1e-9 and compares the NumPy port to pvlib to 1e-6 in degrees, W/m², °C and MW.
+Daylight flags and positions of missing values must match exactly.
 
 ### Composition and outages
 
