@@ -465,6 +465,18 @@ class ForecastSeries(models.TextChoices):
     OPEN_BLEND_V2 = "open-blend-v2", "Open Blend v2"
 
 
+class PublishedSeries(models.Model):
+    plant = models.ForeignKey(Plant, on_delete=models.PROTECT)
+    series = models.CharField(max_length=30, choices=ForecastSeries)
+    first_day = models.DateField()
+    recorded_at = models.DateTimeField()
+    actor = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
+    reason = models.TextField()
+
+    class Meta:
+        constraints = (choices_check("series", ForecastSeries),)
+
+
 class MethodIssueStatus(models.TextChoices):
     ISSUED = "issued", "Issued"
     TOO_FEW_MEMBERS = "too_few_members", "Too few members"

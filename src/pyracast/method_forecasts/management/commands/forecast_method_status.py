@@ -3,6 +3,8 @@ from typing import Any
 
 from django.core.management.base import BaseCommand, CommandError, CommandParser
 
+from pyracast.db import read_snapshot
+
 from ...assemble import canonical_json
 from ...operator import active_plant, operator
 from ...status import export_inputs, status
@@ -29,5 +31,6 @@ class Command(BaseCommand):
             limit = options["slots"]
             if limit < 1:
                 raise CommandError("The number of slots must be positive.", returncode=2)
-            result = status(plant, limit)
+            with read_snapshot():
+                result = status(plant, limit)
         self.stdout.write(canonical_json(result))

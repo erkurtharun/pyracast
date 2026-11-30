@@ -89,9 +89,11 @@ the day's finite hard-blend values during daylight and is `None` when no dayligh
 
 ## In the product
 
-The [shadow forecast job](flows/method-issues.md) prepares weather and meter history held at an
-enrolled plant's update slot. The worker invokes each registered version and retains its result
-for the next two local days.
+The shadow forecast job prepares weather and meter history held at an enrolled plant's update
+slot. The worker invokes each registered version and retains its result for the next two local
+days. Platform administrators can record the date a plant starts publishing a series and roll
+back to Solcast. Customer forecasts and reminders continue to use the Solcast data. See
+[method issues and publication](flows/method-issues.md).
 
 ## Parity and budget
 

@@ -20,7 +20,7 @@ no model and is not shown.
 
 ## Overview
 
-65 tables and 126 single-column foreign keys.
+66 tables and 128 single-column foreign keys.
 
 ```mermaid
 erDiagram
@@ -54,6 +54,7 @@ erDiagram
     plants_plantmethodfacts
     plants_plantsubmission
     plants_productionobservation
+    plants_publishedseries
     incidents_incidentrevision
     incidents_plantincident
     notifications_deliveryrecipient
@@ -162,6 +163,8 @@ erDiagram
     plants_plant ||--o{ plants_productionobservation : "plant_id"
     auth_user ||--o{ plants_productionobservation : "recorded_by_id"
     plants_productionobservation |o--o| plants_productionobservation : "supersedes_id"
+    auth_user ||--o{ plants_publishedseries : "actor_id"
+    plants_plant ||--o{ plants_publishedseries : "plant_id"
     auth_user ||--o{ incidents_incidentrevision : "actor_id"
     incidents_plantincident ||--o{ incidents_incidentrevision : "incident_id"
     auth_user ||--o{ incidents_plantincident : "created_by_id"
@@ -802,6 +805,15 @@ erDiagram
         bigint supersedes_id FK, UK "nullable; references plants_productionobservation.id"
         timestamp_with_time_zone created_at
     }
+    plants_publishedseries {
+        bigint id PK
+        varchar_30 series
+        date first_day
+        timestamp_with_time_zone recorded_at
+        text reason
+        integer actor_id FK "references auth_user.id"
+        bigint plant_id FK "references plants_plant.id"
+    }
     auth_user |o--o{ plants_calibrationactivation : "actor_id"
     plants_calibrationrun |o--o{ plants_calibrationactivation : "calibration_id"
     plants_plant ||--o{ plants_calibrationactivation : "plant_id"
@@ -836,6 +848,8 @@ erDiagram
     plants_plant ||--o{ plants_productionobservation : "plant_id"
     auth_user ||--o{ plants_productionobservation : "recorded_by_id"
     plants_productionobservation |o--o| plants_productionobservation : "supersedes_id"
+    auth_user ||--o{ plants_publishedseries : "actor_id"
+    plants_plant ||--o{ plants_publishedseries : "plant_id"
 ```
 
 ### Constraints and indexes
@@ -945,6 +959,11 @@ erDiagram
 - `productionobservation_plant_starts_at_ends_at_uniq`: `UNIQUE INDEX ("plant_id", "starts_at", "ends_at") WHERE "is_current"`
 - `productionobservation_quality_chk`: `CHECK ("quality" IN ('valid', 'outage', 'curtailed', 'invalid'))`
 - `productionobservation_revision_guard`: `TRIGGER BEFORE INSERT OR UPDATE FOR EACH ROW EXECUTE FUNCTION guard_productionobservation_revision()`
+
+#### `plants_publishedseries`
+
+- `publishedseries_immutable`: `TRIGGER BEFORE UPDATE FOR EACH ROW EXECUTE FUNCTION refuse_publishedseries_update()`
+- `publishedseries_series_chk`: `CHECK ("series" IN ('solcast', 'open-blend-v2'))`
 
 ## incidents (`pyracast.incidents`)
 
