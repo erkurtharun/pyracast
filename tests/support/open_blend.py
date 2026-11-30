@@ -1,7 +1,9 @@
 import json
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime, time, timedelta
+from math import cos, pi
 from pathlib import Path
 from typing import Literal, TypedDict
+from zoneinfo import ZoneInfo
 
 import numpy as np
 
@@ -220,3 +222,44 @@ def _synthetic_run(member: Member, day: date) -> MemberRun:
 
 def sub_steps(hourly: FloatArray) -> FloatArray:
     return np.repeat(hourly.reshape(-1, 1), SUB_STEPS, axis=1)
+
+
+def fixed_weather_inputs(
+    targets: tuple[date, ...], history_days: int, site: Site, timezone: str
+) -> MethodInput:
+    day_step = timedelta(days=1)
+    hour_step = timedelta(hours=1)
+    zone = ZoneInfo(timezone)
+    slot_day = targets[0] - day_step
+    first_day = slot_day - history_days * day_step
+    plant = PlantFacts(site, timezone, (DatedFacts(first_day, 100, 70),))
+    history: list[MemberRun] = []
+    runs: list[MemberRun] = []
+    meter: list[MeterHour] = []
+    history_dates = tuple(first_day + offset * day_step for offset in range(history_days))
+    for day in (*history_dates, *targets):
+        start = datetime.combine(day, time.min, zone).astimezone(UTC)
+        stop = datetime.combine(day + day_step, time.min, zone).astimezone(UTC)
+        hours = []
+        for offset in range((stop - start) // hour_step):
+            instant = start + offset * hour_step
+            local_hour = instant.astimezone(zone).hour + 0.5
+            light = max(0, cos((local_hour - 12) * pi / 12))
+            hours.append(WeatherHour(instant, 650 * light, 725 * light, 120 * light, 20, 1))
+            if day < slot_day:
+                meter.append(MeterHour(instant, 55 * light))
+        day_runs = tuple(
+            MemberRun(member, day, None, "fixed_24h", tuple(hours)) for member in Member
+        )
+        if day < slot_day:
+            history.extend(day_runs)
+        else:
+            runs.extend(day_runs)
+    return MethodInput(
+        plant,
+        datetime.combine(slot_day, time.min, zone),
+        targets,
+        tuple(runs),
+        tuple(history),
+        tuple(meter),
+    )
