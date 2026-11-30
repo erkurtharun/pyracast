@@ -109,12 +109,6 @@ def _fits(run: CalibrationRun, configuration: PlantConfiguration, as_of: datetim
     )
 
 
-def _usable(run: CalibrationRun, configuration: PlantConfiguration, as_of: datetime) -> bool:
-    from pyracast.plants.incident_policy import incidents_unchanged
-
-    return _fits(run, configuration, as_of) and incidents_unchanged(run, as_of)
-
-
 def calibration_at(configuration: PlantConfiguration, as_of: datetime) -> CalibrationRun | None:
     activation = (
         CalibrationActivation.objects.select_related(
@@ -127,7 +121,7 @@ def calibration_at(configuration: PlantConfiguration, as_of: datetime) -> Calibr
     if activation is None or activation.calibration is None:
         return None
     run = activation.calibration
-    return run if _usable(run, configuration, as_of) else None
+    return run if _fits(run, configuration, as_of) else None
 
 
 def _fitted_start(run: CalibrationRun) -> date | None:
@@ -152,8 +146,6 @@ class CalibrationTimeline:
 
 
 def calibration_timeline(configuration: PlantConfiguration, as_of: datetime) -> CalibrationTimeline:
-    from pyracast.plants.incident_policy import runs_with_unchanged_incidents
-
     activations = (
         CalibrationActivation.objects.select_related(
             "calibration__binding", "calibration__configuration"
@@ -170,7 +162,7 @@ def calibration_timeline(configuration: PlantConfiguration, as_of: datetime) -> 
         start = _fitted_start(run)
         if start is not None and _fits(run, configuration, as_of):
             fitted.append((start, run))
-    return CalibrationTimeline(tuple(runs_with_unchanged_incidents(configuration, fitted, as_of)))
+    return CalibrationTimeline(tuple(fitted))
 
 
 def forecast_daylight(

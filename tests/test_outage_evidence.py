@@ -14,7 +14,7 @@ from pyracast.notifications.report_data import saved_report_context
 from pyracast.plants.activation import activate_calibration
 from pyracast.plants.forecast_archive import prepare_forecast_issuances
 from pyracast.plants.history import plant_outlook
-from pyracast.plants.incident_forecasts import incident_scenario
+from pyracast.plants.incident_forecasts import incident_scenario, with_calibration_evidence
 from pyracast.plants.models import CalibrationActivation, Plant
 from pyracast.plants.operations import revise_plant
 from pyracast.plants.parameters import PlantParameters
@@ -216,7 +216,7 @@ def test_the_live_outlook_and_outage_scenario_keep_the_calibration_in_use(
     assert scenario["result"]["provenance"]["snapshot_id"] == normal["provenance"]["snapshot_id"]
 
 
-def test_scenario_of_a_calibrated_outlook_replaces_it_after_outage_history_changes(
+def test_scenario_of_a_calibrated_outlook_keeps_its_factor_and_flags_changed_evidence(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     system, plant = make_plant(monkeypatch)
@@ -234,11 +234,13 @@ def test_scenario_of_a_calibrated_outlook_replaces_it_after_outage_history_chang
     evaluated = incident_scenario(outlook, target, 60, timezone.now())
     assert outlook == before
     assert evaluated.scenario is None
-    replacement = cast(dict[str, Any], evaluated.replacement_result)
-    assert replacement["factor"] == 1
-    assert "calibration_invalidated_by_outage_history" in replacement["quality_flags"]
-    normal = cast(dict[str, Any], outlook["result"])
-    assert replacement["provenance"]["snapshot_id"] == normal["provenance"]["snapshot_id"]
+    assert evaluated.evidence_changed is True
+    normal = cast(dict[str, object], outlook["result"])
+    flagged = with_calibration_evidence(normal, evaluated.evidence_changed)
+    assert flagged["factor"] == 0.5
+    assert "calibration_evidence_changed" in cast(list[str], flagged["quality_flags"])
+    assert flagged["provenance"] == normal["provenance"]
+    assert with_calibration_evidence(flagged, False) == normal
 
 
 def test_the_saved_report_keeps_the_calibration_in_use_for_both_scenarios(

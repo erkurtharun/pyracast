@@ -163,7 +163,8 @@ def test_open_forecast_read_lets_writers_commit_and_keeps_its_snapshot(
 ) -> None:
     system, plant = make_plant(monkeypatch)
     scope = (system.member, system.tenant.pk, system.region.pk, plant.pk)
-    activate_calibration(*scope, ready_run(system, plant).pk)
+    run = ready_run(system, plant)
+    activate_calibration(*scope, run.pk)
     published = publish_snapshot(snapshot_for(system, DAY, collected_at=NOW))
     original_configuration = plant.current_configuration_id
     reached, resume = Event(), Event()
@@ -190,9 +191,11 @@ def test_open_forecast_read_lets_writers_commit_and_keeps_its_snapshot(
         return
     after = plant_outlook(*scope, target_date=DAY, resolution_minutes=60)
     if writer == "incident":
-        assert cast(dict[str, Any], after["result"])["factor"] == 1
-        assert after["calibration_id"] is None
-        assert after["outage_scenario"] is not None
+        normal = cast(dict[str, Any], after["result"])
+        scenario = cast(dict[str, Any], after["outage_scenario"])
+        assert normal["factor"] == scenario["result"]["factor"] == 0.5
+        assert after["calibration_id"] == run.pk
+        assert "calibration_evidence_changed" in normal["quality_flags"]
     elif writer == "publication":
         after_result = cast(dict[str, Any], after["result"])
         assert after_result["provenance"]["snapshot_id"] != published.pk

@@ -536,6 +536,7 @@ class CurrentCalibrationOutput(serializers.Serializer[dict[str, Any]]):
     origin = serializers.ChoiceField(choices=("manual", "automatic"))
     created_at = serializers.DateTimeField()
     effective = serializers.BooleanField()
+    evidence_changed = serializers.BooleanField()
 
 
 class CalibrationAutomationOutput(serializers.Serializer[dict[str, Any]]):

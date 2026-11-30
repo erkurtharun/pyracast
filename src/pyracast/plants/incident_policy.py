@@ -1,17 +1,51 @@
-from collections.abc import Sequence
-from datetime import date, datetime
+from collections.abc import Iterable
+from datetime import UTC, datetime
 
-from pyracast.incidents.evidence import select_incidents
+from pyracast.incidents.evidence import IncidentEvidence, pinned_incidents, select_incidents
 from pyracast.irradiance import local_day_bounds
-from pyracast.plants.models import CalibrationRun, PlantConfiguration
+from pyracast.plants.models import CalibrationRun
+
+type ExcludedPeriods = tuple[tuple[datetime, datetime], ...]
 
 
-def incident_ids(
-    configuration: PlantConfiguration, start: datetime, end: datetime, known_at: datetime
-) -> list[int]:
-    return sorted(
-        row.revision_id for row in select_incidents(configuration.plant_id, start, end, known_at)
-    )
+def incident_ids(evidence: Iterable[IncidentEvidence]) -> list[int]:
+    return sorted(row.revision_id for row in evidence)
+
+
+def incident_period(
+    starts_at: datetime, ends_at: datetime | None, cancelled_at: datetime | None
+) -> tuple[datetime, datetime | None] | None:
+    if cancelled_at is not None:
+        return None
+    return starts_at.astimezone(UTC), ends_at.astimezone(UTC) if ends_at is not None else None
+
+
+def excluded_periods(
+    evidence: Iterable[IncidentEvidence], start: datetime, end: datetime
+) -> ExcludedPeriods:
+    start, end = start.astimezone(UTC), end.astimezone(UTC)
+    periods = []
+    for row in evidence:
+        period = incident_period(row.starts_at, row.ends_at, row.cancelled_at)
+        if period is None:
+            continue
+        left, right = max(start, period[0]), min(end, period[1] or end)
+        if left < right:
+            periods.append((left, right))
+    merged: list[tuple[datetime, datetime]] = []
+    for left, right in sorted(periods):
+        if merged and left <= merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], right))
+        else:
+            merged.append((left, right))
+    return tuple(merged)
+
+
+def pin_incidents(
+    plant_id: int, start: datetime, end: datetime, known_at: datetime
+) -> tuple[list[int], ExcludedPeriods]:
+    evidence = select_incidents(plant_id, start, end, known_at)
+    return incident_ids(evidence), excluded_periods(evidence, start, end)
 
 
 def run_window(run: CalibrationRun) -> tuple[datetime, datetime]:
@@ -20,36 +54,13 @@ def run_window(run: CalibrationRun) -> tuple[datetime, datetime]:
     return start, end
 
 
-def incidents_unchanged(run: CalibrationRun, known_at: datetime) -> bool:
+def pinned_exclusions(run: CalibrationRun) -> ExcludedPeriods:
+    return excluded_periods(
+        pinned_incidents(run.plant_id, run.incident_revision_ids), *run_window(run)
+    )
+
+
+def exclusions_changed(run: CalibrationRun, known_at: datetime) -> bool:
     start, end = run_window(run)
-    return sorted(run.incident_revision_ids) == incident_ids(
-        run.configuration, start, end, known_at
-    )
-
-
-def runs_with_unchanged_incidents(
-    configuration: PlantConfiguration,
-    items: Sequence[tuple[date, CalibrationRun]],
-    known_at: datetime,
-) -> list[tuple[date, CalibrationRun]]:
-    """The items whose run passes `incidents_unchanged`, reading the evidence once for the
-    widest window at the same knowledge time."""
-    if not items:
-        return []
-    windows = [run_window(run) for _, run in items]
-    evidence = select_incidents(
-        configuration.plant_id,
-        min(start for start, _ in windows),
-        max(end for _, end in windows),
-        known_at,
-    )
-    return [
-        (item, run)
-        for (item, run), (start, end) in zip(items, windows, strict=True)
-        if sorted(run.incident_revision_ids)
-        == sorted(
-            row.revision_id
-            for row in evidence
-            if row.starts_at < end and (row.ends_at is None or row.ends_at > start)
-        )
-    ]
+    current = select_incidents(run.plant_id, start, end, known_at)
+    return pinned_exclusions(run) != excluded_periods(current, start, end)

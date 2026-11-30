@@ -18,7 +18,7 @@ from pyracast.plants.automation_state import AutomationCause, set_automation_sta
 from pyracast.plants.calibration_runs import current_activation
 from pyracast.plants.events import record_plant_event
 from pyracast.plants.forecasting import calibration_at
-from pyracast.plants.incident_policy import incidents_unchanged
+from pyracast.plants.incident_policy import exclusions_changed
 from pyracast.plants.measurements import production_identity_current
 from pyracast.plants.models import (
     CalibrationActivation,
@@ -98,11 +98,11 @@ def activation_blocker(
         return ActivationBlocker.CONFIGURATION_CHANGED
     if not production_identity_current(run):
         return ActivationBlocker.PRODUCTION_SOURCE_CHANGED
-    if not incidents_unchanged(run, now):
-        return ActivationBlocker.OUTAGE_HISTORY_CHANGED
     current = current_activation(plant, configuration)
     if current is not None and current.calibration_id == run.pk:
         return None
+    if exclusions_changed(run, now):
+        return ActivationBlocker.OUTAGE_HISTORY_CHANGED
     if (current.pk if current else None) != run.comparison_activation_id:
         return ActivationBlocker.INCUMBENT_CHANGED
     if not _activatable(run, configuration, now):
@@ -207,4 +207,5 @@ def current_selection(plant: Plant, now: datetime) -> dict[str, Any] | None:
         "origin": "manual" if current.actor_id is not None else "automatic",
         "created_at": current.created_at,
         "effective": run is None or (applied is not None and applied.pk == run.pk),
+        "evidence_changed": run is not None and exclusions_changed(run, now),
     }

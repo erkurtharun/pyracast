@@ -2,7 +2,7 @@ from datetime import date, datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from pyracast.plants.incident_policy import incidents_unchanged
+from pyracast.plants.incident_policy import exclusions_changed
 from pyracast.plants.measurements import production_identity_current
 from pyracast.plants.models import CalibrationRun, CalibrationStatus, PlantConfiguration
 from pyracast.plants.numerics import DERATING_POLICY, POLICY_VERSION
@@ -45,7 +45,7 @@ def production_diagnostic(outlook: dict[str, Any], known_at: datetime) -> dict[s
         or assessment.get("baseline_factor") != normal["factor"]
         or recorded_transfer(run) != normal["model_version"]
         or not production_identity_current(run)
-        or not incidents_unchanged(run, known_at)
+        or exclusions_changed(run, known_at)
     ):
         return None
     latest_day = assessment.get("latest_matched_day")

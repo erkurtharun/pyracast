@@ -21,6 +21,7 @@ from pyracast.plants.incident_forecasts import (
     declared_capacity_holds,
     incident_scenario,
     operating_limits,
+    with_calibration_evidence,
 )
 from pyracast.plants.measurements import production_identity_at
 from pyracast.plants.models import CalibrationRun, Plant, PlantConfiguration
@@ -131,7 +132,7 @@ def _electrical_day(
     }
     evaluated = incident_scenario(outlook, day, 60, known_at)
     scenario = evaluated.scenario
-    normal = evaluated.replacement_result or normal
+    normal = with_calibration_evidence(normal, evaluated.evidence_changed)
     normal["report_intervals"] = _report_intervals(
         configuration, snapshot, day, normal, [], intervals
     )

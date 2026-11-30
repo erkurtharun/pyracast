@@ -5,6 +5,7 @@ import {
     answer,
     mockApi,
     paged,
+    sessionIdentity,
     tenantRow,
     type Mock,
 } from "./support/workspace";
@@ -64,6 +65,7 @@ const inForce = (calibration_id: number | null) => ({
     origin: "manual" as const,
     created_at: "2026-01-12T09:00:00Z",
     effective: true,
+    evidence_changed: false,
 });
 
 async function routeAutomation(
@@ -1142,6 +1144,7 @@ test("a chosen calibration that is not applied is named as chosen, not in use, w
                     origin: "automatic",
                     created_at: "2026-01-12T09:00:00Z",
                     effective: false,
+                    evidence_changed: false,
                 },
             }),
         }),
@@ -1154,7 +1157,7 @@ test("a chosen calibration that is not applied is named as chosen, not in use, w
     await expect(inForce).toContainText(/Calibration No\. 40, factor 1\.1\./);
     await expect(inForce).toContainText("Chosen by automatic calibration.");
     await expect(inForce).toContainText(
-        "Not applied: the data of its calibration days changed.",
+        "This calibration does not match the plant's current weather data setup or how its power is estimated.",
     );
     await expect(
         page.getByText(
@@ -1171,6 +1174,97 @@ test("a chosen calibration that is not applied is named as chosen, not in use, w
     ).toBeVisible();
     await expect(detail.getByText("In use", { exact: true })).toHaveCount(0);
 });
+
+for (const [language, tab, heading, notice] of [
+    [
+        "en",
+        "Calibration",
+        "Calibration in use",
+        "Outage records in its period changed after it was calculated. It stays in use until a newer calibration replaces it.",
+    ],
+    [
+        "tr",
+        "Kalibrasyon",
+        "Kullanımdaki kalibrasyon",
+        "Hesaplandıktan sonra bu dönemdeki kesinti kayıtları değişti. Daha yeni bir kalibrasyon yerine geçene kadar kullanılmaya devam eder.",
+    ],
+] as const) {
+    for (const width of [320, 1440]) {
+        for (const colorScheme of ["light", "dark"] as const) {
+            test(`a viewer sees the calibration still in use after an outage edit (${language}, ${width}px, ${colorScheme})`, async ({
+                page,
+            }, testInfo) => {
+                await page.setViewportSize({ width, height: 844 });
+                await page.emulateMedia({ colorScheme });
+                const account = await mockApi(page);
+                await page.route("**/api/session/", (route) =>
+                    route.fulfill({
+                        json: { ...sessionIdentity(account.current), language },
+                    }),
+                );
+                await page.route("**/api/tenants/", (route) =>
+                    route.fulfill({
+                        json: paged([
+                            tenantRow({
+                                id: 1,
+                                name: "Sunfield Energy",
+                                role: "viewer",
+                            }),
+                        ]),
+                    }),
+                );
+                await routeRuns(page, () => [
+                    run(40, { selection_state: "active" }),
+                ]);
+                await routeAutomation(page, {
+                    current_calibration: {
+                        ...inForce(40),
+                        evidence_changed: true,
+                    },
+                });
+                await page.goto("/app/");
+                for (const button of [
+                    page.getByRole("button", {
+                        name: /East array|Antalya solar park/,
+                    }),
+                    page.getByRole("button", { name: tab, exact: true }),
+                ]) {
+                    await expect(button).toBeVisible();
+                    for (let step = 0; step < 40; step++) {
+                        if (
+                            await button.evaluate(
+                                (element) => element === document.activeElement,
+                            )
+                        )
+                            break;
+                        await page.keyboard.press("Tab");
+                    }
+                    await expect(button).toBeFocused();
+                    await page.keyboard.press("Enter");
+                }
+                const region = page.getByRole("region", {
+                    name: heading,
+                    exact: true,
+                });
+                const status = region.getByRole("status");
+                await expect(status).toHaveText(notice);
+                await expect(region.getByRole("alert")).toHaveCount(0);
+                expect(
+                    await status.evaluate(
+                        (element) =>
+                            element.scrollWidth <= element.clientWidth &&
+                            document.documentElement.scrollWidth <=
+                                window.innerWidth,
+                    ),
+                ).toBe(true);
+                await page.screenshot({
+                    path: testInfo.outputPath("calibration-in-use.png"),
+                    fullPage: true,
+                });
+            });
+        }
+    }
+}
 
 const blockers = [
     [

@@ -10,7 +10,7 @@ from django.utils import timezone
 from pyracast.background.lease import release, take
 from pyracast.irradiance import local_day_bounds
 from pyracast.plants.events import record_plant_event
-from pyracast.plants.incident_policy import incident_ids
+from pyracast.plants.incident_policy import ExcludedPeriods, pin_incidents
 from pyracast.plants.measurement_policy import MEASUREMENT_POLICY
 from pyracast.plants.measurements import select_measurements, selection_fingerprint
 from pyracast.plants.models import (
@@ -42,6 +42,7 @@ class RunInputs:
     production_snapshot_ids: list[int]
     reference_snapshot_ids: dict[str, object]
     incident_revision_ids: list[int]
+    excluded_periods: ExcludedPeriods
     input_sha256: str
 
 
@@ -63,8 +64,8 @@ def pin_inputs(
     rows, snapshot_ids = select_measurements(
         configuration, start, end, cutoff, observation_id_cutoff=watermark
     )
-    incidents = incident_ids(configuration, start, end, cutoff)
-    fingerprint, references = selection_fingerprint(configuration, rows, cutoff, incidents)
+    incidents, exclusions = pin_incidents(configuration.plant_id, start, end, cutoff)
+    fingerprint, references = selection_fingerprint(configuration, rows, cutoff, exclusions)
     return RunInputs(
         window_start=first,
         window_end=last,
@@ -73,6 +74,7 @@ def pin_inputs(
         production_snapshot_ids=snapshot_ids,
         reference_snapshot_ids=references,
         incident_revision_ids=incidents,
+        excluded_periods=exclusions,
         input_sha256=fingerprint,
     )
 

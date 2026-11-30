@@ -135,11 +135,15 @@ def test_a_baseline_reset_reads_as_the_effective_current_selection(
     plant.refresh_from_db()
 
     current = automation_status(plant)["current_calibration"]
-    assert {key: current[key] for key in ("calibration_id", "factor", "origin", "effective")} == {
+    assert {
+        key: current[key]
+        for key in ("calibration_id", "factor", "origin", "effective", "evidence_changed")
+    } == {
         "calibration_id": None,
         "factor": None,
         "origin": "manual",
         "effective": True,
+        "evidence_changed": False,
     }
     assert automation_status(plant)["disabled_cause"] == "reset"
 

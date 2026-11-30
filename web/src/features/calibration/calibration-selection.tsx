@@ -54,6 +54,9 @@ export function CalibrationSelection({
                     {!current.effective && (
                         <Notice>{t("not_effective")}</Notice>
                     )}
+                    {!chosen && current.evidence_changed && (
+                        <Notice>{t("evidence_changed")}</Notice>
+                    )}
                 </>
             )}
             {loadedAt !== null && (

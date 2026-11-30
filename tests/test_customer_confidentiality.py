@@ -144,6 +144,7 @@ CUSTOMER_FIELDS = {
     "energy_scope",
     "error_mwh",
     "evaluated_at",
+    "evidence_changed",
     "evidence_state",
     "existing",
     "expected_revision",

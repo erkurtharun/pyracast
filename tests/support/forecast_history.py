@@ -2,6 +2,7 @@ from datetime import date, timedelta
 
 from pyracast.irradiance import local_day_bounds
 from pyracast.plants.models import Plant
+from pyracast.plants.tracking import MODEL_V1
 from tests.support.domain import NOW, System
 from tests.support.performance_history import activated_calibration, estimated_actuals
 from tests.support.plant_operations import publish_snapshot, snapshot_for
@@ -28,7 +29,7 @@ def usable_calibration(system: System, plant: Plant) -> None:
 
 def add_history(system: System, plant: Plant, copies: range) -> None:
     """Older acquisitions of every source behind the reads of today, tomorrow, yesterday and an
-    earlier day without estimated actuals, and newer activations whose outage history changed;
+    earlier day without estimated actuals, and newer activations fitted with a different model;
     the copy with the lowest number is the one every read selects."""
     configuration = plant.current_configuration
     assert configuration is not None
@@ -52,5 +53,5 @@ def add_history(system: System, plant: Plant, copies: range) -> None:
             0.7,
             date(2026, 10, 25),
             NOW - timedelta(days=2, minutes=copy),
-            incident_revision_ids=[999_999],
+            transfer_model=MODEL_V1,
         )

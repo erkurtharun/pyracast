@@ -31,7 +31,7 @@ from pyracast.plants.calibration_runs import (
     start_run,
 )
 from pyracast.plants.forecasting import power_limit
-from pyracast.plants.incident_policy import incidents_unchanged
+from pyracast.plants.incident_policy import exclusions_changed
 from pyracast.plants.measurements import production_identity_current
 from pyracast.plants.models import (
     CalibrationError,
@@ -77,7 +77,7 @@ def _supersede_reason(
         return SupersedeReason.BINDING_CHANGED
     if not production_identity_current(run):
         return SupersedeReason.PRODUCTION_SOURCE_CHANGED
-    if not incidents_unchanged(run, now):
+    if exclusions_changed(run, now):
         return SupersedeReason.OUTAGE_HISTORY_CHANGED
     return None
 

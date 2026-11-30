@@ -302,7 +302,7 @@ def test_reference_transition_selects_archive_for_the_previous_binding(
     assert "reference_transition_fallback" in payload["quality_flags"]
 
 
-def test_reference_fallback_drops_invalidated_calibration_without_changing_archive(
+def test_reference_fallback_keeps_the_calibration_without_changing_archive(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     system, plant, source_id = reference_transition(monkeypatch, calibrated=True)
@@ -329,13 +329,13 @@ def test_reference_fallback_drops_invalidated_calibration_without_changing_archi
     live = plant_outlook(*scope, target_date=DAY, resolution_minutes=60)
     normal = cast(dict[str, Any], live["result"])
     assert live["configuration_id"] == archived["configuration_id"]
-    assert live["calibration_id"] is None
+    assert live["calibration_id"] == archived["calibration_id"]
     assert live["outage_scenario"] is None
-    assert normal["factor"] == 1
-    assert normal["energy_mwh"] == pytest.approx(312)
+    assert normal["factor"] == 0.5
+    assert normal["energy_mwh"] == pytest.approx(156)
     assert normal["provenance"]["snapshot_id"] == source_id
     assert "source_segments" not in normal["provenance"]
-    assert "calibration_invalidated_by_outage_history" in normal["quality_flags"]
+    assert "calibration_evidence_changed" in normal["quality_flags"]
     replay = plant_outlook(*scope, target_date=DAY, resolution_minutes=60, forecast_id=source_id)
     assert replay == archived
     issuance.refresh_from_db()

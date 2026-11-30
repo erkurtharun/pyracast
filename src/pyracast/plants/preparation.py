@@ -25,7 +25,7 @@ from pyracast.plants.calibration_runs import (
     finish_run,
     pin_inputs,
 )
-from pyracast.plants.incident_policy import incidents_unchanged
+from pyracast.plants.incident_policy import exclusions_changed, pinned_exclusions
 from pyracast.plants.measurements import (
     Measurement,
     latest_measurement_day,
@@ -151,12 +151,16 @@ def prepare_calibration(plant_id: int, now: datetime | None = None) -> Calibrati
             configuration=configuration,
             window_start__lte=days[0],
             window_end__gte=days[-1],
-            incident_revision_ids=inputs.incident_revision_ids,
         )
         if previous.filter(input_sha256=inputs.input_sha256).exists() or (
             latest is not None
             and not inputs.production_snapshot_ids
-            and previous.filter(input_sha256="", observation_id_cutoff__gte=watermark).exists()
+            and any(
+                pinned_exclusions(run) == inputs.excluded_periods
+                for run in previous.filter(
+                    input_sha256="", observation_id_cutoff__gte=watermark
+                ).select_related("binding")
+            )
         ):
             return None
         actor = (
@@ -189,8 +193,8 @@ def incidents_changed(plant_id: int) -> None:
     moment = timezone.now()
     for run in CalibrationRun.objects.filter(
         plant_id=plant_id, status__in=OPEN_STATUSES
-    ).select_related("configuration", "binding"):
-        if not incidents_unchanged(run, moment):
+    ).select_related("binding"):
+        if exclusions_changed(run, moment):
             finish_run(
                 run, CalibrationStatus.SUPERSEDED, moment, SupersedeReason.OUTAGE_HISTORY_CHANGED
             )

@@ -233,7 +233,7 @@ def test_today_satellite_data_and_a_forecast_with_complete_daylight_need_no_fore
     assert regional["source_kind"] == "estimated_actuals"
 
 
-def test_outage_replays_pinned_mixed_sources_and_invalidated_calibration(
+def test_outage_replays_pinned_mixed_sources_and_keeps_the_calibration(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     system, plant = make_plant(monkeypatch)
@@ -261,7 +261,7 @@ def test_outage_replays_pinned_mixed_sources_and_invalidated_calibration(
         available_inverter_mw=None,
         available_export_mw=None,
     )
-    monkeypatch.setattr("pyracast.plants.incident_forecasts.incidents_unchanged", lambda *_: False)
+    monkeypatch.setattr("pyracast.plants.incident_forecasts.exclusions_changed", lambda *_: True)
     outlook = plant_outlook(
         system.member,
         system.tenant.pk,
@@ -273,9 +273,11 @@ def test_outage_replays_pinned_mixed_sources_and_invalidated_calibration(
     )
     normal = cast(dict[str, Any], outlook["result"])
     scenario = cast(dict[str, Any], outlook["outage_scenario"])["result"]
-    assert normal["factor"] == 1
-    assert normal["energy_mwh"] == pytest.approx(936)
-    assert scenario["energy_mwh"] == pytest.approx(728)
+    assert normal["factor"] == scenario["factor"] == 0.5
+    assert normal["energy_mwh"] == pytest.approx(468)
+    assert scenario["energy_mwh"] == pytest.approx(364)
+    assert "calibration_evidence_changed" in normal["quality_flags"]
+    assert "calibration_evidence_changed" in scenario["quality_flags"]
     assert scenario["intervals"][10]["source_kinds"] == ["estimated_actuals"]
     assert scenario["intervals"][13]["source_kinds"] == ["forecast"]
     newer = intraday_actuals(system, now + timedelta(hours=1), power_kw=0.8)

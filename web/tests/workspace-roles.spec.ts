@@ -149,6 +149,7 @@ test("viewer reads shared settings without write controls or requests", async ({
                     origin: "manual",
                     created_at: "2026-01-12T09:00:00Z",
                     effective: true,
+                    evidence_changed: false,
                 },
                 last_attempt: null,
             }),

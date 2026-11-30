@@ -4,35 +4,42 @@ from datetime import date, datetime
 from typing import Any, cast
 from zoneinfo import ZoneInfo
 
-from pyracast.forecasts.intraday import (
-    INTRADAY_POLICY,
-    PreparedIntradaySource,
-    apply_intraday_source,
-)
 from pyracast.forecasts.models import ForecastSnapshot
 from pyracast.forecasts.sources import snapshot_rows
 from pyracast.incidents.evidence import IncidentEvidence, select_incidents
 from pyracast.irradiance import local_day_bounds
-from pyracast.plants.forecast_sources import apply_composition, replay_composition
+from pyracast.plants.forecast_sources import replay_composition
 from pyracast.plants.forecasting import (
     forecast_daylight,
-    forecast_payload,
     power_intervals,
     power_limit,
 )
-from pyracast.plants.incident_policy import incidents_unchanged
+from pyracast.plants.incident_policy import exclusions_changed
 from pyracast.plants.models import CalibrationRun, PlantConfiguration
 from pyracast.plants.numerics import forecast
 from pyracast.plants.operating_limits import OperatingLimit, affected_power
 
 SCENARIO_POLICY = "reported-operating-limits-v2"
+EVIDENCE_CHANGED_FLAG = "calibration_evidence_changed"
 CAPACITY_FIELDS = ("dc_capacity_mw", "inverter_capacity_mw", "export_limit_mw", "measurement_basis")
 
 
 @dataclass(frozen=True)
 class ScenarioResult:
     scenario: dict[str, object] | None
-    replacement_result: dict[str, Any] | None
+    evidence_changed: bool
+
+
+def with_calibration_evidence(result: dict[str, object], changed: bool) -> dict[str, object]:
+    flags = cast(list[str], result["quality_flags"])
+    if changed == (EVIDENCE_CHANGED_FLAG in flags):
+        return result
+    updated = (
+        [*flags, EVIDENCE_CHANGED_FLAG]
+        if changed
+        else [flag for flag in flags if flag != EVIDENCE_CHANGED_FLAG]
+    )
+    return {**result, "quality_flags": updated}
 
 
 def declared_capacity_holds(
@@ -118,71 +125,27 @@ def _limited_forecast(
     return result
 
 
-def _uncalibrated(
-    normal: dict[str, Any],
-    configuration: PlantConfiguration,
-    snapshot: ForecastSnapshot,
-    selected_sources: Any,
+def incident_scenario(
+    outlook: Mapping[str, Any],
     target_date: date,
     resolution_minutes: int,
-) -> dict[str, Any]:
-    provenance = normal["provenance"]
-    result = cast(
-        dict[str, Any],
-        forecast_payload(
-            configuration,
-            snapshot,
-            None,
-            target_date,
-            resolution_minutes,
-            model_version=normal["model_version"],
-            source_intervals=selected_sources[0].intervals if selected_sources else None,
-        ),
-    )
-    if selected_sources is not None:
-        if provenance.get("selection_policy") in (
-            INTRADAY_POLICY,
-            "native-estimated-actuals-coverage-v1",
-        ):
-            apply_intraday_source(
-                result,
-                PreparedIntradaySource(
-                    snapshot,
-                    selected_sources[1],
-                    selected_sources[0],
-                    provenance["source_kind"],
-                    datetime.fromisoformat(provenance["actuals_cutoff_at"]),
-                    datetime.fromisoformat(provenance["elapsed_cutoff_at"]),
-                    datetime.fromisoformat(provenance["actuals_grace_until"])
-                    if "actuals_grace_until" in provenance
-                    else None,
-                ),
-            )
-            result["provenance"]["selection_policy"] = provenance["selection_policy"]
-        else:
-            apply_composition(result, selected_sources[1], selected_sources[0])
-    result["quality_flags"].append("calibration_invalidated_by_outage_history")
-    return result
-
-
-def incident_scenario(
-    outlook: Mapping[str, Any], target_date: date, resolution_minutes: int, known_at: datetime
+    known_at: datetime,
+    *,
+    evidence_changed: bool | None = None,
 ) -> ScenarioResult:
-    """The outage scenario of an outlook, and its replacement result when outage history
-    changed after the outlook's calibration was fitted; the outlook itself is not changed."""
     normal: dict[str, Any] | None = outlook.get("result")
     if normal is None:
-        return ScenarioResult(None, None)
+        return ScenarioResult(None, False)
     configuration = PlantConfiguration.objects.select_related("binding").get(
         pk=outlook["configuration_id"], plant_id=outlook["plant_id"]
     )
     start, end = local_day_bounds(target_date, configuration.binding.timezone)
-    invalidated = False
-    if outlook["calibration_id"] is not None:
-        calibration = CalibrationRun.objects.get(
+    if evidence_changed is None and outlook["calibration_id"] is not None:
+        calibration = CalibrationRun.objects.select_related("binding").get(
             pk=outlook["calibration_id"], configuration=configuration
         )
-        invalidated = not incidents_unchanged(calibration, known_at)
+        evidence_changed = exclusions_changed(calibration, known_at)
+    evidence_changed = bool(evidence_changed)
     incidents = select_incidents(configuration.plant_id, start, end, known_at)
     scenario_needed = bool(incidents) and (
         known_at >= end
@@ -191,25 +154,15 @@ def incident_scenario(
             for row in incidents
         )
     )
-    if not invalidated and not scenario_needed:
-        return ScenarioResult(None, None)
+    if not scenario_needed:
+        return ScenarioResult(None, evidence_changed)
     snapshot = ForecastSnapshot.objects.defer("raw_payload").get(
         pk=normal["provenance"]["snapshot_id"], job__binding_id=configuration.binding_id
     )
     selected_sources = replay_composition(normal["provenance"], configuration, start, end)
-    replacement = (
-        _uncalibrated(
-            normal, configuration, snapshot, selected_sources, target_date, resolution_minutes
-        )
-        if invalidated
-        else None
-    )
-    if not scenario_needed:
-        return ScenarioResult(None, replacement)
-    base = replacement or normal
     holds = declared_capacity_holds(incidents, configuration)
     result = _limited_forecast(
-        base,
+        normal,
         configuration,
         snapshot,
         selected_sources[0].intervals if selected_sources is not None else None,
@@ -225,14 +178,14 @@ def incident_scenario(
         for row in incidents
     )
     result["provenance"] = {
-        **base["provenance"],
+        **normal["provenance"],
         "scenario_policy": SCENARIO_POLICY,
         "evaluated_at": known_at.isoformat(),
         "incident_revision_ids": [row.revision_id for row in incidents],
     }
     result["quality_flags"] = list(
         dict.fromkeys(
-            base["quality_flags"]
+            cast(list[str], with_calibration_evidence(normal, evidence_changed)["quality_flags"])
             + result["quality_flags"]
             + ["conditional_on_reported_availability"]
             + (["unknown_outage_impact"] if unknown else [])
@@ -252,4 +205,4 @@ def incident_scenario(
         "incidents": [{**asdict(row), "id": row.incident_id} for row in incidents],
         "result": result,
     }
-    return ScenarioResult(scenario, replacement)
+    return ScenarioResult(scenario, evidence_changed)
