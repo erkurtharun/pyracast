@@ -6,6 +6,8 @@ import pytest
 from django.core.exceptions import ValidationError
 
 from pyracast.connections.models import SiteBinding
+from pyracast.incidents.operations import save_incident
+from pyracast.irradiance import local_day_bounds
 from pyracast.plants.activation import activate_calibration
 from pyracast.plants.automation import set_calibration_automation
 from pyracast.plants.history import plant_outlook
@@ -200,6 +202,36 @@ def test_revised_training_incidents_hide_uncalibrated_diagnostics(
     result = _outlook(system, plant)
     assert result["production_diagnostic"] is None
     assert cast(dict[str, Any], result["result"])["factor"] == 1
+
+
+def test_editing_an_outage_title_keeps_the_production_diagnostic(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, plant, _ = _live_plant(monkeypatch)
+    start, _ = local_day_bounds(date(2026, 11, 4), system.binding.timezone)
+    outage = incident(system, plant, start, start + timedelta(hours=1))
+    run = ready_run(system, plant)
+    _suspect(run)
+    scope = system.member, system.tenant.pk, system.region.pk, plant.pk
+    activate_calibration(*scope, run.pk)
+    previous = _outlook(system, plant)["production_diagnostic"]
+    assert previous is not None
+
+    save_incident(
+        *scope,
+        incident_id=outage.pk,
+        expected_revision=1,
+        kind=outage.kind,
+        title="Updated title",
+        notes=outage.notes,
+        starts_at=outage.starts_at,
+        ends_at=outage.ends_at,
+        available_dc_mw=outage.available_dc_mw,
+        available_inverter_mw=outage.available_inverter_mw,
+        available_export_mw=outage.available_export_mw,
+    )
+
+    assert _outlook(system, plant)["production_diagnostic"] == previous
 
 
 def test_first_calibration_is_promoted_despite_a_suspected_derating(
