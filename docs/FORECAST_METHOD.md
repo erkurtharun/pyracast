@@ -76,4 +76,5 @@ method creates a new version with its own shadow days.
 The end-to-end budget is 60 seconds and 300 MB of peak traced allocation for 395 history days,
 four members and two target days. A local run from chain matrices at that size took 1.99 seconds
 and 10.67 MB on Windows. The end-to-end budget is measured once the weather entry point and plant
-chain are connected. The coordinator runs the licensed-data parity gate before release.
+chain are connected. Before release, the method is also compared with the reference implementation on
+licensed plant data outside the repository.
