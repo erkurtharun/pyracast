@@ -1,0 +1,93 @@
+import getpass
+import json
+from pathlib import Path
+
+import httpx
+import pytest
+from django.test import override_settings
+from pyracast.openmeteo.access import Mode, access_for, configured_access, paid_mode_problem
+from pyracast.openmeteo.client import HOSTS, Endpoint, OpenMeteoError
+from pyracast.openmeteo.fetch import fetch_newest
+from pyracast.openmeteo.series import HourWindow, Model, Point
+
+from deploy import host_contract, host_secrets
+from tests.support.openmeteo import (
+    DEMO_KEY,
+    FORECAST_END,
+    FORECAST_START,
+    KEY_SETTING,
+    clock,
+    recorder,
+)
+
+PAID_MESSAGE = "PYRACAST_OPENMETEO_API_KEY is required in production."
+
+
+@pytest.mark.parametrize(
+    ("key", "production", "mode", "prefix"),
+    [
+        (f" {DEMO_KEY} ", True, Mode.PAID, "customer-"),
+        (DEMO_KEY, False, Mode.PAID, "customer-"),
+        ("", False, Mode.FREE, ""),
+        (" \t ", False, Mode.FREE, ""),
+    ],
+)
+def test_configuration_selects_the_mode_and_hosts(
+    key: str, production: bool, mode: Mode, prefix: str
+) -> None:
+    access = access_for(key, production=production)
+    assert access.mode == mode
+    assert access.key == key.strip()
+    assert paid_mode_problem(key=key, production=production) is None
+    assert HOSTS[mode, Endpoint.FORECAST] == f"{prefix}api.open-meteo.com"
+    assert HOSTS[mode, Endpoint.PREVIOUS_RUNS] == f"{prefix}previous-runs-api.open-meteo.com"
+    assert HOSTS[mode, Endpoint.SINGLE_RUNS] == f"{prefix}single-runs-api.open-meteo.com"
+    assert DEMO_KEY not in repr(access)
+    assert DEMO_KEY not in str(access)
+
+
+@pytest.mark.parametrize("key", ["", " \t "])
+def test_production_refuses_to_fetch_without_a_key(key: str) -> None:
+    requests: list[httpx.Request] = []
+    with pytest.raises(OpenMeteoError) as caught:
+        fetch_newest(
+            access_for(key, production=True),
+            Model.ICON_GLOBAL,
+            Point(39, 35),
+            HourWindow(FORECAST_START, FORECAST_END),
+            now=clock,
+            transport=recorder(requests),
+        )
+    error = caught.value
+    assert error.code == "paid_mode_required"
+    assert error.retryable is False
+    assert error.status_code is None
+    assert error.retry_after_seconds is None
+    assert not requests
+    assert paid_mode_problem(key=key, production=True) == PAID_MESSAGE
+
+
+def test_django_configuration_requires_the_key_when_debug_is_off() -> None:
+    with (
+        override_settings(DEBUG=False, PYRACAST_OPENMETEO_API_KEY=""),
+        pytest.raises(OpenMeteoError, match=r"^paid_mode_required$"),
+    ):
+        configured_access()
+    with override_settings(DEBUG=True, PYRACAST_OPENMETEO_API_KEY=""):
+        assert configured_access().mode == Mode.FREE
+    with override_settings(DEBUG=False, PYRACAST_OPENMETEO_API_KEY=DEMO_KEY):
+        assert configured_access().mode == Mode.PAID
+
+
+def test_the_runtime_store_accepts_an_optional_key_without_printing_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    runtime = tmp_path / "runtime.json"
+    runtime.write_text("{}", encoding="utf-8")
+    monkeypatch.setattr(getpass, "getpass", lambda _prompt: DEMO_KEY)
+
+    host_secrets.store(tmp_path, KEY_SETTING)
+
+    assert KEY_SETTING not in host_contract.RUNTIME_REQUIRED
+    assert json.loads(runtime.read_bytes()) == {KEY_SETTING: DEMO_KEY}
+    assert capsys.readouterr().out == f"Stored {KEY_SETTING} in runtime.json.\n"
