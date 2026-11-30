@@ -12,7 +12,7 @@ from pyracast import outbound
 from pyracast.openmeteo.access import Mode, access_for
 from pyracast.openmeteo.client import OpenMeteoError
 from pyracast.openmeteo.fetch import fetch_by_lead, fetch_newest
-from pyracast.openmeteo.series import HourWindow, Model, ModelSeries, Point
+from pyracast.openmeteo.series import HourWindow, Model, ModelSeries, Point, Variable
 from tests.support.openmeteo import (
     DEMO_KEY,
     FORECAST_END,
@@ -236,10 +236,6 @@ def test_provider_failures_are_classified_without_retries_or_key_disclosure(
         ("hourly.temperature_2m", [1, float("inf"), 3]),
         ("hourly.temperature_2m", [1, float("nan"), 3]),
         ("hourly.temperature_2m", [1, 10**400, 3]),
-        ("hourly.shortwave_radiation", [1, -1, 3]),
-        ("hourly.wind_speed_10m", [1, -1, 3]),
-        ("hourly.cloud_cover_high", [1, -1, 3]),
-        ("hourly.cloud_cover_low", [1, 101, 3]),
     ],
 )
 def test_invalid_weather_data_has_no_result_or_key_disclosure(
@@ -297,9 +293,19 @@ def test_malformed_metadata_fails_before_the_forecast(
     assert_logs_are_safe(wire_logs)
 
 
-@pytest.mark.parametrize("incomplete", [False, True])
+@pytest.mark.parametrize(
+    "cell",
+    [
+        pytest.param(None, id="unchanged"),
+        pytest.param((Variable.SHORTWAVE_RADIATION, None), id="missing"),
+        pytest.param((Variable.SHORTWAVE_RADIATION, -1), id="negative_irradiance"),
+        pytest.param((Variable.WIND_SPEED_10M, -1), id="negative_wind"),
+        pytest.param((Variable.CLOUD_COVER_HIGH, -1), id="negative_high_cloud"),
+        pytest.param((Variable.CLOUD_COVER_LOW, 101), id="low_cloud_above_one_hundred"),
+    ],
+)
 def test_paid_results_and_logs_never_expose_the_key(
-    incomplete: bool, wire_logs: pytest.LogCaptureFixture
+    cell: tuple[Variable, float | None] | None, wire_logs: pytest.LogCaptureFixture
 ) -> None:
     def respond(request: httpx.Request) -> httpx.Response:
         logger = logging.getLogger("httpcore.http11")
@@ -309,8 +315,9 @@ def test_paid_results_and_logs_never_expose_the_key(
         if request.url.path != "/v1/forecast":
             return httpx.Response(200, content=body("meta-dwd_icon"))
         answer = payload("newest-icon_global")
-        if incomplete:
-            answer["hourly"]["shortwave_radiation"][0] = None
+        if cell is not None:
+            variable, value = cell
+            answer["hourly"][variable][0] = value
         return httpx.Response(200, json=answer)
 
     result = fetch_newest(
@@ -322,7 +329,10 @@ def test_paid_results_and_logs_never_expose_the_key(
         transport=recorder([], respond),
     )
     assert isinstance(result, ModelSeries)
-    assert bool(result.missing) is incomplete
+    assert bool(result.missing) is (cell is not None and cell[1] is None)
+    if cell is not None:
+        variable, value = cell
+        assert result.hours[0].values[variable] == value
     assert result.mode == Mode.PAID
     assert DEMO_KEY not in repr(result)
     assert DEMO_KEY not in repr(asdict(result))

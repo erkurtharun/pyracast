@@ -211,6 +211,43 @@ def test_held_keys_are_scoped_to_the_rounded_point_and_mode(
     assert len(requests) == 16
 
 
+def test_history_stores_every_item_and_keeps_out_of_range_values(weather_plant: Plant) -> None:
+    from pyracast.hosted_weather.history import load_history
+    from pyracast.hosted_weather.models import HostedRun
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        response = recorded_history(request)
+        params = request.url.params
+        column = "cloud_cover_previous_day1"
+        if params["models"] == Model.GFS_GLOBAL and column in params["hourly"].split(","):
+            answer = response.json()
+            hourly = answer["hourly"]
+            hourly[column][0] = -1
+            hourly["shortwave_radiation_previous_day1"][0] = -0.5
+            hourly["diffuse_radiation_previous_day1"][0] = -111
+            return httpx.Response(200, json=answer)
+        return response
+
+    day = datetime(2026, 4, 4, tzinfo=UTC)
+    report = load_history(
+        weather_plant,
+        day.date(),
+        day,
+        access=access_for("", production=False),
+        now=clock,
+        sleep=refuse_socket,
+        transport=recorder([], respond),
+        max_calls=24,
+        dry_run=False,
+    )
+
+    assert report.stopped is None
+    assert report.planned == report.stored == report.calls == HostedRun.objects.count() == 24
+    assert report.refused == []
+    run = HostedRun.objects.get(model=Model.GFS_GLOBAL, kind="fixed_24h")
+    assert (run.ghi[0], run.dhi[0]) == (-0.5, -111.0)
+
+
 def test_interrupted_history_resumes_at_the_first_unstored_request(
     weather_plant: Plant,
     monkeypatch: pytest.MonkeyPatch,
