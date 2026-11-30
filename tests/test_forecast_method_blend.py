@@ -1,8 +1,8 @@
 import numpy as np
 import pytest
+
 from pyracast.forecast_method.blend import blend_members
 from pyracast.forecast_method.contract import ChainMatrices, Member
-
 from tests.support.open_blend import sub_steps
 
 

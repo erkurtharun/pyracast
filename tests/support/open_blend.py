@@ -4,6 +4,7 @@ from pathlib import Path
 from typing import Literal, TypedDict
 
 import numpy as np
+
 from pyracast.forecast_method.contract import (
     SUB_STEPS,
     BoolArray,
@@ -182,22 +183,12 @@ def case_chains(
         )
 
 
-def synthetic_day_inputs(
-    history_days: int,
-    meter: FloatArray,
-    *,
-    target_count: int = 1,
-    night_missing: bool = False,
-) -> MethodInput:
+def synthetic_day_inputs(history_days: int, meter: FloatArray) -> MethodInput:
     slot_day = FIRST_DAY + timedelta(days=history_days)
-    targets = tuple(slot_day + timedelta(days=lead + 1) for lead in range(target_count))
+    target = slot_day + timedelta(days=1)
     plant = PlantFacts(Site(39, 35, 1000), "UTC", (DatedFacts(FIRST_DAY, 100, 70),))
-    history = (synthetic_run(Member.ICON_GLOBAL, FIRST_DAY),)
-    runs = tuple(
-        synthetic_run(member, day, night_missing=night_missing)
-        for member in (Member.ICON_GLOBAL, Member.IFS025)
-        for day in targets
-    )
+    history = (_synthetic_run(Member.ICON_GLOBAL, FIRST_DAY),)
+    runs = tuple(_synthetic_run(member, target) for member in (Member.ICON_GLOBAL, Member.IFS025))
     first = datetime.combine(FIRST_DAY, datetime.min.time(), UTC)
     readings = tuple(
         MeterHour(first + timedelta(hours=row), float(energy))
@@ -207,14 +198,14 @@ def synthetic_day_inputs(
     return MethodInput(
         plant,
         datetime.combine(slot_day, datetime.min.time(), UTC),
-        targets,
+        (target,),
         runs,
         history,
         readings,
     )
 
 
-def synthetic_run(member: Member, day: date, *, night_missing: bool = False) -> MemberRun:
+def _synthetic_run(member: Member, day: date) -> MemberRun:
     start = datetime.combine(day, datetime.min.time(), UTC)
     return MemberRun(
         member,
@@ -222,10 +213,7 @@ def synthetic_run(member: Member, day: date, *, night_missing: bool = False) -> 
         None,
         "fixed_24h",
         tuple(
-            WeatherHour(start + timedelta(hours=hour), None, None, None, None, None)
-            if night_missing and hour >= 20
-            else WeatherHour(start + timedelta(hours=hour), 100, 100, 50, 20, 1)
-            for hour in range(24)
+            WeatherHour(start + timedelta(hours=hour), 100, 100, 50, 20, 1) for hour in range(24)
         ),
     )
 

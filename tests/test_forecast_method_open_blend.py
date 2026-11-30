@@ -5,9 +5,9 @@ from datetime import date, datetime
 
 import numpy as np
 import pytest
+
 from pyracast.forecast_method.contract import ChainMatrices, DayForecast, Member, MethodInput
 from pyracast.forecast_method.open_blend import World, build_world, issue_day
-
 from tests.support.open_blend import (
     FIXTURES,
     ExpectedDay,

@@ -2,10 +2,10 @@ from datetime import timedelta
 
 import numpy as np
 import pytest
+
 from pyracast.forecast_method.contract import FloatArray
 from pyracast.forecast_method.levels import fit_levels
 from pyracast.forecast_method.open_blend import build_world, world_hours
-
 from tests.support.open_blend import FIRST_DAY, sub_steps, synthetic_day_inputs
 
 
