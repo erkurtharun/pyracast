@@ -85,7 +85,7 @@ Rejection takes the Tenant, Region, Plant and ChangeRequest locks and the same s
 | `metering_epiasconnection`, `metering_epiassnapshot`, `metering_epiascollectionjob` | R | Snapshots of the enabled connection give `automatic` and `provider_intervals` |
 | `incidents_plantincident`, `incidents_incidentrevision` | R/W | Target, baseline revision (`before`) and overlapping incidents; outage overlay on production values; approval saves the incident and a revision |
 | `plants_plantevent` | W | `production_changed` (origin `change_request`) when a production approval writes a value |
-| `plants_calibrationrun` | R/W | Open runs whose outage inputs changed are superseded by an incident approval; new runs come from preparation after commit (see `calibration-automation`) |
+| `plants_calibrationrun` | R/W | An incident approval supersedes open runs whose excluded outage periods changed. Preparation can create a successor after commit. Details-only edits leave calibration work intact (see `calibration-automation`). |
 
 ## Authorization
 

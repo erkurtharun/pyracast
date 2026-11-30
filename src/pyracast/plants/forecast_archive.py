@@ -17,7 +17,8 @@ from pyracast.plants.forecasting import (
     forecast_payload,
     power_intervals,
 )
-from pyracast.plants.incident_forecasts import incident_scenario
+from pyracast.plants.incident_forecasts import incident_scenario, with_calibration_evidence
+from pyracast.plants.incident_policy import exclusions_changed
 from pyracast.plants.measurements import production_identity_at
 from pyracast.plants.models import ForecastIssuance, Plant, PlantConfiguration
 from pyracast.plants.transfer import transfer_model
@@ -82,6 +83,9 @@ def _prepare_for_configuration(
     calibration = calibration_at(configuration, snapshot.collected_at)
     if calibration is not None and not production_identity_at(calibration, snapshot.collected_at):
         calibration = None
+    evidence_changed = calibration is not None and exclusions_changed(
+        calibration, snapshot.collected_at
+    )
     factor = float(calibration.factor) if calibration and calibration.factor is not None else 1.0
     model = transfer_model(configuration, calibration)
     native = power_intervals(snapshot, configuration, model_version=model)
@@ -99,8 +103,11 @@ def _prepare_for_configuration(
         ):
             continue
         payloads = {
-            str(resolution): forecast_payload(
-                configuration, snapshot, calibration, day, resolution, model_version=model
+            str(resolution): with_calibration_evidence(
+                forecast_payload(
+                    configuration, snapshot, calibration, day, resolution, model_version=model
+                ),
+                evidence_changed,
             )
             for resolution in (30, 60)
         }
@@ -110,11 +117,12 @@ def _prepare_for_configuration(
                     "plant_id": configuration.plant_id,
                     "configuration_id": configuration.pk,
                     "calibration_id": calibration.pk if calibration else None,
-                    "result": deepcopy(payload),
+                    "result": payload,
                 },
                 day,
                 int(resolution),
                 snapshot.collected_at,
+                evidence_changed=evidence_changed,
             ).scenario
             for resolution, payload in payloads.items()
         }

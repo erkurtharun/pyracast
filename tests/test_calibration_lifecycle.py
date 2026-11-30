@@ -20,8 +20,8 @@ from tests.support.plant_operations import make_plant, request_run
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
-PREPARED_SHA256 = "33cd4a2d741eb902108484d66bbb05e09f0322492210304c6e25407264136052"
-REQUESTED_SHA256 = "e1b3590b852e52efe16503bdfc328178842fcac6a3308011b74a62c59c64900b"
+PREPARED_SHA256 = "9a0aa4bf11417f25aa40a8d065b3a2fe08294e9afc46563c83dd39790555c60d"
+REQUESTED_SHA256 = "2d8801161943c6badf5bf69b382bf711826219e85bfc15978dd734d8c5a449ec"
 
 
 def completion(run: CalibrationRun) -> dict[str, object]:
@@ -53,7 +53,7 @@ def test_a_run_superseded_at_claim_records_its_reason(monkeypatch: pytest.Monkey
         ("configuration_is_current", "configuration_changed"),
         ("binding", "binding_changed"),
         ("production_identity_current", "production_source_changed"),
-        ("incidents_unchanged", "outage_history_changed"),
+        ("exclusions_changed", "outage_history_changed"),
         (None, None),
     ],
 )
@@ -65,7 +65,7 @@ def test_a_run_is_superseded_for_the_first_input_that_changed(
     if change == "binding":
         run.binding_id += 1
     elif change is not None:
-        monkeypatch.setattr(training, change, lambda *_: False)
+        monkeypatch.setattr(training, change, lambda *_: change == "exclusions_changed")
 
     assert training._supersede_reason(run, run.configuration, NOW) == reason
 

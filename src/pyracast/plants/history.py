@@ -80,12 +80,12 @@ def automatic_outlook(
 def _evaluate_outage_scenario(
     result: dict[str, object], target_date: date, resolution_minutes: int, scenario_at: datetime
 ) -> None:
-    from pyracast.plants.incident_forecasts import incident_scenario
+    from pyracast.plants.incident_forecasts import incident_scenario, with_calibration_evidence
 
     evaluated = incident_scenario(result, target_date, resolution_minutes, scenario_at)
-    if evaluated.replacement_result is not None:
-        result["result"] = evaluated.replacement_result
-        result["calibration_id"] = None
+    normal = cast(dict[str, object] | None, result["result"])
+    if normal is not None:
+        result["result"] = with_calibration_evidence(normal, evaluated.evidence_changed)
     result["outage_scenario"] = evaluated.scenario
 
 

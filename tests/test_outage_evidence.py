@@ -14,7 +14,7 @@ from pyracast.notifications.report_data import saved_report_context
 from pyracast.plants.activation import activate_calibration
 from pyracast.plants.forecast_archive import prepare_forecast_issuances
 from pyracast.plants.history import plant_outlook
-from pyracast.plants.incident_forecasts import incident_scenario
+from pyracast.plants.incident_forecasts import incident_scenario, with_calibration_evidence
 from pyracast.plants.models import CalibrationActivation, Plant
 from pyracast.plants.operations import revise_plant
 from pyracast.plants.parameters import PlantParameters
@@ -187,7 +187,7 @@ def test_outage_write_behind_a_held_lock_answers_busy_and_records_nothing(
     assert not PlantIncident.objects.exists()
 
 
-def test_invalidated_calibration_and_active_outage_through_the_live_outlook(
+def test_the_live_outlook_and_outage_scenario_keep_the_calibration_in_use(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     system, plant = make_plant(monkeypatch)
@@ -204,19 +204,19 @@ def test_invalidated_calibration_and_active_outage_through_the_live_outlook(
     outlook = plant_outlook(*scope, target_date=target, resolution_minutes=60)
     normal = cast(dict[str, Any], outlook["result"])
     scenario = cast(dict[str, Any], outlook["outage_scenario"])
-    assert outlook["calibration_id"] is None
-    assert normal["factor"] == 1
-    assert "uncalibrated" in normal["quality_flags"]
-    assert "calibration_invalidated_by_outage_history" not in normal["quality_flags"]
+    assert normal["factor"] == 0.5
+    assert outlook["calibration_id"] == ready.pk
+    assert "uncalibrated" not in normal["quality_flags"]
+    assert "calibration_evidence_changed" in normal["quality_flags"]
     assert scenario["status"] == "estimated"
     assert scenario["incidents"][0]["id"] == active.pk
-    assert scenario["result"]["factor"] == 1
+    assert scenario["result"]["factor"] == 0.5
     assert scenario["result"]["energy_mwh"] < normal["energy_mwh"]
-    assert "uncalibrated" in scenario["result"]["quality_flags"]
+    assert "calibration_evidence_changed" in scenario["result"]["quality_flags"]
     assert scenario["result"]["provenance"]["snapshot_id"] == normal["provenance"]["snapshot_id"]
 
 
-def test_scenario_of_a_calibrated_outlook_replaces_it_after_outage_history_changes(
+def test_scenario_of_a_calibrated_outlook_keeps_its_factor_and_flags_changed_evidence(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     system, plant = make_plant(monkeypatch)
@@ -234,14 +234,16 @@ def test_scenario_of_a_calibrated_outlook_replaces_it_after_outage_history_chang
     evaluated = incident_scenario(outlook, target, 60, timezone.now())
     assert outlook == before
     assert evaluated.scenario is None
-    replacement = cast(dict[str, Any], evaluated.replacement_result)
-    assert replacement["factor"] == 1
-    assert "calibration_invalidated_by_outage_history" in replacement["quality_flags"]
-    normal = cast(dict[str, Any], outlook["result"])
-    assert replacement["provenance"]["snapshot_id"] == normal["provenance"]["snapshot_id"]
+    assert evaluated.evidence_changed is True
+    normal = cast(dict[str, object], outlook["result"])
+    flagged = with_calibration_evidence(normal, evaluated.evidence_changed)
+    assert flagged["factor"] == 0.5
+    assert "calibration_evidence_changed" in cast(list[str], flagged["quality_flags"])
+    assert flagged["provenance"] == normal["provenance"]
+    assert with_calibration_evidence(flagged, False) == normal
 
 
-def test_invalidated_calibration_and_active_outage_through_the_saved_report(
+def test_the_saved_report_keeps_the_calibration_in_use_for_both_scenarios(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     system, plant, delivery = report_delivery(monkeypatch)
@@ -255,15 +257,16 @@ def test_invalidated_calibration_and_active_outage_through_the_saved_report(
     incident(system, plant, window + timedelta(hours=9), window + timedelta(hours=10))
     outage = incident(system, plant, SLOT - timedelta(hours=2), None)
     tomorrow = cast(list[dict[str, Any]], saved_report_context(delivery)["days"])[1]
-    assert tomorrow["normal"]["provenance"]["calibration_id"] is None
-    assert tomorrow["normal"]["energy_mwh"] == pytest.approx(936)
-    assert "uncalibrated" in tomorrow["normal"]["quality_flags"]
+    assert tomorrow["normal"]["factor"] == 0.5
+    assert tomorrow["normal"]["provenance"]["calibration_id"] == run.pk
+    assert tomorrow["normal"]["energy_mwh"] == pytest.approx(468)
+    assert "calibration_evidence_changed" in tomorrow["normal"]["quality_flags"]
     assert tomorrow["outage_status"] == "estimated"
-    assert tomorrow["outage"]["energy_mwh"] == pytest.approx(468)
+    assert tomorrow["outage"]["energy_mwh"] == pytest.approx(234)
     assert tomorrow["incident_revision_ids"] == [outage.revisions.get().pk]
 
 
-def test_invalidated_calibration_and_active_outage_through_the_forecast_archive(
+def test_a_new_issuance_keeps_the_calibration_in_use_for_both_scenarios(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     system, plant = make_plant(monkeypatch)
@@ -283,11 +286,15 @@ def test_invalidated_calibration_and_active_outage_through_the_forecast_archive(
         item.target_date: item
         for item in prepare_forecast_issuances(snapshot_for(system, day, collected_at=NOW))
     }[day]
-    assert prepared.calibration_id is None
-    assert prepared.payloads["60"]["factor"] == 1
+    assert prepared.factor == 0.5
+    assert prepared.calibration_id == run.pk
+    assert prepared.payloads["60"]["factor"] == 0.5
+    assert "calibration_evidence_changed" in cast(
+        list[str], prepared.payloads["60"]["quality_flags"]
+    )
     scenario = cast(dict[str, Any], prepared.outage_scenarios["60"])
     assert scenario["status"] == "estimated"
     assert scenario["incidents"][0]["id"] == active.pk
-    assert scenario["result"]["factor"] == 1
+    assert scenario["result"]["factor"] == 0.5
     assert scenario["result"]["energy_mwh"] < prepared.payloads["60"]["energy_mwh"]
-    assert "calibration_invalidated_by_outage_history" not in scenario["result"]["quality_flags"]
+    assert "calibration_evidence_changed" in scenario["result"]["quality_flags"]

@@ -7040,6 +7040,9 @@
                     },
                     "effective": {
                         "type": "boolean"
+                    },
+                    "evidence_changed": {
+                        "type": "boolean"
                     }
                 },
                 "required": [
@@ -7048,6 +7051,7 @@
                     "calibration_id",
                     "created_at",
                     "effective",
+                    "evidence_changed",
                     "factor",
                     "origin"
                 ]

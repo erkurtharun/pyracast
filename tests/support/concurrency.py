@@ -76,6 +76,9 @@ def paused_in[T, U](
     step: str,
     holder: Callable[[], T],
     other: Callable[[], U],
+    *,
+    after: bool = False,
+    require_blocking: bool = False,
 ) -> tuple[T, U]:
     # The holder pauses when it calls `owner.step`, keeping every lock it took before; it goes on
     # once the other client waits for one of those locks or has finished.
@@ -84,9 +87,10 @@ def paused_in[T, U](
     pids: dict[str, int] = {}
 
     def pause(*args: object, **kwargs: object) -> object:
+        result = original(*args, **kwargs) if after else None
         paused.set()
         assert resume.wait(timeout=20)
-        return original(*args, **kwargs)
+        return result if after else original(*args, **kwargs)
 
     def run[R](name: str, action: Callable[[], R]) -> R:
         try:
@@ -102,9 +106,10 @@ def paused_in[T, U](
             assert paused.wait(timeout=10)
             reaching = pool.submit(run, "other", other)
             deadline = time.monotonic() + 10
-            while not reaching.done() and not (
-                "other" in pids and _waits_for(pids["holder"], pids["other"])
-            ):
+            while "other" not in pids or not _waits_for(pids["holder"], pids["other"]):
+                if reaching.done():
+                    assert not require_blocking, "The second transaction never blocked."
+                    break
                 assert time.monotonic() < deadline
                 time.sleep(0.02)
         finally:

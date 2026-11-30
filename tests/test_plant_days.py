@@ -37,6 +37,7 @@ from pyracast.plants.models import (
 from pyracast.plants.operations import create_plant
 from pyracast.plants.parameters import PlantParameters
 from pyracast.plants.plant_days import _projected, plant_days
+from pyracast.plants.tracking import MODEL_V1
 from pyracast.regions.models import Region
 from pyracast.regions.operations import submit_region
 from tests.support.automatic_forecast_selection import DAY as REFERENCE_DAY
@@ -1510,7 +1511,7 @@ def test_the_days_scope_admits_120_reads_an_hour() -> None:
 
 def older_sources(system: System, plant: Plant, copies: range) -> None:
     """Older acquisitions behind every forecast day of the window and newer calibration
-    activations whose outage history changed; none of them is selected by a read."""
+    activations fitted with a different transfer model; none is selected by a read."""
     configuration = plant.current_configuration
     assert configuration is not None
     for copy in copies:
@@ -1532,7 +1533,7 @@ def older_sources(system: System, plant: Plant, copies: range) -> None:
             0.7,
             date(2026, 10, 25),
             NOW - timedelta(days=2, minutes=copy),
-            incident_revision_ids=[999_999],
+            transfer_model=MODEL_V1,
         )
 
 

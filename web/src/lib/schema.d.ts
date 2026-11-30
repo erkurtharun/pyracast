@@ -1350,6 +1350,7 @@ export interface components {
             /** Format: date-time */
             created_at: string;
             effective: boolean;
+            evidence_changed: boolean;
         };
         /**
          * @description * `manual` - manual

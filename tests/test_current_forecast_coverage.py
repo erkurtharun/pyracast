@@ -172,13 +172,13 @@ def test_calibrated_power_is_clipped_before_aggregating_source_ownership_pieces(
 
 
 @pytest.mark.parametrize("calibrated", [False, True])
-def test_outage_scenario_and_dropped_calibration_keep_composite_morning(
+def test_outage_scenario_keeps_the_composite_morning_and_the_calibration_in_use(
     monkeypatch: pytest.MonkeyPatch, calibrated: bool
 ) -> None:
     system, plant = make_plant(monkeypatch)
     scope = (system.member, system.tenant.pk, system.region.pk, plant.pk)
-    if calibrated:
-        calibration = ready_run(system, plant)
+    calibration = ready_run(system, plant) if calibrated else None
+    if calibration is not None:
         activate_calibration(*scope, calibration.pk)
     old = publish_snapshot(snapshot_for(system, DAY, power_kw=0.1))
     latest = snapshot_for(system, DAY, power_kw=0.2, collected_at=CURRENT - timedelta(hours=5))
@@ -197,7 +197,7 @@ def test_outage_scenario_and_dropped_calibration_keep_composite_morning(
         available_inverter_mw=None,
         available_export_mw=None,
     )
-    if calibrated:
+    if calibration is not None:
         training_start, _ = local_day_bounds(date(2026, 11, 4), system.binding.timezone)
         save_incident(
             *scope,
@@ -213,24 +213,27 @@ def test_outage_scenario_and_dropped_calibration_keep_composite_morning(
     outlook = plant_outlook(*scope, target_date=DAY, resolution_minutes=60)
     normal = cast(dict[str, Any], outlook["result"])
     affected = cast(dict[str, Any], outlook["outage_scenario"])["result"]
-    assert normal["energy_mwh"] == pytest.approx(487.5)
-    assert normal["factor"] == 1
-    assert normal["intervals"][9]["mean_power_mw"] == pytest.approx(13)
-    assert affected["intervals"][9]["mean_power_mw"] == pytest.approx(13)
+    factor = 0.5 if calibrated else 1
+    assert normal["energy_mwh"] == pytest.approx(487.5 * factor)
+    assert normal["factor"] == affected["factor"] == factor
+    assert normal["intervals"][9]["mean_power_mw"] == pytest.approx(13 * factor)
+    assert affected["intervals"][9]["mean_power_mw"] == pytest.approx(13 * factor)
     assert affected["intervals"][9]["source_snapshot_ids"] == [old.pk]
-    assert affected["intervals"][13]["mean_power_mw"] == pytest.approx(13)
+    assert affected["intervals"][13]["mean_power_mw"] == pytest.approx(13 * factor)
     assert affected["intervals"][13]["source_snapshot_ids"] == [latest.pk]
-    assert affected["energy_mwh"] == pytest.approx(331.5)
+    assert affected["energy_mwh"] == pytest.approx(331.5 * factor)
     assert affected["daylight"]["complete"] is normal["daylight"]["complete"] is True
     assert affected["daylight"]["windows"] == normal["daylight"]["windows"]
     assert 0 < affected["daylight"]["energy_mwh"] < normal["daylight"]["energy_mwh"]
     assert affected["provenance"]["selection_policy"] == "latest-forecast-coverage-v2"
     for key in ("source_snapshots", "source_segments", "source_intervals"):
         assert affected["provenance"][key] == normal["provenance"][key]
-    if calibrated:
-        assert outlook["calibration_id"] is None
-        assert "uncalibrated" in normal["quality_flags"]
-        assert normal["provenance"]["calibration_assessment"] == "uncalibrated"
+    if calibration is not None:
+        assert outlook["calibration_id"] == calibration.pk
+        assert "uncalibrated" not in normal["quality_flags"]
+        assert "calibration_evidence_changed" in normal["quality_flags"]
+        assert "calibration_evidence_changed" in affected["quality_flags"]
+        assert normal["provenance"]["calibration_assessment"] == calibration.assessment
 
 
 def test_a_chosen_forecast_stays_on_its_saved_record_without_vintage_composition(

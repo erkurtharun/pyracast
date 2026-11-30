@@ -18,6 +18,7 @@ from pyracast.incidents.models import (
     IncidentRevision,
     PlantIncident,
 )
+from pyracast.plants.incident_policy import incident_period
 from pyracast.plants.models import Plant, PlantConfiguration
 from pyracast.plants.preparation import incidents_changed
 from pyracast.regions.models import Region
@@ -121,11 +122,20 @@ def _validate_end(start: datetime, end: datetime, now: datetime) -> None:
 
 
 def _write(row: PlantIncident, actor: User) -> PlantIncident:
+    previous = (
+        PlantIncident.objects.values_list("starts_at", "ends_at", "cancelled_at").get(
+            pk=row.pk, plant_id=row.plant_id
+        )
+        if row.pk is not None
+        else None
+    )
     row.save()
     IncidentRevision.objects.create(
         incident=row, revision=row.revision, snapshot=_snapshot(row), actor=actor
     )
-    incidents_changed(row.plant_id)
+    before = incident_period(*previous) if previous is not None else None
+    if before != incident_period(row.starts_at, row.ends_at, row.cancelled_at):
+        incidents_changed(row.plant_id)
     return row
 
 

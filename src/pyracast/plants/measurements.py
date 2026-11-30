@@ -25,6 +25,7 @@ from pyracast.metering.models import (
     EpiasSnapshot,
 )
 from pyracast.plants.forecast_sources import compose_snapshots
+from pyracast.plants.incident_policy import ExcludedPeriods
 from pyracast.plants.measurement_policy import (
     MEASUREMENT_POLICY as MEASUREMENT_POLICY,
 )
@@ -436,7 +437,7 @@ def selection_fingerprint(
     configuration: PlantConfiguration,
     rows: list[Measurement],
     cutoff: datetime,
-    incident_revision_ids: list[int] | None = None,
+    excluded_periods: ExcludedPeriods = (),
     *,
     policy: str = MEASUREMENT_POLICY,
 ) -> tuple[str, dict[str, object]]:
@@ -497,7 +498,9 @@ def selection_fingerprint(
         "configuration": configuration.pk,
         "rows": values,
         "reference": reference_content,
-        "incident_revision_ids": incident_revision_ids or [],
+        "excluded_periods": [
+            (start.isoformat(), end.isoformat()) for start, end in excluded_periods
+        ],
     }
     digest = hashlib.sha256(
         json.dumps(payload, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()

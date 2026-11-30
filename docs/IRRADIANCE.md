@@ -316,8 +316,10 @@ promotion are in [calibration-activation](flows/calibration-activation.md) and
   declared curtailment fall out; low output alone never implies an outage.
 - An incident overlapping any part of a meter interval excludes that interval
   (`exclude-whole-overlapping-meter-interval-v1`), so the coverage rule can exclude the day.
-  Incident revision IDs are pinned; a later correction keeps the fit's evidence but blocks its
-  activation. Incident effects are never folded into the multiplier.
+  Revision IDs are pinned for replay. For evidence checks and fingerprints, the outage periods
+  are clipped to the run's window and overlapping or touching periods are merged. A changed set
+  supersedes open runs and blocks unused candidates from activation. The calibration in use
+  keeps its factor. Incident effects are never folded into the multiplier.
 - The reference is Solcast estimated actuals, never archived forecasts. The matching pool holds at
   most 60 calendar days ending on the latest recorded completed day; training uses the valid days
   within the 30 calendar days before the final holdout (`recent-calendar-days-v1`). Each day uses
@@ -436,9 +438,10 @@ The latest matched day's status and ratio are reported separately; without enoug
 diagnosis or a capacity estimate; the thresholds are engineering guards.
 
 A plant outlook carries it as `production_diagnostic` only for a `forecast` result without
-a frozen scenario, on a day not yet ended, when the run's configuration, production
-identity, incidents, factor and transfer model still apply and its latest matched day is before
-today; it is `stale` when that day is more than two days before today. The diagnostic changes
+a frozen scenario, on a day not yet ended, when the run's configuration, production identity,
+factor and transfer model still apply and the excluded periods in its window are unchanged.
+Its latest matched day must be before today, and the diagnostic is `stale` when that day is more
+than two days before today. The diagnostic changes
 neither forecast power nor any capacity; only reported operating limits drive the outage scenario.
 
 ## Forecast evaluation

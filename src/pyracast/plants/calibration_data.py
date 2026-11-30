@@ -16,7 +16,6 @@ from pyracast.forecasts.models import CollectionEndpoint, ForecastSnapshot
 from pyracast.irradiance import local_day_bounds
 from pyracast.plants.availability import actual_power_intervals
 from pyracast.plants.forecasting import power_limit
-from pyracast.plants.incident_policy import incidents_unchanged
 from pyracast.plants.measurements import (
     Measurement,
     production_identity_current,
@@ -477,8 +476,7 @@ def _comparison_calibration(run: CalibrationRun, model: str) -> CalibrationRun |
     if activation is None or activation.calibration is None:
         return None
     if (
-        not incidents_unchanged(activation.calibration, run.cutoff_at)
-        or not production_identity_current(activation.calibration)
+        not production_identity_current(activation.calibration)
         or recorded_transfer(activation.calibration) != model
     ):
         return None

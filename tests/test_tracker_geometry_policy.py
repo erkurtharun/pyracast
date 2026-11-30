@@ -202,7 +202,7 @@ def test_an_outage_scenario_replays_the_version_recorded_in_its_forecast(
     assert under_v1["status"] == "estimated"
 
 
-def test_a_forecast_whose_calibration_an_outage_invalidated_is_replaced_under_its_version(
+def test_an_outage_scenario_keeps_the_outlooks_geometry_version_when_evidence_changes(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     system, plant, configuration = _tracking_plant(monkeypatch)
@@ -210,25 +210,23 @@ def test_a_forecast_whose_calibration_an_outage_invalidated_is_replaced_under_it
     first = _calibration(system, plant, MODEL_V1)
     _activate(system, plant, first)
     snapshot = snapshot_for(system, DAY, collected_at=NOW)
+    normal = _new_payload(configuration, snapshot, first, DAY, 60)
     outlook = {
         "plant_id": plant.pk,
         "configuration_id": configuration.pk,
         "calibration_id": first.pk,
-        "result": _new_payload(configuration, snapshot, first, DAY, 60),
+        "result": normal,
     }
     window, _ = local_day_bounds(first.window_end, system.binding.timezone)
     incident(system, plant, window + timedelta(hours=9), window + timedelta(hours=10))
     incident(system, plant, NOW - timedelta(hours=1), None)
     under_v1 = incident_scenario(outlook, DAY, 60, NOW)
-    replacement = cast(dict[str, Any], under_v1.replacement_result)
     scenario = cast(dict[str, Any], under_v1.scenario)
-    assert "calibration_invalidated_by_outage_history" in replacement["quality_flags"]
-    assert replacement["model_version"] == scenario["result"]["model_version"] == MODEL_V1
-    assert replacement["factor"] == scenario["result"]["factor"] == 1
-    uncalibrated_v1 = _new_payload(configuration, snapshot, None, DAY, 60)
-    assert _powers(replacement) == _powers(uncalibrated_v1)
+    assert under_v1.evidence_changed is True
+    assert "calibration_evidence_changed" in scenario["result"]["quality_flags"]
+    assert normal["model_version"] == scenario["result"]["model_version"] == MODEL_V1
+    assert normal["factor"] == scenario["result"]["factor"] == first.factor
     _default(monkeypatch, MODEL_V2)
-    assert _powers(_new_payload(configuration, snapshot, None, DAY, 60)) != _powers(uncalibrated_v1)
     assert incident_scenario(outlook, DAY, 60, NOW) == under_v1
 
 

@@ -110,7 +110,7 @@ sequenceDiagram
 | `accounts_membership`, `auth_user`, `account_emailaddress` | R | One statement per transaction (`recipients.workspaces`): every membership of the workspace with its account's activity, administrator flag, primary and verified addresses; the list, the members of each address and placement derive from it. Read only when the list needs people (`recipients.reads_people`: inclusion, ties, or a schedule not sent hidden) |
 | `forecasts_forecastsnapshot`, `forecasts_forecastresult` | R | Eligible saved forecasts and `daily_payloads` for today and tomorrow |
 | `forecasts_collectionjob`, `forecasts_collectionschedule` | R | Whether the slot's collection is still running or due |
-| `plants_plant`, `plants_plantconfiguration`, `plants_calibrationactivation`, `plants_calibrationrun`, `plants_plantevent`, `metering_epiassnapshot`, `metering_epiascollectionjob`, `incidents_incidentrevision` | R | Electrical report at the slot cutoff: configuration, active calibration and its production evidence, outages |
+| `plants_plant`, `plants_plantconfiguration`, `plants_calibrationactivation`, `plants_calibrationrun`, `plants_plantevent`, `metering_epiassnapshot`, `metering_epiascollectionjob`, `incidents_incidentrevision` | R | Electrical report at the slot cutoff: configuration, active calibration and its production evidence, outages. Both report days use the same check for changes to the active calibration's excluded outage periods. |
 | `forecasts_dispatcherstatus` | W | Phase `notifications` attempt, success and error type (`orchestration/dispatcher.py` `record_dispatch_phase`) |
 
 ## Authorization

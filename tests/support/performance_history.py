@@ -9,6 +9,7 @@ from pyracast.plants.models import (
     PlantConfiguration,
     ProductionObservation,
 )
+from pyracast.plants.tracking import MODEL_V1
 from tests.support.domain import NOW, System
 from tests.support.forecast_performance import publish
 from tests.support.plant_operations import half_hours, snapshot_for
@@ -48,7 +49,7 @@ def activated_calibration(
     first_training_day: date,
     activated_at: datetime,
     *,
-    incident_revision_ids: list[int] | None = None,
+    transfer_model: str | None = None,
 ) -> CalibrationRun:
     run = CalibrationRun.objects.create(
         plant_id=configuration.plant_id,
@@ -65,8 +66,8 @@ def activated_calibration(
             "training_day_dates": [
                 (first_training_day + timedelta(days=offset)).isoformat() for offset in range(7)
             ]
-        },
-        incident_revision_ids=incident_revision_ids or [],
+        }
+        | ({"transfer_model": transfer_model} if transfer_model is not None else {}),
     )
     CalibrationRun.objects.filter(pk=run.pk).update(created_at=activated_at)
     activation = CalibrationActivation.objects.create(
@@ -101,7 +102,7 @@ def _observations(
 
 def performance_history(system: System, plant: Plant) -> tuple[dict[int, str], dict[int, str]]:
     """Six past days mixing legacy, composed and competing reference sources, archived
-    forecasts, three activations (one invalidated by its outage history) and gaps; returns
+    forecasts, three activations (one fitted with a different transfer model) and gaps; returns
     snapshot and calibration labels by id."""
     configuration = plant.current_configuration
     assert configuration is not None
@@ -118,7 +119,7 @@ def performance_history(system: System, plant: Plant) -> tuple[dict[int, str], d
         0.7,
         date(2026, 10, 25),
         NOW - timedelta(days=2),
-        incident_revision_ids=[999_999],
+        transfer_model=MODEL_V1,
     )
     calibrations = {early.pk: "early", late.pk: "late", stale.pk: "stale"}
     for offset, power in enumerate((0.35, 0.42, 0.5, 0.31, 0.45, 0.38)):
