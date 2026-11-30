@@ -3,7 +3,7 @@ from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta, timezone, tzinfo
 from math import isfinite
 from typing import Literal
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from zoneinfo import ZoneInfo
 
 import numpy as np
@@ -35,6 +35,7 @@ from tests.support.open_blend import (
 
 VERSION = "open-blend-v2"
 type Forecast = Callable[[str, MethodInput], MethodOutput]
+type IrradianceField = Literal["ghi", "dni", "dhi"]
 
 
 @pytest.fixture(scope="module")
@@ -173,6 +174,16 @@ def test_an_issued_day_keeps_zero_night_hours_without_weather(
     assert [(hour.power_mw, hour.source) for hour in actual.hours[-3:]] == [(0, "blend")] * 3
 
 
+def _assert_chain_received_irradiance(
+    plant_chain: Mock, hour: WeatherHour, field: IrradianceField, value: float
+) -> None:
+    start = np.datetime64(hour.start.astimezone(UTC).replace(tzinfo=None), "s")
+    assert any(
+        np.any((weather.starts == start) & (getattr(weather, field) == value))
+        for _, _, weather, _ in (call.args for call in plant_chain.call_args_list)
+    )
+
+
 @pytest.mark.parametrize(
     ("run_group", "field"),
     [
@@ -186,7 +197,7 @@ def test_negative_night_irradiance_reaches_the_chain_and_preserves_the_forecast(
     run_forecast: Forecast,
     full_inputs: MethodInput,
     run_group: Literal["runs", "history"],
-    field: Literal["ghi", "dni", "dhi"],
+    field: IrradianceField,
 ) -> None:
     run, *other_runs = full_inputs.runs if run_group == "runs" else full_inputs.history
     hour, *later_hours = run.hours
@@ -210,23 +221,23 @@ def test_negative_night_irradiance_reaches_the_chain_and_preserves_the_forecast(
         actual = run_forecast(VERSION, with_irradiance(negative))
 
     assert actual == expected
-    start = np.datetime64(hour.start.replace(tzinfo=None), "s")
-    assert any(
-        np.any((weather.starts == start) & (getattr(weather, field) == negative))
-        for _, _, weather, _ in (call.args for call in plant_chain.call_args_list)
-    )
+    _assert_chain_received_irradiance(plant_chain, hour, field, negative)
 
 
-def test_negative_daylight_ghi_keeps_hourly_forecasts_within_the_export_limit(
+def test_negative_daylight_ghi_reaches_the_chain_and_keeps_hourly_power_bounded(
     run_forecast: Forecast, full_inputs: MethodInput
 ) -> None:
     run, *other_runs = full_inputs.runs
     noon = 12
-    hours = (*run.hours[:noon], replace(run.hours[noon], ghi_wm2=-12.0), *run.hours[noon + 1 :])
+    negative = -12.0
+    hour = replace(run.hours[noon], ghi_wm2=negative)
+    hours = (*run.hours[:noon], hour, *run.hours[noon + 1 :])
     inputs = replace(full_inputs, runs=(replace(run, hours=hours), *other_runs))
 
-    actual = run_forecast(VERSION, inputs)
+    with patch.object(chain, "hourly_chain", wraps=chain.hourly_chain) as plant_chain:
+        actual = run_forecast(VERSION, inputs)
 
+    _assert_chain_received_irradiance(plant_chain, hour, "ghi", negative)
     for day, target in zip(actual.days, inputs.target_days, strict=True):
         export_limit = next(
             facts.export_limit_mw
@@ -234,10 +245,11 @@ def test_negative_daylight_ghi_keeps_hourly_forecasts_within_the_export_limit(
             if facts.first_day <= target
         )
         assert len(day.hours) == len(run.hours)
-        for hour in day.hours:
-            assert hour.power_mw is None or (
-                isfinite(hour.power_mw) and 0 <= hour.power_mw <= export_limit
-            )
+        for forecast_hour in day.hours:
+            power = forecast_hour.power_mw
+            assert power is not None
+            assert isfinite(power)
+            assert 0 <= power <= export_limit
 
 
 def test_null_daylight_weather_keeps_the_run_and_leaves_the_hour_missing(
