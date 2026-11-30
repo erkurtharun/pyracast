@@ -35,7 +35,7 @@ LAYERS: tuple[tuple[str, ...], ...] = (
     ("connections",),
     ("calculation", "forecasts"),
     ("plants",),
-    ("incidents", "metering"),
+    ("hosted_weather", "incidents", "metering"),
     ("change_requests", "notifications"),
     ("trash", "purge_warning", "retention", "erasure"),
     ("orchestration",),
@@ -261,3 +261,21 @@ def test_function_level_imports_are_only_the_listed_cycle_breakers() -> None:
 
 def test_pure_modules_import_no_framework() -> None:
     assert framework_imports_in_pure_modules() == set()
+
+
+def test_hosted_inputs_do_not_enter_customer_paths() -> None:
+    modules = dict(_modules())
+    scripts = PACKAGE.parents[1] / "scripts"
+    trees = [
+        *modules.items(),
+        *(
+            (path.stem, ast.parse(path.read_text(encoding="utf-8")))
+            for path in scripts.glob("*.py")
+        ),
+    ]
+    for source, tree in trees:
+        for target, _ in _internal(tree, set(modules)):
+            if target.split(".")[0] == "hosted_weather":
+                assert source.split(".")[0] == "hosted_weather"
+            if target.split(".")[0] == "openmeteo":
+                assert source.split(".")[0] in {"openmeteo", "hosted_weather", "openmeteo_fetch"}

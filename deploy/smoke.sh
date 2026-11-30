@@ -23,6 +23,7 @@ PGPASSWORD=smoke-app
 PYRACAST_RABBITMQ_URL=amqp://pyracast:smoke-broker@rabbitmq:5672/%2F
 PYRACAST_EMAIL_HOST=smtp.example.com
 PYRACAST_FROM_EMAIL=smoke@example.com
+PYRACAST_OPENMETEO_API_KEY=smoke-openmeteo-key-not-real
 ENV
 printf 'RABBITMQ_DEFAULT_USER=pyracast\nRABBITMQ_DEFAULT_PASS=smoke-broker\n' > "$BROKER_ENV_FILE"
 printf 'POSTGRES_PASSWORD=smoke-bootstrap-only\n' > "$DATABASE_ENV_FILE"
@@ -144,6 +145,10 @@ no_broker=("${compose[@]}" run --rm -T --no-deps --env PYRACAST_RABBITMQ_URL=)
 refused=0
 deploy_check=$("${no_broker[@]}" migrate pyracast check --deploy --fail-level WARNING 2>&1) || refused=$?
 [[ $refused != 0 && $deploy_check == *background.E001* ]]
+no_weather_key=("${compose[@]}" run --rm -T --no-deps --env PYRACAST_OPENMETEO_API_KEY=)
+refused=0
+deploy_check=$("${no_weather_key[@]}" migrate pyracast check --deploy --fail-level WARNING 2>&1) || refused=$?
+[[ $refused != 0 && $deploy_check == *hosted_weather.E001* ]]
 refused=0
 missing_broker=$("${no_broker[@]}" worker 2>&1) || refused=$?
 [[ $refused != 0 && $missing_broker == *PYRACAST_RABBITMQ_URL* ]]

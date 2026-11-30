@@ -1,4 +1,5 @@
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 import httpx
 import pytest
@@ -29,6 +30,56 @@ from tests.support.openmeteo import (
 POINT = Point(39, 35)
 HISTORY = HourWindow(HISTORY_START, HISTORY_END)
 FORECAST = HourWindow(FORECAST_START, FORECAST_END)
+HOSTED_FIXTURES = Path(__file__).parent / "fixtures" / "hosted_weather"
+
+
+@pytest.mark.parametrize(
+    ("model", "run", "missing_counts"),
+    [
+        (Model.ECMWF_IFS025, datetime(2026, 11, 29, tzinfo=UTC), {Variable.SHORTWAVE_RADIATION: 1}),
+        (
+            Model.ECMWF_AIFS025_SINGLE,
+            datetime(2026, 11, 29, tzinfo=UTC),
+            {Variable.SHORTWAVE_RADIATION: 3},
+        ),
+        (
+            Model.ICON_GLOBAL,
+            datetime(2026, 6, 11, tzinfo=UTC),
+            {Variable.SHORTWAVE_RADIATION: 72, Variable.WIND_SPEED_10M: 72},
+        ),
+        (
+            Model.GFS_GLOBAL,
+            datetime(2026, 6, 11, tzinfo=UTC),
+            {Variable.TEMPERATURE_2M: 72, Variable.WIND_SPEED_10M: 72},
+        ),
+    ],
+)
+def test_named_run_returns_recorded_hours_and_lists_provider_nulls(
+    model: Model, run: datetime, missing_counts: dict[Variable, int]
+) -> None:
+    fixture = HOSTED_FIXTURES / f"run-{model}-{run:%Y-%m-%dT%H%M}.json"
+    window = HourWindow(run, run + timedelta(hours=72))
+    result = fetch_run(
+        access_for("", production=False),
+        model,
+        POINT,
+        run,
+        window,
+        now=clock,
+        transport=httpx.MockTransport(lambda _: httpx.Response(200, content=fixture.read_bytes())),
+    )
+
+    assert isinstance(result, ModelSeries)
+    assert len(result.hours) == 72
+    assert result.hours[0].start == run
+    assert result.hours[-1].end == window.end
+    for variable, count in missing_counts.items():
+        assert [cell.hour_start for cell in result.missing if cell.variable == variable] == [
+            run + timedelta(hours=index) for index in range(count)
+        ]
+        assert [hour.start for hour in result.hours if hour.values[variable] is None] == [
+            run + timedelta(hours=index) for index in range(count)
+        ]
 
 
 @pytest.mark.parametrize("model", list(Model))

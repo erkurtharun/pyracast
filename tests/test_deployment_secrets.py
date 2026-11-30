@@ -37,6 +37,7 @@ RUNTIME = {
     "PGUSER": "pyracast_app",
     "PGPASSWORD": "app",
     "RABBITMQ_DEFAULT_PASS": "broker",
+    "PYRACAST_OPENMETEO_API_KEY": RUNTIME_SECRET["PYRACAST_OPENMETEO_API_KEY"],
 }
 DATABASE = {"POSTGRES_PASSWORD": "admin"}
 
@@ -60,6 +61,7 @@ def test_runtime_separates_broker_credentials_and_preserves_literals(tmp_path: P
                 "PGUSER": "runtime",
                 "PGPASSWORD": "password",
                 "RABBITMQ_DEFAULT_PASS": "broker@pass/$",
+                "PYRACAST_OPENMETEO_API_KEY": RUNTIME_SECRET["PYRACAST_OPENMETEO_API_KEY"],
             }
         ),
     )
@@ -79,6 +81,14 @@ def test_the_deployment_check_proof_reads_the_runtime_environment_this_helper_wr
 def test_runtime_rejects_missing_credentials() -> None:
     with pytest.raises(ValueError, match="missing required"):
         runtime_files({"PGUSER": "runtime"})
+
+
+def test_runtime_preparation_refuses_a_secret_without_the_paid_weather_key() -> None:
+    runtime = dict(RUNTIME_SECRET)
+    del runtime["PYRACAST_OPENMETEO_API_KEY"]
+
+    with pytest.raises(ValueError, match="missing required"):
+        runtime_files(runtime)
 
 
 def test_migration_secret_cannot_override_application_configuration(tmp_path: Path) -> None:

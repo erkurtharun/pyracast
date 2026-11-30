@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 
 from deploy import host_secrets
+from tests.support.runtime_environment import RUNTIME_SECRET
 
 FILES = ("runtime.json", "migration.json", "database.json")
 
@@ -46,11 +47,23 @@ def printed(capsys: pytest.CaptureFixture[str]) -> str:
     return output.out + output.err
 
 
+def test_runtime_secret_check_names_the_missing_paid_weather_key() -> None:
+    runtime = dict(RUNTIME_SECRET)
+    del runtime["PYRACAST_OPENMETEO_API_KEY"]
+
+    assert host_secrets.runtime_problems(runtime) == [
+        "runtime.json: PYRACAST_OPENMETEO_API_KEY is missing."
+    ]
+
+
 @pytest.fixture
 def created(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, generated: list[str]) -> Path:
     monkeypatch.setattr("builtins.input", answer("smtp", "", "smtp.example.com", "mailer"))
     monkeypatch.setattr(getpass, "getpass", lambda _prompt: "smtp-password")
     assert run(tmp_path, "create") == 0
+    runtime = read(tmp_path, "runtime.json")
+    runtime["PYRACAST_OPENMETEO_API_KEY"] = RUNTIME_SECRET["PYRACAST_OPENMETEO_API_KEY"]
+    host_secrets.replace(tmp_path / "runtime.json", runtime)
     return tmp_path
 
 
