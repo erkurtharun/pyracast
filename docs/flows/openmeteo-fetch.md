@@ -6,26 +6,57 @@ the clock used to timestamp request records. The client has no schedule or stora
 
 ## Entry points
 
-The operator command is the current entry point.
-
-```sh
-uv run --locked python scripts/openmeteo_fetch.py --model icon_global --point 39.0,35.0 --start 2026-11-30T12:00Z --end 2026-12-01T12:00Z
-```
-
-Use a current window for newest data. The command calls `fetch_newest` by default. Add `--lead N`
-for `fetch_by_lead` or `--run ISO` for `fetch_run`.
+- Command: `uv run --locked python scripts/openmeteo_fetch.py --model M --point LAT,LON --start ISO --end ISO [--lead N | --run ISO]` (`main`). It calls `fetch_newest` by default, `fetch_by_lead` for `--lead` 1–7, or `fetch_run` for `--run`.
+- Library: `pyracast.openmeteo.fetch.fetch_newest`, `fetch_by_lead` and `fetch_run`. `pyracast.openmeteo.access` provides `configured_access`, the sole constructor for later callers, and `paid_mode_problem`. Outside tests, only the script imports the package. Production code does not import it yet.
+- Actor: an operator at a shell. No screen, endpoint, worker, scheduler or job calls it.
 
 ## Sequence
 
-`configured_access()` selects paid mode on the customer hosts when
-`PYRACAST_OPENMETEO_API_KEY` has a valid key. With `DEBUG` enabled, an empty key selects the public
-hosts. Deployment starts without a weather fetch and the key is optional at startup.
+```mermaid
+flowchart TD
+    Preflight["Prepare access and inputs before fetching"] --> Access["configured_access calls access_for"]
+    Preflight --> Inputs["Validate Point and HourWindow"]
+    Access -->|"trimmed key outside A-Z a-z 0-9 - . _ ~ in either mode"| InvalidKey["Raise invalid_api_key"]
+    Access -->|"empty key in production"| PaidRequired["Raise paid_mode_required"]
+    Inputs -->|"coordinates out of range, naive or off-hour time, non-UTC timezone, or end at or before start"| InvalidValue["Raise ValueError"]
+    Inputs -->|"window over 336 hours"| TooHeavy["Raise request_too_heavy"]
+    Access --> Fetch{"Fetch function once access and inputs are valid"}
+    Inputs --> Fetch
 
-| Function | Query |
-| --- | --- |
-| `fetch_newest` | Read each domain's run metadata, then fetch the exact window. If a required value is missing, return `IncompleteSeries` with the metadata and forecast requests made so far. For a complete forecast, read each domain's metadata again and retain the observed initialization and availability times. Use `known` when both initialization times agree, `changed` when they differ, and `unknown` when either is absent. GFS has two domains. |
-| `fetch_by_lead` | Query Previous Runs for a lead of 1–7 days and strip the lead suffix from returned variable names. |
-| `fetch_run` | Query Single Runs by UTC initialization. The endpoint accepts `forecast_hours` starting at initialization. Validate every requested stamp through the last stamp, then retain the window. |
+    Fetch -->|"fetch_newest"| Before["Read metadata on the forecast host for each domain (two for GFS)"]
+    Before --> Forecast["Fetch the window on the forecast host"]
+    Forecast --> NewestRequired{"Any missing required value?"}
+    NewestRequired -->|"yes, skip the second metadata read"| Incomplete["Return IncompleteSeries with the requests made so far"]
+    NewestRequired -->|"no"| After["Read metadata again on the forecast host for each domain"]
+    After --> Compare["Compare initialization per domain: equal is known, different is changed, either absent is unknown. Keep observed initialization and availability times."]
+    Compare --> Complete["Return ModelSeries"]
+
+    Fetch -->|"fetch_by_lead"| Lead["Validate integer lead"]
+    Lead -->|"lead outside 1–7 or not an integer"| InvalidValue
+    Lead --> Previous["Request the window on the previous-runs host with _previous_day#60;N#62; suffixes"]
+    Previous --> Strip["Strip lead suffixes from variable names. Set runs to None for a complete series."]
+
+    Fetch -->|"fetch_run"| Run["Validate UTC run and count stamps from run through window end"]
+    Run -->|"run not a whole UTC hour or after window start"| InvalidValue
+    Run -->|"run prefix plus window over 336 hours"| TooHeavy
+    Run --> Single["Request the single-runs host with run and forecast_hours from run through window end"]
+    Single --> Slice["Check the whole axis from run, then keep only the window"]
+
+    Strip --> Required{"Any missing required value?"}
+    Slice --> Required
+    Required -->|"yes"| Incomplete
+    Required -->|"no"| Complete
+
+    Before -.-> RequestError["Any GET: one attempt, no redirects followed. Raise classified OpenMeteoError for transport, status, size, schema or echoed-key failure."]
+    Forecast -.-> RequestError
+    After -.-> RequestError
+    Previous -.-> RequestError
+    Single -.-> RequestError
+```
+
+`configured_access()` selects paid mode on the customer hosts with a valid
+`PYRACAST_OPENMETEO_API_KEY`. With `DEBUG` enabled, an empty key selects the public hosts.
+The key is optional at startup, which makes no weather request.
 
 The command prints JSON with mode, requests, run observations, grid cell, hour count, missing
 cells and per-variable minima and maxima. It exits 0 for complete data and 1 for incomplete data.
