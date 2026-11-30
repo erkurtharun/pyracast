@@ -2,6 +2,8 @@ from collections.abc import Callable
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta, timezone, tzinfo
 from math import isfinite
+from typing import Literal
+from unittest.mock import patch
 from zoneinfo import ZoneInfo
 
 import numpy as np
@@ -171,6 +173,73 @@ def test_an_issued_day_keeps_zero_night_hours_without_weather(
     assert [(hour.power_mw, hour.source) for hour in actual.hours[-3:]] == [(0, "blend")] * 3
 
 
+@pytest.mark.parametrize(
+    ("run_group", "field"),
+    [
+        ("runs", "ghi"),
+        ("runs", "dni"),
+        ("runs", "dhi"),
+        ("history", "ghi"),
+    ],
+)
+def test_negative_night_irradiance_reaches_the_chain_and_preserves_the_forecast(
+    run_forecast: Forecast,
+    full_inputs: MethodInput,
+    run_group: Literal["runs", "history"],
+    field: Literal["ghi", "dni", "dhi"],
+) -> None:
+    run, *other_runs = full_inputs.runs if run_group == "runs" else full_inputs.history
+    hour, *later_hours = run.hours
+    negative = -12.0
+
+    def with_irradiance(value: float) -> MethodInput:
+        changed_hour = replace(
+            hour,
+            ghi_wm2=value if field == "ghi" else hour.ghi_wm2,
+            dni_wm2=value if field == "dni" else hour.dni_wm2,
+            dhi_wm2=value if field == "dhi" else hour.dhi_wm2,
+        )
+        runs = (replace(run, hours=(changed_hour, *later_hours)), *other_runs)
+        if run_group == "runs":
+            return replace(full_inputs, runs=runs)
+        return replace(full_inputs, history=runs)
+
+    expected = run_forecast(VERSION, with_irradiance(0.0))
+
+    with patch.object(chain, "hourly_chain", wraps=chain.hourly_chain) as plant_chain:
+        actual = run_forecast(VERSION, with_irradiance(negative))
+
+    assert actual == expected
+    start = np.datetime64(hour.start.replace(tzinfo=None), "s")
+    assert any(
+        np.any((weather.starts == start) & (getattr(weather, field) == negative))
+        for _, _, weather, _ in (call.args for call in plant_chain.call_args_list)
+    )
+
+
+def test_negative_daylight_ghi_keeps_hourly_forecasts_within_the_export_limit(
+    run_forecast: Forecast, full_inputs: MethodInput
+) -> None:
+    run, *other_runs = full_inputs.runs
+    noon = 12
+    hours = (*run.hours[:noon], replace(run.hours[noon], ghi_wm2=-12.0), *run.hours[noon + 1 :])
+    inputs = replace(full_inputs, runs=(replace(run, hours=hours), *other_runs))
+
+    actual = run_forecast(VERSION, inputs)
+
+    for day, target in zip(actual.days, inputs.target_days, strict=True):
+        export_limit = next(
+            facts.export_limit_mw
+            for facts in reversed(inputs.plant.facts_by_date)
+            if facts.first_day <= target
+        )
+        assert len(day.hours) == len(run.hours)
+        for hour in day.hours:
+            assert hour.power_mw is None or (
+                isfinite(hour.power_mw) and 0 <= hour.power_mw <= export_limit
+            )
+
+
 def test_null_daylight_weather_keeps_the_run_and_leaves_the_hour_missing(
     run_forecast: Forecast, full_inputs: MethodInput
 ) -> None:
@@ -303,9 +372,9 @@ def refusal_inputs() -> dict[str, MethodInput]:
         "off-hour meter": meter_hour(replace(meter, start=meter.start + timedelta(microseconds=1))),
         "negative meter": meter_hour(replace(meter, energy_mwh=-0.1)),
         "non-finite meter": meter_hour(replace(meter, energy_mwh=float("nan"))),
-        "negative ghi": weather(replace(hour, ghi_wm2=-1.0)),
+        "non-finite ghi": weather(replace(hour, ghi_wm2=float("nan"))),
         "non-finite dni": weather(replace(hour, dni_wm2=float("inf"))),
-        "negative dhi": weather(replace(hour, dhi_wm2=-1.0)),
+        "non-finite dhi": weather(replace(hour, dhi_wm2=float("-inf"))),
         "non-finite temperature": weather(replace(hour, temperature_c=float("nan"))),
         "non-finite wind": weather(replace(hour, wind_speed_ms=float("-inf"))),
         "unsorted facts": plant_facts(replace(facts, first_day=first_target), facts),
@@ -351,9 +420,9 @@ def refusal_inputs() -> dict[str, MethodInput]:
         ("off-hour meter", "Meter hour must start on a whole UTC hour"),
         ("negative meter", "Meter energy must be finite and non-negative"),
         ("non-finite meter", "Meter energy must be finite and non-negative"),
-        ("negative ghi", "Radiation must be finite and non-negative"),
-        ("non-finite dni", "Radiation must be finite and non-negative"),
-        ("negative dhi", "Radiation must be finite and non-negative"),
+        pytest.param("non-finite ghi", "^Radiation must be finite$", id="non-finite-ghi"),
+        pytest.param("non-finite dni", "^Radiation must be finite$", id="non-finite-dni"),
+        pytest.param("non-finite dhi", "^Radiation must be finite$", id="non-finite-dhi"),
         ("non-finite temperature", "Temperature and wind must be finite"),
         ("non-finite wind", "Temperature and wind must be finite"),
         ("unsorted facts", "Dated facts must be strictly increasing"),

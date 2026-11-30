@@ -124,6 +124,23 @@ def test_missing_input_blanks_only_its_hour(daytime_weather: HourlyWeather, fiel
     np.testing.assert_array_equal(result.clear_mw[1], complete.clear_mw[1])
 
 
+@pytest.mark.parametrize("field", ["ghi", "dni", "dhi"])
+def test_negative_irradiance_yields_finite_nonnegative_power(
+    daytime_weather: HourlyWeather, field: str
+) -> None:
+    from pyracast.forecast_method.chain import hourly_chain
+    from pyracast.forecast_method.contract import Site, TrackerParams
+
+    column = getattr(daytime_weather, field).copy()
+    column[0] = -12.0
+    weather = replace(daytime_weather, **{field: column})
+
+    result = hourly_chain(Site(39, 35, 1000), TrackerParams(), weather, np.full(2, 100.0))
+
+    assert np.isfinite(result.power_mw[0]).all()
+    assert (result.power_mw[0] >= 0).all()
+
+
 def test_missing_wind_uses_one_metre_per_second(daytime_weather: HourlyWeather) -> None:
     from pyracast.forecast_method.chain import hourly_chain
     from pyracast.forecast_method.contract import Site, TrackerParams
