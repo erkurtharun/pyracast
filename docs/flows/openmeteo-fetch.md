@@ -55,10 +55,10 @@ flowchart TD
 Production releases require the key at secret preparation and at the deploy check. Startup
 makes no weather request.
 
-The command prints JSON with mode, requests, run observations, grid cell, hour count, missing
-cells and per-variable minima and maxima. If GHI, temperature or wind is missing, the
-diagnostic command reports the missing cells and exits 1. The library returns the hourly
-values and missing cells to its callers in both cases.
+The command prints JSON with mode, model, window, requests, grid cell, hour count, run
+observations, selected lead or run, and missing cells. It reports each variable's minimum
+and maximum over the values the provider gave, with null for both when all its values are
+missing. The command reports missing cells alongside the series and exits 0.
 
 ## Data
 
@@ -85,8 +85,8 @@ provisions the required runtime setting through [secret provisioning](secret-pro
 - Malformed answers, unexpected timestamps or units, invalid numbers, oversized bodies and
   echoed keys are refused. Raised errors contain classified fields without the underlying
   transport exception or request URL.
-- The command exits 2 on a refusal or invalid arguments. On `OpenMeteoError`, stderr contains
-  the code and, when present, the reason separated by one space.
+- The command exits 0 for a decoded series and 2 on a refusal or invalid arguments. On
+  `OpenMeteoError`, stderr contains the code and, when present, the reason separated by one space.
 
 ## Rules and invariants
 

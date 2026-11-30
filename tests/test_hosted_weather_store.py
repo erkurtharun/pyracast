@@ -15,7 +15,7 @@ from psycopg import sql
 
 from pyracast.openmeteo.access import Mode, access_for
 from pyracast.openmeteo.fetch import fetch_by_lead, fetch_newest, fetch_run
-from pyracast.openmeteo.series import HourWindow, IncompleteSeries, Model, ModelSeries, Point
+from pyracast.openmeteo.series import HourWindow, Model, ModelSeries, Point
 from tests.support.hosted_weather import (
     FIXED_DAY,
     POINT,
@@ -185,22 +185,6 @@ def test_storage_refuses_a_series_from_a_different_request(
         item = replace(item, model=series.model, window=series.window)
     with pytest.raises(SeriesMismatch):
         store_series(item, series, point)
-    assert not HostedRun.objects.exists()
-
-
-@pytest.mark.django_db
-def test_storage_refuses_a_missingness_summary_without_hour_values(
-    single_run: tuple[HistoryItem, ModelSeries],
-) -> None:
-    from pyracast.hosted_weather.models import HostedRun
-    from pyracast.hosted_weather.store import SeriesMismatch, store_series
-
-    item, series = single_run
-    summary = IncompleteSeries(
-        series.model, series.mode, series.window, series.missing, series.requests
-    )
-    with pytest.raises(SeriesMismatch):
-        store_series(item, summary, POINT)
     assert not HostedRun.objects.exists()
 
 

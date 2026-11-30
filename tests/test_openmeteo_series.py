@@ -6,7 +6,6 @@ import pytest
 from pyracast.openmeteo.access import Mode, access_for
 from pyracast.openmeteo.fetch import fetch_newest
 from pyracast.openmeteo.series import (
-    REQUIRED,
     VARIABLES,
     GridCell,
     HourWindow,
@@ -64,7 +63,7 @@ def test_hour_starts_keep_the_preceding_hour_means_and_the_end_instants_together
     assert requests[1].url.params["end_hour"] == "2026-11-30T03:00"
 
 
-def test_variable_units_kinds_and_required_inputs_are_explicit() -> None:
+def test_variable_units_and_kinds_are_explicit() -> None:
     assert {variable.value: (variable.unit, variable.kind) for variable in VARIABLES} == {
         "shortwave_radiation": ("W/m²", "mean_of_hour"),
         "direct_normal_irradiance": ("W/m²", "mean_of_hour"),
@@ -76,11 +75,6 @@ def test_variable_units_kinds_and_required_inputs_are_explicit() -> None:
         "cloud_cover_low": ("%", "instant_at_end"),
         "cloud_cover_mid": ("%", "instant_at_end"),
         "cloud_cover_high": ("%", "instant_at_end"),
-    }
-    assert set(REQUIRED) == {
-        Variable.SHORTWAVE_RADIATION,
-        Variable.TEMPERATURE_2M,
-        Variable.WIND_SPEED_10M,
     }
 
 

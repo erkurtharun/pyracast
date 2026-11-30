@@ -101,7 +101,19 @@ def test_operator_load_uses_the_configured_hosts_and_keeps_modes(
     assert report["held"] == 0
     assert report["mode"] == expected
     assert report["plant"] == weather_plant.pk
-    assert report["incomplete"] == report["refused"] == []
+    assert set(report) == {
+        "mode",
+        "plant",
+        "planned",
+        "held",
+        "stored",
+        "calls",
+        "refused",
+        "stopped",
+        "by_model",
+        "by_kind",
+    }
+    assert report["refused"] == []
     assert report["stopped"] is None
     assert report["by_kind"] == {"single_run": 16}
     assert sum(report["by_model"].values()) == 16

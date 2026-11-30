@@ -6,7 +6,7 @@ from typing import TypedDict
 
 from pyracast.openmeteo.access import Mode
 from pyracast.openmeteo.client import HOSTS, Endpoint
-from pyracast.openmeteo.series import HOUR, IncompleteSeries, Model, ModelSeries, Point, Variable
+from pyracast.openmeteo.series import HOUR, Model, ModelSeries, Point, Variable
 
 from .plan import LEAD_DAYS, HistoryItem, Kind
 from .points import coordinate_decimal
@@ -47,10 +47,9 @@ class RowValues(TypedDict):
     fetched_at: datetime
 
 
-def row_values(item: HistoryItem, series: ModelSeries | IncompleteSeries) -> RowValues:
+def row_values(item: HistoryItem, series: ModelSeries) -> RowValues:
     if (
-        not isinstance(series, ModelSeries)
-        or series.model != item.model
+        series.model != item.model
         or series.window != item.window
         or series.run != item.run_time
         or series.lead_days != LEAD_DAYS.get(item.kind)

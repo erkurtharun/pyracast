@@ -26,8 +26,8 @@ archive is shared by plants whose region coordinates round to the same hundredth
    successful insert in a short transaction. A concurrent insert of the same key counts as
    held. Concurrent loaders can spend duplicate requests.
 5. Every 100 processed items the command prints counts to stderr. It writes one JSON report
-   to stdout with mode, plant ID, plan counts by model and kind, held and stored counts, calls,
-   refused and incomplete lists, and the stop code or null.
+   to stdout with mode, plant ID, planned count, plan counts by model and kind, held and stored
+   counts, calls, the list of refusals, and the stop code or null.
 
 ## Data
 

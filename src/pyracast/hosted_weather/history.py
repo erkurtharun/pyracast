@@ -43,7 +43,6 @@ class LoadReport:
     stored: int = 0
     calls: int = 0
     refused: list[HistoryFailure] = field(default_factory=list)
-    incomplete: list[HistoryFailure] = field(default_factory=list)
     stopped: str | None = None
     reason: str = ""
 
