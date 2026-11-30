@@ -171,7 +171,7 @@
       <div class="table-wrap" role="region" aria-labelledby="deliveries-title" tabindex="0">
         <table class="table table--stack">
           <thead>
-            <tr><th scope="col">{% translate "Plant" %}</th><th scope="col">{% translate "Recipient" %}</th><th scope="col">{% translate "Status" %}</th><th scope="col">{% translate "Scheduled for" %}</th><th scope="col">{% translate "Accepted" %}</th><th scope="col">{% translate "Attempts" %}</th><th scope="col">{% translate "Last error" %}</th></tr>
+            <tr><th scope="col">{% translate "Plant" %}</th><th scope="col">{% translate "Recipients" %}</th><th scope="col">{% translate "Status" %}</th><th scope="col">{% translate "Scheduled for" %}</th><th scope="col">{% translate "Accepted" %}</th><th scope="col">{% translate "Attempts" %}</th><th scope="col">{% translate "Last error" %}</th></tr>
           </thead>
           <tbody>
             {% for delivery in deliveries %}
@@ -182,7 +182,7 @@
                     <span class="row-meta">{{ delivery.company }}</span>
                   </span>
                 </th>
-                <td data-label="{% translate "Recipient" %}">{% if delivery.recipient %}<span class="wrap">{{ delivery.recipient }}</span>{% else %}<span class="muted">{% translate "Not set" %}</span>{% endif %}</td>
+                <td data-label="{% translate "Recipients" %}">{% if delivery.recipient_count %}{{ delivery.recipient_count }}{% else %}<span class="muted">{% translate "None" context "recipient count" %}</span>{% endif %}</td>
                 <td data-label="{% translate "Status" %}">
                   <span class="cell">
                     <span class="badge badge--{{ delivery.status|slugify }}">{{ delivery.status_label }}</span>

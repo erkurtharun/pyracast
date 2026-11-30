@@ -1,3 +1,4 @@
+import json
 from typing import TYPE_CHECKING, Any
 
 from django.contrib import admin
@@ -19,18 +20,17 @@ from pyracast.connections.models import SiteBinding
 from pyracast.forecasts.models import (
     CollectionJob,
     DispatcherStatus,
-    ForecastResult,
     RequestAttempt,
 )
 from pyracast.notifications.models import NotificationDelivery, NotificationSettings
-from pyracast.notifications.recipients import delivery_addresses
+from pyracast.notifications.recipients import delivery_recipient_count
+from pyracast.plants.events import CONSOLE_PLANT_EVENT_DETAILS
 from pyracast.plants.models import (
     CalibrationActivation,
     CalibrationRun,
     Plant,
     PlantConfiguration,
     PlantEvent,
-    ProductionObservation,
     active_plant,
 )
 from pyracast.regions.models import AuditEvent, Region, RegionLocationChangeRequest, active_region
@@ -51,11 +51,9 @@ LIVE_ROWS: dict[type[Model], Q] = {
     SiteBinding: active_region("region__"),
     CollectionJob: active_region("binding__region__"),
     RequestAttempt: active_region("binding__region__"),
-    ForecastResult: active_region("snapshot__binding__region__"),
     NotificationDelivery: active_region("schedule__region__"),
     Plant: active_plant(),
     PlantConfiguration: active_plant("plant__"),
-    ProductionObservation: active_plant("plant__"),
     CalibrationRun: active_plant("plant__"),
     CalibrationActivation: active_plant("plant__"),
     PlantEvent: active_plant("plant__"),
@@ -141,7 +139,7 @@ class NotificationDeliveryAdmin(ReadOnlyAdmin):
     )
     list_filter = ("status", region_filter("schedule__region"))
     list_select_related = ("schedule__region",)
-    search_fields = ("recipient_rows__key", "schedule__region__name")
+    search_fields = ("schedule__region__name",)
     readonly_fields = ("recipients",)
     ordering = ("-scheduled_for", "-pk")
     show_full_result_count = False
@@ -169,8 +167,8 @@ class NotificationDeliveryAdmin(ReadOnlyAdmin):
         )
 
     @admin.display(description=gettext_lazy("Recipients"))
-    def recipients(self, obj: NotificationDelivery) -> str:
-        return ", ".join(delivery_addresses(obj))
+    def recipients(self, obj: NotificationDelivery) -> int:
+        return delivery_recipient_count(obj)
 
 
 class OutboundMailAdmin(ReadOnlyAdmin):
@@ -178,7 +176,6 @@ class OutboundMailAdmin(ReadOnlyAdmin):
     list_filter = ("status", "kind")
     fields = (
         "kind",
-        "recipient",
         "status",
         "attempts",
         "last_error",
@@ -217,12 +214,45 @@ class AuditEventAdmin(ReadOnlyAdmin):
 
 class PlantEventAdmin(ReadOnlyAdmin):
     list_display = ("created_at", "action", "plant", "actor")
+    fields = ("plant", "action", "actor", "created_at", "console_details")
+    readonly_fields = ("console_details",)
     list_filter = ("action", region_filter("plant__region"))
     list_select_related = ("plant", "actor")
     search_fields = ("plant__name",)
     date_hierarchy = "created_at"
     ordering = ("-created_at", "-pk")
     show_full_result_count = False
+
+    @admin.display(description=gettext_lazy("Details"))
+    def console_details(self, obj: PlantEvent) -> str:
+        keys = CONSOLE_PLANT_EVENT_DETAILS.get(obj.action, frozenset())
+        return json.dumps(
+            {key: value for key, value in obj.details.items() if key in keys}, ensure_ascii=False
+        )
+
+
+class CalibrationRunAdmin(ReadOnlyAdmin):
+    list_display = ("plant", "status", "assessment", "factor", "created_at")
+    list_select_related = ("plant",)
+    readonly_fields = ("reasons",)
+    fields = (
+        "plant",
+        "status",
+        "assessment",
+        "factor",
+        "window_start",
+        "window_end",
+        "requested_by",
+        "created_at",
+        "completed_at",
+        "attempts",
+        "last_error",
+        "reasons",
+    )
+
+    @admin.display(description=gettext_lazy("Reasons"))
+    def reasons(self, obj: CalibrationRun) -> str:
+        return ", ".join(obj.result.get("reasons", ()))
 
 
 class PlantAdmin(ReadOnlyAdmin):
@@ -293,13 +323,11 @@ ADMINS: dict[type[Model], type[ReadOnlyAdmin]] = {
     RequestAttempt: RequestAttemptAdmin,
     WorkspaceAdminChange: WorkspaceAdminChangeAdmin,
     WorkspaceMemberRemoval: WorkspaceMemberRemovalAdmin,
+    CalibrationRun: CalibrationRunAdmin,
     **dict.fromkeys(
         (
             Tenant,
-            ForecastResult,
             PlantConfiguration,
-            ProductionObservation,
-            CalibrationRun,
             CalibrationActivation,
         ),
         ReadOnlyAdmin,

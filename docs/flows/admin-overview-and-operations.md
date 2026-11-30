@@ -50,7 +50,7 @@ sequenceDiagram
 | `connections_sitebinding`, `connections_provideraccount` | R | The binding of the current region revision gives the connection badge; `approved_binding` drives health counters and filters |
 | `forecasts_forecastsnapshot`, `forecasts_forecastresult`, `forecasts_collectionjob`, `forecasts_requestattempt` | R | Last saved forecast: newest `forecast` snapshot of the approved binding with a succeeded job and a result; job table; provider requests per binding and UTC day (last 7 days) |
 | `forecasts_dispatcherstatus`, `forecasts_collectionschedule` | R | Per-phase attempt, success, error, duration and published count; disabled collection removes a region from stale and unvalidated checks |
-| `notifications_notificationdelivery`, `notifications_deliveryrecipient`, `notifications_reminderschedule`, `notifications_reminderrecipient`, `notifications_outboundmail` | R | Delivery rows and counters; recipients from the delivery's rows; saved recipients and workspace members re-validated for the invalid-recipient check; account and invitation mail counters |
+| `notifications_notificationdelivery`, `notifications_deliveryrecipient`, `notifications_reminderschedule`, `notifications_reminderrecipient`, `notifications_outboundmail` | R | Delivery rows and recipient counts from the frozen envelope or current candidates. Saved addresses and workspace members are revalidated for the invalid-recipient check. Account and invitation mail contribute outcome counts |
 | `metering_epiascollectionjob`, `plants_calibrationrun` | R | EPİAŞ and calibration job tables and counters; rows of trashed plant locations excluded |
 | `regions_regionlocationchangerequest`, `regions_auditevent` | R | Pending location-change count and queue (6); last 8 events of live plants and of provider accounts |
 | `plants_plant`, `accounts_tenant`, `auth_user` | R | Display name (first plant, else region name), company, plant search, actor username |
@@ -61,7 +61,7 @@ The message broker is read on Operations only (queue message, consumer and dead-
 ## Authorization
 
 - View only: every route passes the console gate (`admin-console-access`): an active staff superuser with MFA evidence for a live authenticator, a proof by the authenticator within the last hour for every request and a recent confirmation for every unsafe one, re-evaluated on every request. The three pages answer GET and HEAD only (`require_safe`); a confirmed POST answers 405.
-- No operation or database check exists because no domain record is written. There is no tenant scoping: all companies, plant names and recipient addresses are visible by design. Sign-in and confirmation belong to `admin-console-access`.
+- No operation or database check exists because no domain record is written. Platform administrators can see workspace and plant names across all workspaces. Operations and the plant page show forecast email recipient counts. `tests/test_console_data_boundary.py` pins the console's protection of customer values and delivery addresses. Sign-in and confirmation belong to `admin-console-access`.
 
 ## Failure paths
 

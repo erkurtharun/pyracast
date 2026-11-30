@@ -32,7 +32,7 @@ from pyracast.notifications.models import (
     PreparedMessageKind,
 )
 from pyracast.notifications.operations import recipient_limit
-from pyracast.notifications.recipients import OPEN_DELIVERIES, delivery_addresses
+from pyracast.notifications.recipients import OPEN_DELIVERIES, delivery_recipient_count
 from pyracast.orchestration.delivery_health import (
     DISPATCH_LAG,
     TABLES,
@@ -413,7 +413,7 @@ def _delivery_row(row: Any) -> dict[str, Any]:
         "id": row.pk,
         "plant_name": row.display_plant_name,
         "company": row.schedule.region.tenant.name,
-        "recipient": ", ".join(delivery_addresses(row)),
+        "recipient_count": delivery_recipient_count(row),
         "status": row.status,
         "status_label": NotificationDeliveryStatus(row.status).label,
         "scheduled_for": row.scheduled_for,
