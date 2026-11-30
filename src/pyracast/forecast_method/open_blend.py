@@ -2,6 +2,7 @@ from bisect import bisect_right
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, time, timedelta
+from typing import cast
 from zoneinfo import ZoneInfo
 
 import numpy as np
@@ -112,7 +113,7 @@ def _day_hours(
     for start, sun_up, blend, p50, usable in zip(
         starts, daylight, hard, analog.p50_mw, analog.usable, strict=True
     ):
-        instant = datetime.fromisoformat(str(start)).replace(tzinfo=UTC)
+        instant = cast(datetime, start.item()).replace(tzinfo=UTC)
         if not sun_up:
             hours.append(HourForecast(instant, 0.0, "blend"))
         elif np.isfinite(p50):
@@ -152,10 +153,11 @@ def issue_day(world: World, chains: Mapping[Member, ChainMatrices], day: date) -
     blend = blend_members(chains, levels, world.day_index, world.cap_mw)
     analog = analog_day(world, blend, target, meter)
     daylight = world.daylight[target]
-    hard = np.where(daylight, blend.hard_mw[target], 0.0)
+    hard = blend.hard_mw[target]
+    finite_daylight = hard[daylight & np.isfinite(hard)]
     diagnostics = replace(
         diagnostics,
-        blend_mwh=float(np.nansum(hard)) if np.isfinite(hard).any() else None,
+        blend_mwh=float(finite_daylight.sum()) if len(finite_daylight) else None,
         analog_history_hours=analog.history_hours,
     )
     if not analog.ready:

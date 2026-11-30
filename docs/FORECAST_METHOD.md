@@ -25,13 +25,13 @@ D−2 for a target day D.
    sub-step. A day contributes if it has at least three metered daylight hours with a complete,
    positive-mean member estimate. Plateau readings contribute. The float64 grid runs from 0.30 to
    1.60 in steps of 0.0025, with parabolic refinement. Losses decay with a 14-day half-life. The
-   fit requires seven counted days and 40 eligible hours, and fitted levels can move by at most
-   1% a day. A target day uses the fitted level from two days earlier.
-2. Select the target day's members with runs and fitted levels. Apply each member's level to its
-   power and clear-sky estimate throughout the world. An hour needs at least two members with
-   all six sub-steps of both estimates. Average their available values with equal weights. The
-   hard blend first caps each member's sub-steps at the export limit, then averages them. Model
-   spread is the population standard deviation of members' uncapped hourly means.
+   fit requires seven counted days and 40 eligible hours on counted days. Fitted levels can move
+   by at most 1% a day. A target day uses the fitted level from two days earlier.
+2. Select the target day's members with runs and fitted levels. Apply each member's daily level
+   series to its power and clear-sky estimates throughout the world. An hour needs at least two
+   members with all six sub-steps of both estimates. Average their available values with equal
+   weights. The hard blend first caps each member's sub-steps at the export limit, then averages
+   them. Model spread is the population standard deviation of members' uncapped hourly means.
 3. Build analog history from metered daylight hours with finite blended power and a clear-sky
    mean of at least 2 MW. Invert the capped power calculation to get the clearness error and
    treat meter readings at or above 98% of the export limit as right-censored. With at least 400
@@ -62,8 +62,9 @@ The first applicable condition determines the day's status.
 
 An hour's source is `analog`, `low_sun`, `blend` or `missing`. Its value is the capped mean MW,
 numerically equal to MWh for the hour, or `None` for a missing daylight estimate. Internal arrays
-use NaN for missing data. Diagnostics give the members' levels and run times, the sum of finite
-hard-blend hours, the number of eligible analog hours and the number of meter days through D−2.
+use NaN for missing data. Diagnostics give the members' levels and run times, the number of
+eligible analog hours and the number of meter days through D−2. The `blend_mwh` diagnostic sums
+the day's finite hard-blend values during daylight and is `None` when no daylight hour has one.
 
 ## Parity and budget
 

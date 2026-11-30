@@ -15,6 +15,8 @@ MIN_HISTORY_HOURS = 400
 MIN_LOW_SUN_HOURS = 100
 NEIGHBOURS = 300
 PLATEAU_SHARE = 0.98
+ERROR_QUANTILES = np.round(np.arange(0.05, 0.951, 0.05), 2)
+MEDIAN_INDEX = int(np.flatnonzero(ERROR_QUANTILES == 0.50)[0])
 
 
 @dataclass(frozen=True)
@@ -55,11 +57,10 @@ def _median_error(errors: FloatArray, observed: BoolArray, ceiling: float) -> fl
     survival = np.cumprod(np.where(sorted_observed, 1.0 - 1.0 / at_risk, 1.0))
     previous = np.concatenate(([1.0], survival[:-1]))
     masses = (previous - survival)[sorted_observed]
-    levels = np.round(np.arange(0.05, 0.951, 0.05), 2)
-    positions = np.searchsorted(np.cumsum(masses), levels - 1e-12, side="left")
+    positions = np.searchsorted(np.cumsum(masses), ERROR_QUANTILES - 1e-12, side="left")
     values = np.concatenate((errors[order][sorted_observed], [ceiling]))
     monotone = np.maximum.accumulate(values[positions])
-    return float(monotone[9])
+    return float(monotone[MEDIAN_INDEX])
 
 
 def _features(
@@ -126,10 +127,9 @@ def analog_day(world: World, blend: Blend, target: BoolArray, meter: FloatArray)
     usable = world.daylight & np.isfinite(power) & np.isfinite(clear) & (clear >= MIN_REFERENCE_MW)
     history = usable & np.isfinite(meter)
     target_usable = usable[target]
-    p50 = np.full(np.count_nonzero(target), np.nan)
-    result = AnalogDay(p50, target_usable, int(np.count_nonzero(history)))
-    if not result.ready:
-        return result
+    history_hours = int(np.count_nonzero(history))
+    if history_hours < MIN_HISTORY_HOURS:
+        return AnalogDay(np.full(len(target_usable), np.nan), target_usable, history_hours)
 
     errors = _invert_power(
         blend.power_mw[history], blend.clear_mw[history], world.cap_mw[history], meter[history]
@@ -149,9 +149,8 @@ def analog_day(world: World, blend: Blend, target: BoolArray, meter: FloatArray)
         median[row] = _median_error(errors[neighbours], observed[neighbours], top)
 
     rows = usable & target
+    p50 = _low_sun(world, blend, usable, target, history, meter)
     p50[target_usable] = _power_at_error(
         blend.power_mw[rows], blend.clear_mw[rows], world.cap_mw[rows], median
     )
-    low = _low_sun(world, blend, usable, target, history, meter)
-    p50[~target_usable] = low[~target_usable]
-    return result
+    return AnalogDay(p50, target_usable, history_hours)

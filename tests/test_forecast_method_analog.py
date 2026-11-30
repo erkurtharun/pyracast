@@ -50,8 +50,13 @@ def test_analog_median_requires_four_hundred_history_hours(
         assert result.hours[0].power_mw == pytest.approx(10, abs=1e-8)
 
 
-def test_low_sun_uses_the_median_residual_once_one_hundred_hours_are_available() -> None:
+@pytest.mark.parametrize(("history_hours", "expected_mw"), [(99, 1.0), (100, 3.0)])
+def test_low_sun_uses_the_median_residual_once_one_hundred_hours_are_available(
+    history_hours: int, expected_mw: float
+) -> None:
     world, blend, _ = analog_world()
+    if history_hours == 99:
+        world.meter_mwh[LEVEL_WARMUP_DAYS * 24 + 16] = np.nan
     chain = ChainMatrices(blend.power_mw, blend.clear_mw)
     chains = {Member.ICON_GLOBAL: chain, Member.IFS025: chain}
 
@@ -59,7 +64,7 @@ def test_low_sun_uses_the_median_residual_once_one_hundred_hours_are_available()
 
     assert result.status == "issued"
     assert [hour.source for hour in result.hours[16:20]] == ["low_sun"] * 4
-    assert [hour.power_mw for hour in result.hours[16:20]] == pytest.approx([3.0] * 4)
+    assert [hour.power_mw for hour in result.hours[16:20]] == pytest.approx([expected_mw] * 4)
 
 
 def test_low_sun_keeps_the_blend_until_the_first_analog_median() -> None:
@@ -76,20 +81,21 @@ def test_low_sun_keeps_the_blend_until_the_first_analog_median() -> None:
     assert result.hours[0].power_mw == pytest.approx(10.0)
 
 
-def test_continuous_daylight_without_weather_has_no_blend_total() -> None:
+def test_missing_daylight_blend_has_no_total_and_keeps_zero_night_hours() -> None:
     world, blend, target = analog_world()
-    daylight = world.daylight | target
-    blend.power_mw[target] = np.nan
-    blend.clear_mw[target] = np.nan
+    daylight = target & world.daylight
+    blend.power_mw[daylight] = np.nan
+    blend.clear_mw[daylight] = np.nan
     chain = ChainMatrices(blend.power_mw, blend.clear_mw)
     chains = {Member.ICON_GLOBAL: chain, Member.IFS025: chain}
 
-    result = issue_day(replace(world, daylight=daylight), chains, world.days[-1])
+    result = issue_day(world, chains, world.days[-1])
 
     assert result.status == "missing_hours"
-    assert result.diagnostics.blend_mwh is None
     assert len(result.hours) == 24
-    assert all(hour.source == "missing" and hour.power_mw is None for hour in result.hours)
+    assert all(hour.source == "missing" and hour.power_mw is None for hour in result.hours[:20])
+    assert all(hour.source == "blend" and hour.power_mw == 0.0 for hour in result.hours[20:])
+    assert result.diagnostics.blend_mwh is None
 
 
 def test_censored_tail_uses_the_clear_sky_ceiling_without_decreasing_the_median() -> None:
@@ -103,6 +109,10 @@ def test_censored_tail_uses_the_clear_sky_ceiling_without_decreasing_the_median(
 
     assert bare.history_hours == 400
     np.testing.assert_allclose(bare.p50_mw[:16], 13.0, atol=1e-10)
+
+    all_censored = np.where(np.isfinite(meter), 70.0, np.nan)
+    with_fallback = analog_day(world, blend, target, all_censored)
+    np.testing.assert_allclose(with_fallback.p50_mw[:16], 10.5, atol=1e-10)
 
     meter[np.flatnonzero(history)[:135]] = 32
     with_observations = analog_day(world, blend, target, meter)
