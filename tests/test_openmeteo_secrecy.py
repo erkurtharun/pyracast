@@ -19,6 +19,7 @@ from tests.support.openmeteo import (
     FORECAST_START,
     HISTORY_END,
     HISTORY_START,
+    MALFORMED_KEY_CHARACTERS,
     body,
     clock,
     payload,
@@ -49,7 +50,8 @@ def assert_logs_are_safe(logs: pytest.LogCaptureFixture) -> None:
         assert DEMO_KEY not in repr(record.args)
 
 
-def assert_error_is_safe(error: BaseException) -> None:
+def assert_error_is_safe(error: BaseException, key: str = DEMO_KEY) -> None:
+    spellings = (key, ascii(key)[1:-1])
     pending = [error]
     seen: set[int] = set()
     while pending:
@@ -57,9 +59,14 @@ def assert_error_is_safe(error: BaseException) -> None:
         if id(current) in seen:
             continue
         seen.add(id(current))
-        for rendered in (str(current), repr(current), repr(current.args), repr(vars(current))):
-            assert DEMO_KEY not in rendered
-        assert DEMO_KEY not in "".join(traceback.format_exception(current))
+        for rendered in (
+            str(current),
+            repr(current),
+            repr(current.args),
+            repr(vars(current)),
+            "".join(traceback.format_exception(current)),
+        ):
+            assert all(spelling not in rendered for spelling in spellings)
         pending.extend(
             link for link in (current.__cause__, current.__context__) if link is not None
         )
@@ -67,19 +74,27 @@ def assert_error_is_safe(error: BaseException) -> None:
     assert error.__cause__ is None
 
 
-def test_a_key_that_cannot_be_encoded_is_refused_without_a_request(
-    wire_logs: pytest.LogCaptureFixture,
+@pytest.mark.parametrize("production", [False, True])
+@pytest.mark.parametrize("character", MALFORMED_KEY_CHARACTERS)
+def test_a_malformed_key_is_refused_at_access_without_a_request(
+    character: str, production: bool, wire_logs: pytest.LogCaptureFixture
 ) -> None:
+    key = f"{DEMO_KEY}{character}tail"
     requests: list[httpx.Request] = []
-    access = access_for(DEMO_KEY + chr(0xDCFF), production=True)
+    transport = recorder(requests, lambda _request: httpx.Response(403))
     with pytest.raises(OpenMeteoError) as caught:
         fetch_newest(
-            access, Model.ICON_GLOBAL, POINT, WINDOW, now=clock, transport=recorder(requests)
+            access_for(key, production=production),
+            Model.ICON_GLOBAL,
+            POINT,
+            WINDOW,
+            now=clock,
+            transport=transport,
         )
-    assert caught.value.code == "provider_access_denied"
+    assert caught.value.code == "invalid_api_key"
     assert caught.value.retryable is False
     assert not requests
-    assert_error_is_safe(caught.value)
+    assert_error_is_safe(caught.value, key)
     assert_logs_are_safe(wire_logs)
 
 

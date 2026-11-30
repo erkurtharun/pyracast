@@ -8,6 +8,17 @@ import httpx
 
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "openmeteo"
 DEMO_KEY = "test-openmeteo-key-not-real"
+MALFORMED_KEY_CHARACTERS = (
+    "+",
+    "/",
+    "=",
+    " ",
+    "'",
+    '"',
+    "%",
+    "\u00e9",
+    "\udcff",
+)
 KEY_SETTING = "PYRACAST_OPENMETEO_API_KEY"
 VARIABLE_NAMES = (
     "shortwave_radiation",

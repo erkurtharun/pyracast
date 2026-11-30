@@ -18,6 +18,7 @@ from tests.support.openmeteo import (
     FORECAST_END,
     FORECAST_START,
     KEY_SETTING,
+    MALFORMED_KEY_CHARACTERS,
     clock,
     recorder,
 )
@@ -79,6 +80,16 @@ def test_django_configuration_requires_the_key_when_debug_is_off() -> None:
         assert configured_access().mode == Mode.FREE
     with override_settings(DEBUG=False, PYRACAST_OPENMETEO_API_KEY=DEMO_KEY):
         assert configured_access().mode == Mode.PAID
+
+
+@pytest.mark.parametrize("production", [False, True])
+@pytest.mark.parametrize("character", MALFORMED_KEY_CHARACTERS)
+def test_paid_mode_problem_reports_invalid_key_format(character: str, production: bool) -> None:
+    key = f"{DEMO_KEY}{character}tail"
+    assert paid_mode_problem(key=key, production=production) == (
+        "PYRACAST_OPENMETEO_API_KEY must contain only unreserved URL characters "
+        "(A-Z a-z 0-9 - . _ ~)."
+    )
 
 
 def test_the_runtime_store_accepts_an_optional_key_without_printing_it(

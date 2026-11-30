@@ -62,6 +62,7 @@ Every missing value is reported by variable and hour start. GHI, temperature and
 required at every hour. When one is missing, the result carries the missing cells and request
 records. A complete result can still carry missing optional values as null. Zero is a value.
 
+The key, after trimming, must use only unreserved URL characters (`A-Z a-z 0-9 - . _ ~`).
 The configured key selects the paid hosts. Without a key, development uses the public hosts
 and production refuses the fetch. Each result and request records its mode. Each request is
 limited to one call under the ten-variable, 336-hour bound. A named run counts any hours

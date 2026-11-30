@@ -42,6 +42,9 @@ def fetch_newest(
     with open_client(transport) as client:
         before, before_requests = _metadata(client, access, model, now)
         weather, record = _weather(client, access, Endpoint.FORECAST, model, point, window, now)
+        _, _, missing = weather
+        if _has_missing_required_values(missing):
+            return _series(access, model, window, weather, (*before_requests, record))
         after, after_requests = _metadata(client, access, model, now)
     runs = tuple(compare_runs(domain, before[domain], after[domain]) for domain in model.domains)
     return _series(
@@ -86,8 +89,8 @@ def fetch_run(
     transport: httpx.BaseTransport | None = None,
 ) -> ModelSeries | IncompleteSeries:
     validate_utc_hour(run)
-    if run > window.start + HOUR:
-        raise ValueError("The run must precede or match the first requested forecast stamp.")
+    if run > window.start:
+        raise ValueError("The run must start at or before the first requested hour.")
     validate_hour_count((window.end - run) // HOUR + 1)
     with open_client(transport) as client:
         weather, record = _weather(
@@ -140,6 +143,10 @@ def _weather(
     return decode_forecast(payload, window, first_stamp, suffix), record
 
 
+def _has_missing_required_values(missing: tuple[Missing, ...]) -> bool:
+    return any(item.variable in REQUIRED for item in missing)
+
+
 def _series(
     access: Access,
     model: Model,
@@ -152,7 +159,7 @@ def _series(
     run: datetime | None = None,
 ) -> ModelSeries | IncompleteSeries:
     cell, hours, missing = weather
-    if any(item.variable in REQUIRED for item in missing):
+    if _has_missing_required_values(missing):
         return IncompleteSeries(model, access.mode, window, missing, requests)
     return ModelSeries(
         model, access.mode, window, hours, cell, missing, requests, runs, lead_days, run

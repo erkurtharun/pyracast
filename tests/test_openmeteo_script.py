@@ -46,7 +46,7 @@ def test_operator_command_reports_the_fetch_without_the_key(
     assert DEMO_KEY not in output.out + output.err
     assert "apikey" not in output.out + output.err
     if case == "refused":
-        assert "provider_access_denied" in output.err
+        assert output.err == "provider_access_denied\n"
         return
     report = json.loads(output.out)
     assert report["mode"] == Mode.PAID
@@ -128,4 +128,18 @@ def test_operator_entry_point_exits_when_production_has_no_key(
     ):
         runpy.run_path(openmeteo_fetch.__file__, run_name="__main__")
     assert stopped.value.code == 2
-    assert "paid_mode_required" in capsys.readouterr().err
+    assert capsys.readouterr().err == "paid_mode_required\n"
+
+
+def test_operator_command_prints_the_provider_refusal_reason(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    def respond(request: httpx.Request) -> httpx.Response:
+        if request.url.path != "/v1/forecast":
+            return recorded(request)
+        return httpx.Response(400, json={"error": True, "reason": "No forecast for this window"})
+
+    with override_settings(DEBUG=False, PYRACAST_OPENMETEO_API_KEY=DEMO_KEY):
+        assert openmeteo_fetch.main(ARGS, transport=recorder([], respond)) == 2
+
+    assert capsys.readouterr().err == "provider_refused No forecast for this window\n"

@@ -109,7 +109,7 @@ def main(argv: Sequence[str] | None = None, *, transport: httpx.BaseTransport | 
     except ValueError as error:
         parser.error(str(error))
     except OpenMeteoError as error:
-        print(error.code, error.reason or "", file=sys.stderr)
+        print(f"{error.code} {error.reason}" if error.reason else error.code, file=sys.stderr)
         return 2
 
     print(json.dumps(_report(result), default=datetime.isoformat, indent=2))

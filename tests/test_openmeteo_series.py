@@ -98,7 +98,7 @@ def test_nulls_report_the_cell_and_required_nulls_withhold_the_series(variable: 
     if variable == "shortwave_radiation":
         assert isinstance(result, IncompleteSeries)
         assert not hasattr(result, "hours")
-        assert len(result.requests) == 3
+        assert len(result.requests) == 2
     else:
         assert isinstance(result, ModelSeries)
         assert result.hours[1].values[Variable.DIRECT_NORMAL_IRRADIANCE] is None

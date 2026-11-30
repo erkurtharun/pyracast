@@ -6,7 +6,6 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from enum import StrEnum
 from time import monotonic
-from urllib.parse import quote, quote_plus
 
 import httpx
 
@@ -75,19 +74,17 @@ def call_weight(variables: int, hours: int) -> float:
     return max(variables / 10, 1.0) * max(hours / MAX_QUERY_HOURS, 1.0)
 
 
-_wire_keys: ContextVar[tuple[str, ...]] = ContextVar("openmeteo_wire_keys", default=())
+_wire_key: ContextVar[str] = ContextVar("openmeteo_wire_key", default="")
 
 
-def _redact(message: str, spellings: tuple[str, ...]) -> str:
-    for spelling in spellings:
-        message = message.replace(spelling, "***")
-    return message
+def _redact(message: str, key: str) -> str:
+    return message.replace(key, "***") if key else message
 
 
 class _WireKeyFilter(logging.Filter):
     def filter(self, record: logging.LogRecord) -> bool:
-        if spellings := _wire_keys.get():
-            record.msg = _redact(record.getMessage(), spellings)
+        if key := _wire_key.get():
+            record.msg = _redact(record.getMessage(), key)
             record.args = ()
         return True
 
@@ -144,32 +141,21 @@ def get_json(
 def _exchange(client: httpx.Client, access: Access, record: RequestRecord) -> object:
     key = access.key
     params = dict(record.params)
-    spellings: tuple[str, ...] = ()
     if key:
-        try:
-            encoded = key.encode()
-        except UnicodeEncodeError:
-            return OpenMeteoError("provider_access_denied", retryable=False)
         params["apikey"] = key
-        spellings = tuple(
-            sorted(
-                {key, quote(key, safe=""), quote_plus(key), repr(encoded)[2:-1]},
-                key=len,
-                reverse=True,
-            )
-        )
 
-    with _wire_keys.set(spellings):
+    with _wire_key.set(key):
         started = monotonic()
         try:
             with client.stream(
                 "GET", f"https://{record.host}{record.path}", params=params
             ) as response:
                 redirect_target = response.extensions.get(_REDIRECT_TARGET, "")
-                if _echoes_key(redirect_target, spellings) or any(
-                    _echoes_key(part, spellings)
-                    for header in response.headers.multi_items()
-                    for part in header
+                if key and (
+                    key in redirect_target
+                    or any(
+                        key in part for header in response.headers.multi_items() for part in header
+                    )
                 ):
                     return OpenMeteoError("unsafe_provider_response", retryable=False)
                 body = read_bounded(response, started)
@@ -184,13 +170,13 @@ def _exchange(client: httpx.Client, access: Access, record: RequestRecord) -> ob
         except httpx.HTTPError, httpx.InvalidURL:
             return OpenMeteoError("provider_request_failed", retryable=True)
 
-    if any(spelling.encode() in body for spelling in spellings):
+    if key and key.encode() in body:
         return OpenMeteoError("unsafe_provider_response", retryable=False)
     payload = _decode_json(body)
-    if spellings and _contains_key(payload, spellings):
+    if key and _contains_key(payload, key):
         return OpenMeteoError("unsafe_provider_response", retryable=False)
     if not 200 <= status < 300:
-        return _status_error(status, retry_after, payload, spellings)
+        return _status_error(status, retry_after, payload, key)
     return payload
 
 
@@ -201,15 +187,11 @@ def _decode_json(body: bytes) -> object:
         return None
 
 
-def _echoes_key(value: str, spellings: tuple[str, ...]) -> bool:
-    return any(spelling in value for spelling in spellings)
-
-
-def _contains_key(payload: object, spellings: tuple[str, ...]) -> bool:
+def _contains_key(payload: object, key: str) -> bool:
     pending = [payload]
     while pending:
         value = pending.pop()
-        if isinstance(value, str) and _echoes_key(value, spellings):
+        if isinstance(value, str) and key in value:
             return True
         if isinstance(value, dict):
             pending.extend(value)
@@ -220,7 +202,7 @@ def _contains_key(payload: object, spellings: tuple[str, ...]) -> bool:
 
 
 def _status_error(
-    status: int, retry_after: str | None, payload: object, spellings: tuple[str, ...]
+    status: int, retry_after: str | None, payload: object, key: str
 ) -> OpenMeteoError:
     if retryable_status(status):
         seconds = retry_after_seconds(retry_after) if status in {429, 503} else None
@@ -237,5 +219,5 @@ def _status_error(
         text = payload.get("reason")
         if isinstance(text, str):
             printable = "".join(character for character in text if character.isprintable())
-            reason = _redact(printable, spellings)[:300]
+            reason = _redact(printable, key)[:300]
     return OpenMeteoError("provider_refused", retryable=False, status_code=status, reason=reason)

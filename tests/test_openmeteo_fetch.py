@@ -6,7 +6,15 @@ import pytest
 from pyracast.openmeteo.access import access_for
 from pyracast.openmeteo.client import OpenMeteoError
 from pyracast.openmeteo.fetch import fetch_by_lead, fetch_newest, fetch_run
-from pyracast.openmeteo.series import HourWindow, Model, ModelSeries, Point, Variable
+from pyracast.openmeteo.series import (
+    HourWindow,
+    IncompleteSeries,
+    Missing,
+    Model,
+    ModelSeries,
+    Point,
+    Variable,
+)
 from tests.support.openmeteo import (
     FORECAST_END,
     FORECAST_START,
@@ -62,6 +70,41 @@ def test_newest_returns_exact_hours_and_observed_model_runs(model: Model) -> Non
         assert run.initialised_at.tzinfo == UTC
     assert result.lead_days is None
     assert result.run is None
+
+
+def test_newest_returns_incomplete_gfs_without_reading_metadata_again() -> None:
+    requests: list[httpx.Request] = []
+    forecast_sent = False
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        nonlocal forecast_sent
+        if forecast_sent:
+            return httpx.Response(500)
+        if request.url.path != "/v1/forecast":
+            return recorded(request)
+        forecast_sent = True
+        answer = payload("newest-gfs_global")
+        answer["hourly"]["shortwave_radiation"][0] = None
+        return httpx.Response(200, json=answer)
+
+    result = fetch_newest(
+        access_for("", production=False),
+        Model.GFS_GLOBAL,
+        POINT,
+        FORECAST,
+        now=clock,
+        transport=recorder(requests, respond),
+    )
+
+    assert isinstance(result, IncompleteSeries)
+    assert result.missing == (Missing(Variable.SHORTWAVE_RADIATION, FORECAST_START),)
+    paths = [
+        "/data/ncep_gfs013/static/meta.json",
+        "/data/ncep_gfs025/static/meta.json",
+        "/v1/forecast",
+    ]
+    assert [request.url.path for request in requests] == paths
+    assert [record.path for record in result.requests] == paths
 
 
 @pytest.mark.parametrize(
@@ -191,10 +234,11 @@ def test_invalid_leads_send_no_request(lead: int) -> None:
     [
         (HISTORY_START.replace(tzinfo=None), "hour"),
         (HISTORY_START.replace(minute=30), "hour"),
+        (HISTORY_START + timedelta(hours=1), "run"),
         (HISTORY_START + timedelta(hours=2), "run"),
     ],
 )
-def test_a_named_run_requires_a_utc_cycle_at_or_before_the_first_stamp(
+def test_a_named_run_requires_a_utc_cycle_at_or_before_the_first_requested_hour(
     run: datetime, message: str
 ) -> None:
     requests: list[httpx.Request] = []

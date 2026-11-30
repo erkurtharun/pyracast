@@ -1,3 +1,4 @@
+import re
 from dataclasses import InitVar, dataclass, field
 from enum import StrEnum
 
@@ -18,19 +19,30 @@ class Access:
 
     @sensitive_variables()
     def __post_init__(self, production: bool) -> None:
-        if paid_mode_problem(key=self.key, production=production):
+        key = self.key.strip()
+        if problem := _access_problem(key, production=production):
             from .client import OpenMeteoError
 
-            raise OpenMeteoError("paid_mode_required", retryable=False)
-        key = self.key.strip()
+            raise OpenMeteoError(problem[0], retryable=False)
         object.__setattr__(self, "key", key)
         object.__setattr__(self, "mode", Mode.PAID if key else Mode.FREE)
 
 
-def paid_mode_problem(*, key: str, production: bool) -> str | None:
-    if production and not key.strip():
-        return "PYRACAST_OPENMETEO_API_KEY is required in production."
+def _access_problem(key: str, *, production: bool) -> tuple[str, str] | None:
+    if re.fullmatch(r"[A-Za-z0-9._~-]*", key) is None:
+        return (
+            "invalid_api_key",
+            "PYRACAST_OPENMETEO_API_KEY must contain only unreserved URL characters "
+            "(A-Z a-z 0-9 - . _ ~).",
+        )
+    if production and not key:
+        return "paid_mode_required", "PYRACAST_OPENMETEO_API_KEY is required in production."
     return None
+
+
+def paid_mode_problem(*, key: str, production: bool) -> str | None:
+    problem = _access_problem(key.strip(), production=production)
+    return problem[1] if problem else None
 
 
 def access_for(key: str, *, production: bool) -> Access:

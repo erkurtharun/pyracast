@@ -2,6 +2,7 @@ import json
 import logging
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
+from pathlib import Path
 
 import httpx
 import pytest
@@ -175,29 +176,32 @@ def test_client_has_no_scheduling_clock_or_application_dependencies() -> None:
 
     package = importlib.import_module("pyracast.openmeteo")
     permitted = {"pyracast.openmeteo", "pyracast.outbound", "pyracast.provider_retry"}
-    for name in ("client", "fetch", "series"):
-        with open(f"{package.__path__[0]}/{name}.py", encoding="utf-8") as file:
-            tree = ast.parse(file.read())
+    restricted = {"client.py", "fetch.py", "series.py"}
+    for path in sorted(Path(package.__path__[0]).rglob("*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
         for node in ast.walk(tree):
             imports: list[str] = []
             if isinstance(node, ast.Import):
                 imports.extend(alias.name for alias in node.names)
             if isinstance(node, ast.ImportFrom) and node.module:
                 imports.append(node.module)
+                if node.module == "time":
+                    assert all(alias.name == "monotonic" for alias in node.names), path
             for imported in imports:
-                assert imported.split(".")[0] != "django"
-                if imported.split(".")[0] == "pyracast":
-                    assert ".".join(imported.split(".")[:2]) in permitted
-            if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name):
-                assert (node.value.id, node.attr) not in {
-                    ("datetime", "now"),
-                    ("date", "today"),
-                    ("time", "time"),
-                }
+                root = imported.split(".", 1)[0]
+                assert root != "zoneinfo", path
+                if path.name in restricted:
+                    assert root != "django", path
+                    if root == "pyracast":
+                        assert ".".join(imported.split(".")[:2]) in permitted, path
+            if isinstance(node, ast.Attribute):
+                assert node.attr not in {"now", "today", "utcnow"}, path
+                if isinstance(node.value, ast.Name) and node.value.id == "time":
+                    assert node.attr != "time", path
             if isinstance(node, ast.Name):
-                assert node.id != "ZoneInfo"
+                assert node.id != "ZoneInfo", path
             if isinstance(node, ast.Constant) and isinstance(node.value, str):
-                assert node.value not in {"Europe/Istanbul", "Turkey"}
+                assert node.value not in {"Europe/Istanbul", "Turkey"}, path
 
 
 def test_recorded_refusal_keeps_the_providers_reason() -> None:
