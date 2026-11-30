@@ -47,8 +47,13 @@ test("an MFA administrator reviews plants and operations on desktop and mobile u
         "/admin/operations/?issue=failed_notifications#deliveries-title",
     );
     await expect(
+        page.locator(
+            'section[aria-labelledby="deliveries-title"] td[data-label="Recipients"]',
+        ),
+    ).toHaveText("1");
+    await expect(
         page.getByText("operations-recipient@example.test"),
-    ).toBeVisible();
+    ).toHaveCount(0);
     await expect(page.locator("#collections-title")).toHaveCount(0);
     await checkPage(page, testInfo, "admin-filtered-health-desktop");
     await page.setViewportSize({ width: 320, height: 812 });
@@ -192,8 +197,13 @@ test("an MFA administrator reviews plants and operations on desktop and mobile u
         page.getByRole("heading", { name: "Operations", exact: true }),
     ).toBeVisible();
     await expect(
+        page.locator(
+            'section[aria-labelledby="deliveries-title"] td[data-label="Recipients"]',
+        ),
+    ).toHaveText("1");
+    await expect(
         page.getByText("operations-recipient@example.test"),
-    ).toBeVisible();
+    ).toHaveCount(0);
     await expect(
         page.getByRole("button", { name: /retry|resend/i }),
     ).toHaveCount(0);
