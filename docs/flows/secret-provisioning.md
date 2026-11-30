@@ -4,6 +4,10 @@ An operator generates three JSON secrets locally with `deploy/host_secrets.py` a
 
 ## Entry points
 
+The operator can use `set PYRACAST_OPENMETEO_API_KEY` to store the optional Open-Meteo
+runtime credential without echo. The client requires the key before it fetches in production.
+See [Open-Meteo fetch](openmeteo-fetch.md).
+
 - Operator commands `uv run --locked python deploy/host_secrets.py create|check|rotate TARGET|drop-fallbacks|set KEY|unset KEY` (`main`); files go to the repository's git-ignored `secrets/` (`--directory` overrides). `create` writes the three files and asks the mail questions; `check` tests them against the host contract; `rotate secret-key|runtime-password|owner-password` replaces one generated value (the broker and database superuser passwords are refused: they only initialise a new data directory); `drop-fallbacks` finishes a secret-key rotation; `set` stores one setting typed without echo; `unset` removes a runtime key the application no longer reads, after the release that stopped reading it (it refuses a key the host contract knows or the file lacks, and prints only the key's name).
 - Operator commands `gcloud secrets versions add pyracast-runtime|pyracast-migration|pyracast-database --data-file=secrets/<name>.json` (manual, `docs/DEPLOYMENT.md` "2. Add secrets"). `deploy/authorize_gmail.py` edits `runtime.json` in between (own flow).
 - Terraform variables `runtime_secret_version` and `database_secret_version` (`infra/terraform/variables.tf`), rendered into `/etc/pyracast/host.json` (mode `0600`) by the `startup-script` metadata (`infra/terraform/main.tf`, `infra/terraform/templates/startup.sh.tftpl`) that runs at boot. Terraform creates the three secrets (`google_secret_manager_secret.application`) but never a version; the migration version is the GitHub variable `GCP_MIGRATION_SECRET_VERSION` (empty reads `latest`).

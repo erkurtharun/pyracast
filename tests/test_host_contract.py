@@ -420,6 +420,7 @@ def test_the_runtime_secret_carries_only_settings_the_application_reads() -> Non
     assert ((read | providers) - compose_set - rendered) | {
         "RABBITMQ_DEFAULT_PASS"
     } == host_contract.RUNTIME_SETTINGS
+    assert "PYRACAST_OPENMETEO_API_KEY" in host_contract.RUNTIME_SETTINGS
     assert host_contract.RUNTIME_REQUIRED <= host_contract.RUNTIME_SETTINGS
     assert all(
         name.startswith(host_contract.APPLICATION_PREFIXES)
