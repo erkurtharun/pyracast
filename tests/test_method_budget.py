@@ -3,12 +3,14 @@ from collections.abc import Callable
 from datetime import UTC, datetime, time, timedelta
 from importlib.util import find_spec
 from time import perf_counter
+from typing import TYPE_CHECKING
 
 import pytest
 from django.conf import LazySettings
 from django.utils import timezone
 
 from pyracast.hosted_weather.models import HostedRun
+from pyracast.irradiance import local_day_bounds
 from tests.support.method_issues import (
     HISTORY_FROM,
     SLOT,
@@ -20,6 +22,9 @@ from tests.support.method_issues import (
     weather_transport,
 )
 
+if TYPE_CHECKING:
+    from pyracast.forecast_method.contract import MethodInput, MethodOutput
+
 pytestmark = pytest.mark.django_db(transaction=True)
 
 
@@ -28,10 +33,10 @@ def test_a_full_weather_history_fits_the_slot_compute_budget(
     settings: LazySettings,
     record_property: Callable[[str, object], None],
 ) -> None:
+    from pyracast.forecast_method.contract import Member, MeterHour
+    from pyracast.method_forecasts import issue
     from pyracast.method_forecasts.runtime import deliver_method_issue
-
-    from pyracast.forecast_method.contract import Member
-    from pyracast.plants.models import MethodIssue
+    from pyracast.plants.models import MethodIssue, ProductionObservation
 
     system, plant = neutral_plant(monkeypatch)
     enroll(system, plant, monkeypatch)
@@ -39,11 +44,44 @@ def test_a_full_weather_history_fits_the_slot_compute_budget(
     weather_transport(monkeypatch)
     if find_spec("pyracast.forecast_method.method") is None:
         fake_version(monkeypatch)
-    monkeypatch.setattr(timezone, "now", lambda: SLOT)
-    job = pending_slot(plant)
+    run_forecast = issue.forecast
+    captured: list[MethodInput] = []
+
+    def capture(version: str, inputs: MethodInput) -> MethodOutput:
+        captured.append(inputs)
+        return run_forecast(version, inputs)
+
+    monkeypatch.setattr(issue, "forecast", capture)
+    history_days = 395
+    slot_day = HISTORY_FROM + timedelta(days=history_days)
+    slot = datetime.combine(slot_day, SLOT.timetz())
+    known_at = slot - timedelta(hours=1)
+    start, _ = local_day_bounds(HISTORY_FROM, system.region.timezone)
+    meter = tuple(
+        MeterHour(start + timedelta(hours=index), 30.0 if 9 <= index % 24 < 15 else 0.0)
+        for index in range(history_days * 24)
+    )
+    configuration_id = plant.current_configuration_id
+    assert configuration_id is not None
+    monkeypatch.setattr(timezone, "now", lambda: known_at)
+    ProductionObservation.objects.bulk_create(
+        [
+            ProductionObservation(
+                plant=plant,
+                configuration_id=configuration_id,
+                starts_at=hour.start,
+                ends_at=hour.start + timedelta(hours=1),
+                energy_mwh=hour.energy_mwh,
+                source="plant meter",
+                recorded_by=system.member,
+            )
+            for hour in meter
+        ],
+        batch_size=500,
+    )
     for member in Member:
         runs: list[HostedRun] = []
-        for offset in range(395):
+        for offset in range(history_days):
             day = HISTORY_FROM + timedelta(days=offset)
             midnight = datetime.combine(day, time.min, UTC)
             cycles = (0, 18) if member in (Member.AIFS025, Member.IFS025) else (0,)
@@ -68,12 +106,14 @@ def test_a_full_weather_history_fits_the_slot_compute_budget(
                         temperature_2m=[15.0] * 72,
                         wind_speed_10m=[2.0] * 72,
                         request={},
-                        fetched_at=SLOT - timedelta(hours=1),
+                        fetched_at=known_at,
                         sha256="0" * 64,
                     )
                 )
         HostedRun.objects.bulk_create(runs, batch_size=150)
 
+    monkeypatch.setattr(timezone, "now", lambda: slot)
+    job = pending_slot(plant, slot)
     tracemalloc.start()
     started = perf_counter()
     try:
@@ -87,4 +127,10 @@ def test_a_full_weather_history_fits_the_slot_compute_budget(
     record_property("tracemalloc_peak_bytes", peak)
     assert seconds < 90
     assert peak < 350_000_000
-    assert MethodIssue.objects.filter(plant=plant).count() == 2
+    saved = list(MethodIssue.objects.filter(plant=plant).order_by("target_date"))
+    assert len(saved) == 2
+    for row in saved:
+        assert row.status == "issued"
+        assert row.payloads
+    assert len(captured) == 1
+    assert captured[0].meter == meter

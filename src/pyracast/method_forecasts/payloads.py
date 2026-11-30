@@ -7,10 +7,10 @@ from typing import cast
 
 from django.core.serializers.json import DjangoJSONEncoder
 
-from pyracast.forecast_method.contract import DatedFacts, DayForecast
+from pyracast.forecast_method.contract import DatedFacts, DayForecast, PlantFacts
 from pyracast.irradiance import local_day_bounds
 from pyracast.plants.forecasting import configuration_payload
-from pyracast.plants.incident_forecasts import incident_scenario
+from pyracast.plants.incident_forecasts import MethodDayPower, incident_scenario
 from pyracast.plants.models import PlantConfiguration
 from pyracast.plants.numerics import PowerInterval, forecast
 from pyracast.solar import daylight_window
@@ -24,16 +24,17 @@ def _json(value: object) -> object:
 
 def figures(
     day: DayForecast,
+    plant: PlantFacts,
     capacity: DatedFacts,
     configuration: PlantConfiguration,
     version: str,
     slot: datetime,
     issued_at: datetime,
 ) -> dict[str, object]:
-    binding = configuration.binding
-    start, end = local_day_bounds(day.day, binding.timezone)
-    daylight = daylight_window(day.day, binding.timezone, binding.latitude, binding.longitude)
+    start, end = local_day_bounds(day.day, plant.timezone)
+    daylight = daylight_window(day.day, plant.timezone, plant.site.latitude, plant.site.longitude)
     steps = tuple(PowerInterval(hour.start, hour.start + HOUR, hour.power_mw) for hour in day.hours)
+    method_day = MethodDayPower(steps, daylight)
     common: Mapping[str, object] = {
         "model_version": version,
         "configuration": configuration_payload(configuration),
@@ -74,7 +75,7 @@ def figures(
             day.day,
             resolution,
             slot,
-            steps=steps,
+            method_day=method_day,
         ).scenario
     return {
         "payloads": payloads,

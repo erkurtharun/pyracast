@@ -5,8 +5,9 @@ from django.utils import timezone
 
 from pyracast.incidents.operations import save_incident
 from pyracast.irradiance import local_day_bounds
-from pyracast.plants.incident_forecasts import incident_scenario
+from pyracast.plants.incident_forecasts import MethodDayPower, incident_scenario
 from pyracast.plants.numerics import PowerInterval
+from pyracast.solar import daylight_window
 from tests.support.method_issues import SLOT, VERSION, neutral_plant
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -17,7 +18,7 @@ pytestmark = pytest.mark.django_db(transaction=True)
     [
         (None, 50, True, "estimated", 50),
         (65, None, True, "estimated", 35),
-        (None, None, True, "unknown_impact", 70),
+        (None, None, True, "unknown_impact", None),
         (None, 50, False, None, None),
     ],
 )
@@ -75,7 +76,12 @@ def test_outage_scenario_uses_the_method_steps_and_slot_vintage(
         day,
         60,
         SLOT,
-        steps=steps,
+        method_day=MethodDayPower(
+            steps,
+            daylight_window(
+                day, system.region.timezone, system.region.latitude, system.region.longitude
+            ),
+        ),
     )
     assert not MethodIssue.objects.filter(plant=plant).exists()
     assert result.evidence_changed is False
@@ -88,3 +94,7 @@ def test_outage_scenario_uses_the_method_steps_and_slot_vintage(
         forecast = result.scenario["result"]
         assert isinstance(forecast, dict)
         assert forecast["intervals"][12]["mean_power_mw"] == expected
+        if status == "unknown_impact":
+            assert forecast["complete"] is False
+            assert forecast["energy_mwh"] is None
+            assert "incomplete" in forecast["quality_flags"]

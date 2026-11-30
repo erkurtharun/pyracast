@@ -315,20 +315,24 @@ def select_plant_meter(
     )
     hours: dict[datetime, Measurement] = {}
     dropped = 0
+    hour_length = timedelta(hours=1)
     for configuration in configurations:
+        valid_hours: dict[datetime, Measurement] = {}
         for row in selected[configuration.pk].effective:
             start_at = row.starts_at.astimezone(UTC)
+            end_at = row.ends_at.astimezone(UTC)
+            first_hour = start_at.replace(minute=0, second=0, microsecond=0)
+            overlapping_hour = first_hour
+            while overlapping_hour < end_at:
+                hours.pop(overlapping_hour, None)
+                overlapping_hour += hour_length
             if row.quality != "valid":
                 continue
-            if (
-                row.ends_at - start_at != timedelta(hours=1)
-                or start_at.minute
-                or start_at.second
-                or start_at.microsecond
-            ):
+            if start_at != first_hour or end_at - start_at != hour_length:
                 dropped += 1
                 continue
-            hours[start_at] = replace(row, starts_at=start_at, ends_at=row.ends_at.astimezone(UTC))
+            valid_hours[start_at] = replace(row, starts_at=start_at, ends_at=end_at)
+        hours.update(valid_hours)
     return [hours[start_at] for start_at in sorted(hours)], dropped
 
 

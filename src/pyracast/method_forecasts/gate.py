@@ -41,12 +41,15 @@ def run_relation(run: datetime, target: date) -> tuple[int, int]:
 def target_candidates(member: Member, slot: datetime, target: date) -> tuple[datetime, ...]:
     gate = gate_run(member, slot)
     floor = cycle_at(target - 2 * DAY, 0)
-    return tuple(
-        cycle_at(floor.date() + offset * DAY, cycle)
+    if gate <= floor:
+        return (gate,)
+    earlier = (
+        run
         for offset in range((gate.date() - floor.date()).days, -1, -1)
-        for cycle in reversed(CYCLES[member] if offset else tuple(sorted({0, *CYCLES[member]})))
-        if cycle_at(floor.date() + offset * DAY, cycle) <= gate
+        for cycle in reversed(CYCLES[member])
+        if floor < (run := cycle_at(floor.date() + offset * DAY, cycle)) < gate
     )
+    return (gate, *earlier, floor)
 
 
 def history_candidates(

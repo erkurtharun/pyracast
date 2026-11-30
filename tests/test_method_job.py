@@ -12,7 +12,10 @@ from django.db import connection
 from django.utils import timezone
 
 from pyracast.hosted_weather.models import HostedRun
+from pyracast.incidents.operations import save_incident
+from pyracast.irradiance import local_day_bounds
 from pyracast.plants.models import PlantConfiguration
+from pyracast.solar import daylight_window
 from tests.support.domain import provider_key
 from tests.support.hosted_weather import recorded_history
 from tests.support.method_issues import (
@@ -40,6 +43,7 @@ def no_provider_socket(monkeypatch: pytest.MonkeyPatch, settings: LazySettings) 
 def test_each_target_day_keeps_its_capped_intervals_and_input_runs(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    from pyracast.forecast_method.contract import Member
     from pyracast.method_forecasts.runtime import deliver_method_issue
     from pyracast.plants.models import ForecastSeries, MethodIssue
 
@@ -75,6 +79,7 @@ def test_each_target_day_keeps_its_capped_intervals_and_input_runs(
         assert set(named) == {
             run.member.value for run in inputs[0].runs if run.day == row.target_date
         }
+        assert set(named) == {member.value for member in Member}
         assert named
         for entry in named.values():
             assert entry["sha256"] == HostedRun.objects.get(pk=entry["id"]).sha256
@@ -86,6 +91,68 @@ def test_each_target_day_keeps_its_capped_intervals_and_input_runs(
     assert len(sent) == before
     assert list(MethodIssue.objects.filter(plant=plant).order_by("target_date")) == saved
     assert len(inputs) == 1
+
+
+@pytest.mark.parametrize("binding_timezone", ["Europe/Istanbul", "UTC"])
+def test_both_issued_days_and_outage_scenarios_use_the_region_daylight(
+    monkeypatch: pytest.MonkeyPatch, binding_timezone: str
+) -> None:
+    from pyracast.method_forecasts.runtime import deliver_method_issue
+    from pyracast.plants.models import MethodIssue
+
+    system, plant = neutral_plant(monkeypatch)
+    system.binding.latitude = 51.5
+    system.binding.longitude = 0
+    system.binding.timezone = binding_timezone
+    system.binding.save(update_fields=("latitude", "longitude", "timezone"))
+    enroll(system, plant, monkeypatch)
+    fake_version(monkeypatch)
+    weather_transport(monkeypatch)
+    monkeypatch.setattr(timezone, "now", lambda: SLOT - timedelta(minutes=1))
+    save_incident(
+        system.member,
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        kind="grid",
+        title="Export restricted",
+        notes="",
+        starts_at=SLOT - timedelta(hours=1),
+        ends_at=None,
+        available_dc_mw=None,
+        available_inverter_mw=None,
+        available_export_mw=50,
+    )
+    monkeypatch.setattr(timezone, "now", lambda: SLOT)
+    deliver_method_issue(pending_slot(plant).pk)
+
+    rows = list(MethodIssue.objects.filter(plant=plant).order_by("target_date"))
+    assert [(row.target_date, row.status) for row in rows] == [
+        (SLOT.date() + timedelta(days=offset), "issued") for offset in (1, 2)
+    ]
+    for row in rows:
+        start, end = local_day_bounds(row.target_date, system.region.timezone)
+        daylight = daylight_window(
+            row.target_date, system.region.timezone, system.region.latitude, system.region.longitude
+        )
+        assert daylight.sunrise is not None
+        assert daylight.sunset is not None
+        assert row.payloads is not None
+        assert row.outage_scenarios is not None
+        windows = [
+            {"start": start.isoformat(), "end": end.isoformat()} for start, end in daylight.windows
+        ]
+        for resolution in ("30", "60"):
+            scenario = row.outage_scenarios[resolution]
+            assert scenario["status"] == "estimated"
+            for result in (row.payloads[resolution], scenario["result"]):
+                assert result["start"] == start.isoformat()
+                assert result["end"] == end.isoformat()
+                assert result["complete"] is True
+                assert result["daylight"]["sunrise"] == daylight.sunrise.isoformat()
+                assert result["daylight"]["sunset"] == daylight.sunset.isoformat()
+                assert result["daylight"]["status"] == daylight.status
+                assert result["daylight"]["windows"] == windows
 
 
 @pytest.mark.parametrize("answer_kind", ["refused", "incomplete"])

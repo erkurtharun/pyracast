@@ -15,9 +15,8 @@ import pytest
 def test_gate_runs_follow_the_plant_update_time(
     hour: int, minute: int, runs: tuple[int, ...], leads: tuple[int, ...]
 ) -> None:
-    from pyracast.method_forecasts.gate import gate_run, run_relation
-
     from pyracast.forecast_method.contract import Member
+    from pyracast.method_forecasts.gate import gate_run, run_relation
 
     midnight = datetime(2026, 11, 28, tzinfo=UTC)
     slot = midnight.replace(hour=hour, minute=minute)
@@ -42,9 +41,8 @@ def test_gate_runs_follow_the_plant_update_time(
 def test_gate_includes_a_cycle_at_its_publication_boundary(
     model: str, cycle: int, lag_minutes: int
 ) -> None:
-    from pyracast.method_forecasts.gate import gate_run
-
     from pyracast.forecast_method.contract import Member
+    from pyracast.method_forecasts.gate import gate_run
 
     run = datetime(2026, 11, 28, cycle, tzinfo=UTC)
     boundary = run + timedelta(minutes=lag_minutes)
@@ -53,9 +51,8 @@ def test_gate_includes_a_cycle_at_its_publication_boundary(
 
 
 def test_fallback_cycles_stop_at_the_target_days_two_day_floor() -> None:
-    from pyracast.method_forecasts.gate import target_candidates
-
     from pyracast.forecast_method.contract import Member
+    from pyracast.method_forecasts.gate import target_candidates
 
     slot = datetime(2026, 11, 28, 6, 50, tzinfo=UTC)
     assert target_candidates(Member.AIFS025, slot, date(2026, 11, 29)) == (
@@ -66,3 +63,25 @@ def test_fallback_cycles_stop_at_the_target_days_two_day_floor() -> None:
     assert target_candidates(Member.AIFS025, slot, date(2026, 11, 30)) == (
         datetime(2026, 11, 28, tzinfo=UTC),
     )
+
+
+@pytest.mark.parametrize(
+    ("hour", "minute", "target_day", "models", "run_day"),
+    [
+        (6, 50, 30, ("ecmwf_ifs025",), 27),
+        (5, 50, 30, ("ecmwf_ifs025", "ecmwf_aifs025_single"), 27),
+        (0, 10, 29, ("ecmwf_ifs025",), 26),
+    ],
+)
+def test_the_gate_run_is_kept_even_when_it_precedes_the_fallback_floor(
+    hour: int, minute: int, target_day: int, models: tuple[str, ...], run_day: int
+) -> None:
+    from pyracast.forecast_method.contract import Member
+    from pyracast.method_forecasts.gate import target_candidates
+
+    slot = datetime(2026, 11, 28, hour, minute, tzinfo=UTC)
+    target = date(2026, 11, target_day)
+    candidates = (datetime(2026, 11, run_day, 18, tzinfo=UTC),)
+    assert tuple(target_candidates(Member(model), slot, target) for model in models) == (
+        candidates,
+    ) * len(models)

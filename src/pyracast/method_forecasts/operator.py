@@ -1,6 +1,7 @@
 from datetime import date
 from itertools import pairwise
 from math import isfinite
+from zoneinfo import ZoneInfo
 
 from django.contrib.auth.models import User
 from django.core.management.base import CommandError
@@ -71,21 +72,25 @@ def store_facts(
     try:
         with transaction.atomic():
             Tenant.objects.select_for_update(nowait=True).get(pk=plant.region.tenant_id)
-            if (
-                not Region.objects.select_for_update(nowait=True)
+            region = (
+                Region.objects.select_for_update(nowait=True)
                 .filter(pk=plant.region_id, deleted_at__isnull=True)
-                .exists()
-            ):
+                .first()
+            )
+            if region is None:
                 raise CommandError("The plant is no longer active.", returncode=2)
             Plant.objects.select_for_update(nowait=True).get(pk=plant.pk)
             current = operator(actor.username)
+            recorded_at = timezone.now()
+            if history_from > recorded_at.astimezone(ZoneInfo(region.timezone)).date():
+                raise CommandError("History cannot start in the future.", returncode=2)
             last = PlantMethodFacts.objects.filter(plant=plant).order_by("-revision").first()
             return PlantMethodFacts.objects.create(
                 plant=plant,
                 revision=1 if last is None else last.revision + 1,
                 altitude_m=altitude_m,
                 history_from=history_from,
-                recorded_at=timezone.now(),
+                recorded_at=recorded_at,
                 actor=current,
                 reason=reason,
                 facts=[

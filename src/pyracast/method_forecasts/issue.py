@@ -146,6 +146,7 @@ def _version_rows(
         values = (
             figures(
                 day,
+                site.plant,
                 _capacity_at(site.plant.facts_by_date, day.day),
                 configuration,
                 version,

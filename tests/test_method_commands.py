@@ -1,6 +1,6 @@
 import json
 from concurrent.futures import ThreadPoolExecutor
-from datetime import UTC, datetime, time, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from io import StringIO
 from threading import Event
 from types import ModuleType
@@ -29,23 +29,30 @@ CAPACITY = ("2025-11-01:92:70", "2026-11-30:100:76")
 
 
 @pytest.mark.parametrize(
-    "values",
+    ("values", "history_from", "message"),
     [
-        ("2026-11-30:100:76", "2025-11-01:92:70"),
-        ("2025-11-01:0:70",),
-        ("2025-11-01:92:-1",),
-        ("2025-11-01:nan:70",),
-        ("2025-11-01:92:inf",),
-        ("2025-11-02:92:70",),
+        (("2026-11-30:100:76", "2025-11-01:92:70"), HISTORY_FROM, None),
+        (("2025-11-01:0:70",), HISTORY_FROM, None),
+        (("2025-11-01:92:-1",), HISTORY_FROM, None),
+        (("2025-11-01:nan:70",), HISTORY_FROM, None),
+        (("2025-11-01:92:inf",), HISTORY_FROM, None),
+        (("2025-11-02:92:70",), HISTORY_FROM, None),
+        pytest.param(
+            CAPACITY, date(2026, 11, 29), "History cannot start in the future.", id="future-history"
+        ),
     ],
 )
 def test_enrolment_requires_ordered_positive_capacity_from_the_history_start(
-    monkeypatch: pytest.MonkeyPatch, values: tuple[str, ...]
+    monkeypatch: pytest.MonkeyPatch,
+    values: tuple[str, ...],
+    history_from: date,
+    message: str | None,
 ) -> None:
     from pyracast.plants.models import PlantMethodFacts
 
     system, plant = neutral_plant(monkeypatch)
-    with pytest.raises(CommandError) as error:
+    monkeypatch.setattr(timezone, "now", lambda: SLOT)
+    with pytest.raises(CommandError, match=message) as error:
         call_command(
             "set_method_facts",
             "--username",
@@ -55,7 +62,7 @@ def test_enrolment_requires_ordered_positive_capacity_from_the_history_start(
             "--altitude-m",
             "1000",
             "--history-from",
-            HISTORY_FROM.isoformat(),
+            history_from.isoformat(),
             "--reason",
             "Dated capacities",
             *[part for value in values for part in ("--facts", value)],
@@ -70,6 +77,8 @@ def test_only_platform_administrators_can_enrol_a_plant(
     from pyracast.plants.models import PlantMethodFacts
 
     system, plant = neutral_plant(monkeypatch)
+    local_day = date(2026, 11, 29)
+    monkeypatch.setattr(timezone, "now", lambda: SLOT.replace(hour=22))
     output = StringIO()
     args = (
         "--plant-id",
@@ -77,7 +86,7 @@ def test_only_platform_administrators_can_enrol_a_plant(
         "--altitude-m",
         "1000",
         "--history-from",
-        HISTORY_FROM.isoformat(),
+        local_day.isoformat(),
         "--reason",
         "Dated capacities",
         "--facts",
@@ -93,6 +102,7 @@ def test_only_platform_administrators_can_enrol_a_plant(
     call_command("set_method_facts", "--username", system.admin.username, *args, stdout=output)
     stored = PlantMethodFacts.objects.get(plant=plant)
     assert stored.altitude_m == 1000
+    assert stored.history_from == local_day
     assert stored.revision == 1
     assert stored.actor_id == system.admin.pk
     assert str(stored.pk) in output.getvalue()

@@ -10,7 +10,8 @@ target day. Customer forecasts and reminders continue to read the published Solc
   `issue_method_forecast` messages from the `method` queue.
 - `pyracast set_method_facts --username USER --plant-id ID --altitude-m METRES --history-from YYYY-MM-DD --facts YYYY-MM-DD:DC_MW:EXPORT_MW --reason REASON`
   records a new revision. Repeat `--facts` for later capacity changes. The first declaration
-  covers the first history day, and both capacities are positive and finite.
+  covers the first history day, and both capacities are positive and finite. The history starts
+  on or before the plant's local date when the facts are recorded.
 - `pyracast forecast_method_status --username USER --plant-id ID [--slots N]` prints the latest
   revision, recent jobs and each target day's status, members, runs, energy and compute time.
   `--export-inputs SLOT_ISO` exports canonical input JSON and reports whether its digests match
@@ -65,8 +66,9 @@ worker locks the tenant, region, plant and job before claiming or writing an iss
   revision. Earlier waiting jobs become stale. A same-slot pending or running Solcast forecast
   takes priority.
 - The newest cycle whose inferred publication time is at or before the slot is tried first.
-  The provider's response determines whether the run is usable. Target fallbacks stop at
-  00:00 UTC two days before the target.
+  This gate run is tried even if it predates 00:00 UTC two days before the target. The provider's
+  response determines whether the run is usable. Fallbacks go from newest to oldest and stop at
+  that 00:00 UTC floor.
 
   | Member | UTC cycles | Publication lag |
   | --- | --- | --- |
@@ -78,15 +80,17 @@ worker locks the tenant, region, plant and job before claiming or writing an iss
 - A named run needs GHI, DNI, DHI and air temperature for every daylight hour. Night gaps
   can remain missing in the inputs. History uses the D+1 gate relation, then the 00:00 UTC
   D−2 fallback and the fixed 24-hour archive. Both targets share the same first day of history.
-- Meter and outage evidence are bounded by the slot. Valid whole hours are used, with newer
-  configurations winning duplicate hours. Weather is bounded by the end of the fetch step
-  and restricted to the recorded provider mode. Replay uses the weather and meter acquisitions
-  visible to the issue. Free-mode issues are local to development.
+- Meter and outage evidence are bounded by the slot. A newer configuration's row replaces any
+  overlapping older hour, regardless of quality. Only valid whole hours reach the method.
+  Weather is bounded by the end of the fetch step and restricted to the recorded provider mode.
+  Replay uses the weather and meter acquisitions visible to the issue. Free-mode issues are local
+  to development.
 - A request must start before 100 s and reading and computing must start before 90 s. The
   actor limit is 210 s and the lease is 300 s. A slot uses at most five attempts.
 - Issued figures are stored at 30 and 60 minutes with the export limit in effect on the target
-  date. The outage scenario uses the median steps already capped at that limit. A DC derating
-  scales the capped power and can give a slightly low result near the export limit.
+  date. The figures and frozen outage scenarios use the same local day and daylight at the
+  plant's region point. The scenario uses the median steps already capped at the export limit.
+  A DC derating scales the capped power and can give a slightly low result near the export limit.
 
 ## Tests
 

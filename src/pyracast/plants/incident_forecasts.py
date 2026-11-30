@@ -18,7 +18,7 @@ from pyracast.plants.incident_policy import exclusions_changed
 from pyracast.plants.models import CalibrationRun, PlantConfiguration
 from pyracast.plants.numerics import PowerInterval, forecast
 from pyracast.plants.operating_limits import OperatingLimit, affected_power
-from pyracast.solar import Daylight, TimeWindows, daylight_window
+from pyracast.solar import Daylight, TimeWindows
 
 SCENARIO_POLICY = "reported-operating-limits-v2"
 EVIDENCE_CHANGED_FLAG = "calibration_evidence_changed"
@@ -29,6 +29,12 @@ CAPACITY_FIELDS = ("dc_capacity_mw", "inverter_capacity_mw", "export_limit_mw", 
 class ScenarioResult:
     scenario: dict[str, object] | None
     evidence_changed: bool
+
+
+@dataclass(frozen=True)
+class MethodDayPower:
+    steps: tuple[PowerInterval, ...]
+    daylight: Daylight
 
 
 def with_calibration_evidence(result: dict[str, object], changed: bool) -> dict[str, object]:
@@ -144,10 +150,6 @@ def _method_limits(
             row.available_export_mw,
         )
         for row in incidents
-        if any(
-            value is not None
-            for value in (row.available_dc_mw, row.available_inverter_mw, row.available_export_mw)
-        )
     )
 
 
@@ -158,20 +160,25 @@ def incident_scenario(
     known_at: datetime,
     *,
     evidence_changed: bool | None = None,
-    steps: tuple[PowerInterval, ...] | None = None,
+    method_day: MethodDayPower | None = None,
 ) -> ScenarioResult:
     normal: dict[str, Any] | None = outlook.get("result")
     if normal is None:
         return ScenarioResult(None, False)
-    configuration = PlantConfiguration.objects.select_related("binding").get(
+    configurations = PlantConfiguration.objects.filter(
         pk=outlook["configuration_id"], plant_id=outlook["plant_id"]
     )
-    start, end = local_day_bounds(target_date, configuration.binding.timezone)
-    if steps is None and evidence_changed is None and outlook["calibration_id"] is not None:
-        calibration = CalibrationRun.objects.select_related("binding").get(
-            pk=outlook["calibration_id"], configuration=configuration
-        )
-        evidence_changed = exclusions_changed(calibration, known_at)
+    if method_day is None:
+        configuration = configurations.select_related("binding").get()
+        start, end = local_day_bounds(target_date, configuration.binding.timezone)
+        if evidence_changed is None and outlook["calibration_id"] is not None:
+            calibration = CalibrationRun.objects.select_related("binding").get(
+                pk=outlook["calibration_id"], configuration=configuration
+            )
+            evidence_changed = exclusions_changed(calibration, known_at)
+    else:
+        configuration = configurations.get()
+        start, end = method_day.steps[0].start, method_day.steps[-1].end
     evidence_changed = bool(evidence_changed)
     incidents = select_incidents(configuration.plant_id, start, end, known_at)
     scenario_needed = bool(incidents) and (
@@ -183,7 +190,7 @@ def incident_scenario(
     )
     if not scenario_needed:
         return ScenarioResult(None, evidence_changed)
-    if steps is None:
+    if method_day is None:
         snapshot = ForecastSnapshot.objects.defer("raw_payload").get(
             pk=normal["provenance"]["snapshot_id"], job__binding_id=configuration.binding_id
         )
@@ -214,18 +221,14 @@ def incident_scenario(
         )
         changed = not all(holds.values())
     else:
-        binding = configuration.binding
-        daylight = daylight_window(
-            target_date, binding.timezone, binding.latitude, binding.longitude
-        )
         result = _limited_forecast(
             normal,
             configuration,
-            steps,
+            method_day.steps,
             _method_limits(incidents, configuration),
             (start, end),
             resolution_minutes,
-            daylight,
+            method_day.daylight,
             method=True,
         )
         changed = False
@@ -250,7 +253,7 @@ def incident_scenario(
             + (["outage_configuration_changed"] if changed else [])
             + (
                 ["export_constraint_not_applied_to_ac_generation"]
-                if steps is None
+                if method_day is None
                 and configuration.measurement_basis == "ac_generation"
                 and any(row.available_export_mw is not None for row in incidents)
                 else []
