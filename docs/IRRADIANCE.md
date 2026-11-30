@@ -58,9 +58,14 @@ jobs and customer forecasts do not use these inputs yet.
 An Open-Meteo stamp `T` becomes the row `[T − 1 hour, T)`. Its radiation values describe the
 preceding hour, and its temperature, wind and cloud values describe the instant at `T`. All
 ten values stay together in the row labelled by the hour start, matching the fitted archive.
-Every missing value is reported by variable and hour start. GHI, temperature and wind are
-required at every hour. When one is missing, the result carries the missing cells and request
-records. A complete result can still carry missing optional values as null. Zero is a value.
+Every missing value stays null in the returned hourly series and is listed by variable and
+hour start. Zero is a value.
+
+[Hosted weather history](flows/hosted-weather.md) stores GHI, DNI, DHI, 2 m temperature and
+10 m wind in five arrays indexed by UTC hour start. It retains 72-hour named runs from
+2026-04-02 and whole UTC days at fixed 24- and 48-hour leads through 2026-04-04 from the
+requested history start. Rows keep their rounded request point, grid cell, mode and request
+provenance.
 
 The key, after trimming, must use only unreserved URL characters (`A-Z a-z 0-9 - . _ ~`).
 The configured key selects the paid hosts. Without a key, development uses the public hosts

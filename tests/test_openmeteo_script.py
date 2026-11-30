@@ -23,9 +23,14 @@ ARGS = [
 
 
 @pytest.mark.parametrize(
-    ("case", "exit_code"), [("complete", 0), ("incomplete", 1), ("refused", 2)]
+    ("case", "exit_code"),
+    [
+        ("complete", 0),
+        pytest.param("missing", 0, id="series_with_a_missing_value_is_reported_in_full"),
+        ("refused", 2),
+    ],
 )
-def test_operator_command_reports_the_fetch_without_the_key(
+def test_operator_command_reports_decodable_series_in_full_without_the_key(
     case: str,
     exit_code: int,
     capsys: pytest.CaptureFixture[str],
@@ -36,7 +41,7 @@ def test_operator_command_reports_the_fetch_without_the_key(
         if case == "refused":
             return httpx.Response(403)
         answer = payload("newest-icon_global")
-        answer["hourly"]["shortwave_radiation"][0] = None
+        answer["hourly"]["shortwave_radiation"] = [None, *range(1, 48)]
         return httpx.Response(200, json=answer)
 
     with override_settings(DEBUG=False, PYRACAST_OPENMETEO_API_KEY=DEMO_KEY):
@@ -53,10 +58,10 @@ def test_operator_command_reports_the_fetch_without_the_key(
     assert report["requests"][1]["host"] == "customer-api.open-meteo.com"
     assert report["requests"][1]["params"]["start_hour"] == "2026-11-30T13:00"
     assert report["requests"][1]["call_weight"] == 1.0
+    assert report["runs"][0]["status"] == "known"
+    assert report["cell"] == {"latitude": 39.0, "longitude": 35.0, "elevation_m": 1147.0}
+    assert report["hours"] == 48
     if case == "complete":
-        assert report["runs"][0]["status"] == "known"
-        assert report["cell"] == {"latitude": 39.0, "longitude": 35.0, "elevation_m": 1147.0}
-        assert report["hours"] == 48
         assert report["missing"] == []
         values = payload("newest-icon_global")["hourly"]["shortwave_radiation"]
         assert report["ranges"]["shortwave_radiation"] == {"min": min(values), "max": max(values)}
@@ -64,7 +69,7 @@ def test_operator_command_reports_the_fetch_without_the_key(
         assert report["missing"] == [
             {"variable": "shortwave_radiation", "hour_start": "2026-11-30T12:00:00+00:00"}
         ]
-        assert report["hours"] == 0
+        assert report["ranges"]["shortwave_radiation"] == {"min": 1, "max": 47}
 
 
 @pytest.mark.parametrize(

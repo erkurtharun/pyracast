@@ -385,6 +385,13 @@ def test_links_paths_and_names_of_a_document_match_the_tree(document: str) -> No
     assert not problems, "\n".join(problems)
 
 
+def test_deployment_sets_the_required_weather_key_before_checking_secrets() -> None:
+    deployment = (ROOT / "docs/DEPLOYMENT.md").read_text(encoding="utf-8")
+    setup = deployment.split("### 2. Add secrets\n", 1)[1].split("### ", 1)[0]
+    command = "uv run --locked python deploy/host_secrets.py"
+    assert f"{command} create\n{command} set PYRACAST_OPENMETEO_API_KEY\n{command} check" in setup
+
+
 def test_every_named_top_directory_is_a_repository_directory() -> None:
     assert [name for name in TOP_DIRECTORIES if not (ROOT / name).is_dir()] == []
     assert [path for path in HOST_FILES if _exists(PurePosixPath(path))] == []

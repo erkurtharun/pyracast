@@ -92,7 +92,7 @@ def test_paid_mode_problem_reports_invalid_key_format(character: str, production
     )
 
 
-def test_the_runtime_store_accepts_an_optional_key_without_printing_it(
+def test_the_runtime_store_accepts_the_paid_weather_key_without_printing_it(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     runtime = tmp_path / "runtime.json"
@@ -101,7 +101,7 @@ def test_the_runtime_store_accepts_an_optional_key_without_printing_it(
 
     host_secrets.store(tmp_path, KEY_SETTING)
 
-    assert KEY_SETTING not in host_contract.RUNTIME_REQUIRED
+    assert KEY_SETTING in host_contract.RUNTIME_REQUIRED
     assert json.loads(runtime.read_bytes()) == {"PGUSER": "pyracast_app", KEY_SETTING: DEMO_KEY}
     assert capsys.readouterr().out == f"Stored {KEY_SETTING} in runtime.json.\n"
 

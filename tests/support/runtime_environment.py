@@ -5,6 +5,7 @@ RUNTIME_SECRET = {
     "PGUSER": "pyracast_app",
     "PGPASSWORD": "runtime-password",
     "RABBITMQ_DEFAULT_PASS": "broker-password",
+    "PYRACAST_OPENMETEO_API_KEY": "test-openmeteo-key-not-real",
     "PYRACAST_EMAIL_HOST": "smtp.example.com",
     "PYRACAST_FROM_EMAIL": "Pyracast <info@pyracast.example>",
 }
@@ -15,4 +16,5 @@ RUNTIME_ENV = {
     "PYRACAST_EMAIL_HOST": "smtp.example.com",
     "PYRACAST_FROM_EMAIL": "Pyracast <info@pyracast.example>",
     "PYRACAST_RABBITMQ_URL": "amqp://pyracast:broker-password@rabbitmq:5672/%2F",
+    "PYRACAST_OPENMETEO_API_KEY": RUNTIME_SECRET["PYRACAST_OPENMETEO_API_KEY"],
 }

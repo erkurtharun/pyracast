@@ -69,9 +69,6 @@ _VARIABLE_METADATA: dict[Variable, tuple[str, VariableKind]] = {
 
 
 VARIABLES = tuple(Variable)
-REQUIRED = frozenset(
-    {Variable.SHORTWAVE_RADIATION, Variable.TEMPERATURE_2M, Variable.WIND_SPEED_10M}
-)
 
 
 def _coordinates_in_range(latitude: float, longitude: float) -> bool:
@@ -156,15 +153,6 @@ class ModelSeries:
     runs: tuple[ModelRun, ...] | None
     lead_days: int | None
     run: datetime | None
-
-
-@dataclass(frozen=True)
-class IncompleteSeries:
-    model: Model
-    mode: Mode
-    window: HourWindow
-    missing: tuple[Missing, ...]
-    requests: tuple[RequestRecord, ...]
 
 
 def _invalid_schema() -> OpenMeteoError:

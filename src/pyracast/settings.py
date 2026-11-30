@@ -62,6 +62,7 @@ INSTALLED_APPS = [
     "pyracast.incidents",
     "pyracast.notifications",
     "pyracast.metering",
+    "pyracast.hosted_weather",
     "pyracast.change_requests",
     "pyracast.orchestration",
 ]

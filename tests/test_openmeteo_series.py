@@ -6,11 +6,9 @@ import pytest
 from pyracast.openmeteo.access import Mode, access_for
 from pyracast.openmeteo.fetch import fetch_newest
 from pyracast.openmeteo.series import (
-    REQUIRED,
     VARIABLES,
     GridCell,
     HourWindow,
-    IncompleteSeries,
     Missing,
     Model,
     ModelSeries,
@@ -22,9 +20,7 @@ from tests.support.openmeteo import body, clock, recorder, sample
 START = datetime(2026, 11, 30, tzinfo=UTC)
 
 
-def three_hours(
-    answer: dict[str, object], requests: list[httpx.Request]
-) -> ModelSeries | IncompleteSeries:
+def three_hours(answer: dict[str, object], requests: list[httpx.Request]) -> ModelSeries:
     def respond(request: httpx.Request) -> httpx.Response:
         if request.url.path == "/v1/forecast":
             return httpx.Response(200, json=answer)
@@ -67,7 +63,7 @@ def test_hour_starts_keep_the_preceding_hour_means_and_the_end_instants_together
     assert requests[1].url.params["end_hour"] == "2026-11-30T03:00"
 
 
-def test_variable_units_kinds_and_required_inputs_are_explicit() -> None:
+def test_variable_units_and_kinds_are_explicit() -> None:
     assert {variable.value: (variable.unit, variable.kind) for variable in VARIABLES} == {
         "shortwave_radiation": ("W/m²", "mean_of_hour"),
         "direct_normal_irradiance": ("W/m²", "mean_of_hour"),
@@ -80,29 +76,20 @@ def test_variable_units_kinds_and_required_inputs_are_explicit() -> None:
         "cloud_cover_mid": ("%", "instant_at_end"),
         "cloud_cover_high": ("%", "instant_at_end"),
     }
-    assert set(REQUIRED) == {
-        Variable.SHORTWAVE_RADIATION,
-        Variable.TEMPERATURE_2M,
-        Variable.WIND_SPEED_10M,
-    }
 
 
 @pytest.mark.parametrize("variable", ["shortwave_radiation", "direct_normal_irradiance"])
-def test_nulls_report_the_cell_and_required_nulls_withhold_the_series(variable: str) -> None:
+def test_nulls_report_the_cell_and_preserve_the_hourly_series(variable: str) -> None:
     answer = sample()
     answer["hourly"][variable][1] = None
 
     result = three_hours(answer, [])
 
     assert result.missing == (Missing(Variable(variable), START + timedelta(hours=1)),)
-    if variable == "shortwave_radiation":
-        assert isinstance(result, IncompleteSeries)
-        assert not hasattr(result, "hours")
-        assert len(result.requests) == 2
-    else:
-        assert isinstance(result, ModelSeries)
-        assert result.hours[1].values[Variable.DIRECT_NORMAL_IRRADIANCE] is None
-        assert result.hours[0].values[Variable.SHORTWAVE_RADIATION] == 0
+    assert isinstance(result, ModelSeries)
+    assert result.hours[1].values[Variable(variable)] is None
+    assert result.hours[0].values[Variable.SHORTWAVE_RADIATION] == 0
+    assert len(result.requests) == 3
 
 
 @pytest.mark.parametrize(

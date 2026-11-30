@@ -122,6 +122,12 @@ def test_the_mail_check_refuses_a_runtime_secret_without_a_public_relay(
     assert deployed({"PYRACAST_EMAIL_HOST": None}) == [("accounts.E001", 40)]
 
 
+def test_the_weather_check_refuses_a_runtime_secret_without_the_paid_key(
+    deployed: Callable[..., list[tuple[str, int]]],
+) -> None:
+    assert deployed({"PYRACAST_OPENMETEO_API_KEY": None}) == [("hosted_weather.E001", 40)]
+
+
 @override_settings(DEBUG=True, PYRACAST_FIXTURE_PROVIDER=True)
 def test_the_fixture_provider_check_leaves_a_debug_runtime_alone() -> None:
     assert "accounts.E006" not in {

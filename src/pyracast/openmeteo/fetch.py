@@ -7,12 +7,10 @@ from .access import Access
 from .client import FIXED_PARAMS, FORECAST_PATH, Endpoint, RequestRecord, get_json, open_client
 from .series import (
     HOUR,
-    REQUIRED,
     VARIABLES,
     GridCell,
     HourValues,
     HourWindow,
-    IncompleteSeries,
     Missing,
     Model,
     ModelRun,
@@ -38,13 +36,10 @@ def fetch_newest(
     *,
     now: Callable[[], datetime],
     transport: httpx.BaseTransport | None = None,
-) -> ModelSeries | IncompleteSeries:
+) -> ModelSeries:
     with open_client(transport) as client:
         before, before_requests = _metadata(client, access, model, now)
         weather, record = _weather(client, access, Endpoint.FORECAST, model, point, window, now)
-        _, _, missing = weather
-        if _has_missing_required_values(missing):
-            return _series(access, model, window, weather, (*before_requests, record))
         after, after_requests = _metadata(client, access, model, now)
     runs = tuple(compare_runs(domain, before[domain], after[domain]) for domain in model.domains)
     return _series(
@@ -61,7 +56,7 @@ def fetch_by_lead(
     *,
     now: Callable[[], datetime],
     transport: httpx.BaseTransport | None = None,
-) -> ModelSeries | IncompleteSeries:
+) -> ModelSeries:
     if type(lead_days) is not int or not 1 <= lead_days <= 7:
         raise ValueError("The forecast lead must be between 1 and 7 days.")
     with open_client(transport) as client:
@@ -87,7 +82,7 @@ def fetch_run(
     *,
     now: Callable[[], datetime],
     transport: httpx.BaseTransport | None = None,
-) -> ModelSeries | IncompleteSeries:
+) -> ModelSeries:
     validate_utc_hour(run)
     if run > window.start:
         raise ValueError("The run must start at or before the first requested hour.")
@@ -143,10 +138,6 @@ def _weather(
     return decode_forecast(payload, window, first_stamp, suffix), record
 
 
-def _has_missing_required_values(missing: tuple[Missing, ...]) -> bool:
-    return any(item.variable in REQUIRED for item in missing)
-
-
 def _series(
     access: Access,
     model: Model,
@@ -157,10 +148,8 @@ def _series(
     runs: tuple[ModelRun, ...] | None = None,
     lead_days: int | None = None,
     run: datetime | None = None,
-) -> ModelSeries | IncompleteSeries:
+) -> ModelSeries:
     cell, hours, missing = weather
-    if _has_missing_required_values(missing):
-        return IncompleteSeries(model, access.mode, window, missing, requests)
     return ModelSeries(
         model, access.mode, window, hours, cell, missing, requests, runs, lead_days, run
     )
