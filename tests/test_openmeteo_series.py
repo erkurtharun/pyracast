@@ -92,6 +92,28 @@ def test_nulls_report_the_cell_and_preserve_the_hourly_series(variable: str) -> 
     assert len(result.requests) == 3
 
 
+def test_forecast_preserves_cloud_cover_below_zero_and_above_one_hundred() -> None:
+    answer = sample()
+    answer["hourly"]["cloud_cover"][:2] = [-1, 101]
+
+    result = three_hours(answer, [])
+
+    assert [row.values[Variable.CLOUD_COVER] for row in result.hours[:2]] == [-1.0, 101.0]
+    assert not result.missing
+
+
+def test_forecast_preserves_negative_night_irradiance() -> None:
+    answer = sample()
+    answer["hourly"]["shortwave_radiation"][0] = -0.5
+    answer["hourly"]["diffuse_radiation"][0] = -111
+
+    result = three_hours(answer, [])
+
+    assert result.hours[0].values[Variable.SHORTWAVE_RADIATION] == -0.5
+    assert result.hours[0].values[Variable.DIFFUSE_RADIATION] == -111.0
+    assert not result.missing
+
+
 @pytest.mark.parametrize(
     ("latitude", "longitude"),
     [(91, 0), (-91, 0), (0, 181), (0, -181), (float("nan"), 0), (0, float("inf"))],
