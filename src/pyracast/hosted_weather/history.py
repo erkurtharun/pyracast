@@ -22,12 +22,12 @@ from .points import coordinate_decimal, rounded_point
 from .store import store_series
 
 ACCESS_FAILURES = frozenset({"provider_access_denied", "paid_mode_required", "invalid_api_key"})
-NUMBER = re.compile(r"(?<![\w.])[+-]?[0-9]+(?:\.[0-9]+)?(?:e[+-]?[0-9]+)?(?![\w.])")
 
 
 @dataclass(frozen=True)
 class HistoryFailure:
     model: Model
+    kind: Kind
     first_hour: str
     reason: str
 
@@ -44,12 +44,9 @@ class LoadReport:
     calls: int = 0
     refused: list[HistoryFailure] = field(default_factory=list)
     stopped: str | None = None
-    reason: str = ""
 
     def as_json(self) -> dict[str, object]:
-        payload = asdict(self)
-        del payload["reason"]
-        return payload
+        return asdict(self)
 
 
 def load_history(
@@ -118,12 +115,13 @@ def _load_item(
         else:
             report.held += 1
     except OpenMeteoError as error:
-        reason = _safe_reason(error.reason or "", point)
-        if error.code == "provider_refused" and error.status_code == 400:
-            report.refused.append(_failure(item, reason or error.code))
+        if error.status_code == 400 and error.reason is not None:
+            reason = _safe_reason(error.reason) or error.code
+            report.refused.append(
+                HistoryFailure(item.model, item.kind, item.window.start.isoformat(), reason)
+            )
         else:
             report.stopped = error.code
-            report.reason = reason
 
 
 def _fetch_with_retries(
@@ -171,13 +169,8 @@ def _fetch_with_retries(
     raise OpenMeteoError("call_budget_exceeded", retryable=False)
 
 
-def _failure(item: HistoryItem, reason: str) -> HistoryFailure:
-    return HistoryFailure(item.model, item.window.start.isoformat(), reason)
-
-
-def _safe_reason(reason: str, point: Point) -> str:
+def _safe_reason(reason: str) -> str:
     text = reason.lower()
     if any(label in text for label in ("://", "apikey", "latitude", "longitude")):
         return ""
-    coordinates = {point.latitude, point.longitude}
-    return "" if any(float(number) in coordinates for number in NUMBER.findall(text)) else reason
+    return "" if re.search(r"[0-9][.,][0-9]", text) else reason

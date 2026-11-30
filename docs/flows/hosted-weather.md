@@ -75,7 +75,8 @@ existing collection flow.
 
 - Missing or malformed production credentials, denied access, invalid arguments and an
   exceeded call budget exit 2. The release also checks the runtime credential before startup.
-- HTTP 400 refusals are listed with the model, first hour and safe reason. Processing continues.
+- Open-Meteo HTTP 400 refusals are listed with the model, kind, first hour and safe reason.
+  Processing continues. An unrecognised HTTP 400 stops the load with exit 1.
 - Transient failures get up to three attempts using the shared retry delay and the remaining
   call budget. A third transient failure or a schema, size or unsafe response error stops the
   load with exit 1. A rerun starts with the keys still missing.

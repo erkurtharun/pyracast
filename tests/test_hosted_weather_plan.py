@@ -75,6 +75,21 @@ def test_history_does_not_plan_initializations_after_the_cutoff() -> None:
     assert [(item.window.start.hour, item.kind) for item in items] == [(0, "single_run")] * 4
 
 
+@pytest.mark.parametrize(
+    "until",
+    [
+        pytest.param(datetime(2026, 4, 2, 2, tzinfo=ZoneInfo("Europe/Istanbul")), id="istanbul"),
+        pytest.param(datetime(2026, 4, 2), id="naive"),
+        pytest.param(datetime(2026, 4, 2, 0, 30, tzinfo=UTC), id="partial-hour"),
+    ],
+)
+def test_history_requires_a_whole_utc_hour_for_the_cutoff(until: datetime) -> None:
+    from pyracast.hosted_weather.plan import history_plan
+
+    with pytest.raises(ValueError, match="whole UTC hour"):
+        history_plan(date(2026, 4, 2), ZoneInfo("UTC"), until)
+
+
 def test_the_recorded_public_answers_have_no_credential_and_fit_the_fixture_budget() -> None:
     recorded: dict[str, Any] = json.loads((FIXTURES / "manifest.json").read_bytes())
     files = {file.name: file.read_bytes() for file in FIXTURES.glob("*.json")}

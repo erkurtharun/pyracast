@@ -3,7 +3,7 @@ import json
 import socket
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
-from datetime import timedelta
+from datetime import timedelta, timezone
 from decimal import Decimal
 from threading import Barrier
 from typing import TYPE_CHECKING, Any, Literal
@@ -113,6 +113,30 @@ def test_named_run_stores_exact_values_grid_and_canonical_digest(
         "params": [list(pair) for pair in record.params],
         "call_weight": 1.0,
     }
+
+
+@pytest.mark.parametrize("timestamp", ["run_time", "first_hour"])
+def test_row_digest_uses_utc_for_aware_timestamps(
+    single_run: tuple[HistoryItem, ModelSeries], timestamp: Literal["run_time", "first_hour"]
+) -> None:
+    from pyracast.hosted_weather.rows import row_sha256, row_values
+
+    values = row_values(*single_run)
+    digest = row_sha256(values)
+    values[timestamp] = RUN.astimezone(timezone(timedelta(hours=3)))
+    assert row_sha256(values) == digest
+
+
+@pytest.mark.parametrize("timestamp", ["run_time", "first_hour"])
+def test_row_digest_rejects_naive_timestamps(
+    single_run: tuple[HistoryItem, ModelSeries], timestamp: Literal["run_time", "first_hour"]
+) -> None:
+    from pyracast.hosted_weather.rows import row_sha256, row_values
+
+    values = row_values(*single_run)
+    values[timestamp] = RUN.replace(tzinfo=None)
+    with pytest.raises(ValueError, match="timezone-aware timestamps"):
+        row_sha256(values)
 
 
 @pytest.mark.django_db

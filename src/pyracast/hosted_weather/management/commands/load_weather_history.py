@@ -72,9 +72,7 @@ class Command(BaseCommand):
         self.stdout.write(json.dumps(report.as_json(), sort_keys=True))
         if report.stopped:
             code = 2 if report.stopped in ACCESS_FAILURES | {"call_budget_exceeded"} else 1
-            raise CommandError(
-                " ".join(filter(None, (report.stopped, report.reason))), returncode=code
-            )
+            raise CommandError(report.stopped, returncode=code)
 
     def _progress(self, report: LoadReport) -> None:
         self.stderr.write(f"stored={report.stored} held={report.held} calls={report.calls}")

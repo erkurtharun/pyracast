@@ -3,7 +3,7 @@ from datetime import UTC, date, datetime, time, timedelta
 from typing import Literal
 from zoneinfo import ZoneInfo
 
-from pyracast.openmeteo.series import HourWindow, Model
+from pyracast.openmeteo.series import HourWindow, Model, validate_utc_hour
 
 # The archive refused every earlier named run of these four models.
 SINGLE_RUNS_FROM = datetime(2026, 4, 2, tzinfo=UTC)
@@ -24,6 +24,7 @@ class HistoryItem:
 
 
 def history_plan(first_day: date, zone: ZoneInfo, until: datetime) -> tuple[HistoryItem, ...]:
+    validate_utc_hour(until)
     first_utc_day = datetime.combine(first_day, time.min, zone).astimezone(UTC).date()
     fixed: list[HistoryItem] = []
     for offset in range((FIXED_THROUGH - first_utc_day).days + 1):

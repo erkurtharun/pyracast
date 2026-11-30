@@ -268,21 +268,23 @@ def test_interrupted_history_resumes_at_the_first_unstored_request(
 
 
 @pytest.mark.parametrize(
-    ("statuses", "max_calls", "calls", "stored", "stopped", "minimum_sleeps"),
+    ("statuses", "headers", "max_calls", "calls", "stored", "stopped", "minimum_sleeps"),
     [
-        ([503], 20, 17, 16, None, [30]),
-        ([503, 503, 503], 20, 3, 0, "provider_request_failed", [30, 60]),
-        ([429], 20, 17, 16, None, [7]),
-        ([429], 16, 16, 15, "call_budget_exceeded", [7]),
-        ([200] * 15 + [429], 16, 16, 15, "call_budget_exceeded", []),
-        ([400], 16, 16, 15, None, []),
-        ([401], 16, 1, 0, "provider_access_denied", []),
-        ([403], 16, 1, 0, "provider_access_denied", []),
+        ([503], {}, 20, 17, 16, None, [30]),
+        ([503, 503, 503], {}, 20, 3, 0, "provider_request_failed", [30, 60]),
+        pytest.param([429], {"Retry-After": "120"}, 20, 17, 16, None, [120], id="retry-after"),
+        pytest.param([429], {}, 20, 17, 16, None, [900], id="rate-limit-default"),
+        ([429], {"Retry-After": "120"}, 16, 16, 15, "call_budget_exceeded", [120]),
+        ([200] * 15 + [429], {"Retry-After": "120"}, 16, 16, 15, "call_budget_exceeded", []),
+        ([400], {}, 16, 16, 15, None, []),
+        ([401], {}, 16, 1, 0, "provider_access_denied", []),
+        ([403], {}, 16, 1, 0, "provider_access_denied", []),
     ],
 )
 def test_history_retries_transient_responses_and_stops_when_continuing_is_unsafe(
     weather_plant: Plant,
     statuses: list[int],
+    headers: dict[str, str],
     max_calls: int,
     calls: int,
     stored: int,
@@ -299,7 +301,7 @@ def test_history_retries_transient_responses_and_stops_when_continuing_is_unsafe
         if status is None or status == 200:
             return recorded_history(request)
         return httpx.Response(
-            status, headers={"Retry-After": "7"}, json={"error": True, "reason": "No archived run"}
+            status, headers=headers, json={"error": True, "reason": "No archived run"}
         )
 
     report = load_history(
@@ -315,13 +317,119 @@ def test_history_retries_transient_responses_and_stops_when_continuing_is_unsafe
     )
     assert (report.calls, report.stored, report.stopped) == (calls, stored, stopped)
     assert len(sleeps) == len(minimum_sleeps)
-    assert all(actual >= minimum for actual, minimum in zip(sleeps, minimum_sleeps, strict=True))
+    assert all(actual >= minimum for actual, minimum in zip(sleeps, minimum_sleeps, strict=True)), (
+        sleeps
+    )
     if statuses == [400]:
         assert len(report.refused) == 1
         assert report.refused[0].model == "icon_global"
         assert report.refused[0].reason == "No archived run"
     else:
         assert not report.refused
+
+
+@pytest.mark.parametrize(
+    ("reason", "safe"),
+    [
+        pytest.param("No data at 35.02.", False, id="trailing-period"),
+        pytest.param("No data for 39.01N, 35.02E", False, id="hemispheres"),
+        pytest.param("No data near 39.125, 35.125", False, id="snapped-cell"),
+        pytest.param("Limit is 30 days", True, id="integer-limit"),
+        pytest.param(
+            "The requested model run is not available. Model: icon_global, run: 2026-04-02T00:00Z",
+            True,
+            id="unavailable-run",
+        ),
+    ],
+)
+def test_operator_reports_only_safe_refusal_reasons(
+    weather_plant: Plant, monkeypatch: pytest.MonkeyPatch, reason: str, safe: bool
+) -> None:
+    move(weather_plant, 30, 35)
+    output = StringIO()
+    requests: list[httpx.Request] = []
+
+    def respond(_: httpx.Request) -> httpx.Response:
+        status = 400 if len(requests) == 1 else 422
+        return httpx.Response(status, json={"error": True, "reason": reason})
+
+    with (
+        override_settings(DEBUG=True, PYRACAST_OPENMETEO_API_KEY=""),
+        pytest.raises(CommandError, match=r"^provider_refused$") as error,
+    ):
+        command(weather_plant, monkeypatch, recorder(requests, respond), output, StringIO())
+
+    assert error.value.returncode == 1
+    report = json.loads(output.getvalue())
+    assert len(requests) == report["calls"] == 2
+    reported = reason if safe else "provider_refused"
+    assert [refusal["reason"] for refusal in report["refused"]] == [reported]
+    if not safe:
+        assert reason not in output.getvalue()
+        assert reason not in str(error.value)
+
+
+def test_operator_identifies_a_refused_fixed_lead_that_overlaps_a_named_run(
+    weather_plant: Plant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    output = StringIO()
+    requests: list[httpx.Request] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        if len(requests) == 1:
+            return httpx.Response(400, json={"error": True, "reason": "No archived run"})
+        return recorded_history(request)
+
+    with override_settings(DEBUG=True, PYRACAST_OPENMETEO_API_KEY=""):
+        command(
+            weather_plant,
+            monkeypatch,
+            recorder(requests, respond),
+            output,
+            StringIO(),
+            "--from",
+            "2026-04-02",
+            "--until",
+            "2026-04-02T00:00Z",
+        )
+
+    report = json.loads(output.getvalue())
+    assert report["by_kind"] == {"fixed_24h": 12, "fixed_48h": 12, "single_run": 4}
+    assert report["refused"] == [
+        {
+            "model": "icon_global",
+            "kind": "fixed_24h",
+            "first_hour": "2026-04-02T00:00:00+00:00",
+            "reason": "No archived run",
+        }
+    ]
+
+
+def test_operator_stops_on_an_unrecognised_bad_request(
+    weather_plant: Plant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from pyracast.hosted_weather.models import HostedRun
+
+    output = StringIO()
+    requests: list[httpx.Request] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        if len(requests) == 1:
+            return httpx.Response(400, text="Bad Request")
+        return recorded_history(request)
+
+    with (
+        override_settings(DEBUG=True, PYRACAST_OPENMETEO_API_KEY=""),
+        pytest.raises(CommandError, match=r"^provider_refused$") as error,
+    ):
+        command(weather_plant, monkeypatch, recorder(requests, respond), output, StringIO())
+
+    assert error.value.returncode == 1
+    report = json.loads(output.getvalue())
+    assert len(requests) == report["calls"] == 1
+    assert report["stopped"] == "provider_refused"
+    assert report["refused"] == []
+    assert not HostedRun.objects.exists()
 
 
 @pytest.mark.parametrize(
@@ -340,7 +448,7 @@ def test_history_retries_transient_responses_and_stops_when_continuing_is_unsafe
 def test_paid_history_reports_outcomes_without_exposing_the_key_or_coordinates(
     weather_plant: Plant,
     monkeypatch: pytest.MonkeyPatch,
-    caplog: pytest.LogCaptureFixture,
+    pyracast_logs: pytest.LogCaptureFixture,
     status: int,
     stopped: str | None,
     exit_code: int,
@@ -348,12 +456,13 @@ def test_paid_history_reports_outcomes_without_exposing_the_key_or_coordinates(
     from pyracast.hosted_weather.models import HostedRun
 
     for logger in ("httpx", "httpcore", "pyracast"):
-        caplog.set_level(logging.DEBUG, logger)
+        pyracast_logs.set_level(logging.DEBUG, logger)
     output, progress = StringIO(), StringIO()
     requests: list[httpx.Request] = []
     error_text = ""
 
     def respond(request: httpx.Request) -> httpx.Response:
+        logging.getLogger("pyracast.openmeteo").debug("Paid history request reached the transport")
         if status == 201:
             answer = recorded_history(request).json()
             times = answer["hourly"]["time"]
@@ -373,7 +482,7 @@ def test_paid_history_reports_outcomes_without_exposing_the_key_or_coordinates(
                 400,
                 json={"error": True, "reason": reason},
             )
-        return httpx.Response(status, json={"reason": "No archived run"})
+        return httpx.Response(status, json={"error": True, "reason": "No archived run"})
 
     from pyracast.hosted_weather.management.commands import load_weather_history
 
@@ -404,8 +513,10 @@ def test_paid_history_reports_outcomes_without_exposing_the_key_or_coordinates(
     with connection.cursor() as cursor:
         cursor.execute("SELECT row_to_json(r)::text FROM hosted_weather_hostedrun r")
         rows = "\n".join(row for (row,) in cursor.fetchall())
-    assert DEMO_KEY not in cli + caplog.text + rows
-    assert all(DEMO_KEY not in record.getMessage() for record in caplog.records)
+    assert DEMO_KEY not in cli + pyracast_logs.text + rows
+    assert all(DEMO_KEY not in record.getMessage() for record in pyracast_logs.records)
+    assert "***" in pyracast_logs.text
+    assert "Paid history request reached the transport" in pyracast_logs.text
     assert "apikey" not in rows
 
 

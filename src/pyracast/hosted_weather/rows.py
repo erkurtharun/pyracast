@@ -1,6 +1,6 @@
 import hashlib
 import json
-from datetime import datetime
+from datetime import UTC, datetime
 from decimal import Decimal
 from typing import TypedDict
 
@@ -111,13 +111,19 @@ def _values(series: ModelSeries, variable: Variable) -> HourArray:
     return [hour.values[variable] for hour in series.hours]
 
 
+def _utc_isoformat(value: datetime) -> str:
+    if value.utcoffset() is None:
+        raise ValueError("The row digest requires timezone-aware timestamps.")
+    return value.astimezone(UTC).isoformat()
+
+
 def row_sha256(values: RowValues) -> str:
     run = values["run_time"]
     canonical = {
         "model": values["model"],
         "kind": values["kind"],
-        "run_time": run.isoformat() if run else None,
-        "first_hour": values["first_hour"].isoformat(),
+        "run_time": _utc_isoformat(run) if run is not None else None,
+        "first_hour": _utc_isoformat(values["first_hour"]),
         "latitude": str(values["latitude"]),
         "longitude": str(values["longitude"]),
         "mode": values["mode"],
