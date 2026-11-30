@@ -7,7 +7,7 @@ the clock used to timestamp request records. The client has no schedule or stora
 ## Entry points
 
 - Command: `uv run --locked python scripts/openmeteo_fetch.py --model M --point LAT,LON --start ISO --end ISO [--lead N | --run ISO]` (`main`). It calls `fetch_newest` by default, `fetch_by_lead` for `--lead` 1–7, or `fetch_run` for `--run`.
-- Library: `pyracast.openmeteo.fetch.fetch_newest`, `fetch_by_lead` and `fetch_run`. `pyracast.openmeteo.access` provides `configured_access`, the sole constructor for later callers, and `paid_mode_problem`. Outside tests, only the script imports the package. Production code does not import it yet.
+- Library: `pyracast.openmeteo.fetch.fetch_newest`, `fetch_by_lead` and `fetch_run`. `pyracast.openmeteo.access` provides `configured_access` and `paid_mode_problem`. The operator script and [hosted weather history](hosted-weather.md) use the package.
 - Actor: an operator at a shell. No screen, endpoint, worker, scheduler or job calls it.
 
 ## Sequence
@@ -25,16 +25,14 @@ flowchart TD
 
     Fetch -->|"fetch_newest"| Before["Read metadata on the forecast host for each domain (two for GFS)"]
     Before --> Forecast["Fetch the window on the forecast host"]
-    Forecast --> NewestRequired{"Any missing required value?"}
-    NewestRequired -->|"yes, skip the second metadata read"| Incomplete["Return IncompleteSeries with the requests made so far"]
-    NewestRequired -->|"no"| After["Read metadata again on the forecast host for each domain"]
+    Forecast --> After["Read metadata again on the forecast host for each domain"]
     After --> Compare["Compare initialization per domain: equal is known, different is changed, either absent is unknown. Keep observed initialization and availability times."]
-    Compare --> Complete["Return ModelSeries"]
+    Compare --> Series["Return ModelSeries with hourly values and a list of missing cells"]
 
     Fetch -->|"fetch_by_lead"| Lead["Validate integer lead"]
     Lead -->|"lead outside 1–7 or not an integer"| InvalidValue
     Lead --> Previous["Request the window on the previous-runs host with _previous_day#60;N#62; suffixes"]
-    Previous --> Strip["Strip lead suffixes from variable names. Set runs to None for a complete series."]
+    Previous --> Strip["Strip lead suffixes from variable names and set runs to None"]
 
     Fetch -->|"fetch_run"| Run["Validate UTC run and count stamps from run through window end"]
     Run -->|"run not a whole UTC hour or after window start"| InvalidValue
@@ -42,10 +40,8 @@ flowchart TD
     Run --> Single["Request the single-runs host with run and forecast_hours from run through window end"]
     Single --> Slice["Check the whole axis from run, then keep only the window"]
 
-    Strip --> Required{"Any missing required value?"}
-    Slice --> Required
-    Required -->|"yes"| Incomplete
-    Required -->|"no"| Complete
+    Strip --> Series
+    Slice --> Series
 
     Before -.-> RequestError["Any GET: one attempt, no redirects followed. Raise classified OpenMeteoError for transport, status, size, schema or echoed-key failure."]
     Forecast -.-> RequestError
@@ -56,10 +52,13 @@ flowchart TD
 
 `configured_access()` selects paid mode on the customer hosts with a valid
 `PYRACAST_OPENMETEO_API_KEY`. With `DEBUG` enabled, an empty key selects the public hosts.
-The key is optional at startup, which makes no weather request.
+Production releases require the key at secret preparation and at the deploy check. Startup
+makes no weather request.
 
 The command prints JSON with mode, requests, run observations, grid cell, hour count, missing
-cells and per-variable minima and maxima. It exits 0 for complete data and 1 for incomplete data.
+cells and per-variable minima and maxima. If GHI, temperature or wind is missing, the
+diagnostic command reports the missing cells and exits 1. The library returns the hourly
+values and missing cells to its callers in both cases.
 
 ## Data
 
@@ -72,7 +71,7 @@ for the fields, units, and missingness.
 ## Authorization
 
 The flow has no product role. The key is an operator-held platform secret. The operator
-provisions the optional runtime setting through [secret provisioning](secret-provisioning.md).
+provisions the required runtime setting through [secret provisioning](secret-provisioning.md).
 
 ## Failure paths
 

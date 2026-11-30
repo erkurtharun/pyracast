@@ -4,8 +4,9 @@ An operator generates three JSON secrets locally with `deploy/host_secrets.py` a
 
 ## Entry points
 
-The operator can use `set PYRACAST_OPENMETEO_API_KEY` to store the optional Open-Meteo
-runtime credential without echo. The client requires the key before it fetches in production.
+The operator uses `set PYRACAST_OPENMETEO_API_KEY` to store the required production runtime
+credential without echo. Secret preparation refuses a missing or empty key. The production
+deploy check returns `hosted_weather.E001` for a missing or malformed key.
 See [Open-Meteo fetch](openmeteo-fetch.md).
 
 - Operator commands `uv run --locked python deploy/host_secrets.py create|check|rotate TARGET|drop-fallbacks|set KEY|unset KEY` (`main`); files go to the repository's git-ignored `secrets/` (`--directory` overrides). `create` writes the three files and asks the mail questions; `check` tests them against the host contract; `rotate secret-key|runtime-password|owner-password` replaces one generated value (the broker and database superuser passwords are refused: they only initialise a new data directory); `drop-fallbacks` finishes a secret-key rotation; `set` stores one setting typed without echo; `unset` removes a runtime key the application no longer reads, after the release that stopped reading it (it refuses a key the host contract knows or the file lacks, and prints only the key's name).

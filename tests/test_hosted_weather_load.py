@@ -2,7 +2,7 @@ import json
 import logging
 import socket
 from collections.abc import Callable
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from functools import partial
 from io import StringIO
 
@@ -10,15 +10,17 @@ import httpx
 import pytest
 from django.core.management import call_command
 from django.core.management.base import CommandError
-from django.db import connection
+from django.db import IntegrityError, connection, transaction
+from django.db.transaction import TransactionManagementError
 from django.test import override_settings
 
 from pyracast.openmeteo import fetch
 from pyracast.openmeteo.access import access_for
 from pyracast.openmeteo.client import open_client
+from pyracast.openmeteo.series import HourWindow, Model
 from pyracast.plants.models import Plant
 from pyracast.regions.models import Region
-from tests.support.hosted_weather import recorded_history, refuse_socket
+from tests.support.hosted_weather import POINT, recorded_history, refuse_socket
 from tests.support.openmeteo import DEMO_KEY, clock, recorder
 from tests.support.plant_operations import make_plant
 
@@ -118,6 +120,11 @@ def test_operator_load_uses_the_configured_hosts_and_keeps_modes(
         (False, "bad key", (), "invalid_api_key"),
         (True, "", ("--max-calls", "15"), "call_budget_exceeded"),
         (True, "", ("--max-calls", "0"), "max-calls"),
+        (True, "", ("--plant", "0"), "active plant"),
+        (True, "", ("--from", "2026-4-7"), "YYYY-MM-DD"),
+        (True, "", ("--from", "2026-04-31"), "valid dates"),
+        (True, "", ("--until", "2026-04-06T23:00Z"), "between"),
+        (True, "", ("--until", "2026-12-01T00:00Z"), "between"),
     ],
 )
 def test_operator_load_refuses_unsafe_requests_before_contacting_the_provider(
@@ -255,6 +262,7 @@ def test_interrupted_history_resumes_at_the_first_unstored_request(
         ([503, 503, 503], 20, 3, 0, "provider_request_failed", [30, 60]),
         ([429], 20, 17, 16, None, [7]),
         ([429], 16, 16, 15, "call_budget_exceeded", [7]),
+        ([200] * 15 + [429], 16, 16, 15, "call_budget_exceeded", []),
         ([400], 16, 16, 15, None, []),
         ([401], 16, 1, 0, "provider_access_denied", []),
         ([403], 16, 1, 0, "provider_access_denied", []),
@@ -276,7 +284,7 @@ def test_history_retries_transient_responses_and_stops_when_continuing_is_unsafe
 
     def respond(request: httpx.Request) -> httpx.Response:
         status = next(queue, None)
-        if status is None:
+        if status is None or status == 200:
             return recorded_history(request)
         return httpx.Response(
             status, headers={"Retry-After": "7"}, json={"error": True, "reason": "No archived run"}
@@ -308,6 +316,8 @@ def test_history_retries_transient_responses_and_stops_when_continuing_is_unsafe
     ("status", "stopped", "exit_code"),
     [
         (200, None, 0),
+        (202, None, 0),
+        (203, None, 0),
         (400, None, 0),
         (500, "provider_request_failed", 1),
         (401, "provider_access_denied", 2),
@@ -339,6 +349,18 @@ def test_paid_history_reports_outcomes_without_exposing_the_key_or_coordinates(
             return httpx.Response(200, json=answer)
         if status == 200 or (status == 400 and len(requests) > 1):
             return recorded_history(request)
+        if status in {202, 203}:
+            if len(requests) > 1:
+                return recorded_history(request)
+            reason = (
+                "No run at latitude 39.0, longitude 35.0"
+                if status == 202
+                else "No run for 39, 35.000"
+            )
+            return httpx.Response(
+                400,
+                json={"error": True, "reason": reason},
+            )
         return httpx.Response(status, json={"reason": "No archived run"})
 
     from pyracast.hosted_weather.management.commands import load_weather_history
@@ -361,7 +383,10 @@ def test_paid_history_reports_outcomes_without_exposing_the_key_or_coordinates(
             assert not HostedRun.objects.exists()
         else:
             invoke()
-    assert json.loads(output.getvalue())["stopped"] == stopped
+    report = json.loads(output.getvalue())
+    assert report["stopped"] == stopped
+    if status in {202, 203}:
+        assert report["refused"][0]["reason"] == "provider_refused"
     cli = output.getvalue() + progress.getvalue() + error_text
     assert all(value not in cli for value in ("apikey", "latitude", "longitude", "39.0", "35.0"))
     with connection.cursor() as cursor:
@@ -370,3 +395,110 @@ def test_paid_history_reports_outcomes_without_exposing_the_key_or_coordinates(
     assert DEMO_KEY not in cli + caplog.text + rows
     assert all(DEMO_KEY not in record.getMessage() for record in caplog.records)
     assert "apikey" not in rows
+
+
+def test_operator_reports_progress_during_a_load_with_fixed_leads(
+    weather_plant: Plant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    output, progress = StringIO(), StringIO()
+    requests: list[httpx.Request] = []
+    with override_settings(DEBUG=True, PYRACAST_OPENMETEO_API_KEY=""):
+        command(
+            weather_plant,
+            monkeypatch,
+            recorder(requests, recorded_history),
+            output,
+            progress,
+            "--from",
+            "2026-04-01",
+            "--until",
+            "2026-04-15T00:00Z",
+        )
+    report = json.loads(output.getvalue())
+    assert report["by_kind"] == {"fixed_24h": 16, "fixed_48h": 16, "single_run": 82}
+    assert report["planned"] == report["stored"] == len(requests) == 114
+    assert progress.getvalue() == "stored=100 held=0 calls=100\n"
+
+
+def test_operator_reports_storage_failure_without_database_details(
+    weather_plant: Plant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from pyracast.hosted_weather import history
+    from pyracast.hosted_weather.plan import HistoryItem
+    from pyracast.openmeteo.series import ModelSeries, Point
+
+    def fail_insert(_item: HistoryItem, _series: ModelSeries, _point: Point) -> str:
+        raise IntegrityError("Failing row contains the point 39.0, 35.0")
+
+    monkeypatch.setattr(history, "store_series", fail_insert)
+    with (
+        override_settings(DEBUG=True, PYRACAST_OPENMETEO_API_KEY=""),
+        pytest.raises(CommandError, match=r"^storage_failed$") as error,
+    ):
+        command(
+            weather_plant,
+            monkeypatch,
+            httpx.MockTransport(recorded_history),
+            StringIO(),
+            StringIO(),
+        )
+    assert error.value.returncode == 1
+
+
+def test_history_counts_a_conflicting_insert_after_planning_as_held(weather_plant: Plant) -> None:
+    from pyracast.hosted_weather.history import load_history
+    from pyracast.hosted_weather.plan import HistoryItem
+    from pyracast.hosted_weather.store import store_series
+
+    access = access_for("", production=False)
+    requests: list[httpx.Request] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        if len(requests) == 1:
+            run = datetime.fromisoformat(request.url.params["run"]).replace(tzinfo=UTC)
+            model = Model(request.url.params["models"])
+            window = HourWindow(run, run + timedelta(days=3))
+            series = fetch.fetch_run(
+                access,
+                model,
+                POINT,
+                run,
+                window,
+                now=clock,
+                transport=httpx.MockTransport(recorded_history),
+            )
+            assert (
+                store_series(HistoryItem(model, "single_run", run, window), series, POINT)
+                == "stored"
+            )
+        return recorded_history(request)
+
+    report = load_history(
+        weather_plant,
+        FIRST_DAY,
+        UNTIL,
+        access=access,
+        now=clock,
+        sleep=refuse_socket,
+        transport=recorder(requests, respond),
+        max_calls=16,
+        dry_run=False,
+    )
+    assert (report.planned, report.held, report.stored, report.calls) == (16, 1, 15, 16)
+
+
+def test_history_refuses_to_make_requests_inside_a_transaction(weather_plant: Plant) -> None:
+    from pyracast.hosted_weather.history import load_history
+
+    with transaction.atomic(), pytest.raises(TransactionManagementError, match="autocommit"):
+        load_history(
+            weather_plant,
+            FIRST_DAY,
+            UNTIL,
+            access=access_for("", production=False),
+            now=clock,
+            sleep=refuse_socket,
+            transport=httpx.MockTransport(refuse_socket),
+            max_calls=16,
+            dry_run=False,
+        )

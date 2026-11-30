@@ -13,6 +13,7 @@ from pyracast.openmeteo.access import configured_access
 from pyracast.openmeteo.client import OpenMeteoError
 from pyracast.openmeteo.fetch import fetch_by_lead, fetch_newest, fetch_run
 from pyracast.openmeteo.series import (
+    REQUIRED,
     VARIABLES,
     HourWindow,
     IncompleteSeries,
@@ -112,8 +113,14 @@ def main(argv: Sequence[str] | None = None, *, transport: httpx.BaseTransport | 
         print(f"{error.code} {error.reason}" if error.reason else error.code, file=sys.stderr)
         return 2
 
-    print(json.dumps(_report(result), default=datetime.isoformat, indent=2))
-    return 0 if isinstance(result, ModelSeries) else 1
+    incomplete = any(cell.variable in REQUIRED for cell in result.missing)
+    report = (
+        IncompleteSeries(result.model, result.mode, result.window, result.missing, result.requests)
+        if incomplete
+        else result
+    )
+    print(json.dumps(_report(report), default=datetime.isoformat, indent=2))
+    return int(incomplete)
 
 
 if __name__ == "__main__":

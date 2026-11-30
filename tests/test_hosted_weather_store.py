@@ -215,7 +215,11 @@ def test_storage_refuses_a_missingness_summary_without_hour_values(
         ("longitude = -181", "longitude"),
         ("run_time = NULL", "shape"),
         ("run_time = run_time + interval '1 hour'", "shape"),
-        ("hour_count = 24", "shape"),
+        (
+            "hour_count = 24, ghi = ghi[1:24], dni = dni[1:24], dhi = dhi[1:24], "
+            "temperature_2m = temperature_2m[1:24], wind_speed_10m = wind_speed_10m[1:24]",
+            "shape",
+        ),
         ("kind = 'fixed_24h'", "shape"),
         ("kind = 'fixed_24h', run_time = NULL", "shape"),
         (
@@ -238,7 +242,10 @@ def test_storage_refuses_a_missingness_summary_without_hour_values(
         ("dhi = dhi[1:71]", "dhi"),
         ("temperature_2m = temperature_2m[1:71]", "temperature_2m"),
         ("wind_speed_10m = wind_speed_10m[1:71]", "wind_speed_10m"),
+        ("dni = array_fill(0.0::double precision, ARRAY[8, 9])", "dni"),
+        ("ghi = array_fill(0.0::double precision, ARRAY[72], ARRAY[0])", "ghi"),
         ("""request = '{"params":[["apikey","sentinel"]]}'""", "request"),
+        ("sha256 = 'short'", "sha256"),
     ],
 )
 def test_postgresql_rejects_invalid_inserted_rows(
@@ -251,7 +258,11 @@ def test_postgresql_rejects_invalid_inserted_rows(
 
     assert store_series(*single_run, POINT) == "stored"
     row = HostedRun.objects.get()
-    columns = [field.column for field in HostedRun._meta.concrete_fields if field.name != "id"]
+    columns = [
+        field.column
+        for field in HostedRun._meta.concrete_fields
+        if field.column is not None and field.name != "id"
+    ]
     sql_names = sql.SQL(", ").join(map(sql.Identifier, columns))
     with connection.cursor() as cursor:
         cursor.execute("CREATE TEMP TABLE weather_candidate (LIKE hosted_weather_hostedrun)")
@@ -323,3 +334,39 @@ def test_concurrent_inserts_report_one_stored_and_one_held(
     assert len({pid for pid, _ in results}) == 2
     assert sorted(state for _, state in results) == ["held", "stored"]
     assert HostedRun.objects.count() == 1
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("latitude", ["bad", "39.001"])
+def test_storage_refuses_invalid_or_unrounded_request_coordinates(
+    single_run: tuple[HistoryItem, ModelSeries], latitude: str
+) -> None:
+    from pyracast.hosted_weather.models import HostedRun
+    from pyracast.hosted_weather.store import SeriesMismatch, store_series
+
+    item, series = single_run
+    (record,) = series.requests
+    params = dict(record.params) | {"latitude": latitude}
+    series = replace(series, requests=(replace(record, params=tuple(params.items())),))
+
+    with pytest.raises(SeriesMismatch, match="point"):
+        store_series(item, series, POINT)
+    assert not HostedRun.objects.exists()
+
+
+@pytest.mark.django_db
+def test_storage_propagates_other_database_constraint_failures(
+    single_run: tuple[HistoryItem, ModelSeries],
+) -> None:
+    from pyracast.hosted_weather.models import HostedRun
+    from pyracast.hosted_weather.store import store_series
+
+    item, series = single_run
+    window = HourWindow(RUN, RUN + timedelta(hours=24))
+    with pytest.raises(IntegrityError, match="hostedrun_shape_chk"):
+        store_series(
+            replace(item, window=window),
+            replace(series, window=window, hours=series.hours[:24]),
+            POINT,
+        )
+    assert not HostedRun.objects.exists()

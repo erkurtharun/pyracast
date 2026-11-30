@@ -9,7 +9,6 @@ from pyracast.openmeteo.client import OpenMeteoError
 from pyracast.openmeteo.fetch import fetch_by_lead, fetch_newest, fetch_run
 from pyracast.openmeteo.series import (
     HourWindow,
-    IncompleteSeries,
     Missing,
     Model,
     ModelSeries,
@@ -123,17 +122,12 @@ def test_newest_returns_exact_hours_and_observed_model_runs(model: Model) -> Non
     assert result.run is None
 
 
-def test_newest_returns_incomplete_gfs_without_reading_metadata_again() -> None:
+def test_newest_preserves_missing_gfs_values_and_both_metadata_reads() -> None:
     requests: list[httpx.Request] = []
-    forecast_sent = False
 
     def respond(request: httpx.Request) -> httpx.Response:
-        nonlocal forecast_sent
-        if forecast_sent:
-            return httpx.Response(500)
         if request.url.path != "/v1/forecast":
             return recorded(request)
-        forecast_sent = True
         answer = payload("newest-gfs_global")
         answer["hourly"]["shortwave_radiation"][0] = None
         return httpx.Response(200, json=answer)
@@ -147,12 +141,15 @@ def test_newest_returns_incomplete_gfs_without_reading_metadata_again() -> None:
         transport=recorder(requests, respond),
     )
 
-    assert isinstance(result, IncompleteSeries)
+    assert isinstance(result, ModelSeries)
     assert result.missing == (Missing(Variable.SHORTWAVE_RADIATION, FORECAST_START),)
+    assert result.hours[0].values[Variable.SHORTWAVE_RADIATION] is None
     paths = [
         "/data/ncep_gfs013/static/meta.json",
         "/data/ncep_gfs025/static/meta.json",
         "/v1/forecast",
+        "/data/ncep_gfs013/static/meta.json",
+        "/data/ncep_gfs025/static/meta.json",
     ]
     assert [request.url.path for request in requests] == paths
     assert [record.path for record in result.requests] == paths

@@ -174,7 +174,9 @@ uv run --locked python deploy/host_secrets.py check
 `create` generates the encryption key and the broker and database passwords, asks for the mail
 backend and sender, and refuses to overwrite existing files. `check` names each problem by file
 and key. `set KEY` stores one runtime setting typed without echo, such as an EPIAS credential
-or `PYRACAST_OPENMETEO_API_KEY`. `unset KEY`
+or `PYRACAST_OPENMETEO_API_KEY`. Add the Open-Meteo key to the pinned runtime secret before
+the release. Secret preparation requires a non-empty value and the production deploy check
+requires a valid key. `unset KEY`
 removes a key the application no longer reads, which `check` reports until then; it refuses a key
 the host contract knows or the file lacks. Run it once the release that stopped reading the key
 is live, then release the file as a runtime change ("Key rotation"). `rotate` and

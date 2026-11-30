@@ -12,7 +12,7 @@ from pyracast import outbound
 from pyracast.openmeteo.access import Mode, access_for
 from pyracast.openmeteo.client import OpenMeteoError
 from pyracast.openmeteo.fetch import fetch_by_lead, fetch_newest
-from pyracast.openmeteo.series import HourWindow, IncompleteSeries, Model, ModelSeries, Point
+from pyracast.openmeteo.series import HourWindow, Model, ModelSeries, Point
 from tests.support.openmeteo import (
     DEMO_KEY,
     FORECAST_END,
@@ -321,7 +321,8 @@ def test_paid_results_and_logs_never_expose_the_key(
         now=clock,
         transport=recorder([], respond),
     )
-    assert isinstance(result, IncompleteSeries if incomplete else ModelSeries)
+    assert isinstance(result, ModelSeries)
+    assert bool(result.missing) is incomplete
     assert result.mode == Mode.PAID
     assert DEMO_KEY not in repr(result)
     assert DEMO_KEY not in repr(asdict(result))

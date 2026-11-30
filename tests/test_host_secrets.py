@@ -48,7 +48,7 @@ def printed(capsys: pytest.CaptureFixture[str]) -> str:
 
 
 def test_runtime_secret_check_names_the_missing_paid_weather_key() -> None:
-    runtime = dict(RUNTIME_SECRET)
+    runtime: dict[str, object] = dict(RUNTIME_SECRET)
     del runtime["PYRACAST_OPENMETEO_API_KEY"]
 
     assert host_secrets.runtime_problems(runtime) == [

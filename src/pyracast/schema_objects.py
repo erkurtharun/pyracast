@@ -477,6 +477,18 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
         "Stored EPIAS snapshots",
         ("metering", "0003_lease_check_and_snapshot_trigger"),
     ),
+    RowTrigger(
+        "hostedrun_immutable",
+        "hosted_weather_hostedrun",
+        "BEFORE UPDATE OR DELETE",
+        "refuse_hostedrun_change",
+        """
+            BEGIN
+                RAISE EXCEPTION 'Stored hosted runs are immutable' USING ERRCODE = '23514';
+            END;
+            """,
+        ("hosted_weather", "0001_initial"),
+    ),
     CompositeForeignKey(
         "plantsubmission_base_configuration_plant_fk",
         "plants_plantsubmission",

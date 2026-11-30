@@ -54,6 +54,7 @@ sections and a row here.
 | [forecast-collection-scheduling](forecast-collection-scheduling.md) | Forecast collection scheduling and publishing of due jobs |
 | [forecast-collection-execution](forecast-collection-execution.md) | Run a collection job: fetch the provider, store the snapshot and publish the result |
 | [openmeteo-fetch](openmeteo-fetch.md) | Fetch typed hourly weather inputs from the public or customer API |
+| [hosted-weather](hosted-weather.md) | Store immutable weather runs and load a plant point's history |
 | [provider-quota-and-backoff](provider-quota-and-backoff.md) | Provider quota ledger, forecast budget, cooldown and credential blocks |
 | [historical-reference-import](historical-reference-import.md) | Import a historical provider export as reference data |
 | [reference-capacity-normalization](reference-capacity-normalization.md) | Rescale reference snapshots to another binding capacity |
