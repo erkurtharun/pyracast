@@ -1,4 +1,5 @@
 import json
+import logging
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 
@@ -178,7 +179,7 @@ def test_client_has_no_scheduling_clock_or_application_dependencies() -> None:
         with open(f"{package.__path__[0]}/{name}.py", encoding="utf-8") as file:
             tree = ast.parse(file.read())
         for node in ast.walk(tree):
-            imports = []
+            imports: list[str] = []
             if isinstance(node, ast.Import):
                 imports.extend(alias.name for alias in node.names)
             if isinstance(node, ast.ImportFrom) and node.module:
@@ -220,3 +221,41 @@ def test_recorded_refusal_keeps_the_providers_reason() -> None:
     assert (
         caught.value.reason == json.loads(raw)["reason"] == "Parameter 'start_hour' must not be set"
     )
+
+
+def test_public_requests_keep_the_ordinary_http_log(caplog: pytest.LogCaptureFixture) -> None:
+    from pyracast.openmeteo.access import access_for
+    from pyracast.openmeteo.fetch import fetch_by_lead
+    from pyracast.openmeteo.series import HourWindow, Model, Point
+
+    caplog.set_level(logging.DEBUG, logger="httpx")
+    fetch_by_lead(
+        access_for("", production=False),
+        Model.ICON_GLOBAL,
+        Point(39, 35),
+        HourWindow(HISTORY_START, HISTORY_END),
+        1,
+        now=clock,
+        transport=recorder([]),
+    )
+    assert "https://previous-runs-api.open-meteo.com/v1/forecast?" in caplog.text
+    assert "apikey" not in caplog.text
+
+
+def test_request_times_require_an_aware_utc_clock() -> None:
+    from pyracast.openmeteo.access import access_for
+    from pyracast.openmeteo.fetch import fetch_by_lead
+    from pyracast.openmeteo.series import HourWindow, Model, Point
+
+    requests: list[httpx.Request] = []
+    with pytest.raises(ValueError, match="clock must return UTC"):
+        fetch_by_lead(
+            access_for("", production=False),
+            Model.ICON_GLOBAL,
+            Point(39, 35),
+            HourWindow(HISTORY_START, HISTORY_END),
+            1,
+            now=lambda: FETCHED_AT.replace(tzinfo=None),
+            transport=recorder(requests),
+        )
+    assert not requests

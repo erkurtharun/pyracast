@@ -1,10 +1,12 @@
 import json
+import runpy
+import sys
 
 import httpx
 import pytest
 from django.test import override_settings
-from pyracast.openmeteo.access import Mode
 
+from pyracast.openmeteo.access import Mode
 from scripts import openmeteo_fetch
 from tests.support.openmeteo import DEMO_KEY, payload, recorded, recorder
 
@@ -63,3 +65,67 @@ def test_operator_command_reports_the_fetch_without_the_key(
             {"variable": "shortwave_radiation", "hour_start": "2026-11-30T12:00:00+00:00"}
         ]
         assert report["hours"] == 0
+
+
+@pytest.mark.parametrize(
+    ("selection", "lead", "run"),
+    [
+        (["--lead", "1"], 1, None),
+        (["--run", "2026-11-29T00:00Z"], None, "2026-11-29T00:00:00+00:00"),
+    ],
+)
+def test_operator_command_can_select_a_fixed_lead_or_named_run(
+    selection: list[str], lead: int | None, run: str | None, capsys: pytest.CaptureFixture[str]
+) -> None:
+    arguments = [
+        *ARGS[:4],
+        "--start",
+        "2026-11-29T00:00Z",
+        "--end",
+        "2026-11-30T00:00Z",
+        *selection,
+    ]
+    with override_settings(DEBUG=True, PYRACAST_OPENMETEO_API_KEY=""):
+        assert openmeteo_fetch.main(arguments, transport=recorder([])) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["mode"] == Mode.FREE
+    assert report["runs"] is None
+    assert report["lead_days"] == lead
+    assert report["run"] == run
+    assert report["hours"] == 24
+    if lead:
+        assert report["ranges"]["cloud_cover_low"] == {"min": None, "max": None}
+
+
+@pytest.mark.parametrize(
+    ("argument", "value", "message"),
+    [
+        ("--point", "north,east", "latitude,longitude"),
+        ("--start", "2026-11-30T12:00", "Use a UTC hour"),
+        ("--end", "2026-11-30T12:00Z", "The end hour must follow the start hour"),
+    ],
+)
+def test_operator_command_reports_invalid_arguments(
+    argument: str, value: str, message: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    arguments = [*ARGS, argument, value]
+    with (
+        override_settings(DEBUG=True, PYRACAST_OPENMETEO_API_KEY=""),
+        pytest.raises(SystemExit) as stopped,
+    ):
+        openmeteo_fetch.main(arguments, transport=recorder([]))
+    assert stopped.value.code == 2
+    assert message in capsys.readouterr().err
+
+
+def test_operator_entry_point_exits_when_production_has_no_key(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(sys, "argv", ["openmeteo_fetch.py", *ARGS])
+    with (
+        override_settings(DEBUG=False, PYRACAST_OPENMETEO_API_KEY=""),
+        pytest.raises(SystemExit) as stopped,
+    ):
+        runpy.run_path(openmeteo_fetch.__file__, run_name="__main__")
+    assert stopped.value.code == 2
+    assert "paid_mode_required" in capsys.readouterr().err

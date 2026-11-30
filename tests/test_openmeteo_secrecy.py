@@ -7,12 +7,12 @@ from types import SimpleNamespace
 
 import httpx
 import pytest
+
+from pyracast import outbound
 from pyracast.openmeteo.access import Mode, access_for
 from pyracast.openmeteo.client import OpenMeteoError
 from pyracast.openmeteo.fetch import fetch_by_lead, fetch_newest
 from pyracast.openmeteo.series import HourWindow, IncompleteSeries, Model, ModelSeries, Point
-
-from pyracast import outbound
 from tests.support.openmeteo import (
     DEMO_KEY,
     FORECAST_END,
@@ -67,6 +67,22 @@ def assert_error_is_safe(error: BaseException) -> None:
     assert error.__cause__ is None
 
 
+def test_a_key_that_cannot_be_encoded_is_refused_without_a_request(
+    wire_logs: pytest.LogCaptureFixture,
+) -> None:
+    requests: list[httpx.Request] = []
+    access = access_for(DEMO_KEY + chr(0xDCFF), production=True)
+    with pytest.raises(OpenMeteoError) as caught:
+        fetch_newest(
+            access, Model.ICON_GLOBAL, POINT, WINDOW, now=clock, transport=recorder(requests)
+        )
+    assert caught.value.code == "provider_access_denied"
+    assert caught.value.retryable is False
+    assert not requests
+    assert_error_is_safe(caught.value)
+    assert_logs_are_safe(wire_logs)
+
+
 @pytest.mark.parametrize(
     ("case", "status", "code", "retryable", "header", "seconds", "reason"),
     [
@@ -76,9 +92,12 @@ def assert_error_is_safe(error: BaseException) -> None:
         ("deadline", None, FAILED, True, None, None, None),
         ("large", None, "provider_response_too_large", False, None, None, None),
         ("redirect", 302, REFUSED, False, None, None, None),
+        ("invalid_redirect", 302, REFUSED, False, None, None, None),
+        ("echo_redirect", None, UNSAFE, False, None, None, None),
         ("plain", 400, REFUSED, False, None, None, None),
         ("reason", 400, REFUSED, False, None, None, "Run refused"),
         ("long_reason", 400, REFUSED, False, None, None, "r" * 300),
+        ("split_reason", 400, REFUSED, False, None, None, "***"),
         ("nonstring_reason", 400, REFUSED, False, None, None, None),
         ("plain", 401, "provider_access_denied", False, None, None, None),
         ("plain", 403, "provider_access_denied", False, None, None, None),
@@ -121,6 +140,12 @@ def test_provider_failures_are_classified_without_retries_or_key_disclosure(
             return httpx.Response(200, content=b"x" * (2 * 1024 * 1024 + 1))
         if case == "redirect":
             return httpx.Response(302, headers={"Location": "https://api.open-meteo.com/other"})
+        if case == "invalid_redirect":
+            return httpx.Response(302, headers={"Location": "https://api.open-meteo.com:invalid/"})
+        if case == "echo_redirect":
+            return httpx.Response(
+                302, headers={"Location": f"https://api.open-meteo.com:invalid/{DEMO_KEY}"}
+            )
         if case == "encoding":
             return httpx.Response(200, headers={"Content-Encoding": "gzip"}, content=b"not gzip")
         if case == "echo_header":
@@ -131,6 +156,9 @@ def test_provider_failures_are_classified_without_retries_or_key_disclosure(
         contents = {
             "reason": b'{"error":true,"reason":"Run refused"}',
             "long_reason": json.dumps({"error": True, "reason": "\x00" + "r" * 301}).encode(),
+            "split_reason": json.dumps(
+                {"error": True, "reason": DEMO_KEY[:6] + "\x00" + DEMO_KEY[6:]}
+            ).encode(),
             "nonstring_reason": b'{"error":true,"reason":400}',
             "not_json": b"<html>",
             "invalid_utf8": b"\xff",

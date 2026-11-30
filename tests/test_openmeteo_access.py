@@ -1,16 +1,18 @@
 import getpass
 import json
 from pathlib import Path
+from runpy import run_path
 
 import httpx
 import pytest
 from django.test import override_settings
+
+from deploy import host_contract, host_secrets
+from pyracast import settings as project_settings
 from pyracast.openmeteo.access import Mode, access_for, configured_access, paid_mode_problem
 from pyracast.openmeteo.client import HOSTS, Endpoint, OpenMeteoError
 from pyracast.openmeteo.fetch import fetch_newest
 from pyracast.openmeteo.series import HourWindow, Model, Point
-
-from deploy import host_contract, host_secrets
 from tests.support.openmeteo import (
     DEMO_KEY,
     FORECAST_END,
@@ -83,11 +85,23 @@ def test_the_runtime_store_accepts_an_optional_key_without_printing_it(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     runtime = tmp_path / "runtime.json"
-    runtime.write_text("{}", encoding="utf-8")
+    runtime.write_text('{"PGUSER":"pyracast_app"}', encoding="utf-8")
     monkeypatch.setattr(getpass, "getpass", lambda _prompt: DEMO_KEY)
 
     host_secrets.store(tmp_path, KEY_SETTING)
 
     assert KEY_SETTING not in host_contract.RUNTIME_REQUIRED
-    assert json.loads(runtime.read_bytes()) == {KEY_SETTING: DEMO_KEY}
+    assert json.loads(runtime.read_bytes()) == {"PGUSER": "pyracast_app", KEY_SETTING: DEMO_KEY}
     assert capsys.readouterr().out == f"Stored {KEY_SETTING} in runtime.json.\n"
+
+
+@pytest.mark.parametrize(("value", "expected"), [(None, ""), (f" {DEMO_KEY} ", DEMO_KEY)])
+def test_the_runtime_setting_defaults_to_empty_and_strips_surrounding_space(
+    value: str | None, expected: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    if value is None:
+        monkeypatch.delenv(KEY_SETTING, raising=False)
+    else:
+        monkeypatch.setenv(KEY_SETTING, value)
+    assert run_path(project_settings.__file__)[KEY_SETTING] == expected

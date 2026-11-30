@@ -2,11 +2,11 @@ from datetime import UTC, datetime, timedelta
 
 import httpx
 import pytest
+
 from pyracast.openmeteo.access import access_for
 from pyracast.openmeteo.client import OpenMeteoError
 from pyracast.openmeteo.fetch import fetch_by_lead, fetch_newest, fetch_run
 from pyracast.openmeteo.series import HourWindow, Model, ModelSeries, Point, Variable
-
 from tests.support.openmeteo import (
     FORECAST_END,
     FORECAST_START,

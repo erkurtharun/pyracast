@@ -2,6 +2,7 @@ from datetime import UTC, datetime, timedelta, timezone
 
 import httpx
 import pytest
+
 from pyracast.openmeteo.access import Mode, access_for
 from pyracast.openmeteo.fetch import fetch_newest
 from pyracast.openmeteo.series import (
@@ -16,7 +17,6 @@ from pyracast.openmeteo.series import (
     Point,
     Variable,
 )
-
 from tests.support.openmeteo import body, clock, recorder, sample
 
 START = datetime(2026, 11, 30, tzinfo=UTC)
