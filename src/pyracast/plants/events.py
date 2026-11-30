@@ -67,6 +67,39 @@ PLANT_EVENT_DETAILS: Mapping[str, DetailShape] = {
     },
 }
 
+CONSOLE_PLANT_EVENT_DETAILS: Mapping[str, frozenset[str]] = {
+    PlantEventAction.SUBMISSION_SAVED: frozenset(),
+    PlantEventAction.CONFIGURATION_CREATED: frozenset({"configuration_id"}),
+    PlantEventAction.PLANT_RENAMED: frozenset({"old", "new"}),
+    PlantEventAction.OBSERVATIONS_IMPORTED: frozenset({"configuration_id", "created", "ids"}),
+    PlantEventAction.PRODUCTION_CHANGED: frozenset(
+        {"origin", "configuration_id", "created_ids", "unchanged", "file_sha256"}
+    ),
+    PlantEventAction.EPIAS_CONNECTED: frozenset({"provider_plant_id", "eic", "revision"}),
+    PlantEventAction.EPIAS_DISCONNECTED: frozenset({"provider_plant_id", "eic", "revision"}),
+    PlantEventAction.CALIBRATION_REQUESTED: frozenset({"calibration_id"}),
+    PlantEventAction.CALIBRATION_SCHEDULED: frozenset(
+        {"calibration_id", "observation_id_cutoff", "origin"}
+    ),
+    PlantEventAction.CALIBRATION_COMPLETED: frozenset(
+        {"calibration_id", "status", "reason", "dataset_sha256"}
+    ),
+    PlantEventAction.CALIBRATION_ACTIVATED: frozenset(
+        {"activation_id", "calibration_id", "configuration_id", "origin", "enabled_by_id"}
+    ),
+    PlantEventAction.CALIBRATION_AUTOMATICALLY_ACTIVATED: frozenset(
+        {"activation_id", "calibration_id", "configuration_id", "origin", "enabled_by_id"}
+    ),
+    PlantEventAction.CALIBRATION_RESET: frozenset(
+        {"activation_id", "calibration_id", "configuration_id", "origin", "enabled_by_id"}
+    ),
+    PlantEventAction.CALIBRATION_AUTOMATION_ENABLED: frozenset({"configuration_id", "cause"}),
+    PlantEventAction.CALIBRATION_AUTOMATION_DISABLED: frozenset({"configuration_id", "cause"}),
+    PlantEventAction.CALIBRATION_AUTOMATIC_SKIPPED: frozenset(
+        {"calibration_id", "configuration_id", "reason", "origin", "enabled_by_id"}
+    ),
+}
+
 
 def record_plant_event(
     action: str,

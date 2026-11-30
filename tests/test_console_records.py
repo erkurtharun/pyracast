@@ -7,7 +7,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from pyracast.connections.models import ProviderAccount, SiteBinding
-from pyracast.forecasts.models import CollectionJob, ForecastResult, RequestAttempt
+from pyracast.forecasts.models import CollectionJob, RequestAttempt
 from pyracast.notifications.models import NotificationDelivery
 from pyracast.notifications.operations import configure_reminders
 from pyracast.notifications.scheduler import enqueue_due
@@ -17,7 +17,6 @@ from pyracast.plants.models import (
     Plant,
     PlantConfiguration,
     PlantEvent,
-    ProductionObservation,
 )
 from pyracast.platform_admin.records import LIVE_ROWS
 from pyracast.regions.models import AuditEvent, Region, RegionLocationChangeRequest
@@ -67,19 +66,9 @@ def records_of_one_plant(monkeypatch: pytest.MonkeyPatch) -> dict[type[Model], M
         SiteBinding: system.binding,
         CollectionJob: snapshot.job,
         RequestAttempt: RequestAttempt.objects.filter(binding=system.binding).earliest("pk"),
-        ForecastResult: ForecastResult.objects.get(snapshot=snapshot),
         NotificationDelivery: NotificationDelivery.objects.get(pk=delivery),
         Plant: plant,
         PlantConfiguration: configuration,
-        ProductionObservation: ProductionObservation.objects.create(
-            plant=plant,
-            configuration=configuration,
-            starts_at=NOW - timedelta(hours=1),
-            ends_at=NOW,
-            energy_mwh=1,
-            source="meter",
-            recorded_by=system.member,
-        ),
         CalibrationRun: run,
         CalibrationActivation: CalibrationActivation.objects.create(
             plant=plant, configuration=configuration, calibration=run

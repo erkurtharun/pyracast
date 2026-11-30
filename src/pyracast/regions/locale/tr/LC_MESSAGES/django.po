@@ -767,14 +767,17 @@ msgstr "Kota tükendi"
 msgid "Reason"
 msgstr "Gerekçe"
 
+msgid "Reasons"
+msgstr "Nedenler"
+
+msgid "Details"
+msgstr "Ayrıntılar"
+
 msgid "Recent activity"
 msgstr "Son etkinlikler"
 
 msgid "Recent outcomes"
 msgstr "Son sonuçlar"
-
-msgid "Recipient"
-msgstr "Alıcı"
 
 msgid "Recipient addresses cannot exceed %(limit)s characters."
 msgstr "Alıcı adresleri %(limit)s karakteri aşamaz."

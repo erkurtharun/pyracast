@@ -1,7 +1,11 @@
-from typing import TYPE_CHECKING, Any
+from __future__ import annotations
+
+import json
+from typing import TYPE_CHECKING, Any, ClassVar, TypedDict
 
 from django.contrib import admin
 from django.db.models import Model, Q, QuerySet
+from django.db.models.constants import LOOKUP_SEP
 from django.http import HttpRequest
 from django.urls import URLPattern, reverse
 from django.utils.html import format_html
@@ -19,24 +23,24 @@ from pyracast.connections.models import SiteBinding
 from pyracast.forecasts.models import (
     CollectionJob,
     DispatcherStatus,
-    ForecastResult,
     RequestAttempt,
 )
 from pyracast.notifications.models import NotificationDelivery, NotificationSettings
-from pyracast.notifications.recipients import delivery_addresses
+from pyracast.notifications.recipients import delivery_recipient_count
+from pyracast.plants.events import CONSOLE_PLANT_EVENT_DETAILS
 from pyracast.plants.models import (
     CalibrationActivation,
     CalibrationRun,
     Plant,
     PlantConfiguration,
     PlantEvent,
-    ProductionObservation,
     active_plant,
 )
+from pyracast.platform_admin.plant_names import first_plant_name
 from pyracast.regions.models import AuditEvent, Region, RegionLocationChangeRequest, active_region
 
 if TYPE_CHECKING:
-    from django_stubs_ext import StrOrPromise
+    from django_stubs_ext import StrOrPromise, WithAnnotations
 
     AdminBase = admin.ModelAdmin[Any]
 else:
@@ -51,11 +55,9 @@ LIVE_ROWS: dict[type[Model], Q] = {
     SiteBinding: active_region("region__"),
     CollectionJob: active_region("binding__region__"),
     RequestAttempt: active_region("binding__region__"),
-    ForecastResult: active_region("snapshot__binding__region__"),
     NotificationDelivery: active_region("schedule__region__"),
     Plant: active_plant(),
     PlantConfiguration: active_plant("plant__"),
-    ProductionObservation: active_plant("plant__"),
     CalibrationRun: active_plant("plant__"),
     CalibrationActivation: active_plant("plant__"),
     PlantEvent: active_plant("plant__"),
@@ -63,6 +65,8 @@ LIVE_ROWS: dict[type[Model], Q] = {
 
 
 class ReadOnlyAdmin(AdminBase):
+    list_filter: ClassVar[tuple[str | type[admin.SimpleListFilter], ...]] = ()
+
     def get_urls(self) -> list[URLPattern]:
         prefix = f"{self.opts.app_label}_{self.opts.model_name}_"
         kept = {prefix + view for view in ("changelist", "history", "change")}
@@ -70,6 +74,16 @@ class ReadOnlyAdmin(AdminBase):
 
     def get_queryset(self, request: HttpRequest) -> QuerySet[Any]:
         return super().get_queryset(request).filter(LIVE_ROWS.get(self.model, Q()))
+
+    def lookup_allowed(self, lookup: str, value: str, request: HttpRequest) -> bool:
+        field, _, _ = lookup.rpartition(LOOKUP_SEP)
+        for declared in self.list_filter:
+            if isinstance(declared, str):
+                if declared in (lookup, field):
+                    return True
+            elif lookup == declared.parameter_name:
+                return True
+        return field == self.date_hierarchy
 
     def has_add_permission(self, request: HttpRequest) -> bool:
         return False
@@ -129,9 +143,14 @@ class DispatcherStatusAdmin(ReadOnlyAdmin):
     list_display = ("phase", "attempted_at", "succeeded_at", "last_error")
 
 
+class DeliveryAnnotations(TypedDict):
+    display_plant_name: str
+
+
 class NotificationDeliveryAdmin(ReadOnlyAdmin):
     list_display = (
         "id",
+        "plant_name",
         "recipients",
         "scheduled_for",
         "status",
@@ -141,12 +160,13 @@ class NotificationDeliveryAdmin(ReadOnlyAdmin):
     )
     list_filter = ("status", region_filter("schedule__region"))
     list_select_related = ("schedule__region",)
-    search_fields = ("recipient_rows__key", "schedule__region__name")
-    readonly_fields = ("recipients",)
+    search_fields = ("display_plant_name", "schedule__region__name")
+    readonly_fields = ("plant_name", "recipients")
     ordering = ("-scheduled_for", "-pk")
     show_full_result_count = False
     fields = (
         "schedule",
+        "plant_name",
         "recipients",
         "scheduled_for",
         "status",
@@ -161,16 +181,22 @@ class NotificationDeliveryAdmin(ReadOnlyAdmin):
     )
 
     def get_queryset(self, request: HttpRequest) -> QuerySet[NotificationDelivery]:
+        deliveries: QuerySet[NotificationDelivery] = super().get_queryset(request)
         return (
-            super()
-            .get_queryset(request)
+            deliveries.annotate(
+                display_plant_name=first_plant_name("schedule__region_id", "schedule__region__name")
+            )
             .defer("prepared_message")
             .prefetch_related("recipient_rows")
         )
 
+    @admin.display(description=gettext_lazy("Plant"))
+    def plant_name(self, obj: WithAnnotations[NotificationDelivery, DeliveryAnnotations]) -> str:
+        return obj.display_plant_name
+
     @admin.display(description=gettext_lazy("Recipients"))
-    def recipients(self, obj: NotificationDelivery) -> str:
-        return ", ".join(delivery_addresses(obj))
+    def recipients(self, obj: NotificationDelivery) -> int:
+        return delivery_recipient_count(obj)
 
 
 class OutboundMailAdmin(ReadOnlyAdmin):
@@ -178,7 +204,6 @@ class OutboundMailAdmin(ReadOnlyAdmin):
     list_filter = ("status", "kind")
     fields = (
         "kind",
-        "recipient",
         "status",
         "attempts",
         "last_error",
@@ -217,12 +242,57 @@ class AuditEventAdmin(ReadOnlyAdmin):
 
 class PlantEventAdmin(ReadOnlyAdmin):
     list_display = ("created_at", "action", "plant", "actor")
+    fields = ("plant", "action", "actor", "created_at", "console_details")
+    readonly_fields = ("console_details",)
     list_filter = ("action", region_filter("plant__region"))
     list_select_related = ("plant", "actor")
     search_fields = ("plant__name",)
     date_hierarchy = "created_at"
     ordering = ("-created_at", "-pk")
     show_full_result_count = False
+
+    @admin.display(description=gettext_lazy("Details"))
+    def console_details(self, obj: PlantEvent) -> str:
+        keys = CONSOLE_PLANT_EVENT_DETAILS.get(obj.action, frozenset())
+        return json.dumps(
+            {key: value for key, value in obj.details.items() if key in keys}, ensure_ascii=False
+        )
+
+
+class CalibrationRunAdmin(ReadOnlyAdmin):
+    list_display = ("plant", "status", "assessment", "factor", "created_at")
+    list_select_related = ("plant",)
+    readonly_fields = ("reasons",)
+    fields = (
+        "plant",
+        "status",
+        "assessment",
+        "factor",
+        "window_start",
+        "window_end",
+        "requested_by",
+        "created_at",
+        "completed_at",
+        "attempts",
+        "last_error",
+        "reasons",
+    )
+
+    def get_queryset(self, request: HttpRequest) -> QuerySet[CalibrationRun]:
+        return (
+            super()
+            .get_queryset(request)
+            .defer(
+                "dataset_manifest",
+                "production_snapshot_ids",
+                "reference_snapshot_ids",
+                "incident_revision_ids",
+            )
+        )
+
+    @admin.display(description=gettext_lazy("Reasons"))
+    def reasons(self, obj: CalibrationRun) -> str:
+        return ", ".join(obj.result.get("reasons", ()))
 
 
 class PlantAdmin(ReadOnlyAdmin):
@@ -293,13 +363,11 @@ ADMINS: dict[type[Model], type[ReadOnlyAdmin]] = {
     RequestAttempt: RequestAttemptAdmin,
     WorkspaceAdminChange: WorkspaceAdminChangeAdmin,
     WorkspaceMemberRemoval: WorkspaceMemberRemovalAdmin,
+    CalibrationRun: CalibrationRunAdmin,
     **dict.fromkeys(
         (
             Tenant,
-            ForecastResult,
             PlantConfiguration,
-            ProductionObservation,
-            CalibrationRun,
             CalibrationActivation,
         ),
         ReadOnlyAdmin,

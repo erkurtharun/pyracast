@@ -35,7 +35,7 @@ flowchart LR
 | Table | R/W | What |
 | --- | --- | --- |
 | `regions_auditevent` | W by the writers above, R by console and admin browser | actor, `region` xor `provider_account` (`auditevent_target_chk`), `action` (`AuditAction`, `auditevent_action_chk`), `revision`, `details` declared per action, `created_at`. Region events carry the region revision, account events the credential revision |
-| `plants_plantevent` | W by plant operations and workers, R by the automation rules and admin browser; D by purge | plant, nullable actor (null for system decisions), `action` (`PlantEventAction`, `plantevent_action_chk`), declared JSON `details`, `created_at` |
+| `plants_plantevent` | W by plant operations and workers, R by the automation rules and admin browser; D by purge | plant, nullable actor (null for system decisions), `action` (`PlantEventAction`, `plantevent_action_chk`), declared JSON `details`, `created_at`. The record browser reads only the detail keys allowed for the action |
 | `accounts_workspaceadminchange` | W; R in the admin browser | tenant, actor, new and nullable previous administrator |
 | `accounts_workspacememberremoval` | W; R in the admin browser and the workspace page | tenant, actor, removed user |
 | `django_admin_log` | W by `platform_admin.tenants` and `set_recipient_limit` | "Created.", "Renamed from A to B." and the recipient-limit change message |
@@ -44,7 +44,7 @@ flowchart LR
 
 - Writers inherit the authorization of the operation they belong to. `tenant_membership` and `authorize_workspace_admin` run inside the transaction and lock the tenant. `require_platform_admin` is an in-memory active, staff and superuser check, usually called before the transaction opens (`connect_epias` and `disconnect_epias` repeat it on a locked user row). Audit code adds no check of its own.
 - Worker writers (`prepare_calibration`, training, automation `record_automatic_skip` and automatic activation) run without an actor check; automation instead re-checks that the enabling administrator is still an active workspace administrator (`_authorized`).
-- Console reading: the console gate (`admin-console-access`): an active staff superuser with MFA evidence and a proof by the authenticator within the last hour. `AuditEvent`, `PlantEvent` and both ledgers are also registered as `ReadOnlyAdmin` (no add, change or delete).
+- Console reading: the console gate (`admin-console-access`): an active staff superuser with MFA evidence and a proof by the authenticator within the last hour. `AuditEvent`, `PlantEvent` and both ledgers use the read-only record browser. `plants.events.CONSOLE_PLANT_EVENT_DETAILS` lists the detail keys the console can display per plant action. The customer upload filename stays private.
 - Customer reading of `last_attempt` requires workspace membership (the route policy and `ScopedView.plant_queryset`) and a non-trashed region and plant.
 - Rows cannot be removed by cascade: every FK is `PROTECT`. Only `trash._purge_region` and `_purge_plant` delete events explicitly.
 

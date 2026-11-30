@@ -396,7 +396,7 @@ def test_operations_show_safe_recent_records_and_recorded_dispatch_health() -> N
     assert context["collections"][0]["plant_name"] == "Site"
     assert context["deliveries"][0]["id"] == delivery.pk
     assert context["deliveries"][0]["status"] == "uncertain"
-    assert context["deliveries"][0]["recipient"] == "customer@example.com"
+    assert context["deliveries"][0].get("recipient_count") == 1
     phases = {phase["label"]: phase for phase in context["dispatch_phases"]}
     assert phases["Notifications"]["state_label"] == "Current"
     assert phases["Collection"]["state_label"] == "Needs attention"
