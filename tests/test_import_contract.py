@@ -9,6 +9,7 @@ LAYERS: tuple[tuple[str, ...], ...] = (
     (
         "collection_window",
         "event_details",
+        "forecast_method",
         "intervals",
         "irradiance",
         "languages",
