@@ -794,15 +794,6 @@ msgstr "Alıcılardaki her adres için rolü bir kez seçin."
 msgid "Recipients"
 msgstr "Alıcılar"
 
-msgid "%(count)s recipient"
-msgid_plural "%(count)s recipients"
-msgstr[0] "%(count)s alıcı"
-msgstr[1] "%(count)s alıcı"
-
-msgctxt "recipient count"
-msgid "None"
-msgstr "Yok"
-
 msgid "Recipients per plant"
 msgstr "Santral başına alıcı"
 

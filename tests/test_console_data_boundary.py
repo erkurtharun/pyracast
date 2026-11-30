@@ -5,8 +5,11 @@ from html import escape
 from urllib.parse import unquote_plus
 
 import pytest
+from django.contrib.admin import SimpleListFilter
 from django.contrib.contenttypes.models import ContentType
+from django.db import connection
 from django.db.models import Model
+from django.test.utils import CaptureQueriesContext
 from django.urls import URLPattern, reverse
 
 from pyracast.accounts.models import (
@@ -19,6 +22,8 @@ from pyracast.connections.models import SiteBinding
 from pyracast.forecasts.models import CollectionJob, DispatcherStatus, RequestAttempt
 from pyracast.notifications.models import (
     NotificationDelivery,
+    NotificationDeliveryError,
+    NotificationDeliveryStatus,
     NotificationSettings,
     ReminderSchedule,
 )
@@ -40,6 +45,7 @@ from tests.support.console_records import (
     INVITATION_ADDRESS,
     MARKER_FORECAST,
     MARKER_MAIL,
+    MARKER_MAIL_CONTEXT,
     MARKER_METER,
     MARKER_OUTAGE_NOTE,
     MARKER_OUTAGE_TITLE,
@@ -62,6 +68,7 @@ MARKERS = (
     str(MARKER_METER).replace(".", ","),
     MARKER_RECIPIENT,
     MARKER_MAIL,
+    MARKER_MAIL_CONTEXT,
     MARKER_UPLOAD,
     MARKER_OUTAGE_TITLE,
     MARKER_OUTAGE_NOTE,
@@ -204,12 +211,22 @@ def test_the_console_keeps_customer_values_out_of_pages_and_records(
             leaks.append(f"{url} {markers}")
 
     for model in RECORD_MODELS:
+        searchable = bool(site._registry[model].search_fields)
         url = record_url(model, "changelist")
         for query in MARKERS:
             response = client.get(url, {"q": query})
             assert response.status_code == 200, (url, query)
+            if searchable:
+                assert response.context["cl"].result_count == 0, (url, query)
             if markers := leaked_markers(response.content.decode(), query):
                 leaks.append(f"{url} q={query} {markers}")
+
+    for name in ("workspace_plants", "workspace_tenants"):
+        url = reverse(f"admin:{name}")
+        for query in MARKERS:
+            response = client.get(url, {"q": query})
+            assert response.status_code == 200, (url, query)
+            assert response.context["page_obj"].paginator.count == 0, (url, query)
 
     system = console_records.system
     for name, args in (("workspace_plant", (system.region.pk,)), ("workspace_operations", ())):
@@ -222,6 +239,103 @@ def test_the_console_keeps_customer_values_out_of_pages_and_records(
     assert not leaks, "\n".join(leaks)
     detail = client.get(record_url(NotificationDelivery, "change", console_records.delivery.pk))
     assert '<div class="readonly">1</div>' in detail.content.decode()
+
+
+@pytest.mark.parametrize(
+    ("model", "lookup", "value"),
+    [
+        (OutboundMail, "recipient__icontains", MARKER_MAIL),
+        (OutboundMail, "context__to_email__startswith", MARKER_MAIL_CONTEXT),
+        (PlantEvent, "details__file_name", MARKER_UPLOAD),
+        (CalibrationRun, "dataset_manifest__icontains", str(MARKER_METER)),
+        (CalibrationRun, "result__power_regime_mw__maximum", str(MARKER_METER)),
+        (CalibrationRun, "result__power_regime_mw__maximum__icontains", str(MARKER_METER)),
+        (NotificationDelivery, "prepared_message__icontains", str(MARKER_FORECAST)),
+    ],
+)
+def test_the_console_refuses_filters_on_hidden_values(
+    console_records: ConsoleRecords, model: type[Model], lookup: str, value: str
+) -> None:
+    client, _ = verified_admin()
+    listed = client.get(record_url(model, "changelist"), {lookup: value})
+    selected = list(listed.context["cl"].result_list) if listed.status_code == 200 else []
+    assert (listed.status_code, selected) == (400, [])
+
+
+def test_each_console_record_list_allows_only_its_declared_filters(
+    console_records: ConsoleRecords,
+) -> None:
+    client, _ = verified_admin()
+    mismatches = []
+    for model in RECORD_MODELS:
+        model_admin = site._registry[model]
+        filters = {item for item in model_admin.list_filter if isinstance(item, str)}
+        hierarchy = model_admin.date_hierarchy
+        url = record_url(model, "changelist")
+        row = model._base_manager.order_by("pk").first()
+        assert row is not None
+        for field in model._meta.concrete_fields:
+            if field.name == hierarchy:
+                continue
+            value = field.value_from_object(row)
+            lookup = f"{field.name}__exact" if value is not None else f"{field.name}__isnull"
+            expected = 200 if field.name in filters else 400
+            query = (
+                "True" if value is None else field.value_to_string(row) if expected == 200 else "1"
+            )
+            response = client.get(url, {lookup: query})
+            if response.status_code != expected:
+                mismatches.append((model._meta.label, lookup, response.status_code, expected))
+        for item in model_admin.list_filter:
+            if isinstance(item, type) and issubclass(item, SimpleListFilter):
+                parameter = item.parameter_name
+                assert parameter is not None
+                response = client.get(url, {parameter: console_records.system.region.pk})
+                assert response.status_code == 200, (url, parameter)
+        if hierarchy:
+            response = client.get(url, {f"{hierarchy}__year": NOW.year})
+            assert response.status_code == 200, (url, hierarchy)
+    assert mismatches == []
+
+
+def test_the_uncertain_mail_health_link_opens_the_mail_records() -> None:
+    client, _ = verified_admin()
+    url = record_url(OutboundMail, "changelist")
+    assert client.get(f"{url}?status__exact=uncertain").status_code == 200
+
+
+def test_the_plant_event_record_shows_operational_details(console_records: ConsoleRecords) -> None:
+    event = PlantEvent.objects.get(
+        plant=console_records.plant, action=PlantEventAction.PRODUCTION_CHANGED
+    )
+    client, _ = verified_admin()
+    detail = client.get(record_url(PlantEvent, "change", event.pk))
+    assert detail.status_code == 200
+    assert b"&quot;origin&quot;: &quot;csv&quot;" in detail.content
+    assert f"&quot;file_sha256&quot;: &quot;{'e' * 64}&quot;".encode() in detail.content
+    assert MARKER_UPLOAD.encode() not in detail.content
+
+
+@pytest.mark.parametrize("view", ["changelist", "change"])
+def test_calibration_pages_leave_large_inputs_unselected(
+    console_records: ConsoleRecords, view: str
+) -> None:
+    client, _ = verified_admin()
+    args = (console_records.calibration.pk,) if view == "change" else ()
+    with CaptureQueriesContext(connection) as captured:
+        response = client.get(record_url(CalibrationRun, view, *args))
+    assert response.status_code == 200
+    select_sql = "\n".join(
+        query["sql"] for query in captured.captured_queries if query["sql"].startswith("SELECT")
+    )
+    assert '"plants_calibrationrun"."status"' in select_sql
+    deferred = (
+        "dataset_manifest",
+        "production_snapshot_ids",
+        "reference_snapshot_ids",
+        "incident_revision_ids",
+    )
+    assert [field for field in deferred if f'"{field}"' in select_sql] == []
 
 
 @pytest.mark.parametrize("path", ["forecasts/forecastresult", "plants/productionobservation"])
@@ -306,16 +420,14 @@ def test_the_plant_page_links_to_its_forecast_email_records(
 
 
 @pytest.mark.parametrize(
-    ("language", "label", "none", "plural", "singular", "empty"),
+    ("language", "label", "plural", "singular"),
     [
-        ("en", "Recipients", "None", "3 recipients", "1 recipient", "No recipients"),
+        ("en", "Recipients", "3 recipients", "1 recipient"),
         (
             "tr",
             "Al\u0131c\u0131lar",
-            "Yok",
             "3 al\u0131c\u0131",
             "1 al\u0131c\u0131",
-            "Al\u0131c\u0131 yok",
         ),
     ],
 )
@@ -323,10 +435,8 @@ def test_console_counts_the_frozen_envelope_and_only_active_candidates_before_tr
     console_records: ConsoleRecords,
     language: str,
     label: str,
-    none: str,
     plural: str,
     singular: str,
-    empty: str,
 ) -> None:
     delivery = console_records.delivery
     freeze(delivery, [MARKER_RECIPIENT, "second@example.com", "third@example.com"])
@@ -341,16 +451,40 @@ def test_console_counts_the_frozen_envelope_and_only_active_candidates_before_tr
         assert f'<td data-label="{label}">{count}</td>'.encode() in client.get(operations).content
         assert f'<p class="row-meta">{plant_text}</p>'.encode() in client.get(plant).content
 
-    delivery.transmit_started_at = None
-    delivery.status = "skipped"
-    delivery.last_error = "no_recipients"
-    delivery.save(update_fields=("transmit_started_at", "status", "last_error"))
+
+@pytest.mark.parametrize(
+    ("language", "label"), [("en", "Recipients"), ("tr", "Al\u0131c\u0131lar")]
+)
+def test_operations_shows_zero_as_a_recipient_count(
+    console_records: ConsoleRecords, language: str, label: str
+) -> None:
+    console_records.delivery.recipient_rows.update(revoked=True)
+    client, _ = verified_admin()
+    response = client.get(reverse("admin:workspace_operations"), HTTP_ACCEPT_LANGUAGE=language)
+    assert response.status_code == 200
+    assert f'<td data-label="{label}">0</td>'.encode() in response.content
+
+
+@pytest.mark.parametrize(
+    ("language", "empty"), [("en", "No recipients"), ("tr", "Al\u0131c\u0131 yok")]
+)
+@pytest.mark.parametrize(
+    "error",
+    [NotificationDeliveryError.NO_RECIPIENTS, NotificationDeliveryError.INVALID_RECIPIENT, ""],
+)
+def test_plant_delivery_shows_one_zero_recipient_line(
+    console_records: ConsoleRecords, language: str, empty: str, error: str
+) -> None:
+    delivery = console_records.delivery
+    delivery.status = NotificationDeliveryStatus.SKIPPED
+    delivery.last_error = error
+    delivery.save(update_fields=("status", "last_error"))
     delivery.recipient_rows.update(revoked=True)
-    assert (
-        f'<td data-label="{label}"><span class="muted">{none}</span></td>'.encode()
-        in client.get(operations).content
-    )
-    assert f'<p class="row-meta">{empty}</p>'.encode() in client.get(plant).content
+    client, _ = verified_admin()
+    plant = reverse("admin:workspace_plant", args=(console_records.system.region.pk,))
+    response = client.get(plant, HTTP_ACCEPT_LANGUAGE=language)
+    assert response.status_code == 200
+    assert response.content.count(f'<p class="row-meta">{empty}</p>'.encode()) == 1
 
 
 @pytest.mark.parametrize(

@@ -9,7 +9,6 @@ from typing import TYPE_CHECKING, Any, TypedDict
 from django.core.paginator import Paginator
 from django.db.models import Count, OuterRef, Q, QuerySet, Subquery, TextChoices
 from django.db.models.fields.json import KT
-from django.db.models.functions import Coalesce
 from django.http import QueryDict
 from django.urls import reverse
 from django.utils import timezone
@@ -49,6 +48,7 @@ from pyracast.plants.calibration_runs import OPEN_STATUSES as OPEN_CALIBRATIONS
 from pyracast.plants.models import CalibrationError, CalibrationStatus, Plant
 from pyracast.platform_admin.forms import ReviewDecisionForm, WorkspaceSettingsForm
 from pyracast.platform_admin.health import PRESENTATION, presented, summarize_health
+from pyracast.platform_admin.plant_names import first_plant_name
 from pyracast.platform_admin.records import region_records
 from pyracast.regions.models import (
     AuditAction,
@@ -349,15 +349,6 @@ OPEN_WORK: Mapping[Scope, tuple[str, ...]] = {
 }
 
 
-def _first_plant_name(region: str, fallback: str) -> Coalesce:
-    return Coalesce(
-        Subquery(
-            Plant.objects.filter(region_id=OuterRef(region)).order_by("pk").values("name")[:1]
-        ),
-        fallback,
-    )
-
-
 def _work_tables(
     region_id: int | None, selected: Check | None, window: Window
 ) -> dict[Scope, QuerySet[Any]]:
@@ -369,12 +360,12 @@ def _work_tables(
     tables: dict[Scope, QuerySet[Any]] = {
         "collections": rows("collections")
         .annotate(
-            display_plant_name=_first_plant_name("binding__region_id", "binding__region__name")
+            display_plant_name=first_plant_name("binding__region_id", "binding__region__name")
         )
         .select_related("binding__region__tenant"),
         "deliveries": rows("deliveries")
         .annotate(
-            display_plant_name=_first_plant_name("schedule__region_id", "schedule__region__name")
+            display_plant_name=first_plant_name("schedule__region_id", "schedule__region__name")
         )
         .select_related("schedule__region__tenant")
         .prefetch_related("recipient_rows"),
@@ -548,16 +539,7 @@ def work_pages(
 def provider_request_rows(requests: tuple[BindingRequests, ...]) -> list[dict[str, Any]]:
     names = dict(
         SiteBinding.objects.filter(pk__in=[item.binding_id for item in requests])
-        .annotate(
-            display_plant_name=Coalesce(
-                Subquery(
-                    Plant.objects.filter(region_id=OuterRef("region_id"))
-                    .order_by("pk")
-                    .values("name")[:1]
-                ),
-                "region__name",
-            )
-        )
+        .annotate(display_plant_name=first_plant_name("region_id", "region__name"))
         .values_list("pk", "display_plant_name")
     )
     return [

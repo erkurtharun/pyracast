@@ -1,8 +1,11 @@
+from __future__ import annotations
+
 import json
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, ClassVar, TypedDict
 
 from django.contrib import admin
 from django.db.models import Model, Q, QuerySet
+from django.db.models.constants import LOOKUP_SEP
 from django.http import HttpRequest
 from django.urls import URLPattern, reverse
 from django.utils.html import format_html
@@ -33,10 +36,11 @@ from pyracast.plants.models import (
     PlantEvent,
     active_plant,
 )
+from pyracast.platform_admin.plant_names import first_plant_name
 from pyracast.regions.models import AuditEvent, Region, RegionLocationChangeRequest, active_region
 
 if TYPE_CHECKING:
-    from django_stubs_ext import StrOrPromise
+    from django_stubs_ext import StrOrPromise, WithAnnotations
 
     AdminBase = admin.ModelAdmin[Any]
 else:
@@ -61,6 +65,8 @@ LIVE_ROWS: dict[type[Model], Q] = {
 
 
 class ReadOnlyAdmin(AdminBase):
+    list_filter: ClassVar[tuple[str | type[admin.SimpleListFilter], ...]] = ()
+
     def get_urls(self) -> list[URLPattern]:
         prefix = f"{self.opts.app_label}_{self.opts.model_name}_"
         kept = {prefix + view for view in ("changelist", "history", "change")}
@@ -68,6 +74,16 @@ class ReadOnlyAdmin(AdminBase):
 
     def get_queryset(self, request: HttpRequest) -> QuerySet[Any]:
         return super().get_queryset(request).filter(LIVE_ROWS.get(self.model, Q()))
+
+    def lookup_allowed(self, lookup: str, value: str, request: HttpRequest) -> bool:
+        field, _, _ = lookup.rpartition(LOOKUP_SEP)
+        for declared in self.list_filter:
+            if isinstance(declared, str):
+                if declared in (lookup, field):
+                    return True
+            elif lookup == declared.parameter_name:
+                return True
+        return field == self.date_hierarchy
 
     def has_add_permission(self, request: HttpRequest) -> bool:
         return False
@@ -127,9 +143,14 @@ class DispatcherStatusAdmin(ReadOnlyAdmin):
     list_display = ("phase", "attempted_at", "succeeded_at", "last_error")
 
 
+class DeliveryAnnotations(TypedDict):
+    display_plant_name: str
+
+
 class NotificationDeliveryAdmin(ReadOnlyAdmin):
     list_display = (
         "id",
+        "plant_name",
         "recipients",
         "scheduled_for",
         "status",
@@ -139,12 +160,13 @@ class NotificationDeliveryAdmin(ReadOnlyAdmin):
     )
     list_filter = ("status", region_filter("schedule__region"))
     list_select_related = ("schedule__region",)
-    search_fields = ("schedule__region__name",)
-    readonly_fields = ("recipients",)
+    search_fields = ("display_plant_name", "schedule__region__name")
+    readonly_fields = ("plant_name", "recipients")
     ordering = ("-scheduled_for", "-pk")
     show_full_result_count = False
     fields = (
         "schedule",
+        "plant_name",
         "recipients",
         "scheduled_for",
         "status",
@@ -159,12 +181,18 @@ class NotificationDeliveryAdmin(ReadOnlyAdmin):
     )
 
     def get_queryset(self, request: HttpRequest) -> QuerySet[NotificationDelivery]:
+        deliveries: QuerySet[NotificationDelivery] = super().get_queryset(request)
         return (
-            super()
-            .get_queryset(request)
+            deliveries.annotate(
+                display_plant_name=first_plant_name("schedule__region_id", "schedule__region__name")
+            )
             .defer("prepared_message")
             .prefetch_related("recipient_rows")
         )
+
+    @admin.display(description=gettext_lazy("Plant"))
+    def plant_name(self, obj: WithAnnotations[NotificationDelivery, DeliveryAnnotations]) -> str:
+        return obj.display_plant_name
 
     @admin.display(description=gettext_lazy("Recipients"))
     def recipients(self, obj: NotificationDelivery) -> int:
@@ -249,6 +277,18 @@ class CalibrationRunAdmin(ReadOnlyAdmin):
         "last_error",
         "reasons",
     )
+
+    def get_queryset(self, request: HttpRequest) -> QuerySet[CalibrationRun]:
+        return (
+            super()
+            .get_queryset(request)
+            .defer(
+                "dataset_manifest",
+                "production_snapshot_ids",
+                "reference_snapshot_ids",
+                "incident_revision_ids",
+            )
+        )
 
     @admin.display(description=gettext_lazy("Reasons"))
     def reasons(self, obj: CalibrationRun) -> str:

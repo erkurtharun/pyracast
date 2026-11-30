@@ -8,6 +8,7 @@ from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 
 from pyracast.notifications.models import NotificationDelivery, NotificationSettings
+from pyracast.plants.models import Plant
 from tests.support.api import verified_admin
 from tests.support.domain import make_system
 from tests.support.notifications import freeze, ready
@@ -15,12 +16,14 @@ from tests.support.notifications import freeze, ready
 pytestmark = pytest.mark.django_db(transaction=True)
 
 
-def test_a_delivery_record_counts_its_recipients_and_is_not_found_by_an_address() -> None:
+def test_delivery_search_finds_plant_and_location_names_but_no_addresses() -> None:
     delivery = ready()
+    plant = Plant.objects.create(region=delivery.schedule.region, name="Boundary Ridge Solar")
     client, _ = verified_admin()
     records = reverse("admin:notifications_notificationdelivery_changelist")
 
-    by_plant = client.get(records, {"q": delivery.schedule.region.name})
+    by_plant = client.get(records, {"q": plant.name})
+    by_location = client.get(records, {"q": delivery.schedule.region.name})
     by_address = [
         client.get(records, {"q": address})
         for address in (
@@ -34,10 +37,31 @@ def test_a_delivery_record_counts_its_recipients_and_is_not_found_by_an_address(
     )
 
     assert list(by_plant.context["cl"].result_list) == [delivery]
+    assert list(by_location.context["cl"].result_list) == [delivery]
     assert [response.context["cl"].result_count for response in by_address] == [0, 0, 0]
     assert detail.status_code == 200
     assert b"default@example.com" not in detail.content
     assert b'<div class="readonly">1</div>' in detail.content
+
+
+@pytest.mark.parametrize(("language", "label"), [("en", "Plant"), ("tr", "Santral")])
+def test_delivery_pages_name_the_plant_or_its_location(language: str, label: str) -> None:
+    delivery = ready()
+    region = delivery.schedule.region
+    client, _ = verified_admin()
+    client.defaults["HTTP_ACCEPT_LANGUAGE"] = language
+    records = reverse("admin:notifications_notificationdelivery_changelist")
+    record = reverse("admin:notifications_notificationdelivery_change", args=(delivery.pk,))
+    for name in (region.name, "Boundary Ridge Solar"):
+        listed = client.get(records)
+        detail = client.get(record)
+        assert listed.status_code == detail.status_code == 200
+        assert f">{label}</".encode() in listed.content
+        assert f'<td class="field-plant_name">{name}</td>'.encode() in listed.content
+        assert f"<label>{label}:</label>".encode() in detail.content
+        assert f'<div class="readonly">{name}</div>'.encode() in detail.content
+        if name == region.name:
+            Plant.objects.create(region=region, name="Boundary Ridge Solar")
 
 
 def test_the_delivery_list_reads_a_fixed_number_of_queries() -> None:

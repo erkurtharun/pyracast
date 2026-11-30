@@ -4,7 +4,7 @@ from uuid import uuid4
 
 import pytest
 
-from pyracast.accounts.mail_intents import enqueue_mail
+from pyracast.accounts.adapters import AccountAdapter
 from pyracast.accounts.models import (
     OutboundMail,
     OutboundMailKind,
@@ -17,6 +17,7 @@ from pyracast.forecasts.models import CollectionJob, DispatcherStatus, ForecastR
 from pyracast.incidents.operations import save_incident
 from pyracast.notifications.models import NotificationDelivery, NotificationSettings
 from pyracast.notifications.operations import configure_reminders
+from pyracast.notifications.preparation import prepare_delivery
 from pyracast.notifications.scheduler import enqueue_due
 from pyracast.plants.calibration_data import build_calibration_dataset
 from pyracast.plants.events import record_plant_event
@@ -39,6 +40,7 @@ MARKER_FORECAST = 913.5827
 MARKER_METER = 0.6183
 MARKER_RECIPIENT = "marker-recipient@outside.invalid"
 MARKER_MAIL = "marker-mail@outside.invalid"
+MARKER_MAIL_CONTEXT = "marker-context@outside.invalid"
 MARKER_UPLOAD = "marker-upload.csv"
 MARKER_OUTAGE_TITLE = "MARKER-OUTAGE-TITLE"
 MARKER_OUTAGE_NOTE = "MARKER-OUTAGE-NOTE"
@@ -59,14 +61,20 @@ class ConsoleRecords:
 
 
 def published_result(system: System) -> ForecastResult:
-    day = NOW.date() + timedelta(days=1)
-    snapshot = publish_snapshot(snapshot_for(system, day, collected_at=NOW))
+    day = SLOT.date() + timedelta(days=1)
+    snapshot = publish_snapshot(
+        snapshot_for(
+            system,
+            day,
+            collected_at=NOW,
+            power_kw=MARKER_FORECAST * system.binding.capacity_kw / 1000,
+        )
+    )
     result = ForecastResult.objects.get(snapshot=snapshot)
     issuance = ForecastIssuance.objects.get(snapshot=snapshot, target_date=day)
-    result.payload["intervals"][0]["ghi_wm2"] = MARKER_FORECAST
+    assert result.payload["intervals"][0]["ghi_wm2"] == MARKER_FORECAST
     issuance.payloads["60"]["intervals"][0]["mean_power_mw"] = MARKER_FORECAST
     stored_again(issuance, payloads=issuance.payloads)
-    stored_again(result, payload=result.payload)
     return result
 
 
@@ -151,16 +159,18 @@ def console_records(monkeypatch: pytest.MonkeyPatch) -> ConsoleRecords:
     (delivery_id,) = enqueue_due(SLOT)
     delivery = NotificationDelivery.objects.get(pk=delivery_id)
     assert list(delivery.recipient_rows.values_list("address", flat=True)) == [MARKER_RECIPIENT]
+    assert prepare_delivery(delivery, SLOT)
+    delivery.refresh_from_db()
+    assert str(MARKER_FORECAST) in str(delivery.prepared_message)
     observation, calibration = meter_and_calibration(system, plant)
-    enqueue_mail(
-        OutboundMailKind.PASSWORD_RESET,
+    AccountAdapter().send_mail(
+        OutboundMailKind.EMAIL_CHANGED,
         MARKER_MAIL,
-        language="en",
-        code="123456",
-        now=NOW,
-        expires_at=NOW + timedelta(hours=1),
+        {"from_email": MARKER_MAIL, "to_email": MARKER_MAIL_CONTEXT},
     )
-    assert OutboundMail.objects.get().recipient == MARKER_MAIL
+    mail = OutboundMail.objects.get()
+    assert mail.recipient == MARKER_MAIL
+    assert mail.context["to_email"] == MARKER_MAIL_CONTEXT
     values = incident_values() | {
         "title": MARKER_OUTAGE_TITLE,
         "notes": MARKER_OUTAGE_NOTE,
