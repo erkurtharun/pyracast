@@ -222,6 +222,7 @@ def test_invalid_dc_capacity_is_refused(daytime_weather: HourlyWeather, capacity
         ("longitude", np.inf),
         ("altitude_m", np.nan),
         ("altitude_m", -np.inf),
+        ("altitude_m", 44331.514),
     ],
 )
 def test_invalid_site_is_refused(daytime_weather: HourlyWeather, field: str, value: float) -> None:

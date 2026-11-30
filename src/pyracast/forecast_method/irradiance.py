@@ -67,7 +67,7 @@ def clear_sky(
     fh1, fh2 = np.exp(-altitude / 8000), np.exp(-altitude / 1250)
     cg1, cg2 = 5.09e-5 * altitude + 0.868, 3.92e-5 * altitude + 0.0387
     attenuation = np.exp(-cg2 * airmass * (fh1 + fh2 * (linke - 1)))
-    ghi = cg1 * extra * cosine * linke / linke * np.fmax(attenuation, 0)
+    ghi = cg1 * extra * cosine * np.fmax(attenuation, 0)
     beam = (0.664 + 0.163 / fh1) * np.exp(-0.09 * airmass * (linke - 1))
     correction = 1 - (0.1 - 0.2 * np.exp(-linke)) / (0.1 + 0.882 / fh1)
     beam_limit = np.divide(correction, cosine, out=np.full_like(cosine, 1e20), where=cosine > 0)

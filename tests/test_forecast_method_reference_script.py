@@ -11,8 +11,6 @@ import pytest
 
 from scripts import check_scientific
 
-pytestmark = pytest.mark.tooling
-
 
 def test_scientific_check_runs_forecast_reference_after_smoke(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path

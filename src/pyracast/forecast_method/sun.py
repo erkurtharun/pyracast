@@ -9,6 +9,7 @@ from .contract import BoolArray, FloatArray, Site, TimeArray
 
 _SHAPE_TEMPERATURE_C = 12.0
 _HOUR_SECONDS = 3600
+_ZERO_PRESSURE_ALTITUDE_M = 44331.514
 
 
 @dataclass(frozen=True)
@@ -30,12 +31,15 @@ def validate_hour_starts(starts: TimeArray) -> None:
 
 
 def pressure_pa(altitude_m: float) -> float:
-    return float(100 * ((44331.514 - altitude_m) / 11880.516) ** (1 / 0.1902632))
+    return float(100 * ((_ZERO_PRESSURE_ALTITUDE_M - altitude_m) / 11880.516) ** (1 / 0.1902632))
 
 
 def _geometric_position(site: Site, times: TimeArray) -> tuple[FloatArray, FloatArray]:
     if not (
-        -90 <= site.latitude <= 90 and -180 <= site.longitude <= 180 and isfinite(site.altitude_m)
+        -90 <= site.latitude <= 90
+        and -180 <= site.longitude <= 180
+        and isfinite(site.altitude_m)
+        and site.altitude_m < _ZERO_PRESSURE_ALTITUDE_M
     ):
         raise ValueError("Invalid site coordinates or altitude")
     return spa.geometric_position(

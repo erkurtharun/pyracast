@@ -1,19 +1,22 @@
 import ast
 import importlib
-import multiprocessing
-import pkgutil
+import os
+import subprocess
 import sys
 from importlib.resources import files
 from pathlib import Path
 
-import pytest
-
 PACKAGE = "pyracast.forecast_method"
-CLOCK = {"datetime.datetime.now", "datetime.date.today", "time.time"}
+CLOCK = {
+    "datetime.datetime.now",
+    "datetime.datetime.today",
+    "datetime.datetime.utcnow",
+    "datetime.date.today",
+}
 
 
 def _pure_import(module: str) -> bool:
-    return module.split(".")[0] in sys.stdlib_module_names | {"numpy"} or (
+    return module.split(".")[0] in (sys.stdlib_module_names - {"time"}) | {"numpy"} or (
         module == PACKAGE or module.startswith(f"{PACKAGE}.")
     )
 
@@ -57,18 +60,34 @@ def test_forecast_calculations_import_only_numerics_and_read_no_clock() -> None:
                 assert _qualified_name(node.func, names) not in CLOCK, (source.name, node.lineno)
 
 
-def _loaded_frameworks() -> set[str]:
-    package = importlib.import_module(PACKAGE)
-    for module in pkgutil.walk_packages(package.__path__, f"{PACKAGE}."):
-        importlib.import_module(module.name)
-    return {name.split(".")[0] for name in sys.modules} & {"django", "pandas", "pvlib"}
+def test_importing_every_calculation_module_loads_no_frameworks(tmp_path: Path) -> None:
+    environment = os.environ.copy()
+    environment.pop("PYTHONPATH", None)
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-I",
+            "-c",
+            """
+import importlib
+import pkgutil
+import sys
 
+import pyracast.forecast_method as package
 
-@pytest.mark.subprocess
-def test_importing_every_calculation_module_loads_no_frameworks() -> None:
-    importlib.import_module(PACKAGE)
-    with multiprocessing.get_context("spawn").Pool(1) as pool:
-        assert pool.apply_async(_loaded_frameworks).get(timeout=30) == set()
+for module in pkgutil.walk_packages(package.__path__, f"{package.__name__}."):
+    importlib.import_module(module.name)
+print(*sorted({"django", "pandas", "pvlib"} & sys.modules.keys()))
+""",
+        ],
+        cwd=tmp_path,
+        env=environment,
+        check=True,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert result.stdout.strip() == ""
 
 
 def test_derived_calculations_ship_with_their_license() -> None:

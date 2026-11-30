@@ -315,6 +315,9 @@ Every row uses the DC capacity in service for that hour. Missing GHI, DNI, DHI o
 makes the entire row NaN in both matrices. Missing wind uses 1 m/s. A present DHI only establishes
 that the row is complete.
 
+The chain and both public solar calculations reject site altitudes at or above 44,331.514 m,
+where the pressure formula reaches zero.
+
 1. Evaluate NREL SPA at each ten-minute interval midpoint with pressure from site altitude,
    delta T of 67 s and a 0.5667° refraction parameter. The same geometric position gives the
    apparent angles at 12 °C for the clear-sky shape and at the hour's temperature for power.
