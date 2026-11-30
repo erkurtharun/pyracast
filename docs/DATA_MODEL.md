@@ -1269,7 +1269,7 @@ erDiagram
 - `hostedrun_dhi_chk`: `CHECK ((cardinality("dhi") = ("hour_count") AND array_ndims("dhi") = 1 AND array_lower("dhi", 1) = 1))`
 - `hostedrun_dni_chk`: `CHECK ((cardinality("dni") = ("hour_count") AND array_ndims("dni") = 1 AND array_lower("dni", 1) = 1))`
 - `hostedrun_ghi_chk`: `CHECK ((cardinality("ghi") = ("hour_count") AND array_ndims("ghi") = 1 AND array_lower("ghi", 1) = 1))`
-- `hostedrun_immutable`: `TRIGGER BEFORE UPDATE OR DELETE FOR EACH ROW EXECUTE FUNCTION refuse_hostedrun_change()`
+- `hostedrun_immutable`: `TRIGGER BEFORE DELETE OR UPDATE FOR EACH ROW EXECUTE FUNCTION refuse_hostedrun_change()`
 - `hostedrun_kind_chk`: `CHECK ("kind" IN ('single_run', 'fixed_24h', 'fixed_48h'))`
 - `hostedrun_latitude_chk`: `CHECK ("latitude" BETWEEN  -90 AND 90)`
 - `hostedrun_longitude_chk`: `CHECK ("longitude" BETWEEN  -180 AND 180)`

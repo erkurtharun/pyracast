@@ -480,7 +480,7 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
     RowTrigger(
         "hostedrun_immutable",
         "hosted_weather_hostedrun",
-        "BEFORE UPDATE OR DELETE",
+        "BEFORE DELETE OR UPDATE",
         "refuse_hostedrun_change",
         """
             BEGIN
