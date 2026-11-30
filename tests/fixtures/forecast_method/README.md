@@ -5,10 +5,12 @@
 | `open_blend_parity.json` | Synthetic plant, four members' hourly weather and runs, meter readings, and six cases with their expected days. |
 | `open_blend_chain.npz` | `starts`, `daylight`, `mid_elevation`, and 1560 × 6 float64 matrices in MW for `<member>_power` and `<member>_clear`. |
 | `open_blend_parity.manifest.json` | SHA-256 and byte counts for both data files, hashes of the generating code, library versions, and the time written. |
+| `chain_golden.json` | Reference solar positions, daylight flags and plant chain matrices at synthetic sites; `IRRADIANCE.md`, "Forecast method chain", describes them. |
+| `chain_golden.manifest.json` | SHA-256 and byte count of `chain_golden.json` and hashes of the generating code. |
 
-The tests check the data files' SHA-256 hashes and byte counts against the manifest and enforce the total size limit.
+The tests check each data file's SHA-256 hash and byte count against its manifest and enforce the size limits.
 
-The data was produced outside the repository for an invented site at 39.0° N, 35.0° E, 1000 m, in `Europe/Istanbul`.
+The open blend data was produced outside the repository for an invented site at 39.0° N, 35.0° E, 1000 m, in `Europe/Istanbul`.
 The plant-local world spans 2026-01-01 through 2026-03-06. DC capacity and export limit are 92.0 and 70.0 MW from
 2026-01-01, and 100.0 and 76.0 MW from 2026-02-01. No data comes from a real plant.
 

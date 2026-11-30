@@ -161,8 +161,12 @@ def main() -> None:
             check=True,
         )
         python = root / "venv" / ("Scripts/python.exe" if windows else "bin/python")
-        root_directory = str(Path(__file__).resolve().parents[1])
-        subprocess.run([str(python), "-c", SMOKE, root_directory], env=env, check=True)  # noqa: S603
+        repository = Path(__file__).resolve().parents[1]
+        for arguments in (
+            ["-c", SMOKE, str(repository)],
+            [str(repository / "scripts" / "forecast_method_reference.py")],
+        ):
+            subprocess.run([str(python), *arguments], env=env, check=True)  # noqa: S603
 
 
 if __name__ == "__main__":

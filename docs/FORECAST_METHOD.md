@@ -4,8 +4,9 @@
 Each target day has its own members, fit and diagnostics. The calculation uses the supplied slot
 and inputs and produces the same result for the same inputs.
 
-The calculation currently starts from member chain matrices and solar geometry. The versioned
-weather-to-forecast entry point requires the plant chain.
+The calculation currently starts from member chain matrices and solar geometry. The plant chain
+that turns weather into those matrices is in place (`IRRADIANCE.md`, "Forecast method chain");
+the versioned weather-to-forecast entry point is not connected to it yet.
 
 ## Inputs and hours
 
