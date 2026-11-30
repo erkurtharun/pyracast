@@ -1,0 +1,78 @@
+from dataclasses import replace
+
+import numpy as np
+import pytest
+from pyracast.forecast_method.analog import analog_day
+from pyracast.forecast_method.blend import Blend
+from pyracast.forecast_method.contract import BoolArray, ChainMatrices, Member
+from pyracast.forecast_method.open_blend import World, build_world, issue_day, world_hours
+
+from tests.support.open_blend import sub_steps, synthetic_day_inputs
+
+
+def analog_world(*, usable: int = 400) -> tuple[World, Blend, BoolArray]:
+    meter = np.full((25, 24), np.nan)
+    meter[:, :16] = 10.0
+    meter[:, 16:20] = 2.0
+    if usable == 399:
+        meter[0, 0] = np.nan
+    inputs = synthetic_day_inputs(len(meter), meter)
+    hours = len(world_hours(inputs))
+    hour = np.arange(hours) % 24
+    daylight = hour < 20
+    world = build_world(inputs, daylight, np.full(hours, 5.0))
+    day = world.day_index == len(world.days) - 1
+    power = np.where(hour < 16, 10.0, np.where(day & daylight, 1.0, 0.0))
+    clear = np.where(hour < 16, 10.0, np.where(daylight, 1.0, 0.0))
+    return world, Blend(sub_steps(power), sub_steps(clear), power, np.zeros(hours)), day
+
+
+@pytest.mark.parametrize(
+    ("eligible_hours", "status"), [(399, "short_analog_history"), (400, "issued")]
+)
+def test_analog_median_requires_four_hundred_history_hours(
+    eligible_hours: int, status: str
+) -> None:
+    world, blend, _ = analog_world(usable=eligible_hours)
+    chain = ChainMatrices(blend.power_mw, blend.clear_mw)
+    chains = {Member.ICON_GLOBAL: chain, Member.IFS025: chain}
+
+    result = issue_day(world, chains, world.days[-1])
+
+    assert result.status == status
+    assert result.diagnostics.analog_history_hours == eligible_hours
+    if eligible_hours == 399:
+        assert result.hours == ()
+    else:
+        assert result.hours[0].source == "analog"
+        assert result.hours[0].power_mw == pytest.approx(10, abs=1e-8)
+
+
+def test_low_sun_uses_the_median_residual_once_one_hundred_hours_are_available() -> None:
+    world, blend, _ = analog_world()
+    chain = ChainMatrices(blend.power_mw, blend.clear_mw)
+    chains = {Member.ICON_GLOBAL: chain, Member.IFS025: chain}
+
+    result = issue_day(world, chains, world.days[-1])
+
+    assert result.status == "issued"
+    assert [hour.source for hour in result.hours[16:20]] == ["low_sun"] * 4
+    assert [hour.power_mw for hour in result.hours[16:20]] == pytest.approx([3.0] * 4)
+
+
+def test_censored_tail_uses_the_clear_sky_ceiling_without_decreasing_the_median() -> None:
+    world, blend, target = analog_world()
+    history = (world.day_index < 25) & (blend.hard_mw == 10.0)
+    meter = world.meter_mwh.copy()
+    meter[history] = 70.0
+    bare = analog_day(
+        replace(world, mid_elevation=np.full(len(target), 15.0)), blend, target, meter
+    )
+
+    assert bare.history_hours == 400
+    np.testing.assert_allclose(bare.p50_mw[:16], 13.0, atol=1e-10)
+
+    meter[np.flatnonzero(history)[:135]] = 32
+    with_observations = analog_day(world, blend, target, meter)
+
+    np.testing.assert_allclose(with_observations.p50_mw[:16], 25.0, atol=1e-8)
