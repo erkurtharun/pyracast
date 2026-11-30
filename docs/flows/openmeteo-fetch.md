@@ -101,6 +101,8 @@ provisions the required runtime setting through [secret provisioning](secret-pro
   initialized at or before the first requested hour.
 - The request uses GMT, ISO 8601, wind in m/s and land-cell selection, with the provider's
   default terrain downscaling.
+- For non-null hourly cells, the client returns finite numbers as provided, including values
+  outside the field's physical range, and refuses non-numbers and non-finite numbers.
 - A weather request uses ten variables and at most 336 provider hours, including the prefix
   of a named run. The client refuses a heavier request so callers can decide how to split work.
   Each metadata read is recorded as one call. A complete newest fetch for all four models

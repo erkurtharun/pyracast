@@ -261,6 +261,41 @@ def test_named_runs_keep_only_the_asked_hours_and_retain_the_run(
     assert dict(result.requests[0].params)["forecast_hours"] == str(inclusive_hours)
 
 
+@pytest.mark.parametrize("source", ["lead", pytest.param("run", id="named_run")])
+@pytest.mark.parametrize(
+    "cells",
+    [
+        pytest.param(
+            ((0, Variable.CLOUD_COVER, -1), (1, Variable.CLOUD_COVER, 101)), id="cloud_cover"
+        ),
+        pytest.param(
+            ((0, Variable.SHORTWAVE_RADIATION, -0.5), (0, Variable.DIFFUSE_RADIATION, -111)),
+            id="night_irradiance",
+        ),
+    ],
+)
+def test_history_fetches_preserve_weather_values(
+    source: str, cells: tuple[tuple[int, Variable, float], ...]
+) -> None:
+    access = access_for("", production=False)
+    model = Model.ICON_GLOBAL
+    suffix, first_hour = ("_previous_day1", 0) if source == "lead" else ("", 1)
+    answer = payload(f"{source}-{model}")
+    for hour, variable, value in cells:
+        answer["hourly"][f"{variable}{suffix}"][first_hour + hour] = value
+    transport = recorder([], lambda _: httpx.Response(200, json=answer))
+
+    if source == "lead":
+        result = fetch_by_lead(access, model, POINT, HISTORY, 1, now=clock, transport=transport)
+    else:
+        result = fetch_run(
+            access, model, POINT, HISTORY_START, HISTORY, now=clock, transport=transport
+        )
+
+    for hour, variable, value in cells:
+        assert result.hours[hour].values[variable] == value
+
+
 @pytest.mark.parametrize("lead", [0, -1, 8])
 def test_invalid_leads_send_no_request(lead: int) -> None:
     requests: list[httpx.Request] = []
