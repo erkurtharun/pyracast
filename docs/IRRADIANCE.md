@@ -43,6 +43,38 @@ equivalence to Solcast, and no interval or daily accuracy is claimed without mat
   [forecast-collection-scheduling](flows/forecast-collection-scheduling.md) and
   [forecast-collection-execution](flows/forecast-collection-execution.md).
 
+## Open-Meteo inputs
+
+The Open-Meteo client fetches one model, one point and one window of UTC hour starts. Forecast
+jobs and customer forecasts do not use these inputs yet.
+
+| Provider variable | Unit | Kind |
+| --- | --- | --- |
+| `shortwave_radiation` (GHI), `direct_normal_irradiance` (DNI), `diffuse_radiation` (DHI), `direct_radiation` (direct horizontal) | W/m² | `mean_of_hour` |
+| `temperature_2m` | °C | `instant_at_end` |
+| `wind_speed_10m` | m/s | `instant_at_end` |
+| `cloud_cover`, `cloud_cover_low`, `cloud_cover_mid`, `cloud_cover_high` | % | `instant_at_end` |
+
+An Open-Meteo stamp `T` becomes the row `[T − 1 hour, T)`. Its radiation values describe the
+preceding hour, and its temperature, wind and cloud values describe the instant at `T`. All
+ten values stay together in the row labelled by the hour start, matching the fitted archive.
+Every missing value is reported by variable and hour start. GHI, temperature and wind are
+required at every hour. When one is missing, the result carries the missing cells and request
+records. A complete result can still carry missing optional values as null. Zero is a value.
+
+The key, after trimming, must use only unreserved URL characters (`A-Z a-z 0-9 - . _ ~`).
+The configured key selects the paid hosts. Without a key, development uses the public hosts
+and production refuses the fetch. Each result and request records its mode. Each request is
+limited to one call under the ten-variable, 336-hour bound. A named run counts any hours
+requested before the output window toward the bound. See [Open-Meteo fetch](flows/openmeteo-fetch.md).
+
+When customer output uses these inputs, place the credit next to the displayed data, including
+in emails and CSV exports. The planned wording is “Weather data by
+[Open-Meteo.com](https://open-meteo.com/) ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)),
+processed by Pyracast”. The Turkish wording for copy review is “Hava verisi: Open-Meteo.com
+(CC BY 4.0), Pyracast tarafından işlendi”. Confirm the DWD, ECMWF and NOAA credits before
+displaying the data. [Open-Meteo licence](https://open-meteo.com/en/licence)
+
 ## Irradiance baseline
 
 `power-capacity-proxy-v1` estimates each native interval as
