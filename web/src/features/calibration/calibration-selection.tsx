@@ -55,7 +55,12 @@ export function CalibrationSelection({
                         <Notice>{t("not_effective")}</Notice>
                     )}
                     {!chosen && current.evidence_changed && (
-                        <Notice>{t("evidence_changed")}</Notice>
+                        <Notice>
+                            {t("evidence_changed")}
+                            {canManage && !status.enabled && (
+                                <> {t("evidence_changed_choose_newer")}</>
+                            )}
+                        </Notice>
                     )}
                 </>
             )}

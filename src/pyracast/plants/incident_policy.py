@@ -8,10 +8,6 @@ from pyracast.plants.models import CalibrationRun
 type ExcludedPeriods = tuple[tuple[datetime, datetime], ...]
 
 
-def incident_ids(evidence: Iterable[IncidentEvidence]) -> list[int]:
-    return sorted(row.revision_id for row in evidence)
-
-
 def incident_period(
     starts_at: datetime, ends_at: datetime | None, cancelled_at: datetime | None
 ) -> tuple[datetime, datetime | None] | None:
@@ -45,7 +41,7 @@ def pin_incidents(
     plant_id: int, start: datetime, end: datetime, known_at: datetime
 ) -> tuple[list[int], ExcludedPeriods]:
     evidence = select_incidents(plant_id, start, end, known_at)
-    return incident_ids(evidence), excluded_periods(evidence, start, end)
+    return sorted(row.revision_id for row in evidence), excluded_periods(evidence, start, end)
 
 
 def run_window(run: CalibrationRun) -> tuple[datetime, datetime]:

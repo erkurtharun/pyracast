@@ -25,7 +25,7 @@ from pyracast.plants.calibration_runs import (
     finish_run,
     pin_inputs,
 )
-from pyracast.plants.incident_policy import exclusions_changed, pinned_exclusions
+from pyracast.plants.incident_policy import exclusions_changed
 from pyracast.plants.measurements import (
     Measurement,
     latest_measurement_day,
@@ -143,25 +143,20 @@ def prepare_calibration(plant_id: int, now: datetime | None = None) -> Calibrati
         compared = Q(comparison_activation=comparison)
         if comparison is not None and comparison.calibration_id is not None:
             compared |= Q(pk=comparison.calibration_id)
+        equal_inputs = Q(input_sha256=inputs.input_sha256)
+        if latest is not None and not inputs.production_snapshot_ids:
+            equal_inputs |= Q(input_sha256="", observation_id_cutoff__gte=watermark)
         previous = CalibrationRun.objects.filter(
             compared,
             Q(status=CalibrationStatus.FAILED, last_error=CalibrationError.INVALID_CALIBRATION_DATA)
             | Q(status=CalibrationStatus.FAILED, completed_at__gt=moment - FAILED_RUN_RETRY_DELAY)
             | Q(result__policy_version=POLICY_VERSION),
+            equal_inputs,
             configuration=configuration,
             window_start__lte=days[0],
             window_end__gte=days[-1],
-        )
-        if previous.filter(input_sha256=inputs.input_sha256).exists() or (
-            latest is not None
-            and not inputs.production_snapshot_ids
-            and any(
-                pinned_exclusions(run) == inputs.excluded_periods
-                for run in previous.filter(
-                    input_sha256="", observation_id_cutoff__gte=watermark
-                ).select_related("binding")
-            )
-        ):
+        ).select_related("binding")
+        if any(not exclusions_changed(run, moment) for run in previous):
             return None
         actor = (
             latest.recorded_by if latest else EpiasConnection.objects.get(plant=plant).connected_by

@@ -68,6 +68,11 @@ const inForce = (calibration_id: number | null) => ({
     evidence_changed: false,
 });
 
+const evidenceNotice = {
+    en: "Outage records in this calibration's period changed after it was calculated. It stays in use until a newer calibration replaces it.",
+    tr: "Bu kalibrasyonun dönemindeki kesinti kayıtları, hesaplandıktan sonra değişti. Daha yeni bir kalibrasyon yerine geçene kadar kullanılmaya devam eder.",
+};
+
 async function routeAutomation(
     page: Page,
     fields: Mock<Schemas["CalibrationAutomationOutput"]>,
@@ -1091,7 +1096,12 @@ test("after a failed refresh the last loaded calibration is named as chosen and 
                   json: errorBody("busy", "Calibration status is busy."),
               })
             : route.fulfill({
-                  json: automation({ current_calibration: inForce(40) }),
+                  json: automation({
+                      current_calibration: {
+                          ...inForce(40),
+                          evidence_changed: true,
+                      },
+                  }),
               }),
     );
     await openCalibration(page);
@@ -1101,6 +1111,7 @@ test("after a failed refresh the last loaded calibration is named as chosen and 
     const inUse = page.getByRole("region", { name: "Calibration in use" });
     const chosen = page.getByRole("region", { name: "Chosen calibration" });
     await expect(inUse).toContainText("Calibration No. 40, factor 1.1.");
+    await expect(inUse.getByText(evidenceNotice.en)).toBeVisible();
     await expect(row.getByText("In use", { exact: true })).toBeVisible();
     await expect(detail.getByText("In use", { exact: true })).toBeVisible();
     unavailable = true;
@@ -1112,6 +1123,7 @@ test("after a failed refresh the last loaded calibration is named as chosen and 
     await expect(inUse).toHaveCount(0);
     await expect(chosen).toContainText("Calibration No. 40, factor 1.1.");
     await expect(chosen).toContainText(/Last loaded: \S/);
+    await expect(page.getByText(evidenceNotice.en)).toHaveCount(0);
     await expect(row.getByText("In use", { exact: true })).toHaveCount(0);
     await expect(detail.getByText("In use", { exact: true })).toHaveCount(0);
     unavailable = false;
@@ -1144,7 +1156,7 @@ test("a chosen calibration that is not applied is named as chosen, not in use, w
                     origin: "automatic",
                     created_at: "2026-01-12T09:00:00Z",
                     effective: false,
-                    evidence_changed: false,
+                    evidence_changed: true,
                 },
             }),
         }),
@@ -1159,6 +1171,7 @@ test("a chosen calibration that is not applied is named as chosen, not in use, w
     await expect(inForce).toContainText(
         "This calibration does not match the plant's current weather data setup or how its power is estimated.",
     );
+    await expect(page.getByText(evidenceNotice.en)).toHaveCount(0);
     await expect(
         page.getByText(
             "Automatic calibration is paused: this plant has no current technical details.",
@@ -1175,20 +1188,59 @@ test("a chosen calibration that is not applied is named as chosen, not in use, w
     await expect(detail.getByText("In use", { exact: true })).toHaveCount(0);
 });
 
-for (const [language, tab, heading, notice] of [
+for (const [language, tab, heading, instruction] of [
     [
         "en",
         "Calibration",
         "Calibration in use",
-        "Outage records in its period changed after it was calculated. It stays in use until a newer calibration replaces it.",
+        "When a newer calibration is ready, choose it in the list below.",
     ],
     [
         "tr",
         "Kalibrasyon",
         "Kullanımdaki kalibrasyon",
-        "Hesaplandıktan sonra bu dönemdeki kesinti kayıtları değişti. Daha yeni bir kalibrasyon yerine geçene kadar kullanılmaya devam eder.",
+        "Daha yeni bir kalibrasyon hazır olduğunda aşağıdaki listeden seçin.",
     ],
 ] as const) {
+    for (const enabled of [false, true]) {
+        test(`an administrator sees the outage notice with automation ${enabled ? "on" : "off"} (${language})`, async ({
+            page,
+        }) => {
+            const account = await mockApi(page);
+            await page.route("**/api/session/", (route) =>
+                route.fulfill({
+                    json: { ...sessionIdentity(account.current), language },
+                }),
+            );
+            await routeAutomation(page, {
+                enabled,
+                authorized: enabled,
+                current_calibration: {
+                    ...inForce(40),
+                    evidence_changed: true,
+                },
+            });
+            await routeRuns(page, () => [
+                run(40, { selection_state: "active" }),
+            ]);
+            await page.goto("/app/");
+            await page
+                .getByRole("button", { name: /East array|Antalya solar park/ })
+                .click();
+            await page.getByRole("button", { name: tab, exact: true }).click();
+            const notice = page
+                .getByRole("region", { name: heading, exact: true })
+                .getByRole("status");
+            await expect(notice).toHaveText(
+                enabled
+                    ? evidenceNotice[language]
+                    : `${evidenceNotice[language]} ${instruction}`,
+            );
+            if (enabled)
+                await expect(page.getByText(instruction)).toHaveCount(0);
+        });
+    }
+
     for (const width of [320, 1440]) {
         for (const colorScheme of ["light", "dark"] as const) {
             test(`a viewer sees the calibration still in use after an outage edit (${language}, ${width}px, ${colorScheme})`, async ({
@@ -1247,7 +1299,8 @@ for (const [language, tab, heading, notice] of [
                     exact: true,
                 });
                 const status = region.getByRole("status");
-                await expect(status).toHaveText(notice);
+                await expect(status).toHaveText(evidenceNotice[language]);
+                await expect(page.getByText(instruction)).toHaveCount(0);
                 await expect(region.getByRole("alert")).toHaveCount(0);
                 expect(
                     await status.evaluate(

@@ -23,6 +23,7 @@ from pyracast.plants.incident_forecasts import (
     operating_limits,
     with_calibration_evidence,
 )
+from pyracast.plants.incident_policy import exclusions_changed
 from pyracast.plants.measurements import production_identity_at
 from pyracast.plants.models import CalibrationRun, Plant, PlantConfiguration
 from pyracast.plants.numerics import PowerInterval, forecast
@@ -111,6 +112,8 @@ def _electrical_day(
     day: date,
     known_at: datetime,
     source: PreparedIntradaySource | None,
+    *,
+    evidence_changed: bool,
 ) -> ReportDay:
     intervals = source.composition.intervals if source is not None else None
     normal = forecast_payload(
@@ -130,7 +133,7 @@ def _electrical_day(
         "calibration_id": calibration.pk if calibration else None,
         "result": normal,
     }
-    evaluated = incident_scenario(outlook, day, 60, known_at)
+    evaluated = incident_scenario(outlook, day, 60, known_at, evidence_changed=evidence_changed)
     scenario = evaluated.scenario
     normal = with_calibration_evidence(normal, evaluated.evidence_changed)
     normal["report_intervals"] = _report_intervals(
@@ -191,6 +194,7 @@ def saved_report_context(
     calibration = calibration_at(configuration, cutoff) if configuration else None
     if calibration is not None and not production_identity_at(calibration, cutoff):
         calibration = None
+    evidence_changed = calibration is not None and exclusions_changed(calibration, cutoff)
     snapshot = delivery.snapshot
     for offset in (0, 1):
         day = today + timedelta(days=offset)
@@ -216,7 +220,15 @@ def saved_report_context(
                 ):
                     context["days"].append(row)
                     continue
-                row = _electrical_day(configuration, day_snapshot, calibration, day, cutoff, source)
+                row = _electrical_day(
+                    configuration,
+                    day_snapshot,
+                    calibration,
+                    day,
+                    cutoff,
+                    source,
+                    evidence_changed=evidence_changed,
+                )
             except DamagedStoredDataError, CalculationOutOfRangeError:
                 # A damaged acquisition cannot become a plausible electrical estimate.
                 pass

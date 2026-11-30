@@ -28,7 +28,7 @@ from pyracast.plants.models import (
     ProductionObservation,
 )
 from pyracast.plants.numerics import POLICY_VERSION, FitResult, fit_calibration
-from pyracast.plants.operations import revise_plant
+from pyracast.plants.operations import request_calibration, revise_plant
 from pyracast.plants.parameters import PlantParameters
 from pyracast.plants.plant_days import plant_days
 from pyracast.plants.preparation import prepare_calibration
@@ -100,12 +100,25 @@ def _calibration_events(plant: Plant) -> list[int]:
 
 
 def _settled_calibration(
-    system: System, plant: Plant, monkeypatch: pytest.MonkeyPatch
+    system: System,
+    plant: Plant,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    start_date: date | None = None,
 ) -> CalibrationRun:
     with transaction.atomic():
         history(system, plant)
-        run = prepare_calibration(plant.pk)
-        assert run is not None
+        if start_date is None:
+            run = prepare_calibration(plant.pk)
+            assert run is not None
+        else:
+            assert plant.current_configuration_id is not None
+            run = request_calibration(
+                *_scope(system, plant),
+                configuration_id=plant.current_configuration_id,
+                start_date=start_date,
+                end_date=date(2026, 11, 8),
+            )
     assert training.run_calibration(run.pk, NOW)
     run.refresh_from_db()
     assert run.status == "ready"
@@ -124,6 +137,50 @@ def test_an_unchanged_settled_calibration_does_not_prepare_another_run(
     run = _settled_calibration(system, plant, monkeypatch)
 
     assert prepare_calibration(plant.pk) is None
+    assert CalibrationRun.objects.get(plant=plant).pk == run.pk
+
+
+@pytest.mark.parametrize("empty_digest", [False, True], ids=["with-digest", "without-digest"])
+def test_an_outage_before_the_first_meter_day_prepares_a_successor(
+    monkeypatch: pytest.MonkeyPatch, empty_digest: bool
+) -> None:
+    system, plant = make_plant(monkeypatch)
+    first_day = date(2026, 11, 1)
+    start, end = local_day_bounds(first_day, system.binding.timezone)
+    run = _settled_calibration(system, plant, monkeypatch, start_date=first_day)
+    if empty_digest:
+        run.input_sha256 = ""
+        run.save(update_fields=("input_sha256",))
+    assert not ProductionObservation.objects.filter(plant=plant, starts_at__lt=end).exists()
+    assert prepare_calibration(plant.pk) is None
+
+    incident(system, plant, start, start + timedelta(hours=1))
+
+    assert exclusions_changed(run, timezone.now())
+    successors = CalibrationRun.objects.filter(plant=plant).exclude(pk=run.pk)
+    assert successors.count() == 1
+    successor = successors.get()
+    assert successor.status == "pending"
+    assert successor.window_start == date(2026, 11, 2)
+
+
+def test_a_run_without_a_digest_keeps_its_pinned_outage_before_the_first_meter_day(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, plant = make_plant(monkeypatch)
+    first_day = date(2026, 11, 1)
+    start, end = local_day_bounds(first_day, system.binding.timezone)
+    outage = incident(system, plant, start, start + timedelta(hours=1))
+    with transaction.atomic():
+        run = _settled_calibration(system, plant, monkeypatch, start_date=first_day)
+        run.input_sha256 = ""
+        run.save(update_fields=("input_sha256",))
+        assert not ProductionObservation.objects.filter(plant=plant, starts_at__lt=end).exists()
+        assert run.incident_revision_ids == [outage.revisions.get().pk]
+        assert not exclusions_changed(run, timezone.now())
+
+        assert prepare_calibration(plant.pk) is None
+
     assert CalibrationRun.objects.get(plant=plant).pk == run.pk
 
 
@@ -416,11 +473,15 @@ def test_an_issuance_keeps_its_payload_and_scenario_after_later_outage_edits(
     )
     saved = ForecastIssuance.objects.get()
     assert saved.outage_scenarios["60"] is not None
-    frozen = saved.payloads, saved.outage_scenarios
+    frozen = ForecastIssuance.objects.values().get(pk=saved.pk)
     monkeypatch.setattr(timezone, "now", lambda: NOW + timedelta(days=2))
     finish_incident(
         *scope, incident_id=outage.pk, expected_revision=1, ends_at=NOW + timedelta(hours=1)
     )
+    start = _training_night(system)
+    incident(system, plant, start, start + timedelta(hours=1))
+    assert exclusions_changed(ready, timezone.now())
+
     past = plant_outlook(*scope, target_date=target, resolution_minutes=60)
     past_payload = cast(dict[str, Any], past["result"])
     assert past_payload["factor"] == 0.5
@@ -428,8 +489,7 @@ def test_an_issuance_keeps_its_payload_and_scenario_after_later_outage_edits(
     assert "calibration_evidence_changed" not in past_payload["quality_flags"]
     assert past_payload == archived["result"]
     assert past["outage_scenario"] == archived["outage_scenario"]
-    saved.refresh_from_db()
-    assert (saved.payloads, saved.outage_scenarios) == frozen
+    assert ForecastIssuance.objects.values().get(pk=saved.pk) == frozen
 
 
 def test_pinned_outage_replay_keeps_the_original_meter_interval_labels(
@@ -531,6 +591,8 @@ def test_ending_an_outage_after_the_calibration_window_does_not_prepare_a_run(
     outage = incident(system, plant, end - timedelta(hours=1), None)
     ready = _settled_calibration(system, plant, monkeypatch)
     assert ready.window_end == date(2026, 11, 8)
+    pending = request_run(system, plant)
+    assert pending.window_end == ready.window_end
     events = _calibration_events(plant)
 
     finish_incident(
@@ -540,7 +602,12 @@ def test_ending_an_outage_after_the_calibration_window_does_not_prepare_a_run(
         ends_at=end + timedelta(hours=1),
     )
 
-    assert not CalibrationRun.objects.filter(plant=plant).exclude(pk=ready.pk).exists()
+    pending.refresh_from_db()
+    assert pending.status == "pending"
+    assert CalibrationRun.objects.filter(plant=plant).count() == 2
+    current = automation_status(plant)["current_calibration"]
+    assert current["calibration_id"] == ready.pk
+    assert current["evidence_changed"] is False
     assert _calibration_events(plant) == events
 
 

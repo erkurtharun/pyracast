@@ -10,7 +10,7 @@ from django.utils import timezone
 from pyracast.background.lease import release, take
 from pyracast.irradiance import local_day_bounds
 from pyracast.plants.events import record_plant_event
-from pyracast.plants.incident_policy import ExcludedPeriods, pin_incidents
+from pyracast.plants.incident_policy import pin_incidents
 from pyracast.plants.measurement_policy import MEASUREMENT_POLICY
 from pyracast.plants.measurements import select_measurements, selection_fingerprint
 from pyracast.plants.models import (
@@ -42,7 +42,6 @@ class RunInputs:
     production_snapshot_ids: list[int]
     reference_snapshot_ids: dict[str, object]
     incident_revision_ids: list[int]
-    excluded_periods: ExcludedPeriods
     input_sha256: str
 
 
@@ -51,6 +50,7 @@ def current_activation(
 ) -> CalibrationActivation | None:
     return (
         CalibrationActivation.objects.filter(plant=plant, configuration=configuration)
+        .select_related("calibration__binding")
         .order_by("-created_at", "-pk")
         .first()
     )
@@ -74,7 +74,6 @@ def pin_inputs(
         production_snapshot_ids=snapshot_ids,
         reference_snapshot_ids=references,
         incident_revision_ids=incidents,
-        excluded_periods=exclusions,
         input_sha256=fingerprint,
     )
 
