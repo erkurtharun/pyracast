@@ -149,7 +149,6 @@ RECORD_BROWSER_MODELS = {
     "connections.sitebinding",
     "forecasts.collectionjob",
     "forecasts.dispatcherstatus",
-    "forecasts.forecastresult",
     "forecasts.requestattempt",
     "notifications.notificationdelivery",
     "notifications.notificationsettings",
@@ -159,7 +158,6 @@ RECORD_BROWSER_MODELS = {
     "plants.plant",
     "plants.plantconfiguration",
     "plants.plantevent",
-    "plants.productionobservation",
     "regions.auditevent",
     "regions.region",
     "regions.regionlocationchangerequest",
@@ -219,6 +217,7 @@ def test_email_management_is_routed_once_to_the_project_view() -> None:
 
 
 def test_console_routes_equal_the_operator_workspace() -> None:
+    assert {model._meta.label_lower for model in site._registry} == RECORD_BROWSER_MODELS
     model_routes = {
         f"admin/{label.replace('.', '/')}/{suffix}"
         for label in RECORD_BROWSER_MODELS
@@ -228,7 +227,6 @@ def test_console_routes_equal_the_operator_workspace() -> None:
     assert len(routed) == len(set(routed))
     assert sorted(set(routed) - model_routes) == CONSOLE_ROUTES
     assert model_routes <= set(routed)
-    assert {model._meta.label_lower for model in site._registry} == RECORD_BROWSER_MODELS
 
 
 @pytest.mark.django_db

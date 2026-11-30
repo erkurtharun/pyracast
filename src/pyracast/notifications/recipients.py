@@ -526,6 +526,10 @@ def delivery_addresses(delivery: NotificationDelivery) -> list[str]:
     return [row.address for row in _envelope(delivery)]
 
 
+def delivery_recipient_count(delivery: NotificationDelivery) -> int:
+    return len(_envelope(delivery))
+
+
 def delivery_roles(delivery: NotificationDelivery) -> list[tuple[str, RecipientRole]] | None:
     """Only for a message that reached or may have reached anyone: a rejected one showed none."""
     if delivery.status not in (
