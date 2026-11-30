@@ -113,7 +113,10 @@ def test_identical_inputs_give_identical_forecasts(parity: ParityFixture) -> Non
     inputs, world, chains, _ = prepared(parity, "full")
     day = inputs.target_days[-1]
 
-    assert issue_day(world, chains, day) == issue_day(world, chains, day)
+    first = issue_day(world, chains, day)
+    second = issue_day(world, chains, day)
+
+    assert first == second
 
 
 def test_missing_weather_at_the_end_of_the_second_target_night_still_gives_a_complete_day(

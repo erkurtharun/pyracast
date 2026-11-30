@@ -16,7 +16,7 @@ MIN_LOW_SUN_HOURS = 100
 NEIGHBOURS = 300
 PLATEAU_SHARE = 0.98
 ERROR_QUANTILES = np.round(np.arange(0.05, 0.951, 0.05), 2)
-MEDIAN_INDEX = int(np.flatnonzero(ERROR_QUANTILES == 0.50)[0])
+MEDIAN_INDEX = int(np.argmin(np.abs(ERROR_QUANTILES - 0.50)))
 
 
 @dataclass(frozen=True)
