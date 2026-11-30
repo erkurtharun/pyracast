@@ -4,21 +4,41 @@
 Each target day has its own members, fit and diagnostics. The calculation uses the supplied slot
 and inputs and produces the same result for the same inputs.
 
-The calculation currently starts from member chain matrices and solar geometry. The plant chain
-that turns weather into those matrices is in place (`IRRADIANCE.md`, "Forecast method chain");
-the versioned weather-to-forecast entry point is not connected to it yet.
+`pyracast.forecast_method.method.forecast("open-blend-v2", inputs)` takes a `MethodInput` and
+returns the version and one result per target day, in target-day order. `VERSIONS` registers
+`open-blend-v2`. The entry point builds the solar calendar and runs the plant chain for each
+member present on a target day before fitting levels, blending and estimating the median.
 
 ## Inputs and hours
 
-The world spans contiguous plant-local days, from the first day of history or meter readings
-through the last target day. Timestamps are UTC hour starts. Local dates select the plant facts
-in effect on each hour, including the DC in service and export limit, both in MW.
+The world spans contiguous plant-local days through the last target day, starting with the first
+day of history or meter readings, or the first target day when both are empty. Local dates select
+the plant facts in force for each hour, including the DC in service and export limit, both in MW.
+UTC hour starts cover each local day, including 23- and 25-hour days at daylight-saving changes.
 
 Each weather run represents one member and local day. The required daylight inputs are GHI,
-DNI and DHI in W/m² and 2 m temperature in °C. The plant chain uses wind in m/s and supplies six
-ten-minute estimates and six clear-sky reference estimates in MW per hour. Meter readings are
-usable hourly energy in MWh, supplied at the slot. The calculation uses only readings through
-D−2 for a target day D.
+DNI and DHI in W/m² and 2 m temperature in °C. Retain an hour with null values when its weather
+is unavailable. An absent run removes that member from the target day. The [plant chain](IRRADIANCE.md#forecast-method-chain)
+uses 1 m/s for missing wind and produces six ten-minute power estimates and six clear-sky
+reference estimates in MW per hour. Meter readings are usable hourly energy in MWh, supplied
+at the slot. The calculation uses only readings through D−2 for a target day D.
+
+## Input refusals
+
+The entry point raises `ValueError` before calculating solar positions or power if any of these apply.
+
+- The version is unregistered, a timestamp is naive, or the plant timezone is unknown or uses a
+  fractional-hour UTC offset in the forecast calendar.
+- Target days are empty, repeated, out of order or on or before the slot's plant-local date.
+- A member has two runs for a local day, a target run is outside the requested days, or a
+  historical run is on or after the first target day.
+- A run's timestamps fail to match every UTC hour start of its plant-local day in order.
+- A meter start is off the UTC hour, appears twice or marks an hour that ends after the slot.
+  Meter energy must be finite and non-negative.
+- A supplied irradiance value is negative or non-finite, or a supplied temperature or wind
+  value is non-finite.
+- Dated plant facts are missing, repeated, out of order or begin after the first world day.
+  Both capacities must be finite and positive.
 
 ## Calculation
 
@@ -47,7 +67,7 @@ D−2 for a target day D.
 5. From the first day with an analog median, low-sun daylight hours start from the capped mean of
    the blended sub-steps. With 100 eligible low-sun history hours, add their median meter residual
    and clip the result to the export range. Use the hard blend when a daylight hour has no median
-   or low-sun result. Night hours are 0 MW even when weather values are missing.
+   or low-sun result. Night hours are 0 MW with source `blend`, including hours with missing weather.
 
 ## Results
 
@@ -69,13 +89,13 @@ the day's finite hard-blend values during daylight and is `None` when no dayligh
 
 ## Parity and budget
 
-The synthetic lab fixture covers full and missing members, partial slot-day meter and short
-history. Core parity checks hourly values and the hard-blend day total within 0.000001 MW and
-MWh, respectively, and levels within a relative tolerance of 0.000000001. A change to a released
-method creates a new version with its own shadow days.
+The synthetic fixture covers full and missing members, partial slot-day meter and short history.
+The weather entry point matches reference hourly estimates within 0.0001 MW. The chain matches
+reference power and clear-sky matrices within 0.000001 MW. A change to a released method creates
+a new version with its own shadow days.
 
-The end-to-end budget is 60 seconds and 300 MB of peak traced allocation for 395 history days,
-four members and two target days. A local run from chain matrices at that size took 1.99 seconds
-and 10.67 MB on Windows. The end-to-end budget is measured once the weather entry point and plant
-chain are connected. Before release, the method is also compared with the reference implementation on
-licensed plant data outside the repository.
+The end-to-end test allows 60 seconds and 300 MB of peak traced allocation for 395 history days,
+four members and two target days. It measures the entire call from weather to both issued days.
+On Windows with an Intel Core i5-1240P, the call took 9.28 seconds and peaked at 23.81 MB of traced
+allocation. The pre-release parity check also compares the method with the reference on plant
+data outside the repository.
