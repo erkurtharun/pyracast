@@ -99,16 +99,26 @@ def customer_results(client: Client, path: str, delivery_id: int) -> tuple[bytes
 
 
 @pytest.mark.parametrize(
-    "store_shadow_issues", [False, True], ids=["existing-reads", "shadow-issues"]
+    ("store_shadow_issues", "publish_offset"),
+    [
+        (False, None),
+        (True, None),
+        (True, 0),
+        (True, 1),
+    ],
+    ids=["existing-reads", "shadow-issues", "published-today", "published-tomorrow"],
 )
 def test_customer_lookups_and_prepared_mail_use_the_same_existing_forecasts(
     client: Client,
     monkeypatch: pytest.MonkeyPatch,
     store_shadow_issues: bool,
+    publish_offset: int | None,
     stable_workbook: None,
 ) -> None:
     if store_shadow_issues:
         from pyracast.plants.models import MethodIssue
+    if publish_offset is not None:
+        from pyracast.plants.models import PublishedSeries
 
     system, plant, delivery = report_delivery(monkeypatch)
     meter_and_calibration(system, plant)
@@ -160,6 +170,16 @@ def test_customer_lookups_and_prepared_mail_use_the_same_existing_forecasts(
             status="too_few_members",
         )
 
+    if publish_offset is not None:
+        PublishedSeries.objects.create(
+            plant=plant,
+            series=VERSION,
+            first_day=SLOT.date() + timedelta(days=publish_offset),
+            recorded_at=SLOT,
+            actor=system.admin,
+            reason="Publish the new series",
+        )
+
     assert customer_results(client, path, delivery.pk) == before
 
 
@@ -167,7 +187,21 @@ def test_shadow_issue_records_have_no_customer_readers() -> None:
     from pyracast.plants.models import MethodIssue, PlantMethodFacts
 
     package = Path(__file__).resolve().parents[1] / "src" / "pyracast"
-    names = {MethodIssue.__name__, PlantMethodFacts.__name__}
+    models = {
+        MethodIssue.__name__,
+        PlantMethodFacts.__name__,
+        "PublishedSeries",
+    }
+    tables = {"plants_methodissue", "plants_plantmethodfacts", "plants_publishedseries"}
+    reverse_relations = {f"{name.lower()}_set" for name in models}
+    selectors = {
+        "published_series",
+        "published_series_by_day",
+        "method_day",
+        "method_days",
+        "day_issue",
+        "issue_is_stale",
+    }
     for source in package.rglob("*.py"):
         relative = source.relative_to(package)
         if relative.as_posix() in {"plants/models.py", "trash.py"} or (
@@ -175,15 +209,29 @@ def test_shadow_issue_records_have_no_customer_readers() -> None:
         ):
             continue
         tree = ast.parse(source.read_bytes(), filename=str(relative))
-        assert not names.intersection(
-            name
-            for node in ast.walk(tree)
-            if isinstance(node, (ast.Name, ast.Attribute, ast.alias))
-            for name in [
-                node.id
-                if isinstance(node, ast.Name)
-                else (
-                    node.attr if isinstance(node, ast.Attribute) else node.name.rsplit(".", 1)[-1]
+        allowed = {
+            "plants/issued_forecasts.py": {"MethodIssue"} | selectors,
+            "plants/published_series.py": {"PublishedSeries", "published_series_by_day"},
+            "schema_objects.py": tables,
+        }.get(relative.as_posix(), set())
+        reads = set()
+        for node in ast.walk(tree):
+            if isinstance(node, ast.alias):
+                imported = node.name.rsplit(".", 1)[-1]
+                reads.update({imported} & (models | selectors | {"issued_forecasts"}))
+            elif isinstance(node, ast.ImportFrom) and node.module is not None:
+                reads.update(
+                    {node.module.rsplit(".", 1)[-1]} & {"issued_forecasts", "published_series"}
                 )
-            ]
-        ), relative
+            elif isinstance(node, ast.Name):
+                reads.update({node.id} & models)
+            elif isinstance(node, ast.Attribute):
+                reads.update({node.attr} & (models | reverse_relations))
+            elif isinstance(node, ast.Call):
+                if isinstance(node.func, ast.Name):
+                    reads.update({node.func.id} & selectors)
+                elif isinstance(node.func, ast.Attribute):
+                    reads.update({node.func.attr} & selectors)
+            elif isinstance(node, ast.Constant) and isinstance(node.value, str):
+                reads.update(table for table in tables if table in node.value.lower())
+        assert not reads - allowed, (relative, reads - allowed)
