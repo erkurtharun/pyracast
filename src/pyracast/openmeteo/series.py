@@ -177,17 +177,6 @@ def _number(value: object) -> float:
     return number
 
 
-def _hourly_value(variable: Variable, value: object) -> float | None:
-    if value is None:
-        return None
-    number = _number(value)
-    if (variable != Variable.TEMPERATURE_2M and number < 0) or (
-        variable.unit == "%" and number > 100
-    ):
-        raise _invalid_schema()
-    return number
-
-
 def _column(
     hourly: dict[str, object],
     units: dict[str, object],
@@ -199,7 +188,7 @@ def _column(
     values = hourly.get(name)
     if units.get(name) != variable.unit or not isinstance(values, list) or len(values) != count:
         raise _invalid_schema()
-    return tuple(_hourly_value(variable, value) for value in values)
+    return tuple(None if value is None else _number(value) for value in values)
 
 
 def stamp(value: datetime) -> str:

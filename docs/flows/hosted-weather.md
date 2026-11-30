@@ -102,6 +102,7 @@ refusals remain eligible for a later attempt.
   spend duplicate requests.
 - PostgreSQL rejects updates and deletes of stored rows.
 - Values the provider did not give are stored as nulls.
+- The load continues when the provider returns a finite value outside a field's physical range.
 - Every wire request counts against `--max-calls`, including retries. The default is 3,000.
 
 ## Tests
