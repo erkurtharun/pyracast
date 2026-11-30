@@ -1,6 +1,7 @@
 import ast
 from collections.abc import Iterator
 from pathlib import Path
+from sys import stdlib_module_names
 
 PACKAGE = Path(__file__).resolve().parents[1] / "src" / "pyracast"
 
@@ -37,6 +38,7 @@ LAYERS: tuple[tuple[str, ...], ...] = (
     ("calculation", "forecasts"),
     ("plants",),
     ("hosted_weather", "incidents", "metering"),
+    ("method_forecasts",),
     ("change_requests", "notifications"),
     ("trash", "purge_warning", "retention", "erasure"),
     ("orchestration",),
@@ -264,6 +266,21 @@ def test_pure_modules_import_no_framework() -> None:
     assert framework_imports_in_pure_modules() == set()
 
 
+def test_shadow_assembly_and_gate_use_only_pure_dependencies() -> None:
+    modules = dict(_modules())
+    for name in ("method_forecasts.assemble", "method_forecasts.gate"):
+        assert name in modules
+        assert {target.split(".")[0] for target, _ in _imports(modules[name])} <= {
+            *stdlib_module_names,
+            "numpy",
+            "pyracast",
+        }
+        assert all(
+            target.startswith("forecast_method.")
+            for target, _ in _internal(modules[name], set(modules))
+        )
+
+
 def test_hosted_inputs_do_not_enter_customer_paths() -> None:
     modules = dict(_modules())
     scripts = PACKAGE.parents[1] / "scripts"
@@ -277,6 +294,11 @@ def test_hosted_inputs_do_not_enter_customer_paths() -> None:
     for source, tree in trees:
         for target, _ in _internal(tree, set(modules)):
             if target.split(".")[0] == "hosted_weather":
-                assert source.split(".")[0] == "hosted_weather"
+                assert source.split(".")[0] in {"hosted_weather", "method_forecasts"}
             if target.split(".")[0] == "openmeteo":
-                assert source.split(".")[0] in {"openmeteo", "hosted_weather", "openmeteo_fetch"}
+                assert source.split(".")[0] in {
+                    "openmeteo",
+                    "hosted_weather",
+                    "openmeteo_fetch",
+                    "method_forecasts",
+                }

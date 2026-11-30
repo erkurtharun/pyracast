@@ -153,6 +153,7 @@ KEPT = {
     "plants.CalibrationRun.requested_by": HISTORY,
     "plants.CalibrationActivation.actor": HISTORY,
     "plants.PlantEvent.actor": HISTORY,
+    "plants.PlantMethodFacts.actor": HISTORY,
     "incidents.PlantIncident.created_by": HISTORY,
     "incidents.PlantIncident.updated_by": HISTORY,
     "incidents.IncidentRevision.actor": HISTORY,

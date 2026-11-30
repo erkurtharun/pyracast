@@ -24,12 +24,25 @@ from pyracast.background.failures import PhaseOutcome, queue_depth, queue_full
 from pyracast.forecasts import runtime
 from pyracast.metering.runtime import dispatch_epias
 from pyracast.notifications.runtime import dispatch_notifications, publish_outbound_mail
-from pyracast.orchestration.kinds import CALIBRATION, COLLECTION, METERING, OUTBOUND_MAIL, REMINDER
+from pyracast.orchestration.kinds import (
+    CALIBRATION,
+    COLLECTION,
+    METERING,
+    OUTBOUND_MAIL,
+    REMINDER,
+    WORKER_QUEUES,
+    register_actors,
+)
 from pyracast.orchestration.management.commands import worker as command
 from pyracast.plants.runtime import dispatch_calibrations
 from pyracast.shutdown import ShutdownRequest
 from tests.support.kinds import stub_actors
 from tests.support.rabbitmq import FakeRabbitmq, install_fake_rabbitmq
+
+
+def test_the_shared_worker_consumes_shadow_forecast_jobs() -> None:
+    assert "method" in WORKER_QUEUES
+    assert register_actors(StubBroker())["issue_method_forecast"].queue_name == "method"
 
 
 def test_the_worker_arms_each_actor_time_limit(monkeypatch: pytest.MonkeyPatch) -> None:
