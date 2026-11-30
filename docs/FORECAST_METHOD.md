@@ -23,6 +23,9 @@ uses 1 m/s for missing wind and produces six ten-minute power estimates and six 
 reference estimates in MW per hour. Meter readings are usable hourly energy in MWh, supplied
 at the slot. The calculation uses only readings through D−2 for a target day D.
 
+The forecast method passes finite negative irradiance values as supplied to the plant chain,
+which floors diffuse light and power at zero.
+
 ## Input refusals
 
 The entry point raises `ValueError` before calculating solar positions or power if any of these apply.
@@ -35,8 +38,7 @@ The entry point raises `ValueError` before calculating solar positions or power 
 - A run's timestamps fail to match every UTC hour start of its plant-local day in order.
 - A meter start is off the UTC hour, appears twice or marks an hour that ends after the slot.
   Meter energy must be finite and non-negative.
-- A supplied irradiance value is negative or non-finite, or a supplied temperature or wind
-  value is non-finite.
+- A supplied irradiance, temperature or wind value is non-finite.
 - Dated plant facts are missing, repeated, out of order or begin after the first world day.
   Both capacities must be finite and positive.
 
