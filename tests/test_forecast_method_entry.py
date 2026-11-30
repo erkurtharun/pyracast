@@ -1,6 +1,7 @@
 from collections.abc import Callable
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta, timezone, tzinfo
+from math import isfinite
 from zoneinfo import ZoneInfo
 
 import numpy as np
@@ -170,6 +171,34 @@ def test_an_issued_day_keeps_zero_night_hours_without_weather(
     assert [(hour.power_mw, hour.source) for hour in actual.hours[-3:]] == [(0, "blend")] * 3
 
 
+def test_null_daylight_weather_keeps_the_run_and_leaves_the_hour_missing(
+    run_forecast: Forecast, full_inputs: MethodInput
+) -> None:
+    baseline = run_forecast(VERSION, full_inputs)
+    target = baseline.days[-1]
+    index = next(
+        index
+        for index, hour in enumerate(target.hours)
+        if hour.power_mw is not None and isfinite(hour.power_mw) and hour.power_mw != 0
+    )
+    null_weather = WeatherHour(target.hours[index].start, None, None, None, None, None)
+    runs = tuple(
+        replace(run, hours=(*run.hours[:index], null_weather, *run.hours[index + 1 :]))
+        if run.day == target.day and run.member != Member.GFS
+        else run
+        for run in full_inputs.runs
+    )
+
+    actual = run_forecast(VERSION, replace(full_inputs, runs=runs))
+    day = actual.days[-1]
+
+    assert day.status == "missing_hours"
+    assert day.members_used == tuple(Member)
+    assert [hour.start for hour in day.hours] == [hour.start for hour in target.hours]
+    assert (day.hours[index].power_mw, day.hours[index].source) == (None, "missing")
+    assert actual.days[:-1] == baseline.days[:-1]
+
+
 @pytest.mark.parametrize(
     ("day", "first", "count"),
     [
@@ -263,7 +292,9 @@ def refusal_inputs() -> dict[str, MethodInput]:
         "repeated run": replace(base, history=(*base.history, base.history[0])),
         "untargeted run": replace(base, runs=(*base.runs, base.history[0])),
         "late history": replace(base, history=(*base.history, replace(first, member=Member.GFS))),
-        "meter ends after slot": meter_hour(replace(meter, start=slot)),
+        "meter ends after slot": replace(
+            meter_hour(replace(meter, start=slot)), slot_at=slot + timedelta(minutes=30)
+        ),
         "repeated meter start": meter_hour(
             replace(
                 base.meter[1], start=base.meter[1].start.astimezone(timezone(timedelta(hours=1)))
@@ -289,6 +320,9 @@ def refusal_inputs() -> dict[str, MethodInput]:
         ),
         "fractional timezone offset": replace(
             base, plant=replace(base.plant, timezone="Asia/Kolkata")
+        ),
+        "fractional offset after the targets": fixed_weather_inputs(
+            (date(2026, 4, 5),), 2, Site(39, 35, 1000), "Australia/Lord_Howe"
         ),
         "unknown timezone": replace(base, plant=replace(base.plant, timezone="Unknown/Plant")),
     }
@@ -330,6 +364,7 @@ def refusal_inputs() -> dict[str, MethodInput]:
         ("missing facts", "Dated facts must cover the first world day"),
         ("facts start after meter", "Dated facts must cover the first world day"),
         ("fractional timezone offset", "Plant timezone must use whole-hour UTC offsets"),
+        ("fractional offset after the targets", "Plant timezone must use whole-hour UTC offsets"),
         ("unknown timezone", "Unknown plant timezone"),
     ],
     ids=lambda value: value.lower().replace(" ", "-"),
