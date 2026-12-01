@@ -331,6 +331,7 @@ def test_forecast_email_composition_detects_forbidden_imports_and_model_referenc
     allowed = ast.parse("from ..plants.issued_forecasts import Issued, issued_days")
     assert not _forecast_email_import_violations(Path("preparation.py"), allowed)
 
+
 def test_notifications_do_not_use_the_customer_forecast_choice() -> None:
     notifications = Path(__file__).resolve().parents[1] / "src" / "pyracast" / "notifications"
     forbidden = {"plants.issue_choice", "forecasts.selection"}
