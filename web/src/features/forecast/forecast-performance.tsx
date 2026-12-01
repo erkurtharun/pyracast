@@ -3,7 +3,6 @@ import { useTranslations } from "next-intl";
 import { ScrollRegion } from "@/ui/scroll-region";
 
 import { useId, useState, type SubmitEvent } from "react";
-import { ViewNav } from "@/ui/action";
 import type { PlantScope } from "@/lib/api";
 import type { RequestOptions } from "@/lib/api/client";
 import { useApiQuery } from "@/lib/api/query";
@@ -23,7 +22,6 @@ type PerformanceQuery = RequestOptions<
     "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/performance/",
     "get"
 >["query"];
-type Source = NonNullable<NonNullable<PerformanceQuery>["data_source"]>;
 
 export function ForecastPerformance({
     scope,
@@ -33,21 +31,14 @@ export function ForecastPerformance({
     timezone: string;
 }) {
     const t = useTranslations("ForecastPerformance");
-    const sourceName = useTranslations("DataSource");
     const limitId = useId();
 
     const [start, setStart] = useState(() => plantDay(timezone, -30));
     const [end, setEnd] = useState(() => plantDay(timezone, -1));
-    const [source, setSource] = useState<Source>("forecast");
-    const [query, setQuery] = useState<PerformanceQuery>({
-        data_source: "forecast",
-    });
-    function request(chosen: Source): PerformanceQuery {
-        return { start_date: start, end_date: end, data_source: chosen };
-    }
+    const [query, setQuery] = useState<PerformanceQuery>({});
     function load(event: SubmitEvent) {
         event.preventDefault();
-        setQuery(request(source));
+        setQuery({ start_date: start, end_date: end });
     }
     return (
         <section className="panel">
@@ -56,19 +47,6 @@ export function ForecastPerformance({
                     <h2>{t("production_comparison")}</h2>
                 </div>
             </div>
-            <ViewNav
-                label={t("production_comparison")}
-                tabs
-                views={[
-                    ["forecast", sourceName("forecast")],
-                    ["satellite", sourceName("satellite")],
-                ]}
-                current={source}
-                onSelect={(chosen) => {
-                    setSource(chosen);
-                    setQuery(request(chosen));
-                }}
-            />
             <form className="forecast-controls" onSubmit={load}>
                 <ControlField label={t("start_date")}>
                     <input
@@ -114,7 +92,6 @@ function PerformanceResults({
     query: PerformanceQuery;
 }) {
     const t = useTranslations("ForecastPerformance");
-    const sourceName = useTranslations("DataSource");
     const plant = useExportPlant();
     const format = useFormat();
     const energy = (value: number | null | undefined) =>
@@ -130,8 +107,6 @@ function PerformanceResults({
     useShownDays(resource.data?.start_date, resource.data?.end_date);
     const matched =
         resource.data?.days.filter((day) => day.status === "matched") ?? [];
-    const mode = resource.data?.data_source ?? "forecast";
-    const modeName = sourceName(mode);
     const realtime = matched.some((day) => day.provisional_production);
     const notCompared =
         (resource.data?.requested_days ?? 0) -
@@ -157,10 +132,7 @@ function PerformanceResults({
                         <div className="toolbar">
                             <CsvDownload
                                 build={() =>
-                                    performanceExport(plant, data, {
-                                        file: t("file"),
-                                        comparison: modeName,
-                                    })
+                                    performanceExport(plant, data, t("file"))
                                 }
                             />
                         </div>
@@ -199,7 +171,6 @@ function PerformanceResults({
                                         )}
                                         meaning={(direction) =>
                                             t("difference_meaning", {
-                                                mode,
                                                 direction,
                                             })
                                         }
@@ -226,7 +197,6 @@ function PerformanceResults({
                                     <table>
                                         <caption>
                                             {t("date_range", {
-                                                mode: modeName,
                                                 start: format.day(
                                                     data.start_date,
                                                 ),
@@ -238,12 +208,8 @@ function PerformanceResults({
                                                 <th>{t("date")}</th>
                                                 <th>{t("status")}</th>
                                                 <th>{t("measured_mwh")}</th>
-                                                <th>
-                                                    {t("shown_mwh", { mode })}
-                                                </th>
-                                                <th>
-                                                    {t("error_mwh", { mode })}
-                                                </th>
+                                                <th>{t("shown_mwh")}</th>
+                                                <th>{t("error_mwh")}</th>
                                             </tr>
                                         </thead>
                                         <tbody>

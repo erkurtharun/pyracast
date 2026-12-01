@@ -8,12 +8,6 @@ const fetches = [
     { forecast_id: 12, fetched_at: "2026-11-10T14:00:00Z", energy: 11.25 },
     { forecast_id: 11, fetched_at: "2026-11-10T03:00:00Z", energy: 12.5 },
 ];
-const irradianceOnly = {
-    forecast_id: 13,
-    fetched_at: "2026-11-10T08:00:00Z",
-    energy: 9.5,
-};
-const satelliteAt = "2026-11-12T01:00:00Z";
 const today = "2026-11-12";
 const PLANT_TIMES = new Map([
     ["2026-11-10T14:00:00Z", "10 Nov 2026, 17:00"],
@@ -30,27 +24,8 @@ function answer(url: URL) {
     const best = url.searchParams.get("selection_mode") === "best";
     const chosen =
         Number(url.searchParams.get("forecast_id")) || (best ? 12 : undefined);
-    if (url.searchParams.get("data_source") === "satellite")
-        return {
-            json: {
-                date,
-                timezone: region.timezone,
-                source_kind: "estimated_actuals",
-                freshness: "archived",
-                selection: null,
-                result: {
-                    complete: true,
-                    energy_mwh: 10,
-                    intervals: [],
-                    provenance: { collected_at: satelliteAt },
-                },
-            },
-        };
     const latest = date! >= today;
-    const offered = url.pathname.includes("/plants/")
-        ? fetches
-        : [fetches[0]!, irradianceOnly, fetches[1]!];
-    const shown = offered.find(
+    const shown = fetches.find(
         (fetch) => fetch.forecast_id === (chosen ?? (latest ? 12 : 11)),
     );
     if (!shown)
@@ -79,7 +54,7 @@ function answer(url: URL) {
                           ? "latest"
                           : "closest_to_production",
                 forecast_id: shown.forecast_id,
-                options: offered.map(({ forecast_id, fetched_at }) => ({
+                options: fetches.map(({ forecast_id, fetched_at }) => ({
                     forecast_id,
                     fetched_at,
                 })),
@@ -127,20 +102,6 @@ async function openForecast(page: Page, date: string) {
         panel,
     };
 }
-
-test("the data choice offers Forecast and Satellite data only, with Forecast chosen", async ({
-    page,
-}) => {
-    const { controls } = await openForecast(page, "2026-11-11");
-    const data = page.getByRole("group", { name: "Data" });
-    await expect(data.getByRole("radio")).toHaveCount(2);
-    await expect(data.locator("label")).toHaveText([
-        "Forecast",
-        "Satellite data",
-    ]);
-    await expect(data.getByRole("radio", { name: "Forecast" })).toBeChecked();
-    await expect(controls.locator("select")).toHaveCount(2);
-});
 
 async function showsAutomatic(controls: Locator, times: Locator) {
     await expect(times).toHaveValue("");
@@ -192,7 +153,6 @@ test("today opens in Automatic with no mark", async ({ page }) => {
         `Forecast data: ${plantTime(fetches[0]!.fetched_at)}`,
     );
     await showsAutomatic(controls, times);
-    expect(last().searchParams.get("data_source")).toBe("forecast");
     expect(last().searchParams.has("forecast_id")).toBe(false);
 });
 
@@ -224,15 +184,7 @@ test("the best forecast is asked for on past days and today returns to Automatic
     expect(last().searchParams.get("selection_mode")).toBe("best");
     await expect(times).toHaveValue("best");
 
-    await page
-        .getByRole("button", { name: "Irradiance forecast", exact: true })
-        .click();
     const best = times.locator("option", { hasText: "Best forecast" });
-    await expect.poll(() => last().pathname).not.toContain("/plants/");
-    await expect(best).toHaveCount(0);
-    await page
-        .getByRole("button", { name: "Generation forecast", exact: true })
-        .click();
 
     await page.getByLabel("Forecast date").fill(today);
     await expect.poll(() => last().searchParams.get("date")).toBe(today);
@@ -240,8 +192,7 @@ test("the best forecast is asked for on past days and today returns to Automatic
     await expect(best).toHaveCount(0);
     const askedBest = requests.filter(
         (url) =>
-            (!url.pathname.includes("/plants/") ||
-                url.searchParams.get("date") === today) &&
+            url.searchParams.get("date") === today &&
             url.searchParams.has("selection_mode"),
     );
     expect(askedBest).toEqual([]);
@@ -269,52 +220,12 @@ test("the downloads of Automatic and the best forecast are named by the fetch ti
     );
 });
 
-test("a time only the irradiance view lists is refused by the generation view, which shows Automatic", async ({
-    page,
-}) => {
-    const { requests, controls, times, panel } = await openForecast(
-        page,
-        "2026-11-11",
-    );
-    const sent = (plant: boolean) =>
-        requests
-            .filter((url) => url.pathname.includes("/plants/") === plant)
-            .map((url) => url.searchParams.get("forecast_id"));
-    const irradiance = page.getByRole("button", {
-        name: "Irradiance forecast",
-        exact: true,
-    });
-    await irradiance.click();
-    await times.selectOption("13");
-    await expect.poll(() => sent(false).at(-1)).toBe("13");
-
-    await page
-        .getByRole("button", { name: "Generation forecast", exact: true })
-        .click();
-    await expect.poll(() => sent(true)).toContain("13");
-    await showsAutomatic(controls, times);
-    await expect(panel.locator(".stat strong")).toHaveText("12.50 MWh");
-
-    await irradiance.click();
-    await expect(times).toHaveValue("13");
-    await expect(controls.getByText("Manual", { exact: true })).toBeVisible();
-    expect(sent(false).at(-1)).toBe("13");
-});
-
 test("a refused forecast time falls back to the published forecast without a time picker", async ({
     page,
 }) => {
     const forecast = await openForecast(page, "2026-11-11");
     const figure = forecast.panel.locator(".stat strong");
     await expect(figure).toHaveText("12.50 MWh");
-    await page
-        .getByRole("button", {
-            name: "Irradiance forecast",
-            exact: true,
-        })
-        .click();
-    await forecast.times.selectOption("13");
-    await expect(forecast.times).toHaveValue("13");
     const attempts: (string | null)[] = [];
     let release!: () => void;
     const gate = new Promise<void>((resolve) => {
@@ -340,13 +251,8 @@ test("a refused forecast time falls back to the published forecast without a tim
         return route.fulfill({ json: publishedForecast(60) });
     });
     try {
-        await page
-            .getByRole("button", {
-                name: "Generation forecast",
-                exact: true,
-            })
-            .click();
-        await expect.poll(() => attempts).toEqual(["13", null]);
+        await forecast.times.selectOption("12");
+        await expect.poll(() => attempts).toEqual(["12", null]);
         await expect(figure).toHaveCount(0);
         await expect(forecast.panel.getByText("12.50 MWh")).toHaveCount(0);
         await expect(forecast.panel.getByRole("status")).toHaveText(
@@ -356,15 +262,11 @@ test("a refused forecast time falls back to the published forecast without a tim
         release();
     }
     await expect(figure).toHaveText("12.00 MWh");
-    expect(attempts).toEqual(["13", null]);
+    expect(attempts).toEqual(["12", null]);
     await expect(forecast.times).toHaveCount(0);
     await expect(forecast.controls.getByText("Back to automatic")).toHaveCount(
         0,
     );
-    await page
-        .getByRole("button", { name: "Irradiance forecast", exact: true })
-        .click();
-    await showsAutomatic(forecast.controls, forecast.times);
 });
 
 test("another validation error keeps the chosen forecast time and the automatic answer", async ({
@@ -396,7 +298,7 @@ test("another validation error keeps the chosen forecast time and the automatic 
     expect(requests).toHaveLength(automaticReads);
 });
 
-test("the irradiance view sends the chosen time and leaving the date returns to Automatic", async ({
+test("leaving the date returns the forecast time to Automatic", async ({
     page,
 }) => {
     const { requests, last, controls, times } = await openForecast(
@@ -405,19 +307,6 @@ test("the irradiance view sends the chosen time and leaving the date returns to 
     );
     await times.selectOption("12");
     await expect.poll(() => last().searchParams.get("forecast_id")).toBe("12");
-    await page
-        .getByRole("button", { name: "Irradiance forecast", exact: true })
-        .click();
-    await expect
-        .poll(() =>
-            requests
-                .filter((url) => !url.pathname.includes("/plants/"))
-                .map((url) => url.searchParams.get("forecast_id")),
-        )
-        .toEqual(["12"]);
-    await expect(controls.getByText("Manual", { exact: true })).toBeVisible();
-    await expect(times).toHaveValue("12");
-
     await page.getByLabel("Forecast date").fill("2026-11-10");
     await expect.poll(() => last().searchParams.get("date")).toBe("2026-11-10");
     expect(last().searchParams.has("forecast_id")).toBe(false);
@@ -432,35 +321,6 @@ test("the irradiance view sends the chosen time and leaving the date returns to 
             .slice(returned)
             .map((url) => url.searchParams.get("forecast_id")),
     ).not.toContain("12");
-});
-
-test("Satellite data hides the forecast time and the way back keeps the chosen time", async ({
-    page,
-}) => {
-    const { last, controls, times, panel } = await openForecast(
-        page,
-        "2026-11-11",
-    );
-    await times.selectOption("12");
-    await expect.poll(() => last().searchParams.get("forecast_id")).toBe("12");
-
-    await page.getByRole("radio", { name: "Satellite data" }).check();
-    await expect
-        .poll(() => last().searchParams.get("data_source"))
-        .toBe("satellite");
-    expect(last().searchParams.has("forecast_id")).toBe(false);
-    await expect(
-        panel.getByRole("heading", { name: "Satellite data" }),
-    ).toBeVisible();
-    await expect(times).toHaveCount(0);
-    await expect(controls.getByText("Manual", { exact: true })).toHaveCount(0);
-
-    await page.getByRole("radio", { name: "Forecast" }).check();
-    await expect(times).toHaveValue("12");
-    await expect(controls.getByText("Manual", { exact: true })).toBeVisible();
-    await expect(panel.getByText(/^Forecast data: /)).toHaveText(
-        `Forecast data: ${plantTime(fetches[0]!.fetched_at)}`,
-    );
 });
 
 test("neither language names a data source the screen no longer offers", () => {

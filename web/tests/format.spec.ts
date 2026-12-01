@@ -81,9 +81,6 @@ test("a summary is rounded by its unit and keeps zero apart from a missing value
     expect(formatRounded("en", 12.5, "MWh")).toBe("12.50");
     expect(formatRounded("tr", 12.5, "MWh")).toBe("12,50");
     expect(formatRounded("en", 1284.256, "MW")).toBe("1,284.26");
-    expect(formatRounded("tr", 1284.256, "kWh/m²")).toBe("1.284,26");
-    expect(formatRounded("en", 512.5, "W/m²")).toBe("513");
-    expect(formatRounded("tr", 1284.4, "W/m²")).toBe("1.284");
     expect(formatRounded("en", -3.456, "MWh")).toBe("-3.46");
     expect(formatRounded("en", -0.001, "MWh")).toBe("0.00");
     expect(formatRounded("tr", 0, "MWh")).toBe("0,00");

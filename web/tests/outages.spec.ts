@@ -346,7 +346,6 @@ test("outage lifecycle preserves metadata, compares both scenarios and restores 
     expect(csv).toHaveLength(3);
     expect(csv[1]).toEqual({
         Plant: "Outage plant",
-        Data: "Forecast",
         Start: "2026-11-12T12:00:00+03:00",
         End: "2026-11-12T13:00:00+03:00",
         "Without outage (MWh)": "2",

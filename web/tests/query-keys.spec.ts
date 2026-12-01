@@ -74,7 +74,7 @@ test("a request key carries its path parameters and query and is the same in eve
         JSON.stringify(
             keys.request("1:a", forecast, {
                 path: scope,
-                query: { date, data_source: "forecast" },
+                query: { date, resolution_minutes: 60 },
             }),
         );
     expect(day("2026-11-20")).not.toBe(day("2026-11-21"));

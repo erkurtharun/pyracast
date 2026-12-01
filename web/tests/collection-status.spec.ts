@@ -16,12 +16,12 @@ type Language = "en" | "tr";
 
 const navigation = {
     en: {
-        irradiance: "Irradiance forecast",
+        date: "Forecast date",
         settings: "Settings",
         data: "Forecast update times",
     },
     tr: {
-        irradiance: "Işınım tahmini",
+        date: "Tahmin tarihi",
         settings: "Ayarlar",
         data: "Tahmin güncelleme saatleri",
     },
@@ -100,9 +100,7 @@ async function openCollection(
     await page
         .getByRole("button", { name: /East array|Antalya solar park/ })
         .click();
-    await page
-        .getByRole("button", { name: labels.irradiance, exact: true })
-        .click();
+    await expect(page.getByLabel(labels.date)).toBeVisible();
     await page
         .getByRole("button", { name: labels.settings, exact: true })
         .click();
@@ -175,7 +173,7 @@ const lastUpdate = {
 };
 
 for (const language of ["en", "tr"] as const)
-    test(`a satellite update after a forecast update is shown as the last update (${language})`, async ({
+    test(`the schedule shows the last update time returned by the server (${language})`, async ({
         page,
     }) => {
         const job = {

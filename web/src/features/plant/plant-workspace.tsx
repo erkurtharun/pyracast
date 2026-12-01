@@ -107,10 +107,8 @@ export function PlantWorkspace({
     const calibrationOffered =
         automation.data?.calibration_scope === "forecasts_and_satellite_data";
     const navigation = usePlantNavigation(scope, tab, address);
-    const forecastView = plantView("forecast", address);
     const [forecastOptions, setForecastOptions] = useState<ForecastOptions>({
         resolution: "60",
-        source: "forecast",
         choice: { mode: "auto" },
     });
     const [savedPlant, setSavedPlant] = useState<Plant>();
@@ -200,9 +198,7 @@ export function PlantWorkspace({
                                 scope={scope}
                                 timezone={timezone}
                                 configurationId={configuration?.id}
-                                view={forecastView}
                                 date={forecastDate}
-                                leaving={navigation.leaving("forecast")}
                                 options={forecastOptions}
                                 onOptions={setForecastOptions}
                                 show={navigation.show}

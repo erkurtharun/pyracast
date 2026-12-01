@@ -66,7 +66,7 @@ sections and a row here.
 | Flow | Covers |
 | --- | --- |
 | [forecast-view](forecast-view.md) | View a plant's generation forecast |
-| [irradiance-forecast-view](irradiance-forecast-view.md) | View the regional irradiance forecast |
+| [irradiance-forecast-view](irradiance-forecast-view.md) | Read the regional irradiance forecast API |
 | [forecast-performance](forecast-performance.md) | Compare measured production with forecasts |
 | [csv-export](csv-export.md) | Download displayed data as CSV |
 

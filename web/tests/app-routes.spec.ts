@@ -24,7 +24,7 @@ async function mockMembers(page: Page) {
     );
 }
 
-test("refresh and Back keep the workspace, the view and the forecast date", async ({
+test("refresh and Back keep the workspace and the forecast date", async ({
     page,
 }) => {
     await page.clock.setFixedTime(new Date("2026-11-19T12:00:00Z"));
@@ -34,28 +34,16 @@ test("refresh and Back keep the workspace, the view and the forecast date", asyn
     await expect(page).toHaveURL("/app/w/1/");
     await page.getByRole("button", { name: /East array/ }).click();
     await expect(page).toHaveURL("/app/w/1/plants/11/forecast/");
-    await page.getByLabel("Forecast date").fill("2026-11-25");
+    await page.getByLabel("Forecast date").fill("2026-11-21");
     await expect(page).toHaveURL(
-        "/app/w/1/plants/11/forecast/?date=2026-11-25",
-    );
-    await page
-        .getByRole("button", { name: "Irradiance forecast", exact: true })
-        .click();
-    await expect(page).toHaveURL(
-        "/app/w/1/plants/11/forecast/?date=2026-11-25&view=irradiance",
+        "/app/w/1/plants/11/forecast/?date=2026-11-21",
     );
     await page.reload();
-    await expect(page.getByLabel("Forecast date")).toHaveValue("2026-11-25");
-    await expect(
-        page.getByRole("button", { name: "Irradiance forecast", exact: true }),
-    ).toHaveAttribute("aria-current", "page");
+    await expect(page.getByLabel("Forecast date")).toHaveValue("2026-11-21");
     await page.getByRole("button", { name: "Production", exact: true }).click();
     await expect(page).toHaveURL("/app/w/1/plants/11/production/");
     await page.goBack();
-    await expect(page.getByLabel("Forecast date")).toHaveValue("2026-11-25");
-    await expect(
-        page.getByRole("button", { name: "Irradiance forecast", exact: true }),
-    ).toHaveAttribute("aria-current", "page");
+    await expect(page.getByLabel("Forecast date")).toHaveValue("2026-11-21");
     await page.getByRole("button", { name: /All plants/ }).click();
     await expect(page).toHaveURL("/app/w/1/");
     await page.getByRole("button", { name: "Members", exact: true }).click();

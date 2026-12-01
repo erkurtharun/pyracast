@@ -1,22 +1,15 @@
 "use client";
 import { useTranslations } from "next-intl";
 import type { ForecastInterval as Interval } from "../forecast-intervals";
-import type { SummaryUnit } from "@/lib/format/number";
 import { useFormat } from "@/lib/format/use-format";
 
 export function ForecastChart({
     rows,
-    metric,
-    unit,
-    electrical,
     scenario,
     scenarioLabel,
     time,
 }: {
     rows: Interval[];
-    metric: "mean_power_mw" | "ghi_wm2";
-    unit: SummaryUnit;
-    electrical: boolean;
     scenario: boolean;
     scenarioLabel: string;
     time: (value: string) => string;
@@ -25,13 +18,12 @@ export function ForecastChart({
     const { rounded } = useFormat();
     const [firstRow] = rows;
     const lastRow = rows.at(-1);
-    const title = electrical
-        ? t("power_across_the_day")
-        : t("irradiance_across_the_day");
+    const title = t("power_across_the_day");
+    const unit = "MW";
     const max = Math.max(
         1,
         ...rows.map((row) =>
-            typeof row[metric] === "number" ? row[metric] : 0,
+            typeof row.mean_power_mw === "number" ? row.mean_power_mw : 0,
         ),
     );
     return (
@@ -54,7 +46,7 @@ export function ForecastChart({
             <div className="chart" role="img" aria-label={title}>
                 {rows.map((row, index) => (
                     <div
-                        className={`chart-column ${row[metric] == null ? "missing" : ""}`}
+                        className={`chart-column ${row.mean_power_mw == null ? "missing" : ""}`}
                         key={index}
                         style={{
                             flexGrow:
@@ -64,7 +56,7 @@ export function ForecastChart({
                             scenario
                                 ? t("scenario_tooltip", {
                                       time: time(row.start),
-                                      normal: rounded(row[metric], unit),
+                                      normal: rounded(row.mean_power_mw, unit),
                                       affected: rounded(
                                           row.affected_mean_power_mw,
                                           unit,
@@ -73,14 +65,14 @@ export function ForecastChart({
                                   })
                                 : t("interval_tooltip", {
                                       time: time(row.start),
-                                      value: rounded(row[metric], unit),
+                                      value: rounded(row.mean_power_mw, unit),
                                       unit,
                                   })
                         }
                     >
                         <div
                             style={{
-                                height: `${typeof row[metric] === "number" ? (row[metric] / max) * 100 : 0}%`,
+                                height: `${typeof row.mean_power_mw === "number" ? (row.mean_power_mw / max) * 100 : 0}%`,
                             }}
                         />
                         {scenario && (

@@ -7,28 +7,19 @@ type Schemas = components["schemas"];
 
 export type OutageScenario = Schemas["OutageScenarioOutput"];
 export type ProductionDiagnostic = Schemas["ProductionDiagnosticOutput"];
-export type ForecastResult =
-    Schemas["IrradianceResultOutput"] | Schemas["PlantForecastResultOutput"];
+export type ForecastResult = Schemas["PlantForecastResultOutput"];
 
-type Energy = Partial<Record<"energy_mwh" | "energy_kwh_m2", number | null>>;
-
-// Generation reports MWh and irradiance kWh/m².
-export function dayEnergy(summary: Energy | undefined, electrical: boolean) {
-    return electrical ? summary?.energy_mwh : summary?.energy_kwh_m2;
+export function dayEnergy(summary: { energy_mwh?: number | null } | undefined) {
+    return summary?.energy_mwh;
 }
 
 export function hasFlag(result: ForecastResult, flag: string) {
     return result.quality_flags?.includes(flag) ?? false;
 }
 
-// The newest collection among the data the figures use, as the forecast email states it.
-export function collectedAt(
-    forecast: Pick<Forecast, "collected_at">,
-    result: ForecastResult,
-): string | undefined {
+function collectedAt(result: ForecastResult): string | undefined {
     const provenance = result.provenance;
     const times = [
-        forecast.collected_at,
         provenance?.collected_at,
         ...(provenance?.source_snapshots ?? []).map(
             (source) => source.collected_at,
@@ -47,33 +38,24 @@ export function collectedAt(
 }
 
 export function shownForecastTime(
-    forecast: Pick<Forecast, "issue" | "issued_at" | "selection">,
+    forecast: Pick<Forecast, "issue" | "selection">,
 ): string | undefined {
     const selection = forecast.selection;
     const fetchedAt = selection?.options.find(
         (option) => option.forecast_id === selection.forecast_id,
     )?.fetched_at;
-    return (
-        fetchedAt ??
-        forecast.issue?.issued_at ??
-        forecast.issued_at ??
-        undefined
-    );
+    return fetchedAt ?? forecast.issue?.issued_at;
 }
 
 export function forecastFetchedAt(
-    forecast: Pick<
-        Forecast,
-        "collected_at" | "issue" | "issued_at" | "selection"
-    >,
+    forecast: Pick<Forecast, "issue" | "selection">,
     result: ForecastResult,
 ): string | undefined {
-    return shownForecastTime(forecast) ?? collectedAt(forecast, result);
+    return shownForecastTime(forecast) ?? collectedAt(result);
 }
 
 export function hourly(result: ForecastResult, rows: Interval[]): boolean {
-    if ("resolution_minutes" in result && result.resolution_minutes)
-        return result.resolution_minutes >= 60;
+    if (result.resolution_minutes) return result.resolution_minutes >= 60;
     const steps = rows.map(
         (row) => Date.parse(row.end) - Date.parse(row.start),
     );
@@ -128,16 +110,15 @@ export function scenarioIntervals(
 
 export function chartIntervals(
     rows: Interval[],
-    metric: "mean_power_mw" | "ghi_wm2",
     showFullDay: boolean,
     day: { start?: unknown; end?: unknown },
 ): Interval[] {
     if (showFullDay) return fullDayIntervals(rows, day.start, day.end);
     const positive = dataIntervalRange(
         rows,
-        (row) => typeof row[metric] === "number" && row[metric] > 0,
+        (row) => typeof row.mean_power_mw === "number" && row.mean_power_mw > 0,
     );
     return positive.length
         ? positive
-        : dataIntervalRange(rows, (row) => row[metric] != null);
+        : dataIntervalRange(rows, (row) => row.mean_power_mw != null);
 }

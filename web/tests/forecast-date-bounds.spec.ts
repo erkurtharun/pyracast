@@ -7,14 +7,12 @@ import {
 import { test as browserTest } from "./support/test";
 import { mockPublishedForecast, plantPath } from "./support/forecast-series";
 
+browserTest.use({ timezoneId: "America/Los_Angeles" });
+
 const today = "2026-11-20";
 
-test("each source accepts the dates the forecast API accepts", () => {
-    expect(dateBounds("satellite", today)).toEqual({
-        min: "2025-11-19",
-        max: today,
-    });
-    expect(dateBounds("forecast", today)).toEqual({
+test("forecast dates span a year back and two days ahead", () => {
+    expect(dateBounds(today)).toEqual({
         min: "2025-11-19",
         max: "2026-11-22",
     });
@@ -47,12 +45,10 @@ browserTest(
     },
 );
 
-test("a date outside the source's bounds moves to the nearest accepted day", () => {
-    expect(clampDate("2026-11-21", dateBounds("satellite", today))).toBe(today);
-    expect(clampDate("2026-11-18", dateBounds("satellite", today))).toBe(
-        "2026-11-18",
-    );
-    expect(clampDate("", dateBounds("forecast", today))).toBe("2025-11-19");
+test("a date outside the forecast bounds moves to the nearest accepted day", () => {
+    expect(clampDate("2026-11-23", dateBounds(today))).toBe("2026-11-22");
+    expect(clampDate("2026-11-18", dateBounds(today))).toBe("2026-11-18");
+    expect(clampDate("", dateBounds(today))).toBe("2025-11-19");
 });
 
 test("days shift across month and year boundaries", () => {

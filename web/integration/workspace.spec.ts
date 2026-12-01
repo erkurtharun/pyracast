@@ -90,41 +90,23 @@ test("a customer manages one plant site through the real API", async ({
     await expect(page.getByLabel("Forecast date")).toHaveValue(
         process.env.BROWSER_DATE!,
     );
-    await page
-        .getByRole("button", { name: "Irradiance forecast", exact: true })
-        .click();
-
-    await page.getByLabel("Forecast date").fill(process.env.BROWSER_DATE!);
     await expect(
-        page.getByRole("heading", { name: "Irradiance forecast" }),
+        page.getByRole("heading", { name: "Generation forecast" }),
     ).toBeVisible();
     await expect(
-        page.getByRole("img", { name: "Irradiance (W/m²)", exact: true }),
+        page.getByRole("img", { name: "Average power (MW)" }),
     ).toBeVisible();
-    await expect(page.getByText("kWh/m²").first()).toBeVisible();
     await page.screenshot({
-        path: testInfo.outputPath("region-desktop.png"),
+        path: testInfo.outputPath("generation-desktop.png"),
         fullPage: true,
     });
-    const regionA11y = await accessibilityViolations(page);
+    const generationA11y = await accessibilityViolations(page);
     expect(
-        regionA11y.filter(
+        generationA11y.filter(
             (item) => item.impact === "critical" || item.impact === "serious",
         ),
     ).toEqual([]);
 
-    await page
-        .getByLabel("Forecast date")
-        .fill(process.env.BROWSER_HISTORY_DATE!);
-    await page.getByRole("radio", { name: "Satellite data" }).check();
-    await expect(
-        page.getByRole("heading", { name: "Satellite data" }),
-    ).toBeVisible();
-    await page.getByRole("radio", { name: "Forecast" }).check();
-    await page
-        .getByRole("button", { name: "Generation forecast", exact: true })
-        .click();
-    await page.getByLabel("Forecast date").fill(process.env.BROWSER_DATE!);
     await page.getByLabel("Interval", { exact: true }).selectOption("60");
     async function expectTableRows(date: string, name: string, rows: number) {
         const panel = page
@@ -150,7 +132,6 @@ test("a customer manages one plant site through the real API", async ({
             params: {
                 date: process.env.BROWSER_DATE!,
                 resolution_minutes: resolution,
-                data_source: "forecast",
             },
         });
         expect(response.status()).toBe(200);
@@ -377,23 +358,6 @@ test("a customer manages one plant site through the real API", async ({
         }),
     ).toHaveCount(0);
     await expect(page.getByText("configuration_unavailable")).toHaveCount(0);
-    await page
-        .getByLabel("Forecast date")
-        .fill(process.env.BROWSER_HISTORY_DATE!);
-    await page.getByRole("radio", { name: "Satellite data" }).check();
-    await expect(
-        page.getByRole("heading", { name: "Satellite data" }),
-    ).toBeVisible();
-    await expectTableRows(
-        process.env.BROWSER_HISTORY_DATE!,
-        "Half-hourly values",
-        24,
-    );
-    await page.screenshot({
-        path: testInfo.outputPath("plant-history-desktop.png"),
-        fullPage: true,
-    });
-    await page.getByRole("radio", { name: "Forecast" }).check();
     await page.getByLabel("Forecast date").fill(process.env.BROWSER_DATE!);
     await expectTableRows(process.env.BROWSER_DATE!, "Half-hourly values", 24);
 

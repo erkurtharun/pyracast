@@ -35,9 +35,6 @@ test("mock contract: signs in with CSRF, selects region, and signs out", async (
     await page
         .getByRole("button", { name: /East array|Antalya solar park/ })
         .click();
-    await page
-        .getByRole("button", { name: "Irradiance forecast", exact: true })
-        .click();
     await expect(
         page.getByRole("heading", { name: "No forecast data for this day." }),
     ).toBeVisible();
@@ -430,105 +427,31 @@ for (const staleRead of ["resolve", "reject"] as const) {
         });
     }
 }
-test("open regional and plant forecasts refresh after new data arrives", async ({
+test("an open plant forecast refreshes after new data arrives", async ({
     page,
 }) => {
     await mockApi(page);
-    let reason = "forecast_unavailable";
-    await page.route("**/api/**/forecast/**", async (route) => {
-        await route.fulfill({
+    let available = false;
+    await page.route("**/plants/21/forecast/**", (route) =>
+        route.fulfill({
             json: {
+                date: "2026-11-11",
                 timezone: region.timezone,
-                freshness: "missing",
-                result: null,
-                unavailable_reason: reason,
+                freshness: available ? "fresh" : "missing",
+                result: available
+                    ? { complete: true, energy_mwh: 7, intervals: [] }
+                    : null,
+                unavailable_reason: available ? null : "forecast_unavailable",
             },
-        });
-    });
-    await page.goto("/app/");
-    await page
-        .getByRole("button", { name: /East array|Antalya solar park/ })
-        .click();
-    const irradiance = page.getByRole("button", {
-        name: "Irradiance forecast",
-        exact: true,
-    });
-    await irradiance.click();
-    await expect(irradiance).toHaveAttribute("aria-current", "page");
+        }),
+    );
+    await page.goto("/app/w/1/plants/11/forecast/");
     await expect(
         page.getByRole("heading", { name: "No forecast data for this day." }),
     ).toBeVisible();
-    reason = "estimated_actuals_unavailable";
+    available = true;
     await page.clock.fastForward(30_000);
-    await expect(
-        page.getByRole("heading", {
-            name: "No satellite data for this day.",
-        }),
-    ).toBeVisible();
-    // The Generation view mounts with its cached answer and revalidates it; the tick below
-    // must come after that read has been applied, or the poll finds it still in flight.
-    reason = "configuration_unavailable";
-    const generation = page.getByRole("button", {
-        name: "Generation forecast",
-        exact: true,
-    });
-    await generation.click();
-    await expect(generation).toHaveAttribute("aria-current", "page");
-    await expect(
-        page.getByRole("heading", {
-            name: "No technical details for this day.",
-        }),
-    ).toBeVisible();
-    reason = "estimated_actuals_unavailable";
-    await page.clock.fastForward(30_000);
-    await expect(
-        page.getByRole("heading", {
-            name: "No satellite data for this day.",
-        }),
-    ).toBeVisible();
-});
-
-test("a date picked while a forecast view switch loads keeps the chosen view", async ({
-    page,
-}) => {
-    await page.clock.setFixedTime(new Date("2026-03-28T12:00:00Z"));
-    await mockApi(page);
-    let holding = false;
-    let release = () => {};
-    const held = new Promise<void>((resolve) => (release = resolve));
-    await page.route(
-        (url) =>
-            url.searchParams.has("_rsc") && url.pathname.endsWith("/forecast/"),
-        async (route) => {
-            if (holding) {
-                holding = false;
-                await held;
-            }
-            await route.fallback();
-        },
-    );
-    await page.goto("/app/");
-    await page
-        .getByRole("button", { name: /East array|Antalya solar park/ })
-        .click();
-    const irradiance = page.getByRole("button", {
-        name: "Irradiance forecast",
-        exact: true,
-    });
-    await irradiance.click();
-    await expect(irradiance).toHaveAttribute("aria-current", "page");
-    holding = true;
-    const generation = page.getByRole("button", {
-        name: "Generation forecast",
-        exact: true,
-    });
-    await generation.click();
-    await page.getByLabel("Forecast date").fill("2026-03-27");
-    release();
-    await expect(page).toHaveURL(/\/forecast\/\?date=2026-03-27$/);
-    await expect(generation).toHaveAttribute("aria-current", "page");
-    await expect(page.getByLabel("Interval", { exact: true })).toBeVisible();
-    await expect(page.getByLabel("Forecast date")).toHaveValue("2026-03-27");
+    await expect(page.locator(".stat strong")).toHaveText("7.00 MWh");
 });
 
 async function holdNavigation(page: Page, section: string) {
@@ -576,115 +499,26 @@ async function openPlant(page: Page, address: string) {
     return (name: string) => page.getByRole("button", { name, exact: true });
 }
 
-test("the displayed section clicked while another section loads keeps its date and view", async ({
+test("the displayed forecast keeps its date while another section loads", async ({
     page,
 }) => {
-    const button = await openPlant(
-        page,
-        "forecast/?date=2026-03-27&view=irradiance",
-    );
-    await expect(button("Irradiance forecast")).toHaveAttribute(
-        "aria-current",
-        "page",
-    );
+    const button = await openPlant(page, "forecast/?date=2026-03-27");
+    await expect(button("Forecast")).toHaveAttribute("aria-current", "page");
     const production = await holdNavigation(page, "production");
     await button("Production").click();
     await production.requested;
     await button("Forecast").click();
     await page.getByLabel("Forecast date").fill("2026-03-26");
-    await expect(page).toHaveURL(
-        /\/forecast\/\?date=2026-03-26&view=irradiance$/,
-    );
+    await expect(page).toHaveURL(/\/forecast\/\?date=2026-03-26$/);
     await production.release();
-    await expect(page).toHaveURL(
-        /\/forecast\/\?date=2026-03-26&view=irradiance$/,
-    );
-    await expect(button("Irradiance forecast")).toHaveAttribute(
-        "aria-current",
-        "page",
-    );
+    await expect(page).toHaveURL(/\/forecast\/\?date=2026-03-26$/);
+    await expect(button("Forecast")).toHaveAttribute("aria-current", "page");
     await expect(page.getByLabel("Forecast date")).toHaveValue("2026-03-26");
     // No product event marks a discarded answer as handled, so a further change probes the base after it.
     await page.getByLabel("Forecast date").fill("2026-03-25");
-    await expect(page).toHaveURL(
-        /\/forecast\/\?date=2026-03-25&view=irradiance$/,
-    );
-    await expect(button("Irradiance forecast")).toHaveAttribute(
-        "aria-current",
-        "page",
-    );
+    await expect(page).toHaveURL(/\/forecast\/\?date=2026-03-25$/);
+    await expect(button("Forecast")).toHaveAttribute("aria-current", "page");
 });
-
-test("a forecast view chosen while another section loads applies to the forecast", async ({
-    page,
-}) => {
-    const button = await openPlant(
-        page,
-        "forecast/?date=2026-03-27&view=irradiance",
-    );
-    await expect(button("Irradiance forecast")).toHaveAttribute(
-        "aria-current",
-        "page",
-    );
-    const production = await holdNavigation(page, "production");
-    await button("Production").click();
-    await production.requested;
-    await button("Generation forecast").click();
-    await expect(page).toHaveURL(/\/forecast\/\?date=2026-03-27$/);
-    await production.release();
-    await expect(page).toHaveURL(/\/forecast\/\?date=2026-03-27$/);
-    await expect(button("Generation forecast")).toHaveAttribute(
-        "aria-current",
-        "page",
-    );
-    await page.getByLabel("Forecast date").fill("2026-03-26");
-    await expect(page).toHaveURL(/\/forecast\/\?date=2026-03-26$/);
-    await expect(button("Generation forecast")).toHaveAttribute(
-        "aria-current",
-        "page",
-    );
-});
-
-for (const picked of ["2026-03-29", ""] as const)
-    test(`Satellite data chosen while ${picked ? "a later date" : "a cleared date"} loads keeps the date being navigated to`, async ({
-        page,
-    }) => {
-        const reads: URL[] = [];
-        page.on("request", (request) => {
-            const url = new URL(request.url());
-            if (url.pathname.endsWith("/plants/21/forecast/")) reads.push(url);
-        });
-        await openPlant(page, "forecast/?date=2026-03-27");
-        const day = page.getByLabel("Forecast date");
-        const satellite = page.getByRole("radio", { name: "Satellite data" });
-        await expect(day).toHaveValue("2026-03-27");
-        const forecast = await holdNavigation(page, "forecast");
-        await day.fill(picked);
-        await forecast.requested;
-        await satellite.check();
-        await forecast.release();
-        await expect(page).toHaveURL(
-            picked ? /\/forecast\/\?date=2026-03-29$/ : /\/forecast\/$/,
-        );
-        await expect(day).toHaveValue("2026-03-29");
-        await expect(day).toHaveAttribute("max", "2026-03-28");
-        await expect(satellite).toBeChecked();
-        await expect(
-            page.getByText("Choose a date within 27 Mar 2025 – 28 Mar 2026.", {
-                exact: true,
-            }),
-        ).toBeVisible();
-        expect(
-            reads.filter(
-                (url) =>
-                    url.searchParams.get("data_source") === "satellite" &&
-                    (url.searchParams.get("date") ?? "") > "2026-03-28",
-            ),
-        ).toEqual([]);
-        await day.fill("2026-03-26");
-        await expect(page).toHaveURL(/\/forecast\/\?date=2026-03-26$/);
-        await expect(satellite).toBeChecked();
-    });
 
 test("a second day step taken while the first loads continues from the day being navigated to", async ({
     page,
@@ -740,11 +574,8 @@ test("Back while section changes load leaves the restored section in charge of i
 test("a superseded section change that fails loads its own section in full", async ({
     page,
 }) => {
-    const button = await openPlant(page, "forecast/?view=irradiance");
-    await expect(button("Irradiance forecast")).toHaveAttribute(
-        "aria-current",
-        "page",
-    );
+    const button = await openPlant(page, "forecast/");
+    await expect(button("Forecast")).toHaveAttribute("aria-current", "page");
     let seen!: () => void;
     let fail!: () => void;
     const requested = new Promise<void>((resolve) => (seen = resolve));
@@ -762,83 +593,15 @@ test("a superseded section change that fails loads its own section in full", asy
     );
     await button("Production").click();
     await requested;
-    await button("Generation forecast").click();
-    await expect(page).toHaveURL(/\/forecast\/$/);
-    await expect(button("Generation forecast")).toHaveAttribute(
-        "aria-current",
-        "page",
-    );
+    await page.getByLabel("Forecast date").fill("2026-03-27");
+    await expect(page).toHaveURL(/\/forecast\/\?date=2026-03-27$/);
+    await expect(button("Forecast")).toHaveAttribute("aria-current", "page");
     fail();
     // Next.js answers a failed navigation request with a document load of its target,
     // also after a later navigation committed.
     await expect(page).toHaveURL(/\/production\/$/);
     await expect(button("Production")).toHaveAttribute("aria-current", "page");
     await expect(page.getByLabel("Day", { exact: true })).toBeVisible();
-});
-
-for (const overtaken of ["a section change", "Back"] as const)
-    test(`a view switch overtaken by ${overtaken} is not the base for the next change`, async ({
-        page,
-    }) => {
-        const button = await openPlant(page, "forecast/");
-        if (overtaken === "Back") {
-            await button("Production").click();
-            await expect(page).toHaveURL(/\/production\/$/);
-            await button("Forecast").click();
-            await expect(page).toHaveURL(/\/forecast\/$/);
-        }
-        const forecast = await holdNavigation(page, "forecast");
-        await button("Irradiance forecast").click();
-        await forecast.requested;
-        if (overtaken === "Back") await page.goBack();
-        else await button("Production").click();
-        await expect(page).toHaveURL(/\/production\/$/);
-        await forecast.release();
-        await expect(page).toHaveURL(/\/production\/$/);
-        // History moves to the forecast without a click, which would replace a stuck pending view.
-        if (overtaken === "Back") await page.goForward();
-        else await page.goBack();
-        await expect(page).toHaveURL(/\/forecast\/$/);
-        await expect(button("Generation forecast")).toHaveAttribute(
-            "aria-current",
-            "page",
-        );
-        await page.getByLabel("Forecast date").fill("2026-03-26");
-        await expect(page).toHaveURL(/\/forecast\/\?date=2026-03-26$/);
-        await expect(button("Generation forecast")).toHaveAttribute(
-            "aria-current",
-            "page",
-        );
-    });
-
-test("generation-only controls rest while the irradiance view loads", async ({
-    page,
-}) => {
-    const button = await openPlant(page, "forecast/?date=2026-03-29");
-    await expect(button("Generation forecast")).toHaveAttribute(
-        "aria-current",
-        "page",
-    );
-    const controls = page.locator(".forecast-controls");
-    await expect(page.getByLabel("Interval", { exact: true })).toBeEnabled();
-    const forecast = await holdNavigation(page, "forecast");
-    await button("Irradiance forecast").click();
-    await forecast.requested;
-    await expect(page.getByLabel("Interval", { exact: true })).toBeDisabled();
-    await expect(controls).toHaveAttribute("aria-busy", "true");
-    await expect(page.getByLabel("Forecast date")).toBeEnabled();
-    await forecast.release();
-    await expect(page).toHaveURL(
-        /\/forecast\/\?date=2026-03-29&view=irradiance$/,
-    );
-    await expect(button("Irradiance forecast")).toHaveAttribute(
-        "aria-current",
-        "page",
-    );
-    await expect(controls).not.toHaveAttribute("aria-busy", "true");
-    await expect(page.getByLabel("Interval", { exact: true })).toHaveCount(0);
-    await expect(page.getByLabel("Forecast date")).toHaveValue("2026-03-29");
-    await expect(page.getByRole("radio", { name: "Forecast" })).toBeChecked();
 });
 
 test("the outgoing production view's disclosures stay closed while the comparison loads", async ({
@@ -910,9 +673,6 @@ test("region collection schedule validates and saves distinct local times", asyn
     await page
         .getByRole("button", { name: /East array|Antalya solar park/ })
         .click();
-    await page
-        .getByRole("button", { name: "Irradiance forecast", exact: true })
-        .click();
     await page.getByRole("button", { name: "Settings", exact: true }).click();
     await page.getByRole("button", { name: "Forecast update times" }).click();
     await expect(
@@ -981,18 +741,13 @@ test("region collection schedule validates and saves distinct local times", asyn
     ).toBeVisible();
 });
 
-test("on a past day the data choice stays Forecast whatever the answer shows", async ({
+test("a forecast recovers from a read failure through an empty day", async ({
     page,
 }) => {
     await page.clock.setFixedTime(new Date("2026-03-28T12:00:00Z"));
     await mockApi(page);
     let answer: "failure" | "empty" | "forecast" = "failure";
-    const sources: string[] = [];
     await page.route("**/plants/21/forecast/**", (route) => {
-        sources.push(
-            new URL(route.request().url()).searchParams.get("data_source") ??
-                "missing",
-        );
         if (answer === "failure")
             return route.fulfill({
                 status: 503,
@@ -1022,136 +777,19 @@ test("on a past day the data choice stays Forecast whatever the answer shows", a
         });
     });
     await page.goto("/app/w/1/plants/11/forecast/?date=2026-03-27");
-    const forecast = page.getByRole("radio", { name: "Forecast" });
     const panel = page.locator("section.panel");
     await expect(panel.getByRole("alert")).toContainText(
         "Forecast service is busy.",
     );
-    await expect(forecast).toBeChecked();
     answer = "empty";
     await panel.getByRole("button", { name: "Try again" }).click();
     await expect(
         panel.getByRole("heading", { name: "No forecast data for this day." }),
     ).toBeVisible();
-    await expect(forecast).toBeChecked();
     answer = "forecast";
     await page.clock.fastForward(30_000);
     await expect(
         panel.getByRole("heading", { name: "Generation forecast" }),
-    ).toBeVisible();
-    await expect(forecast).toBeChecked();
-    expect(new Set(sources)).toEqual(new Set(["forecast"]));
-});
-
-test("the data choice names the same two sources in each view and keeps the date", async ({
-    page,
-}) => {
-    await page.clock.setFixedTime(new Date("2026-03-28T12:00:00Z"));
-    await mockApi(page);
-    const sources: string[] = [];
-    const plantRequests: URL[] = [];
-    const generation = page.locator(".stat", { hasText: "Daily total" });
-    const data = page.getByRole("group", { name: "Data" });
-    const forecast = data.getByRole("radio", { name: "Forecast" });
-    const satellite = data.getByRole("radio", { name: "Satellite data" });
-    const day = page.getByLabel("Forecast date");
-    const heading = page.locator("section.panel h2");
-    await page.route("**/api/**/forecast/**", async (route) => {
-        const url = new URL(route.request().url());
-        const source = url.searchParams.get("data_source") ?? "missing";
-        sources.push(source);
-        if (url.pathname.includes("/plants/")) plantRequests.push(url);
-        const date = url.searchParams.get("date")!;
-        const number = Number(date.slice(-2));
-        await route.fulfill({
-            json: {
-                timezone: region.timezone,
-                freshness: "fresh",
-                source_kind:
-                    source === "satellite" ? "estimated_actuals" : "forecast",
-                result: {
-                    complete: true,
-                    intervals: [],
-                    energy_kwh_m2: 4,
-                    energy_mwh: 100 + number + number / 100,
-                },
-            },
-        });
-    });
-    await page.goto("/app/");
-    await page
-        .getByRole("button", { name: /East array|Antalya solar park/ })
-        .click();
-    await page
-        .getByRole("button", { name: "Irradiance forecast", exact: true })
-        .click();
-    await expect(data.locator("label")).toHaveText([
-        "Forecast",
-        "Satellite data",
-    ]);
-    await day.fill("2026-03-27");
-    await expect(heading).toHaveText("Irradiance forecast");
-    await expect(forecast).toBeChecked();
-    expect(sources.at(-1)).toBe("forecast");
-    await satellite.check();
-    await expect.poll(() => sources.at(-1)).toBe("satellite");
-    await expect(heading).toHaveText("Satellite data");
-    await expect(day).toHaveValue("2026-03-27");
-    await day.fill("2026-03-28");
-    await expect(day).toHaveValue("2026-03-28");
-    await expect(day).toHaveAttribute("max", "2026-03-28");
-    await page
-        .getByRole("button", { name: "Generation forecast", exact: true })
-        .click();
-    await expect(satellite).toBeChecked();
-    await expect(data.locator("label")).toHaveText([
-        "Forecast",
-        "Satellite data",
-    ]);
-    await expect(day).toHaveValue("2026-03-28");
-    await expect
-        .poll(() => plantRequests.at(-1)?.searchParams.get("date"))
-        .toBe("2026-03-28");
-    expect(plantRequests.at(-1)?.searchParams.get("data_source")).toBe(
-        "satellite",
-    );
-    const asked = plantRequests.length;
-    await day.fill("2026-03-29");
-    await expect(day).toHaveValue("2026-03-29");
-    await expect(satellite).toBeChecked();
-    expect(plantRequests).toHaveLength(asked);
-    await forecast.check();
-    await expect(day).toHaveValue("2026-03-29");
-    await expect(page.getByLabel("Interval", { exact: true })).toHaveValue(
-        "60",
-    );
-    await expect(heading).toHaveText("Generation forecast");
-    await expect(forecast).toBeChecked();
-    await expect(generation).toContainText("129.29");
-    expect(
-        plantRequests
-            .map((url) => url.search)
-            .filter((search) => search.includes("date=2026-03-29")),
-    ).toEqual(["?date=2026-03-29&resolution_minutes=60&data_source=forecast"]);
-    await day.fill("2026-03-27");
-    await expect(generation).toContainText("127.27");
-    await expect(heading).toHaveText("Generation forecast");
-    await expect(forecast).toBeChecked();
-    await page.getByLabel("Interval", { exact: true }).selectOption("30");
-    await expect
-        .poll(() =>
-            plantRequests.at(-1)?.searchParams.get("resolution_minutes"),
-        )
-        .toBe("30");
-    await page.getByRole("button", { name: "Production", exact: true }).click();
-    await page
-        .getByText("Source of actual production", { exact: true })
-        .click();
-    await expect(
-        page.getByText(
-            "Your entry stays in use even when a later EPİAŞ value arrives.",
-            { exact: true },
-        ),
     ).toBeVisible();
 });
 
@@ -1171,10 +809,11 @@ test("forecast crops edge zeros, retains gaps and downloads the full safe CSV", 
                     complete: false,
                     model_version: 'Ölçüm, "north"\nroof',
                     provenance: { supplier: " =SUM(A1:A2)", offset: -2.5 },
-                    intervals: values.map((ghi_wm2, index) => ({
+                    intervals: values.map((power, index) => ({
                         start: `2026-01-01T${String(index + 6).padStart(2, "0")}:00:00+03:00`,
                         end: `2026-01-01T${String(index + 7).padStart(2, "0")}:00:00+03:00`,
-                        ghi_wm2,
+                        mean_power_mw: power,
+                        energy_mwh: power,
                     })),
                 },
             },
@@ -1183,9 +822,6 @@ test("forecast crops edge zeros, retains gaps and downloads the full safe CSV", 
     await page.goto("/app/");
     await page
         .getByRole("button", { name: /East array|Antalya solar park/ })
-        .click();
-    await page
-        .getByRole("button", { name: "Irradiance forecast", exact: true })
         .click();
     await page.getByText("Show table", { exact: true }).click();
     const table = page.getByRole("table");
@@ -1205,7 +841,7 @@ test("forecast crops edge zeros, retains gaps and downloads the full safe CSV", 
         skipEmptyLines: true,
     });
     expect(parsed.errors).toEqual([]);
-    expect(parsed.data.map((row) => row["Irradiance (W/m²)"])).toEqual([
+    expect(parsed.data.map((row) => row["Forecast (MWh)"])).toEqual([
         "0",
         "12.34567",
         "",
@@ -1214,17 +850,15 @@ test("forecast crops edge zeros, retains gaps and downloads the full safe CSV", 
     ]);
     expect(parsed.data[0]).toEqual({
         Plant: "East array",
-        Data: "Forecast",
         Start: "2026-01-01T06:00:00+03:00",
         End: "2026-01-01T07:00:00+03:00",
-        "Irradiance (W/m²)": "0",
+        "Forecast (MWh)": "0",
+        "Average power (MW)": "0",
     });
     expect(csv).not.toContain("SUM(");
 });
 
-test("all-zero forecasts remain visible as measured zero values", async ({
-    page,
-}) => {
+test("all-zero forecasts keep known zero values visible", async ({ page }) => {
     await mockApi(page);
     await page.route("**/api/**/forecast/**", (route) =>
         route.fulfill({
@@ -1237,17 +871,20 @@ test("all-zero forecasts remain visible as measured zero values", async ({
                         {
                             start: "2026-01-01T09:00:00Z",
                             end: "2026-01-01T10:00:00Z",
-                            ghi_wm2: 0,
+                            mean_power_mw: 0,
+                            energy_mwh: 0,
                         },
                         {
                             start: "2026-01-01T10:00:00Z",
                             end: "2026-01-01T11:00:00Z",
-                            ghi_wm2: null,
+                            mean_power_mw: null,
+                            energy_mwh: null,
                         },
                         {
                             start: "2026-01-01T11:00:00Z",
                             end: "2026-01-01T12:00:00Z",
-                            ghi_wm2: 0,
+                            mean_power_mw: 0,
+                            energy_mwh: 0,
                         },
                     ],
                 },
@@ -1258,12 +895,12 @@ test("all-zero forecasts remain visible as measured zero values", async ({
     await page
         .getByRole("button", { name: /East array|Antalya solar park/ })
         .click();
-    await page
-        .getByRole("button", { name: "Irradiance forecast", exact: true })
-        .click();
     await page.getByText("Show table", { exact: true }).click();
     await expect(
-        page.getByRole("table").getByRole("cell", { name: "0", exact: true }),
+        page.getByRole("table").getByRole("cell", {
+            name: "0 Average power: 0.00 MW.",
+            exact: true,
+        }),
     ).toHaveCount(2);
     await expect(page.locator(".chart-column.missing")).toHaveCount(1);
 });
@@ -1275,9 +912,6 @@ test("mock contract: saves cached forecast reminders without provider queries", 
     await page.goto("/app/");
     await page
         .getByRole("button", { name: /East array|Antalya solar park/ })
-        .click();
-    await page
-        .getByRole("button", { name: "Irradiance forecast", exact: true })
         .click();
     await page.getByRole("button", { name: "Settings", exact: true }).click();
     await page.getByRole("button", { name: "Forecast email" }).click();
@@ -1412,31 +1046,34 @@ test("mock contract: follows tenant pagination and keeps missing intervals visib
             json: {
                 timezone: region.timezone,
                 freshness: "fresh",
-                collected_at: "2026-01-01T07:00:00Z",
                 result: {
-                    energy_kwh_m2: null,
-                    partial_energy_kwh_m2: 2.5,
+                    energy_mwh: null,
+                    partial_energy_mwh: 0.75,
                     coverage_fraction: 0.5,
                     complete: false,
+                    provenance: { collected_at: "2026-01-01T07:00:00Z" },
                     model_version: "fixture-model",
                     quality_flags: ["synthetic_fixture"],
                     intervals: [
                         {
                             start: "2026-01-01T09:00:00Z",
                             end: "2026-01-01T09:30:00Z",
-                            ghi_wm2: 500,
+                            mean_power_mw: 1,
+                            energy_mwh: 0.5,
                             quality_flags: [],
                         },
                         {
                             start: "2026-01-01T09:30:00Z",
                             end: "2026-01-01T10:00:00Z",
-                            ghi_wm2: null,
+                            mean_power_mw: null,
+                            energy_mwh: null,
                             quality_flags: ["missing"],
                         },
                         {
                             start: "2026-01-01T10:00:00Z",
                             end: "2026-01-01T10:30:00Z",
-                            ghi_wm2: 250,
+                            mean_power_mw: 0.5,
+                            energy_mwh: 0.25,
                             quality_flags: [],
                         },
                     ],
@@ -1455,9 +1092,6 @@ test("mock contract: follows tenant pagination and keeps missing intervals visib
     await page
         .getByRole("button", { name: /East array|Antalya solar park/ })
         .click();
-    await page
-        .getByRole("button", { name: "Irradiance forecast", exact: true })
-        .click();
     await expect(page.getByRole("status")).toHaveText(
         "Data is missing for some hours.",
     );
@@ -1465,7 +1099,10 @@ test("mock contract: follows tenant pagination and keeps missing intervals visib
     await expect(page.getByText(/synthetic fixture/)).toHaveCount(0);
     await page.getByText("Show table", { exact: true }).click();
     await expect(
-        page.getByRole("cell", { name: "500", exact: true }),
+        page.getByRole("cell", {
+            name: "0.5 Average power: 1.00 MW.",
+            exact: true,
+        }),
     ).toBeVisible();
     const scan = await accessibilityViolations(page);
     expect(scan).toEqual([]);
@@ -1551,7 +1188,16 @@ test("performance hides stale CSV while a selected range is loading", async ({
         await readFile(await exported.path(), "utf8"),
         { header: true, skipEmptyLines: true },
     );
-    expect(parsed.meta.fields).toContain("Comparison");
+    expect(parsed.meta.fields).toEqual([
+        "Plant",
+        "Date",
+        "Status",
+        "Reason",
+        "Actual (MWh)",
+        "Forecast (MWh)",
+        "Forecast − actual (MWh)",
+        "Real-time (EPİAŞ)",
+    ]);
     expect(parsed.data).toEqual([]);
 });
 
@@ -1633,7 +1279,6 @@ test("the forecast comparison shows its metrics, days not compared and the selec
     await expect
         .poll(() => lastQuery)
         .toContain("start_date=2026-11-01&end_date=2026-11-02");
-    await expect.poll(() => lastQuery).toContain("data_source=forecast");
 
     await expect(page.getByRole("cell", { name: "8.5" })).toBeVisible();
     await expect(
@@ -1873,9 +1518,6 @@ test("recycle bin confirms deletion and restores a plant site with associated da
         .click();
     await page
         .getByRole("button", { name: /East array|Antalya solar park/ })
-        .click();
-    await page
-        .getByRole("button", { name: "Irradiance forecast", exact: true })
         .click();
     await expect(
         page.getByRole("heading", { name: plant.name, exact: true }),

@@ -22,9 +22,7 @@ test("reminder times are sent as entered and a repeated time is refused by the s
     await page
         .getByRole("button", { name: /East array|Antalya solar park/ })
         .click();
-    await page
-        .getByRole("button", { name: "Irradiance forecast", exact: true })
-        .click();
+    await expect(page.getByLabel("Forecast date")).toBeVisible();
     await page.getByRole("button", { name: "Settings", exact: true }).click();
     await page.getByRole("button", { name: "Forecast email" }).click();
     await page.getByLabel("Send forecast email for this plant").check();

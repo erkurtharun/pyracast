@@ -4,10 +4,10 @@ import { mockApi, region } from "./support/workspace";
 async function openForecast(page: Page, width: number) {
     await page.setViewportSize({ width, height: 900 });
     await mockApi(page);
-    await page.route("**/regions/11/forecast/**", (route) =>
+    await page.route("**/plants/21/forecast/**", (route) =>
         route.fulfill({
             json: {
-                region_id: region.id,
+                plant_id: 21,
                 date: "2026-11-11",
                 timezone: region.timezone,
                 source_kind: "forecast",
@@ -20,7 +20,8 @@ async function openForecast(page: Page, width: number) {
                         {
                             start: "2026-11-11T07:00:00Z",
                             end: "2026-11-11T07:30:00Z",
-                            ghi_wm2: 500,
+                            mean_power_mw: 0.5,
+                            energy_mwh: 0.25,
                         },
                     ],
                 },
@@ -30,9 +31,6 @@ async function openForecast(page: Page, width: number) {
     await page.goto("/app/");
     await page
         .getByRole("button", { name: /East array|Antalya solar park/ })
-        .click();
-    await page
-        .getByRole("button", { name: "Irradiance forecast", exact: true })
         .click();
     return page.locator("details.interval-details");
 }
@@ -116,7 +114,7 @@ test("simplified forecast intervals fit mobile without an extra scroll tab stop"
     await summary.click();
     await expect(details.getByRole("columnheader")).toHaveText([
         "Time",
-        "Irradiance (W/m²)",
+        "Forecast (MWh)",
     ]);
     expect(
         await scroll.evaluate(

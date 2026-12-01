@@ -22,15 +22,18 @@ test("view navigation names its group and marks the current view", async ({
         sections.getByRole("button", { name: "Forecast", exact: true }),
     ).toHaveAttribute("aria-current", "page");
     await expect(sections.locator("[aria-current]")).toHaveCount(1);
-    const views = page.getByRole("navigation", { name: "Forecast views" });
+    await sections
+        .getByRole("button", { name: "Production", exact: true })
+        .click();
+    const views = page.getByRole("navigation", { name: "Production views" });
     await expect(
-        views.getByRole("button", { name: "Generation forecast", exact: true }),
+        views.getByRole("button", { name: "Actual production", exact: true }),
     ).toHaveAttribute("aria-current", "page");
     await views
-        .getByRole("button", { name: "Irradiance forecast", exact: true })
+        .getByRole("button", { name: "Comparison", exact: true })
         .click();
     await expect(
-        views.getByRole("button", { name: "Irradiance forecast", exact: true }),
+        views.getByRole("button", { name: "Comparison", exact: true }),
     ).toHaveAttribute("aria-current", "page");
     await expect(views.locator("[aria-current]")).toHaveCount(1);
     for (const button of await page

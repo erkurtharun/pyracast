@@ -251,9 +251,6 @@ function TechnicalDetails({
                 name={draft.values.name}
                 configuration={draft.values}
             />
-            {plant.current_configuration && (
-                <p className="fine">{t("calibrationChangeNote")}</p>
-            )}
         </ActionForm>
     );
 }

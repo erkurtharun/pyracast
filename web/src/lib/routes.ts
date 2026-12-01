@@ -9,7 +9,6 @@ const plantSections = [
 ] as const;
 export type PlantSection = (typeof plantSections)[number];
 const plantViews = {
-    forecast: ["generation", "irradiance"],
     production: ["actuals", "comparison"],
     settings: ["configuration", "location", "collection", "reminders"],
 } as const;

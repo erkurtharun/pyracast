@@ -6,7 +6,6 @@ import {
     plantPath,
     publishedForecast,
 } from "./support/forecast-series";
-import { region } from "./support/workspace";
 
 const labels = {
     en: {
@@ -116,39 +115,6 @@ for (const language of ["en", "tr"] as const) {
             ).toHaveCount(0);
         });
     }
-
-    test(`irradiance keeps its forecast-time options on a published day in ${language}`, async ({
-        page,
-    }) => {
-        await mockPublishedForecast(page, language);
-        await page.route("**/regions/11/forecast/**", (route) =>
-            route.fulfill({
-                json: {
-                    date: methodDate,
-                    timezone: region.timezone,
-                    freshness: "fresh",
-                    source_kind: "forecast",
-                    selection: {
-                        mode: "auto",
-                        forecast_id: 3,
-                        options: [
-                            {
-                                forecast_id: 3,
-                                fetched_at: "2026-11-10T06:00:00Z",
-                            },
-                        ],
-                    },
-                    result: { complete: true, energy_kwh_m2: 4, intervals: [] },
-                },
-            }),
-        );
-        await page.goto(
-            `${plantPath}/forecast/?date=${methodDate}&view=irradiance`,
-        );
-        const times = page.getByLabel(words.time, { exact: true });
-        await expect(times).toBeVisible();
-        await expect(times.locator("option")).toHaveCount(2);
-    });
 
     for (const status of ["estimated", "unknown_impact"] as const) {
         test(`a stale published forecast keeps the ${status === "estimated" ? "outage estimate" : "unknown outage notice"} in ${language}`, async ({

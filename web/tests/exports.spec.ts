@@ -56,7 +56,6 @@ for (const language of ["en", "tr"] as const) {
                 tr
                     ? [
                           "Santral",
-                          "Veri",
                           "Başlangıç",
                           "Bitiş",
                           "Tahmin (MWh)",
@@ -64,7 +63,6 @@ for (const language of ["en", "tr"] as const) {
                       ]
                     : [
                           "Plant",
-                          "Data",
                           "Start",
                           "End",
                           "Forecast (MWh)",
@@ -72,7 +70,6 @@ for (const language of ["en", "tr"] as const) {
                       ],
                 [
                     "East array",
-                    tr ? "Tahmin" : "Forecast",
                     "2026-11-11T09:00:00+03:00",
                     "2026-11-11T10:00:00+03:00",
                     "12",
@@ -773,8 +770,7 @@ const notCompared = [
 ] as const;
 
 function comparisonFile(
-    data_source: "forecast" | "satellite",
-    names: Record<"file" | "comparison", string>,
+    file: string,
     days: readonly (typeof comparisonDay | (typeof notCompared)[number])[] = [
         comparisonDay,
         ...notCompared,
@@ -785,18 +781,14 @@ function comparisonFile(
         {
             start_date: "2026-11-01",
             end_date: days.at(-1)?.date ?? "2026-11-01",
-            data_source,
             days,
         },
-        names,
+        file,
     );
 }
 
 test("the comparison file names each day's status and the reason a day was not compared", () => {
-    const file = comparisonFile("forecast", {
-        file: "comparison",
-        comparison: "Forecast",
-    });
+    const file = comparisonFile("comparison");
     expect(file.filename).toBe(
         "pyracast-dogu-array-2026-11-01-2026-11-03-comparison.csv",
     );
@@ -809,40 +801,9 @@ test("the comparison file names each day's status and the reason a day was not c
             '"Doğu: array","2026-11-03","Not compared","Data is missing for this day",,4,,"No"',
             "",
         ]);
-    expect(
-        lines(
-            comparisonFile("forecast", {
-                file: "karsilastirma",
-                comparison: "Tahmin",
-            }),
-            "tr",
-        ).slice(0, 2),
-    ).toEqual([
+    expect(lines(comparisonFile("karsilastirma"), "tr").slice(0, 2)).toEqual([
         '"Santral","Tarih","Durum","Neden","Gerçekleşen (MWh)","Tahmin (MWh)","Tahmin − gerçekleşen (MWh)","Gerçek zamanlı (EPİAŞ)"',
         '"Doğu: array","2026-11-01","Karşılaştırıldı",,10,11,1,"Evet"',
-    ]);
-});
-
-test("the comparison file of satellite data uses the satellite data columns in either language", () => {
-    const file = (names: Record<"file" | "comparison", string>) =>
-        comparisonFile("satellite", names, [comparisonDay]);
-    expect(
-        lines(file({ file: "comparison", comparison: "Satellite data" })).slice(
-            0,
-            2,
-        ),
-    ).toEqual([
-        '"Plant","Comparison","Date","Status","Reason","Actual (MWh)","Satellite data (MWh)","Satellite data − actual (MWh)","Real-time (EPİAŞ)"',
-        '"Doğu: array","Satellite data","2026-11-01","Compared",,10,11,1,"Yes"',
-    ]);
-    expect(
-        lines(
-            file({ file: "karsilastirma", comparison: "Uydu verisi" }),
-            "tr",
-        ).slice(0, 2),
-    ).toEqual([
-        '"Santral","Karşılaştırma","Tarih","Durum","Neden","Gerçekleşen (MWh)","Uydu verisi (MWh)","Uydu verisi − gerçekleşen (MWh)","Gerçek zamanlı (EPİAŞ)"',
-        '"Doğu: array","Uydu verisi","2026-11-01","Karşılaştırıldı",,10,11,1,"Evet"',
     ]);
 });
 
@@ -855,10 +816,9 @@ test("every plant file keeps its dates and kind when the plant name is long or h
             {
                 start_date: "2026-11-01",
                 end_date: "2026-11-02",
-                data_source: "forecast",
                 days: [],
             },
-            { file: "karsilastirma", comparison: "" },
+            "karsilastirma",
         ),
         calibrationsExport(long, [], "kalibrasyonlar", null),
         calibrationExport(long, run, "kalibrasyon-40", false),
@@ -896,7 +856,6 @@ const forecastRow = {
     end: "2026-11-12T09:00:00Z",
     mean_power_mw: 2,
     energy_mwh: 2,
-    ghi_wm2: 410,
     quality_flags: ["clipped", "estimated"],
     affected_mean_power_mw: 0,
     affected_energy_mwh: 0,
@@ -904,16 +863,10 @@ const forecastRow = {
 };
 
 test("the generation file names its columns as the values table does, without quality flags", () => {
-    const names = {
-        file: "generation",
-        forecast: "Forecast",
-        satellite: "Satellite data",
-    };
-    const forecast = { date: "2026-11-12", source_kind: "forecast" };
+    const forecast = { date: "2026-11-12" };
     const file = forecastExport(plant, forecast, [forecastRow], {
-        electrical: true,
         scenario: false,
-        names,
+        file: "generation",
     });
     expect(file.filename).toBe("pyracast-dogu-array-2026-11-12-generation.csv");
     expect
@@ -923,9 +876,8 @@ test("the generation file names its columns as the values table does, without qu
             '"Doğu: array","2026-11-12T11:00:00+03:00","2026-11-12T12:00:00+03:00",2,2',
         ]);
     const turkish = forecastExport(plant, forecast, [forecastRow], {
-        electrical: true,
         scenario: false,
-        names: { ...names, file: "uretim", forecast: "Tahmin" },
+        file: "uretim",
     });
     expect(turkish.filename).toBe("pyracast-dogu-array-2026-11-12-uretim.csv");
     expect(lines(turkish, "tr").slice(0, 2)).toEqual([
@@ -934,28 +886,15 @@ test("the generation file names its columns as the values table does, without qu
     ]);
 });
 
-const forecastNames = {
-    en: {
-        file: "generation",
-        forecast: "Forecast",
-        satellite: "Satellite data",
-    },
-    tr: {
-        file: "uretim",
-        forecast: "Tahmin",
-        satellite: "Uydu verisi",
-    },
-} as const;
-
 function forecastLines(
     language: Language,
-    forecast: { date: string; source_kind: string },
+    forecast: { date: string },
     rows: readonly ForecastRow[],
-    kind: { electrical: boolean; scenario: boolean },
+    scenario: boolean,
 ) {
     const file = forecastExport(plant, forecast, rows, {
-        ...kind,
-        names: forecastNames[language],
+        scenario,
+        file: language === "en" ? "generation" : "uretim",
     });
     return lines(file, language);
 }
@@ -964,9 +903,9 @@ test("the generation file with an outage holds both figures with and without it"
     const outageFile = (language: Language) =>
         forecastLines(
             language,
-            { date: "2026-11-12", source_kind: "forecast" },
+            { date: "2026-11-12" },
             [forecastRow],
-            { electrical: true, scenario: true },
+            true,
         ).slice(0, 2);
     expect
         .soft(outageFile("en"))
@@ -980,133 +919,19 @@ test("the generation file with an outage holds both figures with and without it"
     ]);
 });
 
-test("the irradiance file holds irradiance in W/m² in either language", () => {
-    const file = forecastExport(
-        plant,
-        { date: "2026-11-12", source_kind: "forecast" },
-        [forecastRow],
-        {
-            electrical: false,
-            scenario: false,
-            names: { file: "isinim", forecast: "Tahmin", satellite: "" },
-        },
-    );
-    expect(file.filename).toBe("pyracast-dogu-array-2026-11-12-isinim.csv");
-    expect(lines(file, "tr").slice(0, 2)).toEqual([
-        '"Santral","Veri","Başlangıç","Bitiş","Işınım (W/m²)"',
-        '"Doğu: array","Tahmin","2026-11-12T11:00:00+03:00","2026-11-12T12:00:00+03:00",410',
-    ]);
-    expect(
-        forecastLines(
-            "en",
-            { date: "2026-11-12", source_kind: "forecast" },
-            [forecastRow],
-            { electrical: false, scenario: false },
-        ).slice(0, 2),
-    ).toEqual([
-        '"Plant","Data","Start","End","Irradiance (W/m²)"',
-        '"Doğu: array","Forecast","2026-11-12T11:00:00+03:00","2026-11-12T12:00:00+03:00",410',
-    ]);
-});
-
-test("the generation file names satellite rows and writes an interval of both kinds as forecast", () => {
-    const names = {
-        file: "generation",
-        forecast: "Forecast",
-        satellite: "Satellite data",
-    };
-    const row = (kinds: string[]) => ({
-        start: "2026-11-12T08:00:00Z",
-        end: "2026-11-12T09:00:00Z",
-        energy_mwh: 2,
-        source_kinds: kinds,
-    });
-    const satellite = forecastExport(
-        { ...plant, name: "IŞIK Çiftliği" },
-        { date: "2026-11-11", source_kind: "estimated_actuals" },
-        [row(["estimated_actuals"])],
-        { electrical: true, scenario: false, names },
-    );
-    expect(satellite.filename).toBe(
-        "pyracast-isik-ciftligi-2026-11-11-generation.csv",
-    );
-    expect(lines(satellite).slice(0, 2)).toEqual([
-        '"Plant","Data","Start","End","Energy (MWh)","Average power (MW)"',
-        '"IŞIK Çiftliği","Satellite data","2026-11-12T11:00:00+03:00","2026-11-12T12:00:00+03:00",2,',
-    ]);
-    const mixed = forecastExport(
-        plant,
-        { date: "2026-11-12", source_kind: "mixed" },
-        [
-            row(["estimated_actuals"]),
-            row(["estimated_actuals", "forecast"]),
-            row(["forecast"]),
-        ],
-        { electrical: true, scenario: false, names },
-    );
-    expect(
-        lines(mixed)
-            .slice(0, 4)
-            .map((line) => line.split(",")[1]),
-    ).toEqual(['"Data"', '"Satellite data"', '"Forecast"', '"Forecast"']);
-    const electrical = { electrical: true, scenario: false };
-    const mixedDay = { date: "2026-11-12", source_kind: "mixed" };
-    const satelliteDay = {
-        date: "2026-11-11",
-        source_kind: "estimated_actuals",
-    };
-    const both = [row(["estimated_actuals", "forecast"])];
-    expect(forecastLines("en", mixedDay, both, electrical).slice(0, 2)).toEqual(
-        [
-            '"Plant","Data","Start","End","Forecast (MWh)","Average power (MW)"',
-            '"Doğu: array","Forecast","2026-11-12T11:00:00+03:00","2026-11-12T12:00:00+03:00",2,',
-        ],
-    );
-    expect(forecastLines("tr", mixedDay, both, electrical).slice(0, 2)).toEqual(
-        [
-            '"Santral","Veri","Başlangıç","Bitiş","Tahmin (MWh)","Ortalama güç (MW)"',
-            '"Doğu: array","Tahmin","2026-11-12T11:00:00+03:00","2026-11-12T12:00:00+03:00",2,',
-        ],
-    );
-    expect(
-        forecastLines(
-            "tr",
-            satelliteDay,
-            [row(["estimated_actuals"])],
-            electrical,
-        ).slice(0, 2),
-    ).toEqual([
-        '"Santral","Veri","Başlangıç","Bitiş","Enerji (MWh)","Ortalama güç (MW)"',
-        '"Doğu: array","Uydu verisi","2026-11-12T11:00:00+03:00","2026-11-12T12:00:00+03:00",2,',
-    ]);
-});
-
 test("forecast file names keep the date and kind for the longest plant name and name a plant without ASCII letters", () => {
     const longest = "Güneş ".repeat(34).slice(0, 200);
-    const file = (name: string, kind: string) =>
-        forecastExport(
-            { ...plant, name },
-            { date: "2026-11-14", source_kind: "forecast" },
-            [],
-            {
-                electrical: kind === "generation",
-                scenario: false,
-                names: { file: kind, forecast: "Forecast", satellite: "" },
-            },
-        ).filename;
-    const generation = file(longest, "generation");
-    const irradiance = file(longest, "irradiance");
-    expect(generation).not.toBe(irradiance);
+    const file = (name: string) =>
+        forecastExport({ ...plant, name }, { date: "2026-11-14" }, [], {
+            scenario: false,
+            file: "generation",
+        }).filename;
+    const generation = file(longest);
     expect(generation).toMatch(
         /^pyracast-gunes[a-z-]*[a-z]-2026-11-14-generation\.csv$/,
     );
-    expect(irradiance).toMatch(
-        /^pyracast-gunes[a-z-]*[a-z]-2026-11-14-irradiance\.csv$/,
-    );
     expect(generation).toHaveLength(154);
-    expect(file("東京", "generation")).toBe(
-        "pyracast-plant-2026-11-14-generation.csv",
-    );
+    expect(file("東京")).toBe("pyracast-plant-2026-11-14-generation.csv");
 });
 
 test("the technical details file names the location and technical details as the screens do", () => {
