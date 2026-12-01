@@ -1,6 +1,6 @@
 # Dispatcher scheduling and publishing cycle
 
-A long-running `pyracast dispatch --loop` runs notifications, collection, method, calibration, retention, metering and retrospective as seven isolated phases. The publishing phases read PostgreSQL for due work and send job ids to RabbitMQ. The retrospective phase reserves at most one existing unit per cycle when the shared worker can take it. Each phase records its attempt, success, failure code, duration and published count in `DispatcherStatus` and logs `dispatch_phase_finished`. The health check and operations screens read the phase status.
+A long-running `pyracast dispatch --loop` runs collection, method, notifications, calibration, retention, metering and retrospective as seven isolated phases. The publishing phases read PostgreSQL for due work and send job ids to RabbitMQ. The retrospective phase reserves at most one existing unit per cycle when the shared worker can take it. Each phase records its attempt, success, failure code, duration and published count in `DispatcherStatus` and logs `dispatch_phase_finished`. The health check and operations screens read the phase status.
 
 ## Entry points
 
@@ -8,7 +8,7 @@ A long-running `pyracast dispatch --loop` runs notifications, collection, method
 - Cycle: `pyracast.orchestration.dispatcher.run`, with phases built from the job kinds of `orchestration.kinds` (`dispatcher.phases`).
 - Production actor: `deploy/compose.yaml` service `dispatcher` runs `pyracast dispatch --loop --poll-seconds 30 --heartbeat-file /tmp/dispatcher-heartbeat` (`restart: on-failure:5`, `stop_grace_period: 660s`, waits for healthy `postgres` and `rabbitmq`). Its healthcheck turns unhealthy when the heartbeat file is older than 300 s (60 s interval, 3 retries). `deploy/install-release.sh` stops it first, before the workers, api and web; `deploy/smoke.sh` runs one-shot `pyracast dispatch` in the api container while the dispatcher service is also running.
 - Development actor: `scripts/dev.py` role `dispatcher` runs `django dispatch --loop` and appends `--stop-file .dev/dispatcher.stop`.
-- Phase operations are `dispatch_notifications`, `dispatcher._collection` (collection and provider revalidation), `dispatch_method_issues`, `dispatch_calibrations`, `dispatcher._retention` (purge, purge warnings and the retention sweeps), `dispatch_epias` and `dispatch_retrospective`.
+- Phase operations are `dispatcher._collection` (collection and provider revalidation), `dispatch_method_issues`, `dispatch_notifications`, `dispatch_calibrations`, `dispatcher._retention` (purge, purge warnings and the retention sweeps), `dispatch_epias` and `dispatch_retrospective`.
 - Status write: `orchestration.dispatcher.record_dispatch_phase`. Readers (other flows): `orchestration.delivery_health` via `check_delivery_health` (run by `deploy/watchdog.py`) and via the admin Overview and Operations screens (`pyracast.platform_admin.read_models`), read-only `DispatcherStatusAdmin`.
 - Screen: none. No HTTP endpoint triggers or controls the dispatcher.
 
@@ -25,7 +25,8 @@ flowchart TD
     Loop -->|no| HB["heartbeat file touched when a queue-depth read answers"]
     HB --> C["collection: enqueue_due per region, publish pending job ids, then lease and publish due provider revalidations"]
     C --> S["method: schedule enrolled plants and publish after Solcast"]
-    S --> K["calibration: due checks and requested preparations, publish pending run ids"]
+    S --> N["notifications: enqueue_due per schedule, publish pending reminder ids, then outbound mail"]
+    N --> K["calibration: due checks and requested preparations, publish pending run ids"]
     K --> R["retention: purge_expired, warn_before_purge, then each sweep of retention.RETENTION"]
     R --> M["metering: settlement lookup, enqueue_due_epias_jobs, expire, publish pending ids"]
     M --> T["retrospective: reserve and publish one due past-day unit when quiet"]
@@ -112,13 +113,13 @@ flowchart TD
 
 ## Rules and invariants
 
-- Fixed phase order with email first, so provider, calibration or purge work never delays reminder publication within a cycle; a slow cycle still delays the next cycle's reminders. Outbound mail, which waits for a code in an open browser, is also published every 2 s between cycles; a failure there is logged (`mail_publication_failed`) and the wait goes on.
-- A regular batch re-sends up to 100 oldest ready ids per queue, with a depth limit of 1,000 messages. Mail is stamped `published_at` and re-sent after a minute. Provider revalidation sends each due account with its lease. Past-day publication uses a database reservation and skips the broker depth check. Delivery is at-least-once and workers deduplicate through claim leases.
+- Due method jobs are created before reminders are published in the same cycle, and calibration, purge, metering and past-day work follow reminder publication. A slow cycle still delays the next cycle's reminders. Outbound mail, which waits for a code in an open browser, is also published every 2 s between cycles; a failure there is logged (`mail_publication_failed`) and the wait goes on.
+- Publishing is not a state change: every cycle re-sends up to 100 oldest ready ids per queue, whether or not they are already queued, except mail, which is stamped `published_at` and re-sent after a minute, and provider revalidation, which sends every due account once with its lease. Past-day publication uses a database reservation and skips the broker depth check. Delivery is at-least-once; workers deduplicate through `claim` leases. A queue at 1,000 messages receives nothing until it drains. The writes in the publishing steps are the metering expiry, the mail expiry and stamp, the revalidation lease and the past-day reservation.
 - Ready means due (`available_at`) and waiting (`pending` or `retry`), or running or sending with an expired lease; collection also includes throttled retries whose provider cooldown was cleared. EPIAS jobs have no `retry` status.
 - The scheduler re-arms a stale forecast job of the latest slot unless its `last_error` is `quota_exhausted` (the binding's day bound) or `schedule_disabled`; those end the slot.
 - Concurrent dispatchers coordinate through row locks (`select_for_update` on tenant, region, plant, connection) and unique keys `collectionjob_binding_endpoint_scheduled_for_uniq`, `notificationdelivery_schedule_scheduled_for_uniq`, `calibrationrun_plant_uniq` (one pending or running run per plant) and `epiascollectionjob_slot_uniq`. The settlement lookup happens before the connection lock and `settlement_checked_at` is stamped only afterwards under it, so concurrent dispatchers can each call EPIAS for the same connection in the same cycle.
 - Lock orders: notifications tenant, recipient-limit row, region; calibration enabling user, tenant, region, plant, membership; collection region, then the due provider accounts (skipping locked ones); metering region, plant, connection; trash purge region, plants, provider accounts; sign-up reclaim addresses, provider identities, account, then its workspaces; invitation sweep the mail of its invitations, then the invitations (an invitation whose mail a worker holds waits for a later cycle).
-- Past-day dispatch try-locks `PUBLISH_LOCK` for the transaction and returns zero on contention. After acquiring it, dispatch locks the head unit and samples the decision clock. The worker claim takes the same advisory lock before admission reads and plant locks. Finishing a unit uses the plant locks alone.
+- Past-day dispatch try-locks `PUBLISH_LOCK` for the transaction and returns zero on contention. After acquiring it, dispatch locks the head unit and samples the decision clock. The worker claim takes the same advisory lock before admission reads and plant locks. Finishing a unit skips the publication lock and row-locks the plant, unit and request.
 - Shutdown is checked between cycles and while waiting (0.1 s polling). A started cycle completes all seven phases. Compose allows 660 s.
 - Recorded `attempted_at` is the phase end time, not its start; error codes are class names, `items_failed:<n>` or `collection_regions_failed:<n>`, never messages (provider responses and broker URLs are not logged).
 - Bounds per cycle: 100 ids per queue, 100 due calibration plants and 100 requested preparations, 100 regions purged within a 200-statement budget (a region over it resumes first next cycle), 100 purge warnings, and `retention.SWEEP_BATCH` (500) rows per retention sweep, oldest first, each logged as `retention_swept rows=<kind> count=<n>`. Collection, notification and metering scheduling scan every approved region, enabled schedule and enabled connection with no batch limit.

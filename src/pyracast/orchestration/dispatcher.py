@@ -106,9 +106,6 @@ def phases(actors: Mapping[str, Actor[[int], None]]) -> tuple[Phase, ...]:
             partial(_collection, actors[COLLECTION.actor], actors[REVALIDATION.actor]),
         ),
         ("method", partial(dispatch_method_issues, actors[METHOD_ISSUE.actor])),
-        ("calibration", _published(partial(dispatch_calibrations, actors[CALIBRATION.actor]))),
-        ("retention", _retention),
-        ("metering", _published(partial(dispatch_epias, actors[METERING.actor]))),
         (
             "notifications",
             _published(

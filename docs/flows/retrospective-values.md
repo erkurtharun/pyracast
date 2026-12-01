@@ -36,8 +36,8 @@ sequenceDiagram
     D->>P: Reserve one due unit while quiet
     D-->>C: Send the unit id after commit
     C->>R: Deliver one unit
-    R->>P: Lock tenant, region, plant, unit and request in order
-    R->>P: Recheck live priority, clear the reservation and take a lease when quiet
+    R->>P: Take the publication lock, recheck live priority and clear the reservation when live work waits
+    R->>P: When quiet, lock tenant, region, plant, unit and request in order and take a lease
     R->>P: Read stored weather, meter and outages as of request creation
     R->>R: Compute the target day using only stored inputs
     R->>P: Relock and verify the lease. Save one retrospective MethodIssue or a refusal.<br/>Finish the request with its last unit.
