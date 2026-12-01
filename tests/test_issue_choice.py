@@ -101,7 +101,7 @@ def test_today_shows_the_newest_issue_after_its_cutoff(series_reads: SeriesReads
     [
         (8, 21, 40, "older", "closest_to_production"),
         (None, 21, 40, "newer", "latest"),
-        (20, 20, 20.000000001, "newer", "closest_to_production"),
+        (20, 20.000000001, 20, "newer", "closest_to_production"),
         (0, 1, 40, "older", "closest_to_production"),
     ],
     ids=["day-ahead", "no-meter", "watt-hour-tie", "zero-meter"],
@@ -246,6 +246,26 @@ def test_a_day_with_only_damaged_summaries_is_missing(series_reads: SeriesReads)
     assert days[local_day(-2).isoformat()]["unavailable_reason"] == "forecast_unavailable"
     assert days[local_day(-1).isoformat()]["issue"]["issued_at"] == issue_time(good)
     assert_refused(read, -2, damaged.pk)
+
+
+def test_comparison_ignores_damaged_shadow_issues_before_method_days(
+    series_reads: SeriesReads, caplog: pytest.LogCaptureFixture
+) -> None:
+    read = series_reads
+    read.snapshot(-2)
+    read.meter(-2)
+    read.meter(-1)
+    damaged = read.issue(-2)
+    damage_summary(damaged)
+    read.publish(-1)
+    good = read.issue(-1)
+
+    solcast, method = read.compare(-2, -1)
+
+    assert solcast["issue"] is None
+    assert method["status"] == "matched"
+    assert method["issue"]["issued_at"] == issue_time(good)
+    assert f"step=options record=method_issue:{damaged.pk} " not in caplog.text
 
 
 def test_unreadable_intervals_on_the_pick_do_not_fall_back(

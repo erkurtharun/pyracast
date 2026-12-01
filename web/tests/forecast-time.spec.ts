@@ -142,8 +142,13 @@ test("a past day opens in Automatic with no mark and a chosen time is sent and m
     );
     await expect(page.locator("section.panel .tag")).toHaveCount(0);
 
-    await page.getByRole("button", { name: "Back to automatic" }).click();
+    const backToAutomatic = page.getByRole("button", {
+        name: "Back to automatic",
+    });
+    await backToAutomatic.focus();
+    await backToAutomatic.press("Enter");
     await showsAutomatic(controls, times);
+    await expect(times).toBeFocused();
     await expect(total).toHaveText("12.50 MWh");
 });
 

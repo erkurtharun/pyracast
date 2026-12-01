@@ -153,15 +153,26 @@ for (const language of ["en", "tr"] as const) {
                 await page.route("**/plants/21/performance/**", (route) => {
                     const answer = methodComparison();
                     return route.fulfill({
-                        json: {
-                            ...answer,
-                            days: scored
-                                ? answer.days
-                                : answer.days?.map((day) => ({
-                                      ...day,
-                                      issue: null,
-                                  })),
-                        },
+                        json: scored
+                            ? answer
+                            : {
+                                  ...answer,
+                                  matched_days: 1,
+                                  relative_error: 0,
+                                  daily_mae_mwh: 0,
+                                  daily_bias_mwh: 0,
+                                  days: answer.days?.map((day) =>
+                                      day.date === methodDate
+                                          ? {
+                                                ...day,
+                                                status: "missing",
+                                                reason: "incomplete_or_invalid_day",
+                                                measured_energy_mwh: null,
+                                                error_mwh: null,
+                                            }
+                                          : day,
+                                  ),
+                              },
                     });
                 });
                 await page.goto(`${plantPath}/production/?view=comparison`);
