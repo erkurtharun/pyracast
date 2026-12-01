@@ -2,6 +2,7 @@ from datetime import date, datetime, timedelta
 from unittest.mock import Mock
 
 import pytest
+from django.core.management import CommandError
 from django.utils import timezone
 
 from pyracast.accounts.models import Tenant
@@ -88,7 +89,7 @@ def test_purged_queue_identifiers_are_ignored() -> None:
     assert not process_notification(987654321, NOW)
 
 
-def test_dispatch_prioritizes_notifications_and_continues_all_queues(
+def test_dispatch_runs_collection_method_notifications_calibration_retention_metering_in_order(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     calls: list[str] = []
@@ -103,18 +104,35 @@ def test_dispatch_prioritizes_notifications_and_continues_all_queues(
         return 0
 
     monkeypatch.setattr(dispatcher, "RETENTION", (Retention("rows", timedelta(0), sweep),))
-    for name in ("dispatch_calibrations", "dispatch_notifications", "dispatch_epias"):
+    for name in (
+        "dispatch_calibrations",
+        "dispatch_notifications",
+        "dispatch_epias",
+    ):
         monkeypatch.setattr(dispatcher, name, lambda *actors, name=name: calls.append(name))
 
     def collection(actor: object) -> PhaseOutcome:
         calls.append("dispatch")
         return PhaseOutcome()
 
+    def method(actor: object) -> PhaseOutcome:
+        calls.append("dispatch_method_issues")
+        return PhaseOutcome()
+
+    monkeypatch.setattr(dispatcher, "dispatch_method_issues", method)
+
+    def failing_notifications(*_actors: object) -> None:
+        calls.append("dispatch_notifications")
+        raise RuntimeError("notification phase failed")
+
+    monkeypatch.setattr(dispatcher, "dispatch_notifications", failing_notifications)
     monkeypatch.setattr(dispatcher, "dispatch_collections", collection)
-    dispatch_command.Command().handle(loop=False, poll_seconds=60.0)
+    with pytest.raises(CommandError, match="notifications"):
+        dispatch_command.Command().handle(loop=False, poll_seconds=60.0)
     assert calls == [
-        "dispatch_notifications",
         "dispatch",
+        "dispatch_method_issues",
+        "dispatch_notifications",
         "dispatch_calibrations",
         "purge",
         "sweep",
