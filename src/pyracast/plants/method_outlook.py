@@ -3,7 +3,6 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from typing import Any, cast
 
-from pyracast.forecast_method.contract import Member
 from pyracast.forecasts.faults import decoding, finite_numbers
 from pyracast.plants.forecasting import (
     missing_forecast,
@@ -23,7 +22,6 @@ class Issue:
     version: ForecastSeries
     slot_at: datetime
     issued_at: datetime
-    members: tuple[Member, ...]
 
 
 def method_result(
@@ -48,12 +46,7 @@ def _issue_result(
         result["configuration"], dict
     ):
         raise TypeError("Stored issue has an invalid model version or configuration.")
-    members = result["provenance"]["members"]
-    if not isinstance(members, list) or not all(isinstance(name, str) for name in members):
-        raise TypeError("Stored issue members are not an array of names.")
-    return result, Issue(
-        series, issue.slot_at, issue.issued_at, tuple(Member(name) for name in members)
-    )
+    return result, Issue(series, issue.slot_at, issue.issued_at)
 
 
 def method_outlook(
@@ -78,7 +71,6 @@ def method_outlook(
         "series": public_issue.version.value,
         "slot_at": public_issue.slot_at.isoformat(),
         "issued_at": public_issue.issued_at.isoformat(),
-        "members": [member.value for member in public_issue.members],
     }
     configuration = cast(PlantConfiguration, issue.configuration)
     binding = configuration.binding
@@ -119,10 +111,13 @@ def method_outlook(
 
 def _frozen_scenario(scenarios: Any, resolution: str) -> dict[str, Any] | None:
     scenario = scenarios[resolution]
-    if scenario is not None:
-        stored_scenario(scenario)
-        finite_numbers(scenario)
-    return deepcopy(cast(dict[str, Any] | None, scenario))
+    if scenario is None:
+        return None
+    stored_scenario(scenario)
+    finite_numbers(scenario)
+    frozen = deepcopy(cast(dict[str, Any], scenario))
+    frozen["result"]["provenance"].pop("members", None)
+    return frozen
 
 
 def _issue_steps(stored: object) -> tuple[PowerInterval, ...]:

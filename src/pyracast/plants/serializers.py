@@ -22,7 +22,6 @@ from pyracast.api.serializers import (
 )
 from pyracast.change_requests.models import ProductionChangeAction
 from pyracast.errors import ENTER_A_VALUE, UNEXPECTED, ErrorCode
-from pyracast.forecast_method.contract import Member
 from pyracast.forecasts.outlook import SOURCES
 from pyracast.forecasts.selection import REQUESTED_MODES
 from pyracast.plants.activation import ActivationBlocker, SelectionState, selection_state
@@ -341,7 +340,6 @@ class IssueOutput(serializers.Serializer[Any]):
     )
     slot_at = serializers.DateTimeField()
     issued_at = serializers.DateTimeField()
-    members = serializers.ListField(child=serializers.ChoiceField(choices=list(Member)))
 
 
 class PerformanceDay(serializers.Serializer[dict[str, Any]]):

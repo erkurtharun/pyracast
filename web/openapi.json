@@ -8777,15 +8777,9 @@
                     "issued_at": {
                         "type": "string",
                         "format": "date-time"
-                    },
-                    "members": {
-                        "type": "array",
-                        "items": {
-                            "$ref": "#/components/schemas/MembersEnum"
-                        }
                     }
                 },
-                "required": ["issued_at", "members", "slot_at", "version"]
+                "required": ["issued_at", "slot_at", "version"]
             },
             "LanguageEnum": {
                 "enum": ["en", "tr"],
@@ -9008,16 +9002,6 @@
                     }
                 },
                 "required": ["address", "memberships", "role"]
-            },
-            "MembersEnum": {
-                "enum": [
-                    "icon_global",
-                    "ecmwf_ifs025",
-                    "ecmwf_aifs025_single",
-                    "gfs_global"
-                ],
-                "type": "string",
-                "description": "* `icon_global` - icon_global\n* `ecmwf_ifs025` - ecmwf_ifs025\n* `ecmwf_aifs025_single` - ecmwf_aifs025_single\n* `gfs_global` - gfs_global"
             },
             "MountingTypeEnum": {
                 "enum": ["unknown", "fixed", "tracking"],

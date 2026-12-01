@@ -7,7 +7,7 @@ from django.utils import timezone
 from pyracast.plants.models import Plant
 from tests.support.domain import NOW
 from tests.support.invariants import stored_again
-from tests.support.series_reads import HOUR, MEMBERS, METHOD, SeriesReads, local_day
+from tests.support.series_reads import HOUR, METHOD, SeriesReads, local_day
 from tests.support.series_reads import series_reads_fixture as series_reads_fixture
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -27,16 +27,16 @@ def test_forecast_uses_the_published_issue_at_each_resolution(
         "version": METHOD.value,
         "issued_at": "2026-11-09T12:00:00Z",
         "slot_at": "2026-11-09T12:00:00Z",
-        "members": MEMBERS,
     }
     assert answer["snapshot_id"] is answer["issuance_id"] is answer["calibration_id"] is None
     assert answer["regional_irradiance"] is answer["production_diagnostic"] is None
     assert issue.payloads is not None
     payload = issue.payloads[str(resolution)]
+    del payload["provenance"]["members"]
     assert answer["result"] == payload
     assert answer["result"]["energy_mwh"] == 24 * 76
     assert len(answer["result"]["intervals"]) == 1440 // resolution
-    assert set(answer["result"]["provenance"]) == {"series", "slot_at", "issued_at", "members"}
+    assert set(answer["result"]["provenance"]) == {"series", "slot_at", "issued_at"}
     assert not {"inputs", "diagnostics", "steps", "mode", "facts"} & keys(answer)
 
 
@@ -83,7 +83,9 @@ def test_past_forecast_keeps_its_saved_scenario_and_today_uses_the_open_outage(
     assert datetime.fromisoformat(past["as_of"]) == issue.cutoff_at
     assert "archived_forecast" in past["result"]["quality_flags"]
     assert issue.outage_scenarios is not None
-    assert past["outage_scenario"] == issue.outage_scenarios["60"]
+    frozen = issue.outage_scenarios["60"]
+    del frozen["result"]["provenance"]["members"]
+    assert past["outage_scenario"] == frozen
     today = series_reads.forecast(0)
     assert datetime.fromisoformat(today["issue"]["issued_at"]).date() == local_day(-1)
     assert today["outage_scenario"]["result"]["energy_mwh"] == 50 * 24
@@ -127,9 +129,6 @@ def test_an_issue_retains_the_configuration_it_was_published_with(
 @pytest.mark.parametrize(
     ("damage", "fault"),
     [
-        ("members", "TypeError"),
-        ("member", "TypeError"),
-        ("unknown_member", "ValueError"),
         ("steps", "TypeError"),
         ("step", "ValueError"),
         ("power", "OverflowError"),
@@ -166,12 +165,6 @@ def test_a_damaged_method_record_is_refused_without_exposing_its_body(
     steps = issue.steps
     operation, _, field = damage.partition(":")
     match operation:
-        case "members":
-            result["provenance"]["members"] = "bad"
-        case "member":
-            result["provenance"]["members"] = [False]
-        case "unknown_member":
-            result["provenance"]["members"] = ["unknown-model"]
         case "steps":
             issue.steps = []
         case "step":

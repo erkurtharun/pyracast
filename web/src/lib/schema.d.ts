@@ -2184,7 +2184,6 @@ export interface components {
             slot_at: string;
             /** Format: date-time */
             issued_at: string;
-            members: components["schemas"]["MembersEnum"][];
         };
         /**
          * @description * `en` - English
@@ -2274,18 +2273,6 @@ export interface components {
                   )
                 | null;
         };
-        /**
-         * @description * `icon_global` - icon_global
-         *     * `ecmwf_ifs025` - ecmwf_ifs025
-         *     * `ecmwf_aifs025_single` - ecmwf_aifs025_single
-         *     * `gfs_global` - gfs_global
-         * @enum {string}
-         */
-        MembersEnum:
-            | "icon_global"
-            | "ecmwf_ifs025"
-            | "ecmwf_aifs025_single"
-            | "gfs_global";
         /**
          * @description * `unknown` - Unknown
          *     * `fixed` - Fixed
