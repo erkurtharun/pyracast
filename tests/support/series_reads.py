@@ -32,7 +32,7 @@ from tests.support.plant_operations import publish_snapshot, snapshot_for
 TODAY = NOW.date()
 HOUR = timedelta(hours=1)
 METHOD = ForecastSeries.OPEN_BLEND_V2
-MEMBERS = [Member.ICON_GLOBAL.value, Member.GFS.value]
+MEMBERS = [member.value for member in Member]
 
 
 def local_day(offset: int) -> date:
