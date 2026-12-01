@@ -167,8 +167,8 @@ def test_retrospective_selection_uses_the_latest_paid_update_on_each_past_day(
 
     expected = {}
     for offset in (-6, -5):
-        series_reads.retrospective(offset, EARLY, calculated_at=NOW + timedelta(seconds=1))
         expected[local_day(offset)] = series_reads.retrospective(offset, LATE)
+        series_reads.retrospective(offset, EARLY, calculated_at=NOW + timedelta(seconds=1))
     series_reads.retrospective(-8, LATE)
     yesterday = series_reads.retrospective(-1, LATE)
     for offset in (0, 1):
