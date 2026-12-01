@@ -7,7 +7,7 @@ from django.utils import timezone
 
 from pyracast.background.failures import log_failure
 from pyracast.forecast_method import method
-from pyracast.forecast_method.contract import DatedFacts, MethodInput, MethodOutput
+from pyracast.forecast_method.contract import DatedFacts, MethodInput, MethodOutput, PlantFacts
 from pyracast.irradiance import local_day_bounds
 from pyracast.plants.forecast_archive import forecast_cutoff
 from pyracast.plants.models import MethodIssue, MethodIssueStatus, PlantConfiguration
@@ -27,12 +27,15 @@ def forecast(version: str, inputs: MethodInput) -> MethodOutput:
     return method.forecast(version, inputs)
 
 
+def site_cutoff(day: date, plant: PlantFacts) -> datetime:
+    daylight = daylight_window(day, plant.timezone, plant.site.latitude, plant.site.longitude)
+    return daylight.windows[0][0] if daylight.windows else local_day_bounds(day, plant.timezone)[0]
+
+
 def _cutoff(day: date, site: WeatherSite, configuration: PlantConfiguration | None) -> datetime:
     if configuration is not None:
         return forecast_cutoff(day, configuration.binding)
-    plant = site.plant
-    daylight = daylight_window(day, plant.timezone, plant.site.latitude, plant.site.longitude)
-    return daylight.windows[0][0] if daylight.windows else local_day_bounds(day, plant.timezone)[0]
+    return site_cutoff(day, site.plant)
 
 
 def _row(

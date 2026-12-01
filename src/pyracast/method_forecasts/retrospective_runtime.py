@@ -77,6 +77,7 @@ def compute_retrospective(
     reason = None
     for row in rows:
         row.origin = MethodIssueOrigin.RETROSPECTIVE
+        row.cutoff_at = issue.site_cutoff(row.target_date, site.plant)
         row.diagnostics["configuration_assumed"] = assumed
         if row.status != MethodIssueStatus.ISSUED:
             reason = MethodIssueStatus(row.status)

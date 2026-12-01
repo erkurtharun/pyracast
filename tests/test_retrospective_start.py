@@ -17,7 +17,13 @@ from pyracast.errors import (
 )
 from pyracast.forecasts.models import CollectionSchedule
 from pyracast.local_time import local_slot
-from pyracast.plants.models import MethodIssueOrigin, MountingType, Plant, PlantConfiguration
+from pyracast.plants.models import (
+    MethodIssue,
+    MethodIssueOrigin,
+    MountingType,
+    Plant,
+    PlantConfiguration,
+)
 from pyracast.regions.models import Region
 from pyracast.trash import trash_region
 from tests.support.concurrency import (
@@ -72,7 +78,7 @@ def test_the_period_ends_before_live_work_and_starts_after_weather_and_meter_his
 
 
 @pytest.mark.parametrize(
-    "missing", ["facts", "configuration", "tracking", "collecting", "days", "active"]
+    "missing", ["facts", "configuration", "tracking", "collecting", "times", "days", "active"]
 )
 def test_the_period_requires_an_active_collecting_tracking_plant_with_eligible_days(
     monkeypatch: pytest.MonkeyPatch, missing: str
@@ -82,7 +88,9 @@ def test_the_period_requires_an_active_collecting_tracking_plant_with_eligible_d
     if missing == "facts":
         _, plant = neutral_plant(monkeypatch)
     else:
-        system, plant, _ = retrospective_plant(monkeypatch)
+        system, plant, _ = retrospective_plant(
+            monkeypatch, times=() if missing == "times" else TIMES
+        )
         if missing == "configuration":
             Plant.objects.filter(pk=plant.pk).update(current_configuration=None)
         elif missing == "tracking":
@@ -94,10 +102,39 @@ def test_the_period_requires_an_active_collecting_tracking_plant_with_eligible_d
             CollectionSchedule.objects.filter(region=system.region).update(enabled=False)
         elif missing == "days":
             pending_slot(plant, datetime(2026, 4, 3, 6, 50, tzinfo=UTC))
-        else:
+        elif missing == "active":
             trash_region(system.member, system.tenant.pk, system.region.pk)
     plant.refresh_from_db()
     assert computable_period(plant, NOW) is None
+
+
+def test_the_page_has_no_period_and_is_unsettled_without_update_times(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pyracast.method_forecasts.retrospective import retrospective_page
+
+    system, _, _ = retrospective_plant(monkeypatch, times=())
+    with read_snapshot():
+        page = retrospective_page(system.region.pk, NOW)
+    assert page is not None
+    assert (page.period, page.default_times, page.settled) == (None, (), False)
+
+
+def test_start_without_update_times_refuses_the_days_without_storing_work(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pyracast.method_forecasts.models import RetrospectiveRequest, RetrospectiveUnit
+    from pyracast.method_forecasts.retrospective import start_retrospective
+
+    system, _, facts = retrospective_plant(monkeypatch, times=())
+    with pytest.raises(DomainError) as error:
+        start_retrospective(
+            system.admin, system.region.pk, DAY, DAY, TIMES, expected_facts=facts.pk, now=NOW
+        )
+    assert (error.value.code, error.value.field) == (ErrorCode.DATE_OUT_OF_RANGE, "first_day")
+    assert not RetrospectiveRequest.objects.exists()
+    assert not RetrospectiveUnit.objects.exists()
+    assert not MethodIssue.objects.exists()
 
 
 @pytest.mark.parametrize("role", ["viewer", "administrator", "staff", "inactive"])
@@ -245,6 +282,17 @@ def test_start_pins_its_own_facts_and_marks_held_updates_done(
         (DAY, early, "done" if all_held else "pending", "already_there" if all_held else ""),
         (DAY, SLOT, "done", "already_there"),
     ]
+
+
+def test_start_stores_update_times_in_ascending_order(monkeypatch: pytest.MonkeyPatch) -> None:
+    from pyracast.method_forecasts.retrospective import start_retrospective
+
+    system, _, facts = retrospective_plant(monkeypatch)
+    request = start_retrospective(
+        system.admin, system.region.pk, DAY, DAY, TIMES[::-1], expected_facts=facts.pk, now=NOW
+    )
+    request.refresh_from_db()
+    assert request.times == ["08:50", "09:50"]
 
 
 def test_a_missing_wall_time_has_no_unit(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -460,6 +508,61 @@ def test_page_shows_progress_and_reasons_for_recent_requests_without_forecast_va
     data = repr(asdict(page))
     assert "steps" not in data
     assert "energy_mwh" not in data
+
+
+@pytest.mark.parametrize(
+    ("reason", "revise_facts", "default"),
+    [
+        pytest.param(None, False, "08:50", id="later-time-settled"),
+        pytest.param("attempts_exhausted", False, "09:50", id="attempts-exhausted"),
+        pytest.param("too_few_members", True, "09:50", id="older-facts"),
+    ],
+)
+def test_the_page_defaults_to_the_latest_unsettled_time(
+    monkeypatch: pytest.MonkeyPatch, reason: str | None, revise_facts: bool, default: str
+) -> None:
+    from pyracast.method_forecasts.retrospective import (
+        Period,
+        retrospective_page,
+        start_retrospective,
+    )
+
+    system, plant, facts = retrospective_plant(monkeypatch)
+    day = date(2026, 4, 4)
+    zone = ZoneInfo(system.region.timezone)
+    next_early = local_slot(day, TIMES[0], zone)
+    assert next_early is not None
+    pending_slot(plant, next_early)
+    early = next_early - timedelta(days=1)
+    if reason is None:
+        held_issue(facts, day=day, slot=early + timedelta(hours=1))
+    else:
+        held_issue(facts, day=day, slot=early)
+        request = start_retrospective(
+            system.admin, system.region.pk, day, day, TIMES[1:], expected_facts=facts.pk, now=NOW
+        )
+        request.units.update(status="done", outcome="not_computed", reason=reason, finished_at=NOW)
+        request.status = "finished"
+        request.finished_at = NOW
+        request.save(update_fields=("status", "finished_at"))
+    checked_at = NOW + timedelta(seconds=1)
+    if revise_facts:
+        facts = type(facts).objects.create(
+            plant=plant,
+            revision=2,
+            altitude_m=facts.altitude_m,
+            history_from=facts.history_from,
+            facts=facts.facts,
+            recorded_at=checked_at,
+            actor=system.admin,
+            reason="Revise the plant facts",
+        )
+    with read_snapshot():
+        page = retrospective_page(system.region.pk, checked_at)
+    assert page is not None
+    assert page.period == Period(day, day, TIMES)
+    assert page.expected_facts == facts.pk
+    assert (page.default_times, page.settled) == ((default,), False)
 
 
 def test_a_region_without_enrolled_work_has_no_calculable_period(

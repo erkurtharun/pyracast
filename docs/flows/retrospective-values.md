@@ -23,12 +23,12 @@ to use live issues.
 
 ## Eligibility and inputs
 
-The plant needs a current tracking configuration and collection eligibility. The
-period starts on the later of 2026-04-04 and 60 days after the recorded history start. It
-ends by yesterday, before the first live issued target day. Every scheduled slot for an
-eligible day must be strictly before the first live method job, or before the latest facts
-revision if no job exists. Requests allow up to 1,000 day and time combinations. A local
-time skipped by a clock change creates no unit.
+The plant needs a current tracking configuration, collection eligibility and at least one
+scheduled update time. The period starts on the later of 2026-04-04 and 60 days after the
+recorded history start. It ends by yesterday, before the first live issued target day. Every
+scheduled slot for an eligible day must be strictly before the first live method job, or before
+the latest facts revision if no job exists. Requests store update times in ascending order and
+allow up to 1,000 day and time combinations. A local time skipped by a clock change creates no unit.
 
 The request creation time bounds stored weather acquisitions and meter and outage evidence.
 Target weather uses the same gate runs and fallbacks as a live issue, with the usual publication
@@ -37,7 +37,8 @@ plant's data connection, with outages applied at the request vintage and hours e
 midnight at the start of the slot day. This includes data through two days before the target.
 The unit uses the pinned facts and the newest configuration available by the slot. If that
 configuration is missing, it uses the earliest one available when the request started and
-records `configuration_assumed`. The site is the approved region location at run time.
+records `configuration_assumed`. The site is the approved region location at run time and sets
+the cutoff at first daylight or, when there is no daylight, local midnight.
 
 ## Data and failure paths
 

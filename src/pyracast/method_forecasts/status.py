@@ -169,6 +169,7 @@ def _stored_lines(plant: Plant, slots: Sequence[Slot]) -> Iterator[dict[str, obj
         if row is None:
             yield _line(slot, None, reasons.get(slot), None)
         else:
+            row.facts.plant = plant
             replay = _replay((row,))
             yield _line(slot, row, None, replay["inputs"], replay["digests_equal"])
 

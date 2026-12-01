@@ -1,7 +1,4 @@
-import asyncio
 import json
-import os
-import sys
 from datetime import datetime, timedelta
 from io import StringIO
 from typing import Any
@@ -10,7 +7,6 @@ import pytest
 from django.conf import LazySettings
 from django.core.management import call_command
 from django.core.management.base import CommandError
-from django.db import connection
 
 from pyracast.hosted_weather.models import HostedRun
 from pyracast.plants.models import MethodIssue, PlantMethodFacts
@@ -26,22 +22,6 @@ from tests.support.retrospective import (
 )
 
 pytestmark = pytest.mark.django_db(transaction=True)
-
-
-async def command_process(*options: str) -> tuple[int | None, str, str]:
-    process = await asyncio.create_subprocess_exec(
-        sys.executable,
-        "-m",
-        "django",
-        "forecast_method_status",
-        "--settings=tests.settings",
-        *options,
-        env={**os.environ, "PGDATABASE": str(connection.settings_dict["NAME"])},
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
-    )
-    stdout, stderr = await process.communicate()
-    return process.returncode, stdout.decode(), stderr.decode()
 
 
 def lines(username: str, facts: PlantMethodFacts, *options: str) -> list[dict[str, Any]]:
@@ -98,32 +78,19 @@ def test_trial_computes_the_same_retrospective_day_without_storing_any_rows(
     assert trial["diagnostics"]["method"] == row.diagnostics["method"]
 
 
-@pytest.mark.parametrize(
-    ("case", "message"),
-    [
-        ("actor", "An active platform administrator is required."),
-        ("export", "--retrospective cannot be combined with --export-inputs."),
-        ("period", "The requested days are outside the retrospective period."),
-    ],
-)
-def test_retrospective_command_refuses_unauthorized_or_invalid_requests(
-    monkeypatch: pytest.MonkeyPatch, case: str, message: str
+def test_retrospective_command_requires_an_active_platform_administrator(
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, _, facts = retrospective_plant(monkeypatch)
-    user = system.member if case == "actor" else system.admin
-    day = "2099-01-01" if case == "period" else DAY.isoformat()
-    args: tuple[str, ...] = ("--retrospective", "trial", "--from", day, "--to", day)
-    if case == "export":
-        args += ("--export-inputs", SLOT.isoformat())
-    exit_code, stdout, stderr = asyncio.run(
-        command_process("--username", user.username, "--plant-id", str(facts.plant_id), *args)
-    )
-    assert exit_code == 2
-    assert stderr.strip() == f"CommandError: {message}"
-    assert stdout == ""
-
     from pyracast.method_forecasts.models import RetrospectiveRequest, RetrospectiveUnit
 
+    system, _, facts = retrospective_plant(monkeypatch)
+    day = DAY.isoformat()
+    with pytest.raises(CommandError) as error:
+        lines(system.member.username, facts, "--retrospective", "trial", "--from", day, "--to", day)
+    assert (error.value.returncode, str(error.value)) == (
+        2,
+        "An active platform administrator is required.",
+    )
     assert not MethodIssue.objects.exists()
     assert not RetrospectiveRequest.objects.exists()
     assert not RetrospectiveUnit.objects.exists()
@@ -251,6 +218,19 @@ def test_retrospective_options_refuse_before_computing(
     with pytest.raises(CommandError) as error:
         lines(system.admin.username, facts, *options)
     assert (error.value.returncode, str(error.value)) == (2, message)
+
+
+def test_the_command_refuses_the_days_without_scheduled_update_times(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, _, facts = retrospective_plant(monkeypatch, times=())
+    day = DAY.isoformat()
+    with pytest.raises(CommandError) as error:
+        lines(system.admin.username, facts, "--retrospective", "trial", "--from", day, "--to", day)
+    assert (error.value.returncode, str(error.value)) == (
+        2,
+        "The requested days are outside the retrospective period.",
+    )
 
 
 def test_the_command_refuses_more_updates_than_a_request_can_hold(

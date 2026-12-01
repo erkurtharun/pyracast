@@ -17,6 +17,7 @@ from pyracast.plants.models import (
     PlantConfiguration,
     ProductionObservation,
 )
+from pyracast.solar import daylight_window
 from pyracast.trash import trash_region
 from tests.support.concurrency import committed_elsewhere
 from tests.support.method_issues import (
@@ -25,6 +26,7 @@ from tests.support.method_issues import (
     recorded_access,
     weather_transport,
 )
+from tests.support.provider_snapshot_restore import replacement_binding
 from tests.support.retrospective import (
     DAY,
     NOW,
@@ -170,6 +172,48 @@ def test_the_last_unit_records_one_day_and_finishes_the_request_atomically(
     assert row.diagnostics["configuration_assumed"] is assumed
     deliver_retrospective_unit(unit.pk)
     assert list(MethodIssue.objects.values_list("pk", flat=True)) == [row.pk]
+
+
+def test_a_stored_issue_uses_first_daylight_at_the_site_in_force_at_delivery(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings
+) -> None:
+    from pyracast.method_forecasts.retrospective_runtime import deliver_retrospective_unit
+
+    system, plant, facts = retrospective_plant(monkeypatch)
+    historical = plant.current_configuration
+    assert historical is not None
+    system.binding.refresh_from_db()
+    binding = replacement_binding(system, approved_at=NOW)
+    system.binding.latitude = 34.05
+    system.binding.longitude = -118.24
+    system.binding.timezone = "America/Los_Angeles"
+    system.binding.save(update_fields=("latitude", "longitude", "timezone"))
+    plant.current_configuration = PlantConfiguration.objects.create(
+        plant=plant,
+        region=system.region,
+        binding=binding,
+        revision=historical.revision + 1,
+        mounting_type=MountingType.TRACKING,
+        dc_capacity_mw=historical.dc_capacity_mw,
+        export_limit_mw=historical.export_limit_mw,
+        created_by=system.member,
+    )
+    plant.save(update_fields=("current_configuration",))
+
+    recorded_access(monkeypatch, settings)
+    fake_version(monkeypatch)
+    request = start(system, facts)
+    deliver_retrospective_unit(request.units.get().pk)
+
+    row = MethodIssue.objects.get(plant=plant)
+    daylight = daylight_window(
+        DAY, system.region.timezone, system.region.latitude, system.region.longitude
+    )
+    assert (row.configuration_id, row.status, row.cutoff_at) == (
+        historical.pk,
+        "issued",
+        daylight.windows[0][0],
+    )
 
 
 @pytest.mark.parametrize(

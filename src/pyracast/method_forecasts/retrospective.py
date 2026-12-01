@@ -73,7 +73,7 @@ def _period(plant: Plant, now: datetime, facts: PlantMethodFacts) -> Period | No
         return None
     region = plant.region
     gate = collection_gate(region, CollectionSchedule.objects.filter(region=region).first())
-    if not isinstance(gate, Collecting):
+    if not isinstance(gate, Collecting) or not gate.timing.times:
         return None
 
     zone = ZoneInfo(region.timezone)
@@ -224,7 +224,7 @@ def start_retrospective(
                 actor=actor,
                 first_day=first,
                 last_day=last,
-                times=list(times),
+                times=sorted(times),
                 created_at=now,
                 status=RequestStatus.FINISHED if finished else RequestStatus.OPEN,
                 finished_at=now if finished else None,
