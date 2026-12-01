@@ -45,8 +45,8 @@ equivalence to Solcast, and no interval or daily accuracy is claimed without mat
 
 ## Open-Meteo inputs
 
-The Open-Meteo client fetches one model, one point and one window of UTC hour starts. Forecast
-jobs and customer forecasts do not use these inputs yet.
+The Open-Meteo client fetches one model, one point and one window of UTC hour starts.
+Method jobs use these inputs to produce issues for their two target days.
 
 | Provider variable | Unit | Kind |
 | --- | --- | --- |
@@ -526,12 +526,14 @@ forecast screen uses (`manual-over-settlement-over-provisional-hour-v2`, complet
 coverage required; a day resting on real-time readings is marked), and each day's figure is the
 one the forecast screen shows for that day and source, at 60 minutes:
 
-- `forecast`: the best forecast (the screen's "Best forecast" choice): among every forecast saved
+- `forecast` on Solcast: the best forecast (the screen's "Best forecast" choice): among every forecast saved
   for the day before its sunrise, the approval fetch included, the one whose daylight total is
   nearest to the actual production, the later fetch on a tie. A day without a saved forecast is
   `forecast_not_available`; a day whose saved forecasts are all unreadable, or none has a complete
   daylight total, is `invalid_forecast_data`. The screen's Automatic choice uses the day-ahead rule
   (nearest among the forecasts fetched since the previous day's sunrise, not by the approval job).
+- `forecast` on a method series uses the published issue of that day. Best forecast and Automatic show
+  the same issue. The complete daylight total supplies the comparison figure.
 - `satellite`: the satellite data of the day, calibrated with the activated calibration whose
   training period had begun by that day (as the forecast screen shows it).
 

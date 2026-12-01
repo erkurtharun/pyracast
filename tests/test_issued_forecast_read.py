@@ -4,7 +4,9 @@ from typing import Any
 import pytest
 from django.utils import timezone
 
+from pyracast.plants.models import Plant
 from tests.support.domain import NOW
+from tests.support.invariants import stored_again
 from tests.support.series_reads import HOUR, MEMBERS, METHOD, SeriesReads, local_day
 from tests.support.series_reads import series_reads_fixture as series_reads_fixture
 
@@ -29,6 +31,7 @@ def test_forecast_uses_the_published_issue_at_each_resolution(
     }
     assert answer["snapshot_id"] is answer["issuance_id"] is answer["calibration_id"] is None
     assert answer["regional_irradiance"] is answer["production_diagnostic"] is None
+    assert issue.payloads is not None
     payload = issue.payloads[str(resolution)]
     assert answer["result"] == payload
     assert answer["result"]["energy_mwh"] == 24 * 76
@@ -77,6 +80,7 @@ def test_past_forecast_keeps_its_saved_scenario_and_today_uses_the_open_outage(
     assert past["freshness"] == "archived"
     assert datetime.fromisoformat(past["as_of"]) == issue.cutoff_at
     assert "archived_forecast" in past["result"]["quality_flags"]
+    assert issue.outage_scenarios is not None
     assert past["outage_scenario"] == issue.outage_scenarios["60"]
     today = series_reads.forecast(0)
     assert datetime.fromisoformat(today["issue"]["issued_at"]).date() == local_day(-1)
@@ -104,3 +108,59 @@ def test_days_beyond_the_issue_horizon_show_no_forecast(series_reads: SeriesRead
     day = series_reads.forecast(3)
     assert day["freshness"] == "missing"
     assert day["result"] is day["issue"] is None
+
+
+def test_an_issue_retains_the_configuration_it_was_published_with(
+    series_reads: SeriesReads,
+) -> None:
+    issue = series_reads.issue(1)
+    series_reads.publish(1)
+    Plant.objects.filter(pk=series_reads.plant.pk).update(current_configuration=None)
+
+    answer = series_reads.forecast(1)
+    assert answer["configuration_id"] == issue.configuration_id
+    assert "previous_configuration" in answer["result"]["quality_flags"]
+
+
+@pytest.mark.parametrize(
+    ("damage", "fault"),
+    [
+        ("members", "TypeError"),
+        ("member", "TypeError"),
+        ("steps", "TypeError"),
+        ("step", "ValueError"),
+        ("power", "OverflowError"),
+    ],
+)
+def test_a_damaged_method_record_is_refused_without_exposing_its_body(
+    series_reads: SeriesReads, damage: str, fault: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    issue = series_reads.issue(1)
+    series_reads.publish(1)
+    if damage in {"members", "member"}:
+        assert issue.payloads is not None
+        issue.payloads["60"]["provenance"]["members"] = "bad" if damage == "members" else [False]
+    elif damage == "steps":
+        issue.steps = []
+    elif damage == "step":
+        assert issue.steps is not None
+        issue.steps[0]["end"] = issue.steps[0]["start"]
+    else:
+        assert issue.steps is not None
+        issue.steps[0]["power_mw"] = 10**400
+        series_reads.outage()
+    stored_again(issue)
+
+    response = series_reads.client.get(
+        series_reads.path("forecast"),
+        {"date": local_day(1).isoformat(), "resolution_minutes": "60"},
+    )
+    assert response.status_code == 400
+    assert response.json()["code"] == "calculation_out_of_range"
+    assert [
+        record.getMessage().split("record=")[-1]
+        for record in caplog.records
+        if "forecast_read_fault" in record.getMessage()
+    ] == [
+        f"method_issue:{issue.pk} error={fault}",
+    ]

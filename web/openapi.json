@@ -6101,6 +6101,9 @@
                         ],
                         "nullable": true
                     },
+                    "calibration_scope": {
+                        "$ref": "#/components/schemas/CalibrationScopeEnum"
+                    },
                     "last_attempt": {
                         "allOf": [
                             {
@@ -6112,6 +6115,7 @@
                 },
                 "required": [
                     "authorized",
+                    "calibration_scope",
                     "configuration_current",
                     "configuration_id",
                     "current_calibration",
@@ -6278,6 +6282,11 @@
                     "window_end",
                     "window_start"
                 ]
+            },
+            "CalibrationScopeEnum": {
+                "enum": ["forecasts_and_satellite_data", "satellite_data"],
+                "type": "string",
+                "description": "* `forecasts_and_satellite_data` - forecasts_and_satellite_data\n* `satellite_data` - satellite_data"
             },
             "CalibrationStatusEnum": {
                 "enum": [
@@ -7621,6 +7630,14 @@
                         "format": "date-time",
                         "nullable": true
                     },
+                    "issue": {
+                        "allOf": [
+                            {
+                                "$ref": "#/components/schemas/IssueOutput"
+                            }
+                        ],
+                        "nullable": true
+                    },
                     "total_mwh": {
                         "type": "number",
                         "format": "double",
@@ -8747,6 +8764,29 @@
                     }
                 }
             },
+            "IssueOutput": {
+                "type": "object",
+                "properties": {
+                    "version": {
+                        "$ref": "#/components/schemas/VersionEnum"
+                    },
+                    "slot_at": {
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    "issued_at": {
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    "members": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/MembersEnum"
+                        }
+                    }
+                },
+                "required": ["issued_at", "members", "slot_at", "version"]
+            },
             "LanguageEnum": {
                 "enum": ["en", "tr"],
                 "type": "string",
@@ -8968,6 +9008,16 @@
                     }
                 },
                 "required": ["address", "memberships", "role"]
+            },
+            "MembersEnum": {
+                "enum": [
+                    "icon_global",
+                    "ecmwf_ifs025",
+                    "ecmwf_aifs025_single",
+                    "gfs_global"
+                ],
+                "type": "string",
+                "description": "* `icon_global` - icon_global\n* `ecmwf_ifs025` - ecmwf_ifs025\n* `ecmwf_aifs025_single` - ecmwf_aifs025_single\n* `gfs_global` - gfs_global"
             },
             "MountingTypeEnum": {
                 "enum": ["unknown", "fixed", "tracking"],
@@ -9433,6 +9483,14 @@
                         "type": "integer",
                         "nullable": true
                     },
+                    "issue": {
+                        "allOf": [
+                            {
+                                "$ref": "#/components/schemas/IssueOutput"
+                            }
+                        ],
+                        "nullable": true
+                    },
                     "measured_energy_mwh": {
                         "type": "number",
                         "format": "double",
@@ -9695,6 +9753,14 @@
                     },
                     "snapshot_id": {
                         "type": "integer",
+                        "nullable": true
+                    },
+                    "issue": {
+                        "allOf": [
+                            {
+                                "$ref": "#/components/schemas/IssueOutput"
+                            }
+                        ],
                         "nullable": true
                     },
                     "result": {
@@ -11979,6 +12045,11 @@
                     }
                 },
                 "required": ["id", "name"]
+            },
+            "VersionEnum": {
+                "enum": ["open-blend-v2"],
+                "type": "string",
+                "description": "* `open-blend-v2` - open-blend-v2"
             },
             "VintageOutput": {
                 "type": "object",

@@ -83,6 +83,10 @@ sequenceDiagram
 
 ## Rules and invariants
 
+- The selected factor applies to satellite data and the Solcast series. See
+  [automatic calibration](calibration-automation.md) for the scope returned for the plant's
+  current local day.
+
 - Lock order is tenant, region, plant, as in `set_calibration_automation`; the automation change shares the transaction and rolls back with any later guard failure. A run may only replace the activation that was latest for its configuration when it was requested (`comparison_activation_id`). Any later activation or reset makes every other ready run permanently non-activatable (`incumbent_changed`). Manual activation skips the automatic promotion thresholds (30 matched days, 1% margin, holdout age); only `activation_blocker` applies.
 - `activation_blocker` first checks configuration and production-source identity. If the latest activation already selects the run, it returns no blocker. Otherwise it checks excluded outage periods, the incumbent and `_activatable`, in that order. A transfer family counts as the same for any tracker geometry version of a tracking plant. The run read model shows the same blocker and offers to request the run's window when `request_calibration` would accept it.
 - Re-activating the latest run passes the configuration and production-source checks and returns the existing activation row (200), even when its outage evidence changed. Repeating a reset also returns the existing row. Both operations call `set_automation_state`. A first reset writes a baseline row. Activation belongs to a configuration, so a revised configuration runs at factor 1 until one of its own runs is activated.

@@ -193,6 +193,7 @@ PLANT_ENVELOPE = ENVELOPE | {
     "as_of",
     "configuration_id",
     "calibration_id",
+    "issue",
     "regional_irradiance",
     "outage_scenario",
     "production_diagnostic",
@@ -218,6 +219,7 @@ def test_each_forecast_read_sends_exactly_its_envelope(monkeypatch: pytest.Monke
     declared = PLANT_ENVELOPE | {"issuance_id", "snapshot_id"}
     assert set(issued) == set(archived) == declared
     assert PLANT_ENVELOPE <= set(plant_actuals) <= declared
+    assert issued["issue"] is archived["issue"] is plant_actuals["issue"] is None
     assert archived["snapshot_id"] == snapshot.pk
 
 

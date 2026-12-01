@@ -22,6 +22,7 @@ from pyracast.api.serializers import (
 )
 from pyracast.change_requests.models import ProductionChangeAction
 from pyracast.errors import ENTER_A_VALUE, UNEXPECTED, ErrorCode
+from pyracast.forecast_method.contract import Member
 from pyracast.forecasts.outlook import SOURCES
 from pyracast.forecasts.selection import REQUESTED_MODES
 from pyracast.plants.activation import ActivationBlocker, SelectionState, selection_state
@@ -32,6 +33,7 @@ from pyracast.plants.models import (
     CalibrationAssessment,
     CalibrationError,
     CalibrationRun,
+    ForecastSeries,
     MeasurementBasis,
     MountingType,
     ObservationQuality,
@@ -333,12 +335,22 @@ class PerformanceQuery(InputSerializer):
     data_source = SingleChoice(choices=SOURCES, default="forecast")
 
 
+class IssueOutput(serializers.Serializer[Any]):
+    version = serializers.ChoiceField(
+        choices=tuple(series for series in ForecastSeries if series is not ForecastSeries.SOLCAST)
+    )
+    slot_at = serializers.DateTimeField()
+    issued_at = serializers.DateTimeField()
+    members = serializers.ListField(child=serializers.ChoiceField(choices=list(Member)))
+
+
 class PerformanceDay(serializers.Serializer[dict[str, Any]]):
     date = serializers.DateField()
     status = serializers.ChoiceField(choices=("matched", "missing"))
     reason = serializers.ChoiceField(choices=DayReason.choices, allow_null=True)
     forecast_id = serializers.IntegerField(allow_null=True)
     calibration_id = serializers.IntegerField(allow_null=True)
+    issue = IssueOutput(allow_null=True, default=None)
     measured_energy_mwh = serializers.FloatField(allow_null=True)
     predicted_energy_mwh = serializers.FloatField(allow_null=True)
     error_mwh = serializers.FloatField(allow_null=True)
@@ -547,6 +559,9 @@ class CalibrationAutomationOutput(serializers.Serializer[dict[str, Any]]):
     next_check_at = serializers.DateTimeField(allow_null=True)
     disabled_cause = serializers.ChoiceField(choices=AutomationCause.choices, allow_null=True)
     current_calibration = CurrentCalibrationOutput(allow_null=True)
+    calibration_scope = serializers.ChoiceField(
+        choices=("forecasts_and_satellite_data", "satellite_data")
+    )
     last_attempt = AutomaticCalibrationAttemptOutput(allow_null=True)
 
 
@@ -662,6 +677,7 @@ class PlantForecastOutput(SelectedForecastEnvelope):
     calibration_id = serializers.IntegerField(allow_null=True)
     issuance_id = serializers.IntegerField(allow_null=True, required=False)
     snapshot_id = serializers.IntegerField(allow_null=True, required=False)
+    issue = IssueOutput(allow_null=True, default=None)
     result = PlantForecastResultField(allow_null=True)
     regional_irradiance = IrradianceSummaryField(allow_null=True)
     outage_scenario = OutageScenarioField(allow_null=True, default=None)
@@ -702,6 +718,7 @@ class ForecastDayOutput(ForecastEnvelope):
         choices=DayUnavailableReason.choices, allow_null=True
     )
     collected_at = serializers.DateTimeField(allow_null=True)
+    issue = IssueOutput(allow_null=True, default=None)
     total_mwh = serializers.FloatField(allow_null=True)
 
     def get_fields(self) -> dict[str, serializers.Field[Any, Any, Any, Any]]:

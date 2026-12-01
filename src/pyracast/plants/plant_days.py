@@ -12,6 +12,8 @@ from pyracast.db import read_snapshot
 from pyracast.errors import DomainError, ErrorCode
 from pyracast.forecasts.faults import DamagedStoredDataError, log_fault, stored_data
 from pyracast.plants.history import automatic_outlook
+from pyracast.plants.issued_forecasts import MethodDay, method_days
+from pyracast.plants.method_outlook import Issue
 from pyracast.plants.models import Plant
 from pyracast.plants.production import (
     NativeProduction,
@@ -63,6 +65,7 @@ class ForecastDay:
     partial: bool
     affected: Affected | None
     rows: tuple[ForecastRow, ...]
+    issue: Issue | None = None
 
 
 @dataclass(frozen=True)
@@ -102,22 +105,32 @@ def plant_days(actor: User, tenant_id: int, region_id: int, plant_id: int) -> Pl
         plant.region = region
         now = timezone.now()
         today = now.astimezone(ZoneInfo(region.timezone)).date()
+        first = today - timedelta(days=FORECAST_DAYS_BEFORE)
+        last = today + timedelta(days=FORECAST_DAYS_AFTER)
+        selections = method_days(plant.pk, first, last, now)
         return PlantDays(
             plant_id=plant.pk,
             name=plant.name,
             today=today,
             forecast=tuple(
-                _forecast_day(plant, today + timedelta(days=offset), now)
-                for offset in range(-FORECAST_DAYS_BEFORE, FORECAST_DAYS_AFTER + 1)
+                _forecast_day(plant, first + timedelta(days=offset), now, selections)
+                for offset in range((last - first).days + 1)
             ),
             production=_production_days(plant, today, now),
         )
 
 
-def _forecast_day(plant: Plant, day: date, now: datetime) -> ForecastDay:
+def _forecast_day(
+    plant: Plant, day: date, now: datetime, selections: dict[date, MethodDay]
+) -> ForecastDay:
     try:
         with stored_data("plant", plant.pk, day, "days"):
-            outlook = cast(dict[str, Any], automatic_outlook(plant, day, RESOLUTION_MINUTES, now))
+            outlook = cast(
+                dict[str, Any],
+                automatic_outlook(
+                    plant, day, RESOLUTION_MINUTES, now, method_selections=selections
+                ),
+            )
     except DomainError as refusal:
         if refusal.code != ErrorCode.CALCULATION_OUT_OF_RANGE:
             raise
@@ -128,6 +141,7 @@ def _forecast_day(plant: Plant, day: date, now: datetime) -> ForecastDay:
 def _projected(day: date, outlook: dict[str, Any]) -> ForecastDay:
     result: dict[str, Any] | None = outlook["result"]
     scenario: dict[str, Any] | None = outlook["outage_scenario"]
+    issue: Issue | None = outlook.get("issue")
     total, partial = _energy(result)
     return ForecastDay(
         date=day,
@@ -137,11 +151,12 @@ def _projected(day: date, outlook: dict[str, Any]) -> ForecastDay:
         freshness=outlook["freshness"],
         stale_reason=outlook["stale_reason"],
         unavailable_reason=outlook["unavailable_reason"],
-        collected_at=_collected_at(result),
+        collected_at=issue.issued_at if issue is not None else _collected_at(result),
         total_mwh=total,
         partial=partial,
         affected=_affected(scenario),
         rows=_forecast_rows(result, scenario, mixed=outlook["source_kind"] == "mixed"),
+        issue=issue,
     )
 
 

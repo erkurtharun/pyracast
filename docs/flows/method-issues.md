@@ -2,7 +2,8 @@
 
 Enrolled plants use their existing collection schedule to compute and retain forecasts for the
 next two local days. The worker records one immutable result or failure per version, slot and
-target day. Forecast emails use Solcast until a method series is published for a day.
+target day. Generation, saved days and Comparison use the series published for each date.
+Forecast emails use Solcast until a method series is published for a day.
 
 ## Entry points
 
@@ -73,6 +74,9 @@ worker locks the tenant, region, plant and job before claiming or writing an iss
   reading at a scheduled send. A failed or free issue leaves older eligible issues available.
   A method day with zero eligible issues carries an empty result for that series. An issue is
   stale when its age exceeds 24 hours at the earlier of the read time and the cutoff.
+- Generation, the days response and Comparison use the shared selector. The days response
+  supplies the saved offline figures. Calibration status uses the range accessor for the
+  current local day.
 - The forecast email reads each day's published series. On method days it caps issue selection at
   the send slot and the preparation deadline, and uses the issue's saved 60-minute figures. The
   delivery stores the issue selected for tomorrow. See [reminder delivery](reminder-delivery.md).

@@ -69,9 +69,7 @@ def stable_workbook(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(excel.ExcelWriter, "write_data", write)
 
 
-def customer_results(
-    client: Client, path: str, delivery_id: int, *, include_mail: bool
-) -> tuple[bytes, ...]:
+def customer_results(client: Client, path: str) -> tuple[bytes, ...]:
     outcomes = [
         client.get(
             f"{path}/forecast/",
@@ -86,9 +84,10 @@ def customer_results(
     outcomes += [client.get(f"{path}/days/"), client.get(f"{path}/performance/")]
     assert [response.status_code for response in outcomes] == [200] * len(outcomes)
     assert all(response.json() for response in outcomes)
-    if not include_mail:
-        return tuple(response.content for response in outcomes)
+    return tuple(response.content for response in outcomes)
 
+
+def prepared_message(delivery_id: int) -> bytes:
     with transaction.atomic():
         delivery = NotificationDelivery.objects.get(pk=delivery_id)
         assert delivery.prepared_message is None
@@ -99,7 +98,7 @@ def customer_results(
         assert payload is not None
         message = json.dumps(payload, sort_keys=True).encode()
         transaction.set_rollback(True)
-    return (*(response.content for response in outcomes), message)
+    return message
 
 
 @pytest.mark.parametrize(
@@ -119,7 +118,7 @@ def customer_results(
         "published-later",
     ],
 )
-def test_customer_lookups_and_prepared_mail_use_the_same_existing_forecasts(
+def test_unpublished_issues_leave_customer_reads_and_prepared_mail_unchanged(
     client: Client,
     monkeypatch: pytest.MonkeyPatch,
     store_shadow_issues: bool,
@@ -154,7 +153,8 @@ def test_customer_lookups_and_prepared_mail_use_the_same_existing_forecasts(
     client.force_login(system.member)
     path = f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}/plants/{plant.pk}"
     include_mail = publish_offset not in (0, 1)
-    before = customer_results(client, path, delivery.pk, include_mail=include_mail)
+    before = customer_results(client, path) if publish_offset is None else ()
+    mail_before = prepared_message(delivery.pk) if include_mail else b""
 
     if store_shadow_issues:
         facts = enroll(system, plant, monkeypatch, at=SLOT - timedelta(days=1))
@@ -192,10 +192,13 @@ def test_customer_lookups_and_prepared_mail_use_the_same_existing_forecasts(
             reason="Publish the new series",
         )
 
-    assert customer_results(client, path, delivery.pk, include_mail=include_mail) == before
+    if publish_offset is None:
+        assert customer_results(client, path) == before
+    if include_mail:
+        assert prepared_message(delivery.pk) == mail_before
 
 
-def test_only_forecast_email_reads_published_method_issues_for_customers() -> None:
+def test_customer_reads_and_forecast_email_use_only_the_shared_forecast_selector() -> None:
     from pyracast.plants.models import MethodIssue, PlantMethodFacts
 
     package = Path(__file__).resolve().parents[1] / "src" / "pyracast"
@@ -222,8 +225,17 @@ def test_only_forecast_email_reads_published_method_issues_for_customers() -> No
             continue
         tree = ast.parse(source.read_bytes(), filename=str(relative))
         allowed = {
-            "plants/issued_forecasts.py": {"MethodIssue"} | selectors,
-            "plants/published_series.py": {"PublishedSeries", "published_series_by_day"},
+            "plants/automation.py": {"issued_forecasts", "published_series_by_day"},
+            "plants/history.py": {"issued_forecasts", "method_day", "published_series_by_day"},
+            "plants/method_outlook.py": {"issued_forecasts", "issue_is_stale", "MethodIssue"},
+            "plants/performance.py": {"issued_forecasts", "method_days"},
+            "plants/plant_days.py": {"issued_forecasts", "method_days"},
+            "plants/issued_forecasts.py": {"MethodIssue", "MethodIssue.objects"} | selectors,
+            "plants/published_series.py": {
+                "PublishedSeries",
+                "PublishedSeries.objects",
+                "published_series_by_day",
+            },
             "notifications/models.py": {"MethodIssue"},
             "notifications/preparation.py": {
                 "MethodIssue",
@@ -247,6 +259,12 @@ def test_only_forecast_email_reads_published_method_issues_for_customers() -> No
                 reads.update({node.id} & models)
             elif isinstance(node, ast.Attribute):
                 reads.update({node.attr} & (models | reverse_relations))
+                if (
+                    node.attr == "objects"
+                    and isinstance(node.value, ast.Name)
+                    and node.value.id in models
+                ):
+                    reads.add(f"{node.value.id}.objects")
             elif isinstance(node, ast.Call):
                 if isinstance(node.func, ast.Name):
                     reads.update({node.func.id} & selectors)

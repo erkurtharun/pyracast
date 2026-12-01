@@ -11,8 +11,10 @@ from rest_framework.generics import GenericAPIView
 from rest_framework.request import Request
 from rest_framework.response import Response
 
+from pyracast.accounts.authorization import tenant_membership
 from pyracast.api.errors import current_on_conflict
 from pyracast.change_requests.queries import with_own_pending_requests
+from pyracast.db import read_snapshot
 from pyracast.plants import operations
 from pyracast.plants.activation import (
     activate_calibration,
@@ -188,10 +190,13 @@ class ProductionPreviewView(ScopedView[Plant]):
 class PerformanceView(ScopedView[Plant]):
     @extend_schema(parameters=[PerformanceQuery], responses=PerformanceOutput)
     def get(self, request: Request, **_kwargs: Any) -> Response:
-        plant = self.plant()
-        data = PerformanceQuery(data=request.query_params)
-        data.is_valid(raise_exception=True)
-        return Response(PerformanceOutput(production_comparison(plant, **data.validated_data)).data)
+        with read_snapshot():
+            plant = self.plant()
+            tenant_membership(cast(User, request.user), self.kwargs["tenant_id"])
+            data = PerformanceQuery(data=request.query_params)
+            data.is_valid(raise_exception=True)
+            result = production_comparison(plant, **data.validated_data)
+        return Response(PerformanceOutput(result).data)
 
 
 class CalibrationsView(ScopedView[CalibrationRun]):

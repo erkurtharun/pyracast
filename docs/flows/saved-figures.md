@@ -69,6 +69,11 @@ sequenceDiagram
 
 ## What the device holds
 
+The forecast source for the saved copy is the days response. Each day follows its published
+series. A method day takes its hourly figures and timestamp from the same issue the Generation
+view shows. A missing or refused method day has no saved figures. The refresh schedule sets when
+a device first sees a publication or rollback.
+
 An open plant page keeps its current view when the browser reports that the device went offline.
 It shows a status message until the browser reports a connection again. Failed reads and unconfirmed
 sessions continue to use the application's usual notices and access checks.
