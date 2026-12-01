@@ -27,6 +27,7 @@ from pyracast.forecasts.quota import QuotaExceededError, RequestDeferredError
 from pyracast.forecasts.validation import validate_binding
 from pyracast.metering.models import EpiasConnection
 from pyracast.metering.operations import connect_epias, disconnect_epias
+from pyracast.method_forecasts.retrospective import computable_period, has_requests
 from pyracast.plants.approval import (
     BLOCKER_MESSAGES,
     ReviewDecision,
@@ -364,6 +365,8 @@ def _render(request: HttpRequest, site: PlatformAdminSite, page: PlantPage) -> T
             "imports": HistoricalReferenceImport.objects.filter(binding__region=page.region)
             .select_related("imported_by")
             .order_by("-created_at", "-pk")[:20],
+            "retrospective_available": plant is not None
+            and (computable_period(plant, timezone.now()) is not None or has_requests(plant)),
             "active_provider_delay": bool(
                 binding
                 and binding.provider_account.request_blocked_until

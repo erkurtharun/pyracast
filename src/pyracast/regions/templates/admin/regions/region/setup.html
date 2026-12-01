@@ -13,6 +13,11 @@
   </dl>
 {% endblock %}
 {% block content %}
+  {% if retrospective_available %}
+    <section class="panel">
+      <a class="btn btn--quiet" href="{% url 'admin:workspace_retrospective' region.pk %}">{% translate "Past-day calculation" %}</a>
+    </section>
+  {% endif %}
   <section class="panel" aria-labelledby="historical-title">
     <div class="panel-head"><h2 id="historical-title">{% translate "Historical Solcast data" %}</h2></div>
     <p class="row-meta">{% translate "Check and import an authorized historical JSON or CSV export for this plant." %}</p>

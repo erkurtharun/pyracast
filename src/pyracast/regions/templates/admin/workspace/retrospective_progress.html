@@ -1,0 +1,34 @@
+{% load i18n l10n %}
+{% translate "Calculation progress" as progress_label %}
+<section{% if progress %} class="panel calculation-results" aria-labelledby="calculation-range"{% endif %} data-retrospective-progress data-state="{{ progress_state }}" data-progress-url="{{ progress_url }}">
+  {% if progress %}
+    <div class="panel-head">
+      <h2 id="calculation-range">{{ progress.first_day|date:"Y-m-d" }}{% if progress.first_day != progress.last_day %} – {{ progress.last_day|date:"Y-m-d" }}{% endif %}</h2>
+    </div>
+    <p class="row-meta">{{ progress.times|join:", " }} · {% if progress_state == "open" %}{% translate "In progress" %}{% else %}{% translate "Finished" %}{% endif %}</p>
+    {% if progress.total %}
+      <progress value="{{ progress.completed|unlocalize }}" max="{{ progress.total|unlocalize }}" aria-label="{{ progress_label }}"></progress>
+      <p>{{ progress.completed }} / {{ progress.total }}</p>
+    {% endif %}
+    <p class="row-meta" data-progress-summary>{% translate "Calculated" %} {{ progress.computed }} · {% translate "Already saved" %} {{ progress.already_there }} · {% translate "Not calculated" %} {{ progress.not_computed_count }}</p>
+    <p class="row-meta">{% blocktranslate with user=progress.actor_name time=progress.created_at|date:"j M Y, H:i T" %}Started by {{ user }} · {{ time }}{% endblocktranslate %}</p>
+    {% if progress.not_computed_count %}
+      <a class="btn btn--quiet" href="{{ filter_url }}">{% if failed_only %}{% translate "All results" %}{% else %}{% blocktranslate with count=progress.not_computed_count %}Not calculated ({{ count }}){% endblocktranslate %}{% endif %}</a>
+    {% endif %}
+    {% regroup results by day as days %}
+    {% for day in days %}
+      <h3 aria-label="{% translate "Forecast day" %} {{ day.grouper|date:"Y-m-d" }}">{{ day.grouper|date:"Y-m-d" }}</h3>
+      <ul class="plain-list rows rows--tight">
+        {% for row in day.list %}
+          <li class="row row--block">
+            <span class="visually-hidden">{% translate "Update time" %}</span>
+            <time datetime="{{ row.time }}">{{ row.time }}</time>
+            <p><span class="visually-hidden">{% translate "Result" %}</span> {{ row.status }}</p>
+            {% if row.reason %}<p class="row-meta"><span class="visually-hidden">{% translate "Reason" %}</span> {{ row.reason }}</p>{% endif %}
+          </li>
+        {% endfor %}
+      </ul>
+    {% endfor %}
+    {% include "admin/workspace/work_pager.html" with page=result_page links=result_links label=progress_label only %}
+  {% endif %}
+</section>

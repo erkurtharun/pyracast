@@ -9,7 +9,8 @@ const progressUrl = `${endpoint}progress/${selection}`;
 const reloadText = "Reload this page";
 
 type State = "idle" | "open" | "finished";
-type ProgressAnswer = "open" | "finished" | "403" | "redirect" | "missing";
+type ProgressAnswer =
+    "open" | "finished" | "403" | "redirect" | "missing" | "network";
 
 function fragment(state: State, summary: string) {
     return `<section data-retrospective-progress data-state="${state}"
@@ -23,7 +24,7 @@ async function withCalculationPage(
     page: Page,
     state: State,
     answer: ProgressAnswer,
-    run: (requests: string[]) => Promise<void>,
+    run: (requests: string[], visits: string[]) => Promise<void>,
 ) {
     const script = await readFile(
         path.resolve(
@@ -31,6 +32,7 @@ async function withCalculationPage(
         ),
     );
     const requests: string[] = [];
+    const visits: string[] = [];
     const server = createServer((request, response) => {
         const url = new URL(request.url ?? "/", "http://127.0.0.1");
         response.setHeader("Content-Type", "text/html; charset=utf-8");
@@ -48,17 +50,19 @@ async function withCalculationPage(
             } else {
                 response.end(
                     fragment(
-                        answer,
+                        answer === "finished" ? "finished" : "open",
                         answer === "finished" ? "Calculated 3" : "Calculated 2",
                     ),
                 );
             }
         } else if (url.pathname === endpoint) {
+            visits.push(url.pathname + url.search);
             const current =
                 requests.length && answer === "finished" ? "finished" : state;
             response.end(`<!doctype html><html lang="en"><title>Past-day calculation</title>
                 ${fragment(current, "Calculated 1")}
                 <p role="status" data-retrospective-announcement></p>
+                <a href="/admin/confirm/" data-console-confirm>Confirm with your authenticator</a>
                 <p hidden data-retrospective-refresh-error>Progress is no longer refreshing.
                   <a href="" data-retrospective-reload>${reloadText}</a>
                 </p>
@@ -82,10 +86,20 @@ async function withCalculationPage(
     if (!address || typeof address === "string")
         throw new Error("Missing local HTTP test address");
     try {
+        if (answer === "network") {
+            await page.route(
+                (url) => url.pathname === `${endpoint}progress/`,
+                async (route) => {
+                    const url = new URL(route.request().url());
+                    requests.push(url.pathname + url.search);
+                    await route.abort("failed");
+                },
+            );
+        }
         await page.goto(
             `http://127.0.0.1:${address.port}${endpoint}${selection}`,
         );
-        await run(requests);
+        await run(requests, visits);
     } finally {
         await new Promise<void>((resolve, reject) =>
             server.close((error) => (error ? reject(error) : resolve())),
@@ -116,20 +130,29 @@ test("open progress refreshes in place and keeps focus on the same result link",
 });
 
 test("finished progress reloads the same results once", async ({ page }) => {
-    await withCalculationPage(page, "open", "finished", async (requests) => {
-        const url = page.url();
-        const navigation = page.waitForEvent("framenavigated");
-        await page.clock.runFor(10_000);
-        expect((await navigation).url()).toBe(url);
-        await expect(
-            page.locator("[data-retrospective-progress]"),
-        ).toHaveAttribute("data-state", "finished");
-        await page.clock.runFor(30_000);
-        expect(requests).toEqual([progressUrl]);
-    });
+    await withCalculationPage(
+        page,
+        "open",
+        "finished",
+        async (requests, visits) => {
+            const url = page.url();
+            const navigation = page.waitForEvent("framenavigated");
+            await page.clock.runFor(10_000);
+            expect((await navigation).url()).toBe(url);
+            await expect(
+                page.locator("[data-retrospective-progress]"),
+            ).toHaveAttribute("data-state", "finished");
+            await page.clock.runFor(30_000);
+            expect(requests).toEqual([progressUrl]);
+            expect(visits).toEqual([
+                endpoint + selection,
+                endpoint + selection,
+            ]);
+        },
+    );
 });
 
-for (const answer of ["403", "redirect", "missing"] as const) {
+for (const answer of ["403", "redirect", "missing", "network"] as const) {
     test(`an unavailable progress response keeps the last results and offers a reload (${answer})`, async ({
         page,
     }) => {
@@ -187,6 +210,17 @@ test("choosing dates and times updates the address and the whole period link", a
         expect(link.searchParams.get("first_day")).toBe("2026-04-04");
         expect(link.searchParams.get("last_day")).toBe("2026-11-30");
         expect(link.searchParams.getAll("times")).toEqual(["08:50"]);
+        const confirmation = page.getByRole("link", {
+            name: "Confirm with your authenticator",
+        });
+        const confirmUrl = new URL(
+            await confirmation.evaluate(
+                (anchor: HTMLAnchorElement) => anchor.href,
+            ),
+        );
+        expect(confirmUrl.searchParams.get("next")).toBe(
+            endpoint + new URL(page.url()).search,
+        );
     });
 });
 

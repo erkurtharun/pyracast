@@ -1,0 +1,62 @@
+{% extends "admin/workspace/base.html" %}
+{% load i18n l10n static %}
+{% block title %}{{ title }}{% endblock %}
+{% block extrahead %}<script src="{% static 'pyracast/admin-retrospective.js' %}" defer></script>{% endblock %}
+{% block backlink %}<a class="back-link" href="{% url 'admin:workspace_plant' region.pk %}">{% translate "Back to plant" %}</a>{% endblock %}
+{% block heading %}{{ title }}{% endblock %}
+{% block lead %}<p class="lead">{{ region.name }}</p>{% endblock %}
+{% block content %}
+  {% include "admin/workspace/retrospective_progress.html" %}
+  <p class="visually-hidden" role="status" data-retrospective-announcement></p>
+  <p class="notice notice--warning" role="status" data-retrospective-refresh-error hidden>
+    {% translate "Progress is no longer refreshing." %}
+    <a href="{{ request.get_full_path }}" data-retrospective-reload>{% translate "Reload this page" %}</a>
+  </p>
+  {% if form %}
+    <section class="panel panel--narrow">
+      <form class="form" method="post" data-retrospective-form>
+        {% csrf_token %}
+        {% if form.errors %}
+          <div class="notice notice--error" role="alert" tabindex="-1" data-error-summary>
+            {% include "admin/workspace/form_errors.html" %}
+          </div>
+        {% endif %}
+        {% for field in form.hidden_fields %}{{ field }}{% endfor %}
+        <div class="field-grid">
+          {% include "admin/workspace/field.html" with field=form.first_day %}
+          {% include "admin/workspace/field.html" with field=form.last_day %}
+        </div>
+        <div><a class="btn btn--quiet" href="{{ whole_period_url }}" data-retrospective-whole-period>{% translate "Whole period" %}</a></div>
+        {% if form.times.is_hidden %}
+          <dl class="facts facts--compact"><div><dt>{{ form.times.label }}</dt><dd>{{ period.times.0 }}</dd></div></dl>
+        {% else %}
+          {% include "admin/workspace/field.html" with field=form.times %}
+        {% endif %}
+        <div class="form-actions"><button class="btn btn--primary" type="submit">{% translate "Calculate and save" %}</button></div>
+      </form>
+    </section>
+  {% elif not period and not recent %}
+    <p class="empty">{% translate "Nothing can be calculated for this plant yet." %}</p>
+  {% elif no_days_left %}
+    <p class="empty">{% translate "No days left to calculate." %}</p>
+  {% endif %}
+  {% if recent %}
+    <section class="panel" aria-labelledby="recent-calculations">
+      <div class="panel-head"><h2 id="recent-calculations">{% translate "Recent calculations" %}</h2></div>
+      <ul class="plain-list rows">
+        {% for item in recent %}
+          <li class="row row--block">
+            <a class="btn btn--quiet" href="?request={{ item.id|unlocalize }}">{{ item.first_day|date:"Y-m-d" }}{% if item.first_day != item.last_day %} – {{ item.last_day|date:"Y-m-d" }}{% endif %}</a>
+            <p class="row-meta">
+              {{ item.times|join:", " }} · {% if item.status == "open" %}{% translate "In progress" %}{% else %}{% translate "Finished" %}{% endif %}
+            </p>
+            <p class="row-meta">
+              {% translate "Calculated" %} {{ item.computed }} · {% translate "Already saved" %} {{ item.already_there }} · {% translate "Not calculated" %} {{ item.not_computed_count }}
+            </p>
+            <p class="row-meta">{% blocktranslate with user=item.actor_name time=item.created_at|date:"j M Y, H:i T" %}Started by {{ user }} · {{ time }}{% endblocktranslate %}</p>
+          </li>
+        {% endfor %}
+      </ul>
+    </section>
+  {% endif %}
+{% endblock %}

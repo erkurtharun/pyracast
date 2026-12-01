@@ -20,8 +20,7 @@ Forecast emails read the newest eligible live method issue for each day.
   publication history, newest record first.
   `--export-inputs SLOT_ISO` exports canonical input JSON and reports whether its digests match
   the recorded live issue. Write these exports to the private analysis directory.
-  `--retrospective trial|stored --from YYYY-MM-DD --to YYYY-MM-DD` inspects
-  [retrospective values](retrospective-values.md) without writing to the database.
+- [Past-day forecast calculations](retrospective-values.md) covers the console and command.
 
 ## Sequence
 
@@ -68,8 +67,6 @@ worker locks the tenant, region, plant and job before claiming or writing an iss
   first. The chosen issues are loaded together after selection. A method day with no eligible issue
   carries an empty result. An issue is stale when its age exceeds 24 hours at the earlier of the read
   time and the cutoff.
-- `retrospective_days` returns the paid retrospective issue with the latest update time for each
-  past local day in the requested range. It has no caller yet.
 - Generation, the days response and Comparison use the shared selector. The days response
   supplies the saved offline figures. Generation, its CSV filename and the saved page use
   the issue's update time. Calibration status uses the range accessor for the current local

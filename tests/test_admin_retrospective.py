@@ -1,5 +1,6 @@
 from datetime import date, datetime, timedelta
 from html.parser import HTMLParser
+from types import SimpleNamespace
 from typing import Any
 from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
@@ -11,17 +12,16 @@ from django.db import connection
 from django.test import Client
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
-from django.utils import timezone
 
 from pyracast.accounts.models import Membership, WorkspaceRole
-from pyracast.forecasts.models import CollectionSchedule
+from pyracast.forecasts.models import CollectionJob, CollectionSchedule
 from pyracast.local_time import local_slot
 from pyracast.method_forecasts.models import REFUSALS, RetrospectiveRequest
 from pyracast.method_forecasts.retrospective import start_retrospective
 from pyracast.plants.models import MountingType, Plant, PlantConfiguration, PlantMethodFacts
 from pyracast.trash import trash_region
 from tests.support.api import verified_admin
-from tests.support.concurrency import row_locked_elsewhere
+from tests.support.concurrency import committed_elsewhere, row_locked_elsewhere
 from tests.support.domain import System, make_system
 from tests.support.method_issues import enroll, pending_slot
 from tests.support.retrospective import DAY, NOW, SLOT, TIMES, held_issue, retrospective_plant
@@ -128,6 +128,7 @@ def test_only_verified_platform_administrators_can_open_or_start_a_calculation(
     elif role in {"account", "workspace_admin"}:
         actor = verified_account(role, f"{role}@example.com")
         if role == "workspace_admin":
+            Membership.objects.filter(tenant=system.tenant, user=system.member).delete()
             Membership.objects.create(tenant=system.tenant, user=actor, role=WorkspaceRole.ADMIN)
         client.force_login(actor)
     elif role != "anonymous":
@@ -306,6 +307,7 @@ def test_start_saves_the_selection_and_opens_the_result(
         ("outside", "Choose days between"),
         ("empty", "Choose at least one update time."),
         ("foreign", "Choose a valid update time."),
+        ("duplicate", "Choose a valid update time."),
         ("large", "With these times, choose up to 500 days."),
         ("clock_change", "This time does not occur on the chosen day. Choose another day or time."),
         ("stale", "Plant details changed. Check your selection."),
@@ -326,11 +328,15 @@ def test_a_refused_selection_saves_no_request(
         selection["times"] = ()
     elif problem == "foreign":
         selection["times"] = ("10:50",)
+    elif problem == "duplicate":
+        selection["times"] = (TIMES[0], TIMES[0])
     elif problem == "large":
+        from pyracast.platform_admin import retrospective
+
         last = FIRST + timedelta(days=500)
         later = datetime.combine(last + timedelta(days=1), NOW.timetz())
         pending_slot(plant, later)
-        monkeypatch.setattr(timezone, "now", lambda: later)
+        monkeypatch.setattr(retrospective, "timezone", SimpleNamespace(now=lambda: later))
         selection = body(FIRST, last, facts=facts.pk)
     elif problem == "clock_change":
         system.region.timezone = system.binding.timezone = "Australia/Sydney"
@@ -339,7 +345,17 @@ def test_a_refused_selection_saves_no_request(
         day = date(2026, 10, 5)
         selection = body(day, day, schedule[:1], facts=facts.pk)
     else:
-        selection = body(DAY, DAY, TIMES[:1], facts=facts.pk + 1)
+        selection = body(DAY, DAY, TIMES[:1], facts=facts.pk)
+        facts = PlantMethodFacts.objects.create(
+            plant=plant,
+            revision=2,
+            altitude_m=facts.altitude_m,
+            history_from=facts.history_from,
+            facts=facts.facts,
+            actor=system.admin,
+            recorded_at=NOW,
+            reason="Update technical details",
+        )
     client, _ = verified_admin()
     response = client.post(url, selection)
     assert response.status_code == 400
@@ -369,6 +385,37 @@ def test_a_busy_plant_returns_to_the_selection_without_saving(
     html = client.get(selection).content.decode()
     assert "nothing was saved" in html
     assert Controls(html).inputs["first_day"][0]["value"] == str(DAY)
+
+
+@pytest.mark.parametrize("change", ["disable_collection", "trash"])
+def test_start_rechecks_the_plant_when_its_availability_changes_during_submission(
+    monkeypatch: pytest.MonkeyPatch, change: str
+) -> None:
+    from pyracast.method_forecasts import retrospective
+    from pyracast.method_forecasts.runtime import lock_plant
+
+    system, _, facts = retrospective_plant(monkeypatch)
+    url = page_url(system.region.pk)
+
+    def change_availability() -> None:
+        if change == "trash":
+            trash_region(system.member, system.tenant.pk, system.region.pk)
+        else:
+            CollectionSchedule.objects.filter(region=system.region).update(enabled=False)
+
+    def lock(
+        tenant_id: int, region_id: int, plant_id: int, *, nowait: bool = False
+    ) -> Plant | None:
+        committed_elsewhere(change_availability)
+        return lock_plant(tenant_id, region_id, plant_id, nowait=nowait)
+
+    monkeypatch.setattr(retrospective, "lock_plant", lock)
+    client, _ = verified_admin()
+    response = client.post(url, body(facts=facts.pk))
+    assert response.status_code == (404 if change == "trash" else 400)
+    assert not RetrospectiveRequest.objects.exists()
+    if change == "disable_collection":
+        assert "Choose another date." in response.content.decode()
 
 
 def test_starting_again_opens_the_running_calculation(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -423,6 +470,14 @@ def test_a_running_calculation_shows_stored_progress_and_keeps_its_address(
     )
     other.refresh_from_db()
     other_facts = enroll(system, other, monkeypatch, at=NOW)
+    other_binding = other.region.approved_binding
+    assert other_binding is not None
+    CollectionJob.objects.create(
+        binding=other_binding,
+        scheduled_for=NOW,
+        available_at=NOW,
+        target_date=NOW.date() + timedelta(days=1),
+    )
     CollectionSchedule.objects.update_or_create(
         region=other.region, defaults={"times": list(TIMES), "enabled": True, "effective_from": NOW}
     )
@@ -556,7 +611,9 @@ def test_progress_reads_only_one_page_even_for_a_large_calculation(
     small = start(system, facts, DAY - timedelta(days=2), DAY, TIMES[:1])
     finish(small)
     large = start(system, facts, DAY - timedelta(days=149), DAY)
+    finish(large)
     client, _ = verified_admin()
+    assert client.get(fragment).status_code == 200
     counts = []
     for request in (small, large):
         with CaptureQueriesContext(connection) as queries:

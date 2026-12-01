@@ -447,7 +447,11 @@ def test_page_shows_progress_and_reasons_for_recent_requests_without_forecast_va
     from dataclasses import asdict
 
     from pyracast.method_forecasts.models import RetrospectiveRequest, RetrospectiveUnit
-    from pyracast.method_forecasts.retrospective import retrospective_page, start_retrospective
+    from pyracast.method_forecasts.retrospective import (
+        request_progress,
+        retrospective_page,
+        start_retrospective,
+    )
 
     system, plant, facts = retrospective_plant(monkeypatch)
     for days in range(1, 12):
@@ -490,6 +494,7 @@ def test_page_shows_progress_and_reasons_for_recent_requests_without_forecast_va
     assert RetrospectiveUnit.objects.filter(request=request).count() == 2
     with read_snapshot():
         page = retrospective_page(system.region.pk, NOW)
+        failures = request_progress(system.region.pk, request.pk, page=1, failed_only=True)
     assert page is not None
     assert page.current is not None
     assert page.settled
@@ -501,11 +506,12 @@ def test_page_shows_progress_and_reasons_for_recent_requests_without_forecast_va
         1,
         1,
     )
-    assert [(row.target_date, row.time, row.reason) for row in page.current.not_computed] == [
+    assert failures is not None
+    assert [(row.target_date, row.time, row.reason) for row in failures.results] == [
         (DAY, TIMES[0], "too_few_members")
     ]
     assert [row.created_at for row in page.recent] == [NOW - timedelta(days=i) for i in range(10)]
-    data = repr(asdict(page))
+    data = repr((asdict(page), asdict(failures)))
     assert "steps" not in data
     assert "energy_mwh" not in data
 
