@@ -59,6 +59,7 @@ from pyracast.plants.models import (
     PlantEvent,
     PlantSubmission,
     ProductionObservation,
+    PublishedSeries,
 )
 from pyracast.plants.operations import create_plant
 from pyracast.plants.parameters import PlantParameters
@@ -357,6 +358,18 @@ def _method_issue(monkeypatch: pytest.MonkeyPatch) -> models.Model:
     )
 
 
+def _published_series(monkeypatch: pytest.MonkeyPatch) -> models.Model:
+    system, plant = make_plant(monkeypatch)
+    return PublishedSeries.objects.create(
+        plant=plant,
+        series=VERSION,
+        first_day=SLOT.date(),
+        recorded_at=SLOT,
+        actor=system.admin,
+        reason="Publish the method series",
+    )
+
+
 def _plant_incident(monkeypatch: pytest.MonkeyPatch) -> models.Model:
     system, plant = make_plant(monkeypatch)
     return incident(system, plant, NOW - timedelta(hours=2), None)
@@ -452,6 +465,7 @@ STORED_VOCABULARIES = (
     StoredVocabulary(MethodIssue, "version", _method_issue, published=False),
     StoredVocabulary(MethodIssue, "mode", _method_issue, published=False),
     StoredVocabulary(MethodIssue, "status", _method_issue, published=False),
+    StoredVocabulary(PublishedSeries, "series", _published_series, published=False),
     StoredVocabulary(PlantIncident, "kind", _plant_incident),
     StoredVocabulary(ReminderSchedule, "language", _reminder_schedule),
     StoredVocabulary(ReminderRecipient, "role", _reminder_recipient),
