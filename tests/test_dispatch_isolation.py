@@ -92,7 +92,7 @@ def test_one_dispatch_run_publishes_other_plants_and_backs_off_a_failing_plant(
     status = DispatcherStatus.objects.get(phase="calibration")
     assert status.last_error == "items_failed:1"
     assert status.published == 1
-    assert DispatcherStatus.objects.exclude(phase="calibration").filter(last_error="").count() == 5
+    assert DispatcherStatus.objects.exclude(phase="calibration").filter(last_error="").count() == 6
     failing.refresh_from_db()
     assert failing.next_calibration_check_at is not None
     assert failing.next_calibration_check_at > datetime.now(UTC)

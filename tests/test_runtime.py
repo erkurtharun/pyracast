@@ -125,6 +125,8 @@ def test_dispatch_command_modes(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(command, "dispatch_epias", send_epias)
     method_actor, send_method_issues = MagicMock(), MagicMock(return_value=PhaseOutcome())
     monkeypatch.setattr(command, "dispatch_method_issues", send_method_issues)
+    retrospective_actor, send_retrospective = MagicMock(), MagicMock(return_value=0)
+    monkeypatch.setattr(command, "dispatch_retrospective", send_retrospective, raising=False)
     stub_actors(
         monkeypatch,
         collect_forecast=lambda _: actor,
@@ -134,6 +136,7 @@ def test_dispatch_command_modes(monkeypatch: pytest.MonkeyPatch) -> None:
         collect_epias=lambda _: epias_actor,
         revalidate_provider_account=lambda _: revalidation_actor,
         issue_method_forecast=lambda _: method_actor,
+        compute_retrospective_unit=lambda _: retrospective_actor,
     )
     call_command("dispatch")
     purge.assert_called_once_with(moment)
@@ -144,6 +147,7 @@ def test_dispatch_command_modes(monkeypatch: pytest.MonkeyPatch) -> None:
     send_notifications.assert_called_once_with(notification_actor, mail_actor)
     send_epias.assert_called_once_with(epias_actor)
     send_method_issues.assert_called_once_with(method_actor)
+    send_retrospective.assert_called_once_with(retrospective_actor)
     broker.close.assert_called_once()
     with pytest.raises(CommandError, match="positive"):
         call_command("dispatch", poll_seconds=0)
@@ -155,6 +159,7 @@ def test_dispatch_command_modes(monkeypatch: pytest.MonkeyPatch) -> None:
     assert send_notifications.call_count == 2
     assert send_epias.call_count == 2
     assert send_method_issues.call_count == 2
+    assert send_retrospective.call_count == 2
     assert broker.close.call_count == 2
 
 
@@ -169,6 +174,7 @@ def test_worker_command_stops_on_interrupt(monkeypatch: pytest.MonkeyPatch) -> N
     epias_registration = MagicMock()
     revalidation_registration = MagicMock()
     method_registration = MagicMock()
+    retrospective_registration = MagicMock()
     stub_actors(
         monkeypatch,
         collect_forecast=lambda _: actor,
@@ -178,13 +184,16 @@ def test_worker_command_stops_on_interrupt(monkeypatch: pytest.MonkeyPatch) -> N
         collect_epias=epias_registration,
         revalidate_provider_account=revalidation_registration,
         issue_method_forecast=method_registration,
+        compute_retrospective_unit=retrospective_registration,
     )
     create_worker = MagicMock(return_value=worker)
     monkeypatch.setattr(command, "Worker", create_worker)
     monkeypatch.setattr(ShutdownRequest, "wait", MagicMock(side_effect=KeyboardInterrupt))
     call_command("worker", threads=2)
     create_worker.assert_called_once_with(
-        broker, worker_threads=2, queues={"default", "calibration", "epias", "method"}
+        broker,
+        worker_threads=2,
+        queues={"default", "calibration", "epias", "method", "retrospective"},
     )
     calibration_registration.assert_called_once_with(broker)
     notification_registration.assert_called_once_with(broker)
@@ -192,6 +201,7 @@ def test_worker_command_stops_on_interrupt(monkeypatch: pytest.MonkeyPatch) -> N
     epias_registration.assert_called_once_with(broker)
     revalidation_registration.assert_called_once_with(broker)
     method_registration.assert_called_once_with(broker)
+    retrospective_registration.assert_called_once_with(broker)
     worker.start.assert_called_once()
     worker.stop.assert_called_once()
     broker.close.assert_called_once()
