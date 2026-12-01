@@ -84,35 +84,38 @@ for (const language of ["en", "tr"] as const) {
         ]);
     });
 
-    test(`a missing published day uses the existing empty state in ${language}`, async ({
-        page,
-    }) => {
-        await mockPublishedForecast(page, language);
-        await page.route("**/plants/21/forecast/**", (route) =>
-            route.fulfill({
-                json: {
-                    ...publishedForecast(60),
-                    date: "2026-11-13",
-                    issue: null,
-                    freshness: "missing",
-                    unavailable_reason: "forecast_unavailable",
-                    result: null,
-                },
-            }),
-        );
-        await page.goto(`${plantPath}/forecast/?date=2026-11-13`);
-        await expect(
-            page.getByText(
+    for (const [day, date] of [
+        ["yesterday", "2026-11-09"],
+        ["today", "2026-11-10"],
+        ["tomorrow", methodDate],
+    ]) {
+        test(`a missing forecast for ${day} shows one line in ${language}`, async ({
+            page,
+        }) => {
+            await mockPublishedForecast(page, language);
+            await page.route("**/plants/21/forecast/**", (route) =>
+                route.fulfill({
+                    json: {
+                        ...publishedForecast(60),
+                        date,
+                        issue: null,
+                        freshness: "missing",
+                        unavailable_reason: "forecast_unavailable",
+                        result: null,
+                    },
+                }),
+            );
+            await page.goto(`${plantPath}/forecast/?date=${date}`);
+            await expect(page.locator(".panel .empty")).toHaveText(
                 language === "tr"
                     ? "Bu gün için tahmin verisi yok."
                     : "No forecast data for this day.",
-                { exact: true },
-            ),
-        ).toBeVisible();
-        await expect(page.getByLabel(words.time, { exact: true })).toHaveCount(
-            0,
-        );
-    });
+            );
+            await expect(
+                page.getByLabel(words.time, { exact: true }),
+            ).toHaveCount(0);
+        });
+    }
 
     test(`irradiance keeps its forecast-time options on a published day in ${language}`, async ({
         page,

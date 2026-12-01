@@ -800,13 +800,15 @@ test("the comparison file names each day's status and the reason a day was not c
     expect(file.filename).toBe(
         "pyracast-dogu-array-2026-11-01-2026-11-03-comparison.csv",
     );
-    expect(lines(file)).toEqual([
-        '"Plant","Comparison","Date","Status","Reason","Actual (MWh)","Forecast (MWh)","Forecast − actual (MWh)","Real-time (EPİAŞ)"',
-        '"Doğu: array","Forecast","2026-11-01","Compared",,10,11,1,"Yes"',
-        '"Doğu: array","Forecast","2026-11-02","Not compared","No forecast to compare for this day",10,,,"No"',
-        '"Doğu: array","Forecast","2026-11-03","Not compared","Data is missing for this day",,4,,"No"',
-        "",
-    ]);
+    expect
+        .soft(lines(file))
+        .toEqual([
+            '"Plant","Date","Status","Reason","Actual (MWh)","Forecast (MWh)","Forecast − actual (MWh)","Real-time (EPİAŞ)"',
+            '"Doğu: array","2026-11-01","Compared",,10,11,1,"Yes"',
+            '"Doğu: array","2026-11-02","Not compared","No forecast to compare for this day",10,,,"No"',
+            '"Doğu: array","2026-11-03","Not compared","Data is missing for this day",,4,,"No"',
+            "",
+        ]);
     expect(
         lines(
             comparisonFile("forecast", {
@@ -816,8 +818,8 @@ test("the comparison file names each day's status and the reason a day was not c
             "tr",
         ).slice(0, 2),
     ).toEqual([
-        '"Santral","Karşılaştırma","Tarih","Durum","Neden","Gerçekleşen (MWh)","Tahmin (MWh)","Tahmin − gerçekleşen (MWh)","Gerçek zamanlı (EPİAŞ)"',
-        '"Doğu: array","Tahmin","2026-11-01","Karşılaştırıldı",,10,11,1,"Evet"',
+        '"Santral","Tarih","Durum","Neden","Gerçekleşen (MWh)","Tahmin (MWh)","Tahmin − gerçekleşen (MWh)","Gerçek zamanlı (EPİAŞ)"',
+        '"Doğu: array","2026-11-01","Karşılaştırıldı",,10,11,1,"Evet"',
     ]);
 });
 
@@ -914,10 +916,12 @@ test("the generation file names its columns as the values table does, without qu
         names,
     });
     expect(file.filename).toBe("pyracast-dogu-array-2026-11-12-generation.csv");
-    expect(lines(file).slice(0, 2)).toEqual([
-        '"Plant","Data","Start","End","Forecast (MWh)","Average power (MW)"',
-        '"Doğu: array","Forecast","2026-11-12T11:00:00+03:00","2026-11-12T12:00:00+03:00",2,2',
-    ]);
+    expect
+        .soft(lines(file).slice(0, 2))
+        .toEqual([
+            '"Plant","Start","End","Forecast (MWh)","Average power (MW)"',
+            '"Doğu: array","2026-11-12T11:00:00+03:00","2026-11-12T12:00:00+03:00",2,2',
+        ]);
     const turkish = forecastExport(plant, forecast, [forecastRow], {
         electrical: true,
         scenario: false,
@@ -925,8 +929,8 @@ test("the generation file names its columns as the values table does, without qu
     });
     expect(turkish.filename).toBe("pyracast-dogu-array-2026-11-12-uretim.csv");
     expect(lines(turkish, "tr").slice(0, 2)).toEqual([
-        '"Santral","Veri","Başlangıç","Bitiş","Tahmin (MWh)","Ortalama güç (MW)"',
-        '"Doğu: array","Tahmin","2026-11-12T11:00:00+03:00","2026-11-12T12:00:00+03:00",2,2',
+        '"Santral","Başlangıç","Bitiş","Tahmin (MWh)","Ortalama güç (MW)"',
+        '"Doğu: array","2026-11-12T11:00:00+03:00","2026-11-12T12:00:00+03:00",2,2',
     ]);
 });
 
@@ -964,13 +968,15 @@ test("the generation file with an outage holds both figures with and without it"
             [forecastRow],
             { electrical: true, scenario: true },
         ).slice(0, 2);
-    expect(outageFile("en")).toEqual([
-        '"Plant","Data","Start","End","Without outage (MWh)","With outage (MWh)","Average power without outage (MW)","Average power with outage (MW)"',
-        '"Doğu: array","Forecast","2026-11-12T11:00:00+03:00","2026-11-12T12:00:00+03:00",2,0,2,0',
-    ]);
+    expect
+        .soft(outageFile("en"))
+        .toEqual([
+            '"Plant","Start","End","Without outage (MWh)","With outage (MWh)","Average power without outage (MW)","Average power with outage (MW)"',
+            '"Doğu: array","2026-11-12T11:00:00+03:00","2026-11-12T12:00:00+03:00",2,0,2,0',
+        ]);
     expect(outageFile("tr")).toEqual([
-        '"Santral","Veri","Başlangıç","Bitiş","Kesinti olmadan (MWh)","Kesinti dahil (MWh)","Kesinti olmadan ortalama güç (MW)","Kesinti dahil ortalama güç (MW)"',
-        '"Doğu: array","Tahmin","2026-11-12T11:00:00+03:00","2026-11-12T12:00:00+03:00",2,0,2,0',
+        '"Santral","Başlangıç","Bitiş","Kesinti olmadan (MWh)","Kesinti dahil (MWh)","Kesinti olmadan ortalama güç (MW)","Kesinti dahil ortalama güç (MW)"',
+        '"Doğu: array","2026-11-12T11:00:00+03:00","2026-11-12T12:00:00+03:00",2,0,2,0',
     ]);
 });
 
