@@ -588,6 +588,57 @@ def test_console_states_use_the_product_names(language: str, labels: dict[Promis
 
 
 CATALOGUE = {
+    "Past-day calculation": "Geriye dönük hesap",
+    "First forecast day": "İlk tahmin günü",
+    "Last forecast day": "Son tahmin günü",
+    "Whole period": "Tüm dönem",
+    "Update times (day before)": "Güncelleme saatleri (önceki gün)",
+    "Calculate and save": "Hesapla ve kaydet",
+    "No days left to calculate.": "Hesaplanacak gün kalmad\u0131.",
+    "Calculation progress": "Hesaplama ilerlemesi",
+    "Calculated": "Hesapland\u0131",
+    "Already saved": "Zaten kay\u0131tl\u0131",
+    "Not calculated": "Hesaplanamad\u0131",
+    "Waiting": "Bekliyor",
+    "Calculating": "Hesaplan\u0131yor",
+    "In progress": "Sürüyor",
+    "Finished": "Tamamland\u0131",
+    "Not calculated (%(count)s)": "Hesaplanamayanlar (%(count)s)",
+    "All results": "Tüm sonuçlar",
+    "Started by %(user)s · %(time)s": "Başlatan %(user)s · %(time)s",
+    "Recent calculations": "Son hesaplamalar",
+    "Forecast day": "Tahmin günü",
+    "Update time": "Güncelleme saati",
+    "Result": "Sonuç",
+    "Progress is no longer refreshing.": "İlerleme yenilenmiyor.",
+    "Calculation queued.": "Hesaplama s\u0131raya al\u0131nd\u0131.",
+    "The selected results are already saved.": "Seçilen sonuçlar zaten kay\u0131tl\u0131.",
+    "Nothing can be calculated for this plant yet.": "Bu santral için henüz hesaplanacak gün yok.",
+    "Choose at least one update time.": "En az bir güncelleme saati seçin.",
+    "Choose a valid update time.": "Geçerli bir güncelleme saati seçin.",
+    "Choose days between %(first)s and %(last)s.": (
+        "%(first)s ile %(last)s aras\u0131ndaki günleri seçin."
+    ),
+    "The last forecast day must not be before the first.": (
+        "Son tahmin günü ilk tahmin gününden önce olamaz."
+    ),
+    "With these times, choose up to %(days)s days.": (
+        "Bu saatlerle en çok %(days)s gün seçebilirsiniz."
+    ),
+    "This time does not occur on the chosen day. Choose another day or time.": (
+        "Seçilen günde bu saat yok. Başka bir gün ya da saat seçin."
+    ),
+    "A calculation is in progress for this plant.": "Bu santralde bir hesaplama sürüyor.",
+    "Plant details changed. Check your selection.": (
+        "Santral bilgileri değişti. Seçiminizi kontrol edin."
+    ),
+    "Weather data missing": "Hava verisi eksik",
+    "Production history too short": "Üretim geçmişi yetersiz",
+    "Plant details missing": "Santral bilgisi eksik",
+    "No technical details": "Teknik bilgi yok",
+    "Mounting type not supported": "Montaj türü desteklenmiyor",
+    "Calculation error": "Hesaplama hatas\u0131",
+    "Attempts failed": "Denemeler başar\u0131s\u0131z",
     "Member: sees the plants and sends change requests": (
         "Üye: santralleri görür ve değişiklik talebi gönderir"
     ),
