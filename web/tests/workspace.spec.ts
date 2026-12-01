@@ -1242,6 +1242,7 @@ test("performance hides stale CSV while a selected range is loading", async ({
         "Reason",
         "Actual (MWh)",
         "Forecast (MWh)",
+        "Forecast time",
         "Forecast − actual (MWh)",
         "Real-time (EPİAŞ)",
     ]);
