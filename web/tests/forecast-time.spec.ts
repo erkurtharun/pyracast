@@ -269,6 +269,50 @@ test("a refused forecast time falls back to the published forecast without a tim
     );
 });
 
+test("a refused forecast time is forgotten when the interval changes", async ({
+    page,
+}) => {
+    const { controls, times, panel } = await openForecast(page, "2026-11-11");
+    const attempts: { forecastId: string; resolution: string | null }[] = [];
+    await page.route("**/plants/21/forecast/**", (route) => {
+        const { searchParams } = new URL(route.request().url());
+        const forecastId = searchParams.get("forecast_id");
+        if (forecastId === null) return route.fallback();
+        attempts.push({
+            forecastId,
+            resolution: searchParams.get("resolution_minutes"),
+        });
+        return route.fulfill({
+            status: 400,
+            json: {
+                code: "invalid_request",
+                message: "Check the highlighted values and try again.",
+                fields: {
+                    forecast_id: "Choose one of this day's forecast times.",
+                },
+            },
+        });
+    });
+
+    await times.selectOption("12");
+    await showsAutomatic(controls, times);
+    expect(attempts).toEqual([{ forecastId: "12", resolution: "60" }]);
+
+    const halfHourly = page.waitForResponse((response) => {
+        const url = new URL(response.url());
+        return (
+            url.pathname.endsWith("/plants/21/forecast/") &&
+            url.searchParams.get("resolution_minutes") === "30" &&
+            !url.searchParams.has("forecast_id")
+        );
+    });
+    await page.getByLabel("Interval").selectOption({ label: "Half-hourly" });
+    await halfHourly;
+    await expect(panel.locator(".stat strong")).toHaveText("12.50 MWh");
+    expect(attempts).toEqual([{ forecastId: "12", resolution: "60" }]);
+    await showsAutomatic(controls, times);
+});
+
 test("another validation error keeps the chosen forecast time and the automatic answer", async ({
     page,
 }) => {

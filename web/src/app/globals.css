@@ -1998,6 +1998,9 @@ details details {
         display: grid;
         grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
     }
+    .plant-forecast-controls > .field {
+        align-self: start;
+    }
     .forecast-controls:not(.plant-forecast-controls) > .field:first-child,
     .forecast-controls > .fine,
     .forecast-controls > .archive-date-nav,

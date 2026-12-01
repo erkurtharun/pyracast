@@ -85,7 +85,7 @@ export function ForecastSection({
     const best = offersBest && choice.mode === "best";
     const query: ForecastQuery = { ...read, chosenTime: selectedTime, best };
     const shown = useForecastRead(query, false).data;
-    const forgetChoice = refused && shown?.selection === null;
+    const forgetChoice = refused;
     const chooseAutomatic = useEffectEvent(() =>
         onOptions({ ...options, choice: { mode: "auto" } }),
     );

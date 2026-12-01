@@ -520,6 +520,53 @@ test("the displayed forecast keeps its date while another section loads", async 
     await expect(button("Forecast")).toHaveAttribute("aria-current", "page");
 });
 
+test("returning from Forecast restores Actual production when Comparison was still loading", async ({
+    page,
+}) => {
+    const button = await openPlant(page, "production/");
+    const actual = button("Actual production");
+    await expect(actual).toHaveAttribute("aria-current", "page");
+    const production = await holdNavigation(page, "production");
+    await button("Comparison").click();
+    await production.requested;
+    await button("Forecast").click();
+    await expect(page).toHaveURL(/\/forecast\/$/);
+    await production.release();
+
+    await page.goBack();
+    await expect(page).toHaveURL(/\/production\/$/);
+    await expect(actual).toHaveAttribute("aria-current", "page");
+    await button("Previous day").click();
+    await expect(page).toHaveURL(/\/production\/\?date=2026-03-26$/);
+    await expect(actual).toHaveAttribute("aria-current", "page");
+});
+
+test("Back and Forward restore Actual production when Comparison was still loading", async ({
+    page,
+}) => {
+    const button = await openPlant(page, "production/");
+    const actual = button("Actual production");
+    await expect(actual).toHaveAttribute("aria-current", "page");
+    await button("Forecast").click();
+    await expect(page).toHaveURL(/\/forecast\/$/);
+    await button("Production").click();
+    await expect(page).toHaveURL(/\/production\/$/);
+
+    const production = await holdNavigation(page, "production");
+    await button("Comparison").click();
+    await production.requested;
+    await page.goBack();
+    await expect(page).toHaveURL(/\/forecast\/$/);
+    await production.release();
+
+    await page.goForward();
+    await expect(page).toHaveURL(/\/production\/$/);
+    await expect(actual).toHaveAttribute("aria-current", "page");
+    await button("Previous day").click();
+    await expect(page).toHaveURL(/\/production\/\?date=2026-03-26$/);
+    await expect(actual).toHaveAttribute("aria-current", "page");
+});
+
 test("a second day step taken while the first loads continues from the day being navigated to", async ({
     page,
 }) => {

@@ -184,8 +184,29 @@ for (const language of ["en", "tr"] as const) {
                 exact: true,
             });
             await expect(time).toHaveCount(0);
-            await page.getByLabel(workspace.forecastDate).fill("2026-11-09");
+            const date = page.getByLabel(workspace.forecastDate);
+            await date.fill("2026-11-09");
             await expect(time).toBeVisible();
+            const fields = page.locator(".field");
+            const dateBox = await fields.filter({ has: date }).boundingBox();
+            const intervalBox = await fields
+                .filter({ has: page.getByLabel(workspace.resolution) })
+                .boundingBox();
+            const timeBox = await fields.filter({ has: time }).boundingBox();
+            if (!dateBox || !intervalBox || !timeBox) {
+                throw new Error("Expected visible forecast fields");
+            }
+            expect(Math.abs(dateBox.y - intervalBox.y)).toBeLessThanOrEqual(1);
+            expect(dateBox.x).toBeGreaterThanOrEqual(0);
+            expect(intervalBox.x).toBeGreaterThan(dateBox.x + dateBox.width);
+            expect(dateBox.x + dateBox.width).toBeLessThanOrEqual(390);
+            expect(intervalBox.x + intervalBox.width).toBeLessThanOrEqual(390);
+            expect(timeBox.y).toBeGreaterThanOrEqual(
+                Math.max(
+                    dateBox.y + dateBox.height,
+                    intervalBox.y + intervalBox.height,
+                ),
+            );
             expect
                 .soft(await page.getByRole("radio").count(), "data options")
                 .toBe(0);
