@@ -60,7 +60,7 @@ def chosen_days(
     if not method_days:
         return {}
     today = plant_today(plant, now)
-    available = issue_options(plant.pk, method_days[0], method_days[-1], known_by=now, today=today)
+    available = issue_options(plant.pk, method_days, known_by=now, today=today)
     selected = {}
     for target in method_days:
         options = available.get(target, ())

@@ -15,10 +15,9 @@ def test_only_an_offered_issue_id_is_accepted_on_a_method_day(
 ) -> None:
     snapshot = series_reads.snapshot(1)
     issuance = series_reads.plant.forecastissuance_set.get(snapshot=snapshot)
-    series_reads.issue(0)
-    issue = series_reads.issue(1)
-    series_reads.publish(1)
     unoffered = {snapshot.pk, issuance.pk}
+    issue = series_reads.issue(1, pk=min({1, 2, 3} - unoffered))
+    series_reads.publish(1)
     assert issue.pk not in unoffered
     for identifier in unoffered:
         response = series_reads.client.get(

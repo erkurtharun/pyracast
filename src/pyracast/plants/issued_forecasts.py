@@ -64,7 +64,7 @@ def issued_days(
 
 
 def issue_options(
-    plant_id: int, first: date, last: date, *, known_by: datetime, today: date
+    plant_id: int, target_dates: Collection[date], *, known_by: datetime, today: date
 ) -> dict[date, tuple[ForecastOption, ...]]:
     hourly = KeyTransform("60", "payloads")
     issues = (
@@ -72,7 +72,7 @@ def issue_options(
         .filter(
             Q(target_date__gte=today) | Q(issued_at__lt=F("cutoff_at")),
             version=ForecastSeries.OPEN_BLEND_V2,
-            target_date__range=(first, last),
+            target_date__in=target_dates,
         )
         .only(
             "target_date",

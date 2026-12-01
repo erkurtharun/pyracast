@@ -27,7 +27,7 @@ def test_issue_options_and_pick_loading_use_a_statement_each(
     from pyracast.plants.issued_forecasts import issue_options, issues_by_id
 
     read = series_reads
-    first, last = local_day(-7), local_day(14)
+    target_dates = [local_day(offset) for offset in range(-7, 15)]
     day = local_day(-1)
     zone = ZoneInfo("Europe/Istanbul")
     oldest_slot = datetime.combine(day - timedelta(days=2), time(9, 50), zone)
@@ -72,7 +72,7 @@ def test_issue_options_and_pick_loading_use_a_statement_each(
     polar_night = read.issue(-2)
 
     with django_assert_num_queries(1):
-        options = issue_options(read.plant.pk, first, last, known_by=NOW, today=local_day(0))
+        options = issue_options(read.plant.pk, target_dates, known_by=NOW, today=local_day(0))
     expected = {
         local_day(-2): [polar_night],
         day: [newest, older, earliest],

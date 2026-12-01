@@ -76,7 +76,8 @@ totals. The page shows "Forecast data" with `issue.issued_at` in plant time and 
 The saved forecast is the Automatic pick. The optional `rule` adds "Closest to actual" beside the data
 time when it is `closest_to_production`.
 A day that has passed on the plant's clock shows figures only if the saved issue was made on an earlier
-plant-calendar day. The device has no cutoff timestamp to check. It shows "No forecast data for this day."
+plant-calendar day. The device has no cutoff timestamp to check and counts days in the saved day's `timezone`;
+after a location move to another zone, the online calendar counts in the new zone at once. It shows "No forecast data for this day."
 for a same-day issue until a successful refresh supplies the historical pick.
 A valid unavailable forecast day carries no issue or figures and shows its reason. Rejected days are omitted
 from the saved list while their neighbours stay available.

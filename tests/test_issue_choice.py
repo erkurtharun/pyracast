@@ -8,7 +8,7 @@ from django.db import connection
 from django.test.utils import CaptureQueriesContext
 
 from pyracast.forecasts.faults import DamagedStoredDataError
-from pyracast.plants.models import MethodIssue, MethodIssueStatus
+from pyracast.plants.models import ForecastSeries, MethodIssue, MethodIssueStatus
 from tests.support.invariants import stored_again
 from tests.support.method_issues import enroll
 from tests.support.series_reads import SeriesReads, days_by_date, local_day
@@ -126,10 +126,17 @@ def test_automatic_picks_a_day_ahead_forecast(
     shown = read.forecast(-1)
     expected = older if pick == "older" else newer
     assert shown["issue"]["issued_at"] == issue_time(expected)
+    assert datetime.fromisoformat(shown["issue"]["slot_at"]) == expected.slot_at
     selection(shown, "auto", rule, expected, newer, older, early)
     day = days_by_date(read)[local_day(-1).isoformat()]
     assert day["issue"] == shown["issue"]
     assert day["rule"] == rule
+    assert older.payloads is not None
+    provenance = older.payloads["60"]["provenance"]
+    assert (provenance["slot_at"], provenance["issued_at"]) == (
+        older.slot_at.isoformat(),
+        older.issued_at.isoformat(),
+    )
 
 
 def test_automatic_uses_the_latest_option_without_day_ahead_forecasts(
@@ -265,6 +272,36 @@ def test_comparison_ignores_damaged_shadow_issues_before_method_days(
     assert solcast["issue"] is None
     assert method["status"] == "matched"
     assert method["issue"]["issued_at"] == issue_time(good)
+    assert f"step=options record=method_issue:{damaged.pk} " not in caplog.text
+
+
+def test_comparison_ignores_damaged_shadow_issues_between_method_days(
+    series_reads: SeriesReads, caplog: pytest.LogCaptureFixture
+) -> None:
+    read = series_reads
+    read.publish(-3)
+    read.publish(-2, ForecastSeries.SOLCAST)
+    read.publish(-1)
+    read.snapshot(-2)
+    for offset in (-3, -2, -1):
+        read.meter(offset)
+    first = read.issue(-3)
+    damaged = read.issue(-2)
+    last = read.issue(-1)
+    damage_summary(damaged)
+
+    first_forecast, solcast_forecast, last_forecast = (
+        read.forecast(offset) for offset in (-3, -2, -1)
+    )
+    first_day, solcast_day, last_day = read.compare(-3, -1)
+
+    selection(first_forecast, "auto", "closest_to_production", first, first)
+    selection(last_forecast, "auto", "closest_to_production", last, last)
+    assert solcast_forecast["issue"] is None
+    assert solcast_day["issue"] is None
+    assert first_day["status"] == last_day["status"] == "matched"
+    assert first_day["issue"] == first_forecast["issue"]
+    assert last_day["issue"] == last_forecast["issue"]
     assert f"step=options record=method_issue:{damaged.pk} " not in caplog.text
 
 
