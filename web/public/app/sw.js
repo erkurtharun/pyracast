@@ -64,26 +64,11 @@ const TEXTS = {
         kinds: { forecast: "Forecast", production: "Production" },
         previous: "Previous saved day",
         next: "Next saved day",
-        source: (kind) => `Source: ${kind}.`,
-        sourceKinds: {
-            forecast: "Forecast",
-            estimated_actuals: "Estimated actuals",
-            mixed: "Estimated + forecast",
-        },
-        mixed: "Estimates for completed intervals where available; forecast elsewhere.",
-        collected: (time) => `Source data collected on ${time}.`,
         forecastData: (time) => `Forecast data: ${time}`,
         forecastOverdue: "Newer forecast data was not available.",
-        staleReasons: {
-            collection_overdue:
-                "The newest provider collection is more than a day old.",
-            connection_inactive:
-                "The provider connection of this site is no longer active.",
-        },
         reasons: {
             configuration_unavailable: "No configuration for this day.",
-            forecast_unavailable: "No forecast for this day yet.",
-            estimated_actuals_unavailable: "No estimated actuals for this day.",
+            forecast_unavailable: "No forecast data for this day.",
             calculation_out_of_range: "This forecast could not be calculated.",
         },
         total: "Day total",
@@ -97,7 +82,6 @@ const TEXTS = {
         interval: "Time interval",
         energy: "Energy (MWh)",
         affected: "With outages (MWh)",
-        sources: "Sources",
         noRows: "No interval data is saved for this day.",
         complete: { true: "Complete day", false: "Incomplete day" },
         quality: "Quality",
@@ -154,27 +138,11 @@ const TEXTS = {
         kinds: { forecast: "Tahmin", production: "Üretim" },
         previous: "Önceki kayıtlı gün",
         next: "Sonraki kayıtlı gün",
-        source: (kind) => `Kaynak: ${kind}.`,
-        sourceKinds: {
-            forecast: "Tahmin",
-            estimated_actuals: "Gerçekleşen tahmini",
-            mixed: "Gerçekleşen tahmini + öngörü",
-        },
-        mixed: "Tamamlanan aralıklarda varsa gerçekleşen tahminleri, diğer aralıklarda öngörü.",
-        collected: (time) => `Kaynak verinin alınma zamanı: ${time}.`,
         forecastData: (time) => `Tahmin verisi: ${time}`,
         forecastOverdue: "Daha yeni tahmin verisi alınamadı.",
-        staleReasons: {
-            collection_overdue:
-                "Sağlayıcıdan alınan en yeni veri bir günden eski.",
-            connection_inactive:
-                "Bu sahanın sağlayıcı bağlantısı artık etkin değil.",
-        },
         reasons: {
             configuration_unavailable: "Bu güne ait yapılandırma yok.",
-            forecast_unavailable: "Bu güne ait tahmin henüz yok.",
-            estimated_actuals_unavailable:
-                "Bu güne ait gerçekleşen üretim tahmini yok.",
+            forecast_unavailable: "Bu gün için tahmin verisi yok.",
             calculation_out_of_range: "Bu tahmin hesaplanamadı.",
         },
         total: "Gün toplamı",
@@ -188,7 +156,6 @@ const TEXTS = {
         interval: "Zaman aralığı",
         energy: "Enerji (MWh)",
         affected: "Kesintiler dahil (MWh)",
-        sources: "Kaynaklar",
         noRows: "Bu gün için kayıtlı aralık verisi yok.",
         complete: { true: "Tam gün", false: "Eksik gün" },
         quality: "Nitelik",
@@ -812,10 +779,11 @@ const PRODUCTION_DAY = {
 };
 
 function forecastFits(day) {
+    if (day.source_kind !== "forecast") return false;
     if (day.unavailable_reason === null)
         return (
-            (day.source_kind === "mixed" ||
-                day.rows.every((row) => row.sources === null)) &&
+            day.issue != null &&
+            day.rows.every((row) => row.sources === null) &&
             (day.affected !== null ||
                 day.rows.every((row) => row.affected_mwh === null))
         );
@@ -1112,35 +1080,21 @@ ${partial ? `<small>${escape(text.partial)}</small>` : ""}</p>
 }
 
 function forecastDay(text, plant, day, format, language) {
-    const metadata = day.issue
-        ? [
-              text.forecastData(
-                  new Intl.DateTimeFormat(language, {
-                      ...DATE_TIME,
-                      timeZone: day.timezone,
-                  }).format(new Date(day.issue.issued_at)),
-              ),
-          ]
-        : [
-              text.source(label(text.sourceKinds, day.source_kind)),
-              day.collected_at === null
-                  ? ""
-                  : text.collected(format.device(day.collected_at)),
-          ].filter(Boolean);
+    if (day.unavailable_reason !== null) {
+        return `<p class="mark">${escape(label(text.reasons, day.unavailable_reason))}</p>`;
+    }
+    const time = new Intl.DateTimeFormat(language, {
+        ...DATE_TIME,
+        timeZone: day.timezone,
+    }).format(new Date(day.issue.issued_at));
     const notes = [
-        day.source_kind === "mixed" ? text.mixed : "",
-        day.issue && day.stale_reason === "collection_overdue"
-            ? text.forecastOverdue
-            : label(text.staleReasons, day.stale_reason),
+        day.stale_reason !== null ? text.forecastOverdue : "",
         day.affected && day.affected.status !== "estimated"
             ? label(text.impacts, day.affected.status)
             : "",
     ].filter(Boolean);
-    const provenance = `<div class="meta">${metadata.map((value) => `<p>${escape(value)}</p>`).join("")}</div>
+    const provenance = `<div class="meta"><p>${escape(text.forecastData(time))}</p></div>
 ${notes.map((value) => `<p class="mark">${escape(value)}</p>`).join("")}`;
-    if (day.unavailable_reason !== null) {
-        return `${provenance}<p class="mark">${escape(label(text.reasons, day.unavailable_reason))}</p>`;
-    }
     const affected = day.affected;
     const totals = `<div class="totals">
 ${total(text, text.total, day.total_mwh, day.partial, format)}
@@ -1149,12 +1103,10 @@ ${affected ? total(text, text.affectedTotal, affected.total_mwh, affected.partia
     if (day.rows.length === 0)
         return `${totals}${provenance}${emptyChart(text, day)}`;
     const interval = intervalFormat(language, day);
-    const mixed = day.rows.some((row) => row.sources !== null);
     const head = [
         text.interval,
         text.energy,
         ...(affected ? [text.affected] : []),
-        ...(mixed ? [text.sources] : []),
     ];
     const rows = day.rows.map((row) => {
         const cells = [
@@ -1164,10 +1116,6 @@ ${affected ? total(text, text.affectedTotal, affected.total_mwh, affected.partia
         if (affected)
             cells.push(
                 `<td class="number">${escape(format.number(row.affected_mwh))}</td>`,
-            );
-        if (mixed)
-            cells.push(
-                `<td>${escape((row.sources ?? []).map((source) => label(text.sourceKinds, source)).join(", "))}</td>`,
             );
         return `<tr>${cells.join("")}</tr>`;
     });

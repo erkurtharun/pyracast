@@ -69,15 +69,15 @@ sequenceDiagram
 
 ## What the device holds
 
-The forecast source for the saved copy is the days response. Each day follows its published
-series. A method day takes its hourly figures and timestamp from the same issue the Generation
-view shows. Its existing forecast data label shows `issue.issued_at` in plant time.
-A missing or refused method day has no saved figures. The refresh schedule sets when
-a device first sees a publication or rollback.
+The days response carries the hourly forecast figures. The worker shows an available day only when
+its `source_kind` is `forecast`, it has no row-level `sources`, and it carries an `issue` with a nonblank
+version and valid slot and update timestamps. This applies to interval rows, daily totals and outage
+totals. The page shows "Forecast data" with `issue.issued_at` in plant time and a plain stale notice when needed.
+A valid unavailable forecast day carries no issue or figures and shows its reason. Rejected days are omitted
+from the saved list while their neighbours stay available.
 
-The worker accepts a day with no `issue` field, a null issue or an issue with a nonblank text version and
-valid slot and update timestamps. An unavailable day requires an absent or null issue. A day with
-invalid issue metadata is omitted from the saved-page selection. Other saved days remain available.
+The updated worker applies these rules on its first offline response. A device that stays offline keeps its
+previous copy until it goes online once, and a downloaded CSV or a delivered email cannot be recalled.
 
 An open plant page keeps its current view when the browser reports that the device went offline.
 It shows a status message until the browser reports a connection again. Failed reads and unconfirmed

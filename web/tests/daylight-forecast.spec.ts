@@ -12,42 +12,16 @@ import {
 const stat = (page: Page, label: RegExp) =>
     page.locator(".stat").filter({ hasText: label });
 
-test("irradiance with an unavailable derived value gives no daily total", async ({
-    page,
-}) => {
-    const result = forecastResult(false, false);
-    Object.assign(result.daylight, {
-        input_coverage_seconds: 34200,
-        input_coverage_fraction: 1,
-        valid_coverage_seconds: 33640,
-        coverage_fraction: 0.9836,
-        complete: false,
-        energy_kwh_m2: null,
-        partial_energy_kwh_m2: 0.95,
-    });
-    await openForecast(page, false, result);
-    await expect(stat(page, /^Daily total/)).toContainText("— kWh/m²");
-    await expect(
-        page.getByText("Data is missing for some hours.", { exact: true }),
-    ).toBeVisible();
-    await expect(stat(page, /^Coverage/)).toHaveCount(0);
-    await expect(page.locator(".stat")).toHaveCount(1);
-});
-
-function forecastResult(electrical: boolean, complete = true) {
-    const energy = electrical ? "energy_mwh" : "energy_kwh_m2";
-    const partial = electrical ? "partial_energy_mwh" : "partial_energy_kwh_m2";
+function forecastResult(complete = true) {
     return {
         start: "2026-11-13T21:00:00Z",
         end: "2026-11-14T21:00:00Z",
         complete: false,
-        coverage_fraction: electrical
-            ? (complete ? 20.5 : 20) / 24
-            : (complete ? 10 : 9.5) / 24,
+        coverage_fraction: (complete ? 20.5 : 20) / 24,
         coverage_seconds: 73800,
-        quality_flags: electrical ? [] : ["ambiguous_zero_power"],
-        [energy]: null,
-        [partial]: complete ? (electrical ? 30 : 1) : electrical ? 28.5 : 0.95,
+        quality_flags: [],
+        energy_mwh: null,
+        partial_energy_mwh: complete ? 30 : 28.5,
         daylight: {
             policy: "astral-3.2-sea-level-v1",
             energy_scope: "whole_native_intervals",
@@ -63,14 +37,8 @@ function forecastResult(electrical: boolean, complete = true) {
             coverage_fraction: complete ? 1 : 18 / 19,
             input_coverage_fraction: complete ? 1 : 18 / 19,
             complete,
-            [energy]: complete ? (electrical ? 30 : 1) : null,
-            [partial]: complete
-                ? electrical
-                    ? 30
-                    : 1
-                : electrical
-                  ? 28.5
-                  : 0.95,
+            energy_mwh: complete ? 30 : null,
+            partial_energy_mwh: complete ? 30 : 28.5,
         },
         intervals: Array.from({ length: 48 }, (_, index) => {
             const start =
@@ -82,59 +50,15 @@ function forecastResult(electrical: boolean, complete = true) {
                 end: new Date(start + 1_800_000).toISOString(),
                 mean_power_mw: missing ? null : generating ? 3 : 0,
                 energy_mwh: missing ? null : generating ? 1.5 : 0,
-                ghi_wm2: missing || !generating ? null : 100,
             };
-        }).filter((_, index) => electrical || index >= 7),
+        }),
     };
-}
-
-for (const satellite of [false, true]) {
-    test(`${satellite ? "satellite" : "forecast"} irradiance that arrived without any usable value does not present unknown energy as zero or as absent data`, async ({
-        page,
-    }) => {
-        const result = forecastResult(false, false);
-        Object.assign(result, {
-            coverage_fraction: 0,
-            partial_energy_kwh_m2: 0,
-        });
-        Object.assign(result.daylight, {
-            input_coverage_fraction: 1,
-            coverage_fraction: 0,
-            valid_coverage_seconds: 0,
-            partial_energy_kwh_m2: 0,
-        });
-        result.intervals = result.intervals.map((row) => ({
-            ...row,
-            ghi_wm2: null,
-        }));
-        await openForecast(page, false, result, {
-            source_kind: satellite ? "estimated_actuals" : "forecast",
-            collected_at: "2026-11-14T03:00:00Z",
-        });
-        await expect(stat(page, /^Daily total/)).toContainText("— kWh/m²");
-        await expect(
-            page.getByText("Data is missing for some hours.", { exact: true }),
-        ).toBeVisible();
-        await expect(
-            page.getByText(
-                satellite
-                    ? /^Satellite data: 14 Nov 2026/
-                    : /^Forecast data: 14 Nov 2026/,
-            ),
-        ).toBeVisible();
-        await expect(
-            page.getByText("No satellite data for this day."),
-        ).toHaveCount(0);
-        await expect(
-            page.getByText("No forecast data for this day."),
-        ).toHaveCount(0);
-    });
 }
 
 test("an outage with no usable intervals does not present unknown energy as zero", async ({
     page,
 }) => {
-    const affected = forecastResult(true, false);
+    const affected = forecastResult(false);
     Object.assign(affected.daylight, {
         coverage_fraction: 0,
         valid_coverage_seconds: 0,
@@ -145,36 +69,30 @@ test("an outage with no usable intervals does not present unknown energy as zero
         mean_power_mw: null,
         energy_mwh: null,
     }));
-    await openForecast(page, true, forecastResult(true), {
+    await openForecast(page, forecastResult(), {
         outage_scenario: { status: "unknown_impact", result: affected },
     });
     await expect(stat(page, /^Without outage/)).toContainText("30.00 MWh");
     await expect(stat(page, /^With outage/)).toContainText("— MWh");
 });
 
-for (const electrical of [true, false]) {
-    test(`${electrical ? "generation" : "irradiance"} preserves a complete zero energy estimate`, async ({
-        page,
-    }) => {
-        const result = forecastResult(electrical);
-        Object.assign(result, {
-            complete: true,
-            coverage_fraction: 1,
-            energy_mwh: 0,
-            energy_kwh_m2: 0,
-        });
-        Object.assign(result.daylight, { energy_mwh: 0, energy_kwh_m2: 0 });
-        await openForecast(page, electrical, result);
-        await expect(stat(page, /^Daily total/)).toContainText(
-            electrical ? "0.00 MWh" : "0.00 kWh/m²",
-        );
-        await expect(page.getByRole("status")).toHaveCount(0);
+test("generation preserves a complete zero energy estimate", async ({
+    page,
+}) => {
+    const result = forecastResult();
+    Object.assign(result, {
+        complete: true,
+        coverage_fraction: 1,
+        energy_mwh: 0,
     });
-}
+    Object.assign(result.daylight, { energy_mwh: 0 });
+    await openForecast(page, result);
+    await expect(stat(page, /^Daily total/)).toContainText("0.00 MWh");
+    await expect(page.getByRole("status")).toHaveCount(0);
+});
 
 async function openForecast(
     page: Page,
-    electrical: boolean,
     result: Record<string, unknown>,
     scenario: Record<string, unknown> = {},
     {
@@ -203,80 +121,80 @@ async function openForecast(
                 ]),
             }),
         );
-    await page.route(
-        electrical ? "**/plants/21/forecast/**" : "**/regions/11/forecast/**",
-        (route) =>
-            route.fulfill({
-                json: {
-                    date: "2026-11-14",
-                    timezone: region.timezone,
-                    source_kind: "forecast",
-                    freshness: "fresh",
-                    result,
-                    ...scenario,
-                },
-            }),
+    await page.route("**/plants/21/forecast/**", (route) =>
+        route.fulfill({
+            json: {
+                date: "2026-11-14",
+                timezone: region.timezone,
+                source_kind: "forecast",
+                freshness: "fresh",
+                result,
+                ...scenario,
+            },
+        }),
     );
     await page.goto("/app/");
     await page
         .getByRole("button", { name: /East array|Antalya solar park/ })
         .click();
-    if (!electrical)
-        await page
-            .getByRole("button", {
-                name:
-                    language === "tr"
-                        ? "Işınım tahmini"
-                        : "Irradiance forecast",
-                exact: true,
-            })
-            .click();
 }
 
-for (const electrical of [true, false]) {
-    test(`${electrical ? "generation" : "irradiance"} shows complete daylight energy despite missing night`, async ({
-        page,
-    }) => {
-        if (electrical) await page.setViewportSize({ width: 390, height: 844 });
-        await openForecast(page, electrical, forecastResult(electrical));
-        await expect(stat(page, /^Daily total/)).toContainText(
-            electrical ? "30.00 MWh" : "1.00 kWh/m²",
-        );
-        await expect(page.getByRole("status")).toHaveCount(0);
-        await expect(
-            page.getByText(
-                "Energy includes whole source intervals overlapping daylight.",
-            ),
-        ).toHaveCount(0);
-        if (electrical)
-            expect(
-                await page.evaluate(() => document.documentElement.scrollWidth),
-            ).toBeLessThanOrEqual(390);
-    });
+test("generation shows complete daylight energy despite missing night", async ({
+    page,
+}) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await openForecast(page, forecastResult());
+    await expect(stat(page, /^Daily total/)).toContainText("30.00 MWh");
+    await expect(page.getByRole("status")).toHaveCount(0);
+    await expect(
+        page.getByText(
+            "Energy includes whole source intervals overlapping daylight.",
+        ),
+    ).toHaveCount(0);
+    expect(
+        await page.evaluate(() => document.documentElement.scrollWidth),
+    ).toBeLessThanOrEqual(390);
+});
 
-    test(`${electrical ? "generation" : "irradiance"} gives no total for missing daylight hours`, async ({
+test("generation gives no total for missing daylight hours", async ({
+    page,
+}) => {
+    await openForecast(page, forecastResult(false));
+    await expect(page.getByRole("status")).toHaveText(
+        "Data is missing for some hours.",
+    );
+    await expect(stat(page, /^Daily total/)).toContainText("— MWh");
+    await expect(stat(page, /^Partial estimate/)).toHaveCount(0);
+});
+
+test("a past forecast names the later technical details used to calculate it", async ({
+    page,
+}) => {
+    await page.clock.setFixedTime(new Date("2026-11-20T12:00:00Z"));
+    await openForecast(
         page,
-    }) => {
-        await openForecast(page, electrical, forecastResult(electrical, false));
-        await expect(page.getByRole("status")).toHaveText(
-            "Data is missing for some hours.",
-        );
-        await expect(stat(page, /^Daily total/)).toContainText(
-            electrical ? "— MWh" : "— kWh/m²",
-        );
-        await expect(stat(page, /^Partial estimate/)).toHaveCount(0);
-    });
-}
+        {
+            ...forecastResult(),
+            quality_flags: ["historical_configuration_assumed"],
+        },
+        { freshness: "archived" },
+    );
+    await page.getByLabel("Forecast date").fill("2026-11-14");
+    await expect(page.getByRole("status")).toHaveText(
+        "Calculated with technical details saved after this date.",
+    );
+    await expect(stat(page, /^Daily total/)).toContainText("30.00 MWh");
+});
 
 test("a missing boundary interval gives no total despite full daylight coverage", async ({
     page,
 }) => {
-    const result = forecastResult(true, false);
+    const result = forecastResult(false);
     Object.assign(result.daylight, {
         coverage_fraction: 1,
         valid_coverage_seconds: 34200,
     });
-    await openForecast(page, true, result);
+    await openForecast(page, result);
     await expect(stat(page, /^Daily total/)).toContainText("— MWh");
     await expect(page.getByRole("status")).toHaveText(
         "Data is missing for some hours.",
@@ -286,7 +204,7 @@ test("a missing boundary interval gives no total despite full daylight coverage"
 test("polar night shows no daylight without a complete zero total", async ({
     page,
 }) => {
-    const result = forecastResult(true);
+    const result = forecastResult();
     Object.assign(result.daylight, {
         status: "polar_night",
         duration_seconds: 0,
@@ -297,7 +215,7 @@ test("polar night shows no daylight without a complete zero total", async ({
         energy_mwh: null,
         partial_energy_mwh: 0,
     });
-    await openForecast(page, true, result);
+    await openForecast(page, result);
     await expect(
         page.getByText("No daylight on this date.", { exact: true }),
     ).toBeVisible();
@@ -309,7 +227,7 @@ for (const name of ["outage_scenario"]) {
     test(`${name} uses its daylight energy beside the figure without outage`, async ({
         page,
     }) => {
-        const affected = forecastResult(true);
+        const affected = forecastResult();
         Object.assign(affected.daylight, { energy_mwh: 15 });
         const scenario = {
             [name]: {
@@ -320,7 +238,7 @@ for (const name of ["outage_scenario"]) {
                 result: affected,
             },
         };
-        await openForecast(page, true, forecastResult(true), scenario);
+        await openForecast(page, forecastResult(), scenario);
         await expect(stat(page, /^Without outage/)).toContainText("30.00 MWh");
         await expect(stat(page, /^With outage/)).toContainText("15.00 MWh");
     });
@@ -330,12 +248,11 @@ for (const member of [false, true]) {
     test(`an outage of unknown impact gives no total beside the complete figure without outage and ${member ? "tells a member nothing to enter" : "tells the administrator what to enter"}`, async ({
         page,
     }) => {
-        const affected = forecastResult(true, false);
+        const affected = forecastResult(false);
         Object.assign(affected.daylight, { partial_energy_mwh: 12 });
         await openForecast(
             page,
-            true,
-            forecastResult(true),
+            forecastResult(),
             { outage_scenario: { status: "unknown_impact", result: affected } },
             { member },
         );
@@ -359,8 +276,6 @@ const rounded = {
             /Average power: 3\.14\u00a0MW\.$/,
             /Average power: 1\.23\u00a0MW\.$/,
         ],
-        irradianceTotal: /^4\.57\u00a0kWh\/m²$/,
-        irradianceTooltip: /: 513\u00a0W\/m²$/,
     },
     tr: {
         table: "Tabloyu göster",
@@ -371,8 +286,6 @@ const rounded = {
             /Ortalama güç: 3,14\u00a0MW\.$/,
             /Ortalama güç: 1,23\u00a0MW\.$/,
         ],
-        irradianceTotal: /^4,57\u00a0kWh\/m²$/,
-        irradianceTooltip: /: 513\u00a0W\/m²$/,
     },
 } as const;
 
@@ -396,7 +309,6 @@ for (const language of ["en", "tr"] as const) {
         };
         await openForecast(
             page,
-            true,
             result,
             {
                 outage_scenario: {
@@ -427,41 +339,13 @@ for (const language of ["en", "tr"] as const) {
             ...text.described,
         ]);
     });
-
-    test(`irradiance summaries in ${language} show two decimals for the day and whole watts per square metre`, async ({
-        page,
-    }) => {
-        const text = rounded[language];
-        await openForecast(
-            page,
-            false,
-            {
-                start: "2026-11-13T21:00:00Z",
-                end: "2026-11-14T21:00:00Z",
-                complete: true,
-                coverage_fraction: 1,
-                energy_kwh_m2: 4.567,
-                quality_flags: [],
-                intervals: [{ ...hour, ghi_wm2: 512.6 }],
-            },
-            {},
-            { language },
-        );
-        await expect(page.locator(".stat strong")).toHaveText(
-            text.irradianceTotal,
-        );
-        await expect(page.locator(".chart-column")).toHaveAttribute(
-            "title",
-            text.irradianceTooltip,
-        );
-    });
 }
 
 test("an open forecast stays readable while the device is offline", async ({
     page,
     context,
 }) => {
-    await openForecast(page, true, forecastResult(true));
+    await openForecast(page, forecastResult());
     const plant = page.getByRole("heading", { name: "East array", level: 1 });
     const chart = page.getByRole("img", { name: "Average power (MW)" });
     const offlineStatus = page

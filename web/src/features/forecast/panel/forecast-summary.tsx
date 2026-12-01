@@ -8,10 +8,8 @@ import { useExportPlant } from "@/ui/export-plant";
 import { Notice } from "@/ui/ui";
 import { useCanManageWorkspace } from "@/ui/workspace-access";
 import type { ForecastInterval as Interval } from "../forecast-intervals";
-import type { SummaryUnit } from "@/lib/format/number";
 import { useFormat } from "@/lib/format/use-format";
 import {
-    collectedAt,
     dayEnergy,
     forecastFetchedAt,
     hasFlag,
@@ -24,7 +22,6 @@ import {
 export function ForecastSummary({
     forecast,
     result,
-    electrical,
     scenario,
     diagnostic,
     affectedRows,
@@ -32,18 +29,15 @@ export function ForecastSummary({
 }: {
     forecast: Forecast;
     result: ForecastResult;
-    electrical: boolean;
     scenario: OutageScenario | null;
     diagnostic: ProductionDiagnostic | null | undefined;
     affectedRows: Interval[];
     rows: Interval[];
 }) {
     const t = useTranslations("Forecast");
-    const choice = useTranslations("DataSource");
     const format = useFormat();
     const plant = useExportPlant();
     const canManage = useCanManageWorkspace();
-    const satellite = forecast.source_kind === "estimated_actuals";
     const daylight = result.daylight;
     const primary = daylight ?? result;
     const affectedDaylight = scenario?.result.daylight;
@@ -54,21 +48,12 @@ export function ForecastSummary({
         affectedSummary?.complete !== true &&
         affectedDaylight?.status !== "polar_night";
     const latestShortfall = diagnostic?.latest_day_status === "shortfall";
-    const collected = satellite
-        ? collectedAt(forecast, result)
-        : forecastFetchedAt(forecast, result);
-    const unit: SummaryUnit = electrical ? "MWh" : "kWh/m²";
+    const collected = forecastFetchedAt(forecast, result);
     return (
         <>
             <div className="section-heading">
                 <div>
-                    <h2>
-                        {satellite
-                            ? choice("satellite")
-                            : electrical
-                              ? t("electrical_generation")
-                              : t("irradiance")}
-                    </h2>
+                    <h2>{t("electrical_generation")}</h2>
                     <p className="fine">
                         {forecast.date && format.day(forecast.date)}
                     </p>
@@ -83,17 +68,9 @@ export function ForecastSummary({
                     )}
                     {collected && (
                         <p className="fine">
-                            {t(
-                                satellite
-                                    ? "satellite_collected_at"
-                                    : "collected_at",
-                                {
-                                    time: format.time(
-                                        collected,
-                                        forecast.timezone,
-                                    ),
-                                },
-                            )}
+                            {t("collected_at", {
+                                time: format.time(collected, forecast.timezone),
+                            })}
                         </p>
                     )}
                 </div>
@@ -102,18 +79,9 @@ export function ForecastSummary({
                         label={t("download_csv")}
                         build={() =>
                             forecastExport(plant, forecast, rows, {
-                                electrical,
                                 scenario: Boolean(scenario),
                                 fetchedAt: shownForecastTime(forecast),
-                                names: {
-                                    file: t(
-                                        electrical
-                                            ? "generation_file"
-                                            : "irradiance_file",
-                                    ),
-                                    forecast: choice("forecast"),
-                                    satellite: choice("satellite"),
-                                },
+                                file: t("generation_file"),
                             })
                         }
                     />
@@ -141,12 +109,11 @@ export function ForecastSummary({
                     canManage={canManage}
                 />
             )}
-            {electrical &&
-                hasFlag(result, "historical_configuration_assumed") && (
-                    <Notice>
-                        {t("estimated_using_settings_recorded_after_this_date")}
-                    </Notice>
-                )}
+            {hasFlag(result, "historical_configuration_assumed") && (
+                <Notice>
+                    {t("estimated_using_settings_recorded_after_this_date")}
+                </Notice>
+            )}
             {noDaylight ? (
                 <p className="fine">{t("no_daylight_on_this_date")}</p>
             ) : (
@@ -157,8 +124,7 @@ export function ForecastSummary({
                     label={
                         scenario ? t("normal_capacity") : t("estimated_energy")
                     }
-                    value={partial ? undefined : dayEnergy(primary, electrical)}
-                    unit={unit}
+                    value={partial ? undefined : dayEnergy(primary)}
                 />
                 {scenario && (
                     <DayTotal
@@ -166,9 +132,8 @@ export function ForecastSummary({
                         value={
                             affectedPartial
                                 ? undefined
-                                : dayEnergy(affectedSummary, true)
+                                : dayEnergy(affectedSummary)
                         }
-                        unit="MWh"
                     />
                 )}
             </div>
@@ -218,20 +183,18 @@ function OutageNotice({
 function DayTotal({
     label,
     value,
-    unit,
 }: {
     label: string;
     value: number | null | undefined;
-    unit: SummaryUnit;
 }) {
     const format = useFormat();
     return (
         <div className="stat">
             <span>{label}</span>
             <strong>
-                {format.rounded(value, unit)}
+                {format.rounded(value, "MWh")}
                 {"\u00a0"}
-                <small>{unit}</small>
+                <small>MWh</small>
             </strong>
         </div>
     );

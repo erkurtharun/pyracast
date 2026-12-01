@@ -81,17 +81,13 @@ test("the chart shows the generation hours unless the full day is chosen", () =>
         interval(9, null),
     ];
     const day = { start: hour(4), end: hour(10) };
-    expect(chartIntervals(rows, "mean_power_mw", false, day)).toEqual(
-        rows.slice(1, 4),
-    );
-    expect(chartIntervals(rows, "mean_power_mw", true, day)).toEqual(
+    expect(chartIntervals(rows, false, day)).toEqual(rows.slice(1, 4));
+    expect(chartIntervals(rows, true, day)).toEqual(
         fullDayIntervals(rows, day.start, day.end),
     );
     const night = [interval(5, 0), interval(6, 0), interval(7, null)];
-    expect(chartIntervals(night, "mean_power_mw", false, day)).toEqual(
-        night.slice(0, 2),
-    );
-    expect(chartIntervals([], "ghi_wm2", false, day)).toEqual([]);
+    expect(chartIntervals(night, false, day)).toEqual(night.slice(0, 2));
+    expect(chartIntervals([], false, day)).toEqual([]);
 });
 
 test("the table takes its interval from the returned resolution, also when the day's last hour is cut short", () => {
@@ -105,10 +101,7 @@ test("the table takes its interval from the returned resolution, also when the d
     expect(hourly({}, [interval(5, 1)])).toBe(true);
 });
 
-test("an irradiance forecast shows the time it was published", () => {
-    expect(shownForecastTime({ issued_at: "2026-11-20T06:00:00.000Z" })).toBe(
-        "2026-11-20T06:00:00.000Z",
-    );
+test("the published issue gives its update time when no forecast time is offered", () => {
     expect(
         shownForecastTime({
             issue: {
@@ -116,7 +109,7 @@ test("an irradiance forecast shows the time it was published", () => {
                 slot_at: "2026-11-20T06:00:00.000Z",
                 issued_at: "2026-11-20T06:05:00.000Z",
             },
-            issued_at: "2026-11-20T06:00:00.000Z",
+            selection: null,
         }),
     ).toBe("2026-11-20T06:05:00.000Z");
 });

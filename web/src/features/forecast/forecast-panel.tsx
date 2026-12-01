@@ -18,41 +18,28 @@ import {
     type ForecastResult,
 } from "./panel/model";
 
-export function ForecastPanel({
-    forecast,
-    electrical = false,
-}: {
-    forecast: Forecast;
-    electrical?: boolean;
-}) {
+export function ForecastPanel({ forecast }: { forecast: Forecast }) {
     const t = useTranslations("Forecast");
     const format = useFormat();
     const [showFullDay, setShowFullDay] = useState(false);
-    if (!forecast.result)
-        return (
-            <ForecastUnavailable forecast={forecast} electrical={electrical} />
-        );
-    const scenario = (electrical ? forecast.outage_scenario : null) ?? null;
-    const diagnostic = electrical ? forecast.production_diagnostic : null;
+    if (!forecast.result) return <ForecastUnavailable forecast={forecast} />;
+    const scenario = forecast.outage_scenario ?? null;
+    const diagnostic = forecast.production_diagnostic;
     const result: ForecastResult = forecast.result;
     const affectedRows: Interval[] = scenario?.result.intervals ?? [];
     const intervals: Interval[] = result.intervals ?? [];
     const allRows = scenarioIntervals(intervals, scenario && affectedRows);
-    const metric = electrical ? "mean_power_mw" : "ghi_wm2",
-        unit = electrical ? "MW" : "W/m²";
-    const rows = chartIntervals(allRows, metric, showFullDay, result);
+    const rows = chartIntervals(allRows, showFullDay, result);
     const time = format.intervals(
         forecast.timezone,
         rows.map((row) => [row.start, row.end] as const),
     );
     const scenarioLabel = t("with_outages_title");
-    const satellite = forecast.source_kind === "estimated_actuals";
     return (
         <>
             <ForecastSummary
                 forecast={forecast}
                 result={result}
-                electrical={electrical}
                 scenario={scenario}
                 diagnostic={diagnostic}
                 affectedRows={affectedRows}
@@ -67,17 +54,12 @@ export function ForecastPanel({
                 <>
                     <ForecastChart
                         rows={rows}
-                        metric={metric}
-                        unit={unit}
-                        electrical={electrical}
                         scenario={Boolean(scenario)}
                         scenarioLabel={scenarioLabel}
                         time={time}
                     />
                     <ForecastIntervals
                         rows={rows}
-                        electrical={electrical}
-                        satellite={satellite}
                         scenarioLabel={scenario ? scenarioLabel : undefined}
                         label={
                             hourly(result, intervals)

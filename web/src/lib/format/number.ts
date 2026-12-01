@@ -3,13 +3,11 @@ export const MISSING = "—";
 const UNIT_SPACE = " ";
 const MAX_FRACTION_DIGITS = 20;
 
-export type SummaryUnit = "MWh" | "MW" | "kWh/m²" | "W/m²";
+export type SummaryUnit = "MWh" | "MW";
 
 const SUMMARY_DIGITS: Record<SummaryUnit, number> = {
     MWh: 2,
     MW: 2,
-    "kWh/m²": 2,
-    "W/m²": 0,
 };
 
 const showsZero = ({ type, value }: Intl.NumberFormatPart) =>

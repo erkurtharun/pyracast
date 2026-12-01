@@ -33,7 +33,7 @@ test("every application screen has one address built in one place", () => {
             date: "2026-11-20",
             view: "irradiance",
         }),
-    ).toBe("/app/w/5/plants/11/forecast/?date=2026-11-20&view=irradiance");
+    ).toBe("/app/w/5/plants/11/forecast/?date=2026-11-20");
     expect(routes.plant(5, 11, "forecast", { view: "generation" })).toBe(
         "/app/w/5/plants/11/forecast/",
     );
@@ -91,7 +91,7 @@ test("a plant address keeps only a valid date and a view of its section", () => 
             "forecast",
             query("date=2026-11-20&view=irradiance&extra=1"),
         ),
-    ).toEqual({ date: "2026-11-20", view: "irradiance" });
+    ).toEqual({ date: "2026-11-20" });
     expect(
         plantAddress("forecast", query("date=2026-13-40&view=chart")),
     ).toEqual({});
@@ -109,8 +109,6 @@ test("a plant address keeps only a valid date and a view of its section", () => 
 });
 
 test("a plant view falls back to the first view of its section", () => {
-    expect(plantView("forecast", {})).toBe("generation");
-    expect(plantView("forecast", { view: "comparison" })).toBe("generation");
     expect(plantView("production", { view: "comparison" })).toBe("comparison");
     expect(plantView("settings", {})).toBe("configuration");
     expect(plantView("settings", { view: "reminders" })).toBe("reminders");

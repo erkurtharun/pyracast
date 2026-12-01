@@ -1,0 +1,274 @@
+import { readFile } from "node:fs/promises";
+import { messages } from "../src/i18n/messages";
+import {
+    methodComparison,
+    methodDate,
+    mockPublishedForecast,
+    plantPath,
+    publishedForecast,
+} from "./support/forecast-series";
+import { expect, test } from "./support/test";
+import { paged, region, tenantRow } from "./support/workspace";
+
+const forecastPath = `${plantPath}/forecast/`;
+const comparisonPath = `${plantPath}/production/?view=comparison`;
+
+test("automatic forecast and comparison reads omit source and time parameters", async ({
+    page,
+}) => {
+    await mockPublishedForecast(page, "en");
+    await page.route("**/plants/21/performance/**", (route) =>
+        route.fulfill({ json: methodComparison() }),
+    );
+    await page.route("**/regions/11/forecast/**", (route) =>
+        route.fulfill({
+            json: { date: methodDate, timezone: region.timezone, result: null },
+        }),
+    );
+    const urls: URL[] = [];
+    page.on("request", (request) => {
+        const url = new URL(request.url());
+        if (url.pathname.startsWith("/api/")) urls.push(url);
+    });
+    await page.goto(`${forecastPath}?date=${methodDate}`);
+    const interval = page.getByLabel("Interval", { exact: true });
+    for (const date of [methodDate, "2026-11-10", "2026-11-09"]) {
+        await page.getByLabel("Forecast date").fill(date);
+        for (const minutes of ["30", "60"]) {
+            await interval.selectOption(minutes);
+            await expect
+                .poll(() =>
+                    urls.some(
+                        (url) =>
+                            url.pathname.endsWith("/plants/21/forecast/") &&
+                            url.searchParams.get("date") === date &&
+                            url.searchParams.get("resolution_minutes") ===
+                                minutes,
+                    ),
+                )
+                .toBe(true);
+        }
+    }
+    await page.goto(`${forecastPath}?date=${methodDate}&view=irradiance`);
+    await expect(
+        page.locator("section.panel h2, section.panel .empty"),
+    ).toBeVisible();
+    await page.goto(comparisonPath);
+    await expect(page.getByRole("table")).toBeVisible();
+    const range = page.waitForRequest(
+        (request) =>
+            request.url().includes("/performance/?") &&
+            new URL(request.url()).searchParams.has("start_date"),
+    );
+    await page.getByRole("button", { name: "Show", exact: true }).click();
+    const params = new URL((await range).url()).searchParams;
+    expect(params.has("end_date")).toBe(true);
+    for (const parameter of ["data_source", "forecast_id", "selection_mode"]) {
+        expect
+            .soft(
+                urls
+                    .filter((url) => url.searchParams.has(parameter))
+                    .map(String),
+                parameter,
+            )
+            .toEqual([]);
+    }
+    expect(
+        urls
+            .filter((url) => /\/regions\/\d+\/forecast\/$/.test(url.pathname))
+            .map(String),
+    ).toEqual([]);
+});
+
+test("an irradiance address opens generation and a date change drops the view", async ({
+    page,
+}) => {
+    await mockPublishedForecast(page, "en");
+    await page.route("**/regions/11/forecast/**", (route) =>
+        route.fulfill({
+            json: {
+                date: methodDate,
+                timezone: region.timezone,
+                freshness: "fresh",
+                result: {
+                    complete: true,
+                    energy_kwh_m2: 4,
+                    intervals: [],
+                },
+            },
+        }),
+    );
+    await page.goto(`${forecastPath}?view=irradiance&date=${methodDate}`);
+    const date = page.getByLabel("Forecast date");
+    await expect(date).toHaveValue(methodDate);
+    const panel = page.locator("section.panel");
+    await expect(panel.getByRole("heading")).toBeVisible();
+    expect
+        .soft(await panel.getByRole("heading").textContent())
+        .toBe("Generation forecast");
+    expect
+        .soft(
+            await panel
+                .getByRole("img", { name: "Average power (MW)" })
+                .count(),
+        )
+        .toBe(1);
+    expect
+        .soft(
+            await page
+                .getByRole("navigation", { name: "Forecast views" })
+                .count(),
+        )
+        .toBe(0);
+    const downloaded = page.waitForEvent("download");
+    await page.getByRole("button", { name: "Download CSV" }).click();
+    expect
+        .soft((await downloaded).suggestedFilename())
+        .toMatch(/-generation\.csv$/);
+    await date.fill("2026-11-10");
+    await expect(page).toHaveURL(/date=2026-11-10/);
+    expect(new URL(page.url()).searchParams.has("view")).toBe(false);
+});
+
+for (const language of ["en", "tr"] as const) {
+    const words = messages[language];
+    const workspace = words.PlantWorkspace;
+    for (const role of ["admin", "viewer"] as const) {
+        test(`forecast controls, comparison and settings show only applicable choices for ${role} in ${language}`, async ({
+            page,
+        }) => {
+            await page.setViewportSize({ width: 390, height: 844 });
+            await mockPublishedForecast(page, language);
+            await page.route("**/api/tenants/", (route) =>
+                route.fulfill({
+                    json: paged([
+                        tenantRow({ id: 1, name: "Sunfield Energy", role }),
+                    ]),
+                }),
+            );
+            await page.route("**/plants/21/forecast/**", (route) => {
+                const date = new URL(route.request().url()).searchParams.get(
+                    "date",
+                );
+                return route.fulfill({
+                    json: {
+                        ...publishedForecast(60),
+                        date,
+                        selection:
+                            date === methodDate
+                                ? null
+                                : {
+                                      mode: "auto",
+                                      forecast_id: 3,
+                                      options: [
+                                          {
+                                              forecast_id: 3,
+                                              fetched_at:
+                                                  "2026-11-09T06:00:00Z",
+                                          },
+                                      ],
+                                  },
+                    },
+                });
+            });
+            await page.route("**/plants/21/performance/**", (route) =>
+                route.fulfill({ json: methodComparison() }),
+            );
+            await page.goto(`${forecastPath}?date=${methodDate}`);
+            await expect(
+                page.getByRole("heading", {
+                    name: words.Forecast.electrical_generation,
+                }),
+            ).toBeVisible();
+            const time = page.getByLabel(words.DataSource.forecast_time, {
+                exact: true,
+            });
+            await expect(time).toHaveCount(0);
+            const date = page.getByLabel(workspace.forecastDate);
+            await date.fill("2026-11-09");
+            await expect(time).toBeVisible();
+            const fields = page.locator(".field");
+            const dateBox = await fields.filter({ has: date }).boundingBox();
+            const intervalBox = await fields
+                .filter({ has: page.getByLabel(workspace.resolution) })
+                .boundingBox();
+            const timeBox = await fields.filter({ has: time }).boundingBox();
+            if (!dateBox || !intervalBox || !timeBox) {
+                throw new Error("Expected visible forecast fields");
+            }
+            expect(Math.abs(dateBox.y - intervalBox.y)).toBeLessThanOrEqual(1);
+            expect(dateBox.x).toBeGreaterThanOrEqual(0);
+            expect(intervalBox.x).toBeGreaterThan(dateBox.x + dateBox.width);
+            expect(dateBox.x + dateBox.width).toBeLessThanOrEqual(390);
+            expect(intervalBox.x + intervalBox.width).toBeLessThanOrEqual(390);
+            expect(timeBox.y).toBeGreaterThanOrEqual(
+                Math.max(
+                    dateBox.y + dateBox.height,
+                    intervalBox.y + intervalBox.height,
+                ),
+            );
+            expect
+                .soft(await page.getByRole("radio").count(), "data options")
+                .toBe(0);
+            expect
+                .soft(
+                    await page
+                        .getByRole("navigation", {
+                            name:
+                                language === "tr"
+                                    ? "Tahmin görünümleri"
+                                    : "Forecast views",
+                        })
+                        .count(),
+                    "forecast views",
+                )
+                .toBe(0);
+            await page.goto(comparisonPath);
+            await expect(page.getByRole("table")).toBeVisible();
+            expect
+                .soft(
+                    await page
+                        .getByRole("button", {
+                            name:
+                                language === "tr"
+                                    ? "Uydu verisi"
+                                    : "Satellite data",
+                        })
+                        .count(),
+                    "comparison source choices",
+                )
+                .toBe(0);
+            await page.goto(`${plantPath}/settings/`);
+            await expect(
+                page.getByRole("heading", { name: workspace.technicalDetails }),
+            ).toBeVisible();
+            await expect(
+                page.getByText(
+                    language === "tr"
+                        ? "Kaydettiğinizde sırada bekleyen veya hesaplanmakta olan kalibrasyon eskir."
+                        : "Saving makes a queued or calculating calibration outdated.",
+                    { exact: true },
+                ),
+            ).toHaveCount(0);
+        });
+    }
+}
+
+test("customer messages and the offline page omit retired data wording", async () => {
+    const findings = Object.entries(messages).flatMap(([language, groups]) =>
+        Object.entries(groups).flatMap(([group, values]) =>
+            group === "Calibrations" ||
+            group === "CalibrationAutomation" ||
+            !/satellite|uydu/i.test(JSON.stringify(values))
+                ? []
+                : [`${language}.${group}`],
+        ),
+    );
+    expect.soft(findings).toEqual([]);
+    const worker = await readFile("public/app/sw.js", "utf8");
+    expect(
+        worker.match(
+            /satellite|uydu|estimated actuals|gerçekleşen tahmin|provider|sağlayıcı/gi,
+        ) ?? [],
+    ).toEqual([]);
+});

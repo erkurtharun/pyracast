@@ -1,13 +1,7 @@
 import { expect, test } from "./support/test";
 import type { Locator, Page } from "@playwright/test";
 import { accessibilityViolations } from "./support/accessibility";
-import {
-    accountWith,
-    answer,
-    mockApi,
-    sessionIdentity,
-    type Mock,
-} from "./support/workspace";
+import { answer, mockApi, type Mock } from "./support/workspace";
 import type { components } from "../src/lib/schema";
 import { errorBody } from "./support/errors";
 import { methodComparison } from "./support/forecast-series";
@@ -63,7 +57,7 @@ test("comparison keeps the published forecast beside actual production", async (
     ]);
 });
 
-test("available satellite data days appear without empty grid rows", async ({
+test("available forecast days appear without empty grid rows", async ({
     page,
 }) => {
     await page.clock.setFixedTime(new Date("2026-11-11T12:00:00Z"));
@@ -74,7 +68,7 @@ test("available satellite data days appear without empty grid rows", async ({
         query = new URL(route.request().url()).search;
         await route.fulfill({
             json: answer("PerformanceOutput", {
-                data_source: "satellite",
+                data_source: "forecast",
                 start_date: "2026-10-12",
                 end_date: "2026-11-10",
                 matched_days: 8,
@@ -91,7 +85,7 @@ test("available satellite data days appear without empty grid rows", async ({
                             index === 0
                                 ? "invalid_forecast_data"
                                 : index < 22
-                                  ? "estimated_actuals_not_available"
+                                  ? "forecast_not_available"
                                   : null,
                         measured_energy_mwh: index < 22 ? null : 10,
                         predicted_energy_mwh: index < 22 ? null : 12,
@@ -103,12 +97,12 @@ test("available satellite data days appear without empty grid rows", async ({
         });
     });
     const comparison = await openComparison(page);
-    await expect.poll(() => query).toContain("data_source=forecast");
-    await comparison
-        .getByRole("button", { name: "Satellite data", exact: true })
-        .click();
-    await expect.poll(() => query).toContain("data_source=satellite");
-    expect(query).toContain("start_date=2026-10-12&end_date=2026-11-10");
+    await expect(comparison.getByRole("row")).toHaveCount(9);
+    expect(query).toBe("");
+    await comparison.getByRole("button", { name: "Show", exact: true }).click();
+    await expect
+        .poll(() => query)
+        .toBe("?start_date=2026-10-12&end_date=2026-11-10");
     await expect(comparison.getByText("Advanced", { exact: true })).toHaveCount(
         0,
     );
@@ -126,20 +120,17 @@ test("available satellite data days appear without empty grid rows", async ({
         comparison.locator(".stat").filter({
             hasText: "Average daily difference",
         }),
-    ).toHaveText("Average daily difference+2.00 MWhSatellite data too high");
+    ).toHaveText("Average daily difference+2.00 MWhForecast too high");
     await expect(
         comparison.getByLabel("Start date"),
     ).toHaveAccessibleDescription("Up to 90 days.");
-    for (const name of [
-        "Satellite data (MWh)",
-        "Satellite data − actual (MWh)",
-    ])
+    for (const name of ["Forecast (MWh)", "Forecast − actual (MWh)"])
         await expect(
             comparison.getByRole("columnheader", { name, exact: true }),
         ).toBeVisible();
     await expect(
         comparison.getByRole("table", {
-            name: "Satellite data · 12 Oct 2026 – 10 Nov 2026",
+            name: "12 Oct 2026 – 10 Nov 2026",
         }),
     ).toBeVisible();
     await expect(
@@ -158,15 +149,11 @@ test("available satellite data days appear without empty grid rows", async ({
         .click();
     await expect(comparison.getByRole("listitem")).toHaveText([
         `The data to compare with cannot be used: ${shownDay(0)}`,
-        `No satellite data for this day: ${Array.from(
+        `No forecast to compare for this day: ${Array.from(
             { length: 21 },
             (_, index) => shownDay(index + 1),
         ).join(", ")}`,
     ]);
-    await comparison
-        .getByRole("button", { name: "Forecast", exact: true })
-        .click();
-    await expect.poll(() => query).toContain("data_source=forecast");
     expect(
         await page.evaluate(() => document.documentElement.scrollWidth),
     ).toBeLessThanOrEqual(320);
@@ -177,11 +164,6 @@ test("available satellite data days appear without empty grid rows", async ({
     await expect
         .poll(() => new URLSearchParams(query).get("start_date"))
         .toBe("2026-10-22");
-    await comparison
-        .getByRole("button", { name: "Satellite data", exact: true })
-        .click();
-    await expect.poll(() => query).toContain("data_source=satellite");
-    expect(query).toContain("start_date=2026-10-22");
     expect(
         await page.evaluate(() => document.documentElement.scrollWidth),
     ).toBeLessThanOrEqual(320);
@@ -210,27 +192,6 @@ test("the two dates and the button sit on one line with the range's limit under 
     expect(await bottom(end)).toBeCloseTo(line, 0);
     expect(await bottom(show)).toBeCloseTo(line, 0);
     expect((await box(limit)).y).toBeGreaterThanOrEqual(line);
-});
-
-test("the comparison offers the forecast screen's two data names in Turkish", async ({
-    page,
-}) => {
-    const account = await mockApi(page);
-    account.current = accountWith({ language_preference: "tr" });
-    await page.route("**/api/session/", (route) =>
-        route.fulfill({
-            json: { ...sessionIdentity(account.current), language: "tr" },
-        }),
-    );
-    const comparison = await openComparison(page, {
-        production: "Üretim",
-        comparison: "Karşılaştırma",
-    });
-    await expect(
-        comparison
-            .getByRole("navigation", { name: "Karşılaştırma" })
-            .getByRole("button"),
-    ).toHaveText(["Tahmin", "Uydu verisi"]);
 });
 
 test("a completely unavailable comparison stays compact", async ({ page }) => {
@@ -399,7 +360,7 @@ test("a forecast comparison signs the daily difference, counts no day not compar
     ).toHaveCount(0);
     await expect(
         comparison.getByRole("table", {
-            name: "Forecast · 9 Nov 2026 – 10 Nov 2026",
+            name: "9 Nov 2026 – 10 Nov 2026",
         }),
     ).toBeVisible();
     for (const name of [

@@ -1341,9 +1341,7 @@ export async function openReminders(page: Page) {
     await page
         .getByRole("button", { name: /East array|Antalya solar park/ })
         .click();
-    await page
-        .getByRole("button", { name: "Irradiance forecast", exact: true })
-        .click();
+    await page.getByLabel("Forecast date").waitFor();
     await page.getByRole("button", { name: "Settings", exact: true }).click();
     await page
         .getByRole("button", { name: "Forecast email", exact: true })

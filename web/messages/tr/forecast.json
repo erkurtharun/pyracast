@@ -1,16 +1,11 @@
 {
     "Forecast": {
-        "no_estimated_actuals_for_this_day": "Bu gün için uydu verisi yok.",
-        "choose_another_date_or_forecast": "Başka bir tarih ya da Tahmin seçin.",
         "no_configuration_for_this_day": "Bu gün için teknik bilgi yok.",
         "no_configuration_existed_before_the_selected_day": "Daha sonraki bir tarih seçin.",
         "no_forecast_for_this_day_yet": "Bu gün için tahmin verisi yok.",
-        "a_missing_forecast_is_not_zero_production": "Başka bir tarih seçin veya bir sonraki tahmin güncellemesinden sonra yeniden bakın.",
         "electrical_generation": "Üretim tahmini",
-        "irradiance": "Işınım tahmini",
         "download_csv": "CSV indir",
         "generation_file": "uretim",
-        "irradiance_file": "isinim",
         "outage_impact_is_unknown_for_some_intervals": "Kesintinin üretime etkisi bilinmiyor.",
         "enter_capacity_in_the_outage_record": "Kesinti kaydına devrede kalan gücü girin.",
         "update_remaining_capacity_in_outages_after_this": "Teknik bilgiler değişti. Kesinti kaydındaki gücü kontrol edin.",
@@ -20,7 +15,6 @@
         "estimated_energy": "Günlük toplam",
         "show_full_day": "Tüm günü göster",
         "power_across_the_day": "Ortalama güç (MW)",
-        "irradiance_across_the_day": "Işınım (W/m²)",
         "normal_capacity": "Kesinti olmadan",
         "hourly_values": "Saatlik değerler",
         "half_hourly_values": "Yarım saatlik değerler",
@@ -31,7 +25,6 @@
         "interval_tooltip": "{time}: {value} {unit}",
         "local_time": "Santral saati",
         "collected_at": "Tahmin verisi: {time}",
-        "satellite_collected_at": "Uydu verisi: {time}",
         "stale_reason": {
             "collection_overdue": "Daha yeni tahmin verisi alınamadı.",
             "connection_inactive": "Bu santral için yeni tahmin verisi gelmiyor. Pyracast'e yazın: {contact}"
@@ -43,8 +36,6 @@
         "time_interval": "Saat",
         "normal_capacity": "Kesinti olmadan",
         "forecast": "Tahmin",
-        "energy": "Enerji",
-        "irradiance": "Işınım",
         "_data_unavailable_not_zero": "— değer olmadığını gösterir.",
         "average_power": " Ortalama güç: {power} MW.",
         "view_intervals": "Tabloyu göster"
@@ -59,22 +50,21 @@
         "matched_days": "Karşılaştırılan günler",
         "daylight_energy_error": "Ortalama günlük mutlak hata",
         "daylight_energy_bias": "Ortalama günlük fark",
-        "difference_meaning": "{mode, select, satellite {{direction, select, high {Uydu verisi yüksek} other {Uydu verisi düşük}}} other {{direction, select, high {Tahmin yüksek} other {Tahmin düşük}}}}",
+        "difference_meaning": "{direction, select, high {Tahmin yüksek} other {Tahmin düşük}}",
         "_includes_provisional_reported_production_meter_boundary": "EPİAŞ gerçek zamanlı üretim verisi içerir.",
         "no_complete_production_and_reference_pairs_are": "Bu tarih aralığında karşılaştırılabilen gün yok. Başka tarihler seçin veya gerçekleşen üretimi kontrol edin.",
         "date": "Tarih",
         "status": "Durum",
         "measured_mwh": "Gerçekleşen (MWh)",
-        "shown_mwh": "{mode, select, satellite {Uydu verisi (MWh)} other {Tahmin (MWh)}}",
-        "error_mwh": "{mode, select, satellite {Uydu verisi − gerçekleşen (MWh)} other {Tahmin − gerçekleşen (MWh)}}",
+        "shown_mwh": "Tahmin (MWh)",
+        "error_mwh": "Tahmin − gerçekleşen (MWh)",
         "provisional_production": "Gerçek zamanlı (EPİAŞ)",
         "matched": "Karşılaştırıldı",
         "range_limit": "En fazla 90 gün.",
         "daily_comparison": "Karşılaştırılan günler ({count, number})",
-        "date_range": "{mode} · {start} – {end}",
+        "date_range": "{start} – {end}",
         "unavailable_dates": "Karşılaştırılamayan günler ({count, number})",
         "reasons": {
-            "estimated_actuals_not_available": "Bu gün için uydu verisi yok",
             "forecast_not_available": "Bu gün için karşılaştırılacak tahmin yok",
             "incomplete_or_invalid_day": "Üretim değerleri eksik veya kullanılamıyor",
             "invalid_forecast_data": "Karşılaştırılacak veri kullanılamıyor"
@@ -304,9 +294,6 @@
         "confirm_import": "{count, number} değeri içe aktar"
     },
     "DataSource": {
-        "data_source": "Veri",
-        "forecast": "Tahmin",
-        "satellite": "Uydu verisi",
         "forecast_time": "Tahmin saati",
         "automatic": "Otomatik",
         "best": "En iyi tahmin",

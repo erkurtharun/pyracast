@@ -34,7 +34,7 @@ async function openToday(page: Page) {
     const day = { ended: false };
     await page.route("**/plants/21/forecast/**", async (route) => {
         const url = new URL(route.request().url());
-        expect(url.searchParams.get("data_source")).toBe("forecast");
+        expect(url.searchParams.has("data_source")).toBe(false);
         const date = url.searchParams.get("date");
         const chosen = Number(url.searchParams.get("forecast_id")) || null;
         const past = date === "2026-11-14" && day.ended;
@@ -101,7 +101,6 @@ async function openToday(page: Page) {
         day,
         panel,
         generation: page.locator(".stat", { hasText: "Daily total" }),
-        forecast: page.getByRole("radio", { name: "Forecast" }),
         controls: page.locator(".forecast-controls"),
         times: page.getByLabel("Forecast time"),
         dataLine: panel.getByText(/^Forecast data: /),
@@ -120,10 +119,10 @@ async function endTheDay(page: Page, day: { ended: boolean }) {
 test("after midnight the day keeps a forecast saved before its sunrise", async ({
     page,
 }) => {
-    const { day, panel, generation, forecast, controls, times, dataLine } =
+    const { day, panel, generation, controls, times, dataLine } =
         await openToday(page);
     await expect(generation).toContainText("237.77 MWh");
-    await expect(forecast).toBeChecked();
+    await expect(times).toHaveValue("");
     await expect(times.locator("option")).toHaveText([
         "Automatic",
         plantTime(laterAt),
@@ -140,7 +139,7 @@ test("after midnight the day keeps a forecast saved before its sunrise", async (
         plantTime(savedAt),
     ]);
     await expect(page.getByLabel("Forecast date")).toHaveValue("2026-11-14");
-    await expect(forecast).toBeChecked();
+    await expect(times).toHaveValue("");
     await expect(generation).toContainText("230");
     await expect(
         panel.getByRole("heading", { name: "Generation forecast" }),

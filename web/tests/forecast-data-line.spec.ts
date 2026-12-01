@@ -9,7 +9,6 @@ async function openForecast(
     state: {
         freshness: "fresh" | "stale";
         stale_reason?: "collection_overdue" | "connection_inactive" | null;
-        source_kind?: "forecast" | "estimated_actuals";
     },
 ) {
     await mockApi(page);
@@ -18,7 +17,7 @@ async function openForecast(
             json: {
                 date: "2026-11-14",
                 timezone: region.timezone,
-                source_kind: state.source_kind ?? "forecast",
+                source_kind: "forecast",
                 freshness: state.freshness,
                 stale_reason: state.stale_reason ?? null,
                 result: {
@@ -72,19 +71,4 @@ test("a plant whose forecast data stopped arriving names whom to write to", asyn
         "No new forecast data is arriving for this plant. Write to Pyracast: info@pyracast.app",
         `Forecast data: ${shown}`,
     ]);
-});
-
-test("a day from satellite data names it in the heading and the data line", async ({
-    page,
-}) => {
-    const lines = await openForecast(page, {
-        freshness: "fresh",
-        source_kind: "estimated_actuals",
-    });
-    await expect(
-        page.locator("section.panel").getByRole("heading", {
-            name: "Satellite data",
-        }),
-    ).toBeVisible();
-    await expect(lines).toHaveText(["14 Nov 2026", `Satellite data: ${shown}`]);
 });

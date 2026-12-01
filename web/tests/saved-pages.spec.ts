@@ -95,6 +95,7 @@ function forecastDay(date: string, overrides: Row = {}) {
         stale_reason: null,
         unavailable_reason: null,
         collected_at: "2026-11-10T06:00:00+00:00",
+        issue: overrides.unavailable_reason ? null : forecastIssue,
         total_mwh: 1.73456,
         partial: false,
         affected: null,
@@ -263,9 +264,8 @@ const LABELS: Record<Language, Record<string, string>> = {
         title: "Pyracast cannot be reached · Saved on this device",
         read: "Read from the server on Nov 10, 2026, 12:00 GMT+3, 3 hours ago.",
         day: "Plant local time · UTC",
-        source: "Source: Estimated actuals.",
-        collected: "Source data collected on Nov 10, 2026, 09:00 GMT+3.",
-        stale: "The newest provider collection is more than a day old.",
+        data: "Forecast data: Nov 10, 2026, 06:15",
+        stale: "Newer forecast data was not available.",
         total: totalText("Day total", "1.735", "partial estimate"),
         affected: totalText("With outages", "1.2"),
         heading: "<h1>North field</h1>",
@@ -275,9 +275,8 @@ const LABELS: Record<Language, Record<string, string>> = {
         title: "Bu cihazda kayıtlı",
         read: "Sunucudan okunma: 10 Kas 2026 12:00 GMT+3, 3 saat önce.",
         day: "Santral saati · UTC",
-        source: "Kaynak: Gerçekleşen tahmini.",
-        collected: "Kaynak verinin alınma zamanı: 10 Kas 2026 09:00 GMT+3.",
-        stale: "Sağlayıcıdan alınan en yeni veri bir günden eski.",
+        data: "Tahmin verisi: 10 Kas 2026 06:15",
+        stale: "Daha yeni tahmin verisi alınamadı.",
         total: totalText("Gün toplamı", "1,735", "kısmi tahmin"),
         affected: totalText("Kesintiler dahil", "1,2"),
         heading: "<h1>North field</h1>",
@@ -289,6 +288,118 @@ if (workerState === "figures")
     test.describe("the worker without a connection", () => {
         test.describe("a saved forecast page", () => {
             for (const language of ["en", "tr"] as const) {
+                const day = "2026-11-11";
+                const unissued: Row = forecastDay(day);
+                delete unissued.issue;
+                const absent = {
+                    freshness: "missing",
+                    collected_at: null,
+                    total_mwh: null,
+                    rows: [],
+                };
+                for (const [name, rejected] of [
+                    [
+                        "rows with a null issue",
+                        forecastDay(day, { issue: null }),
+                    ],
+                    ["rows without an issue field", unissued],
+                    [
+                        "totals without rows or an issue",
+                        {
+                            ...unissued,
+                            rows: [],
+                            affected: {
+                                status: "estimated",
+                                total_mwh: 1.2,
+                                partial: false,
+                            },
+                        },
+                    ],
+                    [
+                        "estimated actuals with an issue",
+                        forecastDay(day, {
+                            source_kind: "estimated_actuals",
+                            issue: forecastIssue,
+                        }),
+                    ],
+                    [
+                        "mixed figures with an issue",
+                        forecastDay(day, {
+                            source_kind: "mixed",
+                            issue: forecastIssue,
+                        }),
+                    ],
+                    [
+                        "sources on one row of an issued forecast",
+                        forecastDay(day, {
+                            issue: forecastIssue,
+                            rows: forecastDay(day).rows.map((row, index) =>
+                                index === 0
+                                    ? { ...row, sources: ["forecast"] }
+                                    : row,
+                            ),
+                        }),
+                    ],
+                    [
+                        "unavailable estimated actuals",
+                        forecastDay(day, {
+                            ...absent,
+                            source_kind: "estimated_actuals",
+                            unavailable_reason: "estimated_actuals_unavailable",
+                        }),
+                    ],
+                ] as const) {
+                    test(`a saved page omits ${name} and retains adjacent forecasts in ${language}`, async () => {
+                        const body = await savedPage(
+                            plantAddress("forecast", day),
+                            copy({
+                                holder: holder({ language }),
+                                days: [
+                                    forecastDay("2026-11-10", {
+                                        issue: forecastIssue,
+                                    }),
+                                    rejected,
+                                    forecastDay("2026-11-12", {
+                                        issue: forecastIssue,
+                                    }),
+                                ],
+                            }),
+                        );
+                        expect.soft(shownDay(body)).toBeUndefined();
+                        expect
+                            .soft(heldDates(body))
+                            .toEqual(["2026-11-10", "2026-11-12"]);
+                        expect(body).not.toMatch(
+                            /class="totals"|<svg role="img"|<table|Source:|Kaynak:|Forecast data:|Tahmin verisi:/,
+                        );
+                    });
+                }
+
+                test(`a saved day with no forecast shows only its reason in ${language}`, async () => {
+                    const body = await savedPage(
+                        plantAddress("forecast", day),
+                        copy({
+                            holder: holder({ language }),
+                            days: [
+                                forecastDay(day, {
+                                    ...absent,
+                                    unavailable_reason: "forecast_unavailable",
+                                    issue: null,
+                                }),
+                            ],
+                        }),
+                    );
+                    expect(shownDay(body)).toBe(day);
+                    expect(body.match(/<p class="mark">[^<]+<\/p>/g)).toEqual([
+                        language === "tr"
+                            ? '<p class="mark">Bu gün için tahmin verisi yok.</p>'
+                            : '<p class="mark">No forecast data for this day.</p>',
+                    ]);
+                    expect(body).not.toMatch(
+                        /class="totals"|<svg role="img"|<table|Source:|Kaynak:|Forecast data:|Tahmin verisi:/,
+                    );
+                });
+
                 test(`a published forecast appears among the saved days in ${language}`, async () => {
                     const database = copy({
                         holder: holder({ language }),
@@ -304,7 +415,6 @@ if (workerState === "figures")
                     );
                     expect(heldDates(strip)).toEqual([
                         "2026-11-09",
-                        "2026-11-10",
                         "2026-11-11",
                     ]);
                     const body = await savedPage(
@@ -316,37 +426,43 @@ if (workerState === "figures")
                     expect(bars(body, "energy")).toBe(2);
                 });
 
-                test(`a saved forecast shows the update time and explains stale figures in ${language}`, async () => {
-                    const body = await savedPage(
-                        plantAddress("forecast", "2026-11-11"),
-                        copy({
-                            holder: holder({ language }),
-                            days: [
-                                forecastDay("2026-11-11", {
-                                    issue: forecastIssue,
-                                    timezone: "Europe/Istanbul",
-                                    freshness: "stale",
-                                    stale_reason: "collection_overdue",
-                                }),
-                            ],
-                        }),
-                        { zone: "America/Los_Angeles" },
-                    );
-                    const tr = language === "tr";
-                    expect(body).toMatch(
-                        tr
-                            ? /Tahmin verisi: 10 Kas 2026 09:15/
-                            : /Forecast data: Nov 10, 2026, 09:15/,
-                    );
-                    expect(body).toContain(
-                        tr
-                            ? "Daha yeni tahmin verisi alınamadı."
-                            : "Newer forecast data was not available.",
-                    );
-                    expect(body).not.toContain(
-                        tr ? "Kaynak: Tahmin." : "Source: Forecast.",
-                    );
-                });
+                for (const staleReason of [
+                    "collection_overdue",
+                    "connection_inactive",
+                ]) {
+                    test(`a saved forecast shows its update time and stale figures after ${staleReason} in ${language}`, async () => {
+                        const body = await savedPage(
+                            plantAddress("forecast", "2026-11-11"),
+                            copy({
+                                holder: holder({ language }),
+                                days: [
+                                    forecastDay("2026-11-11", {
+                                        issue: forecastIssue,
+                                        timezone: "Europe/Istanbul",
+                                        freshness: "stale",
+                                        stale_reason: staleReason,
+                                    }),
+                                ],
+                            }),
+                            { zone: "America/Los_Angeles" },
+                        );
+                        const tr = language === "tr";
+                        expect(body).toMatch(
+                            tr
+                                ? /Tahmin verisi: 10 Kas 2026 09:15/
+                                : /Forecast data: Nov 10, 2026, 09:15/,
+                        );
+                        expect(body).toContain(
+                            tr
+                                ? "Daha yeni tahmin verisi alınamadı."
+                                : "Newer forecast data was not available.",
+                        );
+                        expect(body).not.toContain(
+                            tr ? "Kaynak: Tahmin." : "Source: Forecast.",
+                        );
+                        expect(bars(body, "energy")).toBe(2);
+                    });
+                }
             }
 
             for (const [field, issue] of Object.entries({
@@ -401,7 +517,6 @@ if (workerState === "figures")
                             holder: holder({ language }),
                             days: [
                                 forecastDay("2026-11-11", {
-                                    source_kind: "estimated_actuals",
                                     freshness: "stale",
                                     stale_reason: "collection_overdue",
                                     partial: true,
@@ -565,22 +680,18 @@ if (workerState === "figures")
                 expect(missing).not.toContain("<svg");
             });
 
-            test("marks a day of mixed sources and an outage of unknown impact", async () => {
-                const rows = hours("2026-11-11", 2).map((interval, index) => ({
+            test("an issued forecast marks an outage of unknown impact", async () => {
+                const rows = hours("2026-11-11", 2).map((interval) => ({
                     ...interval,
                     mwh: 1,
                     affected_mwh: null,
-                    sources: [
-                        ["estimated_actuals"],
-                        ["forecast", "estimated_actuals"],
-                    ][index],
+                    sources: null,
                 }));
                 const body = await savedPage(
                     plantAddress("forecast", "2026-11-11"),
                     copy({
                         days: [
                             forecastDay("2026-11-11", {
-                                source_kind: "mixed",
                                 rows,
                                 affected: {
                                     status: "unknown_impact",
@@ -591,16 +702,8 @@ if (workerState === "figures")
                         ],
                     }),
                 );
-                expect(body).toContain("Source: Estimated + forecast.");
-                expect(body).toContain(
-                    "Estimates for completed intervals where available; forecast elsewhere.",
-                );
                 expect(body).toContain("Outage impact is unknown.");
                 expect(body).toContain(totalText("With outages", "—"));
-                expect(tableRows(body).map((row) => row.at(-1))).toEqual([
-                    "Estimated actuals",
-                    "Forecast, Estimated actuals",
-                ]);
             });
 
             const REASONS: [string, string, string][] = [
@@ -608,16 +711,6 @@ if (workerState === "figures")
                     "configuration_unavailable",
                     "No configuration for this day.",
                     "Bu güne ait yapılandırma yok.",
-                ],
-                [
-                    "forecast_unavailable",
-                    "No forecast for this day yet.",
-                    "Bu güne ait tahmin henüz yok.",
-                ],
-                [
-                    "estimated_actuals_unavailable",
-                    "No estimated actuals for this day.",
-                    "Bu güne ait gerçekleşen üretim tahmini yok.",
                 ],
                 [
                     "calculation_out_of_range",
@@ -637,7 +730,6 @@ if (workerState === "figures")
                                 holder: holder({ language }),
                                 days: [
                                     forecastDay("2026-11-11", {
-                                        source_kind: "estimated_actuals",
                                         freshness: "missing",
                                         unavailable_reason: reason,
                                         collected_at: null,
@@ -654,14 +746,13 @@ if (workerState === "figures")
                     }
                 });
 
-            test("shows an unknown code as it is", async () => {
+            test("keeps an unknown outage status and the general stale notice", async () => {
                 const body = await savedPage(
                     plantAddress("forecast", "2026-11-11"),
                     copy({
                         days: [
                             forecastDay("2026-11-11", {
-                                source_kind: "satellite",
-                                stale_reason: "provider_paused",
+                                stale_reason: "unknown_reason",
                                 affected: {
                                     status: "assumed",
                                     total_mwh: 1,
@@ -671,8 +762,9 @@ if (workerState === "figures")
                         ],
                     }),
                 );
-                expect(body).toContain("Source: satellite.");
-                expect(body).toContain('<p class="mark">provider_paused</p>');
+                expect(body).toContain(
+                    '<p class="mark">Newer forecast data was not available.</p>',
+                );
                 expect(body).toContain('<p class="mark">assumed</p>');
                 expect(body).toContain(
                     totalText("With outages", "1", "partial estimate"),
@@ -980,7 +1072,13 @@ if (workerState === "figures")
                     copy({
                         plants: [plant({ name, workspace })],
                         days: [
-                            forecastDay("2026-11-11", { source_kind: code }),
+                            forecastDay("2026-11-11", {
+                                affected: {
+                                    status: code,
+                                    total_mwh: null,
+                                    partial: false,
+                                },
+                            }),
                         ],
                     }),
                 );
@@ -1192,9 +1290,8 @@ if (workerState === "figures")
                 [
                     "with a reason and figures",
                     forecastDay("2026-11-11", {
-                        source_kind: "estimated_actuals",
                         freshness: "missing",
-                        unavailable_reason: "estimated_actuals_unavailable",
+                        unavailable_reason: "forecast_unavailable",
                         collected_at: null,
                     }),
                 ],
@@ -1282,7 +1379,6 @@ if (workerState === "figures")
                 [
                     "with a hole in the sources of an interval",
                     forecastDay("2026-11-11", {
-                        source_kind: "mixed",
                         rows: forecastRows([
                             {
                                 sources: Object.assign(["forecast"], {
@@ -1423,6 +1519,7 @@ if (workerState === "figures")
                             stale_reason: null,
                             unavailable_reason: null,
                             collected_at: "2026-11-11T06:00:00.123456Z",
+                            issue: forecastIssue,
                             total_mwh: 1.5,
                             partial: false,
                             affected: null,

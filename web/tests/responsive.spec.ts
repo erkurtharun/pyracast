@@ -111,14 +111,11 @@ async function setup(page: Page) {
                         { forecast_id: 1, fetched_at: "2026-01-07T14:00:00Z" },
                     ],
                 },
-                collected_at: "2026-01-08T10:00:00Z",
                 configuration_id: 31,
                 result: {
                     complete: true,
-                    energy_kwh_m2: 3,
                     energy_mwh: 10,
                     coverage_fraction: 1,
-                    partial_energy_kwh_m2: 3,
                     partial_energy_mwh: 10,
                     quality_flags: [
                         "unvalidated_reference_transfer",
@@ -135,14 +132,12 @@ async function setup(page: Page) {
                         {
                             start: `${target}T06:00:00Z`,
                             end: `${target}T06:30:00Z`,
-                            ghi_wm2: 200,
                             mean_power_mw: 1,
                             energy_mwh: 0.5,
                         },
                         {
                             start: `${target}T06:30:00Z`,
                             end: `${target}T07:00:00Z`,
-                            ghi_wm2: 400,
                             mean_power_mw: 2,
                             energy_mwh: 1,
                         },
@@ -433,13 +428,6 @@ for (const width of [320, 390, 768, 1440]) {
             .getByRole("button", { name: /East array|Antalya solar park/ })
             .click();
         await page
-            .getByRole("button", { name: "Irradiance forecast", exact: true })
-            .click();
-        await page
-            .getByRole("img", { name: "Irradiance (W/m²)", exact: true })
-            .waitFor();
-        await fits(page, "Regional forecast", audit);
-        await page
             .getByRole("button", { name: "Settings", exact: true })
             .click();
         for (const tab of ["Forecast update times", "Forecast email"]) {
@@ -451,9 +439,6 @@ for (const width of [320, 390, 768, 1440]) {
         }
         await page
             .getByRole("button", { name: "Forecast", exact: true })
-            .click();
-        await page
-            .getByRole("button", { name: "Generation forecast", exact: true })
             .click();
         await page
             .getByRole("img", { name: "Average power (MW)", exact: true })

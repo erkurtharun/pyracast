@@ -127,9 +127,7 @@ for (const [state, label, line, status] of STATES) {
         const card = page.getByRole("button", { name: /East array/ });
         await expect(card.locator(".fine")).toHaveText([line]);
         await card.click();
-        await page
-            .getByRole("button", { name: "Irradiance forecast", exact: true })
-            .click();
+        await expect(page.getByLabel("Forecast date")).toBeVisible();
         await page
             .getByRole("button", { name: "Settings", exact: true })
             .click();

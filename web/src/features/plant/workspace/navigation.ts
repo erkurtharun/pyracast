@@ -9,7 +9,7 @@ import {
     type PlantSection,
 } from "@/lib/routes";
 
-type Leaving = (section: "forecast" | "production" | "settings") => boolean;
+type Leaving = (section: "production" | "settings") => boolean;
 
 export function usePlantNavigation(
     scope: PlantScope,

@@ -3,26 +3,13 @@ import { useTranslations } from "next-intl";
 import type { Forecast } from "@/lib/api";
 import { Empty } from "@/ui/ui";
 
-export function ForecastUnavailable({
-    forecast,
-    electrical,
-}: {
-    forecast: Forecast;
-    electrical: boolean;
-}) {
+export function ForecastUnavailable({ forecast }: { forecast: Forecast }) {
     const t = useTranslations("Forecast");
-    return forecast.unavailable_reason === "estimated_actuals_unavailable" ? (
-        <Empty title={t("no_estimated_actuals_for_this_day")}>
-            {t("choose_another_date_or_forecast")}
-        </Empty>
-    ) : electrical &&
-      forecast.unavailable_reason === "configuration_unavailable" ? (
+    return forecast.unavailable_reason === "configuration_unavailable" ? (
         <Empty title={t("no_configuration_for_this_day")}>
             {t("no_configuration_existed_before_the_selected_day")}
         </Empty>
     ) : (
-        <Empty title={t("no_forecast_for_this_day_yet")}>
-            {t("a_missing_forecast_is_not_zero_production")}
-        </Empty>
+        <Empty title={t("no_forecast_for_this_day_yet")} />
     );
 }

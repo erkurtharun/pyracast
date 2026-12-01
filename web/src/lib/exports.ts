@@ -21,10 +21,8 @@ export type PlantRef = { id: number; name: string; timezone: string };
 export type ForecastRow = {
     start: string;
     end: string;
-    ghi_wm2?: number | null;
     mean_power_mw?: number | null;
     energy_mwh?: number | null;
-    source_kinds?: string[];
     affected_mean_power_mw?: number | null;
     affected_energy_mwh?: number | null;
 };
@@ -238,30 +236,23 @@ type Day = Pick<
     | "provisional_production"
 >;
 
-export type PerformanceFileNames = {
-    file: string;
-    comparison: string;
-};
-
 export function performanceExport(
     plant: PlantRef,
     performance: Pick<
         Schemas["PerformanceOutput"],
-        "start_date" | "end_date" | "data_source"
+        "start_date" | "end_date"
     > & { days: readonly Day[] },
-    names: PerformanceFileNames,
+    file: string,
 ): CsvExport {
-    const satellite = performance.data_source === "satellite";
     return table<Day>(
         plantFilename(
             plant.name,
-            names.file,
+            file,
             performance.start_date,
             performance.end_date,
         ),
         [
             plantColumn(plant),
-            ["comparison", () => names.comparison],
             ["date", (day) => day.date],
             [
                 "status",
@@ -278,34 +269,18 @@ export function performanceExport(
                         : { kind: "reason", reason: day.reason },
             ],
             ["actual_mwh", (day) => day.measured_energy_mwh],
-            [
-                satellite ? "satellite_mwh" : "forecast_mwh",
-                (day) => day.predicted_energy_mwh,
-            ],
-            [
-                satellite
-                    ? "satellite_difference_mwh"
-                    : "forecast_difference_mwh",
-                (day) => day.error_mwh,
-            ],
+            ["forecast_mwh", (day) => day.predicted_energy_mwh],
+            ["forecast_difference_mwh", (day) => day.error_mwh],
             ["realtime", (day) => day.provisional_production],
         ],
         performance.days,
     );
 }
 
-function forecastValues(
-    electrical: boolean,
-    scenario: boolean,
-    satellite: boolean,
-): Column<ForecastRow>[] {
-    if (!electrical) return [["irradiance", (row) => row.ghi_wm2 ?? null]];
+function forecastValues(scenario: boolean): Column<ForecastRow>[] {
     if (!scenario)
         return [
-            [
-                satellite ? "energy_mwh" : "forecast_mwh",
-                (row) => row.energy_mwh ?? null,
-            ],
+            ["forecast_mwh", (row) => row.energy_mwh ?? null],
             ["power_mw", (row) => row.mean_power_mw ?? null],
         ];
     return [
@@ -315,12 +290,6 @@ function forecastValues(
         ["power_with_outage_mw", (row) => row.affected_mean_power_mw ?? null],
     ];
 }
-
-export type ForecastFileNames = {
-    file: string;
-    forecast: string;
-    satellite: string;
-};
 
 // ISO 8601 basic form on the plant's wall clock, such as 20261110T1700.
 function fileTime(value: string | undefined, timeZone: string): string {
@@ -332,55 +301,29 @@ function fileTime(value: string | undefined, timeZone: string): string {
 
 export function forecastExport(
     plant: PlantRef,
-    forecast: { date?: string; source_kind?: string | null },
+    forecast: { date?: string },
     rows: readonly ForecastRow[],
     {
-        electrical,
         scenario,
-        names,
+        file,
         fetchedAt,
-    }: {
-        electrical: boolean;
-        scenario: boolean;
-        names: ForecastFileNames;
-        fetchedAt?: string;
-    },
+    }: { scenario: boolean; file: string; fetchedAt?: string },
 ): CsvExport {
-    const kind = (kinds: readonly string[] | undefined) =>
-        !kinds?.length
-            ? null
-            : kinds.every((value) => value === "estimated_actuals")
-              ? names.satellite
-              : names.forecast;
-    const day = forecast.source_kind ? [forecast.source_kind] : [];
     return table<ForecastRow>(
         plantFilename(
             plant.name,
-            names.file,
+            file,
             forecast.date ?? "",
             fileTime(fetchedAt, plant.timezone),
         ),
         [
             plantColumn(plant),
-            [
-                "data",
-                (row) =>
-                    kind(
-                        forecast.source_kind === "mixed"
-                            ? row.source_kinds
-                            : day,
-                    ),
-            ],
             ...timeColumns<ForecastRow>(
                 plant,
                 (row) => row.start,
                 (row) => row.end,
             ),
-            ...forecastValues(
-                electrical,
-                scenario,
-                forecast.source_kind === "estimated_actuals",
-            ),
+            ...forecastValues(scenario),
         ],
         rows,
     );

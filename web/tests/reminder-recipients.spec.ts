@@ -320,9 +320,7 @@ test("Turkish automatic recipient labels preserve readable characters", async ({
     await page
         .getByRole("button", { name: /East array|Antalya solar park/ })
         .click();
-    await page
-        .getByRole("button", { name: "Işınım tahmini", exact: true })
-        .click();
+    await expect(page.getByLabel("Tahmin tarihi")).toBeVisible();
     await page.getByRole("button", { name: "Ayarlar", exact: true }).click();
     await page
         .getByRole("button", { name: "Tahmin e-postası", exact: true })

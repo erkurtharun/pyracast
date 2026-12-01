@@ -16,14 +16,12 @@ function intervals(resolution = 60) {
         end: new Date(start + (index + 1) * resolution * 60_000).toISOString(),
         mean_power_mw: 2,
         energy_mwh: (2 * resolution) / 60,
-        ghi_wm2: 500,
         quality_flags: [] as string[],
     }));
 }
 async function openForecast(
     page: Page,
     options: {
-        electrical?: boolean;
         scenario?: "outage";
         missing?: boolean;
         flagged?: boolean;
@@ -32,7 +30,7 @@ async function openForecast(
         qualityFlags?: string[];
     } = {},
 ) {
-    const { electrical = true, scenario, missing, flagged, mixed } = options;
+    const { scenario, missing, flagged, mixed } = options;
     const account = await mockApi(page);
     if (options.language === "tr") {
         account.current = accountWith({ language_preference: "tr" });
@@ -42,136 +40,121 @@ async function openForecast(
             }),
         );
     }
-    await page.route(
-        electrical ? "**/plants/21/forecast/**" : "**/regions/11/forecast/**",
-        (route) => {
-            const resolution = Number(
-                new URL(route.request().url()).searchParams.get(
-                    "resolution_minutes",
-                ) ?? 60,
-            );
-            const rows = intervals(resolution).map((row, index) => ({
-                ...row,
-                mean_power_mw: missing
-                    ? index === 0
-                        ? 0
-                        : null
-                    : row.mean_power_mw,
-                energy_mwh: missing ? (index === 0 ? 0 : null) : row.energy_mwh,
-                ghi_wm2: missing ? (index === 0 ? 0 : null) : row.ghi_wm2,
-                quality_flags:
-                    flagged && index === 0 ? ["normal_test_flag"] : [],
+    await page.route("**/plants/21/forecast/**", (route) => {
+        const resolution = Number(
+            new URL(route.request().url()).searchParams.get(
+                "resolution_minutes",
+            ) ?? 60,
+        );
+        const rows = intervals(resolution).map((row, index) => ({
+            ...row,
+            mean_power_mw: missing
+                ? index === 0
+                    ? 0
+                    : null
+                : row.mean_power_mw,
+            energy_mwh: missing ? (index === 0 ? 0 : null) : row.energy_mwh,
+            quality_flags: flagged && index === 0 ? ["normal_test_flag"] : [],
+            ...(mixed
+                ? {
+                      source_kinds:
+                          index === 0
+                              ? ["estimated_actuals"]
+                              : index === 2
+                                ? ["estimated_actuals", "forecast"]
+                                : ["forecast"],
+                      source_snapshot_ids: [index + 1],
+                  }
+                : {}),
+        }));
+        if (missing) {
+            const [template] = rows;
+            if (!template)
+                throw new Error("The forecast fixture has no interval.");
+            rows.push({
+                ...template,
+                start: "2026-11-14T11:00:00Z",
+                end: "2026-11-14T12:00:00Z",
+            });
+        }
+        const result = {
+            start: "2026-11-13T21:00:00Z",
+            end: "2026-11-14T21:00:00Z",
+            complete: !missing,
+            energy_mwh: missing ? null : 4,
+            partial_energy_mwh: missing ? 0 : 4,
+            quality_flags: options.qualityFlags ?? [],
+            intervals: rows,
+            ...(mixed
+                ? {
+                      provenance: {
+                          source_snapshots: [
+                              {
+                                  snapshot_id: 1,
+                                  collected_at: "2026-11-14T10:00:00Z",
+                                  source_kind: "estimated_actuals",
+                              },
+                              {
+                                  snapshot_id: 2,
+                                  collected_at: "2026-11-13T18:00:00Z",
+                                  source_kind: "forecast",
+                              },
+                          ],
+                      },
+                  }
+                : {}),
+        };
+        return route.fulfill({
+            json: {
+                date: "2026-11-14",
+                timezone: region.timezone,
+                freshness: "fresh",
+                source_kind: mixed ? "mixed" : "forecast",
                 ...(mixed
                     ? {
-                          source_kinds:
-                              index === 0
-                                  ? ["estimated_actuals"]
-                                  : index === 2
-                                    ? ["estimated_actuals", "forecast"]
-                                    : ["forecast"],
-                          source_snapshot_ids: [index + 1],
-                      }
-                    : {}),
-            }));
-            if (missing) {
-                const [template] = rows;
-                if (!template)
-                    throw new Error("The forecast fixture has no interval.");
-                rows.push({
-                    ...template,
-                    start: "2026-11-14T11:00:00Z",
-                    end: "2026-11-14T12:00:00Z",
-                });
-            }
-            const result = {
-                start: "2026-11-13T21:00:00Z",
-                end: "2026-11-14T21:00:00Z",
-                complete: !missing,
-                energy_mwh: missing ? null : 4,
-                partial_energy_mwh: missing ? 0 : 4,
-                quality_flags: options.qualityFlags ?? [],
-                intervals: rows,
-                ...(mixed
-                    ? {
-                          provenance: {
-                              source_snapshots: [
+                          selection: {
+                              mode: "auto",
+                              rule: "latest",
+                              forecast_id: 2,
+                              options: [
                                   {
-                                      snapshot_id: 1,
-                                      collected_at: "2026-11-14T10:00:00Z",
-                                      source_kind: "estimated_actuals",
-                                  },
-                                  {
-                                      snapshot_id: 2,
-                                      collected_at: "2026-11-13T18:00:00Z",
-                                      source_kind: "forecast",
+                                      forecast_id: 2,
+                                      fetched_at: "2026-11-13T18:00:00Z",
                                   },
                               ],
                           },
                       }
                     : {}),
-            };
-            return route.fulfill({
-                json: {
-                    date: "2026-11-14",
-                    timezone: region.timezone,
-                    freshness: "fresh",
-                    source_kind: mixed ? "mixed" : "forecast",
-                    ...(mixed
-                        ? {
-                              selection: {
-                                  mode: "auto",
-                                  rule: "latest",
-                                  forecast_id: 2,
-                                  options: [
-                                      {
-                                          forecast_id: 2,
-                                          fetched_at: "2026-11-13T18:00:00Z",
-                                      },
-                                  ],
+                result,
+                ...(scenario
+                    ? {
+                          [`${scenario}_scenario`]: {
+                              status: "estimated",
+                              performance_ratio: 0.5,
+                              window_start: "2026-11-01",
+                              window_end: "2026-11-13",
+                              days: [],
+                              result: {
+                                  ...result,
+                                  energy_mwh: 2,
+                                  intervals: rows.map((row, index) => ({
+                                      ...row,
+                                      mean_power_mw: 1,
+                                      energy_mwh: resolution / 60,
+                                      quality_flags:
+                                          flagged && index === 1
+                                              ? ["affected_test_flag"]
+                                              : [],
+                                  })),
                               },
-                          }
-                        : {}),
-                    result,
-                    ...(scenario
-                        ? {
-                              [`${scenario}_scenario`]: {
-                                  status: "estimated",
-                                  performance_ratio: 0.5,
-                                  window_start: "2026-11-01",
-                                  window_end: "2026-11-13",
-                                  days: [],
-                                  result: {
-                                      ...result,
-                                      energy_mwh: 2,
-                                      intervals: rows.map((row, index) => ({
-                                          ...row,
-                                          mean_power_mw: 1,
-                                          energy_mwh: resolution / 60,
-                                          quality_flags:
-                                              flagged && index === 1
-                                                  ? ["affected_test_flag"]
-                                                  : [],
-                                      })),
-                                  },
-                              },
-                          }
-                        : {}),
-                },
-            });
-        },
-    );
+                          },
+                      }
+                    : {}),
+            },
+        });
+    });
     await page.goto("/app/");
     await page.getByRole("button", { name: /East array/ }).click();
-    if (!electrical)
-        await page
-            .getByRole("button", {
-                name:
-                    options.language === "tr"
-                        ? "Işınım tahmini"
-                        : "Irradiance forecast",
-                exact: true,
-            })
-            .click();
 }
 
 const panel = (page: Page) => page.locator("section.panel");
@@ -234,60 +217,62 @@ for (const language of ["en", "tr"] as const) {
     });
 }
 
-for (const electrical of [true, false]) {
-    test(`${electrical ? "generation" : "irradiance"} shows a mixed day as forecast and names the row kinds in the CSV`, async ({
-        page,
-    }, testInfo) => {
-        await openForecast(page, { electrical, mixed: true });
-        await expect(
-            panel(page).getByRole("heading", {
-                name: electrical
-                    ? "Generation forecast"
-                    : "Irradiance forecast",
-            }),
-        ).toBeVisible();
-        await expect(panel(page).getByText(/^Forecast data: /)).toHaveText(
-            "Forecast data: 13 Nov 2026, 21:00",
-        );
-        await expect(panel(page).getByText(/^Satellite data: /)).toHaveCount(0);
-        await expect(panel(page).locator(".tag")).toHaveCount(0);
-        await page.getByText("Show table", { exact: true }).click();
-        const table = page.getByRole("table");
-        await expect(table.getByRole("columnheader")).toHaveText([
-            "Time",
-            electrical ? "Forecast (MWh)" : "Irradiance (W/m²)",
-        ]);
-        if (electrical) {
-            await page
-                .getByLabel("Interval", { exact: true })
-                .selectOption("30");
-            await page.getByText("Show table", { exact: true }).click();
-            await expect(
-                page.getByRole("table", { name: "Half-hourly values" }),
-            ).toBeVisible();
-            await expect(table.getByRole("row")).toHaveCount(5);
-        }
-        const download = page.waitForEvent("download");
-        await page
-            .getByRole("button", { name: "Download CSV", exact: true })
-            .click();
-        const file = await download;
-        expect(file.suggestedFilename()).toBe(
-            `pyracast-east-array-2026-11-14-20261113T2100-${electrical ? "generation" : "irradiance"}.csv`,
-        );
-        const records = Papa.parse<Record<string, string>>(
-            await readFile(await file.path(), "utf8"),
-            { header: true, skipEmptyLines: true },
-        );
-        expect(records.data[0]?.Data).toBe("Satellite data");
-        expect(records.data[1]?.Data).toBe("Forecast");
-        if (electrical) expect(records.data[2]?.Data).toBe("Forecast");
-        await page.screenshot({
-            path: testInfo.outputPath("mixed-sources.png"),
-            fullPage: true,
-        });
+test("generation shows a mixed day with forecast columns and hides row sources in the CSV", async ({
+    page,
+}, testInfo) => {
+    await openForecast(page, { mixed: true });
+    await expect(
+        panel(page).getByRole("heading", {
+            name: "Generation forecast",
+        }),
+    ).toBeVisible();
+    await expect(panel(page).getByText(/^Forecast data: /)).toHaveText(
+        "Forecast data: 13 Nov 2026, 21:00",
+    );
+    await expect(panel(page).getByText(/^Satellite data: /)).toHaveCount(0);
+    await expect(panel(page).locator(".tag")).toHaveCount(0);
+    await page.getByText("Show table", { exact: true }).click();
+    const table = page.getByRole("table");
+    await expect(table.getByRole("columnheader")).toHaveText([
+        "Time",
+        "Forecast (MWh)",
+    ]);
+    await page.getByLabel("Interval", { exact: true }).selectOption("30");
+    await page.getByText("Show table", { exact: true }).click();
+    await expect(
+        page.getByRole("table", { name: "Half-hourly values" }),
+    ).toBeVisible();
+    await expect(table.getByRole("row")).toHaveCount(5);
+    const download = page.waitForEvent("download");
+    await page
+        .getByRole("button", { name: "Download CSV", exact: true })
+        .click();
+    const file = await download;
+    expect(file.suggestedFilename()).toBe(
+        "pyracast-east-array-2026-11-14-20261113T2100-generation.csv",
+    );
+    const records = Papa.parse<Record<string, string>>(
+        await readFile(await file.path(), "utf8"),
+        { header: true, skipEmptyLines: true },
+    );
+    expect(records.meta.fields).toEqual([
+        "Plant",
+        "Start",
+        "End",
+        "Forecast (MWh)",
+        "Average power (MW)",
+    ]);
+    expect(records.data.map((row) => row["Forecast (MWh)"])).toEqual([
+        "1",
+        "1",
+        "1",
+        "1",
+    ]);
+    await page.screenshot({
+        path: testInfo.outputPath("mixed-sources.png"),
+        fullPage: true,
     });
-}
+});
 
 test("generation intervals show energy without redundant visible power columns", async ({
     page,
@@ -422,7 +407,6 @@ for (const scenario of ["outage"] as const) {
         );
         expect(records.meta.fields).toEqual([
             "Plant",
-            "Data",
             "Start",
             "End",
             "Without outage (MWh)",
@@ -439,47 +423,41 @@ for (const scenario of ["outage"] as const) {
     });
 }
 
-for (const electrical of [true, false]) {
-    test(`${electrical ? "generation" : "irradiance"} distinguishes zero from unavailable interval values and gives no total for missing hours`, async ({
-        page,
-    }) => {
-        await openForecast(page, { electrical, missing: true });
-        await expect(
-            page.getByText("Data is missing for some hours.", { exact: true }),
-        ).toBeVisible();
-        await expect(
-            page.locator(".stat", { hasText: "Daily total" }).locator("strong"),
-        ).toHaveText(electrical ? "— MWh" : "— kWh/m²");
-        await page.getByText("Show table", { exact: true }).click();
-        const table = page.getByRole("table");
-        await expect(table.getByRole("columnheader")).toHaveText([
-            "Time",
-            electrical ? "Forecast (MWh)" : "Irradiance (W/m²)",
-        ]);
-        await expect(table.locator(".interval-value")).toHaveText([
-            "0",
-            "—",
-            "0",
-        ]);
-        await expect(
-            table.getByRole("cell", { name: /No value\./ }),
-        ).toHaveCount(1);
-        await expect(
-            page.getByText("— means no value.", { exact: true }),
-        ).toBeVisible();
-        await page
-            .getByRole("checkbox", {
-                name: "Show full day",
-            })
-            .check();
-        await expect(table.getByRole("row")).toHaveCount(6);
-        await expect(table.locator(".interval-value")).toHaveText([
-            "—",
-            "0",
-            "—",
-            "0",
-            "—",
-        ]);
-        await expect(page.locator(".interval-notes")).toHaveCount(0);
-    });
-}
+test("generation distinguishes zero from unavailable interval values and gives no total for missing hours", async ({
+    page,
+}) => {
+    await openForecast(page, { missing: true });
+    await expect(
+        page.getByText("Data is missing for some hours.", { exact: true }),
+    ).toBeVisible();
+    await expect(
+        page.locator(".stat", { hasText: "Daily total" }).locator("strong"),
+    ).toHaveText("— MWh");
+    await page.getByText("Show table", { exact: true }).click();
+    const table = page.getByRole("table");
+    await expect(table.getByRole("columnheader")).toHaveText([
+        "Time",
+        "Forecast (MWh)",
+    ]);
+    await expect(table.locator(".interval-value")).toHaveText(["0", "—", "0"]);
+    await expect(table.getByRole("cell", { name: /No value\./ })).toHaveCount(
+        1,
+    );
+    await expect(
+        page.getByText("— means no value.", { exact: true }),
+    ).toBeVisible();
+    await page
+        .getByRole("checkbox", {
+            name: "Show full day",
+        })
+        .check();
+    await expect(table.getByRole("row")).toHaveCount(6);
+    await expect(table.locator(".interval-value")).toHaveText([
+        "—",
+        "0",
+        "—",
+        "0",
+        "—",
+    ]);
+    await expect(page.locator(".interval-notes")).toHaveCount(0);
+});
