@@ -25,6 +25,7 @@ from tests.support.kinds import stub_actors
 @pytest.fixture(autouse=True)
 def isolated_dispatch_monitoring(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("pyracast.orchestration.dispatcher.record_dispatch_phase", MagicMock())
+    monkeypatch.setattr("pyracast.orchestration.dispatcher.dispatch_retrospective", lambda _: 0)
 
 
 @pytest.mark.django_db(transaction=True)
@@ -126,7 +127,7 @@ def test_dispatch_command_modes(monkeypatch: pytest.MonkeyPatch) -> None:
     method_actor, send_method_issues = MagicMock(), MagicMock(return_value=PhaseOutcome())
     monkeypatch.setattr(command, "dispatch_method_issues", send_method_issues)
     retrospective_actor, send_retrospective = MagicMock(), MagicMock(return_value=0)
-    monkeypatch.setattr(command, "dispatch_retrospective", send_retrospective, raising=False)
+    monkeypatch.setattr(command, "dispatch_retrospective", send_retrospective)
     stub_actors(
         monkeypatch,
         collect_forecast=lambda _: actor,

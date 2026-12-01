@@ -43,9 +43,7 @@ def test_the_dispatcher_publishes_every_job_kind_in_exactly_one_stored_phase(
         ("dispatch_calibrations", 0),
         ("dispatch_epias", 0),
     ):
-        monkeypatch.setattr(
-            dispatcher, name, publisher(name, result), raising=name != "dispatch_retrospective"
-        )
+        monkeypatch.setattr(dispatcher, name, publisher(name, result))
     for step in ("purge_expired", "warn_before_purge"):
         monkeypatch.setattr(dispatcher, step, MagicMock())
     monkeypatch.setattr(dispatcher, "RETENTION", ())
@@ -58,14 +56,11 @@ def test_the_dispatcher_publishes_every_job_kind_in_exactly_one_stored_phase(
     assert [name for name, _operation in phases] == [
         "collection",
         "method",
-<<<<<<< HEAD
         "notifications",
-=======
-        "retrospective",
->>>>>>> f11c56bf (Specify when past-day work can use the shared worker)
         "calibration",
         "retention",
         "metering",
+        "retrospective",
     ]
     assert {name for name, _operation in phases} == set(DispatcherPhase.values)
     published = [actor for given in received.values() for actor in given]

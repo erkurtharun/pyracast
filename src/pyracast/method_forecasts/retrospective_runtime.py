@@ -7,13 +7,15 @@ from functools import partial
 from typing import cast
 from uuid import UUID
 
-from django.db import OperationalError, transaction
+from django.db import OperationalError, connection, transaction
+from django.db.models import Q
 from django.utils import timezone
+from dramatiq import Actor
 
 from pyracast.background.claims import claim_unless_contended
 from pyracast.background.deadlines import LEASE
 from pyracast.background.failures import log_failure
-from pyracast.background.lease import held, owns, release, take
+from pyracast.background.lease import claimable, held, owns, release, take
 from pyracast.background.retry_policy import RETROSPECTIVE_UNIT
 from pyracast.forecast_method.contract import MethodInput
 from pyracast.openmeteo.access import configured_access
@@ -25,6 +27,7 @@ from pyracast.plants.models import (
     Plant,
     PlantConfiguration,
     PlantMethodFacts,
+    active_plant,
 )
 from pyracast.provider_retry import next_retry_at
 from pyracast.regions.models import RegionStatus
@@ -34,9 +37,42 @@ from .assemble import horizons
 from .inputs import WeatherSite, prepare
 from .models import RequestStatus, RetrospectiveRequest, RetrospectiveUnit, UnitOutcome, UnitStatus
 from .retrospective import issue_keys
+from .retrospective_throttle import live_priority, quiet
 from .runtime import lock_plant, plant_facts, refusal
 
 logger = logging.getLogger(__name__)
+PUBLISH_LOCK = 0x50595254  # PostgreSQL advisory key "PYRT".
+
+
+def next_unit(now: datetime) -> int | None:
+    return (
+        RetrospectiveUnit.objects.select_for_update(of=("self",), skip_locked=True)
+        .filter(
+            active_plant("request__plant__"),
+            Q(status__in=(UnitStatus.PENDING, UnitStatus.RETRY), available_at__lte=now)
+            | claimable(UnitStatus.RUNNING, now),
+            request__status=RequestStatus.OPEN,
+            request__plant__region__status=RegionStatus.APPROVED,
+        )
+        .order_by("request__created_at", "request_id", "-target_date", "-slot_at", "pk")
+        .values_list("pk", flat=True)
+        .first()
+    )
+
+
+def dispatch_retrospective(actor: Actor[[int], None]) -> int:
+    if not RetrospectiveRequest.objects.filter(status=RequestStatus.OPEN).exists():
+        return 0
+    with transaction.atomic():
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT pg_advisory_xact_lock(%s)", [PUBLISH_LOCK])
+        now = timezone.now()
+        unit_id = next_unit(now)
+        if unit_id is None or not quiet(now):
+            return 0
+        RetrospectiveUnit.objects.filter(pk=unit_id).update(dispatched_at=now)
+        transaction.on_commit(partial(actor.send, unit_id))
+    return 1
 
 
 @dataclass(frozen=True)
@@ -129,6 +165,7 @@ def _done(
     unit.outcome = outcome
     unit.reason = reason
     unit.finished_at = now
+    unit.dispatched_at = None
     release(unit)
     unit.save(
         update_fields=(
@@ -136,6 +173,7 @@ def _done(
             "outcome",
             "reason",
             "finished_at",
+            "dispatched_at",
             "lease_token",
             "lease_expires_at",
         )
@@ -157,6 +195,10 @@ def _claim(scope: UnitScope) -> UnitLease | None:
             unit.status != UnitStatus.RUNNING and unit.available_at > now
         ):
             return None
+        unit.dispatched_at = None
+        if live_priority(now):
+            unit.save(update_fields=("dispatched_at",))
+            return None
         if RETROSPECTIVE_UNIT.exhausted(unit.attempts):
             _done(unit, now, UnitOutcome.NOT_COMPUTED, MethodIssueStatus.ATTEMPTS_EXHAUSTED)
             return None
@@ -164,7 +206,9 @@ def _claim(scope: UnitScope) -> UnitLease | None:
             _done(unit, now, UnitOutcome.ALREADY_THERE)
             return None
         token = take(unit, UnitStatus.RUNNING, now, LEASE)
-        unit.save(update_fields=("status", "attempts", "lease_token", "lease_expires_at"))
+        unit.save(
+            update_fields=("status", "attempts", "lease_token", "lease_expires_at", "dispatched_at")
+        )
         return UnitLease(unit, token)
 
 

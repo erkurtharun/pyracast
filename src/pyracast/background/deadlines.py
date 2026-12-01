@@ -21,6 +21,8 @@ LEASE = timedelta(minutes=5)
 # one blocking call, at most a statement, before it stops. It must be gone before its lease ends.
 LEASE_MARGIN = timedelta(seconds=DATABASE_STATEMENT_SECONDS + 30)
 TIME_LIMIT = LEASE - LEASE_MARGIN
+# A message can wait behind one leased job before the shared worker claims it.
+DISPATCH_RESERVATION = TIME_LIMIT + LEASE_MARGIN
 # 90 days of quarter-hour samples fit in 8.4 s on a development workstation (2026-11-20); the
 # host is taken as up to 3.5 times slower.
 CALIBRATION_FIT = timedelta(seconds=30)
@@ -48,6 +50,7 @@ class ActorBound:
 ACTORS: dict[str, ActorBound] = {
     "collect_forecast": ActorBound(LEASE, TIME_LIMIT),
     "issue_method_forecast": ActorBound(LEASE, TIME_LIMIT),
+    "compute_retrospective_unit": ActorBound(LEASE, TIME_LIMIT),
     "collect_epias": ActorBound(LEASE, TIME_LIMIT),
     "calibrate_plant": ActorBound(LEASE, TIME_LIMIT),
     "revalidate_provider_account": ActorBound(LEASE, TIME_LIMIT),

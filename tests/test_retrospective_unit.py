@@ -186,6 +186,7 @@ def test_a_stored_issue_uses_first_daylight_at_the_site_in_force_at_delivery(
     assert historical is not None
     system.binding.refresh_from_db()
     binding = replacement_binding(system, approved_at=NOW)
+    CollectionJob.objects.filter(binding=binding).update(status="succeeded")
     system.binding.latitude = 34.05
     system.binding.longitude = -118.24
     system.binding.timezone = "America/Los_Angeles"

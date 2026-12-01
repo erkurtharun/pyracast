@@ -12,6 +12,7 @@ from django.core.management import CommandError, call_command
 from django.db import IntegrityError, connection, connections
 from django.utils import timezone
 from dramatiq import Message, Worker
+from dramatiq.brokers.rabbitmq import RabbitmqBroker
 from dramatiq.brokers.stub import StubBroker
 
 from pyracast.db import violated_constraint
@@ -30,6 +31,7 @@ from tests.support.concurrency import committed_elsewhere
 from tests.support.domain import System
 from tests.support.metering import connect
 from tests.support.method_issues import enroll, fake_version, pending_slot, recorded_access
+from tests.support.rabbitmq import install_fake_rabbitmq
 from tests.support.retrospective import DAY, NOW, SLOT, TIMES, held_run, retrospective_plant
 from tests.support.trash_operations import sibling, sibling_plant
 
@@ -181,29 +183,31 @@ def test_only_live_forecast_collection_blocks_past_day_work(
     assert [call.args for call in actor.send.call_args_list] == ([] if block else [(unit.pk,)])
 
 
-@pytest.mark.parametrize("due", [True, False])
+@pytest.mark.parametrize(
+    ("state", "blocks"), [("due", True), ("future", False), ("expired", False)]
+)
 def test_the_phase_yields_to_metering_that_can_be_published_now(
-    site: tuple[System, Plant, PlantMethodFacts], due: bool
+    site: tuple[System, Plant, PlantMethodFacts], state: str, blocks: bool
 ) -> None:
     from pyracast.method_forecasts.retrospective_runtime import dispatch_retrospective
 
     system, plant, facts = site
     unit = request_days(system, facts).units.get()
     meter = connect(plant, system.admin)
-    EpiasCollectionJob.objects.create(
-        connection=meter,
-        plant=plant,
-        configuration=plant.current_configuration,
-        connection_revision=meter.revision,
-        provider_plant={"id": meter.provider_plant_id, "eic": meter.eic},
-        target_date=DAY,
-        scheduled_for=NOW,
-        available_at=NOW if due else NOW + STEP,
+    jobs = EpiasCollectionJob.objects.filter(connection=meter)
+    job = jobs.order_by("pk").first()
+    assert job is not None
+    jobs.exclude(pk=job.pk).update(status="succeeded")
+    jobs.filter(pk=job.pk).update(
+        available_at=NOW + STEP if state == "future" else NOW,
+        retry_until=NOW if state == "expired" else None,
     )
     actor = MagicMock()
 
-    assert dispatch_retrospective(actor) == int(not due)
-    assert [call.args for call in actor.send.call_args_list] == ([] if due else [(unit.pk,)])
+    assert dispatch_retrospective(actor) == int(not blocks)
+    assert [call.args for call in actor.send.call_args_list] == ([] if blocks else [(unit.pk,)])
+    job.refresh_from_db()
+    assert job.status == "pending"
 
 
 @pytest.mark.parametrize(
@@ -216,9 +220,11 @@ def test_the_phase_yields_to_calibration_that_can_use_the_worker(
 
     system, plant, facts = site
     unit = request_days(system, facts).units.get()
+    configuration = plant.current_configuration
+    assert configuration is not None
     CalibrationRun.objects.create(
         plant=plant,
-        configuration=plant.current_configuration,
+        configuration=configuration,
         binding=system.binding,
         requested_by=system.member,
         window_start=DAY,
@@ -352,14 +358,18 @@ def test_the_oldest_request_with_eligible_work_goes_first(
 ) -> None:
     system, _, facts = site
     other = sibling_plant(system)
+    binding_id = other.region.approved_binding_id
+    configuration_id = other.current_configuration_id
+    assert binding_id is not None
+    assert configuration_id is not None
     CollectionJob.objects.create(
-        binding_id=other.region.approved_binding_id,
+        binding_id=binding_id,
         target_date=NOW.date(),
         scheduled_for=NOW - timedelta(days=1),
         available_at=NOW - timedelta(days=1),
         status="succeeded",
     )
-    PlantConfiguration.objects.filter(pk=other.current_configuration_id).update(
+    PlantConfiguration.objects.filter(pk=configuration_id).update(
         mounting_type=MountingType.TRACKING
     )
     other.refresh_from_db()
@@ -542,22 +552,25 @@ def test_live_forecasts_still_publish_while_a_past_day_unit_is_running(
 
 
 def test_past_day_dispatch_does_not_ask_the_broker_for_queue_counts(
-    site: tuple[System, Plant, PlantMethodFacts],
+    monkeypatch: pytest.MonkeyPatch, site: tuple[System, Plant, PlantMethodFacts]
 ) -> None:
     from pyracast.method_forecasts.retrospective_runtime import dispatch_retrospective
 
-    class UnreadableCounts(StubBroker):
-        @property
-        def channel(self) -> None:
-            pytest.fail("Past-day dispatch read the broker channel")
-
     system, _, facts = site
     unit = request_days(system, facts).units.get()
-    broker = UnreadableCounts()
+    rabbitmq = install_fake_rabbitmq(monkeypatch)
+    broker = RabbitmqBroker(url="amqp://broker.invalid/", confirm_delivery=True)
     actor = register_actors(broker)["compute_retrospective_unit"]
+    counts = MagicMock(side_effect=RuntimeError("Queue counts are unavailable"))
+    monkeypatch.setattr(broker, "get_queue_message_counts", counts)
 
-    assert dispatch_retrospective(actor) == 1
-    assert queued(broker, actor.queue_name) == [unit.pk]
+    try:
+        assert dispatch_retrospective(actor) == 1
+        messages = rabbitmq.queues[actor.queue_name]
+        assert [Message.decode(payload).args for payload in messages] == [(unit.pk,)]
+        counts.assert_not_called()
+    finally:
+        broker.close()
 
 
 def test_the_shared_worker_computes_the_reserved_unit_before_the_next_is_sent(
@@ -580,7 +593,7 @@ def test_the_shared_worker_computes_the_reserved_unit_before_the_next_is_sent(
     assert dispatch_retrospective(actor) == 1
     assert queued(broker, actor.queue_name) == [later.pk]
 
-    worker = Worker(broker, queues=WORKER_QUEUES, worker_threads=1)
+    worker = Worker(broker, queues=set(WORKER_QUEUES), worker_threads=1)
     worker.start()
     try:
         broker.join(actor.queue_name, timeout=10000, fail_fast=True)
