@@ -136,6 +136,7 @@ def test_status_replays_the_same_inputs_after_another_run_is_stored(
     assert report["facts_revision"] == 1
     assert report["slots"][0]["attempts"] == 1
     assert {row["status"] for row in report["slots"][0]["issues"]} == {"issued"}
+    assert {row["origin"] for row in report["slots"][0]["issues"]} == {"live"}
 
     later = SLOT + timedelta(days=1)
     monkeypatch.setattr(timezone, "now", lambda: later)

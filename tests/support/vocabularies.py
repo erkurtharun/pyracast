@@ -464,6 +464,7 @@ STORED_VOCABULARIES = (
     StoredVocabulary(PlantEvent, "action", _plant_event),
     StoredVocabulary(MethodIssue, "version", _method_issue, published=False),
     StoredVocabulary(MethodIssue, "mode", _method_issue, published=False),
+    StoredVocabulary(MethodIssue, "origin", _method_issue, published=False),
     StoredVocabulary(MethodIssue, "status", _method_issue, published=False),
     StoredVocabulary(PublishedSeries, "series", _published_series, published=False),
     StoredVocabulary(PlantIncident, "kind", _plant_incident),

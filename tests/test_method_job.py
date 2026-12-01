@@ -11,6 +11,7 @@ from django.core.management import call_command
 from django.db import connection
 from django.utils import timezone
 
+from pyracast.db import violated_constraint
 from pyracast.hosted_weather.models import HostedRun
 from pyracast.incidents.operations import save_incident
 from pyracast.irradiance import local_day_bounds
@@ -329,14 +330,21 @@ def test_local_issues_name_their_provider_mode_and_keep_the_key_private(
         assert all(key not in body for (body,) in cursor.fetchall())
         cursor.execute("SELECT DISTINCT mode FROM plants_methodissue")
         assert cursor.fetchall() == [(mode,)]
+        cursor.execute("SELECT DISTINCT origin FROM plants_methodissue")
+        assert cursor.fetchall() == [("live",)]
 
 
 @pytest.mark.parametrize(
-    ("field", "value"),
-    [("status", "issued"), ("status", "unknown"), ("mode", "test"), ("version", "other")],
+    ("field", "value", "constraint"),
+    [
+        ("status", "issued", "methodissue_payload_chk"),
+        ("status", "unknown", "methodissue_status_chk"),
+        ("mode", "test", "methodissue_mode_chk"),
+        ("version", "other", "methodissue_version_chk"),
+    ],
 )
 def test_issue_rows_refuse_invalid_status_mode_version_or_missing_payloads(
-    monkeypatch: pytest.MonkeyPatch, field: str, value: str
+    monkeypatch: pytest.MonkeyPatch, field: str, value: str, constraint: str
 ) -> None:
     from django.db import IntegrityError, transaction
 
@@ -354,24 +362,30 @@ def test_issue_rows_refuse_invalid_status_mode_version_or_missing_payloads(
         "cutoff_at": SLOT + timedelta(days=1),
         "issued_at": SLOT,
         "mode": "paid",
+        "origin": "live",
         "status": "too_few_members",
     }
-    row[field] = value
+    accepted_day = SLOT.date() + timedelta(days=2)
+    insert = (
+        "INSERT INTO plants_methodissue "
+        "(plant_id, configuration_id, facts_id, version, slot_at, target_date, cutoff_at, "
+        "issued_at, mode, origin, status, inputs, diagnostics) "
+        "VALUES (%(plant_id)s, %(configuration_id)s, %(facts_id)s, %(version)s, "
+        "%(slot_at)s, %(target_date)s, %(cutoff_at)s, %(issued_at)s, %(mode)s, %(origin)s, "
+        "%(status)s, '{}', '{}')"
+    )
+    with connection.cursor() as cursor:
+        cursor.execute(insert, row | {"target_date": accepted_day})
     with (
-        pytest.raises(IntegrityError, match="methodissue"),
+        pytest.raises(IntegrityError) as error,
         transaction.atomic(),
         connection.cursor() as cursor,
     ):
-        cursor.execute(
-            "INSERT INTO plants_methodissue "
-            "(plant_id, configuration_id, facts_id, version, slot_at, target_date, cutoff_at, "
-            "issued_at, mode, status, inputs, diagnostics) "
-            "VALUES (%(plant_id)s, %(configuration_id)s, %(facts_id)s, %(version)s, "
-            "%(slot_at)s, %(target_date)s, %(cutoff_at)s, %(issued_at)s, %(mode)s, %(status)s, "
-            "'{}', '{}')",
-            row,
-        )
-    assert not MethodIssue.objects.filter(plant=plant).exists()
+        cursor.execute(insert, row | {field: value})
+    assert violated_constraint(error.value) == constraint
+    assert list(MethodIssue.objects.filter(plant=plant).values_list("target_date", flat=True)) == [
+        accepted_day
+    ]
 
 
 @pytest.mark.parametrize(
