@@ -5,13 +5,23 @@ import { messages } from "../src/i18n/messages";
 import { publishedForecast } from "./support/forecast-series";
 
 const fetches = [
-    { forecast_id: 12, fetched_at: "2026-11-10T14:00:00Z", energy: 11.25 },
-    { forecast_id: 11, fetched_at: "2026-11-10T03:00:00Z", energy: 12.5 },
+    {
+        forecast_id: 12,
+        fetched_at: "2026-11-10T06:57:00Z",
+        slot_at: "2026-11-10T06:50:00Z",
+        energy: 11.25,
+    },
+    {
+        forecast_id: 11,
+        fetched_at: "2026-11-10T05:57:00Z",
+        slot_at: "2026-11-10T05:50:00Z",
+        energy: 12.5,
+    },
 ];
 const today = "2026-11-12";
 const PLANT_TIMES = new Map([
-    ["2026-11-10T14:00:00Z", "10 Nov 2026, 17:00"],
-    ["2026-11-10T03:00:00Z", "10 Nov 2026, 06:00"],
+    ["2026-11-10T06:50:00Z", "10 Nov 2026, 09:50"],
+    ["2026-11-10T05:50:00Z", "10 Nov 2026, 08:50"],
 ]);
 const plantTime = (value: string) => PLANT_TIMES.get(value) ?? value;
 const SHOWN_DAYS = new Map([
@@ -54,10 +64,18 @@ function answer(url: URL) {
                           ? "latest"
                           : "closest_to_production",
                 forecast_id: shown.forecast_id,
-                options: fetches.map(({ forecast_id, fetched_at }) => ({
-                    forecast_id,
-                    fetched_at,
-                })),
+                options: fetches.map(
+                    ({ forecast_id, fetched_at, slot_at }) => ({
+                        forecast_id,
+                        fetched_at,
+                        slot_at,
+                    }),
+                ),
+            },
+            issue: {
+                version: "open-blend-v2",
+                slot_at: shown.slot_at,
+                issued_at: shown.fetched_at,
             },
             result: {
                 complete: true,
@@ -112,7 +130,7 @@ async function showsAutomatic(controls: Locator, times: Locator) {
     ).toHaveCount(0);
 }
 
-test("a past day opens in Automatic with no mark and a chosen time is sent and marked manual", async ({
+test("a past day opens in Automatic and a chosen update time survives reload", async ({
     page,
 }) => {
     const { last, controls, times, panel } = await openForecast(
@@ -123,30 +141,31 @@ test("a past day opens in Automatic with no mark and a chosen time is sent and m
     await expect(times.locator("option")).toHaveText([
         "Automatic",
         "Best forecast",
-        plantTime(fetches[0]!.fetched_at),
-        plantTime(fetches[1]!.fetched_at),
+        plantTime(fetches[0]!.slot_at),
+        plantTime(fetches[1]!.slot_at),
     ]);
     await showsAutomatic(controls, times);
     await expect(total).toHaveText("12.50 MWh");
     await expect(panel.getByText(/^Forecast data: /)).toHaveText(
-        `Forecast data: ${plantTime(fetches[1]!.fetched_at)}`,
+        `Forecast data: ${plantTime(fetches[1]!.slot_at)}`,
     );
 
     await times.selectOption("12");
     await expect.poll(() => last().searchParams.get("forecast_id")).toBe("12");
-    await expect(controls.getByText("Manual", { exact: true })).toBeVisible();
+    await expect(controls.getByText("Manual", { exact: true })).toHaveCount(0);
+    await expect(page).toHaveURL(/forecast=12/);
     await expect(times).toHaveValue("12");
     await expect(total).toHaveText("11.25 MWh");
     await expect(panel.getByText(/^Forecast data: /)).toHaveText(
-        `Forecast data: ${plantTime(fetches[0]!.fetched_at)}`,
+        `Forecast data: ${plantTime(fetches[0]!.slot_at)}`,
     );
     await expect(page.locator("section.panel .tag")).toHaveCount(0);
 
-    const backToAutomatic = page.getByRole("button", {
-        name: "Back to automatic",
-    });
-    await backToAutomatic.focus();
-    await backToAutomatic.press("Enter");
+    await page.reload();
+    await expect(times).toHaveValue("12");
+    await expect(total).toHaveText("11.25 MWh");
+    await times.focus();
+    await times.selectOption("");
     await showsAutomatic(controls, times);
     await expect(times).toBeFocused();
     await expect(total).toHaveText("12.50 MWh");
@@ -155,7 +174,7 @@ test("a past day opens in Automatic with no mark and a chosen time is sent and m
 test("today opens in Automatic with no mark", async ({ page }) => {
     const { last, controls, times, panel } = await openForecast(page, today);
     await expect(panel.getByText(/^Forecast data: /)).toHaveText(
-        `Forecast data: ${plantTime(fetches[0]!.fetched_at)}`,
+        `Forecast data: ${plantTime(fetches[0]!.slot_at)}`,
     );
     await showsAutomatic(controls, times);
     expect(last().searchParams.has("forecast_id")).toBe(false);
@@ -175,9 +194,12 @@ test("the best forecast is asked for on past days and today returns to Automatic
         .toBe("best");
     expect(last().searchParams.has("forecast_id")).toBe(false);
     await expect(times.locator("option:checked")).toHaveText("Best forecast");
+    await expect(page).toHaveURL(/forecast=best/);
+    await page.reload();
+    await expect(times).toHaveValue("best");
     await expect(total).toHaveText("11.25 MWh");
     await expect(panel.getByText(/^Forecast data: /)).toHaveText(
-        `Forecast data: ${plantTime(fetches[0]!.fetched_at)}`,
+        `Forecast data: ${plantTime(fetches[0]!.slot_at)}`,
     );
     await expect(controls.locator(".tag")).toHaveCount(0);
     await expect(
@@ -203,7 +225,7 @@ test("the best forecast is asked for on past days and today returns to Automatic
     expect(askedBest).toEqual([]);
 });
 
-test("the downloads of Automatic and the best forecast are named by the fetch time each shows", async ({
+test("the downloads of Automatic and the best forecast are named by the update time each shows", async ({
     page,
 }) => {
     const { times, panel } = await openForecast(page, "2026-11-11");
@@ -214,14 +236,14 @@ test("the downloads of Automatic and the best forecast are named by the fetch ti
     };
     const shown = panel.getByText(/^Forecast data: /);
 
-    await expect(shown).toHaveText("Forecast data: 10 Nov 2026, 06:00");
+    await expect(shown).toHaveText("Forecast data: 10 Nov 2026, 08:50");
     expect(await download()).toBe(
-        "pyracast-east-array-2026-11-11-20261110T0600-closest-to-actual-generation.csv",
+        "pyracast-east-array-2026-11-11-20261110T0850-closest-to-actual-of-recent-forecasts-generation.csv",
     );
     await times.selectOption("best");
-    await expect(shown).toHaveText("Forecast data: 10 Nov 2026, 17:00");
+    await expect(shown).toHaveText("Forecast data: 10 Nov 2026, 09:50");
     expect(await download()).toBe(
-        "pyracast-east-array-2026-11-11-20261110T1700-closest-to-actual-generation.csv",
+        "pyracast-east-array-2026-11-11-20261110T0950-closest-to-actual-of-all-forecasts-generation.csv",
     );
 });
 
@@ -268,8 +290,10 @@ test("a refused forecast time returns the published forecast and picker to Autom
     }
     await expect(figure).toHaveText("12.00 MWh");
     expect(attempts).toEqual(["12", null]);
-    await showsAutomatic(forecast.controls, forecast.times);
-    await expect(forecast.times.locator('option[value="1"]')).toHaveCount(1);
+    await expect(forecast.times).toHaveCount(0);
+    await expect
+        .poll(() => new URL(page.url()).searchParams.has("forecast"))
+        .toBe(false);
 });
 
 test("a refused forecast time is forgotten when the interval changes", async ({
@@ -297,7 +321,18 @@ test("a refused forecast time is forgotten when the interval changes", async ({
         });
     });
 
+    const rejected = page.waitForResponse((response) => {
+        const url = new URL(response.url());
+        return (
+            url.pathname.endsWith("/plants/21/forecast/") &&
+            url.searchParams.get("forecast_id") === "12"
+        );
+    });
     await times.selectOption("12");
+    expect((await rejected).status()).toBe(400);
+    await expect
+        .poll(() => new URL(page.url()).searchParams.has("forecast"))
+        .toBe(false);
     await showsAutomatic(controls, times);
     expect(attempts).toEqual([{ forecastId: "12", resolution: "60" }]);
 
@@ -319,10 +354,7 @@ test("a refused forecast time is forgotten when the interval changes", async ({
 test("another validation error keeps the chosen forecast time and the automatic answer", async ({
     page,
 }) => {
-    const { requests, controls, times, panel } = await openForecast(
-        page,
-        "2026-11-11",
-    );
+    const { requests, times, panel } = await openForecast(page, "2026-11-11");
     const automaticReads = requests.length;
     const message = "Choose a different forecast date.";
     await page.route("**/plants/21/forecast/**", (route) =>
@@ -340,7 +372,7 @@ test("another validation error keeps the chosen forecast time and the automatic 
     await times.selectOption("12");
     await expect(panel.getByRole("alert")).toContainText(message);
     await expect(times).toHaveValue("12");
-    await controls.getByRole("button", { name: "Back to automatic" }).click();
+    await times.selectOption("");
     await expect(panel.locator(".stat strong")).toHaveText("12.50 MWh");
     expect(requests).toHaveLength(automaticReads);
 });
@@ -368,6 +400,21 @@ test("leaving the date returns the forecast time to Automatic", async ({
             .slice(returned)
             .map((url) => url.searchParams.get("forecast_id")),
     ).not.toContain("12");
+});
+
+test("a day with one offered forecast clears an explicit choice", async ({
+    page,
+}) => {
+    await mockApi(page);
+    await page.route("**/plants/21/forecast/**", (route) =>
+        route.fulfill({ json: publishedForecast(60) }),
+    );
+    await page.goto("/app/w/1/plants/11/forecast/?date=2026-11-11&forecast=1");
+    await expect(page.getByText(/^Forecast data:/)).toBeVisible();
+    await expect(page.getByLabel("Forecast time")).toHaveCount(0);
+    await expect
+        .poll(() => new URL(page.url()).searchParams.has("forecast"))
+        .toBe(false);
 });
 
 test("neither language names a data source the screen no longer offers", () => {

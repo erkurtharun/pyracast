@@ -10,25 +10,23 @@ import {
 const labels = {
     en: {
         day: "11 Nov 2026",
-        data: "Forecast data: 10 Nov 2026, 09:15",
+        data: "Forecast data: 10 Nov 2026, 09:00",
         total: "12.00 MWh",
         chart: "Average power (MW)",
         interval: "Interval",
         time: "Forecast time",
         hourly: "Hourly values",
         halfHourly: "Half-hourly values",
-        table: "Show table",
     },
     tr: {
         day: "11 Kasım 2026",
-        data: "Tahmin verisi: 10 Kasım 2026, 09:15",
+        data: "Tahmin verisi: 10 Kasım 2026, 09:00",
         total: "12,00 MWh",
         chart: "Ortalama güç (MW)",
         interval: "Aralık",
         time: "Tahmin saati",
         hourly: "Saatlik değerler",
         halfHourly: "Yarım saatlik değerler",
-        table: "Tabloyu göster",
     },
 };
 
@@ -41,7 +39,7 @@ async function openForecast(page: Page, language: "en" | "tr") {
 for (const language of ["en", "tr"] as const) {
     const words = labels[language];
 
-    test(`the published forecast offers its issue time at both resolutions in ${language}`, async ({
+    test(`the published forecast shows its update time at both resolutions in ${language}`, async ({
         page,
     }) => {
         await page.setViewportSize({ width: 390, height: 844 });
@@ -58,9 +56,7 @@ for (const language of ["en", "tr"] as const) {
             ).toBeVisible();
             await expect(panel.locator(".stat strong")).toHaveText(words.total);
             const times = page.getByLabel(words.time, { exact: true });
-            await expect(times).toHaveValue("");
-            await expect(times.locator('option[value="1"]')).toHaveCount(1);
-            await panel.getByText(words.table, { exact: true }).click();
+            await expect(times).toHaveCount(0);
             await expect(
                 panel.getByRole("table", { name: table }).getByRole("row"),
             ).toHaveCount(count);

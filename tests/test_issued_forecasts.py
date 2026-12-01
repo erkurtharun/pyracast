@@ -83,6 +83,7 @@ def test_issue_options_and_pick_loading_use_a_statement_each(
     for target, rows in expected.items():
         assert [option.forecast_id for option in options[target]] == [row.pk for row in rows]
         assert [option.fetched_at for option in options[target]] == [row.issued_at for row in rows]
+        assert [option.slot_at for option in options[target]] == [row.slot_at for row in rows]
         assert [option.total_mwh for option in options[target]] == [
             day_total(method_result(row, 60)[0]) for row in rows
         ]

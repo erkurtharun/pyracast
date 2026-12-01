@@ -420,13 +420,13 @@ for (const width of [320, 390, 768, 1440]) {
             fullPage: true,
         });
         await page.getByLabel("Forecast time").selectOption("1");
-        await page.getByRole("button", { name: "Back to automatic" }).waitFor();
+        await expect(page.getByLabel("Forecast time")).toHaveValue("1");
         await fits(page, "Plant forecast with a chosen time", audit);
         await page.screenshot({
             path: testInfo.outputPath("forecast-chosen-time.png"),
             fullPage: true,
         });
-        await page.getByRole("button", { name: "Back to automatic" }).click();
+        await page.getByLabel("Forecast time").selectOption("");
         const settingsTab = page.getByRole("button", {
             name: "Settings",
             exact: true,

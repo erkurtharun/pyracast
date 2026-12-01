@@ -49,14 +49,16 @@ test("comparison keeps the published forecast beside actual production", async (
     );
     const row = comparison.getByRole("row", { name: /^11 Nov 2026/ });
     await expect(row.getByRole("cell")).toHaveText([
-        "11 Nov 2026",
+        /11 Nov 2026.*10 Nov 2026, 09:00/s,
         "Compared",
         "10.00",
         "12.00",
         "2.00",
     ]);
     await expect(
-        comparison.getByText("Best forecast", { exact: true }),
+        comparison.getByText("Closest to actual of recent forecasts", {
+            exact: true,
+        }),
     ).toBeVisible();
 });
 
@@ -226,16 +228,12 @@ test("a completely unavailable comparison stays compact", async ({ page }) => {
     });
     const comparison = await openComparison(page);
     await expect(
-        comparison.getByText(
-            "No day in this date range can be compared. Choose other dates or check the actual production.",
-            { exact: true },
-        ),
+        comparison.getByText("No day in this date range can be compared.", {
+            exact: true,
+        }),
     ).toBeVisible();
     await expect(comparison.getByRole("table")).toHaveCount(0);
     await expect(comparison.locator(".stat")).toHaveCount(0);
-    await comparison
-        .getByText("Days not compared (30)", { exact: true })
-        .click();
     await expect(comparison.getByRole("listitem")).toHaveText([
         `No forecast to compare for this day: ${Array.from(
             { length: 30 },
@@ -409,10 +407,9 @@ test("a range with requested days and none compared counts the days not compared
     );
     const comparison = await openComparison(page);
     await expect(
-        comparison.getByText(
-            "No day in this date range can be compared. Choose other dates or check the actual production.",
-            { exact: true },
-        ),
+        comparison.getByText("No day in this date range can be compared.", {
+            exact: true,
+        }),
     ).toBeVisible();
     await expect(
         comparison.getByText("Days not compared (30)", { exact: true }),

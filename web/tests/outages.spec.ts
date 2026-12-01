@@ -637,7 +637,6 @@ test("unknown impact remains missing and stale edits show a conflict", async ({
     await expect(page.locator("section.panel").getByRole("status")).toHaveText(
         "Outage impact is unknown. Enter the capacity still in service in the outage record.",
     );
-    await page.getByText("Show table", { exact: true }).click();
     await expect(
         page.getByRole("columnheader", {
             name: "With outage (MWh)",

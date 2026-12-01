@@ -113,11 +113,11 @@ test("a customer manages one plant site through the real API", async ({
             .locator("section.panel")
             .filter({ has: page.getByText(shownDay(date), { exact: true }) });
         const toggle = panel.getByText("Show table", { exact: true });
-        await toggle.click();
         await expect(
             panel.getByRole("table", { name }).getByRole("row"),
         ).toHaveCount(rows + 1);
         await toggle.click();
+        await expect(panel.getByRole("table", { name })).toHaveCount(0);
     }
     await expectTableRows(process.env.BROWSER_DATE!, "Hourly values", 12);
     await page.getByText("Show table", { exact: true }).click();

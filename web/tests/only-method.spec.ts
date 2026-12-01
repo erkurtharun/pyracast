@@ -244,6 +244,11 @@ for (const language of ["en", "tr"] as const) {
                                               fetched_at:
                                                   "2026-11-09T06:00:00Z",
                                           },
+                                          {
+                                              forecast_id: 2,
+                                              fetched_at:
+                                                  "2026-11-08T06:00:00Z",
+                                          },
                                       ],
                                   },
                     },

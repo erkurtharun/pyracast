@@ -29,7 +29,13 @@ export function publishedForecast(resolution: 30 | 60) {
             mode: "auto",
             rule: "latest",
             forecast_id: 1,
-            options: [{ forecast_id: 1, fetched_at: forecastIssue.issued_at }],
+            options: [
+                {
+                    forecast_id: 1,
+                    fetched_at: forecastIssue.issued_at,
+                    slot_at: forecastIssue.slot_at,
+                },
+            ],
         },
         result: {
             complete: true,
@@ -63,6 +69,8 @@ export async function mockPublishedForecast(page: Page, language: "en" | "tr") {
 export function methodComparison() {
     return answer("PerformanceOutput", {
         data_source: "forecast",
+        forecast_time: null,
+        forecast_times: ["09:50", "08:50"],
         start_date: "2026-11-10",
         end_date: methodDate,
         matched_days: 2,
@@ -80,6 +88,7 @@ export function methodComparison() {
                 forecast_id: 12,
                 calibration_id: null,
                 issue: null,
+                rule: "closest_to_production",
                 provisional_production: false,
             },
             {
@@ -91,6 +100,7 @@ export function methodComparison() {
                 forecast_id: null,
                 calibration_id: null,
                 issue: forecastIssue,
+                rule: "closest_to_production",
                 provisional_production: false,
             },
         ],

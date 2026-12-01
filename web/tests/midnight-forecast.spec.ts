@@ -143,19 +143,13 @@ test("after midnight the day keeps a forecast saved before its sunrise", async (
 
     await endTheDay(page, day);
     await expect(dataLine).toHaveText(`Forecast data: ${plantTime(savedAt)}`);
-    await expect(times.locator("option")).toHaveText([
-        "Automatic",
-        "Best forecast",
-        plantTime(savedAt),
-    ]);
+    await expect(times).toHaveCount(0);
     await expect(page.getByLabel("Forecast date")).toHaveValue("2026-11-14");
-    await expect(times).toHaveValue("");
     await expect(generation).toContainText("230");
     await expect(
         panel.getByRole("heading", { name: "Generation forecast" }),
     ).toBeVisible();
     await expect(panel.getByText(/^Satellite data: /)).toHaveCount(0);
-    await page.getByText("Show table", { exact: true }).click();
     await expect(
         page.getByRole("table", { name: "Hourly values" }),
     ).toBeVisible();
@@ -229,22 +223,24 @@ test("a time chosen today that is refused after midnight shows the automatic for
     const chosen = forecastRead(page);
     await times.selectOption("2");
     await chosen;
-    await expect(controls.getByText("Manual", { exact: true })).toBeVisible();
+    await expect(controls.getByText("Manual", { exact: true })).toHaveCount(0);
+    await expect(page).toHaveURL(/forecast=2/);
     await expect(generation).toContainText("237.77 MWh");
 
     await endTheDay(page, day);
     await expect(generation).toContainText("230");
     await expect(dataLine).toHaveText(`Forecast data: ${plantTime(savedAt)}`);
-    await expect(times).toHaveValue("");
-    await expect(times.locator("option:checked")).toHaveText("Automatic");
+    await expect(times).toHaveCount(0);
+    await expect
+        .poll(() => new URL(page.url()).searchParams.has("forecast"))
+        .toBe(false);
     await expect(controls.locator(".tag")).toHaveCount(0);
     const resolution = forecastRead(page);
     await page.getByLabel("Interval").selectOption("30");
     const refreshed = new URL((await resolution).url());
     expect(refreshed.searchParams.has("forecast_id")).toBe(false);
-    await expect(times.locator("option:checked")).toHaveText("Automatic");
+    await expect(times).toHaveCount(0);
     await expect(panel).not.toContainText("237.77");
-    await page.getByText("Show table", { exact: true }).click();
     await expect(
         page.getByRole("table", { name: "Hourly values" }),
     ).not.toContainText("237.77");

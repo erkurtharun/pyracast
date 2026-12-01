@@ -75,7 +75,7 @@ for (const language of ["en", "tr"] as const) {
                 ],
             ]);
             expect(file.suggestedFilename()).toBe(
-                `pyracast-east-array-2026-11-11-20261110T0915-${tr ? "uretim" : "generation"}.csv`,
+                `pyracast-east-array-2026-11-11-20261110T0900-${tr ? "uretim" : "generation"}.csv`,
             );
         },
     );
@@ -689,6 +689,7 @@ function comparisonFile(
         comparisonDay,
         ...notCompared,
     ],
+    time?: string,
 ) {
     return performanceExport(
         plant,
@@ -698,26 +699,30 @@ function comparisonFile(
             days,
         },
         file,
+        { mode: file === "comparison" ? "Automatic" : "Otomatik", time },
     );
 }
 
 test("the comparison file names each day's status and the reason a day was not compared", () => {
     const file = comparisonFile("comparison");
     expect(file.filename).toBe(
-        "pyracast-dogu-array-2026-11-01-2026-11-03-comparison.csv",
+        "pyracast-dogu-array-2026-11-01-2026-11-03-automatic-comparison.csv",
     );
+    expect(
+        comparisonFile("comparison", [comparisonDay], "09:00").filename,
+    ).toBe("pyracast-dogu-array-2026-11-01-2026-11-01-T0900-comparison.csv");
     expect
         .soft(lines(file))
         .toEqual([
             '"Plant","Date","Status","Reason","Actual (MWh)","Forecast (MWh)","Forecast time","Forecast − actual (MWh)","Real-time (EPİAŞ)"',
-            '"Doğu: array","2026-11-01","Compared",,10,11,"2026-10-31T09:15:00+03:00",1,"Yes"',
+            '"Doğu: array","2026-11-01","Compared",,10,11,"2026-10-31T09:00:00+03:00",1,"Yes"',
             '"Doğu: array","2026-11-02","Not compared","No forecast to compare for this day",10,,,,"No"',
             '"Doğu: array","2026-11-03","Not compared","Data is missing for this day",,4,,,"No"',
             "",
         ]);
     expect(lines(comparisonFile("karsilastirma"), "tr").slice(0, 2)).toEqual([
         '"Santral","Tarih","Durum","Neden","Gerçekleşen (MWh)","Tahmin (MWh)","Tahmin saati","Tahmin − gerçekleşen (MWh)","Gerçek zamanlı (EPİAŞ)"',
-        '"Doğu: array","2026-11-01","Karşılaştırıldı",,10,11,"2026-10-31T09:15:00+03:00",1,"Evet"',
+        '"Doğu: array","2026-11-01","Karşılaştırıldı",,10,11,"2026-10-31T09:00:00+03:00",1,"Evet"',
     ]);
 });
 

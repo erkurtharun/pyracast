@@ -499,8 +499,8 @@ def test_best_shows_the_nearest_saved_forecast_where_automatic_keeps_the_day_bef
     assert best["snapshot_id"] == nearer.pk
     assert _ids(best) == _ids(automatic)
     [day] = compared["days"]
-    assert day["forecast_id"] == nearer.pk
-    assert day["predicted_energy_mwh"] == best["result"]["daylight"]["energy_mwh"]
+    assert day["forecast_id"] == day_before.pk
+    assert day["predicted_energy_mwh"] == automatic["result"]["daylight"]["energy_mwh"]
 
 
 def test_best_shows_the_latest_saved_forecast_without_a_production_total(

@@ -43,7 +43,13 @@ def test_forecast_uses_the_published_issue_at_each_resolution(
         "mode": "auto",
         "rule": "latest",
         "forecast_id": issue.pk,
-        "options": [{"forecast_id": issue.pk, "fetched_at": answer["issue"]["issued_at"]}],
+        "options": [
+            {
+                "forecast_id": issue.pk,
+                "fetched_at": answer["issue"]["issued_at"],
+                "slot_at": answer["issue"]["slot_at"],
+            }
+        ],
     }
 
 

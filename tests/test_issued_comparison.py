@@ -1,15 +1,67 @@
-from datetime import datetime, time, timedelta
+from datetime import UTC, datetime, time, timedelta
+from typing import Any
 from zoneinfo import ZoneInfo
 
 import pytest
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
 
+from pyracast.irradiance import local_day_bounds
+from pyracast.plants import performance
+from pyracast.plants.models import MethodIssue, ProductionObservation
 from pyracast.plants.performance import production_comparison
+from pyracast.solar import daylight_window
 from tests.support.series_reads import SeriesReads, local_day
 from tests.support.series_reads import series_reads_fixture as series_reads_fixture
 
 pytestmark = pytest.mark.django_db(transaction=True)
+
+ZONE = ZoneInfo("Europe/Istanbul")
+
+
+def _slot(offset: int, hour: int, minute: int = 50) -> datetime:
+    return datetime.combine(local_day(offset), time(hour, minute), ZONE)
+
+
+def _issue(
+    read: SeriesReads, offset: int, slot: datetime, total: float, *, delay: int = 0
+) -> MethodIssue:
+    binding = read.system.binding
+    start, end = local_day_bounds(local_day(offset), binding.timezone)
+    daylight = daylight_window(
+        local_day(offset), binding.timezone, binding.latitude, binding.longitude
+    )
+    hour = timedelta(hours=1)
+    hours = sum(
+        any(
+            begin < start + (index + 1) * hour and start + index * hour < finish
+            for begin, finish in daylight.windows
+        )
+        for index in range((end - start) // hour)
+    )
+    return read.issue(
+        offset,
+        slot_at=slot,
+        issued_at=slot + timedelta(minutes=delay),
+        power_mw=total / hours,
+    )
+
+
+def _meter_day(read: SeriesReads, offset: int, total: float) -> None:
+    read.meter(offset, total / 24)
+
+
+@pytest.fixture
+def offered_issues(series_reads: SeriesReads) -> tuple[MethodIssue, MethodIssue, MethodIssue]:
+    read = series_reads
+    read.publish(-2)
+    _meter_day(read, -2, 20)
+    _meter_day(read, -1, 30)
+    earlier = _issue(read, -2, _slot(-3, 8), 26, delay=7)
+    latest = _issue(read, -2, _slot(-3, 9).astimezone(UTC), 22)
+    _issue(read, -2, _slot(-4, 9), 20.5)
+    tomorrow = _issue(read, -1, _slot(-2, 9), 33)
+    return earlier, latest, tomorrow
 
 
 def test_comparison_uses_the_series_of_each_past_day(series_reads: SeriesReads) -> None:
@@ -25,55 +77,201 @@ def test_comparison_uses_the_series_of_each_past_day(series_reads: SeriesReads) 
     assert solcast["forecast_id"] is not None
     assert issued["forecast_id"] is issued["calibration_id"] is None
     assert solcast["issue"] is None
-    best = series_reads.forecast(-4, selection_mode="best")
-    assert issued["issue"] == best["issue"]
-    assert issued["predicted_energy_mwh"] == best["result"]["daylight"]["energy_mwh"]
+    automatic = series_reads.forecast(-4)
+    assert issued["issue"] == automatic["issue"]
+    assert issued["predicted_energy_mwh"] == automatic["result"]["daylight"]["energy_mwh"]
     assert missing["reason"] == "forecast_not_available"
     assert damaged["reason"] == partial["reason"] == "invalid_forecast_data"
     assert all(day["predicted_energy_mwh"] is None for day in (missing, damaged, partial))
 
 
 @pytest.mark.parametrize("period", [10, 90])
+@pytest.mark.parametrize("chosen", [None, "09:50"], ids=["automatic", "update-time"])
 def test_comparison_fetches_publications_and_issues_once_per_range(
-    series_reads: SeriesReads, period: int
+    series_reads: SeriesReads, period: int, chosen: str | None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     series_reads.snapshot(-2)
-    series_reads.issue(-1)
+    series_reads.issue(-1, issued_at=_slot(-2, 9))
     series_reads.publish(-1)
-    with CaptureQueriesContext(connection) as queries:
-        production_comparison(
-            series_reads.plant, start_date=local_day(-period), end_date=local_day(-1)
-        )
+    comparison_queries = CaptureQueriesContext(connection)
+
+    def measure(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        with comparison_queries:
+            return production_comparison(*args, **kwargs)
+
+    if chosen is None:
+        with comparison_queries:
+            production_comparison(
+                series_reads.plant, start_date=local_day(-period), end_date=local_day(-1)
+            )
+        queries = comparison_queries
+    else:
+        monkeypatch.setattr(performance, "production_comparison", measure)
+        with CaptureQueriesContext(connection) as queries:
+            _comparison(series_reads, first=-period, forecast_time=chosen)
     assert sum('FROM "plants_publishedseries"' in query["sql"] for query in queries) == 1
     assert sum('FROM "plants_methodissue"' in query["sql"] for query in queries) == 2
-    assert len(queries) <= 8
+    assert len(comparison_queries) <= 8
 
 
-@pytest.mark.parametrize("tied", [False, True], ids=["closest", "watt-hour-tie"])
-def test_comparison_scores_the_best_offered_forecast(series_reads: SeriesReads, tied: bool) -> None:
+def test_automatic_comparison_scores_the_same_forecasts_as_the_forecast_read(
+    series_reads: SeriesReads, offered_issues: tuple[MethodIssue, MethodIssue, MethodIssue]
+) -> None:
+    _, latest, tomorrow = offered_issues
+    for compared, offset, issue, total, error in zip(
+        series_reads.compare(-2, -1), (-2, -1), (latest, tomorrow), (22, 33), (2, 3), strict=True
+    ):
+        assert datetime.fromisoformat(compared["issue"]["slot_at"]) == issue.slot_at
+        automatic = series_reads.forecast(offset)
+        assert compared["issue"] == automatic["issue"]
+        assert compared["predicted_energy_mwh"] == pytest.approx(total)
+        assert compared["error_mwh"] == pytest.approx(error)
+        assert compared["rule"] == "closest_to_production"
+
+
+def test_comparison_breaks_equal_distances_by_the_newer_slot(series_reads: SeriesReads) -> None:
     read = series_reads
     read.publish(-1)
-    read.meter(-1, 8)
-    zone = ZoneInfo("Europe/Istanbul")
-    early_time = datetime.combine(local_day(-3), time(9, 50), zone)
-    earlier_slot = datetime.combine(local_day(-2), time(8, 50), zone)
-    new_slot = datetime.combine(local_day(-2), time(9, 50), zone)
-    early = read.issue(-1, issued_at=early_time, power_mw=20 if not tied else 5)
-    auto = read.issue(
-        -1, slot_at=earlier_slot, issued_at=new_slot + timedelta(minutes=10), power_mw=21
-    )
-    newest = read.issue(-1, issued_at=new_slot, power_mw=21.000000001 if tied else 40)
-    cutoff = datetime.combine(local_day(-1), time(6), zone)
-    for instant in (cutoff, cutoff + timedelta(hours=1)):
-        read.issue(-1, issued_at=instant, cutoff_at=cutoff, power_mw=20)
+    _meter_day(read, -1, 20)
+    _issue(read, -1, _slot(-2, 8), 22, delay=67)
+    newest = _issue(read, -1, _slot(-2, 9), 22.000000001)
+    [compared] = read.compare(-1, -1)
+    assert datetime.fromisoformat(compared["issue"]["slot_at"]) == newest.slot_at
+    assert compared["issue"] == read.forecast(-1)["issue"]
 
-    expected = newest if tied else early
-    compared = read.compare(-1, -1)[0]
-    assert datetime.fromisoformat(compared["issue"]["slot_at"]) == expected.slot_at
-    best = read.forecast(-1, selection_mode="best")
-    assert compared["issue"] == best["issue"]
-    assert compared["predicted_energy_mwh"] == best["result"]["daylight"]["energy_mwh"]
+
+def test_automatic_comparison_scores_the_same_older_fallback_as_the_forecast_read(
+    series_reads: SeriesReads,
+) -> None:
+    read = series_reads
+    read.publish(-1)
+    _meter_day(read, -1, 20)
+    older = _issue(read, -1, _slot(-3, 9), 22)
+    [compared] = read.compare(-1, -1)
+    assert datetime.fromisoformat(compared["issue"]["slot_at"]) == older.slot_at
+    assert compared["issue"] == read.forecast(-1)["issue"]
+    assert compared["rule"] == "latest"
+
+
+def test_a_day_without_production_does_not_count_in_comparison(series_reads: SeriesReads) -> None:
+    read = series_reads
+    read.publish(-1)
+    _issue(read, -1, _slot(-2, 9), 22)
+    answer = _comparison(read, first=-1)
+    assert answer["matched_days"] == 0
+    assert answer["days"][0]["reason"] == "incomplete_or_invalid_day"
+
+
+def test_comparison_scores_the_forecast_without_the_outage(series_reads: SeriesReads) -> None:
+    read = series_reads
+    read.publish(-1)
+    _meter_day(read, -1, 20)
+    read.outage(export_mw=1)
+    read.issue(-1, issued_at=_slot(-2, 9), frozen=True)
+    [compared] = read.compare(-1, -1)
     automatic = read.forecast(-1)
     assert (
-        datetime.fromisoformat(automatic["issue"]["slot_at"]) == (newest if tied else auto).slot_at
+        automatic["outage_scenario"]["result"]["daylight"]["energy_mwh"]
+        != (automatic["result"]["daylight"]["energy_mwh"])
     )
+    assert compared["predicted_energy_mwh"] == automatic["result"]["daylight"]["energy_mwh"]
+
+
+def _comparison(read: SeriesReads, first: int = -2, **query: str) -> dict[str, Any]:
+    return read.read(
+        "performance",
+        start_date=local_day(first).isoformat(),
+        end_date=local_day(-1).isoformat(),
+        **query,
+    )
+
+
+def test_comparison_offers_only_day_before_update_times_in_the_plant_timezone(
+    series_reads: SeriesReads, offered_issues: tuple[MethodIssue, MethodIssue, MethodIssue]
+) -> None:
+    read = series_reads
+    _issue(read, -2, _slot(-4, 7), 20)
+    cutoff = _slot(-2, 6, 0)
+    for minute, clock in enumerate((10, 11)):
+        read.issue(
+            -2,
+            slot_at=_slot(-3, clock),
+            issued_at=cutoff + timedelta(minutes=minute),
+            cutoff_at=cutoff,
+        )
+    read.retrospective(-2, time(12, 50))
+
+    answer = _comparison(read)
+    assert answer["forecast_times"] == ["09:50", "08:50"]
+    assert answer["forecast_time"] is None
+
+
+def test_comparison_does_not_offer_update_times_for_saved_forecasts(
+    series_reads: SeriesReads,
+) -> None:
+    series_reads.snapshot(-1)
+    answer = _comparison(series_reads)
+    assert answer["forecast_times"] == []
+    assert answer["forecast_time"] is None
+
+
+def test_comparison_at_one_time_keeps_the_pick_when_production_changes(
+    series_reads: SeriesReads, offered_issues: tuple[MethodIssue, MethodIssue, MethodIssue]
+) -> None:
+    earlier, _, _ = offered_issues
+    answer = _comparison(series_reads, forecast_time="08:50")
+    assert answer["forecast_time"] == "08:50"
+    assert answer["forecast_times"] == ["09:50", "08:50"]
+    assert answer["matched_days"] == 1
+    compared, missing = answer["days"]
+    assert datetime.fromisoformat(compared["issue"]["slot_at"]) == earlier.slot_at
+    assert compared["predicted_energy_mwh"] == pytest.approx(26)
+    assert compared["error_mwh"] == pytest.approx(6)
+    assert compared["rule"] is None
+    assert missing["reason"] == "no_forecast_at_time"
+    assert missing["rule"] is None
+
+    ProductionObservation.objects.filter(plant=series_reads.plant).delete()
+    _meter_day(series_reads, -2, 26)
+
+    compared, missing = series_reads.compare(-2, -1, forecast_time="08:50")
+    assert datetime.fromisoformat(compared["issue"]["slot_at"]) == earlier.slot_at
+    assert compared["error_mwh"] == pytest.approx(0, abs=1e-8)
+    assert missing["reason"] == "incomplete_or_invalid_day"
+
+
+@pytest.mark.parametrize("language", ["en", "tr"])
+@pytest.mark.parametrize(
+    ("value", "source"),
+    [
+        ("07:00", "forecast"),
+        ("8:50", "forecast"),
+        ("08:50:00", "forecast"),
+        ("25:00", "forecast"),
+        ("08:50", "satellite"),
+    ],
+)
+def test_comparison_refuses_a_time_the_range_cannot_use(
+    series_reads: SeriesReads,
+    offered_issues: tuple[MethodIssue, MethodIssue, MethodIssue],
+    language: str,
+    value: str,
+    source: str,
+) -> None:
+    response = series_reads.client.get(
+        series_reads.path("performance"),
+        {
+            "start_date": local_day(-2).isoformat(),
+            "end_date": local_day(-1).isoformat(),
+            "data_source": source,
+            "forecast_time": value,
+        },
+        HTTP_ACCEPT_LANGUAGE=language,
+    )
+    assert response.status_code == 400
+    assert response.json()["fields"] == {
+        "forecast_time": {
+            "en": "Choose one of this range's forecast times.",
+            "tr": "Bu tarih aral\u0131ğ\u0131n\u0131n tahmin saatlerinden birini seçin.",
+        }[language]
+    }

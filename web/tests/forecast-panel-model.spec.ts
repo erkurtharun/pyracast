@@ -111,5 +111,5 @@ test("the published issue gives its update time when no forecast time is offered
             },
             selection: null,
         }),
-    ).toBe("2026-11-20T06:05:00.000Z");
+    ).toBe("2026-11-20T06:00:00.000Z");
 });
