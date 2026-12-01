@@ -135,7 +135,7 @@ def test_failed_and_free_issues_leave_method_days_missing(
         assert "No forecast data for this day." in mail.outbox[0].body
         sheet = attached_sheet(mail.outbox[0])
         assert sheet["C11"].value is None
-        assert "No forecast data for this day." in [cell.value for cell in sheet["A"]]
+        assert "Wed 11 Nov 2026: no forecast data." in [cell.value for cell in sheet["A"]]
     else:
         assert "This email contains no figures." in mail.outbox[0].body
         assert not mail.outbox[0].attachments

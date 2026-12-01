@@ -40,6 +40,7 @@ ADDRESS = "operator@example.com"
         ("malformed", 2),
         ("schedule", 1),
         ("plant", 1),
+        ("trashed", 1),
         ("binding", 1),
         ("future", 2),
         ("naive", 2),
@@ -65,6 +66,8 @@ def test_preview_refuses_invalid_inputs_before_sending(
     )
     if reason == "schedule":
         ReminderSchedule.objects.filter(region=system.region).delete()
+    if reason == "trashed":
+        Region.objects.filter(pk=plant.region_id).update(deleted_at=SLOT)
     if reason == "binding":
         Region.objects.filter(pk=plant.region_id).update(
             status=RegionStatus.PENDING, approved_binding=None
@@ -92,6 +95,8 @@ def test_preview_refuses_invalid_inputs_before_sending(
             at,
         )
     assert rejected.value.returncode == code
+    if reason in {"plant", "trashed"}:
+        assert str(rejected.value) == "Plant not found."
     assert not getattr(mail, "outbox", [])
 
 
@@ -154,6 +159,53 @@ def test_preview_composes_the_same_mail_to_one_verified_address_without_writes(
     assert str(today.pk) in output.getvalue()
     assert str(tomorrow.pk) in output.getvalue()
     assert str(preview.subject) in output.getvalue()
+
+
+def test_preview_uses_the_past_slots_preparation_time(
+    method_email: tuple[System, Plant, NotificationDelivery, PlantMethodFacts],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pyracast.notifications.mail import build_message
+    from pyracast.notifications.preparation import compose
+
+    system, plant, scheduled, facts = method_email
+    issue(facts, TOMORROW, SLOT - timedelta(hours=1), 75)
+    monkeypatch.setattr(timezone, "now", lambda: SLOT + timedelta(hours=27))
+    EmailAddress.objects.create(user=system.admin, email=ADDRESS, primary=True, verified=True)
+
+    call_command(
+        "preview_forecast_email",
+        "--username",
+        system.admin.username,
+        "--plant-id",
+        str(plant.pk),
+        "--series",
+        METHOD.value,
+        "--to",
+        ADDRESS,
+        "--at",
+        SLOT.isoformat(),
+    )
+
+    (preview,) = mail.outbox
+    stale_notice = "Newer forecast data was not available."
+    assert stale_notice not in preview.body
+    assert stale_notice not in [cell.value for cell in attached_sheet(preview)["A"]]
+    delivery = NotificationDelivery(
+        schedule=scheduled.schedule,
+        binding=scheduled.binding,
+        language=scheduled.language,
+        scheduled_for=SLOT,
+        available_at=SLOT,
+        preparation_deadline=scheduled.preparation_deadline,
+    )
+    prepared = compose(delivery, SLOT, lambda _day: METHOD, plant=plant)
+    delivery.snapshot, delivery.method_issue = prepared.snapshot, prepared.issue
+    expected = build_message(
+        delivery, prepared.results, prepared_at=SLOT, report_context=prepared.context
+    )
+    assert preview.subject == expected.subject
+    assert preview.body == expected.body
 
 
 def test_dispatch_sends_the_published_issue_and_preview_runs_without_waiting(

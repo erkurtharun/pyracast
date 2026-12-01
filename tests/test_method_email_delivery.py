@@ -1,7 +1,8 @@
 from datetime import timedelta
 
 import pytest
-from django.core.mail import EmailMessage
+from django.core import mail
+from django.core.mail import EmailMessage, EmailMultiAlternatives
 from django.db import IntegrityError, connection, transaction
 from django.db.models import ProtectedError
 from django.test.utils import CaptureQueriesContext
@@ -92,3 +93,57 @@ def test_retry_reuses_the_frozen_issue_after_a_series_change(
     assert delivery.prepared_message == frozen
     assert first[0].body == second[0].body
     assert first[0].attachments == second[0].attachments
+
+
+def _broken_renderer(*args: object, **kwargs: object) -> EmailMultiAlternatives:
+    raise RuntimeError("The shared renderer cannot be used.")
+
+
+def test_first_render_failure_sends_an_unavailable_notice_without_a_forecast_source(
+    method_email: tuple[System, Plant, NotificationDelivery, PlantMethodFacts],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, plant, delivery, facts = method_email
+    publish(system, plant, TOMORROW)
+    issue(facts, TOMORROW, SLOT - timedelta(hours=1), 70)
+    monkeypatch.setattr("pyracast.notifications.preparation.build_message", _broken_renderer)
+
+    assert process_notification(delivery.pk, SLOT)
+
+    delivery.refresh_from_db()
+    assert delivery.status == "sent"
+    assert delivery.forecast_kind == "unavailable"
+    assert delivery.method_issue_id is None
+    assert delivery.snapshot_id is None
+    (notice,) = mail.outbox
+    assert "This email contains no figures." in notice.body
+    assert not notice.attachments
+
+
+def test_render_failure_on_retry_keeps_the_frozen_method_issue(
+    method_email: tuple[System, Plant, NotificationDelivery, PlantMethodFacts],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, plant, delivery, facts = method_email
+    publish(system, plant, TOMORROW)
+    issued = issue(facts, TOMORROW, SLOT - timedelta(hours=1), 70)
+
+    def refuse(_message: EmailMessage) -> None:
+        raise NotSentError
+
+    with replying(refuse):
+        assert not process_notification(delivery.pk, SLOT)
+    delivery.refresh_from_db()
+    assert delivery.status == "retry"
+    assert delivery.method_issue_id == issued.pk
+
+    monkeypatch.setattr("pyracast.notifications.jobs.build_message", _broken_renderer)
+    assert process_notification(delivery.pk, delivery.available_at)
+
+    delivery.refresh_from_db()
+    assert delivery.status == "sent"
+    assert delivery.forecast_kind == "unavailable"
+    assert delivery.method_issue_id == issued.pk
+    (notice,) = mail.outbox
+    assert "This email contains no figures." in notice.body
+    assert not notice.attachments

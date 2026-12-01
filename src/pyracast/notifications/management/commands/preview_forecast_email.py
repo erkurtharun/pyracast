@@ -67,7 +67,7 @@ class Command(BaseCommand):
         _authorize(options["username"], address)
         now = timezone.now()
         slot = _send_slot(options["at"], now)
-        plant = Plant.objects.filter(pk=options["plant_id"]).first()
+        plant = Plant.objects.active().filter(pk=options["plant_id"]).first()
         if plant is None:
             raise CommandError("Plant not found.")
         schedule = (
@@ -90,11 +90,12 @@ class Command(BaseCommand):
         )
         if method_waiting(delivery, plant.pk, now):
             self.stdout.write("The scheduled forecast update is still pending.")
+        prepared_at = min(now, delivery.preparation_deadline)
         series = cast(ForecastSeries, options["series"])
-        forecast = compose(delivery, now, lambda _day: series, plant=plant)
+        forecast = compose(delivery, prepared_at, lambda _day: series, plant=plant)
         delivery.snapshot, delivery.method_issue = forecast.snapshot, forecast.issue
         message = build_message(
-            delivery, forecast.results, prepared_at=now, report_context=forecast.context
+            delivery, forecast.results, prepared_at=prepared_at, report_context=forecast.context
         )
         message.to = [address]
         domain = parseaddr(message.from_email)[1].rpartition("@")[2]

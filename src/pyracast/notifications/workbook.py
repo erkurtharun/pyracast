@@ -121,11 +121,7 @@ def _notes(report: ForecastReport, figures: list[Figure], outage: bool) -> list[
     for day, shown in zip(report.days, figures, strict=True):
         values = {"date": day_text(day.day)}
         if shown.gap == "missing":
-            notes.append(
-                _("No forecast data for this day.")
-                if day.method
-                else _("%(date)s: no forecast data.") % values
-            )
+            notes.append(_("%(date)s: no forecast data.") % values)
         elif shown.gap == "incomplete":
             notes.append(_("%(date)s: data is missing for some hours; no daily total.") % values)
         elif shown.outage in ("excluded", "unknown"):
