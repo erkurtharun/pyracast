@@ -1,0 +1,134 @@
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
+
+import pytest
+from django.utils import timezone
+
+from pyracast.forecasts.models import CollectionJob, CollectionSchedule
+from pyracast.incidents.operations import save_incident
+from pyracast.notifications.mail import build_message
+from pyracast.notifications.models import NotificationDelivery
+from pyracast.notifications.preparation import prepare_delivery
+from pyracast.plants.issued_forecasts import method_day
+from pyracast.plants.models import Plant, PlantMethodFacts
+from tests.support.domain import NOW, System
+from tests.support.method_email import TODAY, TOMORROW, issue, publish
+from tests.support.method_email import local_mail as local_mail
+from tests.support.method_email import method_email as method_email
+from tests.support.notifications import SLOT, attached_sheet
+
+pytestmark = pytest.mark.django_db(transaction=True)
+
+
+def test_workbook_matches_the_published_issue_before_the_next_update_completes(
+    method_email: tuple[System, Plant, NotificationDelivery, PlantMethodFacts],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, plant, delivery, facts = method_email
+    publish(system, plant, TODAY)
+    today = issue(facts, TODAY, SLOT - timedelta(days=1), 64)
+    tomorrow = issue(facts, TOMORROW, SLOT, 73, delay=timedelta(minutes=1))
+    later = issue(facts, TOMORROW, SLOT + timedelta(minutes=5), 92, delay=timedelta(minutes=1))
+    now = SLOT + timedelta(minutes=2)
+    assert prepare_delivery(delivery, now)
+    assert delivery.prepared_message is not None
+    report = delivery.prepared_message["report_context"]
+    sheet = attached_sheet(build_message(delivery))
+    zone = ZoneInfo(system.region.timezone)
+    for index, expected in enumerate((today, tomorrow)):
+        selection = method_day(plant.pk, expected.target_date, now)
+        assert selection is not None
+        assert selection.issue == expected
+        assert report["days"][index].get("issue_id") == expected.pk
+        normal = selection.issue.payloads["60"]
+        day = datetime.combine(expected.target_date, datetime.min.time())
+        starts = [i for i, cell in enumerate(sheet["A"], 1) if cell.value == day]
+        summary, block = starts
+        assert sheet.cell(summary, 3).value == normal["daylight"]["energy_mwh"]
+        rows = normal["intervals"][9:11]
+        assert [sheet.cell(block + i, 3).value for i in (2, 3)] == [r["energy_mwh"] for r in rows]
+        for offset, row in enumerate(rows, 2):
+            for column, key in ((1, "start"), (2, "end")):
+                local = datetime.fromisoformat(row[key]).astimezone(zone).replace(tzinfo=None)
+                assert sheet.cell(block + offset, column).value == local
+        assert not isinstance(sheet.cell(block + 4, 2).value, datetime)
+
+    second_slot = SLOT + timedelta(minutes=7)
+    monkeypatch.setattr(timezone, "now", lambda: second_slot - timedelta(seconds=1))
+    save_incident(
+        system.member,
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        kind="grid",
+        title="New export limit",
+        notes="",
+        starts_at=second_slot - timedelta(minutes=1),
+        ends_at=None,
+        available_dc_mw=None,
+        available_inverter_mw=None,
+        available_export_mw=50,
+    )
+    second = NotificationDelivery.objects.create(
+        schedule=delivery.schedule,
+        binding=delivery.binding,
+        scheduled_for=second_slot,
+        available_at=second_slot,
+        preparation_deadline=second_slot + timedelta(minutes=15),
+    )
+    assert prepare_delivery(second, second_slot)
+    selection = method_day(plant.pk, TOMORROW, second_slot)
+    assert selection is not None
+    assert selection.issue == later
+    assert second.prepared_message is not None
+    row = second.prepared_message["report_context"]["days"][1]
+    assert row["issue_id"] == later.pk
+    assert row["normal"] == later.payloads["60"]
+    sheet = attached_sheet(build_message(second))
+    assert sheet["C11"].value == 100
+    assert sheet["D11"].value == 184
+
+
+@pytest.mark.parametrize("own_issue", [True, False])
+def test_later_update_inside_grace_does_not_replace_the_send_slots_issue(
+    method_email: tuple[System, Plant, NotificationDelivery, PlantMethodFacts],
+    own_issue: bool,
+) -> None:
+    system, plant, delivery, facts = method_email
+    CollectionSchedule.objects.create(
+        region=system.region,
+        times=["09:00", "10:00", "10:05"],
+        enabled=True,
+        effective_from=NOW,
+    )
+    CollectionJob.objects.create(
+        binding=system.binding,
+        scheduled_for=SLOT,
+        available_at=SLOT,
+        target_date=TOMORROW,
+        status="succeeded",
+    )
+    from pyracast.method_forecasts.models import MethodSlotJob
+
+    MethodSlotJob.objects.create(
+        plant=plant,
+        slot_at=SLOT,
+        available_at=SLOT,
+        status="succeeded" if own_issue else "failed",
+    )
+    publish(system, plant, TOMORROW)
+    slot = SLOT if own_issue else SLOT - timedelta(hours=1)
+    preferred = issue(facts, TOMORROW, slot, 60, delay=timedelta(minutes=1))
+    newer = issue(facts, TOMORROW, SLOT + timedelta(minutes=5), 90, delay=timedelta(minutes=1))
+    now = SLOT + timedelta(minutes=7)
+    selection = method_day(plant.pk, TOMORROW, now)
+    assert selection is not None
+    assert selection.issue == newer
+    assert prepare_delivery(delivery, now)
+    assert delivery.prepared_message is not None
+    row = delivery.prepared_message["report_context"]["days"][1]
+    assert row.get("issue_id") == preferred.pk
+    assert delivery.forecast_kind == ("current" if own_issue else "saved_complete")
+    message = build_message(delivery)
+    assert ("Newer forecast data was not available." in message.body) is not own_issue
+    assert attached_sheet(message)["C11"].value == 120

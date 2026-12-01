@@ -73,6 +73,7 @@ FOREIGN_KEYS = {
     ("method_forecasts.MethodSlotJob", "plant"): ORDERED,
     ("notifications.DeliveryRecipient", "delivery"): ORDERED,
     ("notifications.NotificationDelivery", "binding"): ORDERED,
+    ("notifications.NotificationDelivery", "method_issue"): ORDERED,
     ("notifications.NotificationDelivery", "schedule"): ORDERED,
     ("notifications.NotificationDelivery", "snapshot"): ORDERED,
     ("notifications.ReminderMemberRole", "schedule"): ORDERED,

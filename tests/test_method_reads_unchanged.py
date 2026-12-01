@@ -69,7 +69,9 @@ def stable_workbook(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(excel.ExcelWriter, "write_data", write)
 
 
-def customer_results(client: Client, path: str, delivery_id: int) -> tuple[bytes, ...]:
+def customer_results(
+    client: Client, path: str, delivery_id: int, *, include_mail: bool
+) -> tuple[bytes, ...]:
     outcomes = [
         client.get(
             f"{path}/forecast/",
@@ -84,6 +86,8 @@ def customer_results(client: Client, path: str, delivery_id: int) -> tuple[bytes
     outcomes += [client.get(f"{path}/days/"), client.get(f"{path}/performance/")]
     assert [response.status_code for response in outcomes] == [200] * len(outcomes)
     assert all(response.json() for response in outcomes)
+    if not include_mail:
+        return tuple(response.content for response in outcomes)
 
     with transaction.atomic():
         delivery = NotificationDelivery.objects.get(pk=delivery_id)
@@ -105,8 +109,15 @@ def customer_results(client: Client, path: str, delivery_id: int) -> tuple[bytes
         (True, None),
         (True, 0),
         (True, 1),
+        (True, 2),
     ],
-    ids=["existing-reads", "shadow-issues", "published-today", "published-tomorrow"],
+    ids=[
+        "existing-reads",
+        "shadow-issues",
+        "published-today",
+        "published-tomorrow",
+        "published-later",
+    ],
 )
 def test_customer_lookups_and_prepared_mail_use_the_same_existing_forecasts(
     client: Client,
@@ -142,7 +153,8 @@ def test_customer_lookups_and_prepared_mail_use_the_same_existing_forecasts(
     monkeypatch.setattr(timezone, "now", lambda: SLOT)
     client.force_login(system.member)
     path = f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}/plants/{plant.pk}"
-    before = customer_results(client, path, delivery.pk)
+    include_mail = publish_offset not in (0, 1)
+    before = customer_results(client, path, delivery.pk, include_mail=include_mail)
 
     if store_shadow_issues:
         facts = enroll(system, plant, monkeypatch, at=SLOT - timedelta(days=1))
@@ -180,7 +192,7 @@ def test_customer_lookups_and_prepared_mail_use_the_same_existing_forecasts(
             reason="Publish the new series",
         )
 
-    assert customer_results(client, path, delivery.pk) == before
+    assert customer_results(client, path, delivery.pk, include_mail=include_mail) == before
 
 
 def test_shadow_issue_records_have_no_customer_readers() -> None:
@@ -212,6 +224,14 @@ def test_shadow_issue_records_have_no_customer_readers() -> None:
         allowed = {
             "plants/issued_forecasts.py": {"MethodIssue"} | selectors,
             "plants/published_series.py": {"PublishedSeries", "published_series_by_day"},
+            "notifications/models.py": {"MethodIssue"},
+            "notifications/preparation.py": {
+                "MethodIssue",
+                "day_issue",
+                "issued_forecasts",
+                "published_series",
+            },
+            "notifications/report_data.py": {"MethodIssue"},
             "schema_objects.py": tables,
         }.get(relative.as_posix(), set())
         reads = set()

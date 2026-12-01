@@ -1,0 +1,140 @@
+from datetime import timedelta
+from uuid import uuid4
+
+import pytest
+
+from pyracast.forecasts.models import CollectionSchedule
+from pyracast.method_forecasts.models import MethodSlotJob
+from pyracast.notifications.models import NotificationDelivery
+from pyracast.notifications.preparation import prepare_delivery
+from pyracast.plants.models import Plant, PlantMethodFacts
+from tests.support.domain import NOW, System
+from tests.support.method_email import TOMORROW, issue, publish
+from tests.support.method_email import local_mail as local_mail
+from tests.support.method_email import method_email as method_email
+from tests.support.notifications import SLOT
+
+pytestmark = pytest.mark.django_db(transaction=True)
+
+
+@pytest.mark.parametrize("state", [None, "pending", "running", "retry"])
+@pytest.mark.parametrize("clock", ["03:10", "10:00", "22:40"])
+def test_email_waits_for_the_issue_of_its_update_time(
+    method_email: tuple[System, Plant, NotificationDelivery, PlantMethodFacts],
+    state: str | None,
+    clock: str,
+) -> None:
+    system, plant, delivery, facts = method_email
+    hours, minutes = map(int, clock.split(":"))
+    slot = SLOT + timedelta(hours=hours - 10, minutes=minutes)
+    delivery.scheduled_for = slot
+    delivery.preparation_deadline = slot + timedelta(minutes=15)
+    delivery.save(update_fields=("scheduled_for", "preparation_deadline"))
+    CollectionSchedule.objects.create(
+        region=system.region,
+        times=[clock],
+        enabled=True,
+        effective_from=NOW,
+    )
+    publish(system, plant, TOMORROW)
+    from pyracast.forecasts.models import CollectionJob
+
+    CollectionJob.objects.create(
+        binding=system.binding,
+        scheduled_for=slot,
+        available_at=slot,
+        target_date=TOMORROW,
+        status="succeeded",
+    )
+    if state is not None:
+        MethodSlotJob.objects.create(
+            plant=plant,
+            slot_at=slot,
+            available_at=slot,
+            status=state,
+            lease_token=uuid4() if state == "running" else None,
+            lease_expires_at=slot + timedelta(minutes=5) if state == "running" else None,
+        )
+    now = slot + timedelta(minutes=1)
+    assert prepare_delivery(delivery, now) is False
+    delivery.refresh_from_db()
+    assert delivery.available_at == now + timedelta(seconds=30)
+    assert delivery.prepared_message is None
+    assert delivery.attempts == 0
+    selected = issue(facts, TOMORROW, slot, 63, delay=timedelta(minutes=2))
+    MethodSlotJob.objects.update_or_create(
+        plant=plant,
+        slot_at=slot,
+        defaults={
+            "available_at": slot,
+            "status": "succeeded",
+            "lease_token": None,
+            "lease_expires_at": None,
+        },
+    )
+    assert prepare_delivery(delivery, selected.issued_at)
+    delivery.refresh_from_db()
+    assert delivery.method_issue_id == selected.pk
+    assert delivery.forecast_kind == "current"
+    assert "Newer forecast data" not in delivery.prepared_message["body"]
+
+
+@pytest.mark.parametrize("state", ["failed", "running", "retry", None])
+def test_email_uses_older_issue_when_an_update_will_not_finish_in_time(
+    method_email: tuple[System, Plant, NotificationDelivery, PlantMethodFacts],
+    state: str | None,
+) -> None:
+    from pyracast.forecasts.models import CollectionJob
+
+    system, plant, delivery, facts = method_email
+    CollectionSchedule.objects.create(
+        region=system.region,
+        times=["09:00", "10:00"],
+        enabled=True,
+        effective_from=NOW,
+    )
+    CollectionJob.objects.create(
+        binding=system.binding,
+        scheduled_for=SLOT,
+        available_at=SLOT,
+        target_date=TOMORROW,
+        status="succeeded",
+    )
+    publish(system, plant, TOMORROW)
+    issue(facts, TOMORROW, SLOT - timedelta(hours=1), 63)
+    if state is not None:
+        MethodSlotJob.objects.create(
+            plant=plant,
+            slot_at=SLOT,
+            available_at=delivery.preparation_deadline,
+            status=state,
+            lease_token=uuid4() if state == "running" else None,
+            lease_expires_at=delivery.preparation_deadline if state == "running" else None,
+        )
+    if state in ("running", None):
+        issue(facts, TOMORROW, SLOT, 94, delay=timedelta(minutes=16))
+        now = delivery.preparation_deadline + timedelta(minutes=2)
+    else:
+        now = SLOT
+    assert prepare_delivery(delivery, now)
+    assert delivery.forecast_kind == "saved_complete"
+    assert delivery.prepared_message is not None
+    assert "Newer forecast data was not available." in delivery.prepared_message["body"]
+    assert "09:00 (UTC+3)" in delivery.prepared_message["body"]
+
+
+def test_email_between_update_times_does_not_wait_for_an_update(
+    method_email: tuple[System, Plant, NotificationDelivery, PlantMethodFacts],
+) -> None:
+    system, plant, delivery, facts = method_email
+    CollectionSchedule.objects.create(
+        region=system.region,
+        times=["09:00", "10:05"],
+        enabled=True,
+        effective_from=NOW,
+    )
+    publish(system, plant, TOMORROW)
+    selected = issue(facts, TOMORROW, SLOT - timedelta(hours=1), 63)
+    assert prepare_delivery(delivery, SLOT)
+    assert delivery.forecast_kind == "current"
+    assert delivery.method_issue_id == selected.pk
