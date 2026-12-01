@@ -3,6 +3,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from functools import partial
+from typing import cast
 from uuid import UUID
 
 from django.db import transaction
@@ -40,6 +41,38 @@ logger = logging.getLogger(__name__)
 COMPUTE_RESERVE = 120.0
 
 
+def lock_plant(
+    tenant_id: int, region_id: int, plant_id: int, *, nowait: bool = False
+) -> Plant | None:
+    Tenant.objects.select_for_update(nowait=nowait).get(pk=tenant_id)
+    region = Region.objects.active().select_for_update(nowait=nowait).filter(pk=region_id).first()
+    if region is None:
+        return None
+    plant = Plant.objects.select_for_update(nowait=nowait).get(pk=plant_id)
+    plant.region = region
+    return plant
+
+
+def plant_facts(region: Region, facts: PlantMethodFacts) -> PlantFacts:
+    return PlantFacts(
+        Site(region.latitude, region.longitude, facts.altitude_m),
+        region.timezone,
+        dated_facts(facts),
+    )
+
+
+def refusal(
+    configuration: PlantConfiguration | None, facts: PlantMethodFacts
+) -> MethodIssueStatus | None:
+    if configuration is None:
+        return MethodIssueStatus.NO_CONFIGURATION
+    if configuration.mounting_type != MountingType.TRACKING:
+        return MethodIssueStatus.UNSUPPORTED_MOUNTING
+    if not facts.facts or dated_facts(facts)[0].first_day > facts.history_from:
+        return MethodIssueStatus.FACTS_INCOMPLETE
+    return None
+
+
 @dataclass(frozen=True)
 class Scope:
     job_id: int
@@ -48,12 +81,9 @@ class Scope:
     tenant_id: int
 
     def lock(self) -> MethodSlotJob | None:
-        Tenant.objects.select_for_update().get(pk=self.tenant_id)
-        region = Region.objects.active().select_for_update().filter(pk=self.region_id).first()
-        if region is None:
+        plant = lock_plant(self.tenant_id, self.region_id, self.plant_id)
+        if plant is None:
             return None
-        plant = Plant.objects.select_for_update().get(pk=self.plant_id)
-        plant.region = region
         job = MethodSlotJob.objects.select_for_update().get(pk=self.job_id)
         job.plant = plant
         return job
@@ -162,10 +192,7 @@ def _fail(
 def _deliver(lease: Lease, elapsed: Callable[[], float]) -> None:
     region = lease.job.plant.region
     facts = lease.facts
-    dated = dated_facts(facts)
-    plant = PlantFacts(
-        Site(region.latitude, region.longitude, facts.altitude_m), region.timezone, dated
-    )
+    plant = plant_facts(region, facts)
     final = METHOD_ISSUE.exhausted(lease.job.attempts)
     try:
         access = configured_access()
@@ -181,15 +208,11 @@ def _deliver(lease: Lease, elapsed: Callable[[], float]) -> None:
     if lease.recovery:
         _fail(lease, site, MethodIssueStatus.ATTEMPTS_EXHAUSTED, {})
         return
-    if configuration is None:
-        _fail(lease, site, MethodIssueStatus.NO_CONFIGURATION, {})
+    refused = refusal(configuration, facts)
+    if refused is not None:
+        _fail(lease, site, refused, {})
         return
-    if configuration.mounting_type != MountingType.TRACKING:
-        _fail(lease, site, MethodIssueStatus.UNSUPPORTED_MOUNTING, {})
-        return
-    if not dated or dated[0].first_day > facts.history_from:
-        _fail(lease, site, MethodIssueStatus.FACTS_INCOMPLETE, {})
-        return
+    configuration = cast(PlantConfiguration, configuration)
 
     fetches = Fetches(access, site, elapsed, final)
     try:

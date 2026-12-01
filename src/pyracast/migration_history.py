@@ -36,6 +36,7 @@ HISTORY: tuple[tuple[str, str], ...] = (
     ("metering", "0004_schema_naming_convention"),
     ("metering", "0005_epias_connection_revisions"),
     ("method_forecasts", "0001_initial"),
+    ("method_forecasts", "0002_retrospective_values"),
     ("notifications", "0001_initial"),
     ("notifications", "0002_delivery_vocabulary_checks"),
     ("notifications", "0003_delivery_lease_check"),

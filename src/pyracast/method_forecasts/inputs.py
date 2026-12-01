@@ -1,6 +1,6 @@
 from collections.abc import Iterable
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime
 from typing import Literal, cast
 
 from django.db.models import QuerySet
@@ -124,17 +124,24 @@ def prepare(
     *,
     snapshot_ids: list[int] | None = None,
     weather_ids: list[int] | None = None,
+    target_days: tuple[date, ...] | None = None,
+    meter_known_by: datetime | None = None,
 ) -> Prepared:
     plant, slot = site.plant, site.slot
     first = site.facts.history_from
     start, _ = local_day_bounds(first, plant.timezone)
-    _, end = local_day_bounds(horizons(slot, plant.timezone)[0] - DAY, plant.timezone)
+    slot_day = horizons(slot, plant.timezone)[0] - DAY
+    meter_start, meter_end = local_day_bounds(slot_day, plant.timezone)
     rows, dropped = select_plant_meter(
-        site.facts.plant, start, end, slot, snapshot_ids=snapshot_ids
+        site.facts.plant,
+        start,
+        meter_end if meter_known_by is None else meter_start,
+        slot if meter_known_by is None else meter_known_by,
+        snapshot_ids=snapshot_ids,
     )
     meter = tuple(MeterHour(row.starts_at, row.energy_mwh) for row in rows)
     weather = tuple(_weather(site, as_of, weather_ids))
-    inputs = assemble(plant, slot, first, weather, meter, as_of=as_of)
+    inputs = assemble(plant, slot, first, weather, meter, as_of=as_of, target_days=target_days)
     runs: dict[str, dict[str, dict[str, object]]] = {
         day.isoformat(): {} for day in inputs.target_days
     }
@@ -166,4 +173,8 @@ def prepare(
         "meter_snapshot_ids": sorted({row.snapshot.pk for row in rows if row.snapshot is not None}),
         "provider_outcomes": errors,
     }
+    if target_days is not None:
+        manifest["target_days"] = [day.isoformat() for day in target_days]
+    if meter_known_by is not None:
+        manifest["meter_known_by"] = meter_known_by.isoformat()
     return Prepared(inputs, manifest, runs, elevations, dropped)
