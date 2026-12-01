@@ -1,6 +1,9 @@
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, date, datetime, timedelta
-from threading import Barrier
+from itertools import chain, repeat
+from pathlib import Path
+from threading import Barrier, Event
+from types import SimpleNamespace
 from typing import TYPE_CHECKING
 from unittest.mock import MagicMock
 from uuid import uuid4
@@ -9,18 +12,20 @@ from zoneinfo import ZoneInfo
 import pytest
 from django.conf import LazySettings, settings
 from django.core.management import CommandError, call_command
-from django.db import IntegrityError, connection, connections
+from django.db import IntegrityError, connection, connections, transaction
 from django.utils import timezone
 from dramatiq import Message, Worker
 from dramatiq.brokers.rabbitmq import RabbitmqBroker
 from dramatiq.brokers.stub import StubBroker
 
+from pyracast.background.deadlines import ACTORS
 from pyracast.db import violated_constraint
 from pyracast.forecasts.models import CollectionJob, CollectionSchedule, DispatcherStatus
 from pyracast.metering.models import EpiasCollectionJob
 from pyracast.method_forecasts import retrospective_runtime
 from pyracast.method_forecasts.models import RetrospectiveUnit
 from pyracast.method_forecasts.retrospective import start_retrospective
+from pyracast.method_forecasts.retrospective_throttle import live_priority
 from pyracast.method_forecasts.scheduler import dispatch_method_issues
 from pyracast.orchestration import dispatcher
 from pyracast.orchestration.delivery_health import delivery_health
@@ -29,7 +34,7 @@ from pyracast.plants.models import CalibrationRun, MethodIssue, MountingType, Pl
 from pyracast.trash import trash_region
 from tests.support.concurrency import committed_elsewhere, paused_in
 from tests.support.domain import System
-from tests.support.metering import connect
+from tests.support.metering import FixtureClient, connect
 from tests.support.method_issues import enroll, fake_version, pending_slot, recorded_access
 from tests.support.rabbitmq import install_fake_rabbitmq
 from tests.support.retrospective import (
@@ -80,6 +85,14 @@ def local_clock(value: str, zone: ZoneInfo = ISTANBUL) -> datetime:
 
 def queued(broker: StubBroker, name: str) -> list[int]:
     return [int(Message.decode(payload).args[0]) for payload in broker.queues[name].queue]
+
+
+def unit_scope(
+    system: System, unit: RetrospectiveUnit, plant: Plant
+) -> retrospective_runtime.UnitScope:
+    return retrospective_runtime.UnitScope(
+        unit.pk, unit.request_id, plant.pk, plant.region_id, system.tenant.pk
+    )
 
 
 def test_the_past_day_actor_shares_the_leased_worker_deadline() -> None:
@@ -156,7 +169,7 @@ def test_the_phase_yields_to_due_or_running_live_forecasts(
         job.save(update_fields=("status", "lease_token", "lease_expires_at"))
     elif status in {"retry_due", "retry_later"}:
         job.status = "retry"
-        job.available_at = NOW + STEP if status == "retry_later" else NOW
+        job.available_at = NOW + timedelta(days=1) if status == "retry_later" else NOW
         job.save(update_fields=("status", "available_at"))
     elif status == "trashed":
         trash_region(system.member, system.tenant.pk, job_plant.region_id)
@@ -214,7 +227,8 @@ def test_only_live_forecast_collection_blocks_past_day_work(
 
 
 @pytest.mark.parametrize(
-    ("state", "blocks"), [("due", True), ("future", False), ("expired", False)]
+    ("state", "blocks"),
+    [("due", True), ("expiring", True), ("future", False), ("expired", False)],
 )
 def test_the_phase_yields_to_metering_that_can_be_published_now(
     site: tuple[System, Plant, PlantMethodFacts], state: str, blocks: bool
@@ -229,8 +243,8 @@ def test_the_phase_yields_to_metering_that_can_be_published_now(
     assert job is not None
     jobs.exclude(pk=job.pk).update(status="succeeded")
     jobs.filter(pk=job.pk).update(
-        available_at=NOW + STEP if state == "future" else NOW,
-        retry_until=NOW if state == "expired" else None,
+        available_at=NOW + timedelta(days=1) if state == "future" else NOW,
+        retry_until={"expired": NOW, "expiring": NOW + STEP}.get(state),
     )
     actor = MagicMock()
 
@@ -238,6 +252,88 @@ def test_the_phase_yields_to_metering_that_can_be_published_now(
     assert [call.args for call in actor.send.call_args_list] == ([] if blocks else [(unit.pk,)])
     job.refresh_from_db()
     assert job.status == "pending"
+
+
+def make_live_retry(system: System, plant: Plant, kind: str, due: datetime) -> None:
+    if kind == "forecasts":
+        type(system.account).objects.filter(pk=system.account.pk).update(request_blocked_until=due)
+        CollectionJob.objects.create(
+            binding=system.binding,
+            endpoint="forecasts",
+            scheduled_for=due - timedelta(hours=1),
+            available_at=due,
+            target_date=due.date(),
+            status="retry",
+            last_error="provider_throttled",
+        )
+    elif kind == "method":
+        slot = pending_slot(plant, NOW)
+        type(slot).objects.filter(pk=slot.pk).update(status="retry", available_at=due)
+    else:
+        meter = connect(plant, system.admin)
+        jobs = EpiasCollectionJob.objects.filter(connection=meter).order_by("pk")
+        job = jobs.first()
+        assert job is not None
+        jobs.exclude(pk=job.pk).update(status="succeeded")
+        jobs.filter(pk=job.pk).update(
+            attempts=1, available_at=due, retry_until=None, last_error="epias_provider_failure"
+        )
+
+
+live_retry_delays = pytest.mark.parametrize(
+    ("delay", "blocks"),
+    [
+        pytest.param(timedelta(seconds=60), True, id="within"),
+        pytest.param(
+            ACTORS["compute_retrospective_unit"].longest_run + timedelta(seconds=1),
+            False,
+            id="beyond",
+        ),
+    ],
+)
+
+
+@pytest.mark.parametrize("kind", ["forecasts", "method", "epias"])
+@live_retry_delays
+def test_dispatch_respects_the_live_retry_lookahead(
+    site: tuple[System, Plant, PlantMethodFacts], kind: str, delay: timedelta, blocks: bool
+) -> None:
+    system, plant, facts = site
+    unit = request_days(system, facts).units.get()
+    make_live_retry(system, plant, kind, NOW + delay)
+    actor = MagicMock()
+
+    assert retrospective_runtime.dispatch_retrospective(actor) == int(not blocks)
+    assert [call.args for call in actor.send.call_args_list] == ([] if blocks else [(unit.pk,)])
+    unit.refresh_from_db()
+    assert unit.dispatched_at == (None if blocks else NOW)
+
+
+@pytest.mark.parametrize("kind", ["forecasts", "method", "epias"])
+@live_retry_delays
+def test_claim_respects_the_live_retry_lookahead(
+    site: tuple[System, Plant, PlantMethodFacts], kind: str, delay: timedelta, blocks: bool
+) -> None:
+    system, plant, facts = site
+    unit = request_days(system, facts).units.get()
+    assert retrospective_runtime.dispatch_retrospective(MagicMock()) == 1
+    make_live_retry(system, plant, kind, NOW + delay)
+
+    lease = retrospective_runtime._claim(unit_scope(system, unit, plant))
+
+    unit.refresh_from_db()
+    assert unit.dispatched_at is None
+    if blocks:
+        assert lease is None
+        assert (unit.status, unit.attempts, unit.lease_token, unit.lease_expires_at) == (
+            "pending",
+            0,
+            None,
+            None,
+        )
+    else:
+        assert lease is not None
+        assert (unit.status, unit.attempts, unit.lease_token) == ("running", 1, lease.token)
 
 
 @pytest.mark.parametrize(
@@ -316,6 +412,35 @@ def test_the_phase_skips_both_inclusive_update_windows(
     assert [call.args for call in actor.send.call_args_list] == ([(unit.pk,)] if publishes else [])
 
 
+@pytest.mark.parametrize(
+    ("first", "later", "publishes"),
+    [
+        pytest.param("08:39:59", "08:40:00", False, id="entering-window"),
+        pytest.param("08:39:58", "08:39:59", True, id="still-quiet"),
+    ],
+)
+def test_dispatch_uses_the_clock_after_selecting_the_head(
+    monkeypatch: pytest.MonkeyPatch,
+    site: tuple[System, Plant, PlantMethodFacts],
+    first: str,
+    later: str,
+    publishes: bool,
+) -> None:
+    system, _, facts = site
+    unit = request_days(system, facts).units.get()
+    selected_at = local_clock(f"2026-12-02T{first}")
+    decided_at = local_clock(f"2026-12-02T{later}")
+    monkeypatch.setattr(
+        timezone, "now", MagicMock(side_effect=chain((selected_at,), repeat(decided_at)))
+    )
+    actor = MagicMock()
+
+    assert retrospective_runtime.dispatch_retrospective(actor) == int(publishes)
+    assert [call.args for call in actor.send.call_args_list] == ([(unit.pk,)] if publishes else [])
+    unit.refresh_from_db()
+    assert unit.dispatched_at == (decided_at if publishes else None)
+
+
 @pytest.mark.parametrize("schedule", ["default", "disabled", "trashed", "unapproved"])
 def test_only_active_approved_regions_with_enabled_updates_protect_their_times(
     monkeypatch: pytest.MonkeyPatch,
@@ -378,15 +503,7 @@ def test_update_windows_use_each_regions_zone_and_skip_nonexistent_times(
     assert not in_update_window(nonexistent)
 
 
-@pytest.mark.parametrize(
-    "first_state", ["pending", "trashed", "unapproved", "future", "expired", "all_future"]
-)
-def test_the_oldest_request_with_eligible_work_goes_first(
-    monkeypatch: pytest.MonkeyPatch,
-    site: tuple[System, Plant, PlantMethodFacts],
-    first_state: str,
-) -> None:
-    system, _, facts = site
+def newer_request_facts(system: System, monkeypatch: pytest.MonkeyPatch) -> PlantMethodFacts:
     other = sibling_plant(system)
     binding_id = other.region.approved_binding_id
     configuration_id = other.current_configuration_id
@@ -407,7 +524,21 @@ def test_the_oldest_request_with_eligible_work_goes_first(
     CollectionSchedule.objects.create(
         region_id=other.region_id, times=list(TIMES), effective_from=NOW
     )
-    newer = request_days(system, other_facts, now=NOW + STEP).units.get()
+    return other_facts
+
+
+@pytest.mark.parametrize(
+    "first_state", ["pending", "trashed", "unapproved", "future", "expired", "all_future"]
+)
+def test_the_oldest_request_with_eligible_work_goes_first(
+    monkeypatch: pytest.MonkeyPatch,
+    site: tuple[System, Plant, PlantMethodFacts],
+    first_state: str,
+) -> None:
+    system, _, facts = site
+    newer = request_days(
+        system, newer_request_facts(system, monkeypatch), now=NOW + STEP
+    ).units.get()
     older = request_days(system, facts).units.get()
     if first_state == "trashed":
         trash_region(system.member, system.tenant.pk, system.region.pk)
@@ -470,7 +601,102 @@ def test_overlapping_dispatchers_publish_and_reserve_only_one_unit(
     ]
 
 
-def test_dispatch_waits_for_the_head_claim_and_reserves_nothing(
+def test_stale_delivery_yields_to_a_reserved_unit_from_an_older_request(
+    monkeypatch: pytest.MonkeyPatch, site: tuple[System, Plant, PlantMethodFacts]
+) -> None:
+    from pyracast.background.deadlines import DISPATCH_RESERVATION
+
+    system, _, facts = site
+    newer_facts = newer_request_facts(system, monkeypatch)
+    older = request_days(system, facts).units.get()
+    newer = request_days(system, newer_facts, now=NOW + STEP).units.get()
+    redispatch_at = NOW + DISPATCH_RESERVATION + STEP
+    RetrospectiveUnit.objects.filter(pk=older.pk).update(status="retry", available_at=redispatch_at)
+    actor = MagicMock()
+    monkeypatch.setattr(timezone, "now", lambda: NOW + STEP)
+    assert retrospective_runtime.dispatch_retrospective(actor) == 1
+    actor.send.assert_called_once_with(newer.pk)
+
+    redispatch_at += STEP
+    monkeypatch.setattr(timezone, "now", lambda: redispatch_at)
+    assert retrospective_runtime.dispatch_retrospective(actor) == 1
+    assert [call.args for call in actor.send.call_args_list] == [(newer.pk,), (older.pk,)]
+
+    assert retrospective_runtime._claim(unit_scope(system, newer, newer_facts.plant)) is None
+    newer.refresh_from_db()
+    older.refresh_from_db()
+    assert (newer.status, newer.attempts, newer.lease_token, newer.lease_expires_at) == (
+        "pending",
+        0,
+        None,
+        None,
+    )
+    assert newer.dispatched_at is None
+    assert older.dispatched_at == redispatch_at
+
+
+def test_two_concurrent_claims_with_expired_reservations_take_only_one_lease(
+    site: tuple[System, Plant, PlantMethodFacts],
+) -> None:
+    from pyracast.background.deadlines import DISPATCH_RESERVATION
+
+    system, plant, facts = site
+    request = request_days(system, facts, times=TIMES)
+    request.units.update(dispatched_at=NOW - DISPATCH_RESERVATION)
+    scopes = [unit_scope(system, unit, plant) for unit in request.units.all()]
+    together = Barrier(2, timeout=10)
+
+    def claim(scope: retrospective_runtime.UnitScope) -> retrospective_runtime.UnitLease | None:
+        try:
+            connection.ensure_connection()
+            together.wait()
+            return retrospective_runtime._claim(scope)
+        finally:
+            connections.close_all()
+
+    with ThreadPoolExecutor(2) as pool:
+        leases = [lease for lease in pool.map(claim, scopes) if lease is not None]
+
+    assert len(leases) == 1
+    winner = request.units.get(status="running")
+    assert (winner.pk, winner.attempts, winner.lease_token) == (
+        leases[0].unit.pk,
+        1,
+        leases[0].token,
+    )
+    loser = request.units.get(status="pending")
+    assert (loser.attempts, loser.lease_token, loser.lease_expires_at) == (0, None, None)
+    assert not request.units.exclude(dispatched_at=None).exists()
+
+
+def test_claim_does_not_lock_the_tenant_during_the_live_priority_read(
+    monkeypatch: pytest.MonkeyPatch, site: tuple[System, Plant, PlantMethodFacts]
+) -> None:
+    system, plant, facts = site
+    unit = request_days(system, facts).units.get()
+
+    def lock_tenant() -> int:
+        with transaction.atomic():
+            return (
+                type(system.tenant)
+                .objects.select_for_update(nowait=True)
+                .get(pk=system.tenant.pk)
+                .pk
+            )
+
+    lease, locked_tenant = paused_in(
+        monkeypatch,
+        retrospective_runtime,
+        "live_priority",
+        holder=lambda: retrospective_runtime._claim(unit_scope(system, unit, plant)),
+        other=lock_tenant,
+    )
+
+    assert locked_tenant == system.tenant.pk
+    assert lease is not None
+
+
+def test_dispatch_returns_without_reserving_while_a_claim_holds_the_publish_lock(
     monkeypatch: pytest.MonkeyPatch, site: tuple[System, Plant, PlantMethodFacts]
 ) -> None:
     from pyracast.background.deadlines import DISPATCH_RESERVATION
@@ -486,15 +712,25 @@ def test_dispatch_waits_for_the_head_claim_and_reserves_nothing(
         head.pk, request.pk, plant.pk, system.region.pk, system.tenant.pk
     )
     actor = MagicMock()
+    dispatch_finished = Event()
 
+    def check_live_priority(now: datetime) -> bool:
+        assert dispatch_finished.is_set(), "Dispatch blocked while the claim was still paused."
+        return live_priority(now)
+
+    def dispatch() -> int:
+        published = retrospective_runtime.dispatch_retrospective(actor)
+        dispatch_finished.set()
+        return published
+
+    monkeypatch.setattr(retrospective_runtime, "live_priority", check_live_priority)
     lease, published = paused_in(
         monkeypatch,
         retrospective_runtime,
-        "take",
+        "live_priority",
         holder=lambda: retrospective_runtime._claim(scope),
-        other=lambda: retrospective_runtime.dispatch_retrospective(actor),
-        after=True,
-        require_blocking=True,
+        other=dispatch,
+        require_blocking=False,
     )
 
     assert lease is not None
@@ -635,6 +871,46 @@ def test_a_past_day_phase_failure_leaves_the_live_phase_healthy(
         DispatcherStatus.objects.exclude(last_error="").values_list("phase", "last_error")
     ) == [("retrospective", "RuntimeError")]
     assert delivery_health(NOW).unhealthy_phases == ["retrospective"]
+
+
+def test_cycle_publishes_newly_due_epias_jobs_before_considering_retrospective_work(
+    monkeypatch: pytest.MonkeyPatch, site: tuple[System, Plant, PlantMethodFacts], tmp_path: Path
+) -> None:
+    system, plant, facts = site
+    unit = request_days(system, facts).units.get()
+    meter = connect(plant, system.admin)
+    EpiasCollectionJob.objects.filter(connection=meter).delete()
+    assert meter.enabled
+    assert not EpiasCollectionJob.objects.exists()
+    now = local_clock("2026-12-02T00:00:00")
+    CollectionJob.objects.create(
+        binding=system.binding,
+        endpoint="estimated_actuals",
+        scheduled_for=now,
+        available_at=now,
+        target_date=date(2026, 12, 1),
+        retry_until=local_clock("2026-12-02T09:00:00"),
+        status="succeeded",
+    )
+    monkeypatch.setattr(timezone, "now", lambda: now)
+    monkeypatch.setattr("pyracast.forecasts.runtime.datetime", SimpleNamespace(now=lambda _: now))
+    monkeypatch.setattr("pyracast.metering.runtime.datetime", SimpleNamespace(now=lambda _: now))
+    monkeypatch.setattr("pyracast.metering.scheduler.get_epias_client", FixtureClient)
+    broker = StubBroker()
+    monkeypatch.setattr(dispatcher, "make_broker", lambda: broker)
+    heartbeat = tmp_path / "dispatcher-heartbeat"
+
+    call_command("dispatch", heartbeat_file=heartbeat)
+
+    assert heartbeat.is_file()
+    sent = queued(broker, "epias")
+    assert sent
+    assert set(sent) == set(EpiasCollectionJob.objects.values_list("pk", flat=True))
+    assert queued(broker, "default") == []
+    assert DispatcherStatus.objects.get(phase="retrospective").published == 0
+    assert queued(broker, "retrospective") == []
+    unit.refresh_from_db()
+    assert unit.dispatched_at is None
 
 
 def test_live_forecasts_still_publish_while_a_past_day_unit_is_running(

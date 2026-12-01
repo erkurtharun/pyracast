@@ -162,10 +162,10 @@ def test_phase_records_duration_and_published_count(
         "notifications": ("", 3),
         "collection": ("", 2),
         "method": ("", 4),
-        "retrospective": ("", 1),
         "calibration": ("", 1),
         "retention": ("", None),
         "metering": ("", 0),
+        "retrospective": ("", 1),
     }
     assert all(values[2] >= 0 for values in phases.values())
     finished = [
@@ -176,6 +176,10 @@ def test_phase_records_duration_and_published_count(
     assert len(finished) == 7
     assert re.fullmatch(
         r"dispatch_phase_finished phase=collection duration_ms=\d+ published=2 error=", finished[0]
+    )
+    assert re.fullmatch(
+        r"dispatch_phase_finished phase=retrospective duration_ms=\d+ published=1 error=",
+        finished[-1],
     )
 
 

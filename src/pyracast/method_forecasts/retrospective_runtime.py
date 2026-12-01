@@ -37,7 +37,7 @@ from .assemble import horizons
 from .inputs import WeatherSite, prepare
 from .models import RequestStatus, RetrospectiveRequest, RetrospectiveUnit, UnitOutcome, UnitStatus
 from .retrospective import issue_keys
-from .retrospective_throttle import live_priority, quiet
+from .retrospective_throttle import live_priority, quiet, unit_in_flight
 from .runtime import lock_plant, plant_facts, refusal
 
 logger = logging.getLogger(__name__)
@@ -65,10 +65,15 @@ def dispatch_retrospective(actor: Actor[[int], None]) -> int:
         return 0
     with transaction.atomic():
         with connection.cursor() as cursor:
-            cursor.execute("SELECT pg_advisory_xact_lock(%s)", [PUBLISH_LOCK])
+            cursor.execute("SELECT pg_try_advisory_xact_lock(%s)", [PUBLISH_LOCK])
+            (acquired,) = cursor.fetchone()
+        if not acquired:
+            return 0
+        unit_id = next_unit(timezone.now())
+        if unit_id is None:
+            return 0
         now = timezone.now()
-        unit_id = next_unit(now)
-        if unit_id is None or not quiet(now):
+        if not quiet(now):
             return 0
         RetrospectiveUnit.objects.filter(pk=unit_id).update(dispatched_at=now)
         transaction.on_commit(partial(actor.send, unit_id))
@@ -187,6 +192,14 @@ def _done(
 
 def _claim(scope: UnitScope) -> UnitLease | None:
     with transaction.atomic():
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT pg_advisory_xact_lock(%s)", [PUBLISH_LOCK])
+        now = timezone.now()
+        if live_priority(now) or unit_in_flight(now, exclude_unit_id=scope.unit_id):
+            RetrospectiveUnit.objects.filter(pk=scope.unit_id, dispatched_at__isnull=False).update(
+                dispatched_at=None
+            )
+            return None
         unit = scope.lock()
         now = timezone.now()
         if unit is None or unit.status == UnitStatus.DONE:
@@ -196,9 +209,6 @@ def _claim(scope: UnitScope) -> UnitLease | None:
         ):
             return None
         unit.dispatched_at = None
-        if live_priority(now):
-            unit.save(update_fields=("dispatched_at",))
-            return None
         if RETROSPECTIVE_UNIT.exhausted(unit.attempts):
             _done(unit, now, UnitOutcome.NOT_COMPUTED, MethodIssueStatus.ATTEMPTS_EXHAUSTED)
             return None

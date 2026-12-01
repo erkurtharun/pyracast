@@ -110,23 +110,29 @@ health in Operations. Customer screens, APIs and email only read live rows.
 - The phase selects due pending or retry units and running units with expired leases from open
   requests on active, approved plants. Requests go oldest first, ties by request id. Within
   a request the newest target day and latest update time go first, ties by unit id.
-- A transaction-scoped advisory lock serializes the decision across dispatchers. The phase then
-  locks the selected unit, waiting for a claim in progress on it. It checks PostgreSQL for quiet
-  before recording `dispatched_at` and sends the id after commit. The phase checks no broker
-  counts and sends at most one id per cycle.
+- Retrospective runs last, after calibration and metering create due live jobs. Dispatch returns
+  zero immediately if the transaction-scoped publication lock is busy. With the lock held, it
+  locks the selected unit and samples the clock for the quiet check and `dispatched_at`. It checks
+  PostgreSQL alone and sends at most one id per cycle, after commit.
 - A held unit lease or a reservation less than five minutes old keeps another unit from being
   sent. Claim clears the reservation on yield, lease or completion. A completed unit cannot
   hold a reservation. Expiry allows redelivery.
-- Live work has priority when a method slot, forecast collection, EPIAS collection or
-  calibration run is due for publication or has a held lease. A due method slot keeps priority
-  while waiting for its Solcast collection. Estimated-actuals collection is outside this check.
+- Live work has priority when a method slot, a collection job on the forecasts endpoint,
+  an EPIAS collection job or a calibration run has a held lease or is eligible for publication.
+  Dispatch and claim use the live selections at the current time and one unit's longest run
+  ahead. Checking both times preserves priority for due EPIAS jobs whose retry window closes
+  before the lookahead ends. A due method slot keeps priority while waiting for its Solcast
+  collection.
 - Each active, approved region protects the time from 10 minutes before through 45 minutes after
   every scheduled update, including both boundaries. A region with no schedule protects the
   default update time. A disabled schedule protects no times. The windows use the region's
   time zone and include nearby slots across midnight. Nonexistent local times are skipped.
-- The worker checks live work and update windows again before taking a lease. A yield counts
-  zero attempts. A later quiet cycle can send the same unit. The shared worker uses the
-  210-second actor limit and the unit may spend up to three attempts.
+- The worker takes the publication lock before checking live priority and whether another
+  unit has a held lease or a current reservation. If either check blocks admission, it clears
+  its own reservation and yields without spending an attempt. Once admitted it takes the plant
+  locks, samples the clock again and checks whether it can lease the unit. A later quiet cycle
+  can send a yielded unit again. The shared worker uses the 210-second actor limit and the unit
+  may spend up to three attempts.
 - A cycle that skips publication records success with zero published. Errors and stale phase
   status appear in delivery health. Live dispatchers run independently of past-day state.
   Live work that appears after the unit starts uses the shared thread after that job ends.
@@ -135,7 +141,5 @@ health in Operations. Customer screens, APIs and email only read live rows.
 
 The PostgreSQL tests in `tests/test_retrospective_*.py` cover vintage and live method parity,
 period and authority, state constraints, lease reclaim, retry, and the read-only command.
-`tests/test_retrospective_runner.py` covers reservation and claim, update windows, live priority,
-concurrent dispatch and the shared worker. Dispatch waits for the head claim and reserves nothing,
-a due method slot keeps priority while its collection is waiting, and claim clears the reservation
-when it finishes without a lease.
+`tests/test_retrospective_runner.py` covers reservation and claim, update windows, live priority
+and its lookahead, concurrent dispatch and claim, and the shared worker.
