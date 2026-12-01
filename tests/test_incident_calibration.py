@@ -8,6 +8,7 @@ from django.test import Client
 from django.utils import timezone
 
 from pyracast.accounts.models import Membership, WorkspaceRole
+from pyracast.errors import DomainError
 from pyracast.incidents.models import IncidentRevision, PlantIncident
 from pyracast.incidents.operations import finish_incident, save_incident
 from pyracast.irradiance import local_day_bounds
@@ -193,14 +194,16 @@ def test_changed_outage_evidence_blocks_a_candidate_and_automatic_promotion(
     run = evaluated_run(system, plant)
     start = _training_night(system)
     incident(system, plant, start, start + timedelta(hours=1))
-    client = Client()
-    client.force_login(system.member)
-    url = f"/api/tenants/{scope[1]}/regions/{scope[2]}/plants/{scope[3]}/calibrations/{run.pk}/"
+    with pytest.raises(DomainError) as refusal:
+        activate_calibration(*scope, run.pk)
 
-    refused = client.post(f"{url}activate/", {}, content_type="application/json")
-
-    assert (refused.status_code, refused.json()["code"]) == (400, "outage_history_changed")
-    assert client.get(url).json()["activation_blocker"] == "outage_history_changed"
+    assert (refusal.value.code, refusal.value.messages) == (
+        "outage_history_changed",
+        [
+            "Outages in its period changed after this calibration was calculated. "
+            "Calculate a new calibration."
+        ],
+    )
     skip = PlantEvent.objects.get(plant=plant, action="calibration_automatic_skipped")
     assert (skip.details["calibration_id"], skip.details["reason"]) == (
         run.pk,

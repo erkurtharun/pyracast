@@ -13,7 +13,8 @@ from django.utils import timezone
 from pyracast.accounts.models import Tenant
 from pyracast.forecasts.validation import validate_binding
 from pyracast.plants.approval import approve_region, decide_review
-from pyracast.plants.models import Plant, PlantConfiguration, PlantSubmission
+from pyracast.plants.automation import set_calibration_automation
+from pyracast.plants.models import Plant, PlantConfiguration, PlantEvent, PlantSubmission
 from pyracast.plants.operations import create_plant
 from pyracast.plants.parameters import PlantParameters
 from pyracast.platform_admin.plants import PlantDetailsForm, SiteForm, save_plant_details
@@ -28,6 +29,7 @@ from pyracast.regions.models import (
 from pyracast.regions.operations import request_location_change
 from tests.support.api import verified_admin
 from tests.support.domain import NOW, FakeAdapter, System, make_system
+from tests.support.plant_operations import make_plant, request_run
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -244,6 +246,55 @@ def details(client: Client, region: Region, **changes: str) -> dict[str, str]:
         "expected_version": version.group(1),
         **changes,
     }
+
+
+@pytest.mark.parametrize(
+    ("language", "warning"),
+    [
+        ("en", "Changed technical details of an approved plant are saved as a new revision."),
+        (
+            "tr",
+            "Onayl\u0131 bir santralin değişen teknik bilgileri "
+            "yeni bir revizyon olarak kaydedilir.",
+        ),
+    ],
+)
+def test_details_explain_that_technical_changes_create_a_revision(
+    language: str, warning: str
+) -> None:
+    system, _ = approved_plant()
+    client, _ = verified_admin()
+    response = client.get(
+        f"/admin/plants/{system.region.pk}/details/", headers={"Accept-Language": language}
+    )
+    assert response.status_code == 200
+    assert f"<li>{warning}</li>" in response.content.decode()
+
+
+def test_console_details_save_keeps_the_calibration_schedule_and_supersedes_the_open_run(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, plant = make_plant(monkeypatch)
+    enabled = set_calibration_automation(
+        system.member, system.tenant.pk, system.region.pk, plant.pk, enabled=True
+    )
+    pending = request_run(system, plant)
+    client, _ = verified_admin()
+    url = f"/admin/plants/{system.region.pk}/details/"
+
+    response = client.post(url, details(client, system.region, dc_capacity_mw="140"))
+
+    assert response.status_code == 302, response.content
+    plant.refresh_from_db()
+    assert plant.current_configuration_id != pending.configuration_id
+    assert plant.automatic_calibration_enabled
+    assert plant.automatic_calibration_enabled_by_id == enabled.automatic_calibration_enabled_by_id
+    assert plant.next_calibration_check_at == enabled.next_calibration_check_at
+    pending.refresh_from_db()
+    assert (pending.status, pending.last_error) == ("superseded", "configuration_changed")
+    assert not PlantEvent.objects.filter(
+        plant=plant, action="calibration_automation_disabled"
+    ).exists()
 
 
 def test_details_of_an_approved_plant_are_saved_as_a_new_configuration() -> None:

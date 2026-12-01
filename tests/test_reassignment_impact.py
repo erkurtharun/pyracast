@@ -12,7 +12,8 @@ from pyracast.accounts.models import (
     WorkspaceInvitation,
     WorkspaceRole,
 )
-from pyracast.plants.models import Plant
+from pyracast.accounts.operations import reassign_workspace_admin
+from pyracast.plants.models import Plant, PlantEvent
 from pyracast.regions.operations import submit_region
 from tests.support.api import verified_admin
 
@@ -49,6 +50,46 @@ def invitation(
         created_by=actor,
         expires_at=timezone.now() + timedelta(days=1 if open_ else -1),
     )
+
+
+@pytest.mark.parametrize("language", ["en", "tr"])
+def test_the_administrator_change_page_omits_calibration(
+    language: str,
+) -> None:
+    tenant = Tenant.objects.create(name="Impact workspace")
+    current = member(tenant, "current@example.com", WorkspaceRole.ADMIN)
+    member(tenant, "chosen@example.com", WorkspaceRole.VIEWER)
+    plant(tenant, current, "Automated park", automated=True)
+    client, _ = verified_admin()
+    response = client.get(
+        reverse("admin:workspace_tenant_administrator", args=(tenant.pk,)),
+        headers={"Accept-Language": language},
+    )
+    assert response.status_code == 200
+    page = response.content.decode()
+    impact = page[page.index('id="impact-title"') :]
+    assert "Automated park" not in impact
+
+
+def test_reassignment_leaves_every_plants_automation_schedule_intact() -> None:
+    tenant = Tenant.objects.create(name="Impact workspace")
+    current = member(tenant, "current@example.com", WorkspaceRole.ADMIN)
+    chosen = member(tenant, "chosen@example.com", WorkspaceRole.VIEWER)
+    plant(tenant, current, "Automated park", automated=True)
+    plant(tenant, current, "Second automated park", automated=True)
+    plant(tenant, current, "Manual park", automated=False)
+    _, actor = verified_admin()
+    schedule = Plant.objects.order_by("pk").values_list(
+        "automatic_calibration_enabled",
+        "automatic_calibration_enabled_by_id",
+        "next_calibration_check_at",
+    )
+    before = list(schedule)
+
+    assert reassign_workspace_admin(actor, tenant.pk, chosen.pk, expected_admin_id=current.pk)
+
+    assert list(schedule.all()) == before
+    assert not PlantEvent.objects.filter(action__startswith="calibration_automation_").exists()
 
 
 def test_the_administrator_page_lists_what_a_change_would_do() -> None:

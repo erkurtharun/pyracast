@@ -2,8 +2,8 @@ from datetime import date, timedelta
 from typing import Any
 
 import pytest
-from django.core.exceptions import ValidationError
 
+from pyracast.errors import DomainError
 from pyracast.irradiance import local_day_bounds
 from pyracast.metering.models import EpiasConnection
 from pyracast.plants import training
@@ -190,8 +190,15 @@ def test_changed_settlement_identity_cannot_publish_or_activate(
     assert ready.status == "ready"
     connection.eic = "OTHER"
     connection.save()
-    with pytest.raises(ValidationError, match="source of the actual production changed"):
+    with pytest.raises(DomainError) as refusal:
         activate_calibration(system.member, system.tenant.pk, system.region.pk, plant.pk, ready.pk)
+    assert (refusal.value.code, refusal.value.messages) == (
+        "production_source_changed",
+        [
+            "The source of the actual production changed after this calibration was calculated. "
+            "Calculate a new calibration."
+        ],
+    )
 
 
 def test_partial_latest_settlement_preserves_missing_and_rejects_invalid_rows(

@@ -13,9 +13,10 @@ from pyracast.connections.models import ProviderAccount
 from pyracast.errors import DomainError
 from pyracast.forecasts.schedule import configure_schedule
 from pyracast.incidents.operations import save_incident
+from pyracast.plants.activation import activate_calibration
 from pyracast.plants.operations import create_plant, revise_plant
 from pyracast.plants.parameters import PlantParameters
-from pyracast.plants.production_changes import validate_batch
+from pyracast.plants.production_changes import ObservationInput, import_observations, validate_batch
 from pyracast.regions.operations import request_location_change
 from tests.support.admin_mfa_bootstrap import TEST_PASSWORD
 from tests.support.admin_recovery_security import AUTH, RECOVERY, authenticated_account, submit
@@ -187,6 +188,36 @@ def test_a_missing_production_value_asks_for_a_value_in_every_place(
 
 
 @pytest.mark.parametrize(
+    ("accept", "message"),
+    [
+        ("en", "Production cannot be entered for this time range yet."),
+        ("tr", "Bu zaman aral\u0131ğ\u0131 için üretim henüz girilemiyor."),
+    ],
+)
+def test_an_unavailable_production_range_has_a_customer_message(
+    monkeypatch: pytest.MonkeyPatch, accept: str, message: str
+) -> None:
+    system, plant = make_plant(monkeypatch)
+    assert plant.current_configuration_id is not None
+    end = NOW - timedelta(days=1)
+    with translation.override(accept), pytest.raises(DomainError) as refusal:
+        import_observations(
+            system.member,
+            system.tenant.pk,
+            system.region.pk,
+            plant.pk,
+            configuration_id=plant.current_configuration_id,
+            unit="MWh",
+            observations=[ObservationInput(end - timedelta(hours=1), end, 1)],
+        )
+    with translation.override(accept):
+        assert (refusal.value.code, refusal.value.messages) == (
+            "estimated_actuals_unavailable",
+            [message],
+        )
+
+
+@pytest.mark.parametrize(
     ("accept", "text"),
     [
         (
@@ -214,17 +245,10 @@ def test_a_calibration_of_earlier_technical_details_asks_for_a_new_calibration(
         PlantParameters(name="Changed", dc_capacity_mw=140),
     )
 
-    response = member_client(system).post(
-        f"{plant_url(system, plant.pk)}calibrations/{run.pk}/activate/",
-        {},
-        content_type="application/json",
-        headers=language(accept),
-    )
-
-    assert (response.status_code, response.json()) == (
-        400,
-        {"code": "configuration_changed", "message": text},
-    )
+    with translation.override(accept), pytest.raises(DomainError) as refusal:
+        activate_calibration(system.member, system.tenant.pk, system.region.pk, plant.pk, run.pk)
+    with translation.override(accept):
+        assert (refusal.value.code, refusal.value.messages) == ("configuration_changed", [text])
 
 
 @pytest.mark.parametrize(
@@ -241,17 +265,10 @@ def test_a_calibration_of_a_plant_whose_connection_is_blocked_says_no_data_arriv
     run = ready_run(system, plant)
     ProviderAccount.objects.filter(pk=system.account.pk).update(enabled=False)
 
-    response = member_client(system).post(
-        f"{plant_url(system, plant.pk)}calibrations/{run.pk}/activate/",
-        {},
-        content_type="application/json",
-        headers=language(accept),
-    )
-
-    assert (response.status_code, response.json()) == (
-        400,
-        {"code": "configuration_changed", "message": text},
-    )
+    with translation.override(accept), pytest.raises(DomainError) as refusal:
+        activate_calibration(system.member, system.tenant.pk, system.region.pk, plant.pk, run.pk)
+    with translation.override(accept):
+        assert (refusal.value.code, refusal.value.messages) == ("configuration_changed", [text])
 
 
 @pytest.mark.parametrize(

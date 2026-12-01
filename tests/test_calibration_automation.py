@@ -6,7 +6,8 @@ from typing import Any, cast
 import pytest
 from django.contrib.auth.models import User
 from django.core.exceptions import ValidationError
-from django.db import close_old_connections, connections
+from django.core.management import call_command
+from django.db import close_old_connections, connections, transaction
 from django.test import Client
 from django.utils import timezone
 
@@ -17,7 +18,10 @@ from pyracast.irradiance import local_day_bounds
 from pyracast.plants.activation import activate_calibration, reset_calibration
 from pyracast.plants.automation import (
     automation_status,
+    lock_enabler,
     prepare_due_calibrations,
+    promote_undecided_candidate,
+    record_automatic_skip,
     set_calibration_automation,
 )
 from pyracast.plants.calibration_data import current_source_validation
@@ -40,7 +44,7 @@ from tests.support.calibration_automation import (
     promote,
 )
 from tests.support.domain import NOW, System
-from tests.support.plant_operations import make_plant, ready_run
+from tests.support.plant_operations import make_plant, ready_run, request_run
 from tests.support.plant_training import actual_snapshot_for
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -119,10 +123,12 @@ def test_automatic_evaluation_requires_recent_holdout_but_manual_selection_remai
         assert activation.calibration_id == run.pk
 
 
-def unpublished_history(system: System, plant: Plant) -> None:
+def unpublished_history(
+    system: System, plant: Plant, *, first: date = date(2026, 11, 1), days: int = 7
+) -> None:
     observations = []
-    for offset in range(7):
-        day = date(2026, 11, 1) + timedelta(days=offset)
+    for offset in range(days):
+        day = first + timedelta(days=offset)
         actual_snapshot_for(system, day)
         start, end = local_day_bounds(day, system.region.timezone)
         while start < end:
@@ -139,6 +145,127 @@ def unpublished_history(system: System, plant: Plant) -> None:
             )
             start += timedelta(hours=1)
     ProductionObservation.objects.bulk_create(observations)
+
+
+def promote_ready_candidate(system: System, plant: Plant, now: datetime) -> None:
+    with transaction.atomic():
+        enabler = lock_enabler(plant.pk)
+        Tenant.objects.select_for_update().get(pk=system.tenant.pk)
+        Region.objects.select_for_update().get(pk=system.region.pk)
+        Plant.objects.select_for_update().get(pk=plant.pk)
+        assert promote_undecided_candidate(plant.pk, now, enabler)
+
+
+def test_automation_prepares_daily_work_without_an_enabler_membership(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, plant = make_plant(monkeypatch)
+    set_calibration_automation(
+        system.member, system.tenant.pk, system.region.pk, plant.pk, enabled=True
+    )
+    Membership.objects.filter(user=system.member).delete()
+    unpublished_history(system, plant)
+
+    prepared = prepare_due_calibrations(NOW + timedelta(days=1))
+
+    assert len(prepared) == 1, list(
+        PlantEvent.objects.filter(plant=plant, action="calibration_automatic_skipped").values_list(
+            "details__reason", flat=True
+        )
+    )
+    assert CalibrationRun.objects.get(pk=prepared[0]).plant_id == plant.pk
+
+
+def test_automation_promotes_a_ready_candidate_without_an_enabler_membership(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, plant = make_plant(monkeypatch)
+    set_calibration_automation(
+        system.member, system.tenant.pk, system.region.pk, plant.pk, enabled=True
+    )
+    candidate = evaluated_run(system, plant)
+    Membership.objects.filter(user=system.member).delete()
+
+    promote_ready_candidate(system, plant, NOW)
+
+    assert CalibrationActivation.objects.filter(calibration=candidate, actor=None).exists(), list(
+        PlantEvent.objects.filter(plant=plant, action="calibration_automatic_skipped").values_list(
+            "details__reason", flat=True
+        )
+    )
+    assert PlantEvent.objects.filter(
+        plant=plant, action="calibration_automatically_activated", actor=None
+    ).exists()
+
+
+@pytest.mark.parametrize("demoted", [False, True])
+def test_daily_calibration_prepares_and_promotes_while_enabled(
+    monkeypatch: pytest.MonkeyPatch, demoted: bool
+) -> None:
+    system, plant = make_plant(monkeypatch)
+    set_calibration_automation(
+        system.member, system.tenant.pk, system.region.pk, plant.pk, enabled=True
+    )
+    candidate = evaluated_run(system, plant)
+    if demoted:
+        Membership.objects.filter(user=system.member).update(role=WorkspaceRole.VIEWER)
+        record_automatic_skip(Plant.objects.get(pk=plant.pk), None, "authorization_revoked")
+    unpublished_history(system, plant, first=date(2026, 10, 9), days=30)
+    due = NOW + timedelta(days=1)
+
+    prepared = prepare_due_calibrations(due)
+
+    assert len(prepared) == 1, list(
+        PlantEvent.objects.filter(plant=plant, action="calibration_automatic_skipped").values_list(
+            "details__reason", flat=True
+        )
+    )
+    assert promote(plant.pk, candidate)
+    assert CalibrationActivation.objects.filter(calibration=candidate, actor=None).exists()
+    if demoted:
+        call_command(
+            "calibration_automation",
+            "--username",
+            system.admin.username,
+            "--plant-id",
+            str(plant.pk),
+            "--off",
+        )
+        plant.refresh_from_db()
+        assert not plant.automatic_calibration_enabled
+        assert plant.automatic_calibration_enabled_by_id is None
+        assert plant.next_calibration_check_at is None
+        event = PlantEvent.objects.get(plant=plant, action="calibration_automation_disabled")
+        assert (event.actor_id, event.details["cause"]) == (system.admin.pk, "toggle")
+        later = due + timedelta(days=1)
+        assert prepare_due_calibrations(later) == []
+        assert run_calibration(prepared[0], later)
+        assert CalibrationRun.objects.get(pk=prepared[0]).status == "ready"
+        assert not CalibrationActivation.objects.filter(calibration_id=prepared[0]).exists()
+        assert CalibrationActivation.objects.filter(plant=plant).count() == 1
+
+
+def test_a_revision_keeps_the_calibration_schedule_and_supersedes_the_open_run(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, plant = make_plant(monkeypatch)
+    scope = (system.member, system.tenant.pk, system.region.pk, plant.pk)
+    enabled = set_calibration_automation(*scope, enabled=True)
+    pending = request_run(system, plant)
+
+    revised = revise_plant(*scope, PlantParameters(name="Plant", dc_capacity_mw=140))
+
+    assert revised.current_configuration_id != pending.configuration_id
+    assert revised.automatic_calibration_enabled
+    assert (
+        revised.automatic_calibration_enabled_by_id == enabled.automatic_calibration_enabled_by_id
+    )
+    assert revised.next_calibration_check_at == enabled.next_calibration_check_at
+    pending.refresh_from_db()
+    assert (pending.status, pending.last_error) == ("superseded", "configuration_changed")
+    assert not PlantEvent.objects.filter(
+        plant=plant, action="calibration_automation_disabled"
+    ).exists()
 
 
 def test_activation_enables_updates_disable_keeps_factor_and_reset_stops_updates(

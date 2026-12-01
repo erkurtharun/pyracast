@@ -14,6 +14,7 @@ from django.utils import timezone
 
 from pyracast.accounts.models import Membership, Tenant, WorkspaceRole
 from pyracast.connections.models import SiteBinding
+from pyracast.errors import DomainError
 from pyracast.forecasts.history import HISTORY_SELECTION_POLICY
 from pyracast.plants.activation import activate_calibration, reset_calibration
 from pyracast.plants.models import (
@@ -63,8 +64,15 @@ def test_ready_candidate_cannot_replace_a_changed_incumbent(
     system, plant = make_plant(monkeypatch)
     run = ready_run(system, plant)
     reset = reset_calibration(system.member, system.tenant.pk, system.region.pk, plant.pk)
-    with pytest.raises(ValidationError, match="changed"):
+    with pytest.raises(DomainError) as refusal:
         activate_calibration(system.member, system.tenant.pk, system.region.pk, plant.pk, run.pk)
+    assert (refusal.value.code, refusal.value.messages) == (
+        "incumbent_changed",
+        [
+            "The calibration in use changed after this one was calculated. "
+            "Calculate a new calibration."
+        ],
+    )
     assert CalibrationActivation.objects.get().pk == reset.pk
 
 
@@ -124,8 +132,12 @@ def test_forecast_calibration_cannot_be_newly_activated(
     run = ready_run(system, plant)
     run.dataset_manifest = manifest
     run.save(update_fields=("dataset_manifest",))
-    with pytest.raises(ValidationError):
+    with pytest.raises(DomainError) as refusal:
         activate_calibration(system.member, system.tenant.pk, system.region.pk, plant.pk, run.pk)
+    assert (refusal.value.code, refusal.value.messages) == (
+        "calibration_not_activatable",
+        ["Only a calculated calibration that was checked on test days can be used."],
+    )
     assert not CalibrationActivation.objects.exists()
 
 

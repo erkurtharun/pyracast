@@ -8,17 +8,121 @@ from django.core.management import call_command
 from django.core.management.base import CommandError
 from django.utils import timezone
 
-from pyracast.accounts.models import Membership
+from pyracast.accounts.models import Membership, WorkspaceRole
 from pyracast.plants.models import (
     CalibrationActivation,
     CalibrationRun,
     Plant,
+    PlantEvent,
     ProductionObservation,
 )
 from tests.support.domain import make_system
-from tests.support.plant_operations import saved_actuals
+from tests.support.plant_operations import make_plant, ready_run, saved_actuals
 
 pytestmark = pytest.mark.django_db(transaction=True)
+
+
+@pytest.mark.parametrize(
+    ("command", "choice"),
+    [
+        ("activate_calibration", "calibration"),
+        ("activate_calibration", "baseline"),
+        ("calibrate_plant", "request"),
+        ("calibration_automation", "on"),
+        ("calibration_automation", "off"),
+    ],
+)
+@pytest.mark.parametrize(
+    "role", ["administrator", "viewer", "inactive-staff", "superuser", "platform"]
+)
+def test_calibration_commands_are_reserved_for_platform_administrators(
+    monkeypatch: pytest.MonkeyPatch, command: str, choice: str, role: str
+) -> None:
+    system, plant = make_plant(monkeypatch)
+    run = ready_run(system, plant)
+    if role == "platform":
+        actor = system.admin
+    elif role == "administrator":
+        actor = system.member
+    else:
+        actor = User.objects.create_user(
+            role,
+            is_active=role != "inactive-staff",
+            is_staff=role == "inactive-staff",
+            is_superuser=role != "viewer",
+        )
+        if role == "viewer":
+            Membership.objects.create(tenant=system.tenant, user=actor, role=WorkspaceRole.VIEWER)
+    options = {
+        "calibration": ["--calibration-id", str(run.pk)],
+        "baseline": ["--baseline"],
+        "request": [
+            "--configuration-id",
+            str(plant.current_configuration_id),
+            "--start-date",
+            "2026-10-01",
+            "--end-date",
+            "2026-10-07",
+        ],
+        "on": ["--on"],
+        "off": ["--off"],
+    }[choice]
+    args = [command, "--username", actor.username, "--plant-id", str(plant.pk), *options]
+    output = StringIO()
+    if role == "platform":
+        call_command(*args, stdout=output)
+        if choice in {"calibration", "baseline"}:
+            activation = CalibrationActivation.objects.get(plant=plant)
+            assert activation.actor_id == actor.pk
+            selected = activation.calibration_id or "baseline"
+            line = f"Activation {activation.pk}; calibration {selected}."
+        elif choice == "request":
+            requested = CalibrationRun.objects.get(plant=plant, requested_by=actor)
+            line = (
+                f"Calibration {requested.pk}: pending; assessment: pending. "
+                "No activation was performed."
+            )
+        else:
+            line = f"Automatic calibration {choice} for plant {plant.pk}."
+        assert output.getvalue().strip() == line
+    else:
+        before = list(PlantEvent.objects.filter(plant=plant).values())
+        with pytest.raises(CommandError) as refusal:
+            call_command(*args, stdout=output)
+        assert str(refusal.value) == f"User {actor.username} may not change plant {plant.pk}."
+        assert output.getvalue() == ""
+        assert list(PlantEvent.objects.filter(plant=plant).values()) == before
+        assert not CalibrationActivation.objects.filter(plant=plant).exists()
+        assert list(CalibrationRun.objects.filter(plant=plant).values_list("pk", flat=True)) == [
+            run.pk
+        ]
+        plant.refresh_from_db()
+        assert not plant.automatic_calibration_enabled
+        assert plant.automatic_calibration_enabled_by_id is None
+        assert plant.next_calibration_check_at is None
+
+
+@pytest.mark.parametrize(
+    ("options", "error"),
+    [
+        ([], "one of the arguments --on --off is required"),
+        (["--on", "--off"], "argument --off: not allowed with argument --on"),
+    ],
+)
+def test_calibration_automation_requires_exactly_one_switch(
+    monkeypatch: pytest.MonkeyPatch, options: list[str], error: str
+) -> None:
+    system, plant = make_plant(monkeypatch)
+    with pytest.raises(CommandError) as refusal:
+        call_command(
+            "calibration_automation",
+            "--username",
+            system.admin.username,
+            "--plant-id",
+            str(plant.pk),
+            *options,
+        )
+    assert error in str(refusal.value)
 
 
 def test_operator_workflow_and_permissions(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

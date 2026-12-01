@@ -1,4 +1,4 @@
-import { readFile } from "node:fs/promises";
+import { readFile, readdir } from "node:fs/promises";
 import { messages } from "../src/i18n/messages";
 import {
     methodComparison,
@@ -12,6 +12,71 @@ import { paged, region, tenantRow } from "./support/workspace";
 
 const forecastPath = `${plantPath}/forecast/`;
 const comparisonPath = `${plantPath}/production/?view=comparison`;
+
+for (const role of ["admin", "viewer"] as const) {
+    test(`plant sections omit calibration for a workspace ${role} on a phone`, async ({
+        page,
+    }) => {
+        await page.setViewportSize({ width: 390, height: 844 });
+        await mockPublishedForecast(page, "en");
+        await page.route("**/plants/21/outages/", (route) =>
+            route.fulfill({ json: paged([]) }),
+        );
+        await page.route("**/api/tenants/", (route) =>
+            route.fulfill({
+                json: paged([
+                    tenantRow({ id: 1, name: "Sunfield Energy", role }),
+                ]),
+            }),
+        );
+        const requests: string[] = [];
+        page.on("request", (request) => {
+            const path = new URL(request.url()).pathname;
+            if (/\/calibrations?\//.test(path)) requests.push(path);
+        });
+        const words = messages.en.PlantWorkspace;
+        const sections = [
+            "forecast",
+            "production",
+            "outages",
+            "settings",
+        ] as const;
+        const tabs = page.getByRole("navigation", {
+            name: words.plantSections,
+        });
+        for (const section of sections) {
+            const response = await page.goto(`${plantPath}/${section}/`);
+            expect(response?.status()).toBe(200);
+            await expect(
+                tabs.getByRole("button", { name: words[section], exact: true }),
+            ).toHaveAttribute("aria-current", "page");
+            expect
+                .soft(await tabs.getByRole("button").allTextContents())
+                .toEqual(sections.map((name) => words[name]));
+        }
+        expect(requests).toEqual([]);
+    });
+}
+
+test("the former calibration address opens Forecast with the selected date", async ({
+    page,
+}) => {
+    await mockPublishedForecast(page, "en");
+    const address = `${plantPath}/calibration/?date=2026-12-01`;
+    const target = `${forecastPath}?date=2026-12-01`;
+    const response = await page.request.get(address, { maxRedirects: 0 });
+    expect(response.status()).toBe(307);
+    expect(response.headers().location).toBe(target);
+    await page.goto(address);
+    await expect(page).toHaveURL((url) => url.pathname + url.search === target);
+    await expect(
+        page
+            .getByRole("navigation", {
+                name: messages.en.PlantWorkspace.plantSections,
+            })
+            .getByRole("button", { name: "Forecast", exact: true }),
+    ).toHaveAttribute("aria-current", "page");
+});
 
 test("automatic forecast and comparison reads omit source and time parameters", async ({
     page,
@@ -254,16 +319,31 @@ for (const language of ["en", "tr"] as const) {
     }
 }
 
+function retiredMessageKeys(value: unknown, path: string): string[] {
+    if (typeof value === "string")
+        return /satellite|uydu|calibrat|kalibrasyon/i.test(value) ? [path] : [];
+    if (value && typeof value === "object")
+        return Object.entries(value).flatMap(([key, child]) =>
+            retiredMessageKeys(child, `${path}.${key}`),
+        );
+    return [];
+}
+
 test("customer messages and the offline page omit retired data wording", async () => {
-    const findings = Object.entries(messages).flatMap(([language, groups]) =>
-        Object.entries(groups).flatMap(([group, values]) =>
-            group === "Calibrations" ||
-            group === "CalibrationAutomation" ||
-            !/satellite|uydu/i.test(JSON.stringify(values))
-                ? []
-                : [`${language}.${group}`],
-        ),
-    );
+    const findings: string[] = [];
+    for (const language of ["en", "tr"]) {
+        const directory = `messages/${language}`;
+        for (const file of (await readdir(directory)).filter((file) =>
+            file.endsWith(".json"),
+        )) {
+            const catalogue: unknown = JSON.parse(
+                await readFile(`${directory}/${file}`, "utf8"),
+            );
+            findings.push(
+                ...retiredMessageKeys(catalogue, `${language}/${file}`),
+            );
+        }
+    }
     expect.soft(findings).toEqual([]);
     const worker = await readFile("public/app/sw.js", "utf8");
     expect(
