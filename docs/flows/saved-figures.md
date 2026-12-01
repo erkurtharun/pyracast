@@ -76,8 +76,8 @@ A missing or refused method day has no saved figures. The refresh schedule sets 
 a device first sees a publication or rollback.
 
 The worker accepts a day with no `issue` field, a null issue or an issue with a nonblank text version and
-valid slot and update timestamps. A malformed issue removes that day from the saved-page selection.
-Other saved days remain available.
+valid slot and update timestamps. An unavailable day requires an absent or null issue. A day with
+invalid issue metadata is omitted from the saved-page selection. Other saved days remain available.
 
 An open plant page keeps its current view when the browser reports that the device went offline.
 It shows a status message until the browser reports a connection again. Failed reads and unconfirmed

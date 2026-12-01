@@ -104,7 +104,8 @@ export function PlantWorkspace({
         { path: scope },
         { poll: cadence.steady },
     );
-    const calibrationScope = automation.data?.calibration_scope;
+    const calibrationOffered =
+        automation.data?.calibration_scope === "forecasts_and_satellite_data";
     const navigation = usePlantNavigation(scope, tab, address);
     const forecastView = plantView("forecast", address);
     const [forecastOptions, setForecastOptions] = useState<ForecastOptions>({
@@ -182,7 +183,7 @@ export function PlantWorkspace({
                 views={[
                     ["forecast", t("forecast")],
                     ["production", t("production")],
-                    ...(calibrationScope === "forecasts_and_satellite_data"
+                    ...(calibrationOffered
                         ? [["calibration", t("calibration")] as const]
                         : []),
                     ["outages", t("outages")],
@@ -243,19 +244,19 @@ export function PlantWorkspace({
                             keep={navigation.keep}
                             onSaved={changed}
                         />
-                    ) : calibrationScope === "satellite_data" ? (
-                        <Replace
-                            href={routes.plant(
-                                scope.tenant_id,
-                                scope.region_id,
-                            )}
-                        />
                     ) : !automation.data ? (
                         automation.error ? (
                             <ReadFailed resource={automation} />
                         ) : (
                             <p role="status">{t("loadingSection")}</p>
                         )
+                    ) : !calibrationOffered ? (
+                        <Replace
+                            href={routes.plant(
+                                scope.tenant_id,
+                                scope.region_id,
+                            )}
+                        />
                     ) : !configuration ? (
                         <Notice>{t("calibrationUnavailable")}</Notice>
                     ) : (

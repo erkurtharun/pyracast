@@ -371,6 +371,28 @@ if (workerState === "figures")
                 });
             }
 
+            test("an unavailable forecast with an issue leaves the other saved days available", async () => {
+                const body = await savedPage(
+                    plantAddress("forecast", "2026-11-11"),
+                    copy({
+                        days: [
+                            forecastDay("2026-11-11", {
+                                freshness: "missing",
+                                unavailable_reason: "forecast_unavailable",
+                                collected_at: null,
+                                total_mwh: null,
+                                rows: [],
+                                affected: null,
+                                issue: forecastIssue,
+                            }),
+                            forecastDay("2026-11-12"),
+                        ],
+                    }),
+                );
+                expect(shownDay(body)).toBeUndefined();
+                expect(heldDates(body)).toEqual(["2026-11-12"]);
+            });
+
             for (const language of ["en", "tr"] as const)
                 test(`shows a held day with the labels of its read, the curve and the table in ${language}`, async () => {
                     const { response, body } = await savedAnswer(

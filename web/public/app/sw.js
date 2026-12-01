@@ -823,6 +823,7 @@ function forecastFits(day) {
         day.freshness === "missing" &&
         day.stale_reason === null &&
         day.collected_at === null &&
+        day.issue == null &&
         day.total_mwh === null &&
         day.partial === false &&
         day.affected === null &&

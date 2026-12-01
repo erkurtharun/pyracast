@@ -305,6 +305,8 @@ test("a refused forecast time falls back to the published forecast without a tim
     page,
 }) => {
     const forecast = await openForecast(page, "2026-11-11");
+    const figure = forecast.panel.locator(".stat strong");
+    await expect(figure).toHaveText("12.50 MWh");
     await page
         .getByRole("button", {
             name: "Irradiance forecast",
@@ -314,34 +316,46 @@ test("a refused forecast time falls back to the published forecast without a tim
     await forecast.times.selectOption("13");
     await expect(forecast.times).toHaveValue("13");
     const attempts: (string | null)[] = [];
-    await page.route("**/plants/21/forecast/**", (route) => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+        release = resolve;
+    });
+    await page.route("**/plants/21/forecast/**", async (route) => {
         const choice = new URL(route.request().url()).searchParams.get(
             "forecast_id",
         );
         attempts.push(choice);
-        return choice
-            ? route.fulfill({
-                  status: 400,
-                  json: {
-                      code: "invalid_request",
-                      message: "Check the highlighted values and try again.",
-                      fields: {
-                          forecast_id:
-                              "Choose one of this day's forecast times.",
-                      },
-                  },
-              })
-            : route.fulfill({ json: publishedForecast(60) });
+        if (choice)
+            return route.fulfill({
+                status: 400,
+                json: {
+                    code: "invalid_request",
+                    message: "Check the highlighted values and try again.",
+                    fields: {
+                        forecast_id: "Choose one of this day's forecast times.",
+                    },
+                },
+            });
+        await gate;
+        return route.fulfill({ json: publishedForecast(60) });
     });
-    await page
-        .getByRole("button", {
-            name: "Generation forecast",
-            exact: true,
-        })
-        .click();
-    await expect(forecast.panel.locator(".stat strong")).toHaveText(
-        "12.00 MWh",
-    );
+    try {
+        await page
+            .getByRole("button", {
+                name: "Generation forecast",
+                exact: true,
+            })
+            .click();
+        await expect.poll(() => attempts).toEqual(["13", null]);
+        await expect(figure).toHaveCount(0);
+        await expect(forecast.panel.getByText("12.50 MWh")).toHaveCount(0);
+        await expect(forecast.panel.getByRole("status")).toHaveText(
+            "Loading generation forecast…",
+        );
+    } finally {
+        release();
+    }
+    await expect(figure).toHaveText("12.00 MWh");
     expect(attempts).toEqual(["13", null]);
     await expect(forecast.times).toHaveCount(0);
     await expect(forecast.controls.getByText("Back to automatic")).toHaveCount(
