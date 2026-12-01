@@ -199,17 +199,21 @@ def test_customer_reads_and_forecast_email_use_only_the_shared_forecast_selector
         assert not reads - allowed, (relative, reads - allowed)
 
 
+FORECAST_EMAIL_COMPOSITION = {
+    "preparation.py",
+    "report_data.py",
+    "presentation.py",
+    "rendering.py",
+    "workbook.py",
+    "mail.py",
+    "reminder_slot.py",
+    "reminder_notice.py",
+    "management/commands/preview_forecast_email.py",
+}
+
+
 def _forecast_email_import_violations(relative: Path, tree: ast.Module) -> set[str]:
-    is_composition = relative.as_posix() in {
-        "preparation.py",
-        "report_data.py",
-        "presentation.py",
-        "rendering.py",
-        "workbook.py",
-        "mail.py",
-        "reminder_slot.py",
-        "reminder_notice.py",
-    }
+    is_composition = relative.as_posix() in FORECAST_EMAIL_COMPOSITION
     models = {
         "ForecastSnapshot",
         "ForecastResult",
@@ -269,7 +273,7 @@ def _forecast_email_import_violations(relative: Path, tree: ast.Module) -> set[s
                 name.removeprefix("pyracast.")
                 for name in (module, *(f"{module}.{alias.name}" for alias in node.names))
             }
-            direct_selector_import = node.level == 0 and node.module == f"pyracast.{issued_module}"
+            direct_selector_import = module == f"pyracast.{issued_module}"
         else:
             continue
 
@@ -292,6 +296,8 @@ def _forecast_email_import_violations(relative: Path, tree: ast.Module) -> set[s
 
 def test_forecast_email_composition_reads_only_issued_days() -> None:
     notifications = Path(__file__).resolve().parents[1] / "src" / "pyracast" / "notifications"
+    missing = {name for name in FORECAST_EMAIL_COMPOSITION if not (notifications / name).is_file()}
+    assert not missing
     for source in notifications.rglob("*.py"):
         relative = source.relative_to(notifications)
         violations = _forecast_email_import_violations(
@@ -309,5 +315,9 @@ def test_forecast_email_composition_detects_forbidden_imports_and_model_referenc
         "from pyracast.plants.issued_forecasts import method_days",
         "from pyracast.forecasts import models\nmodels.ForecastSnapshot",
         "from pyracast.forecasts.models import ForecastSnapshot as Snapshot",
+        "from ..forecasts import intraday",
     ):
         assert _forecast_email_import_violations(Path("preparation.py"), ast.parse(source)), source
+
+    allowed = ast.parse("from ..plants.issued_forecasts import Issued, issued_days")
+    assert not _forecast_email_import_violations(Path("preparation.py"), allowed)
