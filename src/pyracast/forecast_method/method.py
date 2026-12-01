@@ -75,10 +75,10 @@ def _validate_run(run: MemberRun, start: datetime, stop: datetime) -> MemberRun:
         if _utc(hour.start, "Weather hour") != start + offset * _HOUR:
             raise ValueError("Run hours must match the local day")
         if any(
-            value is not None and (not isfinite(value) or value < 0)
+            value is not None and not isfinite(value)
             for value in (hour.ghi_wm2, hour.dni_wm2, hour.dhi_wm2)
         ):
-            raise ValueError("Radiation must be finite and non-negative")
+            raise ValueError("Radiation must be finite")
         if any(
             value is not None and not isfinite(value)
             for value in (hour.temperature_c, hour.wind_speed_ms)

@@ -124,6 +124,51 @@ def test_missing_input_blanks_only_its_hour(daytime_weather: HourlyWeather, fiel
     np.testing.assert_array_equal(result.clear_mw[1], complete.clear_mw[1])
 
 
+def _power_for_first_hour(
+    daytime_weather: HourlyWeather, overrides: dict[str, float]
+) -> FloatArray:
+    from pyracast.forecast_method.chain import hourly_chain
+    from pyracast.forecast_method.contract import Site, TrackerParams
+
+    columns = {
+        "ghi": daytime_weather.ghi.copy(),
+        "dni": daytime_weather.dni.copy(),
+        "dhi": daytime_weather.dhi.copy(),
+    }
+    for field, value in overrides.items():
+        columns[field][0] = value
+    weather = replace(daytime_weather, ghi=columns["ghi"], dni=columns["dni"], dhi=columns["dhi"])
+
+    result = hourly_chain(Site(39, 35, 1000), TrackerParams(), weather, np.full(2, 100.0))
+    power: FloatArray = result.power_mw[0]
+    return power
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        pytest.param({"ghi": -12.0}, id="ghi"),
+        pytest.param({"dni": -12.0}, id="dni"),
+        pytest.param({"dhi": -12.0}, id="dhi"),
+        pytest.param({"ghi": 50.0, "dni": -200.0}, id="negative-clearness"),
+    ],
+)
+def test_negative_irradiance_yields_finite_nonnegative_power(
+    daytime_weather: HourlyWeather, overrides: dict[str, float]
+) -> None:
+    power = _power_for_first_hour(daytime_weather, overrides)
+
+    assert np.isfinite(power).all()
+    assert (power >= 0).all()
+
+
+def test_all_negative_irradiance_yields_zero_power(daytime_weather: HourlyWeather) -> None:
+    power = _power_for_first_hour(daytime_weather, {"ghi": -12.0, "dni": -12.0, "dhi": -12.0})
+
+    assert np.isfinite(power).all()
+    np.testing.assert_array_equal(power, np.zeros(6))
+
+
 def test_missing_wind_uses_one_metre_per_second(daytime_weather: HourlyWeather) -> None:
     from pyracast.forecast_method.chain import hourly_chain
     from pyracast.forecast_method.contract import Site, TrackerParams
