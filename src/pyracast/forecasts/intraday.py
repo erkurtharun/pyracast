@@ -39,7 +39,6 @@ class PreparedIntradaySource:
     source_kind: IntradaySourceKind
     knowledge_cutoff: datetime
     elapsed_cutoff: datetime
-    actuals_grace_until: datetime | None = None
 
 
 def completed_actual_intervals(
@@ -98,11 +97,8 @@ def _actual_source(
     daylight: Daylight,
     knowledge_cutoff: datetime,
     elapsed_cutoff: datetime,
-    actuals_grace_until: datetime | None,
 ) -> tuple[list[ForecastSnapshot], tuple[dict[str, Any], ...], bool] | None:
-    snapshots = native_actual_snapshots(
-        binding, start, end, knowledge_cutoff, actuals_grace_until=actuals_grace_until
-    )
+    snapshots = native_actual_snapshots(binding, start, end, knowledge_cutoff)
     if not snapshots:
         return None
     composition = compose_snapshots(snapshots, start, end)
@@ -138,14 +134,7 @@ def native_actual_queryset(
     start: datetime,
     end: datetime,
     knowledge_cutoff: datetime,
-    *,
-    actuals_grace_until: datetime | None = None,
 ) -> QuerySet[ForecastSnapshot]:
-    eligible = _actuals_available_by(knowledge_cutoff)
-    if actuals_grace_until is not None:
-        eligible |= Q(job__scheduled_for=knowledge_cutoff) & _actuals_available_by(
-            actuals_grace_until
-        )
     return (
         with_normalization(ForecastSnapshot.objects.select_related("job", "binding"))
         .filter(
@@ -157,7 +146,7 @@ def native_actual_queryset(
             coverage_start__lt=end,
             coverage_end__gt=start,
         )
-        .filter(eligible)
+        .filter(_actuals_available_by(knowledge_cutoff))
         .defer("raw_payload")
         .order_by("-collected_at", "-available_at", "-pk")
     )
@@ -168,13 +157,9 @@ def native_actual_snapshots(
     start: datetime,
     end: datetime,
     knowledge_cutoff: datetime,
-    *,
-    actuals_grace_until: datetime | None = None,
 ) -> list[ForecastSnapshot]:
     return covering_snapshots(
-        native_actual_queryset(
-            (binding,), start, end, knowledge_cutoff, actuals_grace_until=actuals_grace_until
-        ),
+        native_actual_queryset((binding,), start, end, knowledge_cutoff),
         start,
         end,
     )
@@ -194,19 +179,12 @@ def prepare_intraday_source(
     knowledge_cutoff: datetime,
     elapsed_cutoff: datetime,
     actuals_only: bool = False,
-    actuals_grace_until: datetime | None = None,
 ) -> PreparedIntradaySource | None:
-    if any(
-        moment.utcoffset() is None
-        for moment in (knowledge_cutoff, elapsed_cutoff, actuals_grace_until)
-        if moment is not None
-    ):
+    if knowledge_cutoff.utcoffset() is None or elapsed_cutoff.utcoffset() is None:
         raise ValueError("Intraday cutoffs must be timezone-aware")
     start, end = local_day_bounds(target_date, binding.timezone)
     daylight = daylight_window(target_date, binding.timezone, binding.latitude, binding.longitude)
-    actual = _actual_source(
-        binding, start, end, daylight, knowledge_cutoff, elapsed_cutoff, actuals_grace_until
-    )
+    actual = _actual_source(binding, start, end, daylight, knowledge_cutoff, elapsed_cutoff)
     forecasts = [] if actuals_only or (actual is not None and actual[2]) else forecast_snapshots
     if any(row.binding_id != binding.pk or row.source_kind != "forecast" for row in forecasts):
         raise ValueError("Forecast inputs must belong to the selected binding and product")
@@ -262,7 +240,6 @@ def prepare_intraday_source(
         source_kind,
         knowledge_cutoff,
         elapsed_cutoff,
-        actuals_grace_until,
     )
 
 
@@ -278,8 +255,6 @@ def apply_intraday_source(result: dict[str, Any], source: PreparedIntradaySource
         elapsed_cutoff_at=source.elapsed_cutoff.isoformat(),
         collected_at=source.snapshot.collected_at.isoformat(),
     )
-    if source.actuals_grace_until is not None:
-        provenance["actuals_grace_until"] = source.actuals_grace_until.isoformat()
     indexed = {snapshot.pk: snapshot for snapshot in source.snapshots}
     provenance["source_segments"] = [dict(row) for row in provenance["source_segments"]]
     for row in provenance["source_snapshots"]:

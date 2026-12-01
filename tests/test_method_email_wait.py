@@ -171,7 +171,7 @@ def test_email_waits_for_the_morning_update_without_spending_an_attempt(
         status=SlotStatus.SUCCEEDED, finished_at=finished, lease_token=None, lease_expires_at=None
     )
     assert prepare_delivery(selected, finished)
-    selected.refresh_from_db()
+    selected = NotificationDelivery.objects.get(pk=selected.pk)
     assert selected.method_issue_id == current.pk
     assert selected.forecast_kind == "current"
     assert selected.prepared_message is not None

@@ -27,12 +27,6 @@ def report_delivery(
     return system, plant, NotificationDelivery.objects.get(pk=enqueue_due(SLOT)[0])
 
 
-def region_delivery(monkeypatch: pytest.MonkeyPatch) -> tuple[System, NotificationDelivery]:
-    monkeypatch.setattr(timezone, "now", lambda: NOW)
-    system, _ = configured()
-    return system, saved_delivery(system)
-
-
 def saved_delivery(system: System) -> NotificationDelivery:
     snapshot = complete_saved(system)
     delivery = NotificationDelivery.objects.get(pk=enqueue_due(SLOT)[0])

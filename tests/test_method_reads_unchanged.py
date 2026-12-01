@@ -8,8 +8,6 @@ from django.utils import timezone
 
 from pyracast.incidents.operations import save_incident
 from tests.support.console_records import meter_and_calibration
-from tests.support.method_email import prepared_message
-from tests.support.method_email import stable_workbook as stable_workbook
 from tests.support.method_issues import VERSION, enroll
 from tests.support.notification_report_data import report_delivery
 from tests.support.notifications import SLOT
@@ -38,38 +36,28 @@ def customer_results(client: Client, path: str) -> tuple[bytes, ...]:
 
 
 @pytest.mark.parametrize(
-    ("store_shadow_issues", "store_retrospective_issues", "publish_offset"),
+    ("store_shadow_issues", "store_retrospective_issues"),
     [
-        (False, False, None),
-        (True, False, None),
-        (True, True, None),
-        (True, False, 0),
-        (True, False, 1),
-        (True, False, 2),
+        (False, False),
+        (True, False),
+        (True, True),
     ],
     ids=[
         "existing-reads",
         "shadow-issues",
         "retrospective-issues",
-        "published-today",
-        "published-tomorrow",
-        "published-later",
     ],
 )
-def test_unpublished_issues_leave_customer_reads_and_prepared_mail_unchanged(
+def test_unpublished_issues_leave_customer_reads_unchanged(
     client: Client,
     monkeypatch: pytest.MonkeyPatch,
     store_shadow_issues: bool,
     store_retrospective_issues: bool,
-    publish_offset: int | None,
-    stable_workbook: None,
 ) -> None:
     if store_shadow_issues:
         from pyracast.plants.models import MethodIssue
-    if publish_offset is not None:
-        from pyracast.plants.models import PublishedSeries
 
-    system, plant, delivery = report_delivery(monkeypatch)
+    system, plant, _ = report_delivery(monkeypatch)
     meter_and_calibration(system, plant)
     for offset in (-1, 0, 1):
         day = SLOT.date() + timedelta(days=offset)
@@ -91,9 +79,7 @@ def test_unpublished_issues_leave_customer_reads_and_prepared_mail_unchanged(
     monkeypatch.setattr(timezone, "now", lambda: SLOT)
     client.force_login(system.member)
     path = f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}/plants/{plant.pk}"
-    include_mail = publish_offset not in (0, 1)
-    before = customer_results(client, path) if publish_offset is None else ()
-    mail_before = prepared_message(delivery.pk) if include_mail else b""
+    before = customer_results(client, path)
 
     if store_shadow_issues:
         facts = enroll(system, plant, monkeypatch, at=SLOT - timedelta(days=1))
@@ -127,20 +113,7 @@ def test_unpublished_issues_leave_customer_reads_and_prepared_mail_unchanged(
                 for clock in (time(8, 50), time(9, 50)):
                     read.retrospective(offset, clock, calculated_at=SLOT)
 
-    if publish_offset is not None:
-        PublishedSeries.objects.create(
-            plant=plant,
-            series=VERSION,
-            first_day=SLOT.date() + timedelta(days=publish_offset),
-            recorded_at=SLOT,
-            actor=system.admin,
-            reason="Publish the new series",
-        )
-
-    if publish_offset is None:
-        assert customer_results(client, path) == before
-    if include_mail:
-        assert prepared_message(delivery.pk) == mail_before
+    assert customer_results(client, path) == before
 
 
 def test_customer_reads_and_forecast_email_use_only_the_shared_forecast_selector() -> None:
@@ -160,7 +133,7 @@ def test_customer_reads_and_forecast_email_use_only_the_shared_forecast_selector
         "published_series_by_day",
         "method_day",
         "method_days",
-        "day_issue",
+        "issued_days",
         "issue_is_stale",
         "retrospective_days",
     }
@@ -191,7 +164,7 @@ def test_customer_reads_and_forecast_email_use_only_the_shared_forecast_selector
             "notifications/models.py": {"MethodIssue"},
             "notifications/preparation.py": {
                 "MethodIssue",
-                "day_issue",
+                "issued_days",
                 "issued_forecasts",
                 "published_series_by_day",
             },

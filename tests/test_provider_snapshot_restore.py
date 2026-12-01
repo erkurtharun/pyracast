@@ -243,7 +243,7 @@ def test_restored_jobs_hold_the_exported_job_fields(monkeypatch: pytest.MonkeyPa
         assert copy.created_at == NOW
 
 
-def test_restored_actuals_are_admitted_at_their_slot_as_the_exported_ones(
+def test_restored_actuals_become_available_at_the_same_time_as_the_exported_ones(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     system = restore_system(monkeypatch)
@@ -262,23 +262,19 @@ def test_restored_actuals_are_admitted_at_their_slot_as_the_exported_ones(
         )
         assert start is not None
         assert end is not None
-        for grace in (None, slot + INTRADAY_HISTORY_WINDOW):
-            exported = native_actual_snapshots(source, start, end, slot, actuals_grace_until=grace)
-            held = native_actual_snapshots(
-                system.binding, start, end, slot, actuals_grace_until=grace
-            )
+        for cutoff in (slot, slot + INTRADAY_HISTORY_WINDOW):
+            exported = native_actual_snapshots(source, start, end, cutoff)
+            held = native_actual_snapshots(system.binding, start, end, cutoff)
             assert (original in exported) == (copy in held)
             if copy in held:
-                admitted.append((original, grace is not None))
+                admitted.append((original, cutoff))
     assert admitted == [
-        (before.lookback, True),
-        (before.intraday, True),
-        (before.nights[0], True),
-        (before.nights[2], True),
+        (original, original.job.scheduled_for + INTRADAY_HISTORY_WINDOW)
+        for original in (before.lookback, before.intraday, before.nights[0], before.nights[2])
     ]
 
 
-def test_restored_actuals_published_after_the_grace_stay_outside_it(
+def test_restored_actuals_published_after_the_knowledge_cutoff_stay_outside_it(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     system = restore_system(monkeypatch)
@@ -297,20 +293,14 @@ def test_restored_actuals_published_after_the_grace_stay_outside_it(
     restore(system, export_content())
 
     copy = restored_copy(system.binding, original)
-    graces = (slot + INTRADAY_HISTORY_WINDOW, slot + timedelta(minutes=16))
+    cutoffs = (slot + INTRADAY_HISTORY_WINDOW, slot + timedelta(minutes=16))
     exported = [
-        original
-        in native_actual_snapshots(
-            erased, local(date(2026, 11, 7)), slot, slot, actuals_grace_until=grace
-        )
-        for grace in graces
+        original in native_actual_snapshots(erased, local(date(2026, 11, 7)), slot, cutoff)
+        for cutoff in cutoffs
     ]
     held = [
-        copy
-        in native_actual_snapshots(
-            system.binding, local(date(2026, 11, 7)), slot, slot, actuals_grace_until=grace
-        )
-        for grace in graces
+        copy in native_actual_snapshots(system.binding, local(date(2026, 11, 7)), slot, cutoff)
+        for cutoff in cutoffs
     ]
     assert exported == held == [False, True]
     assert copy.available_at == original.available_at

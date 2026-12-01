@@ -13,9 +13,13 @@ from pyracast.api.renderers import CustomerJSONRenderer
 from pyracast.connections.models import ProviderAccount
 from pyracast.connections.secrets import encrypt_secret
 from pyracast.notifications.mail import build_message
+from pyracast.notifications.models import NotificationDelivery
+from pyracast.notifications.preparation import prepare_delivery
+from pyracast.notifications.scheduler import enqueue_due
 from pyracast.plants.models import CalibrationRun
 from tests.support.domain import NOW
-from tests.support.notifications import attached_sheet, ready
+from tests.support.method_email import TOMORROW, enroll_reminder, issue
+from tests.support.notifications import SLOT, attached_sheet, configured
 from tests.support.plant_operations import make_plant
 
 
@@ -149,20 +153,24 @@ def test_operator_provenance_reaches_customers_as_an_allowlist() -> None:
 
 
 @pytest.mark.django_db(transaction=True)
-def test_saved_forecast_email_hides_the_provider_in_all_alternatives() -> None:
-    delivery = ready()
-    assert delivery.snapshot is not None
-    account = delivery.snapshot.job.binding.provider_account
+def test_saved_forecast_email_hides_the_provider_in_all_alternatives(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, _ = configured()
+    issue(enroll_reminder(system, monkeypatch), TOMORROW, NOW, 75)
+    delivery = NotificationDelivery.objects.get(pk=enqueue_due(SLOT)[0])
+    account = system.account
     ProviderAccount.objects.filter(pk=account.pk).update(
         provider="solcast",
         external_account_id="private-account",
         encrypted_api_key=encrypt_secret("test-only-solcast-key"),
     )
     account.refresh_from_db()
+    assert prepare_delivery(delivery, delivery.scheduled_for)
     message = build_message(delivery)
     assert "solcast" not in message.body.casefold()
     assert "private-account" not in message.body
-    assert "solar irradiance forecast (GHI), not electricity generation" in message.body
+    assert "150.00 MWh" in message.body
     for alternative in message.alternatives:
         assert isinstance(alternative[0], str)
         assert "solcast" not in alternative[0].casefold()
@@ -175,7 +183,7 @@ def test_saved_forecast_email_hides_the_provider_in_all_alternatives() -> None:
                 assert "solcast" not in content
                 assert "private-account" not in content
                 assert "test-only-solcast-key" not in content
-    assert attached_sheet(message)["C9"].value == "Irradiance (kWh/m²)"
+    assert attached_sheet(message)["C9"].value == "Forecast (MWh)"
     account.refresh_from_db()
     assert account.provider == "solcast"
     assert account.external_account_id == "private-account"

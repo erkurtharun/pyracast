@@ -10,11 +10,11 @@ from pytest_django.fixtures import DjangoAssertNumQueries
 
 from pyracast.db import violated_constraint
 from pyracast.irradiance import local_day_bounds
-from pyracast.plants.issued_forecasts import day_issue, method_day, method_days
+from pyracast.plants.issued_forecasts import issued_days, method_day, method_days
 from pyracast.plants.models import MethodIssue, MethodIssueStatus
 from tests.support.domain import NOW
 from tests.support.method_issues import enroll
-from tests.support.series_reads import METHOD, SeriesReads, answers, local_day
+from tests.support.series_reads import SeriesReads, answers, local_day
 from tests.support.series_reads import series_reads_fixture as series_reads_fixture
 from tests.support.trash_operations import sibling_plant
 
@@ -143,17 +143,17 @@ def test_live_selection_excludes_otherwise_eligible_retrospective_issues(
         assert newer.issued_at < newer.cutoff_at < NOW
         assert only.issued_at < only.cutoff_at < NOW
         plant_id = series_reads.plant.pk
-        direct = {}
+        issued = issued_days(plant_id, first, last, known_by=NOW)
+        assert {day: row.issue for day, row in issued.items()} == {first: live}
         published = {}
         for day in (first, last):
-            direct[day] = day_issue(plant_id, METHOD, day, known_by=NOW)
             selection = method_day(plant_id, day, NOW)
             assert selection is not None
             published[day] = selection.issue
         selections = method_days(plant_id, first, last, NOW)
         ranged = {day: selection.issue for day, selection in selections.items()}
         expected = {first: live, last: None}
-        assert (direct, published, ranged) == (expected, expected, expected)
+        assert (published, ranged) == (expected, expected)
         transaction.set_rollback(True)
 
 

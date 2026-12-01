@@ -101,6 +101,35 @@ def test_a_slot_another_pass_creates_while_this_one_waits_for_its_locks_is_reuse
     assert NotificationDelivery.objects.count() == 1
 
 
+def test_a_schedule_disabled_before_its_slot_is_locked_creates_no_delivery(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, _ = configured()
+
+    def disable_schedule() -> None:
+        configure_reminders(
+            system.member,
+            system.tenant.pk,
+            system.region.pk,
+            enabled=False,
+            recipients=[],
+            times=["10:00"],
+            language="en",
+            now=SLOT,
+        )
+
+    scheduled = _race_before_region_lock(
+        monkeypatch,
+        "get",
+        lambda: enqueue_due(SLOT),
+        disable_schedule,
+        lock_model=Tenant,
+    )
+
+    assert scheduled == []
+    assert not NotificationDelivery.objects.exists()
+
+
 def test_a_scheduler_pass_over_slots_that_exist_takes_no_lock() -> None:
     configured()
     first = enqueue_due(SLOT)

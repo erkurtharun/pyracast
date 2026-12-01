@@ -9,6 +9,11 @@ from .published_series import published_series_by_day as published_series_by_day
 
 
 @dataclass(frozen=True, slots=True)
+class Issued:
+    issue: MethodIssue
+
+
+@dataclass(frozen=True, slots=True)
 class MethodDay:
     series: ForecastSeries
     issue: MethodIssue | None
@@ -21,22 +26,24 @@ def _eligible_issues(plant_id: int, known_by: datetime) -> QuerySet[MethodIssue]
         status=MethodIssueStatus.ISSUED,
         mode="paid",
         issued_at__lte=known_by,
-        issued_at__lt=F("cutoff_at"),
     ).select_related("configuration__binding")
 
 
-def day_issue(
+def issued_days(
     plant_id: int,
-    series: ForecastSeries,
-    day: date,
+    first: date,
+    last: date,
     *,
     known_by: datetime,
     slot_until: datetime | None = None,
-) -> MethodIssue | None:
-    issues = _eligible_issues(plant_id, known_by).filter(version=series, target_date=day)
+) -> dict[date, Issued]:
+    issues = _eligible_issues(plant_id, known_by).filter(
+        version=ForecastSeries.OPEN_BLEND_V2, target_date__range=(first, last)
+    )
     if slot_until is not None:
         issues = issues.filter(slot_at__lte=slot_until)
-    return issues.order_by("-slot_at", "-issued_at", "-pk").first()
+    issues = issues.order_by("target_date", "-slot_at", "-issued_at", "-pk").distinct("target_date")
+    return {issue.target_date: Issued(issue) for issue in issues}
 
 
 def method_days(plant_id: int, first: date, last: date, now: datetime) -> dict[date, MethodDay]:
@@ -55,7 +62,7 @@ def method_days(plant_id: int, first: date, last: date, now: datetime) -> dict[d
         applicable |= Q(version=series, target_date__in=target_dates)
     issues = (
         _eligible_issues(plant_id, now)
-        .filter(applicable)
+        .filter(applicable, issued_at__lt=F("cutoff_at"))
         .order_by("target_date", "-slot_at", "-issued_at", "-pk")
         .distinct("target_date")
     )

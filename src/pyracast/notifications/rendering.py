@@ -25,8 +25,6 @@ from pyracast.notifications.presentation import (
     figure,
     present_report,
 )
-from pyracast.notifications.report_data import saved_report_context
-from pyracast.notifications.sources import saved_report_results
 from pyracast.notifications.workbook import build_workbook
 
 NBSP = "\u00a0"
@@ -37,21 +35,11 @@ class ForecastMail:
     footer: str
     plant_url: str
     edition: str | None = None
-    missed_collection: bool = False
+    missed_update: bool = False
 
 
-def kind_line(electrical: bool) -> str:
-    if electrical:
-        return _("Generation forecast")
-    return _("Solar irradiance forecast (GHI), not electricity generation")
-
-
-def text_heading(plant: str, electrical: bool) -> str:
-    if electrical:
-        return _("%(plant)s: generation forecast") % {"plant": plant}
-    return _("%(plant)s: solar irradiance forecast (GHI), not electricity generation") % {
-        "plant": plant
-    }
+def text_heading(plant: str) -> str:
+    return _("%(plant)s: generation forecast") % {"plant": plant}
 
 
 def no_forecast_subject(plant: str, day: date, edition: str | None) -> str:
@@ -75,10 +63,8 @@ def _subject(report: ForecastReport, shown: Figure, edition: str | None) -> str:
     values = {"plant": " ".join(report.plant_name.split()), "date": subject_day(tomorrow.day)}
     if shown.gap == "incomplete":
         subject = _("%(plant)s: forecast for %(date)s is incomplete")
-    elif report.electrical:
-        subject = _("%(plant)s: forecast for %(date)s")
     else:
-        subject = _("%(plant)s: irradiance forecast for %(date)s")
+        subject = _("%(plant)s: forecast for %(date)s")
     return with_edition(subject % values, edition)
 
 
@@ -130,13 +116,11 @@ def _data_line(report: ForecastReport) -> str:
     }
 
 
-def render_no_forecast(
-    plant: str, tomorrow: date, mail: ForecastMail, *, kind: str, heading: str
-) -> dict[str, str]:
+def render_no_forecast(plant: str, tomorrow: date, mail: ForecastMail) -> dict[str, str]:
     context = {
         "subject": no_forecast_subject(plant, tomorrow, mail.edition),
-        "heading": heading,
-        "kind": kind,
+        "heading": text_heading(plant),
+        "kind": _("Generation forecast"),
         "plant": plant,
         "no_data": no_forecast_sentence(tomorrow),
         "action_label": _("Open plant in Pyracast"),
@@ -152,45 +136,32 @@ def render_no_forecast(
 
 def render_forecast(
     delivery: NotificationDelivery,
-    results: list[dict[str, object] | None] | None,
     *,
     prepared_at: datetime,
-    report_context: dict[str, object] | None,
+    report_context: dict[str, object],
     mail: ForecastMail,
 ) -> dict[str, str]:
-    context = report_context if report_context is not None else saved_report_context(delivery)
-    if results is None:
-        results = saved_report_results(delivery, delivery.scheduled_for)
     report = present_report(
-        context, results, prepared_at=prepared_at, missed_collection=mail.missed_collection
+        report_context, prepared_at=prepared_at, missed_update=mail.missed_update
     )
     today, tomorrow = report.days
-    heading = text_heading(report.plant_name, report.electrical)
     if all(figure(day).gap == "missing" for day in report.days):
-        rendered = render_no_forecast(
-            report.plant_name,
-            tomorrow.day,
-            mail,
-            kind=kind_line(report.electrical),
-            heading=heading,
-        )
+        rendered = render_no_forecast(report.plant_name, tomorrow.day, mail)
         return {"format": PreparedMessageFormat.XLSX, **rendered}
     subject = _subject(report, figure(tomorrow), mail.edition)
     days = [_day(tomorrow, _("Tomorrow"), report.unit), _day(today, _("Today"), report.unit)]
     template_context = {
         "subject": subject,
-        "heading": heading,
-        "kind": kind_line(report.electrical),
+        "heading": text_heading(report.plant_name),
+        "kind": _("Generation forecast"),
         "plant": report.plant_name,
         "days": days,
         "unit": report.unit,
         "stale": _("Newer forecast data was not available.") if report.stale else "",
         "data_line": _data_line(report),
-        "attachment_line": _("Hourly values are in the attached Excel file.")
-        if report.electrical
-        else _("Interval values are in the attached Excel file."),
+        "attachment_line": _("Hourly values are in the attached Excel file."),
         "action_label": _("Open forecast in Pyracast"),
-        "url": forecast_day_url(mail.plant_url, tomorrow.day, irradiance=not report.electrical),
+        "url": forecast_day_url(mail.plant_url, tomorrow.day),
         "footer": mail.footer,
     }
     return {

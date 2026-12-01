@@ -48,10 +48,6 @@ msgid "%(plant)s: forecast for %(date)s"
 msgstr "%(plant)s: %(date)s üretim tahmini"
 
 #, python-format
-msgid "%(plant)s: irradiance forecast for %(date)s"
-msgstr "%(plant)s: %(date)s ışınım tahmini"
-
-#, python-format
 msgid "%(plant)s: forecast for %(date)s is incomplete"
 msgstr "%(plant)s: %(date)s tahmini eksik"
 
@@ -62,16 +58,9 @@ msgstr "%(plant)s: %(date)s tahmini hazırlanamadı"
 msgid "Generation forecast"
 msgstr "Üretim tahmini"
 
-msgid "Solar irradiance forecast (GHI), not electricity generation"
-msgstr "Güneş ışınımı tahmini (GHI); elektrik üretimi değildir"
-
 #, python-format
 msgid "%(plant)s: generation forecast"
 msgstr "%(plant)s: üretim tahmini"
-
-#, python-format
-msgid "%(plant)s: solar irradiance forecast (GHI), not electricity generation"
-msgstr "%(plant)s: güneş ışınımı tahmini (GHI); elektrik üretimi değildir"
 
 msgid "Tomorrow"
 msgstr "Yarın"
@@ -105,9 +94,6 @@ msgstr "Daha yeni tahmin verisi alınamadı."
 msgid "Hourly values are in the attached Excel file."
 msgstr "Saatlik değerler ekteki Excel dosyasındadır."
 
-msgid "Interval values are in the attached Excel file."
-msgstr "Aralık değerleri ekteki Excel dosyasındadır."
-
 msgid "Open forecast in Pyracast"
 msgstr "Tahmini Pyracast'te aç"
 
@@ -122,15 +108,8 @@ msgctxt "workbook sheet"
 msgid "Forecast"
 msgstr "Tahmin"
 
-msgctxt "workbook sheet"
-msgid "Irradiance"
-msgstr "Işınım"
-
 msgid "Generation forecast · Pyracast"
 msgstr "Üretim tahmini · Pyracast"
-
-msgid "Solar irradiance forecast (GHI) · Pyracast"
-msgstr "Güneş ışınımı tahmini (GHI) · Pyracast"
 
 msgid "Forecast data"
 msgstr "Tahmin verisi"
@@ -149,9 +128,6 @@ msgstr "Tarih"
 
 msgid "Forecast (MWh)"
 msgstr "Tahmin (MWh)"
-
-msgid "Irradiance (kWh/m²)"
-msgstr "Işınım (kWh/m²)"
 
 msgid "Without outage (MWh)"
 msgstr "Kesinti olmadan (MWh)"
@@ -173,9 +149,6 @@ msgstr "%(date)s: tahmin verisi yok."
 
 msgid "Hourly values"
 msgstr "Saatlik değerler"
-
-msgid "Interval values"
-msgstr "Aralık değerleri"
 
 msgid "From"
 msgstr "Başlangıç"

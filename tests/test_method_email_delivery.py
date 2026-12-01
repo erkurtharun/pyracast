@@ -106,7 +106,7 @@ def test_first_render_failure_sends_an_unavailable_notice_without_a_forecast_sou
     system, plant, delivery, facts = method_email
     publish(system, plant, TOMORROW)
     issue(facts, TOMORROW, SLOT - timedelta(hours=1), 70)
-    monkeypatch.setattr("pyracast.notifications.preparation.build_message", _broken_renderer)
+    monkeypatch.setattr("pyracast.notifications.preparation.render_message", _broken_renderer)
 
     assert process_notification(delivery.pk, SLOT)
 

@@ -22,6 +22,8 @@ from pyracast.plants.models import (
     PlantMethodFacts,
     PublishedSeries,
 )
+from pyracast.plants.operations import create_plant
+from pyracast.plants.parameters import PlantParameters
 from tests.support.domain import NOW, System
 from tests.support.hosted_weather import refuse_socket
 from tests.support.method_issues import enroll
@@ -51,6 +53,19 @@ def method_email(
 ) -> tuple[System, Plant, NotificationDelivery, PlantMethodFacts]:
     system, plant, delivery = report_delivery(monkeypatch)
     return system, plant, delivery, enroll(system, plant, monkeypatch)
+
+
+def enroll_reminder(
+    system: System, monkeypatch: pytest.MonkeyPatch, *, name: str = "Site"
+) -> PlantMethodFacts:
+    monkeypatch.setattr("django.utils.timezone.now", lambda: NOW)
+    plant = create_plant(
+        system.member,
+        system.tenant.pk,
+        system.region.pk,
+        PlantParameters(name=name, dc_capacity_mw=130, export_limit_mw=100),
+    )
+    return enroll(system, plant, monkeypatch)
 
 
 def publish(

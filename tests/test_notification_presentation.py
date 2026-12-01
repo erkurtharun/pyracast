@@ -87,14 +87,12 @@ def rendered(
     source: dict[str, object],
     language: str = "en",
     *,
-    results: list[dict[str, object] | None] | None = None,
     prepared_at: datetime = START,
     **mail: Any,
 ) -> dict[str, str]:
     with translation.override(language):
         return render_forecast(
             NotificationDelivery(scheduled_for=START),
-            results or [None, None],
             prepared_at=prepared_at,
             report_context=source,
             mail=ForecastMail(footer="Footer text", plant_url=PLANT_URL, **mail),
@@ -109,9 +107,7 @@ def workbook_text(message: dict[str, str]) -> str:
 def test_electricity_report_distinguishes_known_zero_and_missing_outage() -> None:
     normal, outage = payload(), payload(missing=True)
     normal["report_intervals"] = normal["intervals"]
-    report = present_report(
-        context(normal, outage), [None, None], prepared_at=START, missed_collection=False
-    )
+    report = present_report(context(normal, outage), prepared_at=START, missed_update=False)
     day = report.days[1]
     assert report.unit == "MWh"
     assert day.day == date(2026, 11, 16)
@@ -127,13 +123,10 @@ def test_electricity_report_distinguishes_known_zero_and_missing_outage() -> Non
     assert day.has_outage
 
 
-def test_unavailable_electricity_is_not_substituted_with_irradiance() -> None:
+def test_a_missing_day_has_no_figures() -> None:
     source = context(None)
     source["collected_at"] = None
-    report = present_report(
-        source, [payload(), payload()], prepared_at=START, missed_collection=True
-    )
-    assert report.electrical
+    report = present_report(source, prepared_at=START, missed_update=True)
     assert report.collected_at is None
     assert not report.stale
     assert report.days[1].total is None
@@ -141,42 +134,11 @@ def test_unavailable_electricity_is_not_substituted_with_irradiance() -> None:
     assert report.days[1].intervals == ()
 
 
-def test_regional_irradiance_uses_native_daylight_rows_and_explicit_units() -> None:
-    source = context(None)
-    source["plant_id"] = None
-    data = payload()
-    data["intervals"] = [
-        interval(-1, 9),
-        *cast(list[dict[str, object]], data["intervals"]),
-        interval(2, 9),
-    ]
-    report = present_report(source, [None, data], prepared_at=START, missed_collection=False)
-    day = report.days[1]
-    assert report.unit == "kWh/m²"
-    assert not report.electrical
-    assert [item.energy for item in day.intervals] == [2.5, 0]
-    assert sum(item.energy or 0 for item in day.intervals) == day.total
-
-
-def test_missing_irradiance_is_a_gap_and_legacy_unknown_daylight_is_preserved() -> None:
-    source = context(None)
-    source["plant_id"] = None
-    report = present_report(
-        source, [None, payload(missing=True)], prepared_at=START, missed_collection=False
-    )
-    assert report.days[1].intervals[1].energy is None
-    assert not report.days[1].intervals[1].complete
-    old = {"intervals": [interval(0, 2.5)], "energy_kwh_m2": 2.5}
-    report = present_report(source, [None, old], prepared_at=START, missed_collection=False)
-    assert report.days[1].total == 2.5
-    assert len(report.days[1].intervals) == 1
-
-
 def test_partial_interval_preserves_covered_energy_without_claiming_completeness() -> None:
     data = payload(missing=True)
     row = cast(list[dict[str, object]], data["intervals"])[1]
     row.update(partial_energy_mwh=1.25, coverage_fraction=0.5)
-    report = present_report(context(data), [None, None], prepared_at=START, missed_collection=False)
+    report = present_report(context(data), prepared_at=START, missed_update=False)
     assert report.days[1].intervals[1].energy == 1.25
     assert not report.days[1].intervals[1].complete
 
@@ -193,9 +155,7 @@ def test_partial_interval_preserves_covered_energy_without_claiming_completeness
 def test_the_data_is_not_current_after_26_hours_or_when_the_slot_missed_its_collection(
     age: timedelta, missed: bool, stale: bool
 ) -> None:
-    report = present_report(
-        context(payload()), [None, None], prepared_at=START + age, missed_collection=missed
-    )
+    report = present_report(context(payload()), prepared_at=START + age, missed_update=missed)
     assert report.stale is stale
 
 
@@ -312,12 +272,6 @@ def test_tomorrow_leads_with_two_grouped_decimals_and_today_follows(
     [
         ("usual", "en", "Example solar plant: forecast for Mon 16 Nov"),
         ("usual", "tr", "Example solar plant: 16 Kas\u0131m Pazartesi üretim tahmini"),
-        ("irradiance", "en", "Example solar plant: irradiance forecast for Mon 16 Nov"),
-        (
-            "irradiance",
-            "tr",
-            "Example solar plant: 16 Kas\u0131m Pazartesi \u0131ş\u0131n\u0131m tahmini",
-        ),
         ("incomplete", "en", "Example solar plant: forecast for Mon 16 Nov is incomplete"),
         ("incomplete", "tr", "Example solar plant: 16 Kas\u0131m Pazartesi tahmini eksik"),
         ("missing", "en", "Example solar plant: no forecast for Mon 16 Nov"),
@@ -334,11 +288,7 @@ def test_the_subject_names_the_plant_first_and_tomorrows_state(
     tomorrow = {"incomplete": payload(missing=True), "missing": empty()}.get(kind, payload())
     source = context(tomorrow)
     source["plant_name"] = "Example  solar\nplant"
-    results: list[dict[str, object] | None] | None = None
-    if kind == "irradiance":
-        source["plant_id"] = None
-        results = [payload(), payload()]
-    message = rendered(source, language, results=results)
+    message = rendered(source, language)
     assert message["subject"] == subject
     assert message["attachment_name"] == "pyracast-example-solar-plant-2026-11-16.xlsx"
     assert f'aria-label="{subject}"' in message["html"]
@@ -475,22 +425,9 @@ def test_without_any_data_the_mail_has_no_figure_and_no_file(
     assert "Excel" not in message["html"] + message["body"]
 
 
-@pytest.mark.parametrize(
-    ("electrical", "address"),
-    [
-        (True, f"{PLANT_URL}?date=2026-11-16"),
-        (False, f"{PLANT_URL}?date=2026-11-16&view=irradiance"),
-    ],
-)
-def test_the_only_link_opens_the_plants_forecast_for_tomorrow(
-    electrical: bool, address: str
-) -> None:
-    source = context(payload())
-    results: list[dict[str, object] | None] | None = None
-    if not electrical:
-        source["plant_id"] = None
-        results = [payload(), payload()]
-    message = rendered(source, results=results)
+def test_the_only_link_opens_the_plants_forecast_for_tomorrow() -> None:
+    address = f"{PLANT_URL}?date=2026-11-16"
+    message = rendered(context(payload()))
     html = message["html"]
     assert html.count("href=") == 1
     assert f'href="{address.replace("&", "&amp;")}"' in html
@@ -498,29 +435,6 @@ def test_the_only_link_opens_the_plants_forecast_for_tomorrow(
     assert "Or copy this link" not in html
     assert message["body"].count("http") == 1
     assert f"Open forecast in Pyracast:\n{address}\n" in message["body"]
-
-
-@pytest.mark.parametrize(
-    ("language", "kind", "attachment"),
-    [
-        ("en", "Solar irradiance forecast (GHI), not electricity generation", "Interval values"),
-        (
-            "tr",
-            "Güneş \u0131ş\u0131n\u0131m\u0131 tahmini (GHI); elektrik üretimi değildir",
-            "Aral\u0131k değerleri",
-        ),
-    ],
-)
-def test_an_irradiance_mail_says_what_it_measures_once(
-    language: str, kind: str, attachment: str
-) -> None:
-    source = context(None)
-    source["plant_id"] = None
-    message = rendered(source, language, results=[payload(), payload()])
-    assert message["html"].count(kind) == 1
-    assert f"{attachment} " in message["html"]
-    assert "kWh/m²" in message["body"]
-    assert "electricity." not in message["html"]
 
 
 def test_the_mail_follows_the_frame_and_stays_small() -> None:

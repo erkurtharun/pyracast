@@ -15,6 +15,6 @@ def plant_url(region: Region) -> str:
     return workspace_url(region.tenant_id, f"plants/{region.pk}/forecast/")
 
 
-def forecast_day_url(plant_address: str, day: date, *, irradiance: bool) -> str:
-    query = {"date": day.isoformat()} | ({"view": "irradiance"} if irradiance else {})
+def forecast_day_url(plant_address: str, day: date) -> str:
+    query = {"date": day.isoformat()}
     return f"{plant_address}?{urlencode(query)}"

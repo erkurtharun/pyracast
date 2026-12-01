@@ -18,7 +18,6 @@ from pyracast.accounts.operations import reassign_workspace_admin
 from pyracast.connections.models import ProviderAccount
 from pyracast.forecasts.models import (
     CollectionJob,
-    ForecastResult,
     RequestAttempt,
 )
 from pyracast.local_time import local_slot
@@ -41,11 +40,11 @@ from pyracast.orchestration.delivery_health import Window, check, delivery_healt
 from pyracast.regions.models import Region
 from tests.support.domain import NOW, System, make_system
 from tests.support.invariants import stored_again
+from tests.support.method_email import TODAY, TOMORROW, enroll_reminder, issue
 from tests.support.notification_transmission import replying
 from tests.support.notifications import (
     SLOT,
     attached_sheet,
-    cache_saved_days,
     candidates,
     configured,
     freeze,
@@ -60,23 +59,32 @@ from tests.support.notifications import (
 pytestmark = pytest.mark.django_db(transaction=True)
 
 
-def test_saved_delivery_pins_vintage_recipient_and_never_fetches() -> None:
+def test_saved_delivery_pins_vintage_recipient_and_never_fetches(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     system, schedule = configured()
-    snapshot = saved(system)
+    facts = enroll_reminder(system, monkeypatch)
+    today = issue(facts, TODAY, NOW, 50)
+    tomorrow = issue(facts, TOMORROW, NOW, 75)
+    for selected in (today, tomorrow):
+        assert selected.payloads is not None
+        selected.payloads["60"]["daylight"].update(energy_mwh=None, coverage_fraction=0.5)
+        stored_again(selected)
     requests, jobs = RequestAttempt.objects.count(), CollectionJob.objects.count()
     ids = enqueue_due(SLOT)
     assert enqueue_due(SLOT) == ids
-    future = saved(system, SLOT + timedelta(minutes=2))
+    future = issue(facts, TOMORROW, SLOT + timedelta(minutes=2), 80)
     assert process_notification(ids[0], SLOT + timedelta(minutes=2))
     assert not process_notification(ids[0], SLOT + timedelta(minutes=3))
     delivery = NotificationDelivery.objects.get(pk=ids[0])
-    assert delivery.snapshot_id == snapshot.pk != future.pk
+    assert delivery.method_issue_id == tomorrow.pk != future.pk
+    assert delivery.snapshot_id is None
     assert candidates(delivery) == ["default@example.com"]
     assert len(mail.outbox) == 1
     message = mail.outbox[0]
     assert isinstance(message, EmailMultiAlternatives)
     assert message.bcc == ["default@example.com"]
-    assert "solar irradiance forecast (GHI), not electricity generation" in message.body
+    assert "generation forecast" in message.body
     assert "Today (Tue 10 Nov 2026): Data is missing for some hours" in message.body
     assert "Tomorrow (Wed 11 Nov 2026): Data is missing for some hours" in message.body
     assert message.subject.endswith("forecast for Wed 11 Nov is incomplete")
@@ -87,7 +95,7 @@ def test_saved_delivery_pins_vintage_recipient_and_never_fetches() -> None:
     assert sheet["A12"].value == "Tue 10 Nov 2026: data is missing for some hours; no daily total."
     assert len(message.alternatives) == len(message.attachments) == 1
     assert RequestAttempt.objects.count() == requests
-    assert CollectionJob.objects.count() == jobs + 1
+    assert CollectionJob.objects.count() == jobs
     payload = reminder_schedule_payload(schedule, SLOT)
     assert payload["daily_reminder_limit"] == 10
     assert len(payload["deliveries"]) == 1
@@ -263,8 +271,7 @@ def test_worker_checks_resource_policy_independently_of_configurer(change: str) 
     schedule = delivery.schedule
     store(schedule, ["external@example.com"])
     freeze(delivery, ["external@example.com"])
-    snapshot = delivery.snapshot
-    assert snapshot is not None
+    assert delivery.snapshot_id is None
     configured_by_id = schedule.configured_by_id
     assert configured_by_id is not None
     if change == "inactive":
@@ -293,7 +300,7 @@ def test_worker_checks_resource_policy_independently_of_configurer(change: str) 
         ReminderSchedule.objects.filter(pk=schedule.pk).update(region=region)
     else:
         ReminderSchedule.objects.filter(pk=schedule.pk).update(times=["09:00", "10:00"])
-        ProviderAccount.objects.filter(pk=snapshot.job.binding.provider_account_id).update(
+        ProviderAccount.objects.filter(pk=delivery.binding.provider_account_id).update(
             daily_quota=1
         )
     delivered = process_notification(delivery.pk, SLOT)
@@ -389,32 +396,18 @@ def test_locmem_adapter_zero_return_is_known_not_sent() -> None:
         send(EmailMultiAlternatives(subject="Empty", body="No recipient", to=[]))
 
 
-def test_full_summary_preserves_units_and_escapes_html() -> None:
+def test_full_summary_preserves_units_and_escapes_html(monkeypatch: pytest.MonkeyPatch) -> None:
     system, _ = configured()
-    snapshot = saved(system)
-    Region.objects.filter(pk=system.region.pk).update(name="<script>alert(1)</script>")
-    start = datetime(2026, 11, 9, 21, tzinfo=UTC)
-    snapshot.normalized_intervals = [
-        {
-            "start": (start + timedelta(hours=hour)).isoformat(),
-            "end": (start + timedelta(hours=hour + 1)).isoformat(),
-            "power_kw": 0.3,
-            "sunlight": "day",
-        }
-        for hour in range(48)
-    ]
-    snapshot.issued_at = NOW - timedelta(hours=1)
-    stored_again(snapshot)
-    cache_saved_days(snapshot)
+    facts = enroll_reminder(system, monkeypatch, name="<script>alert(1)</script>")
+    issue(facts, TOMORROW, NOW, 75)
     delivery_id = enqueue_due(SLOT)[0]
     assert process_notification(delivery_id, SLOT)
     message = mail.outbox[0]
-    assert "kWh/m²" in message.body
+    assert "150.00 MWh" in message.body
     assert isinstance(message, EmailMultiAlternatives)
-    summary = ForecastResult.objects.get(snapshot=snapshot).daily_payloads["2026-11-11"]["daylight"]
     sheet = attached_sheet(message)
     row = next(cell.row for cell in sheet["A"] if cell.value == datetime(2026, 11, 11))
-    assert sheet.cell(row, 3).value == pytest.approx(summary["energy_kwh_m2"])
+    assert sheet.cell(row, 3).value == 150
     html = message.alternatives[0][0]
     assert isinstance(html, str)
     assert "<script>" not in html
@@ -422,9 +415,9 @@ def test_full_summary_preserves_units_and_escapes_html() -> None:
     assert "<table" in html
 
 
-def test_stale_source_and_missed_schedule_are_visible() -> None:
+def test_stale_source_and_missed_schedule_are_visible(monkeypatch: pytest.MonkeyPatch) -> None:
     system, schedule = configured()
-    saved(system, NOW - timedelta(days=2))
+    issue(enroll_reminder(system, monkeypatch), TOMORROW, NOW - timedelta(days=2), 50)
     ids = enqueue_due(SLOT)
     assert process_notification(ids[0], SLOT)
     assert "Newer forecast data was not available." in mail.outbox[0].body
@@ -435,7 +428,9 @@ def test_stale_source_and_missed_schedule_are_visible() -> None:
     assert missed.last_error == "missed_schedule"
     payload = reminder_schedule_payload(schedule, next_slot)
     assert isinstance(payload["deliveries"], list)
-    assert payload["deliveries"][0]["stale"] is True
+    deliveries = {row["id"]: row for row in payload["deliveries"]}
+    assert deliveries[ids[0]]["stale"] is True
+    assert deliveries[missed.pk]["stale"] is None
 
 
 def test_worker_drops_old_pending_after_outage() -> None:

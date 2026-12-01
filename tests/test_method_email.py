@@ -3,7 +3,7 @@ from typing import Any, cast
 
 import pytest
 from django.core import mail
-from django.db import connection, transaction
+from django.db import connection
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
@@ -11,8 +11,7 @@ from pyracast.forecasts.models import CollectionSchedule
 from pyracast.incidents.operations import save_incident
 from pyracast.notifications.jobs import process_notification
 from pyracast.notifications.models import NotificationDelivery
-from pyracast.notifications.preparation import prepare_delivery
-from pyracast.plants.models import ForecastSeries, Plant, PlantMethodFacts
+from pyracast.plants.models import Plant, PlantMethodFacts
 from tests.support.console_records import meter_and_calibration
 from tests.support.domain import NOW, System
 from tests.support.method_email import TODAY, TOMORROW, UPDATE_LEAD, issue, morning_sends, publish
@@ -62,7 +61,7 @@ def test_method_email_uses_issued_figures_and_only_applies_known_outage_limits(
         assert source.payloads is not None
         assert row["normal"] == source.payloads["60"]
         assert row["issue_id"] == source.pk
-        assert row["series"] == ForecastSeries.OPEN_BLEND_V2
+        assert "series" not in row
         assert "report_intervals" not in row["normal"]
     message = mail.outbox[0]
     assert "Forecast data: 10 Nov 2026, 09:00 (UTC+3)" in message.body
@@ -75,40 +74,6 @@ def test_method_email_uses_issued_figures_and_only_applies_known_outage_limits(
         assert "Includes the recorded outage. Without it: 140.00 MWh." in message.body
         assert sheet["C11"].value == 100
         assert sheet["D11"].value == 140
-
-
-@pytest.mark.parametrize("method_today", [False, True])
-def test_each_day_follows_its_published_series(
-    method_email: tuple[System, Plant, NotificationDelivery, PlantMethodFacts],
-    method_today: bool,
-) -> None:
-    system, plant, delivery, facts = method_email
-    solcast_index = int(method_today)
-    with transaction.atomic():
-        baseline = NotificationDelivery.objects.get(pk=delivery.pk)
-        assert prepare_delivery(baseline, SLOT)
-        assert baseline.prepared_message is not None
-        existing_day = baseline.prepared_message["report_context"]["days"][solcast_index]
-        transaction.set_rollback(True)
-    publish(system, plant, TODAY if method_today else TOMORROW)
-    if method_today:
-        publish(system, plant, TOMORROW, ForecastSeries.SOLCAST, at=SLOT + timedelta(seconds=1))
-    target = TODAY if method_today else TOMORROW
-    source = issue(facts, target, SLOT - timedelta(days=1), 67)
-    assert prepare_delivery(delivery, SLOT)
-    assert delivery.prepared_message is not None
-    days = delivery.prepared_message["report_context"]["days"]
-    method, solcast = (days[0], days[1]) if method_today else (days[1], days[0])
-    assert method.get("issue_id") == source.pk
-    assert method["normal"]["energy_mwh"] == 134
-    assert solcast["normal"] is not None
-    assert solcast == existing_day
-    assert "series" not in solcast
-    assert delivery.prepared_message["report_context"]["collected_at"] == (
-        delivery.snapshot.collected_at.isoformat()
-        if delivery.snapshot
-        else source.issued_at.isoformat()
-    )
 
 
 @pytest.mark.parametrize("today_available", [True, False])

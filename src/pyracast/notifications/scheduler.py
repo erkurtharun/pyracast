@@ -10,7 +10,6 @@ from django.db import transaction
 from pyracast.accounts.models import Tenant
 from pyracast.background.failures import BACK_OFF, Deferrals, isolate
 from pyracast.connections.models import SiteBinding
-from pyracast.forecasts.models import CollectionJobStatus, ForecastSnapshot
 from pyracast.local_time import local_slot
 from pyracast.notifications.eligibility import binding_can_notify
 from pyracast.notifications.models import (
@@ -95,21 +94,6 @@ def _enqueue_schedule(schedule: ReminderSchedule, now: datetime) -> list[int]:
     return ids
 
 
-def _latest_snapshot(binding: SiteBinding, slot: datetime) -> ForecastSnapshot | None:
-    """The forecast saved by the slot; a slot that is never prepared shows its age."""
-    return (
-        ForecastSnapshot.objects.filter(
-            job__binding=binding,
-            job__status=CollectionJobStatus.SUCCEEDED,
-            source_kind="forecast",
-            collected_at__lte=slot,
-            forecastresult__published_at__lte=slot,
-        )
-        .order_by("-collected_at", "-pk")
-        .first()
-    )
-
-
 def _create_slot(
     schedule: ReminderSchedule, binding: SiteBinding, clock: str, slot: datetime, now: datetime
 ) -> int | None:
@@ -143,7 +127,6 @@ def _create_slot(
             schedule=current,
             scheduled_for=slot,
             language=current.language,
-            snapshot=None if reason else _latest_snapshot(binding, slot),
             binding=binding,
             preparation_deadline=slot + PREPARATION_GRACE,
             available_at=now,
