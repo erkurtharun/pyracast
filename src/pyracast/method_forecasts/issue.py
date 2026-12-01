@@ -1,12 +1,11 @@
 import logging
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from datetime import date, datetime
-from importlib import import_module
-from typing import Protocol, cast
 
 from django.utils import timezone
 
 from pyracast.background.failures import log_failure
+from pyracast.forecast_method import method
 from pyracast.forecast_method.contract import DatedFacts, MethodInput, MethodOutput
 from pyracast.irradiance import local_day_bounds
 from pyracast.plants.forecast_archive import forecast_cutoff
@@ -20,30 +19,11 @@ from .payloads import day_diagnostics, figures
 logger = logging.getLogger(__name__)
 
 
-class _MethodModule(Protocol):
-    VERSIONS: Mapping[str, Callable[[MethodInput], MethodOutput]]
-
-    def forecast(self, version: str, inputs: MethodInput) -> MethodOutput: ...
-
-
-def _method_package() -> _MethodModule:
-    return cast(_MethodModule, import_module("pyracast.forecast_method.method"))
-
-
-def _registered_versions() -> Mapping[str, Callable[[MethodInput], MethodOutput]]:
-    try:
-        return _method_package().VERSIONS
-    except ModuleNotFoundError as error:
-        if error.name != "pyracast.forecast_method.method":
-            raise
-        return {}
-
-
-VERSIONS = _registered_versions()
+VERSIONS = method.VERSIONS
 
 
 def forecast(version: str, inputs: MethodInput) -> MethodOutput:
-    return _method_package().forecast(version, inputs)
+    return method.forecast(version, inputs)
 
 
 def _cutoff(day: date, site: WeatherSite, configuration: PlantConfiguration | None) -> datetime:

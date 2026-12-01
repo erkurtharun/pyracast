@@ -3,7 +3,6 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, date, datetime, time, timedelta
 from io import StringIO
 from threading import Event
-from types import ModuleType
 
 import pytest
 from django.conf import LazySettings
@@ -261,13 +260,13 @@ def test_enrolment_refuses_a_busy_plant_and_surfaces_other_database_failures(
         store_facts(system.admin, plant, 1000, HISTORY_FROM, facts, "Dated capacity")
 
 
-def test_the_registry_uses_the_versioned_method_and_surfaces_a_missing_dependency(
+def test_the_registry_is_the_method_package_and_forecast_delegates_to_it(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    from pyracast.forecast_method import method
     from pyracast.forecast_method.contract import MethodInput, MethodOutput, PlantFacts, Site
     from pyracast.method_forecasts import issue
 
-    module = ModuleType("pyracast.forecast_method.method")
     inputs = MethodInput(
         PlantFacts(Site(39, 35, 1000), "Europe/Istanbul", ()), SLOT, (), (), (), ()
     )
@@ -276,15 +275,7 @@ def test_the_registry_uses_the_versioned_method_and_surfaces_a_missing_dependenc
         assert received == inputs
         return MethodOutput(version, ())
 
-    module.__dict__.update(VERSIONS={"open-blend-v2": forecast}, forecast=forecast)
-    monkeypatch.setattr(issue, "import_module", lambda name: module)
-    assert tuple(issue._registered_versions()) == ("open-blend-v2",)
+    monkeypatch.setattr(method, "forecast", forecast)
+    assert issue.VERSIONS is method.VERSIONS
+    assert tuple(issue.VERSIONS) == ("open-blend-v2",)
     assert issue.forecast("open-blend-v2", inputs) == MethodOutput("open-blend-v2", ())
-
-    def missing(name: str) -> ModuleType:
-        raise ModuleNotFoundError(name="missing_dependency")
-
-    monkeypatch.setattr(issue, "import_module", missing)
-    with pytest.raises(ModuleNotFoundError) as error:
-        issue._registered_versions()
-    assert error.value.name == "missing_dependency"
