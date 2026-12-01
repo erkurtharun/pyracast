@@ -55,9 +55,7 @@ class Migration(migrations.Migration):
             ],
             options={
                 "indexes": [
-                    models.Index(
-                        fields=["status", "available_at"], name="method_fore_status_f8da62_idx"
-                    )
+                    models.Index(fields=["status", "available_at"], name="methodslotjob_due_idx")
                 ],
                 "constraints": [
                     models.UniqueConstraint(

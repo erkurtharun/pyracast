@@ -49,11 +49,7 @@ class Scope:
 
     def lock(self) -> MethodSlotJob | None:
         Tenant.objects.select_for_update().get(pk=self.tenant_id)
-        region = (
-            Region.objects.select_for_update()
-            .filter(pk=self.region_id, deleted_at__isnull=True)
-            .first()
-        )
+        region = Region.objects.active().select_for_update().filter(pk=self.region_id).first()
         if region is None:
             return None
         plant = Plant.objects.select_for_update().get(pk=self.plant_id)

@@ -190,6 +190,7 @@ def test_the_workers_panel_shows_phase_timing_queues_and_provider_requests(
         ("calibration", 0, 0, 0),
         ("notifications", 0, 0, 0),
         ("epias", 0, 0, 0),
+        ("method", 0, 0, 0),
     ]
     assert [
         (row["plant_name"], row["today"], row["busiest_day"])
@@ -240,6 +241,7 @@ def test_a_queue_the_broker_has_not_declared_is_named_while_the_other_queues_sho
         ("calibration", 0, 0, False),
         ("notifications", 0, 0, False),
         ("epias", None, None, True),
+        ("method", 0, 0, False),
     ]
     assert rabbitmq.attempts == 1
 

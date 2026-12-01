@@ -26,7 +26,7 @@ class MethodSlotJob(models.Model):
     finished_at = models.DateTimeField(null=True)
 
     class Meta:
-        indexes = (models.Index(fields=("status", "available_at")),)
+        indexes = (models.Index(fields=("status", "available_at"), name="methodslotjob_due_idx"),)
         constraints = (
             models.UniqueConstraint(
                 fields=("plant", "slot_at"), name="methodslotjob_plant_slot_uniq"

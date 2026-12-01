@@ -884,7 +884,7 @@ erDiagram
 - `methodissue_payload_chk`: `CHECK ((("configuration_id" IS NOT NULL AND "outage_scenarios" IS NOT NULL AND "payloads" IS NOT NULL AND "status" = 'issued' AND "steps" IS NOT NULL) OR (NOT ("status" = 'issued') AND "outage_scenarios" IS NULL AND "payloads" IS NULL AND "steps" IS NULL)))`
 - `methodissue_slot_day_uniq`: `UNIQUE ("plant_id", "version", "slot_at", "target_date")`
 - `methodissue_status_chk`: `CHECK ("status" IN ('issued', 'too_few_members', 'short_meter_history', 'short_analog_history', 'missing_hours', 'no_configuration', 'unsupported_mounting', 'facts_incomplete', 'method_error', 'attempts_exhausted'))`
-- `methodissue_version_chk`: `CHECK ("version" = 'open-blend-v2')`
+- `methodissue_version_chk`: `CHECK ("version" IN ('open-blend-v2'))`
 
 #### `plants_plant`
 
@@ -1369,7 +1369,7 @@ erDiagram
 
 #### `method_forecasts_methodslotjob`
 
-- `method_fore_status_f8da62_idx`: `INDEX ("status", "available_at")`
+- `methodslotjob_due_idx`: `INDEX ("status", "available_at")`
 - `methodslotjob_lease_chk`: `CHECK ((("lease_expires_at" IS NOT NULL AND "lease_token" IS NOT NULL AND "status" IN ('running')) OR ("lease_expires_at" IS NULL AND "lease_token" IS NULL AND NOT ("status" IN ('running')))))`
 - `methodslotjob_plant_slot_uniq`: `UNIQUE ("plant_id", "slot_at")`
 - `methodslotjob_status_chk`: `CHECK ("status" IN ('pending', 'running', 'retry', 'succeeded', 'failed', 'stale'))`

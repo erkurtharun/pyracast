@@ -525,10 +525,11 @@ class MethodIssue(models.Model):
             ),
             choices_check("status", MethodIssueStatus),
             models.CheckConstraint(
-                condition=Q(version=ForecastSeries.OPEN_BLEND_V2), name="methodissue_version_chk"
+                condition=Q(version__in=[ForecastSeries.OPEN_BLEND_V2]),
+                name="methodissue_version_chk",
             ),
             models.CheckConstraint(
-                condition=Q(mode__in=("paid", "free")), name="methodissue_mode_chk"
+                condition=Q(mode__in=["paid", "free"]), name="methodissue_mode_chk"
             ),
             models.CheckConstraint(
                 condition=Q(issued_at__gte=F("slot_at")), name="methodissue_issued_at_chk"

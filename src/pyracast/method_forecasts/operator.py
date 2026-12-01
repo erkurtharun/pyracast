@@ -73,8 +73,9 @@ def store_facts(
         with transaction.atomic():
             Tenant.objects.select_for_update(nowait=True).get(pk=plant.region.tenant_id)
             region = (
-                Region.objects.select_for_update(nowait=True)
-                .filter(pk=plant.region_id, deleted_at__isnull=True)
+                Region.objects.active()
+                .select_for_update(nowait=True)
+                .filter(pk=plant.region_id)
                 .first()
             )
             if region is None:

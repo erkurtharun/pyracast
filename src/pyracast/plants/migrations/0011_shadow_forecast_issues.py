@@ -155,13 +155,14 @@ class Migration(migrations.Migration):
         migrations.AddConstraint(
             model_name="methodissue",
             constraint=models.CheckConstraint(
-                condition=models.Q(("version", "open-blend-v2")), name="methodissue_version_chk"
+                condition=models.Q(("version__in", ["open-blend-v2"])),
+                name="methodissue_version_chk",
             ),
         ),
         migrations.AddConstraint(
             model_name="methodissue",
             constraint=models.CheckConstraint(
-                condition=models.Q(("mode__in", ("paid", "free"))), name="methodissue_mode_chk"
+                condition=models.Q(("mode__in", ["paid", "free"])), name="methodissue_mode_chk"
             ),
         ),
         migrations.AddConstraint(

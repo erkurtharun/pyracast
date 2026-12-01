@@ -123,6 +123,8 @@ def test_dispatch_command_modes(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(command, "dispatch_notifications", send_notifications)
     epias_actor, send_epias = MagicMock(), MagicMock()
     monkeypatch.setattr(command, "dispatch_epias", send_epias)
+    method_actor, send_method_issues = MagicMock(), MagicMock(return_value=PhaseOutcome())
+    monkeypatch.setattr(command, "dispatch_method_issues", send_method_issues)
     stub_actors(
         monkeypatch,
         collect_forecast=lambda _: actor,
@@ -131,6 +133,7 @@ def test_dispatch_command_modes(monkeypatch: pytest.MonkeyPatch) -> None:
         send_outbound_mail=lambda _: mail_actor,
         collect_epias=lambda _: epias_actor,
         revalidate_provider_account=lambda _: revalidation_actor,
+        issue_method_forecast=lambda _: method_actor,
     )
     call_command("dispatch")
     purge.assert_called_once_with(moment)
@@ -140,6 +143,7 @@ def test_dispatch_command_modes(monkeypatch: pytest.MonkeyPatch) -> None:
     send_calibrations.assert_called_once_with(calibration_actor)
     send_notifications.assert_called_once_with(notification_actor, mail_actor)
     send_epias.assert_called_once_with(epias_actor)
+    send_method_issues.assert_called_once_with(method_actor)
     broker.close.assert_called_once()
     with pytest.raises(CommandError, match="positive"):
         call_command("dispatch", poll_seconds=0)
@@ -150,6 +154,7 @@ def test_dispatch_command_modes(monkeypatch: pytest.MonkeyPatch) -> None:
     assert send_calibrations.call_count == 2
     assert send_notifications.call_count == 2
     assert send_epias.call_count == 2
+    assert send_method_issues.call_count == 2
     assert broker.close.call_count == 2
 
 
@@ -163,6 +168,7 @@ def test_worker_command_stops_on_interrupt(monkeypatch: pytest.MonkeyPatch) -> N
     mail_registration = MagicMock()
     epias_registration = MagicMock()
     revalidation_registration = MagicMock()
+    method_registration = MagicMock()
     stub_actors(
         monkeypatch,
         collect_forecast=lambda _: actor,
@@ -171,19 +177,21 @@ def test_worker_command_stops_on_interrupt(monkeypatch: pytest.MonkeyPatch) -> N
         send_outbound_mail=mail_registration,
         collect_epias=epias_registration,
         revalidate_provider_account=revalidation_registration,
+        issue_method_forecast=method_registration,
     )
     create_worker = MagicMock(return_value=worker)
     monkeypatch.setattr(command, "Worker", create_worker)
     monkeypatch.setattr(ShutdownRequest, "wait", MagicMock(side_effect=KeyboardInterrupt))
     call_command("worker", threads=2)
     create_worker.assert_called_once_with(
-        broker, worker_threads=2, queues={"default", "calibration", "epias"}
+        broker, worker_threads=2, queues={"default", "calibration", "epias", "method"}
     )
     calibration_registration.assert_called_once_with(broker)
     notification_registration.assert_called_once_with(broker)
     mail_registration.assert_called_once_with(broker)
     epias_registration.assert_called_once_with(broker)
     revalidation_registration.assert_called_once_with(broker)
+    method_registration.assert_called_once_with(broker)
     worker.start.assert_called_once()
     worker.stop.assert_called_once()
     broker.close.assert_called_once()
