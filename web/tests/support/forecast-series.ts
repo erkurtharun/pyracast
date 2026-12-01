@@ -25,7 +25,12 @@ export function publishedForecast(resolution: 30 | 60) {
         freshness: "fresh",
         source_kind: "forecast",
         issue: forecastIssue,
-        selection: null,
+        selection: {
+            mode: "auto",
+            rule: "latest",
+            forecast_id: 1,
+            options: [{ forecast_id: 1, fetched_at: forecastIssue.issued_at }],
+        },
         result: {
             complete: true,
             energy_mwh: 12,
@@ -73,7 +78,9 @@ export function methodComparison() {
                 predicted_energy_mwh: 8,
                 error_mwh: 0,
                 forecast_id: 12,
+                calibration_id: null,
                 issue: null,
+                provisional_production: false,
             },
             {
                 date: methodDate,
@@ -84,6 +91,7 @@ export function methodComparison() {
                 forecast_id: null,
                 calibration_id: null,
                 issue: forecastIssue,
+                provisional_production: false,
             },
         ],
     });

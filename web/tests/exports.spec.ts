@@ -743,6 +743,11 @@ const comparisonDay = {
     reason: null,
     measured_energy_mwh: 10,
     predicted_energy_mwh: 11,
+    issue: {
+        version: "open-blend-v2",
+        slot_at: "2026-10-31T06:00:00Z",
+        issued_at: "2026-10-31T06:15:00Z",
+    },
     error_mwh: 1,
     provisional_production: true,
 } as const;
@@ -795,15 +800,15 @@ test("the comparison file names each day's status and the reason a day was not c
     expect
         .soft(lines(file))
         .toEqual([
-            '"Plant","Date","Status","Reason","Actual (MWh)","Forecast (MWh)","Forecast − actual (MWh)","Real-time (EPİAŞ)"',
-            '"Doğu: array","2026-11-01","Compared",,10,11,1,"Yes"',
-            '"Doğu: array","2026-11-02","Not compared","No forecast to compare for this day",10,,,"No"',
-            '"Doğu: array","2026-11-03","Not compared","Data is missing for this day",,4,,"No"',
+            '"Plant","Date","Status","Reason","Actual (MWh)","Forecast (MWh)","Forecast time","Forecast − actual (MWh)","Real-time (EPİAŞ)"',
+            '"Doğu: array","2026-11-01","Compared",,10,11,"2026-10-31T09:15:00+03:00",1,"Yes"',
+            '"Doğu: array","2026-11-02","Not compared","No forecast to compare for this day",10,,,,"No"',
+            '"Doğu: array","2026-11-03","Not compared","Data is missing for this day",,4,,,"No"',
             "",
         ]);
     expect(lines(comparisonFile("karsilastirma"), "tr").slice(0, 2)).toEqual([
-        '"Santral","Tarih","Durum","Neden","Gerçekleşen (MWh)","Tahmin (MWh)","Tahmin − gerçekleşen (MWh)","Gerçek zamanlı (EPİAŞ)"',
-        '"Doğu: array","2026-11-01","Karşılaştırıldı",,10,11,1,"Evet"',
+        '"Santral","Tarih","Durum","Neden","Gerçekleşen (MWh)","Tahmin (MWh)","Tahmin saati","Tahmin − gerçekleşen (MWh)","Gerçek zamanlı (EPİAŞ)"',
+        '"Doğu: array","2026-11-01","Karşılaştırıldı",,10,11,"2026-10-31T09:15:00+03:00",1,"Evet"',
     ]);
 });
 

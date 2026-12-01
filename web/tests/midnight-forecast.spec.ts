@@ -168,6 +168,11 @@ test("a time chosen today that is refused after midnight shows the automatic for
     await expect(times).toHaveValue("");
     await expect(times.locator("option:checked")).toHaveText("Automatic");
     await expect(controls.locator(".tag")).toHaveCount(0);
+    const resolution = forecastRead(page);
+    await page.getByLabel("Interval").selectOption("30");
+    const refreshed = new URL((await resolution).url());
+    expect(refreshed.searchParams.has("forecast_id")).toBe(false);
+    await expect(times.locator("option:checked")).toHaveText("Automatic");
     await expect(panel).not.toContainText("237.77");
     await page.getByText("Show table", { exact: true }).click();
     await expect(

@@ -55,6 +55,9 @@ test("comparison keeps the published forecast beside actual production", async (
         "12.00",
         "2.00",
     ]);
+    await expect(
+        comparison.getByText("Best forecast", { exact: true }),
+    ).toBeVisible();
 });
 
 test("available forecast days appear without empty grid rows", async ({

@@ -137,7 +137,7 @@ class SeriesReads:
             "actor_id": {self.system.member.pk: "member"},
         }
 
-    def meter(self, offset: int) -> None:
+    def meter(self, offset: int, energy_mwh: float = 20) -> None:
         start, _ = local_day_bounds(local_day(offset), self.system.binding.timezone)
         configuration_id = self.plant.current_configuration_id
         assert configuration_id is not None
@@ -147,7 +147,7 @@ class SeriesReads:
                 configuration_id=configuration_id,
                 starts_at=start + hour * HOUR,
                 ends_at=start + (hour + 1) * HOUR,
-                energy_mwh=20,
+                energy_mwh=energy_mwh,
                 recorded_by=self.system.member,
                 source="meter",
             )
@@ -159,7 +159,9 @@ class SeriesReads:
         offset: int,
         *,
         issued_at: datetime | None = None,
+        slot_at: datetime | None = None,
         cutoff_at: datetime | None = None,
+        power_mw: float = 120,
         mode: str = "paid",
         status: MethodIssueStatus = MethodIssueStatus.ISSUED,
         damage: bool = False,
@@ -172,7 +174,9 @@ class SeriesReads:
         start, _ = local_day_bounds(day, configuration.binding.timezone)
         declared_at = issued_at or min(NOW - HOUR, start - HOUR)
         payloads, scenarios, steps = (
-            self._payloads(day, declared_at, damage=damage, partial=partial, frozen=frozen)
+            self._payloads(
+                day, declared_at, damage=damage, partial=partial, frozen=frozen, power_mw=power_mw
+            )
             if status is MethodIssueStatus.ISSUED
             else (None, None, None)
         )
@@ -182,7 +186,7 @@ class SeriesReads:
             configuration=configuration,
             version=METHOD,
             target_date=day,
-            slot_at=declared_at,
+            slot_at=slot_at or declared_at,
             issued_at=declared_at,
             cutoff_at=cutoff_at or start + 6 * HOUR,
             mode=mode,
@@ -227,7 +231,14 @@ class SeriesReads:
         )
 
     def _payloads(
-        self, day: date, at: datetime, *, damage: bool, partial: bool, frozen: bool
+        self,
+        day: date,
+        at: datetime,
+        *,
+        damage: bool,
+        partial: bool,
+        frozen: bool,
+        power_mw: float = 120,
     ) -> tuple[dict[str, Any], dict[str, Any], list[dict[str, object]]]:
         configuration = self.plant.current_configuration
         assert configuration is not None
@@ -235,7 +246,7 @@ class SeriesReads:
         start, end = local_day_bounds(day, binding.timezone)
         daylight = daylight_window(day, binding.timezone, binding.latitude, binding.longitude)
         steps = tuple(
-            PowerInterval(start + hour * HOUR, start + (hour + 1) * HOUR, 120)
+            PowerInterval(start + hour * HOUR, start + (hour + 1) * HOUR, power_mw)
             for hour in range((end - start) // HOUR)
         )
         common = {

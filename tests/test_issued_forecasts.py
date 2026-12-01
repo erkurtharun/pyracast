@@ -4,13 +4,96 @@ from zoneinfo import ZoneInfo
 import pytest
 from pytest_django.fixtures import DjangoAssertNumQueries
 
+from pyracast.plants.forecast_choice import day_total
+from pyracast.plants.method_outlook import method_result
 from pyracast.plants.models import ForecastSeries, MethodIssue, MethodIssueOrigin
+from tests.support.domain import NOW
 from tests.support.method_issues import SLOT, VERSION, enroll, neutral_plant
+from tests.support.series_reads import SeriesReads, local_day
+from tests.support.series_reads import series_reads_fixture as series_reads_fixture
 from tests.support.trash_operations import sibling_plant
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
 METHOD = ForecastSeries.OPEN_BLEND_V2
+
+
+def test_issue_options_and_pick_loading_use_a_statement_each(
+    series_reads: SeriesReads,
+    monkeypatch: pytest.MonkeyPatch,
+    django_assert_num_queries: DjangoAssertNumQueries,
+) -> None:
+    from pyracast.plants.issued_forecasts import issue_options, issues_by_id
+
+    read = series_reads
+    first, last = local_day(-7), local_day(14)
+    day = local_day(-1)
+    zone = ZoneInfo("Europe/Istanbul")
+    oldest_slot = datetime.combine(day - timedelta(days=2), time(9, 50), zone)
+    older_slot = datetime.combine(day - timedelta(days=1), time(8, 50), zone)
+    newer_slot = older_slot + timedelta(hours=1)
+    cutoff = datetime.combine(day, time(6), zone)
+    earliest = read.issue(-1, issued_at=oldest_slot, power_mw=20)
+    older = read.issue(
+        -1, slot_at=older_slot, issued_at=newer_slot + timedelta(minutes=10), power_mw=30
+    )
+    newest = read.issue(-1, issued_at=newer_slot, partial=True)
+    read.issue(-1, issued_at=cutoff, cutoff_at=cutoff)
+    read.issue(-1, issued_at=cutoff + timedelta(minutes=1))
+    read.issue(-1, issued_at=cutoff + timedelta(minutes=2), mode="free")
+    read.issue(-1, issued_at=NOW + timedelta(seconds=1))
+    read.retrospective(-1, time(11, 50))
+    live = read.issue(0, issued_at=NOW)
+    future = read.issue(1, issued_at=NOW, cutoff_at=NOW)
+    sibling = sibling_plant(read.system)
+    facts = enroll(read.system, sibling, monkeypatch)
+    foreign = MethodIssue.objects.create(
+        plant=sibling,
+        facts=facts,
+        configuration_id=sibling.current_configuration_id,
+        version=METHOD,
+        slot_at=live.slot_at,
+        target_date=live.target_date,
+        issued_at=live.issued_at,
+        cutoff_at=live.cutoff_at,
+        mode="paid",
+        status="issued",
+        payloads=live.payloads,
+        outage_scenarios=live.outage_scenarios,
+        steps=live.steps,
+    )
+    read.system.binding.latitude = 78
+    read.system.binding.save(update_fields=("latitude",))
+    read.plant.refresh_from_db()
+    polar_night = read.issue(-2)
+
+    with django_assert_num_queries(1):
+        options = issue_options(read.plant.pk, first, last, known_by=NOW, today=local_day(0))
+    expected = {
+        local_day(-2): [polar_night],
+        day: [newest, older, earliest],
+        local_day(0): [live],
+        local_day(1): [future],
+    }
+    assert options.keys() == expected.keys()
+    for target, rows in expected.items():
+        assert [option.forecast_id for option in options[target]] == [row.pk for row in rows]
+        assert [option.fetched_at for option in options[target]] == [row.issued_at for row in rows]
+        assert [option.total_mwh for option in options[target]] == [
+            day_total(method_result(row, 60)[0]) for row in rows
+        ]
+    assert [option.day_ahead for option in options[day]] == [True, True, False]
+    assert options[day][0].total_mwh is None
+    assert polar_night.payloads is not None
+    assert polar_night.payloads["60"]["daylight"]["status"] == "polar_night"
+    assert options[local_day(-2)][0].total_mwh is None
+    with django_assert_num_queries(1):
+        assert issues_by_id(read.plant.pk, {newest.pk, live.pk, foreign.pk}) == {
+            newest.pk: newest,
+            live.pk: live,
+        }
+    with django_assert_num_queries(0):
+        assert issues_by_id(read.plant.pk, []) == {}
 
 
 def test_only_applicable_paid_issues_visible_before_cutoff_are_selected(

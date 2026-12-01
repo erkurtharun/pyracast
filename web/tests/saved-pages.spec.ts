@@ -79,6 +79,12 @@ const energyRows = (
 };
 
 function forecastDay(date: string, overrides: Row = {}) {
+    const previous = emitted(Date.parse(date) - DAY).slice(0, 10);
+    const issue = {
+        ...forecastIssue,
+        slot_at: `${previous}T06:00:00Z`,
+        issued_at: `${previous}T06:15:00Z`,
+    };
     const rows = hours(date, 3).map((interval, index) => ({
         ...interval,
         mwh: [0.5, 1.23456, null][index],
@@ -94,8 +100,8 @@ function forecastDay(date: string, overrides: Row = {}) {
         freshness: "fresh",
         stale_reason: null,
         unavailable_reason: null,
-        collected_at: "2026-11-10T06:00:00+00:00",
-        issue: overrides.unavailable_reason ? null : forecastIssue,
+        collected_at: issue.issued_at,
+        issue: overrides.unavailable_reason ? null : issue,
         total_mwh: 1.73456,
         partial: false,
         affected: null,
@@ -225,6 +231,82 @@ function bars(body: string, kind: string, full = false) {
         )?.length ?? 0
     );
 }
+
+for (const language of ["en", "tr"] as const) {
+    for (const rule of ["closest_to_production", "latest", undefined]) {
+        test(`a saved forecast with ${rule ?? "no rule"} shows the matching data line in ${language}`, async () => {
+            const date = "2026-11-11";
+            const body = await savedPage(
+                plantAddress("forecast", date),
+                copy({
+                    holder: holder({ language }),
+                    days: [forecastDay(date, rule ? { rule } : {})],
+                }),
+            );
+            const dataLine = body.match(/<div class="meta">.*?<\/div>/s)?.[0];
+            const closest =
+                language === "tr" ? "Gerçeğe en yakın" : "Closest to actual";
+            expect(dataLine).toContain(
+                language === "tr" ? "Tahmin verisi:" : "Forecast data:",
+            );
+            if (rule === "closest_to_production")
+                expect(dataLine).toContain(closest);
+            else expect(dataLine).not.toContain(closest);
+        });
+    }
+}
+
+test("an offline forecast issued on its own day disappears at the plant's midnight", async () => {
+    const date = "2026-11-10";
+    const beforeMidnight = Date.parse(`${date}T20:59:59Z`);
+    const afterMidnight = beforeMidnight + 1000;
+    const address = plantAddress("forecast", date);
+    const previous = Date.parse("2026-11-09T06:15:00Z");
+    const issue = (at: number) => ({
+        ...forecastIssue,
+        slot_at: emitted(at),
+        issued_at: emitted(at),
+    });
+    const copyWithIssue = (at: number) =>
+        copy({
+            days: [
+                forecastDay(date, {
+                    timezone: "Europe/Istanbul",
+                    issue: issue(at),
+                    collected_at: emitted(at),
+                    affected: {
+                        status: "estimated",
+                        total_mwh: 1,
+                        partial: false,
+                    },
+                }),
+            ],
+        });
+    const sameDay = copyWithIssue(Date.parse(`${date}T06:15:00Z`));
+    const localClock = (now: number) => ({ now, zone: "America/Los_Angeles" });
+    const before = await savedPage(
+        address,
+        sameDay,
+        localClock(beforeMidnight),
+    );
+    expect(before).toContain("Forecast data:");
+    expect(bars(before, "energy")).toBe(2);
+    expect(before.match(/class="total"/g)).toHaveLength(2);
+
+    const after = await savedPage(address, sameDay, localClock(afterMidnight));
+    expect(after).toContain("No forecast data for this day.");
+    expect(after).not.toContain('class="total"');
+    expect(after).not.toContain("Forecast data:");
+    expect(bars(after, "energy")).toBe(0);
+
+    const earlier = await savedPage(
+        address,
+        copyWithIssue(previous),
+        localClock(afterMidnight),
+    );
+    expect(earlier).toContain("Forecast data:");
+    expect(bars(earlier, "energy")).toBe(2);
+});
 
 function chartEdges(body: string) {
     const chart = body.split('<div class="focused-chart">').at(-1);
