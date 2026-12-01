@@ -2,6 +2,7 @@ import type { Locator } from "@playwright/test";
 import { expect, test, type Page } from "./support/test";
 import { mockApi, region } from "./support/workspace";
 import { messages } from "../src/i18n/messages";
+import { publishedForecast } from "./support/forecast-series";
 
 const fetches = [
     { forecast_id: 12, fetched_at: "2026-11-10T14:00:00Z", energy: 11.25 },
@@ -298,6 +299,101 @@ test("a time only the irradiance view lists is refused by the generation view, w
     await expect(times).toHaveValue("13");
     await expect(controls.getByText("Manual", { exact: true })).toBeVisible();
     expect(sent(false).at(-1)).toBe("13");
+});
+
+test("a refused forecast time falls back to the published forecast without a time picker", async ({
+    page,
+}) => {
+    const forecast = await openForecast(page, "2026-11-11");
+    const figure = forecast.panel.locator(".stat strong");
+    await expect(figure).toHaveText("12.50 MWh");
+    await page
+        .getByRole("button", {
+            name: "Irradiance forecast",
+            exact: true,
+        })
+        .click();
+    await forecast.times.selectOption("13");
+    await expect(forecast.times).toHaveValue("13");
+    const attempts: (string | null)[] = [];
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+        release = resolve;
+    });
+    await page.route("**/plants/21/forecast/**", async (route) => {
+        const choice = new URL(route.request().url()).searchParams.get(
+            "forecast_id",
+        );
+        attempts.push(choice);
+        if (choice)
+            return route.fulfill({
+                status: 400,
+                json: {
+                    code: "invalid_request",
+                    message: "Check the highlighted values and try again.",
+                    fields: {
+                        forecast_id: "Choose one of this day's forecast times.",
+                    },
+                },
+            });
+        await gate;
+        return route.fulfill({ json: publishedForecast(60) });
+    });
+    try {
+        await page
+            .getByRole("button", {
+                name: "Generation forecast",
+                exact: true,
+            })
+            .click();
+        await expect.poll(() => attempts).toEqual(["13", null]);
+        await expect(figure).toHaveCount(0);
+        await expect(forecast.panel.getByText("12.50 MWh")).toHaveCount(0);
+        await expect(forecast.panel.getByRole("status")).toHaveText(
+            "Loading generation forecast…",
+        );
+    } finally {
+        release();
+    }
+    await expect(figure).toHaveText("12.00 MWh");
+    expect(attempts).toEqual(["13", null]);
+    await expect(forecast.times).toHaveCount(0);
+    await expect(forecast.controls.getByText("Back to automatic")).toHaveCount(
+        0,
+    );
+    await page
+        .getByRole("button", { name: "Irradiance forecast", exact: true })
+        .click();
+    await showsAutomatic(forecast.controls, forecast.times);
+});
+
+test("another validation error keeps the chosen forecast time and the automatic answer", async ({
+    page,
+}) => {
+    const { requests, controls, times, panel } = await openForecast(
+        page,
+        "2026-11-11",
+    );
+    const automaticReads = requests.length;
+    const message = "Choose a different forecast date.";
+    await page.route("**/plants/21/forecast/**", (route) =>
+        new URL(route.request().url()).searchParams.has("forecast_id")
+            ? route.fulfill({
+                  status: 400,
+                  json: {
+                      code: "invalid_request",
+                      message,
+                      fields: { date: message },
+                  },
+              })
+            : route.fallback(),
+    );
+    await times.selectOption("12");
+    await expect(panel.getByRole("alert")).toContainText(message);
+    await expect(times).toHaveValue("12");
+    await controls.getByRole("button", { name: "Back to automatic" }).click();
+    await expect(panel.locator(".stat strong")).toHaveText("12.50 MWh");
+    expect(requests).toHaveLength(automaticReads);
 });
 
 test("the irradiance view sends the chosen time and leaving the date returns to Automatic", async ({

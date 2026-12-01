@@ -1,5 +1,6 @@
 "use client";
 import { useTranslations } from "next-intl";
+import { useEffect, useEffectEvent } from "react";
 import type { PlantScope } from "@/lib/api";
 import { cadence } from "@/lib/api/query";
 import type { PlantAddress, PlantView } from "@/lib/routes";
@@ -81,24 +82,33 @@ export function ForecastSection({
         source,
         poll: date >= plantDay(timezone, -1) ? cadence.live : false,
     };
-    const chosenId =
+    const automatic = useForecastRead(read, false);
+    const chosenTime =
         source === "forecast" && choice.mode === "manual"
-            ? choice.forecastId
+            ? {
+                  id: choice.forecastId,
+                  discardAutomatic: () => automatic.discard(),
+              }
             : undefined;
     const refused = useForecastRead(
-        { ...read, forecastId: chosenId },
+        { ...read, chosenTime },
         false,
     ).invalidFields.includes("forecast_id");
-    const forecastId = refused ? undefined : chosenId;
+    const selectedTime = refused ? undefined : chosenTime;
     const best = offersBest && choice.mode === "best";
-    const query: ForecastQuery = { ...read, forecastId, best };
+    const query: ForecastQuery = { ...read, chosenTime: selectedTime, best };
     const shown = useForecastRead(query, false).data;
-    const automatic = useForecastRead(
-        { ...query, forecastId: undefined, best: false },
-        false,
-    ).data;
-    const selection = (shown ?? automatic)?.selection;
+    const forgetChoice =
+        read.electrical && refused && shown?.selection === null;
+    const chooseAutomatic = useEffectEvent(() =>
+        onOptions({ ...options, choice: { mode: "auto" } }),
+    );
+    useEffect(() => {
+        if (forgetChoice) chooseAutomatic();
+    }, [forgetChoice]);
+    const selection = (shown ?? automatic.data)?.selection;
     const times = source === "forecast" ? (selection?.options ?? []) : [];
+    const forecastId = selectedTime?.id;
     return (
         <>
             <ViewNav

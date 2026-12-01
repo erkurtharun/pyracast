@@ -12,7 +12,7 @@ export type ForecastQuery = {
     date: string;
     resolution: 30 | 60;
     source: DataSource;
-    forecastId?: number;
+    chosenTime?: { id: number; discardAutomatic: () => void };
     best?: boolean;
     poll: number | false;
 };
@@ -24,12 +24,17 @@ export function useForecastRead(
         date,
         resolution,
         source,
-        forecastId,
+        chosenTime,
         best,
         poll,
     }: ForecastQuery,
     enabled = true,
 ): Loaded<Forecast> {
+    const onInvalidRequest =
+        chosenTime &&
+        ((fields: readonly string[]) => {
+            if (fields.includes("forecast_id")) chosenTime.discardAutomatic();
+        });
     const generation = useApiQuery(
         "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/forecast/",
         {
@@ -38,11 +43,11 @@ export function useForecastRead(
                 date,
                 resolution_minutes: resolution,
                 data_source: source,
-                forecast_id: forecastId,
+                forecast_id: chosenTime?.id,
                 selection_mode: best ? "best" : undefined,
             },
         },
-        { poll, enabled: enabled && electrical },
+        { poll, enabled: enabled && electrical, onInvalidRequest },
     );
     const irradiance = useApiQuery(
         "/api/tenants/{tenant_id}/regions/{region_id}/forecast/",
@@ -54,10 +59,10 @@ export function useForecastRead(
             query: {
                 date,
                 data_source: source,
-                forecast_id: forecastId,
+                forecast_id: chosenTime?.id,
             },
         },
-        { poll, enabled: enabled && !electrical },
+        { poll, enabled: enabled && !electrical, onInvalidRequest },
     );
     return electrical ? generation : irradiance;
 }

@@ -10,6 +10,7 @@ import {
 import { refusalCases } from "./support/saved-copy";
 import { loadScript, SCOPE, type ScriptOptions } from "./support/worker-script";
 import { workerState } from "./support/worker-state";
+import { forecastIssue } from "./support/forecast-series";
 
 const NOW = instant.getTime();
 const HOUR = 3_600_000;
@@ -287,6 +288,111 @@ const LABELS: Record<Language, Record<string, string>> = {
 if (workerState === "figures")
     test.describe("the worker without a connection", () => {
         test.describe("a saved forecast page", () => {
+            for (const language of ["en", "tr"] as const) {
+                test(`a published forecast appears among the saved days in ${language}`, async () => {
+                    const database = copy({
+                        holder: holder({ language }),
+                        days: [
+                            forecastDay("2026-11-09"),
+                            forecastDay("2026-11-10", { issue: null }),
+                            forecastDay("2026-11-11", { issue: forecastIssue }),
+                        ],
+                    });
+                    const strip = await savedPage(
+                        plantAddress("forecast", "2026-11-13"),
+                        database,
+                    );
+                    expect(heldDates(strip)).toEqual([
+                        "2026-11-09",
+                        "2026-11-10",
+                        "2026-11-11",
+                    ]);
+                    const body = await savedPage(
+                        plantAddress("forecast", "2026-11-11"),
+                        database,
+                    );
+                    expect(shownDay(body)).toBe("2026-11-11");
+                    expect(body).toMatch(/<svg role="img" aria-label="[^"]+"/);
+                    expect(bars(body, "energy")).toBe(2);
+                });
+
+                test(`a saved forecast shows the update time and explains stale figures in ${language}`, async () => {
+                    const body = await savedPage(
+                        plantAddress("forecast", "2026-11-11"),
+                        copy({
+                            holder: holder({ language }),
+                            days: [
+                                forecastDay("2026-11-11", {
+                                    issue: forecastIssue,
+                                    timezone: "Europe/Istanbul",
+                                    freshness: "stale",
+                                    stale_reason: "collection_overdue",
+                                }),
+                            ],
+                        }),
+                        { zone: "America/Los_Angeles" },
+                    );
+                    const tr = language === "tr";
+                    expect(body).toMatch(
+                        tr
+                            ? /Tahmin verisi: 10 Kas 2026 09:15/
+                            : /Forecast data: Nov 10, 2026, 09:15/,
+                    );
+                    expect(body).toContain(
+                        tr
+                            ? "Daha yeni tahmin verisi alınamadı."
+                            : "Newer forecast data was not available.",
+                    );
+                    expect(body).not.toContain(
+                        tr ? "Kaynak: Tahmin." : "Source: Forecast.",
+                    );
+                });
+            }
+
+            for (const [field, issue] of Object.entries({
+                structure: [],
+                version: { ...forecastIssue, version: "" },
+                "version type": { ...forecastIssue, version: 1 },
+                slot: { ...forecastIssue, slot_at: "soon" },
+                update: { ...forecastIssue, issued_at: null },
+            })) {
+                test(`a malformed forecast ${field} leaves the other saved days available`, async () => {
+                    const body = await savedPage(
+                        plantAddress("forecast", "2026-11-11"),
+                        copy({
+                            days: [
+                                forecastDay("2026-11-11", { issue }),
+                                forecastDay("2026-11-12"),
+                            ],
+                        }),
+                    );
+                    expect(shownDay(body)).toBeUndefined();
+                    expect(heldDates(body)).toEqual(["2026-11-12"]);
+                });
+            }
+
+            test("an unavailable forecast with an issue leaves the other saved days available", async () => {
+                const body = await savedPage(
+                    plantAddress("forecast", "2026-11-11"),
+                    copy({
+                        days: [
+                            forecastDay("2026-11-11", {
+                                freshness: "missing",
+                                unavailable_reason: "forecast_unavailable",
+                                collected_at: null,
+                                total_mwh: null,
+                                rows: [],
+                                affected: null,
+                                issue: forecastIssue,
+                            }),
+                            forecastDay("2026-11-12"),
+                        ],
+                    }),
+                );
+                expect(shownDay(body)).toBeUndefined();
+                expect(heldDates(body)).toEqual(["2026-11-12"]);
+            });
+
             for (const language of ["en", "tr"] as const)
                 test(`shows a held day with the labels of its read, the curve and the table in ${language}`, async () => {
                     const { response, body } = await savedAnswer(

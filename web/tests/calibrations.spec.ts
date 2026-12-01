@@ -11,6 +11,11 @@ import {
 } from "./support/workspace";
 import { errorBody } from "./support/errors";
 import type { components } from "../src/lib/schema";
+import {
+    methodDate,
+    mockPublishedForecast,
+    plantPath,
+} from "./support/forecast-series";
 
 type Schemas = components["schemas"];
 
@@ -46,6 +51,7 @@ const automation = (
     fields: Mock<Schemas["CalibrationAutomationOutput"]> = {},
 ) =>
     answer("CalibrationAutomationOutput", {
+        calibration_scope: "forecasts_and_satellite_data",
         enabled: false,
         authorized: false,
         configuration_id: 31,
@@ -56,6 +62,67 @@ const automation = (
         last_attempt: null,
         ...fields,
     });
+
+for (const role of ["admin", "viewer"] as const) {
+    for (const language of ["en", "tr"] as const) {
+        const tr = language === "tr";
+        const tab = tr ? "Kalibrasyon" : "Calibration";
+        const history = tr ? "Kalibrasyonlar" : "Calibrations";
+        const forecast = tr ? "Üretim tahmini" : "Generation forecast";
+
+        async function setup(
+            page: Page,
+            scope: Schemas["CalibrationScopeEnum"],
+        ) {
+            await page.clock.setFixedTime(new Date("2026-11-10T12:00:00Z"));
+            await mockPublishedForecast(page, language);
+            await page.route("**/api/tenants/", (route) =>
+                route.fulfill({
+                    json: paged([
+                        tenantRow({ id: 1, name: "Sunfield Energy", role }),
+                    ]),
+                }),
+            );
+            await routeAutomation(page, { calibration_scope: scope });
+        }
+
+        test(`the ${role} can open calibration when today's forecast uses it in ${language}`, async ({
+            page,
+        }) => {
+            await setup(page, "forecasts_and_satellite_data");
+            await page.goto(`${plantPath}/forecast/?date=${methodDate}`);
+            await page.getByRole("button", { name: tab, exact: true }).click();
+            await expect(
+                page.getByRole("heading", { name: history, exact: true }),
+            ).toBeVisible();
+            await expect(page).toHaveURL(`${plantPath}/calibration/`);
+        });
+
+        test(`the ${role} sees no calibration tab once today's published forecasts bypass it in ${language}`, async ({
+            page,
+        }) => {
+            await setup(page, "satellite_data");
+            await page.goto(`${plantPath}/forecast/`);
+            await expect(
+                page.getByRole("heading", { name: forecast, exact: true }),
+            ).toBeVisible();
+            await expect(
+                page.getByRole("button", { name: tab, exact: true }),
+            ).toHaveCount(0);
+        });
+
+        test(`a calibration bookmark opens the forecast for the ${role} in ${language}`, async ({
+            page,
+        }) => {
+            await setup(page, "satellite_data");
+            await page.goto(`${plantPath}/calibration/`);
+            await expect(
+                page.getByRole("heading", { name: forecast, exact: true }),
+            ).toBeVisible();
+            await expect(page).toHaveURL(`${plantPath}/forecast/`);
+        });
+    }
+}
 
 const inForce = (calibration_id: number | null) => ({
     activation_id: 3,
@@ -1071,15 +1138,34 @@ test("activating a candidate without its calibration days says its factor applie
 }) => {
     await mockApi(page);
     await routeRuns(page, () => [run(40)]);
+    await routeAutomation(page, {
+        enabled: true,
+        authorized: true,
+        last_attempt: {
+            calibration_id: 39,
+            status: "activated",
+            reason: "accepted",
+            created_at: "2026-01-12T03:00:00Z",
+        },
+    });
     await openCalibration(page);
+    await expect(page.locator("p", { hasText: "Last result:" })).toContainText(
+        "Calibration No. 39: Put into use.",
+    );
     await reviewActivation(page, 40);
+    const confirmation = page.getByRole("region", {
+        name: "Use calibration No. 40?",
+    });
     await expect(
-        page
-            .getByRole("region", { name: "Use calibration No. 40?" })
-            .getByText(
-                "Factor 1.1 applies to new forecasts. Forecasts already made stay as they are.",
-                { exact: true },
-            ),
+        confirmation.getByText(
+            "Factor 1.1 applies to new forecasts. Forecasts already made stay as they are.",
+            { exact: true },
+        ),
+    ).toBeVisible();
+    await expect(
+        confirmation.getByText("Automatic calibration stays on.", {
+            exact: true,
+        }),
     ).toBeVisible();
 });
 
@@ -1478,7 +1564,7 @@ for (const day of plantDays)
         );
     });
 
-test("a blocked run states no request reason until the calibration status is loaded", async ({
+test("a calibration request needs the plant status and available runs", async ({
     page,
 }) => {
     await mockApi(page);
@@ -1493,7 +1579,20 @@ test("a blocked run states no request reason until the calibration status is loa
         await gate;
         return route.fulfill({ json: automation() });
     });
-    await openCalibration(page);
+    await page.goto(`${plantPath}/calibration/`);
+    await expect(
+        page.getByRole("status").filter({ hasText: "Loading section" }),
+    ).toBeVisible();
+    await expect(
+        page.getByRole("heading", { name: "Calibrations", exact: true }),
+    ).toHaveCount(0);
+    await expect(
+        page.getByRole("button", { name: "Calibration", exact: true }),
+    ).toHaveCount(0);
+    await expect(
+        page.getByRole("button", { name: /Calculate new calibration/ }),
+    ).toHaveCount(0);
+    release();
     await page
         .getByRole("row", { name: /^40\s/ })
         .getByRole("button", { name: "View details" })
@@ -1503,12 +1602,25 @@ test("a blocked run states no request reason until the calibration status is loa
     ).toBeVisible();
     await expect(page.getByText(/queued or being calculated/)).toHaveCount(0);
     await expect(
-        page.getByRole("button", { name: /Calculate new calibration/ }),
-    ).toHaveCount(0);
-    release();
-    await expect(
         page.getByRole("button", {
             name: "Calculate new calibration for 1 Jan 2026 – 10 Jan 2026",
         }),
     ).toBeVisible();
+    const refusal = "The calibration list is unavailable.";
+    await page.route("**/plants/21/calibrations/", (route) =>
+        route.fulfill({
+            status: 403,
+            json: errorBody("permission_denied", refusal),
+        }),
+    );
+    await page.getByRole("button", { name: "Refresh", exact: true }).click();
+    await expect(
+        page.getByRole("alert").filter({ hasText: refusal }),
+    ).toBeVisible();
+    await expect(
+        page.getByText(/This calibration cannot be used/),
+    ).toBeVisible();
+    await expect(
+        page.getByRole("button", { name: /Calculate new calibration/ }),
+    ).toHaveCount(0);
 });

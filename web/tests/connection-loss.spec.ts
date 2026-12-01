@@ -464,7 +464,7 @@ test("a first automatic calibration read that failed offers Retry, which reads i
     await page.clock.setFixedTime(now);
     await signIn(page);
     await failFirstRead(page, "**/calibration/automation/");
-    await openPlant(page, "Calibration");
+    await page.goto("/app/w/1/plants/11/calibration/");
     await retryFailedRead(page);
     await expect(
         page.getByRole("checkbox", {

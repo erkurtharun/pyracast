@@ -122,6 +122,18 @@ async function workspace(
                               : "configuration_unavailable",
                       }),
             });
+        } else if (path.endsWith("/calibration/automation/")) {
+            data = answer("CalibrationAutomationOutput", {
+                calibration_scope: "satellite_data",
+                enabled: false,
+                authorized: false,
+                configuration_id: 31,
+                configuration_current: true,
+                next_check_at: null,
+                disabled_cause: null,
+                current_calibration: null,
+                last_attempt: null,
+            });
         } else if (path.includes("/outages/")) {
             expect(route.request().headers()["x-csrftoken"]).toBe("token");
             const body = route.request().postDataJSON();

@@ -1,9 +1,13 @@
 import type { Calibration } from "@/lib/api";
+import type { Loaded } from "@/lib/api/query";
 import type { components } from "@/lib/schema";
 
 export type Run = components["schemas"]["CalibrationSummaryOutput"];
 export type AutomationStatus =
     components["schemas"]["CalibrationAutomationOutput"];
+export type LoadedAutomation = Loaded<AutomationStatus> & {
+    data: AutomationStatus;
+};
 export type Action =
     | { status: "idle" | "done" }
     | { status: "confirming"; kind: "reset" }
@@ -26,11 +30,11 @@ export type RequestState =
 export function requestState(
     run: Pick<Run, "window_start" | "window_end">,
     runs: readonly Pick<Run, "status">[] | undefined,
-    automation: Pick<AutomationStatus, "configuration_current"> | undefined,
+    configurationCurrent: boolean,
     today: string,
 ): RequestState {
-    if (!runs || !automation) return "unknown";
-    if (!automation.configuration_current) return "configuration";
+    if (!runs) return "unknown";
+    if (!configurationCurrent) return "configuration";
     const days =
         (Date.parse(run.window_end) - Date.parse(run.window_start)) / DAY_MS +
         1;
@@ -51,8 +55,8 @@ export function canReset(status: AutomationStatus) {
     );
 }
 
-export function calibrationInUse(status: AutomationStatus | undefined) {
-    const current = status?.current_calibration;
+export function calibrationInUse(status: AutomationStatus) {
+    const current = status.current_calibration;
     return current?.effective ? current.calibration_id : null;
 }
 

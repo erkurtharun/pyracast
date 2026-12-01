@@ -15,7 +15,7 @@ import {
     dayEnergy,
     forecastFetchedAt,
     hasFlag,
-    shownFetch,
+    shownForecastTime,
     type ForecastResult,
     type OutageScenario,
     type ProductionDiagnostic,
@@ -104,7 +104,7 @@ export function ForecastSummary({
                             forecastExport(plant, forecast, rows, {
                                 electrical,
                                 scenario: Boolean(scenario),
-                                fetchedAt: shownFetch(forecast),
+                                fetchedAt: shownForecastTime(forecast),
                                 names: {
                                     file: t(
                                         electrical

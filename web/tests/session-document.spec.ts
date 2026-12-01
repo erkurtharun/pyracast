@@ -369,6 +369,7 @@ const calibrationRun = answer("CalibrationOutput", {
 });
 
 const calibrationInForce = answer("CalibrationAutomationOutput", {
+    calibration_scope: "forecasts_and_satellite_data",
     enabled: false,
     authorized: false,
     configuration_id: 31,
