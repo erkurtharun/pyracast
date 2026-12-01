@@ -3,7 +3,7 @@ from base64 import b64decode
 from datetime import UTC, date, datetime, timedelta, timezone
 from io import BytesIO
 from math import nextafter
-from typing import Any, cast
+from typing import cast
 from zipfile import ZipFile
 
 import pytest
@@ -11,7 +11,6 @@ from django.utils import translation
 from openpyxl import load_workbook
 
 from pyracast.notifications.formats import energy_number, file_name, utc_offset
-from pyracast.notifications.models import NotificationDelivery
 from pyracast.notifications.presentation import present_report
 from pyracast.notifications.rendering import ForecastMail, render_forecast
 
@@ -88,14 +87,15 @@ def rendered(
     language: str = "en",
     *,
     prepared_at: datetime = START,
-    **mail: Any,
+    stale: bool = False,
+    edition: str | None = None,
 ) -> dict[str, str]:
     with translation.override(language):
         return render_forecast(
-            NotificationDelivery(scheduled_for=START),
             prepared_at=prepared_at,
             report_context=source,
-            mail=ForecastMail(footer="Footer text", plant_url=PLANT_URL, **mail),
+            stale=stale,
+            mail=ForecastMail(footer="Footer text", plant_url=PLANT_URL, edition=edition),
         )
 
 
@@ -106,8 +106,7 @@ def workbook_text(message: dict[str, str]) -> str:
 
 def test_electricity_report_distinguishes_known_zero_and_missing_outage() -> None:
     normal, outage = payload(), payload(missing=True)
-    normal["report_intervals"] = normal["intervals"]
-    report = present_report(context(normal, outage), prepared_at=START, missed_update=False)
+    report = present_report(context(normal, outage), prepared_at=START, stale=False)
     day = report.days[1]
     assert report.unit == "MWh"
     assert day.day == date(2026, 11, 16)
@@ -126,7 +125,7 @@ def test_electricity_report_distinguishes_known_zero_and_missing_outage() -> Non
 def test_a_missing_day_has_no_figures() -> None:
     source = context(None)
     source["collected_at"] = None
-    report = present_report(source, prepared_at=START, missed_update=True)
+    report = present_report(source, prepared_at=START, stale=False)
     assert report.collected_at is None
     assert not report.stale
     assert report.days[1].total is None
@@ -138,25 +137,9 @@ def test_partial_interval_preserves_covered_energy_without_claiming_completeness
     data = payload(missing=True)
     row = cast(list[dict[str, object]], data["intervals"])[1]
     row.update(partial_energy_mwh=1.25, coverage_fraction=0.5)
-    report = present_report(context(data), prepared_at=START, missed_update=False)
+    report = present_report(context(data), prepared_at=START, stale=False)
     assert report.days[1].intervals[1].energy == 1.25
     assert not report.days[1].intervals[1].complete
-
-
-@pytest.mark.parametrize(
-    ("age", "missed", "stale"),
-    [
-        (timedelta(hours=20), False, False),
-        (timedelta(hours=26), False, False),
-        (timedelta(hours=26, seconds=1), False, True),
-        (timedelta(minutes=5), True, True),
-    ],
-)
-def test_the_data_is_not_current_after_26_hours_or_when_the_slot_missed_its_collection(
-    age: timedelta, missed: bool, stale: bool
-) -> None:
-    report = present_report(context(payload()), prepared_at=START + age, missed_update=missed)
-    assert report.stale is stale
 
 
 @pytest.mark.parametrize("language", ["en", "tr"])
@@ -198,7 +181,7 @@ def test_the_data_time_is_tomorrows_forecast_collection_not_todays_sources(
 def test_a_stale_forecast_puts_one_sentence_above_the_data_line_in_one_notice(
     language: str,
 ) -> None:
-    message = rendered(context(payload()), language, prepared_at=START + timedelta(hours=27))
+    message = rendered(context(payload()), language, stale=True)
     sentence, line = {
         "en": ("Newer forecast data was not available.", "Forecast data: 15 Nov 2026, 11:00"),
         "tr": (

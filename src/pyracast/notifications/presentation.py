@@ -1,8 +1,6 @@
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta
+from datetime import date, datetime
 from typing import Literal, cast
-
-STALE_AFTER = timedelta(hours=26)
 
 
 @dataclass(frozen=True)
@@ -150,7 +148,7 @@ def present_report(
     context: dict[str, object],
     *,
     prepared_at: datetime,
-    missed_update: bool,
+    stale: bool,
 ) -> ForecastReport:
     days = [
         _day(
@@ -170,6 +168,5 @@ def present_report(
         prepared_at=prepared_at,
         days=tuple(days),
         unit="MWh",
-        stale=collected_at is not None
-        and (missed_update or prepared_at - collected_at > STALE_AFTER),
+        stale=stale,
     )

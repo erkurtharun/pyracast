@@ -35,15 +35,19 @@ def build_message(delivery: NotificationDelivery) -> EmailMultiAlternatives:
 
 
 def render_message(
-    delivery: NotificationDelivery, report_context: dict[str, object], *, prepared_at: datetime
+    delivery: NotificationDelivery,
+    report_context: dict[str, object],
+    *,
+    prepared_at: datetime,
+    stale: bool,
 ) -> EmailMultiAlternatives:
     with translation.override(delivery.language):
         return _restore_message(
             delivery,
             render_forecast(
-                delivery,
                 prepared_at=prepared_at,
                 report_context=report_context,
+                stale=stale,
                 mail=forecast_mail(delivery),
             ),
         )

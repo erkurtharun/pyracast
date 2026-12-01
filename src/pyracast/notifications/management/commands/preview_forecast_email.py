@@ -12,7 +12,11 @@ from pyracast.accounts.authorization import is_platform_admin
 from pyracast.accounts.models import Language
 from pyracast.mail.send import send
 from pyracast.notifications.mail import render_message
-from pyracast.notifications.models import NotificationDelivery, ReminderSchedule
+from pyracast.notifications.models import (
+    NotificationDelivery,
+    PreparedMessageKind,
+    ReminderSchedule,
+)
 from pyracast.notifications.preparation import compose
 from pyracast.notifications.recipients import recipient_key
 from pyracast.notifications.reminder_slot import method_waiting
@@ -86,8 +90,12 @@ class Command(BaseCommand):
             self.stdout.write("The scheduled forecast update is still pending.")
         prepared_at = min(now, delivery.preparation_deadline)
         forecast = compose(delivery, prepared_at, plant=plant)
-        delivery.method_issue = forecast.issue
-        message = render_message(delivery, forecast.context, prepared_at=prepared_at)
+        message = render_message(
+            delivery,
+            forecast.context,
+            prepared_at=prepared_at,
+            stale=forecast.kind == PreparedMessageKind.SAVED_COMPLETE,
+        )
         message.to = [address]
         domain = parseaddr(message.from_email)[1].rpartition("@")[2]
         message.extra_headers["Message-ID"] = f"<preview.{delivery.message_token}@{domain}>"

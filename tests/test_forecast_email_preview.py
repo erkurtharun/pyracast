@@ -14,7 +14,12 @@ from dramatiq.brokers.stub import StubBroker
 
 from pyracast.forecasts.models import CollectionSchedule
 from pyracast.notifications import runtime
-from pyracast.notifications.models import DeliveryRecipient, NotificationDelivery, ReminderSchedule
+from pyracast.notifications.models import (
+    DeliveryRecipient,
+    NotificationDelivery,
+    PreparedMessageKind,
+    ReminderSchedule,
+)
 from pyracast.orchestration import dispatcher
 from pyracast.orchestration.kinds import REMINDER
 from pyracast.plants.models import MethodIssue, Plant, PlantMethodFacts, PublishedSeries
@@ -143,8 +148,12 @@ def test_preview_composes_the_same_mail_to_one_verified_address_without_writes(
     if given_at:
         delivery.language = "tr"
     prepared = compose(delivery, SLOT)
-    delivery.method_issue = prepared.issue
-    expected = render_message(delivery, prepared.context, prepared_at=SLOT)
+    expected = render_message(
+        delivery,
+        prepared.context,
+        prepared_at=SLOT,
+        stale=prepared.kind == PreparedMessageKind.SAVED_COMPLETE,
+    )
     assert preview.subject == expected.subject
     assert preview.body == expected.body
     assert preview.alternatives == expected.alternatives
@@ -194,8 +203,12 @@ def test_preview_uses_the_past_slots_preparation_time(
         preparation_deadline=scheduled.preparation_deadline,
     )
     prepared = compose(delivery, SLOT, plant=plant)
-    delivery.method_issue = prepared.issue
-    expected = render_message(delivery, prepared.context, prepared_at=SLOT)
+    expected = render_message(
+        delivery,
+        prepared.context,
+        prepared_at=SLOT,
+        stale=prepared.kind == PreparedMessageKind.SAVED_COMPLETE,
+    )
     assert preview.subject == expected.subject
     assert preview.body == expected.body
 

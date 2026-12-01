@@ -166,7 +166,6 @@ def test_customer_reads_and_forecast_email_use_only_the_shared_forecast_selector
                 "MethodIssue",
                 "issued_days",
                 "issued_forecasts",
-                "published_series_by_day",
             },
             "notifications/report_data.py": {"issued_forecasts"},
             "schema_objects.py": tables,
@@ -200,17 +199,16 @@ def test_customer_reads_and_forecast_email_use_only_the_shared_forecast_selector
         assert not reads - allowed, (relative, reads - allowed)
 
 
-def test_forecast_email_composition_reads_only_issued_days() -> None:
-    notifications = Path(__file__).resolve().parents[1] / "src" / "pyracast" / "notifications"
-    composition = {
-        "preparation",
-        "report_data",
-        "presentation",
-        "rendering",
-        "workbook",
-        "mail",
-        "reminder_slot",
-        "reminder_notice",
+def _forecast_email_import_violations(relative: Path, tree: ast.Module) -> set[str]:
+    is_composition = relative.as_posix() in {
+        "preparation.py",
+        "report_data.py",
+        "presentation.py",
+        "rendering.py",
+        "workbook.py",
+        "mail.py",
+        "reminder_slot.py",
+        "reminder_notice.py",
     }
     models = {
         "ForecastSnapshot",
@@ -246,20 +244,70 @@ def test_forecast_email_composition_reads_only_issued_days() -> None:
             )
         ),
     }
+    issued_module = "plants.issued_forecasts"
+    allowed_selectors = {f"{issued_module}.Issued", f"{issued_module}.issued_days"}
+    package = ("pyracast", "notifications", *relative.parts[:-1])
     violations = set()
+    for node in ast.walk(tree):
+        if is_composition:
+            if isinstance(node, ast.Name) and node.id in models:
+                violations.add(node.id)
+            elif isinstance(node, ast.Attribute) and node.attr in models:
+                violations.add(node.attr)
+            elif isinstance(node, ast.alias) and (name := node.name.rsplit(".", 1)[-1]) in models:
+                violations.add(name)
+
+        direct_selector_import = False
+        if isinstance(node, ast.Import):
+            imports = {alias.name.removeprefix("pyracast.") for alias in node.names}
+        elif isinstance(node, ast.ImportFrom):
+            base = package[: len(package) - node.level + 1] if node.level else ()
+            if node.module is not None:
+                base = (*base, node.module)
+            module = ".".join(base)
+            imports = {
+                name.removeprefix("pyracast.")
+                for name in (module, *(f"{module}.{alias.name}" for alias in node.names))
+            }
+            direct_selector_import = node.level == 0 and node.module == f"pyracast.{issued_module}"
+        else:
+            continue
+
+        if is_composition:
+            violations.update(
+                name
+                for name in imports
+                if any(name == module or name.startswith(f"{module}.") for module in modules)
+            )
+        issued_imports = {
+            name
+            for name in imports
+            if name == issued_module or name.startswith(f"{issued_module}.")
+        }
+        if direct_selector_import:
+            issued_imports -= {issued_module, *allowed_selectors}
+        violations.update(issued_imports)
+    return violations
+
+
+def test_forecast_email_composition_reads_only_issued_days() -> None:
+    notifications = Path(__file__).resolve().parents[1] / "src" / "pyracast" / "notifications"
     for source in notifications.rglob("*.py"):
         relative = source.relative_to(notifications)
-        for node in ast.walk(ast.parse(source.read_bytes(), filename=str(relative))):
-            if isinstance(node, ast.Name) and source.stem in composition and node.id in models:
-                violations.add((relative.as_posix(), node.id))
-            if isinstance(node, ast.ImportFrom) and node.module is not None:
-                module = node.module.removeprefix("pyracast.")
-                if source.stem in composition and module in modules:
-                    violations.add((relative.as_posix(), module))
-                if module.endswith("issued_forecasts"):
-                    violations.update(
-                        (relative.as_posix(), name.name)
-                        for name in node.names
-                        if name.name not in {"Issued", "issued_days"}
-                    )
-    assert violations == set()
+        violations = _forecast_email_import_violations(
+            relative, ast.parse(source.read_bytes(), filename=str(relative))
+        )
+        assert not violations, (relative, violations)
+
+
+def test_forecast_email_composition_detects_forbidden_imports_and_model_references() -> None:
+    for source in (
+        "from pyracast.forecasts import intraday",
+        "import pyracast.forecasts.intraday",
+        "from pyracast.plants import issued_forecasts",
+        "import pyracast.plants.issued_forecasts",
+        "from pyracast.plants.issued_forecasts import method_days",
+        "from pyracast.forecasts import models\nmodels.ForecastSnapshot",
+        "from pyracast.forecasts.models import ForecastSnapshot as Snapshot",
+    ):
+        assert _forecast_email_import_violations(Path("preparation.py"), ast.parse(source)), source

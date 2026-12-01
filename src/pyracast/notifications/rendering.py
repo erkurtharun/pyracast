@@ -17,7 +17,7 @@ from pyracast.notifications.formats import (
     with_edition,
 )
 from pyracast.notifications.links import forecast_day_url
-from pyracast.notifications.models import NotificationDelivery, PreparedMessageFormat
+from pyracast.notifications.models import PreparedMessageFormat
 from pyracast.notifications.presentation import (
     Figure,
     ForecastReport,
@@ -35,7 +35,6 @@ class ForecastMail:
     footer: str
     plant_url: str
     edition: str | None = None
-    missed_update: bool = False
 
 
 def text_heading(plant: str) -> str:
@@ -135,15 +134,13 @@ def render_no_forecast(plant: str, tomorrow: date, mail: ForecastMail) -> dict[s
 
 
 def render_forecast(
-    delivery: NotificationDelivery,
     *,
     prepared_at: datetime,
     report_context: dict[str, object],
+    stale: bool,
     mail: ForecastMail,
 ) -> dict[str, str]:
-    report = present_report(
-        report_context, prepared_at=prepared_at, missed_update=mail.missed_update
-    )
+    report = present_report(report_context, prepared_at=prepared_at, stale=stale)
     today, tomorrow = report.days
     if all(figure(day).gap == "missing" for day in report.days):
         rendered = render_no_forecast(report.plant_name, tomorrow.day, mail)

@@ -10,7 +10,9 @@ from django.utils import timezone
 from pyracast.forecasts.models import CollectionSchedule
 from pyracast.incidents.operations import save_incident
 from pyracast.notifications.jobs import process_notification
+from pyracast.notifications.mail import build_message
 from pyracast.notifications.models import NotificationDelivery
+from pyracast.notifications.preparation import prepare_delivery
 from pyracast.plants.models import Plant, PlantMethodFacts
 from tests.support.console_records import meter_and_calibration
 from tests.support.domain import NOW, System
@@ -134,6 +136,44 @@ def test_email_shows_both_days_from_the_latest_update(
     assert "Newer forecast data was not available." not in message.body
     sheet = attached_sheet(message)
     assert (sheet["C10"].value, sheet["C11"].value) == (110, 150)
+
+
+@pytest.mark.parametrize(
+    ("age", "kind", "stale"),
+    [
+        (timedelta(hours=26), "current", False),
+        (timedelta(hours=26, seconds=1), "saved_complete", True),
+    ],
+    ids=["at-26-hours", "after-26-hours"],
+)
+def test_email_marks_the_update_issue_as_saved_only_after_26_hours(
+    method_email: tuple[System, Plant, NotificationDelivery, PlantMethodFacts],
+    age: timedelta,
+    kind: str,
+    stale: bool,
+) -> None:
+    system, _, delivery, facts = method_email
+    CollectionSchedule.objects.create(
+        region=system.region,
+        times=["16:05"],
+        enabled=True,
+        effective_from=NOW,
+    )
+    update = NOW + timedelta(minutes=5)
+    selected = issue(facts, TOMORROW, update, 75, delay=timedelta(minutes=2))
+
+    assert prepare_delivery(delivery, selected.issued_at + age)
+    delivery.refresh_from_db()
+    assert delivery.method_issue_id == selected.pk
+    assert delivery.forecast_kind == kind
+    assert delivery.prepared_message is not None
+    message = build_message(delivery)
+    sentence = "Newer forecast data was not available."
+    assert (sentence in message.body) is stale
+    assert (sentence in delivery.prepared_message["html"]) is stale
+    assert (
+        any(value == sentence for row in attached_sheet(message).values for value in row) is stale
+    )
 
 
 @pytest.mark.parametrize("earlier", [timedelta(hours=1), timedelta(days=1)])

@@ -42,13 +42,6 @@ def method_waiting(delivery: NotificationDelivery, plant_id: int, now: datetime)
     )
 
 
-def missed_update(delivery: NotificationDelivery) -> bool:
-    issue = delivery.method_issue
-    if issue is None:
-        return False
-    return issue.slot_at != update_slot(delivery)
-
-
 def edition(delivery: NotificationDelivery) -> str | None:
     """The slot's plant-local clock when its day has more than one send: the slots already
     created and not ended unsent, with those the schedule can still create."""

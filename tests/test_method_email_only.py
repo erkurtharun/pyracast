@@ -133,16 +133,23 @@ def test_provider_data_cannot_supply_figures_without_an_issue(
 ) -> None:
     system, plant, deliveries, _ = morning_email
     snapshots = add_provider_data(system, plant)
-    totals = {
+    irradiance_totals = {
         value
         for snapshot in snapshots
         for payload in snapshot.forecastresult.daily_payloads.values()
-        for key in ("energy_mwh", "energy_kwh_m2")
-        if (value := payload.get(key)) is not None and value > 0
+        if (value := payload.get("energy_kwh_m2")) is not None
     }
-    assert totals
+    electrical_totals = {
+        value
+        for issuance in ForecastIssuance.objects.filter(plant=plant, snapshot__in=snapshots)
+        for payload in issuance.payloads.values()
+        for daily in (payload, payload.get("daylight") or {})
+        if (value := daily.get("energy_mwh")) is not None and value > 0
+    }
+    assert irradiance_totals
+    assert electrical_totals
     with override(language):
-        rendered_totals = {energy_number(total) for total in totals}
+        rendered_totals = {energy_number(total) for total in irradiance_totals | electrical_totals}
     for delivery in deliveries:
         delivery.language = language
         assert prepare_delivery(delivery, delivery.scheduled_for)

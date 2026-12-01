@@ -5,11 +5,13 @@ from zoneinfo import ZoneInfo
 
 from pyracast.notifications.mail import message_payload, render_message
 from pyracast.notifications.models import NotificationDelivery, PreparedMessageKind
-from pyracast.notifications.presentation import STALE_AFTER, report_summary
+from pyracast.notifications.presentation import report_summary
 from pyracast.notifications.reminder_slot import method_waiting, update_slot
 from pyracast.notifications.report_data import report_context, report_plant
 from pyracast.plants.issued_forecasts import issued_days
 from pyracast.plants.models import MethodIssue, Plant
+
+STALE_AFTER = timedelta(hours=26)
 
 
 @dataclass(frozen=True, slots=True)
@@ -42,13 +44,12 @@ def compose(
     )
     selection = days.get(tomorrow)
     issue = selection.issue if selection is not None else None
-    kind = (
-        PreparedMessageKind.UNAVAILABLE
-        if issue is None
-        else PreparedMessageKind.CURRENT
-        if now - issue.issued_at <= STALE_AFTER and issue.slot_at == update_slot(delivery)
-        else PreparedMessageKind.SAVED_COMPLETE
-    )
+    if issue is None:
+        kind = PreparedMessageKind.UNAVAILABLE
+    elif issue.slot_at != update_slot(delivery) or now - issue.issued_at > STALE_AFTER:
+        kind = PreparedMessageKind.SAVED_COMPLETE
+    else:
+        kind = PreparedMessageKind.CURRENT
     return PreparedForecast(issue, kind, report_context(delivery, days, plant=plant))
 
 
@@ -73,9 +74,13 @@ def _freeze(
     context = prepared.context
     tomorrow = cast(list[dict[str, object]], context["days"])[1]
     normal = cast(dict[str, object] | None, tomorrow["normal"])
-    payload: dict[str, object] = dict(
-        message_payload(render_message(delivery, context, prepared_at=prepared_at))
+    message = render_message(
+        delivery,
+        context,
+        prepared_at=prepared_at,
+        stale=prepared.kind == PreparedMessageKind.SAVED_COMPLETE,
     )
+    payload: dict[str, object] = dict(message_payload(message))
     payload["report_context"] = context
     delivery.prepared_message = payload
     delivery.forecast_kind = prepared.kind
