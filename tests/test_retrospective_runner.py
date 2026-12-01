@@ -27,12 +27,20 @@ from pyracast.orchestration.delivery_health import delivery_health
 from pyracast.orchestration.kinds import KINDS, QUEUES, WORKER_QUEUES, register_actors
 from pyracast.plants.models import CalibrationRun, MethodIssue, MountingType, PlantConfiguration
 from pyracast.trash import trash_region
-from tests.support.concurrency import committed_elsewhere
+from tests.support.concurrency import committed_elsewhere, paused_in
 from tests.support.domain import System
 from tests.support.metering import connect
 from tests.support.method_issues import enroll, fake_version, pending_slot, recorded_access
 from tests.support.rabbitmq import install_fake_rabbitmq
-from tests.support.retrospective import DAY, NOW, SLOT, TIMES, held_run, retrospective_plant
+from tests.support.retrospective import (
+    DAY,
+    NOW,
+    SLOT,
+    TIMES,
+    held_issue,
+    held_run,
+    retrospective_plant,
+)
 from tests.support.trash_operations import sibling, sibling_plant
 
 if TYPE_CHECKING:
@@ -160,6 +168,28 @@ def test_the_phase_yields_to_due_or_running_live_forecasts(
 
     assert dispatch_retrospective(actor) == int(not block)
     assert [call.args for call in actor.send.call_args_list] == ([] if block else [(unit.pk,)])
+
+
+def test_a_due_method_slot_keeps_priority_while_its_collection_is_waiting(
+    site: tuple[System, Plant, PlantMethodFacts],
+) -> None:
+    system, plant, facts = site
+    request_days(system, facts)
+    job = pending_slot(plant, NOW)
+    binding_id = plant.region.approved_binding_id
+    assert binding_id is not None
+    CollectionJob.objects.create(
+        binding_id=binding_id,
+        endpoint="forecasts",
+        scheduled_for=job.slot_at,
+        available_at=NOW + STEP,
+        target_date=job.slot_at.date(),
+        status="pending",
+    )
+    actor = MagicMock()
+
+    assert retrospective_runtime.dispatch_retrospective(actor) == 0
+    actor.send.assert_not_called()
 
 
 @pytest.mark.parametrize(("endpoint", "block"), [("forecasts", True), ("estimated_actuals", False)])
@@ -440,6 +470,43 @@ def test_overlapping_dispatchers_publish_and_reserve_only_one_unit(
     ]
 
 
+def test_dispatch_waits_for_the_head_claim_and_reserves_nothing(
+    monkeypatch: pytest.MonkeyPatch, site: tuple[System, Plant, PlantMethodFacts]
+) -> None:
+    from pyracast.background.deadlines import DISPATCH_RESERVATION
+
+    system, plant, facts = site
+    request = request_days(system, facts, times=TIMES)
+    earlier, head = request.units.order_by("slot_at")
+    first_actor = MagicMock()
+    assert retrospective_runtime.dispatch_retrospective(first_actor) == 1
+    first_actor.send.assert_called_once_with(head.pk)
+    monkeypatch.setattr(timezone, "now", lambda: NOW + DISPATCH_RESERVATION + STEP)
+    scope = retrospective_runtime.UnitScope(
+        head.pk, request.pk, plant.pk, system.region.pk, system.tenant.pk
+    )
+    actor = MagicMock()
+
+    lease, published = paused_in(
+        monkeypatch,
+        retrospective_runtime,
+        "take",
+        holder=lambda: retrospective_runtime._claim(scope),
+        other=lambda: retrospective_runtime.dispatch_retrospective(actor),
+        after=True,
+        require_blocking=True,
+    )
+
+    assert lease is not None
+    assert published == 0
+    actor.send.assert_not_called()
+    earlier.refresh_from_db()
+    assert earlier.dispatched_at is None
+    assert list(request.units.filter(status="running").values_list("pk", "lease_token")) == [
+        (head.pk, lease.token)
+    ]
+
+
 @pytest.mark.parametrize("blocker", ["live_job", "window"])
 def test_the_worker_yields_at_claim_without_spending_an_attempt(
     monkeypatch: pytest.MonkeyPatch, site: tuple[System, Plant, PlantMethodFacts], blocker: str
@@ -494,6 +561,39 @@ def test_claim_releases_the_reservation_whether_it_yields_or_takes_a_lease(
         assert (unit.status, unit.attempts, unit.lease_token) == ("running", 1, lease.token)
         assert unit.lease_expires_at is not None
         assert unit.lease_expires_at > NOW
+
+
+@pytest.mark.parametrize(
+    ("outcome", "reason"), [("not_computed", "attempts_exhausted"), ("already_there", "")]
+)
+def test_claim_clears_the_reservation_when_it_finishes_without_a_lease(
+    site: tuple[System, Plant, PlantMethodFacts], outcome: str, reason: str
+) -> None:
+    system, plant, facts = site
+    request = request_days(system, facts)
+    unit = request.units.get()
+    if reason == "attempts_exhausted":
+        request.units.update(
+            status="running", attempts=3, lease_token=uuid4(), lease_expires_at=NOW
+        )
+    else:
+        held_issue(facts, slot=unit.slot_at, day=unit.target_date)
+    assert retrospective_runtime.dispatch_retrospective(MagicMock()) == 1
+    assert request.units.get().dispatched_at == NOW
+    scope = retrospective_runtime.UnitScope(
+        unit.pk, request.pk, plant.pk, system.region.pk, system.tenant.pk
+    )
+
+    assert retrospective_runtime._claim(scope) is None
+
+    unit.refresh_from_db()
+    assert (unit.status, unit.outcome, unit.reason, unit.finished_at) == (
+        "done",
+        outcome,
+        reason,
+        NOW,
+    )
+    assert (unit.dispatched_at, unit.lease_token, unit.lease_expires_at) == (None, None, None)
 
 
 def test_postgresql_refuses_a_reservation_on_a_completed_unit(

@@ -110,9 +110,10 @@ health in Operations. Customer screens, APIs and email only read live rows.
 - The phase selects due pending or retry units and running units with expired leases from open
   requests on active, approved plants. Requests go oldest first, ties by request id. Within
   a request the newest target day and latest update time go first, ties by unit id.
-- A transaction-scoped advisory lock serializes the decision across dispatchers. It locks the
-  selected unit, checks PostgreSQL for quiet, and records `dispatched_at`. The id is sent after
-  commit. The phase checks no broker counts and sends at most one id per cycle.
+- A transaction-scoped advisory lock serializes the decision across dispatchers. The phase then
+  locks the selected unit, waiting for a claim in progress on it. It checks PostgreSQL for quiet
+  before recording `dispatched_at` and sends the id after commit. The phase checks no broker
+  counts and sends at most one id per cycle.
 - A held unit lease or a reservation less than five minutes old keeps another unit from being
   sent. Claim clears the reservation on yield, lease or completion. A completed unit cannot
   hold a reservation. Expiry allows redelivery.
@@ -135,4 +136,6 @@ health in Operations. Customer screens, APIs and email only read live rows.
 The PostgreSQL tests in `tests/test_retrospective_*.py` cover vintage and live method parity,
 period and authority, state constraints, lease reclaim, retry, and the read-only command.
 `tests/test_retrospective_runner.py` covers reservation and claim, update windows, live priority,
-concurrent dispatch and the shared worker.
+concurrent dispatch and the shared worker. Dispatch waits for the head claim and reserves nothing,
+a due method slot keeps priority while its collection is waiting, and claim clears the reservation
+when it finishes without a lease.

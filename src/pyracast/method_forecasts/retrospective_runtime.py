@@ -46,7 +46,7 @@ PUBLISH_LOCK = 0x50595254  # PostgreSQL advisory key "PYRT".
 
 def next_unit(now: datetime) -> int | None:
     return (
-        RetrospectiveUnit.objects.select_for_update(of=("self",), skip_locked=True)
+        RetrospectiveUnit.objects.select_for_update(of=("self",))
         .filter(
             active_plant("request__plant__"),
             Q(status__in=(UnitStatus.PENDING, UnitStatus.RETRY), available_at__lte=now)
