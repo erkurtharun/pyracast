@@ -1,6 +1,6 @@
 # Dispatcher scheduling and publishing cycle
 
-A single long-running `pyracast dispatch --loop` repeats six isolated phases: notifications, collection, method, calibration, retention and metering. The five publishing phases create due rows in PostgreSQL and send ready or lease-expired job ids to RabbitMQ. Each phase records its attempt, success, failure code, duration and published count in `DispatcherStatus` and logs `dispatch_phase_finished`. The health check and operations screens read the phase status.
+A single long-running `pyracast dispatch --loop` runs collection, method, notifications, calibration, retention and metering in that order each cycle. The five publishing phases create due rows in PostgreSQL and send ready or lease-expired job ids to RabbitMQ. Each phase records its attempt, success, failure code, duration and published count in `DispatcherStatus` and logs `dispatch_phase_finished`. The health check and operations screens read the phase status.
 
 ## Entry points
 
@@ -8,7 +8,7 @@ A single long-running `pyracast dispatch --loop` repeats six isolated phases: no
 - Cycle: `pyracast.orchestration.dispatcher.run`, with phases built from the job kinds of `orchestration.kinds` (`dispatcher.phases`).
 - Production actor: `deploy/compose.yaml` service `dispatcher` runs `pyracast dispatch --loop --poll-seconds 30 --heartbeat-file /tmp/dispatcher-heartbeat` (`restart: on-failure:5`, `stop_grace_period: 660s`, waits for healthy `postgres` and `rabbitmq`). Its healthcheck turns unhealthy when the heartbeat file is older than 300 s (60 s interval, 3 retries). `deploy/install-release.sh` stops it first, before the workers, api and web; `deploy/smoke.sh` runs one-shot `pyracast dispatch` in the api container while the dispatcher service is also running.
 - Development actor: `scripts/dev.py` role `dispatcher` runs `django dispatch --loop` and appends `--stop-file .dev/dispatcher.stop`.
-- Phase operations are `dispatch_notifications`, `dispatcher._collection` (collection and provider revalidation), `dispatch_method_issues`, `dispatch_calibrations`, `dispatcher._retention` (purge, purge warnings and the retention sweeps) and `dispatch_epias`.
+- Phase operations are `dispatcher._collection` (collection and provider revalidation), `dispatch_method_issues`, `dispatch_notifications`, `dispatch_calibrations`, `dispatcher._retention` (purge, purge warnings and the retention sweeps) and `dispatch_epias`.
 - Status write: `orchestration.dispatcher.record_dispatch_phase`. Readers (other flows): `orchestration.delivery_health` via `check_delivery_health` (run by `deploy/watchdog.py`) and via the admin Overview and Operations screens (`pyracast.platform_admin.read_models`), read-only `DispatcherStatusAdmin`.
 - Screen: none. No HTTP endpoint triggers or controls the dispatcher.
 
@@ -23,10 +23,10 @@ flowchart TD
     Broker --> Loop{"shutdown requested?"}
     Loop -->|yes| Close["finally: broker.close"]
     Loop -->|no| HB["heartbeat file touched when a queue-depth read answers"]
-    HB --> N["notifications: enqueue_due per schedule, publish pending reminder ids, then outbound mail"]
-    N --> C["collection: enqueue_due per region, publish pending job ids, then lease and publish due provider revalidations"]
+    HB --> C["collection: enqueue_due per region, publish pending job ids, then lease and publish due provider revalidations"]
     C --> S["method: schedule enrolled plants and publish after Solcast"]
-    S --> K["calibration: due checks and requested preparations, publish pending run ids"]
+    S --> N["notifications: enqueue_due per schedule, publish pending reminder ids, then outbound mail"]
+    N --> K["calibration: due checks and requested preparations, publish pending run ids"]
     K --> R["retention: purge_expired, warn_before_purge, then each sweep of retention.RETENTION"]
     R --> M["metering: settlement lookup, enqueue_due_epias_jobs, expire, publish pending ids"]
     M --> Done{"--loop?"}
@@ -108,7 +108,7 @@ flowchart TD
 
 ## Rules and invariants
 
-- Fixed phase order with email first, so provider, calibration or purge work never delays reminder publication within a cycle; a slow cycle still delays the next cycle's reminders. Outbound mail, which waits for a code in an open browser, is also published every 2 s between cycles; a failure there is logged (`mail_publication_failed`) and the wait goes on.
+- Due method jobs are created before reminders are published in the same cycle, and calibration, purge and metering follow reminder publication. A slow cycle still delays the next cycle's reminders. Outbound mail, which waits for a code in an open browser, is also published every 2 s between cycles; a failure there is logged (`mail_publication_failed`) and the wait goes on.
 - Publishing is not a state change: every cycle re-sends up to 100 oldest ready ids per queue, whether or not they are already queued, except mail, which is stamped `published_at` and re-sent after a minute, and provider revalidation, which sends every due account once with its lease. Delivery is at-least-once; workers deduplicate through `claim` leases. A queue at 1,000 messages receives nothing until it drains. The writes in the publishing steps are the metering expiry, the mail expiry and stamp, and the revalidation lease.
 - Ready means due (`available_at`) and waiting (`pending` or `retry`), or running or sending with an expired lease; collection also includes throttled retries whose provider cooldown was cleared. EPIAS jobs have no `retry` status.
 - The scheduler re-arms a stale forecast job of the latest slot unless its `last_error` is `quota_exhausted` (the binding's day bound) or `schedule_disabled`; those end the slot.

@@ -1,19 +1,30 @@
 from datetime import timedelta
+from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
+from django.core import mail
+from django.utils import timezone
+from dramatiq import Message
+from dramatiq.brokers.stub import StubBroker
 
 from pyracast.forecasts.models import CollectionJob, CollectionJobStatus, CollectionSchedule
 from pyracast.method_forecasts.models import MethodSlotJob, SlotStatus
+from pyracast.notifications import runtime
+from pyracast.notifications.jobs import process_notification
 from pyracast.notifications.models import NotificationDelivery
 from pyracast.notifications.preparation import prepare_delivery
+from pyracast.orchestration.dispatcher import phases
+from pyracast.orchestration.kinds import REMINDER, register_actors
 from pyracast.plants.models import Plant, PlantMethodFacts
+from pyracast.plants.operations import create_plant
+from pyracast.plants.parameters import PlantParameters
 from tests.support.domain import NOW, System
-from tests.support.method_email import TOMORROW, UPDATE_LEAD, issue, morning_sends
+from tests.support.method_email import SENDS, TOMORROW, UPDATE_LEAD, issue, morning_sends
 from tests.support.method_email import local_mail as local_mail
 from tests.support.method_issues import enroll
 from tests.support.notification_report_data import report_delivery
-from tests.support.notifications import SLOT
+from tests.support.notifications import SLOT, configured
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -24,6 +35,52 @@ def method_email(
 ) -> tuple[System, Plant, NotificationDelivery, PlantMethodFacts]:
     system, plant, delivery = report_delivery(monkeypatch, with_snapshot=False)
     return system, plant, delivery, enroll(system, plant, monkeypatch)
+
+
+def test_catch_up_cycle_schedules_method_update_before_publishing_reminder(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    system, schedule = configured()
+    schedule.times = ["09:00", "10:00"]
+    schedule.save(update_fields=("times",))
+    plant = create_plant(
+        system.member,
+        system.tenant.pk,
+        system.region.pk,
+        PlantParameters(name="Electrical plant", dc_capacity_mw=130, export_limit_mw=100),
+    )
+    facts = enroll(system, plant, monkeypatch, at=NOW)
+    CollectionSchedule.objects.create(
+        region=system.region, times=["08:50", "09:50"], enabled=True, effective_from=NOW
+    )
+    issue(facts, TOMORROW, NOW + timedelta(hours=1), 61)
+    assert not MethodSlotJob.objects.exists()
+    assert not NotificationDelivery.objects.exists()
+
+    send = SENDS[0]
+    now = send + timedelta(seconds=30)
+    monkeypatch.setattr(timezone, "now", lambda: now)
+    monkeypatch.setattr(runtime, "datetime", SimpleNamespace(now=lambda _: now))
+    broker = StubBroker()
+    actors = register_actors(broker)
+    for name, operation in phases(actors):
+        operation()
+        if name == "notifications":
+            break
+
+    delivery = NotificationDelivery.objects.get(schedule=schedule, scheduled_for=send)
+    queue = broker.queues[actors[REMINDER.actor].queue_name]
+    assert Message.decode(queue.get_nowait()).args == (delivery.pk,)
+    monkeypatch.setattr("pyracast.background.clock.time", SimpleNamespace(monotonic=lambda: 0.0))
+    process_notification(delivery.pk, now)
+
+    delivery.refresh_from_db()
+    assert delivery.prepared_message is None, f"Delivery prepared with {delivery.forecast_kind!r}"
+    assert MethodSlotJob.objects.filter(plant=plant, slot_at=send - UPDATE_LEAD).exists()
+    assert delivery.attempts == 0
+    assert delivery.available_at == now + timedelta(seconds=30)
+    assert mail.outbox == []
 
 
 @pytest.mark.parametrize("state", [None, "pending", "running", "retry"])

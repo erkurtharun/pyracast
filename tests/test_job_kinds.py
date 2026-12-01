@@ -53,9 +53,9 @@ def test_the_dispatcher_publishes_every_job_kind_in_exactly_one_stored_phase(
         operation()
 
     assert [name for name, _operation in phases] == [
-        "notifications",
         "collection",
         "method",
+        "notifications",
         "calibration",
         "retention",
         "metering",
