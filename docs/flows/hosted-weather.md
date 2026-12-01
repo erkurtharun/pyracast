@@ -7,6 +7,8 @@ Platform operators load Open-Meteo history for an active plant from the applicat
 - `pyracast load_weather_history --plant ID --from YYYY-MM-DD --until YYYY-MM-DDTHH:00Z [--dry-run] [--max-calls N]`.
 - `pyracast.hosted_weather.history.load_history` plans, fetches and reports a load.
   `store_series` validates and writes one fetched series.
+- The [shadow forecast worker](method-issues.md) uses the same store for target runs and recent
+  history refills. It selects rows from its access mode at the rounded plant point.
 
 ## Sequence
 

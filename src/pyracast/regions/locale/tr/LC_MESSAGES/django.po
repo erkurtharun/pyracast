@@ -477,6 +477,9 @@ msgstr "Menü"
 msgid "Metering"
 msgstr "Sayaç verileri"
 
+msgid "Shadow forecasts"
+msgstr "Gölge tahminler"
+
 msgid "Missed forecast email send times"
 msgstr "Kaçırılan tahmin e-postası gönderim saatleri"
 

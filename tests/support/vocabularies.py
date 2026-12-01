@@ -53,6 +53,8 @@ from pyracast.notifications.serializers import ReminderInput
 from pyracast.plants.approval import decide_review
 from pyracast.plants.models import (
     CalibrationRun,
+    MethodIssue,
+    MethodIssueStatus,
     PlantConfiguration,
     PlantEvent,
     PlantSubmission,
@@ -78,6 +80,7 @@ from tests.support.domain import NOW, make_system, provider_key
 from tests.support.epias_api import archive_source
 from tests.support.incident_calibration import incident
 from tests.support.metering import connected
+from tests.support.method_issues import SLOT, VERSION, enroll
 from tests.support.notifications import chosen, configured, ready
 from tests.support.plant_operations import make_plant, saved_actuals, snapshot_for
 
@@ -339,6 +342,21 @@ def _plant_event(monkeypatch: pytest.MonkeyPatch) -> models.Model:
     return PlantEvent.objects.filter(plant=make_plant(monkeypatch)[1]).earliest("pk")
 
 
+def _method_issue(monkeypatch: pytest.MonkeyPatch) -> models.Model:
+    system, plant = make_plant(monkeypatch)
+    return MethodIssue.objects.create(
+        plant=plant,
+        facts=enroll(system, plant, monkeypatch),
+        version=VERSION,
+        slot_at=SLOT,
+        target_date=SLOT.date(),
+        cutoff_at=SLOT,
+        issued_at=SLOT,
+        mode="paid",
+        status=MethodIssueStatus.METHOD_ERROR,
+    )
+
+
 def _plant_incident(monkeypatch: pytest.MonkeyPatch) -> models.Model:
     system, plant = make_plant(monkeypatch)
     return incident(system, plant, NOW - timedelta(hours=2), None)
@@ -431,6 +449,9 @@ STORED_VOCABULARIES = (
     StoredVocabulary(CalibrationRun, "last_error", _calibration_run, retired=("ValueError",)),
     StoredVocabulary(CalibrationRun, "assessment", _calibration_run),
     StoredVocabulary(PlantEvent, "action", _plant_event),
+    StoredVocabulary(MethodIssue, "version", _method_issue, published=False),
+    StoredVocabulary(MethodIssue, "mode", _method_issue, published=False),
+    StoredVocabulary(MethodIssue, "status", _method_issue, published=False),
     StoredVocabulary(PlantIncident, "kind", _plant_incident),
     StoredVocabulary(ReminderSchedule, "language", _reminder_schedule),
     StoredVocabulary(ReminderRecipient, "role", _reminder_recipient),

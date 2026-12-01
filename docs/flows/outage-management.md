@@ -93,6 +93,11 @@ sequenceDiagram
 
 ## Rules and invariants
 
+- [Shadow issues](method-issues.md) freeze the outage revisions known at the update slot and
+  apply them to the method's capped median steps. A DC derating uses the DC capacity the outage
+  was declared against. A record without figures reports unknown impact. Power is missing during
+  the affected intervals, and the scenario has an incomplete day with no energy total.
+
 - Lock order is Tenant, Region, Plant, incident row. The plant lock makes the application overlap check race-free; the exclusion constraint is only the backstop.
 - Intervals are half-open and touching periods are allowed. An open period overlaps everything that ends after its start, so one active outage blocks any new open one. Simultaneous faults share one period (`multiple`). Times must be aware, start not in the future, end no later than the server clock. A null capacity means unknown, never zero. `PUT` replaces all fields: omitted optional fields fall back to defaults (null capacities, empty notes, null `ends_at`).
 - Outage times are entered and shown on the plant's wall clock (the plant header states the zone); a time the plant zone skips is refused. Both roles need a current plant configuration to report an outage, and "reduced" capacity needs at least one value. Capacity inputs carry the ceilings of the configuration the server validates against; the status tag shows a translated label, with a warning tone for an active outage, and cancelled entries are collapsed.

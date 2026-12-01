@@ -84,6 +84,9 @@ sequenceDiagram
 
 ## Rules and invariants
 
+- The `method` phase and queue are checked with the other dispatcher phases and broker queues.
+  [Method status](method-issues.md) shows individual shadow jobs and issue outcomes.
+
 - Unhealthy phase: no row, `succeeded_at` null or older than `now - lag`, or non-empty `last_error`. A failed run keeps the earlier `succeeded_at`; a failed status write leaves the row to go stale. A phase that records `items_failed:<n>` is unhealthy.
 - Waiting work is `pending` or `retry` with `available_at` older than the lag for collections and reminders, and `pending` only for EPIAS jobs, which have no `retry` status. Interrupted is `running` or `sending` with an expired lease (a null lease on those statuses cannot be stored). A calibration run is overdue a lag after its claim may take it, and never before a lag after it started waiting (`available_at`, set at creation and at each requeue; null reads as its creation).
 - Failed and uncertain outcomes and delivery-shaped counters look back 24 hours by scheduled or finish time. A later success does not clear them.

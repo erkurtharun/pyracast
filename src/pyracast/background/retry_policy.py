@@ -24,4 +24,5 @@ class BackoffPolicy(RetryPolicy):
 # Collection and EPIAS jobs take their delays from the provider's answer and their windows.
 PROVIDER_JOB = RetryPolicy(max_attempts=3)
 CALIBRATION = RetryPolicy(max_attempts=3)
+METHOD_ISSUE = RetryPolicy(max_attempts=5)
 MAIL = BackoffPolicy(max_attempts=8, longest_delay=timedelta(minutes=30))

@@ -458,6 +458,32 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
         ("id", "plant_id"),
         "change_requests",
     ),
+    CompositeForeignKey(
+        "methodissue_configuration_plant_fk",
+        "plants_methodissue",
+        ("configuration_id", "plant_id"),
+        "plants_plantconfiguration",
+        ("id", "plant_id"),
+        ("plants", "0011_shadow_forecast_issues"),
+    ),
+    CompositeForeignKey(
+        "methodissue_facts_plant_fk",
+        "plants_methodissue",
+        ("facts_id", "plant_id"),
+        "plants_plantmethodfacts",
+        ("id", "plant_id"),
+        ("plants", "0011_shadow_forecast_issues"),
+    ),
+    _immutable(
+        "plants_plantmethodfacts",
+        "Recorded plant method facts",
+        ("plants", "0011_shadow_forecast_issues"),
+    ),
+    _immutable(
+        "plants_methodissue",
+        "Stored method issues",
+        ("plants", "0011_shadow_forecast_issues"),
+    ),
     _immutable(
         "forecasts_historicalreferenceimport",
         "Stored historical reference imports",

@@ -1445,6 +1445,7 @@ export interface components {
         DiagnosticStatusEnum: "suspected" | "normal" | "insufficient";
         /**
          * @description * `collection` - Collection
+         *     * `method` - Shadow forecasts
          *     * `notifications` - Notifications
          *     * `calibration` - Calibration
          *     * `retention` - Retention
@@ -1453,6 +1454,7 @@ export interface components {
          */
         DispatcherPhaseEnum:
             | "collection"
+            | "method"
             | "notifications"
             | "calibration"
             | "retention"

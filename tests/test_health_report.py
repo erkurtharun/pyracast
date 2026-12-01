@@ -329,6 +329,8 @@ def test_the_broker_section_reports_each_queue_and_its_counts_never_decide_healt
             "notifications.XQ": (0, 0),
             "epias": (0, 1),
             "epias.XQ": (5, 0),
+            "method": (2, 1),
+            "method.XQ": (0, 0),
         }
     )
     broker = Broker(channel)
@@ -344,10 +346,22 @@ def test_the_broker_section_reports_each_queue_and_its_counts_never_decide_healt
             "calibration": {"messages": 0, "consumers": 0, "dead_letters": 2, **declared},
             "notifications": {"messages": 1, "consumers": 1, "dead_letters": 0, **declared},
             "epias": {"messages": 0, "consumers": 1, "dead_letters": 5, **declared},
+            "method": {"messages": 2, "consumers": 1, "dead_letters": 0, **declared},
         },
     }
     assert all(passive for _, passive in channel.declared)
     assert broker.closed == 1
+
+
+def test_the_report_detects_when_shadow_forecast_dispatch_has_not_run(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    dispatched()
+    DispatcherStatus.objects.filter(phase="method").delete()
+
+    report, _ = printed(monkeypatch)
+
+    assert report["unhealthy_dispatch_phases"] == ["method"]
 
 
 @pytest.mark.parametrize("failure", ["configuration", "connection"])

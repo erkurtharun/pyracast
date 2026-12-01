@@ -460,6 +460,97 @@ class ForecastIssuance(models.Model):
         )
 
 
+class ForecastSeries(models.TextChoices):
+    SOLCAST = "solcast", "Solcast"
+    OPEN_BLEND_V2 = "open-blend-v2", "Open Blend v2"
+
+
+class MethodIssueStatus(models.TextChoices):
+    ISSUED = "issued", "Issued"
+    TOO_FEW_MEMBERS = "too_few_members", "Too few members"
+    SHORT_METER_HISTORY = "short_meter_history", "Short meter history"
+    SHORT_ANALOG_HISTORY = "short_analog_history", "Short analog history"
+    MISSING_HOURS = "missing_hours", "Missing hours"
+    NO_CONFIGURATION = "no_configuration", "No configuration"
+    UNSUPPORTED_MOUNTING = "unsupported_mounting", "Unsupported mounting"
+    FACTS_INCOMPLETE = "facts_incomplete", "Incomplete plant facts"
+    METHOD_ERROR = "method_error", "Method error"
+    ATTEMPTS_EXHAUSTED = "attempts_exhausted", "Attempts exhausted"
+
+
+class PlantMethodFacts(models.Model):
+    plant = models.ForeignKey(Plant, on_delete=models.PROTECT)
+    revision = models.PositiveIntegerField()
+    altitude_m = models.FloatField()
+    history_from = models.DateField()
+    facts = models.JSONField()
+    recorded_at = models.DateTimeField()
+    actor = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
+    reason = models.TextField()
+
+    class Meta:
+        constraints = (
+            models.UniqueConstraint(
+                fields=("plant", "revision"), name="plantmethodfacts_revision_uniq"
+            ),
+            models.UniqueConstraint(fields=("id", "plant"), name="plantmethodfacts_id_plant_uniq"),
+        )
+
+
+class MethodIssue(models.Model):
+    plant = models.ForeignKey(Plant, on_delete=models.PROTECT)
+    configuration = models.ForeignKey(PlantConfiguration, null=True, on_delete=models.PROTECT)
+    facts = models.ForeignKey(PlantMethodFacts, on_delete=models.PROTECT)
+    version = models.CharField(
+        max_length=30,
+        choices=((ForecastSeries.OPEN_BLEND_V2.value, ForecastSeries.OPEN_BLEND_V2.label),),
+    )
+    slot_at = models.DateTimeField()
+    target_date = models.DateField()
+    cutoff_at = models.DateTimeField()
+    issued_at = models.DateTimeField()
+    mode = models.CharField(max_length=4, choices=(("paid", "Paid"), ("free", "Free")))
+    status = models.CharField(max_length=30, choices=MethodIssueStatus)
+    payloads = models.JSONField(null=True)
+    outage_scenarios = models.JSONField(null=True)
+    steps = models.JSONField(null=True)
+    inputs = models.JSONField(default=dict)
+    diagnostics = models.JSONField(default=dict)
+
+    class Meta:
+        constraints = (
+            models.UniqueConstraint(
+                fields=("plant", "version", "slot_at", "target_date"),
+                name="methodissue_slot_day_uniq",
+            ),
+            choices_check("status", MethodIssueStatus),
+            models.CheckConstraint(
+                condition=Q(version__in=[ForecastSeries.OPEN_BLEND_V2]),
+                name="methodissue_version_chk",
+            ),
+            models.CheckConstraint(
+                condition=Q(mode__in=["paid", "free"]), name="methodissue_mode_chk"
+            ),
+            models.CheckConstraint(
+                condition=Q(issued_at__gte=F("slot_at")), name="methodissue_issued_at_chk"
+            ),
+            models.CheckConstraint(
+                condition=Q(
+                    status=MethodIssueStatus.ISSUED,
+                    configuration__isnull=False,
+                    payloads__isnull=False,
+                    outage_scenarios__isnull=False,
+                    steps__isnull=False,
+                )
+                | (
+                    ~Q(status=MethodIssueStatus.ISSUED)
+                    & Q(payloads__isnull=True, outage_scenarios__isnull=True, steps__isnull=True)
+                ),
+                name="methodissue_payload_chk",
+            ),
+        )
+
+
 class PlantEvent(models.Model):
     plant = models.ForeignKey(Plant, on_delete=models.PROTECT)
     actor = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.PROTECT)

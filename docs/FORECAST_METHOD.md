@@ -87,6 +87,12 @@ use NaN for missing data. Diagnostics give the members' levels and run times, th
 eligible analog hours and the number of meter days through D−2. The `blend_mwh` diagnostic sums
 the day's finite hard-blend values during daylight and is `None` when no daylight hour has one.
 
+## In the product
+
+The [shadow forecast job](flows/method-issues.md) prepares weather and meter history held at an
+enrolled plant's update slot. The worker invokes each registered version and retains its result
+for the next two local days.
+
 ## Parity and budget
 
 The synthetic fixture covers full and missing members, partial slot-day meter and short history.
