@@ -69,7 +69,7 @@ invocation. Customer screens, APIs and email do not read retrospective rows.
 | Calculation refuses a unit | Record the reason on the unit and leave the issue table untouched. |
 | Transient failure | Allow up to three attempts, then complete the unit with `attempts_exhausted`. |
 | Lease lost before completion | Leave data untouched. |
-| Plant trashed, region under review or request closed at claim or completion | Leave data untouched. |
+| Plant trashed, region not approved or request closed at claim or completion | Leave data untouched. |
 | Command run by a user without active platform administrator access, or plant missing or inactive | Exit with code 2. |
 | Missing required dates, dates outside the period or reversed, invalid times, or too many combinations in the command | Exit with code 2. |
 | Retrospective mode combined with input export, or date or time options used without retrospective mode | Exit with code 2. |
