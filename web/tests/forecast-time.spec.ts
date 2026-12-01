@@ -2,6 +2,7 @@ import type { Locator } from "@playwright/test";
 import { expect, test, type Page } from "./support/test";
 import { mockApi, region } from "./support/workspace";
 import { messages } from "../src/i18n/messages";
+import { publishedForecast } from "./support/forecast-series";
 
 const fetches = [
     { forecast_id: 12, fetched_at: "2026-11-10T14:00:00Z", energy: 11.25 },
@@ -298,6 +299,58 @@ test("a time only the irradiance view lists is refused by the generation view, w
     await expect(times).toHaveValue("13");
     await expect(controls.getByText("Manual", { exact: true })).toBeVisible();
     expect(sent(false).at(-1)).toBe("13");
+});
+
+test("a refused forecast time falls back to the published forecast without a time picker", async ({
+    page,
+}) => {
+    const forecast = await openForecast(page, "2026-11-11");
+    await page
+        .getByRole("button", {
+            name: "Irradiance forecast",
+            exact: true,
+        })
+        .click();
+    await forecast.times.selectOption("13");
+    await expect(forecast.times).toHaveValue("13");
+    const attempts: (string | null)[] = [];
+    await page.route("**/plants/21/forecast/**", (route) => {
+        const choice = new URL(route.request().url()).searchParams.get(
+            "forecast_id",
+        );
+        attempts.push(choice);
+        return choice
+            ? route.fulfill({
+                  status: 400,
+                  json: {
+                      code: "invalid_request",
+                      message: "Check the highlighted values and try again.",
+                      fields: {
+                          forecast_id:
+                              "Choose one of this day's forecast times.",
+                      },
+                  },
+              })
+            : route.fulfill({ json: publishedForecast(60) });
+    });
+    await page
+        .getByRole("button", {
+            name: "Generation forecast",
+            exact: true,
+        })
+        .click();
+    await expect(forecast.panel.locator(".stat strong")).toHaveText(
+        "12.00 MWh",
+    );
+    expect(attempts).toEqual(["13", null]);
+    await expect(forecast.times).toHaveCount(0);
+    await expect(forecast.controls.getByText("Back to automatic")).toHaveCount(
+        0,
+    );
+    await page
+        .getByRole("button", { name: "Irradiance forecast", exact: true })
+        .click();
+    await showsAutomatic(forecast.controls, forecast.times);
 });
 
 test("the irradiance view sends the chosen time and leaving the date returns to Automatic", async ({

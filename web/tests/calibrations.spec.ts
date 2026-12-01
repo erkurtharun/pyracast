@@ -11,6 +11,11 @@ import {
 } from "./support/workspace";
 import { errorBody } from "./support/errors";
 import type { components } from "../src/lib/schema";
+import {
+    methodDate,
+    mockPublishedForecast,
+    plantPath,
+} from "./support/forecast-series";
 
 type Schemas = components["schemas"];
 
@@ -46,6 +51,7 @@ const automation = (
     fields: Mock<Schemas["CalibrationAutomationOutput"]> = {},
 ) =>
     answer("CalibrationAutomationOutput", {
+        calibration_scope: "forecasts_and_satellite_data",
         enabled: false,
         authorized: false,
         configuration_id: 31,
@@ -56,6 +62,67 @@ const automation = (
         last_attempt: null,
         ...fields,
     });
+
+for (const role of ["admin", "viewer"] as const) {
+    for (const language of ["en", "tr"] as const) {
+        const tr = language === "tr";
+        const tab = tr ? "Kalibrasyon" : "Calibration";
+        const history = tr ? "Kalibrasyonlar" : "Calibrations";
+        const forecast = tr ? "Üretim tahmini" : "Generation forecast";
+
+        async function setup(
+            page: Page,
+            scope: Schemas["CalibrationScopeEnum"],
+        ) {
+            await page.clock.setFixedTime(new Date("2026-11-10T12:00:00Z"));
+            await mockPublishedForecast(page, language);
+            await page.route("**/api/tenants/", (route) =>
+                route.fulfill({
+                    json: paged([
+                        tenantRow({ id: 1, name: "Sunfield Energy", role }),
+                    ]),
+                }),
+            );
+            await routeAutomation(page, { calibration_scope: scope });
+        }
+
+        test(`the ${role} can open calibration when today's forecast uses it in ${language}`, async ({
+            page,
+        }) => {
+            await setup(page, "forecasts_and_satellite_data");
+            await page.goto(`${plantPath}/forecast/?date=${methodDate}`);
+            await page.getByRole("button", { name: tab, exact: true }).click();
+            await expect(
+                page.getByRole("heading", { name: history, exact: true }),
+            ).toBeVisible();
+            await expect(page).toHaveURL(`${plantPath}/calibration/`);
+        });
+
+        test(`the ${role} sees no calibration tab once today's published forecasts bypass it in ${language}`, async ({
+            page,
+        }) => {
+            await setup(page, "satellite_data");
+            await page.goto(`${plantPath}/forecast/`);
+            await expect(
+                page.getByRole("heading", { name: forecast, exact: true }),
+            ).toBeVisible();
+            await expect(
+                page.getByRole("button", { name: tab, exact: true }),
+            ).toHaveCount(0);
+        });
+
+        test(`a calibration bookmark opens the forecast for the ${role} in ${language}`, async ({
+            page,
+        }) => {
+            await setup(page, "satellite_data");
+            await page.goto(`${plantPath}/calibration/`);
+            await expect(
+                page.getByRole("heading", { name: forecast, exact: true }),
+            ).toBeVisible();
+            await expect(page).toHaveURL(`${plantPath}/forecast/`);
+        });
+    }
+}
 
 const inForce = (calibration_id: number | null) => ({
     activation_id: 3,

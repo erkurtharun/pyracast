@@ -324,6 +324,7 @@ export async function mockApi(
             if (method === "PATCH")
                 automationEnabled = route.request().postDataJSON().enabled;
             data = answer("CalibrationAutomationOutput", {
+                calibration_scope: "forecasts_and_satellite_data",
                 enabled: automationEnabled,
                 authorized: automationEnabled,
                 configuration_id: 31,

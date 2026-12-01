@@ -3,6 +3,12 @@ import { accessibilityViolations } from "./support/accessibility";
 import type { components } from "../src/lib/schema";
 import { errorBody } from "./support/errors";
 import {
+    methodComparison,
+    methodDate,
+    mockPublishedForecast,
+    plantPath,
+} from "./support/forecast-series";
+import {
     answer,
     mockApi,
     paged,
@@ -332,6 +338,62 @@ async function fits(page: Page, name: string, audit: boolean) {
                     row.open = states[index] ?? false;
             });
         }, openStates);
+    }
+}
+
+for (const width of [320, 390, 768, 1440]) {
+    for (const language of ["en", "tr"] as const) {
+        const tr = language === "tr";
+        test(`the published forecast and comparison fit ${language} at ${width}px`, async ({
+            page,
+        }, testInfo) => {
+            await page.setViewportSize({ width, height: 844 });
+            await page.clock.setFixedTime(new Date("2026-11-12T12:00:00Z"));
+            await mockPublishedForecast(page, language);
+            await page.route("**/plants/21/performance/**", (route) =>
+                route.fulfill({ json: methodComparison() }),
+            );
+            await page.goto(`${plantPath}/forecast/?date=${methodDate}`);
+            const chart = page.getByRole("img", {
+                name: tr ? "Ortalama güç (MW)" : "Average power (MW)",
+            });
+            await expect(chart).toBeVisible();
+            await fits(page, "Forecast", width === 390);
+            if (width === 390 || width === 1440) {
+                await page.screenshot({
+                    path: testInfo.outputPath(
+                        `forecast-${language}-${width}.png`,
+                    ),
+                    fullPage: true,
+                });
+            }
+            await page
+                .getByRole("button", {
+                    name: tr ? "Üretim" : "Production",
+                    exact: true,
+                })
+                .click();
+            await page
+                .getByRole("button", {
+                    name: tr ? "Karşılaştırma" : "Comparison",
+                    exact: true,
+                })
+                .click();
+            await expect(
+                page.getByRole("row", {
+                    name: tr ? /^11 Kasım 2026/ : /^11 Nov 2026/,
+                }),
+            ).toBeVisible();
+            await fits(page, "Comparison", width === 390);
+            if (width === 390 || width === 1440) {
+                await page.screenshot({
+                    path: testInfo.outputPath(
+                        `comparison-${language}-${width}.png`,
+                    ),
+                    fullPage: true,
+                });
+            }
+        });
     }
 }
 

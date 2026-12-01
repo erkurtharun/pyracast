@@ -10,6 +10,7 @@ import {
 } from "./support/workspace";
 import type { components } from "../src/lib/schema";
 import { errorBody } from "./support/errors";
+import { methodComparison } from "./support/forecast-series";
 
 type PerformanceDay = Mock<components["schemas"]["PerformanceDay"]>;
 
@@ -39,6 +40,28 @@ async function openComparison(
         }),
     });
 }
+
+test("comparison keeps the published forecast beside actual production", async ({
+    page,
+}) => {
+    await page.clock.setFixedTime(new Date("2026-11-12T12:00:00Z"));
+    await mockApi(page);
+    await page.route("**/plants/21/performance/**", (route) =>
+        route.fulfill({ json: methodComparison() }),
+    );
+    const comparison = await openComparison(page);
+    await expect(comparison.getByRole("table").locator("tbody tr")).toHaveCount(
+        2,
+    );
+    const row = comparison.getByRole("row", { name: /^11 Nov 2026/ });
+    await expect(row.getByRole("cell")).toHaveText([
+        "11 Nov 2026",
+        "Compared",
+        "10.00",
+        "12.00",
+        "2.00",
+    ]);
+});
 
 test("available satellite data days appear without empty grid rows", async ({
     page,
