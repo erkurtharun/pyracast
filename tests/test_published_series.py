@@ -1,5 +1,6 @@
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, date, datetime, timedelta
+from importlib.util import find_spec
 
 import pytest
 from django.db import DatabaseError, IntegrityError, connection, connections, transaction
@@ -20,16 +21,16 @@ METHOD = ForecastSeries.OPEN_BLEND_V2
 
 
 def test_method_series_names_match_the_registered_versions() -> None:
-    assert set(ForecastSeries.values) - {SOLCAST} == (set(VERSIONS) or {VERSION})
+    expected = {VERSION} if find_spec("pyracast.forecast_method.method") is None else set(VERSIONS)
+    assert set(ForecastSeries.values) - {SOLCAST} == expected
 
 
 def test_publication_history_picks_the_latest_applicable_row_per_plant_and_day(
     monkeypatch: pytest.MonkeyPatch, django_assert_num_queries: DjangoAssertNumQueries
 ) -> None:
     from pyracast.plants.issued_forecasts import published_series_by_day
-    from pyracast.plants.published_series import published_series
-
     from pyracast.plants.models import PublishedSeries
+    from pyracast.plants.published_series import published_series
 
     system, plant = neutral_plant(monkeypatch)
     other = sibling_plant(system)
@@ -58,6 +59,7 @@ def test_publication_history_picks_the_latest_applicable_row_per_plant_and_day(
     rollback = TODAY + timedelta(days=1)
     record(plant, SOLCAST, rollback, RECORDED + timedelta(hours=1))
     record(plant, METHOD, rollback, RECORDED - timedelta(hours=1))
+    record(plant, METHOD, later + timedelta(days=1), RECORDED + timedelta(hours=2))
     with django_assert_num_queries(1):
         days = published_series_by_day(plant.pk, before, later)
     assert days == {
@@ -68,6 +70,14 @@ def test_publication_history_picks_the_latest_applicable_row_per_plant_and_day(
         later: SOLCAST,
     }
     assert days == {day: published_series(plant.pk, day) for day in days}
+    with django_assert_num_queries(1):
+        clamped = published_series_by_day(plant.pk, rollback, later)
+    assert clamped == {
+        day: published_series(plant.pk, day)
+        for day in (
+            rollback + timedelta(days=offset) for offset in range((later - rollback).days + 1)
+        )
+    }
     with django_assert_num_queries(0):
         assert published_series_by_day(plant.pk, later, before) == {}
 
@@ -110,9 +120,8 @@ def test_publication_is_immutable_and_requires_a_known_series(
 def test_publication_inserted_during_a_snapshot_is_visible_on_the_next_read(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from pyracast.plants.published_series import published_series
-
     from pyracast.plants.models import PublishedSeries
+    from pyracast.plants.published_series import published_series
 
     system, plant = neutral_plant(monkeypatch)
 

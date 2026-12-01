@@ -1,3 +1,4 @@
+from collections import defaultdict
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 
@@ -45,9 +46,12 @@ def method_days(plant_id: int, first: date, last: date, now: datetime) -> dict[d
     }
     if not days:
         return days
-    applicable = Q()
+    days_by_series: defaultdict[ForecastSeries, list[date]] = defaultdict(list)
     for day, selection in days.items():
-        applicable |= Q(target_date=day, version=selection.series)
+        days_by_series[selection.series].append(day)
+    applicable = Q()
+    for series, target_dates in days_by_series.items():
+        applicable |= Q(version=series, target_date__in=target_dates)
     issues = (
         _eligible_issues(plant_id, now)
         .filter(applicable)

@@ -64,7 +64,7 @@ worker locks the tenant, region, plant and job before claiming or writing an iss
   clears its rendered message. The tenant, region and plant are locked while the command checks
   the operator, reminders and issues and writes the record.
 - Publishing a method series requires eligible paid issues for both local days after one of the
-  two latest slots. Selecting the series already effective on the first day is refused. Use
+  two latest slots. Selecting the series already in force from the first day onward is refused. Use
   `--series solcast --now` for a rollback effective today. Earlier dates retain the previously
   recorded series. The command exits with 1 on refusal and 2 for invalid arguments, missing
   authority or a busy plant.

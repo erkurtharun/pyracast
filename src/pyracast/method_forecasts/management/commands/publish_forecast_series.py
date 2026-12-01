@@ -12,7 +12,7 @@ from pyracast.accounts.models import Tenant
 from pyracast.notifications.models import NotificationDelivery
 from pyracast.plants.issued_forecasts import day_issue
 from pyracast.plants.models import ForecastSeries, Plant, PublishedSeries
-from pyracast.plants.published_series import published_series
+from pyracast.plants.published_series import published_series_by_day
 from pyracast.regions.models import Region
 
 from ...assemble import canonical_json
@@ -56,6 +56,14 @@ def _ready(plant_id: int, series: ForecastSeries, now: datetime, zone: ZoneInfo)
     return False
 
 
+def _effective_series_from(plant_id: int, first_day: date) -> dict[date, ForecastSeries]:
+    newest: date | None = PublishedSeries.objects.filter(plant_id=plant_id).aggregate(
+        latest_day=Max("first_day")
+    )["latest_day"]
+    last_day = max(first_day, newest or first_day)
+    return published_series_by_day(plant_id, first_day, last_day)
+
+
 def _publish(
     plant: Plant, username: str, series: ForecastSeries, reason: str, immediate: bool
 ) -> dict[str, object]:
@@ -76,9 +84,9 @@ def _publish(
             zone = ZoneInfo(region.timezone)
             today = now.astimezone(zone).date()
             first_day = today if immediate else _first_unprepared_day(plant, today)
-            previous = published_series(plant.pk, first_day)
-            if previous is series:
-                raise CommandError("That series is already in force on the first day.")
+            current = _effective_series_from(plant.pk, first_day)
+            if all(effective is series for effective in current.values()):
+                raise CommandError("That series is already in force from the first day onward.")
             if series is not ForecastSeries.SOLCAST and not _ready(plant.pk, series, now, zone):
                 raise CommandError(
                     "Both forecast days need paid issues from one of the two latest slots."
@@ -95,7 +103,7 @@ def _publish(
         if not isinstance(error.__cause__, LockNotAvailable):
             raise
         raise CommandError("The plant is busy. Try again.", returncode=2) from None
-    return {**publication_record(row), "previous_series": previous}
+    return {**publication_record(row), "previous_series": current[first_day]}
 
 
 class Command(BaseCommand):

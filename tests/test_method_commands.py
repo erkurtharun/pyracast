@@ -173,6 +173,7 @@ def test_status_refuses_invalid_arguments_and_has_an_empty_initial_report(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     system, plant = neutral_plant(monkeypatch)
+    monkeypatch.setattr(timezone, "now", lambda: SLOT)
     scope = ("--username", system.admin.username, "--plant-id", str(plant.pk))
     for args, message in (
         (("--slots", "0"), "positive"),
@@ -203,7 +204,7 @@ def test_status_refuses_invalid_arguments_and_has_an_empty_initial_report(
     from pyracast.plants.models import PublishedSeries
 
     assert not PublishedSeries.objects.filter(plant=plant).exists()
-    today = timezone.localtime(timezone.now(), timezone=ZoneInfo(system.region.timezone)).date()
+    today = SLOT.astimezone(ZoneInfo(system.region.timezone)).date()
     assert json.loads(output.getvalue()) == {
         "facts_revision": None,
         "slots": [],

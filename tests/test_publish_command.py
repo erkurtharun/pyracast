@@ -220,6 +220,111 @@ def test_rollback_to_solcast_preserves_the_days_before_today(
     assert published_series(plant.pk, today) == "solcast"
 
 
+def test_immediate_rollback_cancels_a_method_publication_after_reminder_preparation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pyracast.plants.models import PublishedSeries
+    from pyracast.plants.published_series import published_series
+
+    system, plant, delivery = report_delivery(monkeypatch)
+    monkeypatch.setattr(timezone, "now", lambda: SLOT)
+    today = SLOT.date()
+    tomorrow = today + timedelta(days=1)
+    PublishedSeries.objects.create(
+        plant=plant,
+        series=VERSION,
+        first_day=tomorrow,
+        recorded_at=SLOT - timedelta(hours=1),
+        actor=system.admin,
+        reason="Start publishing the method tomorrow",
+    )
+    assert prepare_delivery(delivery, SLOT)
+    delivery.refresh_from_db()
+    assert delivery.prepared_at == SLOT
+    prepared = delivery.prepared_message
+    assert prepared is not None
+    assert prepared["report_context"]["days"][1]["date"] == tomorrow.isoformat()
+    assert published_series(plant.pk, tomorrow) == VERSION
+
+    result = publish(plant, system.admin.username, "solcast", "--now")
+
+    row_id = result["id"]
+    assert isinstance(row_id, int)
+    row = PublishedSeries.objects.get(pk=row_id)
+    assert row.first_day == today
+    assert result["previous_series"] == "solcast"
+    assert published_series(plant.pk, tomorrow) == "solcast"
+
+
+def test_method_publication_cancels_a_scheduled_rollback(
+    monkeypatch: pytest.MonkeyPatch, publishing_plant: tuple[System, Plant]
+) -> None:
+    from pyracast.plants.models import PublishedSeries
+    from pyracast.plants.published_series import published_series
+
+    system, plant = publishing_plant
+    facts = enroll(system, plant, monkeypatch)
+    pending_slot(plant, SLOT)
+    pair(plant, facts, SLOT)
+    today = SLOT.date()
+    tomorrow, rollback = (today + timedelta(days=offset) for offset in (1, 2))
+    PublishedSeries.objects.create(
+        plant=plant,
+        series=VERSION,
+        first_day=today,
+        recorded_at=SLOT - timedelta(hours=2),
+        actor=system.admin,
+        reason="Start publishing the method",
+    )
+    PublishedSeries.objects.create(
+        plant=plant,
+        series="solcast",
+        first_day=rollback,
+        recorded_at=SLOT - timedelta(hours=1),
+        actor=system.admin,
+        reason="Schedule a rollback",
+    )
+    assert published_series(plant.pk, rollback) == "solcast"
+
+    result = publish(plant, system.admin.username)
+
+    assert result["first_day"] == tomorrow.isoformat()
+    assert result["previous_series"] == VERSION
+    assert published_series(plant.pk, rollback) == VERSION
+
+
+def test_immediate_rollback_refuses_when_solcast_is_already_in_force(
+    publishing_plant: tuple[System, Plant],
+) -> None:
+    from pyracast.plants.models import PublishedSeries
+
+    system, plant = publishing_plant
+    with pytest.raises(CommandError, match="from the first day onward") as refused:
+        publish(plant, system.admin.username, "solcast", "--now")
+    assert refused.value.returncode == 1
+    assert not PublishedSeries.objects.filter(plant=plant).exists()
+
+
+def test_publication_refuses_when_the_method_is_already_in_force(
+    publishing_plant: tuple[System, Plant],
+) -> None:
+    from pyracast.plants.models import PublishedSeries
+
+    system, plant = publishing_plant
+    row = PublishedSeries.objects.create(
+        plant=plant,
+        series=VERSION,
+        first_day=SLOT.date() + timedelta(days=1),
+        recorded_at=SLOT - timedelta(hours=1),
+        actor=system.admin,
+        reason="Start publishing the method tomorrow",
+    )
+    with pytest.raises(CommandError, match="from the first day onward") as refused:
+        publish(plant, system.admin.username)
+    assert refused.value.returncode == 1
+    assert list(PublishedSeries.objects.filter(plant=plant)) == [row]
+
+
 def test_a_busy_plant_refuses_to_publish(
     publishing_plant: tuple[System, Plant],
 ) -> None:
