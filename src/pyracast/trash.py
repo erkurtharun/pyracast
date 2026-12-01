@@ -291,10 +291,10 @@ def _purge_region(region: Region, plants: list[Plant], budget: _Budget) -> None:
         .order_by("pk")
         .values_list("pk", flat=True)
     )
-    for plant in plants:
-        _purge_plant(plant, budget)
     _delete(DeliveryRecipient.objects.filter(delivery__schedule__region=region), budget)
     _delete(NotificationDelivery.objects.filter(schedule__region=region), budget)
+    for plant in plants:
+        _purge_plant(plant, budget)
     _delete(ReminderRecipientTie.objects.filter(recipient__schedule__region=region), budget)
     _delete(ReminderRecipient.objects.filter(schedule__region=region), budget)
     _delete(ReminderMemberRole.objects.filter(schedule__region=region), budget)

@@ -28,6 +28,7 @@ class ReportDay:
     has_outage: bool
     intervals: tuple[ReportInterval, ...]
     outage_status: str | None = None
+    method: bool = False
 
 
 @dataclass(frozen=True)
@@ -145,6 +146,7 @@ def _day(
     *,
     electrical: bool,
     outage_status: str | None,
+    method: bool,
 ) -> ReportDay:
     unit = "mwh" if electrical else "kwh_m2"
     summary, alternative = report_summary(normal), report_summary(outage)
@@ -159,6 +161,7 @@ def _day(
         has_outage=outage is not None,
         intervals=_intervals(normal, outage, electrical=electrical),
         outage_status=outage_status,
+        method=method,
     )
 
 
@@ -178,6 +181,7 @@ def present_report(
             cast(dict[str, object] | None, row["outage"]) if electrical else None,
             electrical=electrical,
             outage_status=cast(str | None, row.get("outage_status")),
+            method="series" in row,
         )
         for row, irradiance in zip(
             cast(list[dict[str, object]], context["days"]), results, strict=True

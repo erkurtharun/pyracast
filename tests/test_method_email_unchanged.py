@@ -92,6 +92,7 @@ def test_email_bytes_stay_the_same_when_both_days_use_solcast(
         delivery.refresh_from_db()
         assert getattr(delivery, "method_issue_id", None) is None
         assert delivery.prepared_message is not None
+        assert delivery.prepared_at is not None
         message = dict(delivery.prepared_message)
         archive = _archive(message.pop("attachment_base64"))
         captured[slot.isoformat()] = {

@@ -61,6 +61,10 @@ sequenceDiagram
 | `forecasts_requestattempt` | R | Provider requests per binding and UTC day over seven days |
 | RabbitMQ queues | R | Message, consumer and dead-letter counts per work queue (`background.broker.queue_states`) |
 
+For a reminder with a published method forecast for tomorrow, the same counters use `current` for
+the latest update at or before the send, `saved_complete` for an older issue and `unavailable` when
+there is no eligible issue. `saved_partial` applies to Solcast snapshots.
+
 ## Authorization
 
 - Command and watchdog: no application check. Access is shell or Docker access on the host.

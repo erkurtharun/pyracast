@@ -40,6 +40,7 @@ def test_workbook_matches_the_published_issue_before_the_next_update_completes(
         assert selection is not None
         assert selection.issue == expected
         assert report["days"][index].get("issue_id") == expected.pk
+        assert selection.issue.payloads is not None
         normal = selection.issue.payloads["60"]
         day = datetime.combine(expected.target_date, datetime.min.time())
         starts = [i for i, cell in enumerate(sheet["A"], 1) if cell.value == day]
@@ -83,10 +84,18 @@ def test_workbook_matches_the_published_issue_before_the_next_update_completes(
     assert second.prepared_message is not None
     row = second.prepared_message["report_context"]["days"][1]
     assert row["issue_id"] == later.pk
+    assert later.payloads is not None
     assert row["normal"] == later.payloads["60"]
     sheet = attached_sheet(build_message(second))
     assert sheet["C11"].value == 100
     assert sheet["D11"].value == 184
+    block = max(
+        index
+        for index, cell in enumerate(sheet["A"], 1)
+        if cell.value == datetime.combine(TOMORROW, datetime.min.time())
+    )
+    assert [sheet.cell(block + offset, 3).value for offset in (2, 3)] == [50, 50]
+    assert [sheet.cell(block + offset, 4).value for offset in (2, 3)] == [92, 92]
 
 
 @pytest.mark.parametrize("own_issue", [True, False])
@@ -130,5 +139,9 @@ def test_later_update_inside_grace_does_not_replace_the_send_slots_issue(
     assert row.get("issue_id") == preferred.pk
     assert delivery.forecast_kind == ("current" if own_issue else "saved_complete")
     message = build_message(delivery)
-    assert ("Newer forecast data was not available." in message.body) is not own_issue
-    assert attached_sheet(message)["C11"].value == 120
+    note = "Newer forecast data was not available."
+    assert (note in message.body) is not own_issue
+    assert ("10:01" if own_issue else "09:01") in message.body
+    sheet = attached_sheet(message)
+    assert sheet["C11"].value == 120
+    assert (note in [cell.value for cell in sheet["A"]]) is not own_issue

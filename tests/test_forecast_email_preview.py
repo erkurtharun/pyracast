@@ -1,17 +1,26 @@
 from datetime import timedelta
 from io import StringIO
+from types import SimpleNamespace
 
 import pytest
 from allauth.account.models import EmailAddress
 from django.core import mail
+from django.core.mail import EmailMultiAlternatives
 from django.core.management import call_command
 from django.core.management.base import CommandError
 from django.utils import timezone
+from dramatiq import Worker
+from dramatiq.brokers.stub import StubBroker
 
+from pyracast.forecasts.models import CollectionSchedule
+from pyracast.notifications import runtime
 from pyracast.notifications.models import DeliveryRecipient, NotificationDelivery, ReminderSchedule
+from pyracast.orchestration import dispatcher
+from pyracast.orchestration.kinds import REMINDER
 from pyracast.plants.models import MethodIssue, Plant, PlantMethodFacts, PublishedSeries
-from tests.support.domain import System
-from tests.support.method_email import METHOD, TODAY, TOMORROW, issue
+from pyracast.regions.models import Region, RegionStatus
+from tests.support.domain import NOW, System
+from tests.support.method_email import METHOD, TODAY, TOMORROW, issue, publish
 from tests.support.method_email import local_mail as local_mail
 from tests.support.method_email import method_email as method_email
 from tests.support.notifications import SLOT, attached_sheet
@@ -28,8 +37,10 @@ ADDRESS = "operator@example.com"
         ("address", 2),
         ("unverified", 2),
         ("secondary", 2),
+        ("malformed", 2),
         ("schedule", 1),
         ("plant", 1),
+        ("binding", 1),
         ("future", 2),
         ("naive", 2),
         ("date", 2),
@@ -45,14 +56,19 @@ def test_preview_refuses_invalid_inputs_before_sending(
 
     system, plant, _, _ = method_email
     monkeypatch.setattr(timezone, "now", lambda: SLOT)
+    address = "Operator <operator@example.com>" if reason == "malformed" else ADDRESS
     EmailAddress.objects.create(
         user=system.admin,
-        email=ADDRESS,
+        email=address,
         primary=reason != "secondary",
         verified=reason != "unverified",
     )
     if reason == "schedule":
         ReminderSchedule.objects.filter(region=system.region).delete()
+    if reason == "binding":
+        Region.objects.filter(pk=plant.region_id).update(
+            status=RegionStatus.PENDING, approved_binding=None
+        )
     at = {
         "future": (SLOT + timedelta(seconds=1)).isoformat(),
         "naive": SLOT.replace(tzinfo=None).isoformat(),
@@ -71,7 +87,7 @@ def test_preview_refuses_invalid_inputs_before_sending(
             "--series",
             METHOD.value,
             "--to",
-            "elsewhere@example.com" if reason == "address" else ADDRESS,
+            "elsewhere@example.com" if reason == "address" else address,
             "--at",
             at,
         )
@@ -87,9 +103,9 @@ def test_preview_composes_the_same_mail_to_one_verified_address_without_writes(
 ) -> None:
     from django.db import connection
     from django.test.utils import CaptureQueriesContext
-    from pyracast.notifications.management.commands.preview_forecast_email import Command
 
     from pyracast.notifications.mail import build_message
+    from pyracast.notifications.management.commands.preview_forecast_email import Command
     from pyracast.notifications.preparation import compose
 
     system, plant, delivery, facts = method_email
@@ -119,6 +135,7 @@ def test_preview_composes_the_same_mail_to_one_verified_address_without_writes(
     assert [model.objects.count() for model in models] == before
     assert not PublishedSeries.objects.exists()
     (preview,) = mail.outbox
+    assert isinstance(preview, EmailMultiAlternatives)
     assert preview.to == [ADDRESS.upper()]
     assert preview.cc == preview.bcc == []
     assert preview.extra_headers["Message-ID"].startswith("<preview.")
@@ -136,4 +153,75 @@ def test_preview_composes_the_same_mail_to_one_verified_address_without_writes(
     assert attached_sheet(preview)["C11"].value == 150
     assert str(today.pk) in output.getvalue()
     assert str(tomorrow.pk) in output.getvalue()
-    assert preview.subject in output.getvalue()
+    assert str(preview.subject) in output.getvalue()
+
+
+def test_dispatch_sends_the_published_issue_and_preview_runs_without_waiting(
+    method_email: tuple[System, Plant, NotificationDelivery, PlantMethodFacts],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from django.test import override_settings
+
+    system, plant, original, facts = method_email
+    original.delete()
+    publish(system, plant, TOMORROW)
+    issued = issue(facts, TOMORROW, SLOT - timedelta(hours=1), 65, continuous_daylight=True)
+    schedule = CollectionSchedule.objects.create(
+        region=system.region,
+        times=["10:00"],
+        enabled=False,
+        effective_from=NOW,
+    )
+    monkeypatch.setattr(timezone, "now", lambda: SLOT)
+    monkeypatch.setattr(runtime, "datetime", SimpleNamespace(now=lambda _: SLOT))
+    broker = StubBroker()
+    monkeypatch.setattr(dispatcher, "make_broker", lambda: broker)
+    call_command("dispatch")
+
+    worker = Worker(broker, queues={REMINDER.queue}, worker_threads=1, worker_timeout=100)
+    worker.start()
+    try:
+        broker.join(REMINDER.queue, timeout=10000, fail_fast=True)
+        worker.join()
+    finally:
+        worker.stop()
+        broker.close()
+    delivery = NotificationDelivery.objects.get(schedule=original.schedule, scheduled_for=SLOT)
+    assert delivery.status == "sent"
+    assert delivery.method_issue_id == issued.pk
+    (message,) = mail.outbox
+    assert attached_sheet(message)["C11"].value == 1560
+    assert "Newer forecast data" not in message.body
+
+    EmailAddress.objects.create(user=system.admin, email=ADDRESS, primary=True, verified=True)
+    schedule.enabled = True
+    schedule.save(update_fields=("enabled",))
+    args = (
+        "--username",
+        system.admin.username,
+        "--plant-id",
+        str(plant.pk),
+        "--series",
+        METHOD.value,
+        "--to",
+        ADDRESS,
+        "--at",
+        SLOT.isoformat(),
+    )
+    console = StringIO()
+    backend = {
+        "default": {
+            "BACKEND": "django.core.mail.backends.console.EmailBackend",
+            "OPTIONS": {"stream": console},
+        }
+    }
+    output = StringIO()
+    with override_settings(MAILERS=backend):
+        call_command("preview_forecast_email", *args, stdout=output)
+        assert "update is still pending" in output.getvalue()
+        output = StringIO()
+        monkeypatch.setattr(timezone, "now", lambda: SLOT + timedelta(minutes=16))
+        call_command("preview_forecast_email", *args, stdout=output)
+        assert "update is still pending" not in output.getvalue()
+    assert console.getvalue().count(f"To: {ADDRESS}\n") == 2
+    assert NotificationDelivery.objects.count() == 1

@@ -176,17 +176,26 @@ def assess(
     return assessed
 
 
-def _source_age(delivery: NotificationDelivery, now: datetime) -> float | None:
-    if delivery.snapshot is None:
+def _source_age(
+    delivery: NotificationDelivery, collected_at: datetime | None, now: datetime
+) -> float | None:
+    if collected_at is None:
         return None
     basis = delivery.prepared_at or delivery.sent_at or now
-    return max(0.0, (basis - delivery.snapshot.collected_at).total_seconds())
+    return max(0.0, (basis - collected_at).total_seconds())
 
 
 def _delivery(
     delivery: NotificationDelivery, now: datetime, *, administrator: bool
 ) -> ReminderDelivery:
-    age = _source_age(delivery, now)
+    collected_at = (
+        delivery.method_issue.issued_at
+        if delivery.method_issue is not None
+        else delivery.snapshot.collected_at
+        if delivery.snapshot is not None
+        else None
+    )
+    age = _source_age(delivery, collected_at, now)
     addresses = delivery_addresses(delivery)
     roles = delivery_roles(delivery) if administrator else None
     return ReminderDelivery(
@@ -196,7 +205,7 @@ def _delivery(
         last_error=delivery.last_error,
         forecast_status=delivery.forecast_kind or None,
         forecast_complete=delivery.forecast_complete,
-        collected_at=delivery.snapshot.collected_at if delivery.snapshot else None,
+        collected_at=collected_at,
         late=delivery.sent_at - delivery.scheduled_for > timedelta(seconds=60)
         if delivery.sent_at
         else None,
@@ -267,8 +276,19 @@ def reminder_overview(
     )
     deliveries = (
         NotificationDelivery.objects.filter(schedule__region_id=schedule.region_id)
-        .defer("prepared_message")
-        .select_related("snapshot")
+        .select_related("snapshot", "method_issue")
+        .only(
+            "scheduled_for",
+            "status",
+            "last_error",
+            "forecast_kind",
+            "forecast_complete",
+            "prepared_at",
+            "transmit_started_at",
+            "sent_at",
+            "snapshot__collected_at",
+            "method_issue__issued_at",
+        )
         .prefetch_related("recipient_rows")
         .order_by("-scheduled_for", "-pk")[:20]
     )

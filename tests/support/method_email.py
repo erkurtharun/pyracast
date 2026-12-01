@@ -66,10 +66,12 @@ def issue(
     delay: timedelta = timedelta(),
     mode: str = "paid",
     status: str = "issued",
+    continuous_daylight: bool = False,
 ) -> MethodIssue:
-    start, _ = local_day_bounds(day, "Europe/Istanbul")
-    daylight_start = start + 9 * HOUR
-    daylight_end = daylight_start + 2 * HOUR
+    start, end = local_day_bounds(day, "Europe/Istanbul")
+    daylight_start = start if continuous_daylight else start + 9 * HOUR
+    daylight_end = end if continuous_daylight else daylight_start + 2 * HOUR
+    energy = ((daylight_end - daylight_start) / HOUR) * power
     rows = []
     steps = []
     for offset in range(24):
@@ -83,14 +85,14 @@ def issue(
     normal = {
         "intervals": rows,
         "complete": True,
-        "energy_mwh": 2 * power,
+        "energy_mwh": energy,
         "daylight": {
             "windows": [window],
-            "energy_mwh": 2 * power,
+            "energy_mwh": energy,
             "coverage_fraction": 1.0,
-            "status": "normal",
-            "sunrise": window["start"],
-            "sunset": window["end"],
+            "status": "polar_day" if continuous_daylight else "normal",
+            "sunrise": None if continuous_daylight else window["start"],
+            "sunset": None if continuous_daylight else window["end"],
         },
         "provenance": {"series": METHOD.value},
         "limit_mw": 100.0,

@@ -195,7 +195,7 @@ def test_customer_lookups_and_prepared_mail_use_the_same_existing_forecasts(
     assert customer_results(client, path, delivery.pk, include_mail=include_mail) == before
 
 
-def test_shadow_issue_records_have_no_customer_readers() -> None:
+def test_only_forecast_email_reads_published_method_issues_for_customers() -> None:
     from pyracast.plants.models import MethodIssue, PlantMethodFacts
 
     package = Path(__file__).resolve().parents[1] / "src" / "pyracast"
@@ -229,9 +229,9 @@ def test_shadow_issue_records_have_no_customer_readers() -> None:
                 "MethodIssue",
                 "day_issue",
                 "issued_forecasts",
-                "published_series",
+                "published_series_by_day",
             },
-            "notifications/report_data.py": {"MethodIssue"},
+            "notifications/report_data.py": {"issued_forecasts"},
             "schema_objects.py": tables,
         }.get(relative.as_posix(), set())
         reads = set()

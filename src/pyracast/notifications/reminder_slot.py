@@ -1,10 +1,11 @@
-from datetime import UTC
+from datetime import UTC, datetime
 from zoneinfo import ZoneInfo
 
 from pyracast.forecasts.models import CollectionEndpoint, CollectionSchedule
 from pyracast.forecasts.timing import forecast_timing, latest_forecast_slot
 from pyracast.irradiance import local_day_bounds
 from pyracast.local_time import local_slot
+from pyracast.method_forecasts.models import MethodSlotJob, SlotStatus
 from pyracast.notifications.models import NotificationDelivery, NotificationDeliveryStatus
 
 _UNSENT = (
@@ -14,18 +15,31 @@ _UNSENT = (
 )
 
 
-def collection_slot(delivery: NotificationDelivery) -> bool:
-    """Whether the reminder's slot is also one of the binding's forecast collection slots."""
+def update_slot(delivery: NotificationDelivery) -> datetime | None:
     binding = delivery.binding
     timing = forecast_timing(
         binding, CollectionSchedule.objects.filter(region_id=binding.region_id).first()
     )
+    if timing is None:
+        return None
+    return latest_forecast_slot(
+        delivery.scheduled_for, binding.timezone, timing.times, timing.effective_from
+    )
+
+
+def collection_slot(delivery: NotificationDelivery) -> bool:
+    return update_slot(delivery) == delivery.scheduled_for
+
+
+def method_waiting(delivery: NotificationDelivery, plant_id: int, now: datetime) -> bool:
+    deadline = delivery.preparation_deadline
+    if now >= deadline or not collection_slot(delivery):
+        return False
+    job = MethodSlotJob.objects.filter(plant_id=plant_id, slot_at=delivery.scheduled_for).first()
     return (
-        timing is not None
-        and latest_forecast_slot(
-            delivery.scheduled_for, binding.timezone, timing.times, timing.effective_from
-        )
-        == delivery.scheduled_for
+        job is None
+        or job.status in (SlotStatus.PENDING, SlotStatus.RUNNING)
+        or (job.status == SlotStatus.RETRY and job.available_at < deadline)
     )
 
 
@@ -42,6 +56,14 @@ def missed_collection(delivery: NotificationDelivery) -> bool:
         and job.reference_import_id is None
     )
     return not own and collection_slot(delivery)
+
+
+def missed_update(delivery: NotificationDelivery) -> bool:
+    issue = delivery.method_issue
+    if issue is None:
+        return False
+    slot = update_slot(delivery)
+    return slot is not None and issue.slot_at < slot
 
 
 def edition(delivery: NotificationDelivery) -> str | None:

@@ -2,14 +2,16 @@ from datetime import timedelta
 
 import pytest
 from django.core.mail import EmailMessage
-from django.db import IntegrityError, transaction
+from django.db import IntegrityError, connection, transaction
 from django.db.models import ProtectedError
+from django.test.utils import CaptureQueriesContext
 
 from pyracast.mail.errors import NotSentError
 from pyracast.notifications.jobs import process_notification
 from pyracast.notifications.models import NotificationDelivery
 from pyracast.notifications.overview import reminder_overview
 from pyracast.notifications.preparation import prepare_delivery
+from pyracast.orchestration.delivery_health import delivery_health
 from pyracast.plants.models import ForecastSeries, Plant, PlantMethodFacts
 from tests.support.domain import System
 from tests.support.method_email import TOMORROW, issue, publish
@@ -46,10 +48,20 @@ def test_delivery_records_and_protects_its_tomorrow_issue(
     with pytest.raises(ProtectedError):
         issued.delete()
 
-    (history,) = reminder_overview(delivery.schedule, SLOT, administrator=True).deliveries
+    with CaptureQueriesContext(connection) as queries:
+        (history,) = reminder_overview(delivery.schedule, SLOT, administrator=True).deliveries
     assert history.collected_at == issued.issued_at
     assert history.source_age_seconds == 7200
     assert history.forecast_complete is True
+    assert any('"plants_methodissue"."issued_at"' in query["sql"] for query in queries)
+    assert not any(
+        column in query["sql"]
+        for query in queries
+        for column in ('"prepared_message"', '"plants_methodissue"."payloads"')
+    )
+    counts = delivery_health(SLOT).counts
+    assert counts["saved_forecast_notifications"] == 1
+    assert counts["unavailable_forecasts"] == counts["partial_forecasts"] == 0
 
 
 def test_retry_reuses_the_frozen_issue_after_a_series_change(

@@ -73,10 +73,11 @@ def test_email_waits_for_the_issue_of_its_update_time(
         },
     )
     assert prepare_delivery(delivery, selected.issued_at)
-    delivery.refresh_from_db()
-    assert delivery.method_issue_id == selected.pk
-    assert delivery.forecast_kind == "current"
-    assert "Newer forecast data" not in delivery.prepared_message["body"]
+    frozen = NotificationDelivery.objects.get(pk=delivery.pk)
+    assert frozen.method_issue_id == selected.pk
+    assert frozen.forecast_kind == "current"
+    assert frozen.prepared_message is not None
+    assert "Newer forecast data" not in frozen.prepared_message["body"]
 
 
 @pytest.mark.parametrize("state", ["failed", "running", "retry", None])

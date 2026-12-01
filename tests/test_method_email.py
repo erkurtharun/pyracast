@@ -3,6 +3,8 @@ from typing import Any, cast
 
 import pytest
 from django.core import mail
+from django.db import connection, transaction
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
 from pyracast.incidents.operations import save_incident
@@ -28,8 +30,7 @@ def test_method_email_uses_issued_figures_and_only_applies_known_outage_limits(
 ) -> None:
     system, plant, delivery, facts = method_email
     _, calibration = meter_and_calibration(system, plant)
-    calibration.result["factor"] = 0.5
-    calibration.save(update_fields=("result",))
+    assert calibration.factor == 0.5
     publish(system, plant, TODAY)
     today = issue(facts, TODAY, SLOT - timedelta(hours=24), 80)
     tomorrow = issue(facts, TOMORROW, SLOT - timedelta(hours=1), 70)
@@ -49,12 +50,15 @@ def test_method_email_uses_issued_figures_and_only_applies_known_outage_limits(
         available_export_mw=export,
     )
 
-    assert process_notification(delivery.pk, SLOT)
+    with CaptureQueriesContext(connection) as queries:
+        assert process_notification(delivery.pk, SLOT)
     delivery.refresh_from_db()
     assert delivery.snapshot_id is None
+    assert all('"plants_calibrationrun"' not in query["sql"] for query in queries)
     assert delivery.prepared_message is not None
     context = delivery.prepared_message["report_context"]
     for row, source in zip(context["days"], (today, tomorrow), strict=True):
+        assert source.payloads is not None
         assert row["normal"] == source.payloads["60"]
         assert row["issue_id"] == source.pk
         assert row["series"] == ForecastSeries.OPEN_BLEND_V2
@@ -78,6 +82,13 @@ def test_each_day_follows_its_published_series(
     method_today: bool,
 ) -> None:
     system, plant, delivery, facts = method_email
+    solcast_index = int(method_today)
+    with transaction.atomic():
+        baseline = NotificationDelivery.objects.get(pk=delivery.pk)
+        assert prepare_delivery(baseline, SLOT)
+        assert baseline.prepared_message is not None
+        existing_day = baseline.prepared_message["report_context"]["days"][solcast_index]
+        transaction.set_rollback(True)
     publish(system, plant, TODAY if method_today else TOMORROW)
     if method_today:
         publish(system, plant, TOMORROW, ForecastSeries.SOLCAST, at=SLOT + timedelta(seconds=1))
@@ -90,6 +101,7 @@ def test_each_day_follows_its_published_series(
     assert method.get("issue_id") == source.pk
     assert method["normal"]["energy_mwh"] == 134
     assert solcast["normal"] is not None
+    assert solcast == existing_day
     assert "series" not in solcast
     assert delivery.prepared_message["report_context"]["collected_at"] == (
         delivery.snapshot.collected_at.isoformat()

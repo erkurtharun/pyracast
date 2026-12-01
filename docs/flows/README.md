@@ -98,7 +98,7 @@ sections and a row here.
 | Flow | Covers |
 | --- | --- |
 | [reminder-configuration](reminder-configuration.md) | Configure the forecast email of a site |
-| [reminder-delivery](reminder-delivery.md) | Schedule, prepare and send forecast reminder emails |
+| [reminder-delivery](reminder-delivery.md) | Schedule, prepare, send and preview published forecast emails |
 
 ## Configuration and lifecycle
 
