@@ -50,6 +50,26 @@ def test_active_calibration_does_not_change_an_issue_and_satellite_uses_its_own_
     assert days_by_date(series_reads)[local_day(-1).isoformat()] == days[local_day(-1).isoformat()]
 
 
+def test_active_calibration_leaves_a_live_issue_and_its_outage_scenario_unchanged(
+    series_reads: SeriesReads,
+) -> None:
+    series_reads.issue(1)
+    series_reads.publish(1)
+    series_reads.outage()
+    forecast = series_reads.forecast(1)
+    assert forecast["issue"] is not None
+    assert forecast["outage_scenario"]["status"] == "estimated"
+    assert forecast["calibration_id"] is None
+
+    configuration = series_reads.plant.current_configuration
+    assert configuration is not None
+    activated_calibration(series_reads.system, configuration, 0.5, local_day(-20), NOW - HOUR)
+    updated = series_reads.forecast(1)
+    assert updated["result"] == forecast["result"]
+    assert updated["outage_scenario"] == forecast["outage_scenario"]
+    assert updated["calibration_id"] is None
+
+
 def test_free_issue_never_fills_a_published_day(series_reads: SeriesReads) -> None:
     series_reads.snapshot(1)
     series_reads.issue(1, mode="free")

@@ -120,7 +120,7 @@ def saved_forecasts(
     )
     if not days:
         return {}
-    saved = saved_issuances(plant, first, last, now)
+    saved = saved_issuances(plant, days[0], days[-1], now)
     return {
         day: _forecasts(plant, day, resolution_minutes, saved.get(day, []), LaterFetches())
         for day in days

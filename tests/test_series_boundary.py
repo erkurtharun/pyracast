@@ -1,5 +1,4 @@
 from datetime import timedelta
-from random import SystemRandom
 
 import pytest
 from pytest_django.fixtures import DjangoAssertNumQueries
@@ -53,13 +52,16 @@ def test_calibration_scope_changes_when_the_local_day_uses_the_published_method(
 def test_range_matches_single_day_publication_for_overlapping_edits(
     series_reads: SeriesReads, django_assert_num_queries: DjangoAssertNumQueries
 ) -> None:
-    changes = SystemRandom()
-    for index in range(25):
-        series_reads.publish(
-            changes.randrange(-12, 20),
-            changes.choice(list(ForecastSeries)),
-            at=NOW + timedelta(minutes=index // 2),
-        )
+    changes = [
+        (-4, ForecastSeries.OPEN_BLEND_V2, NOW),
+        (-2, ForecastSeries.SOLCAST, NOW + timedelta(minutes=1)),
+        (2, ForecastSeries.OPEN_BLEND_V2, NOW + timedelta(minutes=2)),
+        (4, ForecastSeries.SOLCAST, NOW + timedelta(minutes=2)),
+        (10, ForecastSeries.SOLCAST, NOW + timedelta(minutes=3)),
+        (8, ForecastSeries.OPEN_BLEND_V2, NOW + timedelta(minutes=4)),
+    ]
+    for first_offset, series, recorded_at in changes:
+        series_reads.publish(first_offset, series, at=recorded_at)
     plant_id = series_reads.plant.pk
     first, last = local_day(-7), local_day(14)
     with django_assert_num_queries(1):

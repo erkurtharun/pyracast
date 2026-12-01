@@ -2,10 +2,13 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from typing import Any
 
+from django.contrib.auth.models import User
 from django.core.exceptions import ValidationError
 from django.utils import timezone
 from django.utils.translation import gettext
 
+from pyracast.accounts.authorization import tenant_membership
+from pyracast.db import read_snapshot
 from pyracast.forecasts.faults import CALCULATION_FAULTS, log_fault, stored_data
 from pyracast.forecasts.outlook import Source
 from pyracast.plants.day_reason import DayReason
@@ -24,6 +27,7 @@ from pyracast.plants.production import (
     plant_today,
 )
 from pyracast.plants.satellite_data import SatelliteData, satellite_data, satellite_result
+from pyracast.regions.models import Region
 
 # Days are compared at the forecast screen's default resolution, so they compare its figures.
 RESOLUTION_MINUTES = 60
@@ -53,6 +57,26 @@ class Figure:
     energy_mwh: float | None
     reason: DayReason | None = None
     source: FigureSource | None = None
+
+
+def plant_production_comparison(
+    actor: User,
+    tenant_id: int,
+    region_id: int,
+    plant_id: int,
+    *,
+    start_date: date | None = None,
+    end_date: date | None = None,
+    data_source: Source = "forecast",
+) -> dict[str, Any]:
+    with read_snapshot():
+        tenant_membership(actor, tenant_id)
+        region = Region.objects.active().get(pk=region_id, tenant_id=tenant_id)
+        plant = Plant.objects.get(pk=plant_id, region=region)
+        plant.region = region
+        return production_comparison(
+            plant, start_date=start_date, end_date=end_date, data_source=data_source
+        )
 
 
 def production_comparison(

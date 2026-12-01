@@ -8,7 +8,7 @@ A workspace member opens Production > Comparison on a plant, picks "Forecast" or
 - Form: two tabs named as the forecast screen's sources, "Forecast" (default) and "Satellite data" (Turkish "Tahmin", "Uydu verisi"), sent as `data_source`; a start and an end date (the end date ends yesterday in the plant time zone) and the button "Show", with "Up to 90 days." (`range_limit`) on its own line under them, describing both date inputs. A tab change loads at once with the form's dates.
 - Results: "Absolute error as % of production", "Days compared", "Mean absolute daily error" and "Average daily difference" with its sign in the value ("+0.42 MWh", "−0.42 MWh") and its meaning under it ("Forecast too high" or "Forecast too low"; "Satellite data too high" or "Satellite data too low"). "Includes EPİAŞ real-time production." stands above the results, and a compared day's status reads "Real-time (EPİAŞ)", when a compared day has `provisional_production`. The table of compared days has Date, Status, "Actual (MWh)", "Forecast (MWh)" or "Satellite data (MWh)" and "Forecast − actual (MWh)" or "Satellite data − actual (MWh)". "Days not compared ({count})" counts `requested_days - matched_days` and shows whenever the answer has requested days: as the summary of the reasons with their dates when there are reasons, as plain text otherwise (also with 0).
 - CSV: `ui/csv-download.tsx` `CsvDownload` (file names and columns in `csv-export`); the chart of absolute daily error is `features/forecast/daily-accuracy-chart.tsx`.
-- `GET /api/tenants/{t}/regions/{r}/plants/{p}/performance/` -> `pyracast.plants.api.PerformanceView.get` -> `pyracast.plants.performance.production_comparison`. Query (`PerformanceQuery`): `start_date`, `end_date`, `data_source` (`forecast` default, `satellite`). Actors: administrator and viewer; no command, script or job.
+- `GET /api/tenants/{t}/regions/{r}/plants/{p}/performance/` -> `pyracast.plants.api.PerformanceView.get` -> `pyracast.plants.performance.plant_production_comparison`. The view validates `PerformanceQuery` (`start_date`, `end_date`, `data_source`) before calling the application function. `data_source` defaults to `forecast` and also accepts `satellite`. Workspace administrators and viewers use this read.
 
 ## Sequence
 
@@ -17,7 +17,7 @@ sequenceDiagram
     actor U as Member
     participant F as ForecastPerformance
     participant V as PerformanceView
-    participant O as production_comparison
+    participant O as plant_production_comparison
     participant DB as PostgreSQL
     U->>F: "source, range, Show"
     F->>V: "GET performance/ with query"
@@ -35,7 +35,8 @@ sequenceDiagram
     else "invalid query"
         V-->>F: "400 invalid_request"
     else "valid query"
-        V->>O: "plant and validated values"
+        V->>O: "scope and validated values"
+        O->>DB: "open read-only snapshot, check membership, load active region and plant"
         alt "range refused"
             O-->>V: "ValidationError"
             V-->>F: "400 invalid_request"
@@ -44,7 +45,7 @@ sequenceDiagram
             alt "forecast"
                 O->>DB: "the series of the range and eligible method issues"
                 opt "range contains dates on Solcast"
-                    O->>DB: "saved forecasts of the range, one read"
+                    O->>DB: "saved forecasts from first to last Solcast day, one read"
                 end
             else "satellite"
                 O->>DB: "declarations, satellite candidates of their locations, calibration timeline, identity evidence"
@@ -64,7 +65,7 @@ sequenceDiagram
 | `accounts_membership`, `regions_region`, `plants_plant`, `plants_plantsubmission` | R | Membership, active region of the tenant (its zone counts the plant's days), plant of that region (joined with its submission) |
 | `plants_plantconfiguration`, `connections_sitebinding`, `connections_provideraccount` | R | Current configuration and binding (zone and location of the production days); for satellite data every declaration of the plant |
 | `plants_productionobservation`, `metering_epiasconnection`, `metering_epiassnapshot`, `metering_epiascollectionjob`, `incidents_plantincident`, `incidents_incidentrevision` | R | Production of the range under `MEASUREMENT_POLICY`; outage overlay; for satellite data the production identity of the calibrations |
-| `plants_forecastissuance`, `forecasts_forecastsnapshot`, `forecasts_collectionjob` | R | Forecast: every forecast saved for the range's days (snapshot payload columns not loaded) and the approval job of each binding |
+| `plants_forecastissuance`, `forecasts_forecastsnapshot`, `forecasts_collectionjob` | R | Forecast reads saved forecasts from the first to the last Solcast day and the approval job of each binding. The query omits snapshot payload columns. |
 | `plants_publishedseries`, `plants_methodissue` | R | Forecast: series of each day in the range and eligible hourly method issues |
 | `forecasts_forecastsnapshot`, `forecasts_collectionjob`, `forecasts_referencecapacitynormalization`, `plants_calibrationactivation`, `plants_calibrationrun` | R | Satellite: archived actual candidates of every location the declarations use, with their normalization lineage; the calibration timeline |
 

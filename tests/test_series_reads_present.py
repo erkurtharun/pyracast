@@ -43,19 +43,14 @@ def test_unpublished_issues_leave_the_present_answers_unchanged(series_reads: Se
             issued_at=issue.issued_at - timedelta(hours=2),
         )
     present = answers(series_reads)
-    published_contract = "calibration_scope" in present["calibration"]
-    scope = present["calibration"].pop("calibration_scope", "forecasts_and_satellite_data")
-    assert scope == "forecasts_and_satellite_data"
+    assert present["calibration"].pop("calibration_scope") == "forecasts_and_satellite_data"
     for day in (
         *present["forecast"].values(),
         *present["days"]["forecast"],
         *present["comparison"]["forecast"]["days"],
         *present["comparison"]["satellite"]["days"],
     ):
-        if published_contract:
-            assert day.pop("issue") is None
-        else:
-            assert "issue" not in day
+        assert day.pop("issue") is None
     normalized = normalize(present, names)
     recorded = json.dumps(normalized, separators=(",", ":"), indent=1) + "\n"
     if os.environ.get("PYRACAST_WRITE_GOLDEN") == "1":

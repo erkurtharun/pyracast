@@ -48,7 +48,7 @@ def keys(value: Any) -> set[str]:
     return set()
 
 
-@pytest.mark.parametrize("export", [50, None])
+@pytest.mark.parametrize("export", [50, 90, None])
 def test_an_open_outage_updates_the_shown_issue(
     series_reads: SeriesReads, export: float | None
 ) -> None:
@@ -64,7 +64,9 @@ def test_an_open_outage_updates_the_shown_issue(
         assert scenario["result"]["energy_mwh"] is None
     else:
         assert scenario["status"] == "estimated"
-        assert all(row["mean_power_mw"] == export for row in scenario["result"]["intervals"])
+        assert {row["mean_power_mw"] for row in scenario["result"]["intervals"]} == {
+            min(export, 76)
+        }
 
 
 def test_past_forecast_keeps_its_saved_scenario_and_today_uses_the_open_outage(
@@ -127,33 +129,88 @@ def test_an_issue_retains_the_configuration_it_was_published_with(
     [
         ("members", "TypeError"),
         ("member", "TypeError"),
+        ("unknown_member", "ValueError"),
         ("steps", "TypeError"),
         ("step", "ValueError"),
         ("power", "OverflowError"),
+        ("negative_power", "ValueError"),
+        ("missing_power", "ValueError"),
+        ("reversed_steps", "ValueError"),
+        ("overlapping_steps", "ValueError"),
+        ("utc_overflow", "OverflowError"),
+        ("naive_step", "ValueError"),
+        ("missing:limit_mw", "KeyError"),
+        ("invalid:limit_mw", "TypeError"),
+        ("zero_limit", "ValueError"),
+        ("missing:factor", "KeyError"),
+        ("invalid:factor", "TypeError"),
+        ("null_factor", "TypeError"),
+        ("missing:model_version", "KeyError"),
+        ("invalid:model_version", "TypeError"),
+        ("missing:configuration", "KeyError"),
+        ("invalid:configuration", "TypeError"),
+        ("frozen_scenario", "ValueError"),
     ],
 )
 def test_a_damaged_method_record_is_refused_without_exposing_its_body(
     series_reads: SeriesReads, damage: str, fault: str, caplog: pytest.LogCaptureFixture
 ) -> None:
-    issue = series_reads.issue(1)
-    series_reads.publish(1)
-    if damage in {"members", "member"}:
-        assert issue.payloads is not None
-        issue.payloads["60"]["provenance"]["members"] = "bad" if damage == "members" else [False]
-    elif damage == "steps":
-        issue.steps = []
-    elif damage == "step":
-        assert issue.steps is not None
-        issue.steps[0]["end"] = issue.steps[0]["start"]
-    else:
-        assert issue.steps is not None
-        issue.steps[0]["power_mw"] = 10**400
+    frozen = damage == "frozen_scenario"
+    offset = -1 if frozen else 1
+    resolution = "30" if damage == "invalid:configuration" else "60"
+    issue = series_reads.issue(offset, frozen=frozen)
+    series_reads.publish(-3 if frozen else offset)
+    assert issue.payloads is not None
+    assert issue.steps is not None
+    result = issue.payloads[resolution]
+    steps = issue.steps
+    operation, _, field = damage.partition(":")
+    match operation:
+        case "members":
+            result["provenance"]["members"] = "bad"
+        case "member":
+            result["provenance"]["members"] = [False]
+        case "unknown_member":
+            result["provenance"]["members"] = ["unknown-model"]
+        case "steps":
+            issue.steps = []
+        case "step":
+            steps[0]["end"] = steps[0]["start"]
+        case "power":
+            steps[0]["power_mw"] = 10**400
+        case "negative_power":
+            steps[0]["power_mw"] = -1
+        case "missing_power":
+            steps[0]["power_mw"] = None
+        case "reversed_steps":
+            steps[0], steps[1] = steps[1], steps[0]
+        case "overlapping_steps":
+            steps[0]["end"] = steps[1]["end"]
+        case "utc_overflow":
+            steps[0]["start"] = "0001-01-01T00:00:00+23:59"
+        case "naive_step":
+            steps[0]["start"] = (
+                datetime.fromisoformat(steps[0]["start"]).replace(tzinfo=None).isoformat()
+            )
+        case "missing":
+            del result[field]
+        case "invalid":
+            result[field] = []
+        case "zero_limit":
+            result["limit_mw"] = 0
+        case "null_factor":
+            result["factor"] = None
+        case "frozen_scenario":
+            assert issue.outage_scenarios is not None
+            issue.outage_scenarios[resolution]["status"] = "broken"
+    if not frozen:
         series_reads.outage()
     stored_again(issue)
 
+    series_reads.client.raise_request_exception = False
     response = series_reads.client.get(
         series_reads.path("forecast"),
-        {"date": local_day(1).isoformat(), "resolution_minutes": "60"},
+        {"date": local_day(offset).isoformat(), "resolution_minutes": resolution},
     )
     assert response.status_code == 400
     assert response.json()["code"] == "calculation_out_of_range"
