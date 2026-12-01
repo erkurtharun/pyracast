@@ -4,6 +4,7 @@ import {
     fullDayIntervals,
     hourly,
     scenarioIntervals,
+    shownForecastTime,
 } from "../src/features/forecast/panel/model";
 
 const hour = (value: number) =>
@@ -102,4 +103,20 @@ test("the table takes its interval from the returned resolution, also when the d
     expect(hourly({ resolution_minutes: 30 }, [interval(5, 1)])).toBe(false);
     expect(hourly({}, clipped)).toBe(false);
     expect(hourly({}, [interval(5, 1)])).toBe(true);
+});
+
+test("an irradiance forecast shows the time it was published", () => {
+    expect(shownForecastTime({ issued_at: "2026-11-20T06:00:00.000Z" })).toBe(
+        "2026-11-20T06:00:00.000Z",
+    );
+    expect(
+        shownForecastTime({
+            issue: {
+                version: "open-blend-v2",
+                slot_at: "2026-11-20T06:00:00.000Z",
+                issued_at: "2026-11-20T06:05:00.000Z",
+            },
+            issued_at: "2026-11-20T06:00:00.000Z",
+        }),
+    ).toBe("2026-11-20T06:05:00.000Z");
 });

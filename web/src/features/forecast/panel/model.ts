@@ -47,17 +47,25 @@ export function collectedAt(
 }
 
 export function shownForecastTime(
-    forecast: Pick<Forecast, "issue" | "selection">,
+    forecast: Pick<Forecast, "issue" | "issued_at" | "selection">,
 ): string | undefined {
     const selection = forecast.selection;
     const fetchedAt = selection?.options.find(
         (option) => option.forecast_id === selection.forecast_id,
     )?.fetched_at;
-    return fetchedAt ?? forecast.issue?.issued_at;
+    return (
+        fetchedAt ??
+        forecast.issue?.issued_at ??
+        forecast.issued_at ??
+        undefined
+    );
 }
 
 export function forecastFetchedAt(
-    forecast: Pick<Forecast, "collected_at" | "issue" | "selection">,
+    forecast: Pick<
+        Forecast,
+        "collected_at" | "issue" | "issued_at" | "selection"
+    >,
     result: ForecastResult,
 ): string | undefined {
     return shownForecastTime(forecast) ?? collectedAt(forecast, result);
