@@ -1,5 +1,7 @@
+import time
+from collections.abc import Iterator, Sequence
 from dataclasses import asdict
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from django.core.management.base import CommandError
@@ -17,7 +19,9 @@ from pyracast.plants.models import (
 from pyracast.plants.published_series import published_series_by_day
 
 from .inputs import WeatherSite, dated_facts, prepare
-from .models import MethodSlotJob
+from .models import MethodSlotJob, RetrospectiveUnit, UnitStatus
+from .retrospective import Slot, issue_keys, latest_facts
+from .retrospective_runtime import compute_retrospective
 
 
 def _issue(row: MethodIssue) -> dict[str, object]:
@@ -72,14 +76,22 @@ def status(plant: Plant, limit: int) -> dict[str, object]:
     }
 
 
-def export_inputs(plant: Plant, slot: datetime) -> dict[str, object]:
+def export_inputs(
+    plant: Plant, slot: datetime, *, origin: MethodIssueOrigin = MethodIssueOrigin.LIVE
+) -> dict[str, object]:
     rows = list(
-        MethodIssue.objects.filter(plant=plant, slot_at=slot, inputs__has_key="as_of")
+        MethodIssue.objects.filter(
+            plant=plant, slot_at=slot, origin=origin, inputs__has_key="as_of"
+        )
         .select_related("facts")
         .order_by("version", "target_date")
     )
     if not rows:
         raise CommandError("No replayable inputs were recorded for this slot.", returncode=2)
+    return _replay(rows)
+
+
+def _replay(rows: Sequence[MethodIssue]) -> dict[str, object]:
     row = rows[0]
     stored = row.inputs
     site = stored["site"]
@@ -94,6 +106,14 @@ def export_inputs(plant: Plant, slot: datetime) -> dict[str, object]:
         {},
         snapshot_ids=stored["meter_snapshot_ids"],
         weather_ids=stored["weather_ids"],
+        target_days=(
+            tuple(date.fromisoformat(day) for day in stored["target_days"])
+            if "target_days" in stored
+            else None
+        ),
+        meter_known_by=(
+            datetime.fromisoformat(stored["meter_known_by"]) if "meter_known_by" in stored else None
+        ),
     )
     return {
         "inputs": asdict(replay.inputs),
@@ -106,3 +126,73 @@ def export_inputs(plant: Plant, slot: datetime) -> dict[str, object]:
             for row in rows
         ),
     }
+
+
+def _line(
+    slot: Slot,
+    row: MethodIssue | None,
+    status: str | None,
+    inputs: object,
+    digests_equal: object = None,
+) -> dict[str, object]:
+    return {
+        "target_date": slot.target_date,
+        "slot_at": slot.slot_at,
+        "status": row.status if row is not None else status,
+        "inputs": inputs,
+        "recorded": row.inputs if row is not None else None,
+        "steps": row.steps if row is not None else None,
+        "diagnostics": row.diagnostics if row is not None else None,
+        "digests_equal": digests_equal,
+    }
+
+
+def _stored_lines(plant: Plant, slots: Sequence[Slot]) -> Iterator[dict[str, object]]:
+    updates = [slot.slot_at for slot in slots]
+    rows = {
+        Slot(row.target_date, row.slot_at): row
+        for row in issue_keys(plant)
+        .filter(origin=MethodIssueOrigin.RETROSPECTIVE, slot_at__in=updates)
+        .select_related("facts")
+    }
+    reasons: dict[Slot, str | None] = {}
+    for day, update, reason in (
+        RetrospectiveUnit.objects.filter(
+            request__plant=plant, status=UnitStatus.DONE, slot_at__in=updates
+        )
+        .order_by("-finished_at", "-pk")
+        .values_list("target_date", "slot_at", "reason")
+    ):
+        reasons.setdefault(Slot(day, update), reason or None)
+    for slot in slots:
+        row = rows.get(slot)
+        if row is None:
+            yield _line(slot, None, reasons.get(slot), None)
+        else:
+            replay = _replay((row,))
+            yield _line(slot, row, None, replay["inputs"], replay["digests_equal"])
+
+
+def retrospective_lines(
+    plant: Plant, slots: Sequence[Slot], *, stored: bool, now: datetime
+) -> Iterator[dict[str, object]]:
+    if stored:
+        yield from _stored_lines(plant, slots)
+        return
+    facts = latest_facts(plant)
+    if facts is None:
+        raise CommandError("The plant has no method facts.", returncode=2)
+    for slot in slots:
+        yield _trial_line(plant, facts, slot, now)
+
+
+def _trial_line(
+    plant: Plant, facts: PlantMethodFacts, slot: Slot, now: datetime
+) -> dict[str, object]:
+    started = time.monotonic()
+    result = compute_retrospective(
+        plant, facts, slot.slot_at, now, lambda: time.monotonic() - started
+    )
+    row = next(iter(result.rows), None)
+    inputs = asdict(result.inputs) if result.inputs is not None else None
+    return _line(slot, row, result.reason, inputs)

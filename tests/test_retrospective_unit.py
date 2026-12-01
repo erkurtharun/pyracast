@@ -121,13 +121,13 @@ def test_a_retrospective_day_matches_the_real_live_method_for_tomorrow(
 def test_the_last_unit_records_one_day_and_finishes_the_request_atomically(
     monkeypatch: pytest.MonkeyPatch, settings: LazySettings, assumed: bool
 ) -> None:
-    from pyracast.method_forecasts.retrospective_runtime import deliver_retrospective_unit
-
     from pyracast.method_forecasts.models import RetrospectiveRequest
+    from pyracast.method_forecasts.retrospective_runtime import deliver_retrospective_unit
 
     recorded_access(monkeypatch, settings)
     system, plant, facts = retrospective_plant(monkeypatch)
     if assumed:
+        assert plant.current_configuration_id is not None
         PlantConfiguration.objects.filter(pk=plant.current_configuration_id).update(created_at=NOW)
     previous = SLOT.replace(hour=0, minute=0) - timedelta(days=1)
     held_run(previous, fetched_at=NOW - timedelta(seconds=1))
@@ -195,6 +195,7 @@ def test_refused_units_keep_the_reason_without_saving_an_issue(
         )
     request = start(system, facts)
     if reason == "unsupported_mounting":
+        assert plant.current_configuration_id is not None
         PlantConfiguration.objects.filter(pk=plant.current_configuration_id).update(
             mounting_type=MountingType.FIXED
         )
@@ -244,7 +245,9 @@ def test_transient_failures_retry_until_the_attempt_budget_is_spent(
             unit.refresh_from_db()
             assert (unit.status, unit.outcome, unit.attempts) == ("retry", "", attempt)
             assert unit.available_at > now
-            assert unit.lease_token is unit.lease_expires_at is unit.finished_at is None
+            assert unit.lease_token is None
+            assert unit.lease_expires_at is None
+            assert unit.finished_at is None
             assert not MethodIssue.objects.filter(plant=plant).exists()
     monkeypatch.setattr(timezone, "now", lambda: unit.available_at)
     retrospective_runtime.deliver_retrospective_unit(unit.pk)
@@ -285,7 +288,8 @@ def test_an_expired_lease_can_be_reclaimed_and_the_stale_owner_cannot_store(
 
     system, plant, facts = retrospective_plant(monkeypatch)
     recorded_access(monkeypatch, settings)
-    unit = start(system, facts).units.get()
+    request = start(system, facts, *TIMES)
+    unit = request.units.get(slot_at=SLOT)
     inserted: list[int] = []
 
     def reclaim() -> None:
@@ -300,11 +304,13 @@ def test_an_expired_lease_can_be_reclaimed_and_the_stale_owner_cannot_store(
     fake_version(monkeypatch, before_return=reclaim)
     deliver_retrospective_unit(unit.pk)
     unit.refresh_from_db()
+    request.refresh_from_db()
     assert (unit.attempts, unit.status, unit.outcome) == (2, "done", "computed")
+    assert request.status == "open"
     assert list(MethodIssue.objects.filter(plant=plant).values_list("pk", flat=True)) == inserted
 
 
-@pytest.mark.parametrize("closed", ["trashed", "finished"])
+@pytest.mark.parametrize("closed", ["trashed", "finished", "in_review"])
 def test_closed_work_leaves_the_unit_untouched(
     monkeypatch: pytest.MonkeyPatch, closed: str
 ) -> None:
@@ -314,6 +320,10 @@ def test_closed_work_leaves_the_unit_untouched(
     request = start(system, facts)
     if closed == "trashed":
         trash_region(system.member, system.tenant.pk, system.region.pk)
+    elif closed == "in_review":
+        type(system.region).objects.filter(pk=system.region.pk).update(
+            status="pending", approved_binding=None
+        )
     else:
         with connection.cursor() as cursor:
             cursor.execute(
@@ -328,14 +338,93 @@ def test_closed_work_leaves_the_unit_untouched(
     assert not MethodIssue.objects.filter(plant=plant).exists()
 
 
+def test_delivery_waits_for_due_work_and_keeps_the_request_open_until_the_last_unit(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings
+) -> None:
+    from pyracast.method_forecasts.retrospective_runtime import deliver_retrospective_unit
+
+    system, plant, facts = retrospective_plant(monkeypatch)
+    recorded_access(monkeypatch, settings)
+    request = start(system, facts, *TIMES)
+    early, late = request.units.order_by("slot_at")
+    stamp = NOW + timedelta(minutes=1)
+    request.units.filter(pk=late.pk).update(available_at=stamp)
+    deliver_retrospective_unit(late.pk)
+    late.refresh_from_db()
+    assert (late.status, late.attempts) == ("pending", 0)
+    deliver_retrospective_unit(late.pk + 1)
+
+    filled = held_issue(facts, slot=early.slot_at)
+    deliver_retrospective_unit(early.pk)
+    deliver_retrospective_unit(early.pk)
+    early.refresh_from_db()
+    request.refresh_from_db()
+    assert (early.status, early.outcome, early.attempts, request.status) == (
+        "done",
+        "already_there",
+        0,
+        "open",
+    )
+
+    monkeypatch.setattr(timezone, "now", lambda: stamp)
+    fake_version(monkeypatch, before_return=lambda: deliver_retrospective_unit(late.pk))
+    deliver_retrospective_unit(late.pk)
+    late.refresh_from_db()
+    request.refresh_from_db()
+    assert (late.status, late.outcome, late.attempts, request.status) == (
+        "done",
+        "computed",
+        1,
+        "finished",
+    )
+    assert list(
+        MethodIssue.objects.filter(plant=plant)
+        .order_by("slot_at")
+        .values_list("slot_at", flat=True)
+    ) == [filled.slot_at, late.slot_at]
+
+
+def test_a_slot_that_changes_local_day_does_not_store_the_wrong_target(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pyracast.method_forecasts.retrospective_runtime import deliver_retrospective_unit
+
+    system, plant, facts = retrospective_plant(monkeypatch)
+    unit = start(system, facts).units.get()
+    type(system.region).objects.filter(pk=system.region.pk).update(timezone="Pacific/Honolulu")
+    deliver_retrospective_unit(unit.pk)
+    unit.refresh_from_db()
+    assert (unit.target_date, unit.status, unit.reason) == (DAY, "done", "method_error")
+    assert not MethodIssue.objects.filter(plant=plant).exists()
+
+
+def test_a_database_failure_during_the_method_remains_retryable(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings
+) -> None:
+    from pyracast.method_forecasts.retrospective_runtime import deliver_retrospective_unit
+
+    system, plant, facts = retrospective_plant(monkeypatch)
+    recorded_access(monkeypatch, settings)
+    unit = start(system, facts).units.get()
+
+    def unavailable() -> None:
+        raise OperationalError("Could not read calculation data")
+
+    fake_version(monkeypatch, before_return=unavailable)
+    deliver_retrospective_unit(unit.pk)
+    unit.refresh_from_db()
+    assert unit.status == "retry"
+    assert unit.available_at > NOW
+    assert not MethodIssue.objects.filter(plant=plant).exists()
+
+
 def test_the_first_live_slot_writes_after_the_whole_retrospective_period_is_held(
     monkeypatch: pytest.MonkeyPatch, settings: LazySettings
 ) -> None:
     from zoneinfo import ZoneInfo
 
-    from pyracast.method_forecasts.retrospective import computable_period
-
     from pyracast.local_time import local_slot
+    from pyracast.method_forecasts.retrospective import computable_period
     from pyracast.method_forecasts.runtime import deliver_method_issue
 
     system, plant, facts = retrospective_plant(monkeypatch)

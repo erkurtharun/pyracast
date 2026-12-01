@@ -99,6 +99,7 @@ the series of each date. Generation and the saved forecast show its update time.
 includes that time in its filename. The Calibration tab is available when the plant's current
 local day uses calibration in forecasts. See
 [method issues and publication](flows/method-issues.md).
+An operator can calculate past days from stored inputs as [retrospective values](flows/retrospective-values.md).
 
 ## Parity and budget
 

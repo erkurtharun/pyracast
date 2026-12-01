@@ -1,28 +1,51 @@
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any
 
 from django.core.management.base import BaseCommand, CommandError, CommandParser
+from django.utils import timezone
 
 from pyracast.db import read_snapshot
+from pyracast.errors import DomainError, ErrorCode
+from pyracast.plants.models import Plant
 
 from ...assemble import canonical_json
 from ...operator import active_plant, operator
-from ...status import export_inputs, status
+from ...retrospective import requested_slots
+from ...status import export_inputs, retrospective_lines, status
 
 
 class Command(BaseCommand):
-    help = "Inspect shadow forecast issues or replay the inputs recorded for a slot."
+    help = "Inspect forecast issues, replay inputs or calculate retrospective values in a trial."
 
     def add_arguments(self, parser: CommandParser) -> None:
         parser.add_argument("--username", required=True)
         parser.add_argument("--plant-id", required=True, type=int)
         parser.add_argument("--slots", type=int, default=5)
         parser.add_argument("--export-inputs", type=datetime.fromisoformat)
+        parser.add_argument("--retrospective", choices=("trial", "stored"))
+        parser.add_argument("--from", dest="first_day", type=date.fromisoformat)
+        parser.add_argument("--to", dest="last_day", type=date.fromisoformat)
+        parser.add_argument("--time", action="append")
 
     def handle(self, *args: Any, **options: Any) -> None:
         operator(options["username"])
         plant = active_plant(options["plant_id"])
         export = options["export_inputs"]
+        if options["retrospective"] is not None:
+            if export is not None:
+                raise CommandError(
+                    "--retrospective cannot be combined with --export-inputs.", returncode=2
+                )
+            self._retrospective(
+                plant,
+                options["retrospective"],
+                options["first_day"],
+                options["last_day"],
+                options["time"],
+            )
+            return
+        if any(options[key] is not None for key in ("first_day", "last_day", "time")):
+            raise CommandError("--from, --to and --time require --retrospective.", returncode=2)
         if export is not None:
             if export.utcoffset() is None:
                 raise CommandError("The slot must include a UTC offset.", returncode=2)
@@ -34,3 +57,30 @@ class Command(BaseCommand):
             with read_snapshot():
                 result = status(plant, limit)
         self.stdout.write(canonical_json(result))
+
+    def _retrospective(
+        self,
+        plant: Plant,
+        mode: str,
+        first: date | None,
+        last: date | None,
+        times: list[str] | None,
+    ) -> None:
+        if first is None or last is None:
+            raise CommandError("--retrospective requires --from and --to.", returncode=2)
+        now = timezone.now()
+        with read_snapshot():
+            try:
+                slots = requested_slots(
+                    plant, first, last, None if times is None else tuple(times), now
+                )
+            except DomainError as error:
+                if error.code == ErrorCode.DATE_OUT_OF_RANGE:
+                    message = "The requested days are outside the retrospective period."
+                elif error.field == "times":
+                    message = "Choose distinct update times from the retrospective period."
+                else:
+                    message = "The requested range exceeds the retrospective unit limit."
+                raise CommandError(message, returncode=2) from error
+            for line in retrospective_lines(plant, slots, stored=mode == "stored", now=now):
+                self.stdout.write(canonical_json(line))

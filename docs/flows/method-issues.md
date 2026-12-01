@@ -19,7 +19,9 @@ Forecast emails use Solcast until a method series is published for a day.
   It also prints the effective series for the next three local dates starting today and the
   publication history, newest record first.
   `--export-inputs SLOT_ISO` exports canonical input JSON and reports whether its digests match
-  the recorded issue. Write these exports to the private analysis directory.
+  the recorded live issue. Write these exports to the private analysis directory.
+  `--retrospective trial|stored --from YYYY-MM-DD --to YYYY-MM-DD` inspects
+  [retrospective values](retrospective-values.md) without writing to the database.
 - `pyracast publish_forecast_series --username USER --plant-id ID --series SERIES --reason REASON [--now]`
   records the publication and prints the new row and the previous series on its first day.
 

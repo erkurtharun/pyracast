@@ -474,6 +474,14 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
         ("id", "plant_id"),
         ("plants", "0011_shadow_forecast_issues"),
     ),
+    CompositeForeignKey(
+        "retrospectiverequest_facts_plant_fk",
+        "method_forecasts_retrospectiverequest",
+        ("facts_id", "plant_id"),
+        "plants_plantmethodfacts",
+        ("id", "plant_id"),
+        ("method_forecasts", "0002_retrospective_values"),
+    ),
     _immutable(
         "plants_plantmethodfacts",
         "Recorded plant method facts",

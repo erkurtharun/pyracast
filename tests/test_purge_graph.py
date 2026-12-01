@@ -10,7 +10,7 @@ from django.db import connection, models
 from django.db.models import QuerySet
 
 from pyracast import trash
-from pyracast.method_forecasts.models import MethodSlotJob
+from pyracast.method_forecasts.models import MethodSlotJob, RetrospectiveRequest
 from pyracast.notifications.models import RecipientRole
 from pyracast.notifications.scheduler import enqueue_due
 from pyracast.plants.models import MethodIssue, Plant, PlantMethodFacts
@@ -215,6 +215,17 @@ def test_every_purge_statement_keeps_the_stated_references_consistent(
         reason="Publish the new series",
     )
     facts = enroll(system, plant, monkeypatch, at=NOW)
+    previous = NOW - timedelta(days=1)
+    retrospective = RetrospectiveRequest.objects.create(
+        plant=plant,
+        facts=facts,
+        actor=system.admin,
+        first_day=NOW.date(),
+        last_day=NOW.date(),
+        times=["09:50"],
+        created_at=NOW,
+    )
+    unit = retrospective.units.create(target_date=NOW.date(), slot_at=previous, available_at=NOW)
     job = pending_slot(plant, NOW)
     issue = MethodIssue.objects.create(
         plant=plant,
@@ -255,6 +266,8 @@ def test_every_purge_statement_keeps_the_stated_references_consistent(
     assert trash.purge_expired(NOW + RETENTION) == {"regions": 1, "plants": 1}
     assert not MethodIssue.objects.filter(pk=issue.pk).exists()
     assert not MethodSlotJob.objects.filter(pk=job.pk).exists()
+    assert not type(unit).objects.filter(pk=unit.pk).exists()
+    assert not RetrospectiveRequest.objects.filter(pk=retrospective.pk).exists()
     assert not PlantMethodFacts.objects.filter(pk=facts.pk).exists()
     assert not PublishedSeries.objects.filter(pk=publication.pk).exists()
 

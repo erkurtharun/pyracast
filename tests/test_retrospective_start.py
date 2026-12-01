@@ -1,12 +1,12 @@
 from datetime import UTC, date, datetime, timedelta
-from uuid import uuid4
+from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
 
 import pytest
 from django.contrib.auth.models import User
 from django.db import IntegrityError, OperationalError, connection, transaction
 
-from pyracast.accounts.models import Membership, WorkspaceRole
+from pyracast.accounts.models import Membership, Tenant, WorkspaceRole
 from pyracast.db import read_snapshot, violated_constraint
 from pyracast.errors import (
     ConflictError,
@@ -18,13 +18,20 @@ from pyracast.errors import (
 from pyracast.forecasts.models import CollectionSchedule
 from pyracast.local_time import local_slot
 from pyracast.plants.models import MethodIssueOrigin, MountingType, Plant, PlantConfiguration
+from pyracast.regions.models import Region
 from pyracast.trash import trash_region
-from tests.support.concurrency import behind_open_transaction, row_locked_elsewhere
+from tests.support.concurrency import (
+    behind_open_transaction,
+    committed_elsewhere,
+    row_locked_elsewhere,
+)
 from tests.support.method_issues import enroll, neutral_plant, pending_slot
 from tests.support.retrospective import DAY, NOW, SLOT, TIMES, held_issue, retrospective_plant
 from tests.support.trash_operations import sibling_plant
 
 pytestmark = pytest.mark.django_db(transaction=True)
+
+type SqlValue = int | str | date | datetime | UUID | None
 
 
 @pytest.mark.parametrize("boundary", ["today", "facts", "job", "live", "retrospective", "history"])
@@ -79,6 +86,7 @@ def test_the_period_requires_an_active_collecting_tracking_plant_with_eligible_d
         if missing == "configuration":
             Plant.objects.filter(pk=plant.pk).update(current_configuration=None)
         elif missing == "tracking":
+            assert plant.current_configuration_id is not None
             PlantConfiguration.objects.filter(pk=plant.current_configuration_id).update(
                 mounting_type=MountingType.FIXED
             )
@@ -96,9 +104,8 @@ def test_the_period_requires_an_active_collecting_tracking_plant_with_eligible_d
 def test_only_platform_administrators_can_start_a_calculation(
     monkeypatch: pytest.MonkeyPatch, role: str
 ) -> None:
-    from pyracast.method_forecasts.retrospective import start_retrospective
-
     from pyracast.method_forecasts.models import RetrospectiveRequest, RetrospectiveUnit
+    from pyracast.method_forecasts.retrospective import start_retrospective
 
     system, _, facts = retrospective_plant(monkeypatch)
     if role == "administrator":
@@ -150,7 +157,7 @@ def test_invalid_calculations_store_neither_a_request_nor_units(
     system, plant, facts = retrospective_plant(monkeypatch)
     first = last = DAY
     now = NOW
-    times = TIMES[:1]
+    times: tuple[str, ...] = TIMES[:1]
     if case == "early":
         first = date(2026, 4, 3)
     elif case == "late":
@@ -194,9 +201,8 @@ def test_invalid_calculations_store_neither_a_request_nor_units(
 def test_a_plant_locked_elsewhere_refuses_start_without_waiting(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from pyracast.method_forecasts.retrospective import start_retrospective
-
     from pyracast.method_forecasts.models import RetrospectiveRequest, RetrospectiveUnit
+    from pyracast.method_forecasts.retrospective import start_retrospective
 
     system, plant, facts = retrospective_plant(monkeypatch)
     with row_locked_elsewhere(Plant, plant.pk), pytest.raises(OperationalError) as error:
@@ -264,9 +270,8 @@ def test_a_missing_wall_time_has_no_unit(monkeypatch: pytest.MonkeyPatch) -> Non
 
 
 def test_two_connections_can_start_only_one_open_request(monkeypatch: pytest.MonkeyPatch) -> None:
-    from pyracast.method_forecasts.retrospective import start_retrospective
-
     from pyracast.method_forecasts.models import RetrospectiveRequest
+    from pyracast.method_forecasts.retrospective import start_retrospective
 
     system, _, facts = retrospective_plant(monkeypatch)
 
@@ -300,7 +305,7 @@ def test_two_connections_can_start_only_one_open_request(monkeypatch: pytest.Mon
     ],
 )
 def test_postgresql_refuses_an_invalid_request(
-    monkeypatch: pytest.MonkeyPatch, change: dict[str, object], constraint: str
+    monkeypatch: pytest.MonkeyPatch, change: dict[str, SqlValue], constraint: str
 ) -> None:
     from pyracast.method_forecasts.retrospective import start_retrospective
 
@@ -309,7 +314,7 @@ def test_postgresql_refuses_an_invalid_request(
         start_retrospective(
             system.admin, system.region.pk, DAY, DAY, TIMES, expected_facts=facts.pk, now=NOW
         )
-    values: dict[str, object] = {
+    values: dict[str, SqlValue] = {
         "plant_id": plant.pk,
         "facts_id": facts.pk,
         "actor_id": system.admin.pk,
@@ -350,7 +355,7 @@ def test_postgresql_refuses_an_invalid_request(
     ],
 )
 def test_postgresql_refuses_an_invalid_unit(
-    monkeypatch: pytest.MonkeyPatch, change: dict[str, object], constraint: str
+    monkeypatch: pytest.MonkeyPatch, change: dict[str, SqlValue], constraint: str
 ) -> None:
     from pyracast.method_forecasts.retrospective import start_retrospective
 
@@ -358,7 +363,7 @@ def test_postgresql_refuses_an_invalid_unit(
     request = start_retrospective(
         system.admin, system.region.pk, DAY, DAY, TIMES[1:], expected_facts=facts.pk, now=NOW
     )
-    values: dict[str, object] = {
+    values: dict[str, SqlValue] = {
         "request_id": request.pk,
         "target_date": DAY,
         "slot_at": SLOT - timedelta(hours=1),
@@ -393,9 +398,8 @@ def test_page_shows_progress_and_reasons_for_recent_requests_without_forecast_va
 ) -> None:
     from dataclasses import asdict
 
-    from pyracast.method_forecasts.retrospective import retrospective_page, start_retrospective
-
     from pyracast.method_forecasts.models import RetrospectiveRequest, RetrospectiveUnit
+    from pyracast.method_forecasts.retrospective import retrospective_page, start_retrospective
 
     system, plant, facts = retrospective_plant(monkeypatch)
     for days in range(1, 12):
@@ -456,3 +460,126 @@ def test_page_shows_progress_and_reasons_for_recent_requests_without_forecast_va
     data = repr(asdict(page))
     assert "steps" not in data
     assert "energy_mwh" not in data
+
+
+def test_a_region_without_enrolled_work_has_no_calculable_period(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pyracast.method_forecasts.retrospective import retrospective_page, start_retrospective
+    from tests.support.trash_operations import sibling
+
+    system, plant = neutral_plant(monkeypatch)
+    other, _ = sibling(system)
+    with read_snapshot():
+        assert retrospective_page(other.pk, NOW) is None
+        page = retrospective_page(system.region.pk, NOW)
+    assert page is not None
+    assert page.period is None
+    assert page.expected_facts is None
+    assert page.current is None
+    assert not page.settled
+    assert page.default_times == ()
+    assert page.recent == ()
+    with pytest.raises(DomainError) as error:
+        start_retrospective(
+            system.admin, system.region.pk, DAY, DAY, TIMES, expected_facts=1, now=NOW
+        )
+    assert (error.value.code, error.value.field) == (ErrorCode.DATE_OUT_OF_RANGE, "first_day")
+    facts = enroll(system, plant, monkeypatch, at=NOW)
+    CollectionSchedule.objects.create(
+        region=system.region, times=list(TIMES), enabled=False, effective_from=NOW
+    )
+    with read_snapshot():
+        disabled = retrospective_page(system.region.pk, NOW)
+    assert disabled is not None
+    assert disabled.expected_facts == facts.pk
+    assert disabled.period is None
+    assert disabled.default_times == ()
+
+
+def test_start_rechecks_an_active_plant_after_resolving_its_identity(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pyracast.method_forecasts import retrospective
+    from pyracast.method_forecasts.runtime import lock_plant
+
+    system, _, facts = retrospective_plant(monkeypatch)
+
+    def lock(
+        tenant_id: int, region_id: int, plant_id: int, *, nowait: bool = False
+    ) -> Plant | None:
+        committed_elsewhere(lambda: trash_region(system.member, tenant_id, region_id))
+        return lock_plant(tenant_id, region_id, plant_id, nowait=nowait)
+
+    monkeypatch.setattr(retrospective, "lock_plant", lock)
+    with pytest.raises(DomainError) as error:
+        retrospective.start_retrospective(
+            system.admin, system.region.pk, DAY, DAY, TIMES, expected_facts=facts.pk, now=NOW
+        )
+    assert (error.value.code, error.value.status) == (ErrorCode.NOT_FOUND, 404)
+
+
+def test_an_open_request_blocks_start_even_when_all_requested_keys_are_held(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pyracast.method_forecasts.retrospective import start_retrospective
+
+    system, _, facts = retrospective_plant(monkeypatch)
+    request = start_retrospective(
+        system.admin, system.region.pk, DAY, DAY, TIMES, expected_facts=facts.pk, now=NOW
+    )
+    held_issue(facts)
+    with pytest.raises(ConflictError) as error:
+        start_retrospective(
+            system.admin, system.region.pk, DAY, DAY, TIMES[1:], expected_facts=facts.pk, now=NOW
+        )
+    assert error.value.code == ErrorCode.PENDING_REQUEST_LIMIT
+    assert type(request).objects.get().pk == request.pk
+
+
+def test_a_request_cannot_attach_facts_from_another_workspace(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pyracast.method_forecasts.models import RetrospectiveRequest
+
+    system, plant, _ = retrospective_plant(monkeypatch)
+    region = Region.objects.create(
+        tenant=Tenant.objects.create(name="Other workspace"),
+        name="Other site",
+        latitude=39,
+        longitude=35,
+        timezone=system.region.timezone,
+    )
+    other = Plant.objects.create(region=region, name="Other plant")
+    facts = enroll(system, other, monkeypatch, at=NOW)
+    with pytest.raises(IntegrityError) as error, transaction.atomic():
+        RetrospectiveRequest.objects.create(
+            plant=plant,
+            facts=facts,
+            actor=system.admin,
+            first_day=DAY,
+            last_day=DAY,
+            times=list(TIMES),
+            created_at=NOW,
+        )
+    assert violated_constraint(error.value) == "retrospectiverequest_facts_plant_fk"
+    assert not RetrospectiveRequest.objects.exists()
+
+
+def test_start_does_not_report_other_constraint_failures_as_open_requests(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pyracast.method_forecasts.models import RetrospectiveRequest
+    from pyracast.method_forecasts.retrospective import start_retrospective
+
+    system, _, facts = retrospective_plant(monkeypatch)
+    former_admin = User.objects.create(username="former_admin", is_staff=True, is_superuser=True)
+    User.objects.filter(pk=former_admin.pk).delete()
+    with pytest.raises(IntegrityError) as error:
+        start_retrospective(
+            former_admin, system.region.pk, DAY, DAY, TIMES, expected_facts=facts.pk, now=NOW
+        )
+    constraint = violated_constraint(error.value)
+    assert constraint is not None
+    assert "actor_id" in constraint
+    assert not RetrospectiveRequest.objects.exists()

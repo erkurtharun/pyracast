@@ -61,10 +61,9 @@ def lines(username: str, facts: PlantMethodFacts, *options: str) -> list[dict[st
 def test_trial_computes_the_same_retrospective_day_without_storing_any_rows(
     monkeypatch: pytest.MonkeyPatch, settings: LazySettings
 ) -> None:
+    from pyracast.method_forecasts.models import RetrospectiveRequest, RetrospectiveUnit
     from pyracast.method_forecasts.retrospective import start_retrospective
     from pyracast.method_forecasts.retrospective_runtime import deliver_retrospective_unit
-
-    from pyracast.method_forecasts.models import RetrospectiveRequest, RetrospectiveUnit
 
     system, plant, facts = retrospective_plant(monkeypatch)
     recorded_access(monkeypatch, settings)
@@ -113,7 +112,7 @@ def test_retrospective_command_refuses_unauthorized_or_invalid_requests(
     system, _, facts = retrospective_plant(monkeypatch)
     user = system.member if case == "actor" else system.admin
     day = "2099-01-01" if case == "period" else DAY.isoformat()
-    args = ("--retrospective", "trial", "--from", day, "--to", day)
+    args: tuple[str, ...] = ("--retrospective", "trial", "--from", day, "--to", day)
     if case == "export":
         args += ("--export-inputs", SLOT.isoformat())
     exit_code, stdout, stderr = asyncio.run(
@@ -206,3 +205,116 @@ def test_live_input_export_ignores_retrospective_rows_without_live_inputs(
     with pytest.raises(CommandError, match="No replayable inputs") as error:
         lines(system.admin.username, facts, "--export-inputs", SLOT.isoformat())
     assert error.value.returncode == 2
+
+
+@pytest.mark.parametrize(
+    ("options", "message"),
+    [
+        (("--time", TIMES[0]), "--from, --to and --time require --retrospective."),
+        (("--retrospective", "stored"), "--retrospective requires --from and --to."),
+        (
+            (
+                "--retrospective",
+                "stored",
+                "--from",
+                "2026-11-24",
+                "--to",
+                "2026-11-24",
+                "--time",
+                "03:00",
+            ),
+            "Choose distinct update times from the retrospective period.",
+        ),
+        (
+            (
+                "--retrospective",
+                "trial",
+                "--from",
+                "2026-11-24",
+                "--to",
+                "2026-11-24",
+                "--export-inputs",
+                SLOT.isoformat(),
+            ),
+            "--retrospective cannot be combined with --export-inputs.",
+        ),
+        (
+            ("--retrospective", "stored", "--from", "2026-12-01", "--to", "2026-12-01"),
+            "The requested days are outside the retrospective period.",
+        ),
+    ],
+)
+def test_retrospective_options_refuse_before_computing(
+    monkeypatch: pytest.MonkeyPatch, options: tuple[str, ...], message: str
+) -> None:
+    system, _, facts = retrospective_plant(monkeypatch)
+    with pytest.raises(CommandError) as error:
+        lines(system.admin.username, facts, *options)
+    assert (error.value.returncode, str(error.value)) == (2, message)
+
+
+def test_the_command_refuses_more_updates_than_a_request_can_hold(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from django.utils import timezone
+
+    from tests.support.method_issues import pending_slot
+
+    system, plant, facts = retrospective_plant(monkeypatch)
+    later = NOW + timedelta(days=365)
+    pending_slot(plant, later)
+    monkeypatch.setattr(timezone, "now", lambda: later)
+    with pytest.raises(CommandError) as error:
+        lines(
+            system.admin.username,
+            facts,
+            "--retrospective",
+            "trial",
+            "--from",
+            "2026-04-04",
+            "--to",
+            (later.date() - timedelta(days=1)).isoformat(),
+        )
+    assert (error.value.returncode, str(error.value)) == (
+        2,
+        "The requested range exceeds the retrospective unit limit.",
+    )
+
+
+def test_trial_emits_a_refusal_when_its_vintage_has_no_configuration(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pyracast.plants.models import PlantConfiguration
+
+    system, plant, facts = retrospective_plant(monkeypatch)
+    assert plant.current_configuration_id is not None
+    PlantConfiguration.objects.filter(pk=plant.current_configuration_id).update(
+        created_at=NOW + timedelta(seconds=1)
+    )
+    (line,) = lines(
+        system.admin.username,
+        facts,
+        "--retrospective",
+        "trial",
+        "--from",
+        DAY.isoformat(),
+        "--to",
+        DAY.isoformat(),
+        "--time",
+        TIMES[1],
+    )
+    assert line["status"] == "no_configuration"
+    assert line["recorded"] is None
+    assert line["inputs"] is None
+    assert not MethodIssue.objects.exists()
+
+
+def test_trial_requires_a_plant_facts_revision(monkeypatch: pytest.MonkeyPatch) -> None:
+    from pyracast.method_forecasts.retrospective import Slot
+    from pyracast.method_forecasts.status import retrospective_lines
+    from tests.support.method_issues import neutral_plant
+
+    _, plant = neutral_plant(monkeypatch)
+    with pytest.raises(CommandError) as error:
+        list(retrospective_lines(plant, (Slot(DAY, SLOT),), stored=False, now=NOW))
+    assert (error.value.returncode, str(error.value)) == (2, "The plant has no method facts.")

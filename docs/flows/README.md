@@ -56,6 +56,7 @@ sections and a row here.
 | [openmeteo-fetch](openmeteo-fetch.md) | Fetch typed hourly weather inputs from the public or customer API |
 | [hosted-weather](hosted-weather.md) | Store immutable weather runs and load a plant point's history |
 | [method-issues](method-issues.md) | Compute shadow forecasts at plant update times and record dated series publication |
+| [retrospective-values](retrospective-values.md) | Calculate and inspect past days at plant update times |
 | [provider-quota-and-backoff](provider-quota-and-backoff.md) | Provider quota ledger, forecast budget, cooldown and credential blocks |
 | [historical-reference-import](historical-reference-import.md) | Import a historical provider export as reference data |
 | [reference-capacity-normalization](reference-capacity-normalization.md) | Rescale reference snapshots to another binding capacity |
