@@ -2,10 +2,13 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from typing import Any
 
+from django.contrib.auth.models import User
 from django.core.exceptions import ValidationError
 from django.utils import timezone
 from django.utils.translation import gettext
 
+from pyracast.accounts.authorization import tenant_membership
+from pyracast.db import read_snapshot
 from pyracast.forecasts.faults import CALCULATION_FAULTS, log_fault, stored_data
 from pyracast.forecasts.outlook import Source
 from pyracast.plants.day_reason import DayReason
@@ -15,6 +18,8 @@ from pyracast.plants.forecast_choice import (
     day_total,
     saved_forecasts,
 )
+from pyracast.plants.issued_forecasts import MethodDay, method_days
+from pyracast.plants.method_outlook import Issue, method_result
 from pyracast.plants.models import Plant
 from pyracast.plants.production import (
     NativeProductionDay,
@@ -22,17 +27,56 @@ from pyracast.plants.production import (
     plant_today,
 )
 from pyracast.plants.satellite_data import SatelliteData, satellite_data, satellite_result
+from pyracast.regions.models import Region
 
 # Days are compared at the forecast screen's default resolution, so they compare its figures.
 RESOLUTION_MINUTES = 60
 
 
 @dataclass(frozen=True)
+class SavedForecast:
+    forecast_id: int
+    calibration_id: int | None
+
+
+@dataclass(frozen=True)
+class IssuedForecast:
+    issue: Issue
+
+
+@dataclass(frozen=True)
+class SatelliteFigure:
+    calibration_id: int | None
+
+
+type FigureSource = SavedForecast | IssuedForecast | SatelliteFigure
+
+
+@dataclass(frozen=True)
 class Figure:
     energy_mwh: float | None
     reason: DayReason | None = None
-    forecast_id: int | None = None
-    calibration_id: int | None = None
+    source: FigureSource | None = None
+
+
+def plant_production_comparison(
+    actor: User,
+    tenant_id: int,
+    region_id: int,
+    plant_id: int,
+    *,
+    start_date: date | None = None,
+    end_date: date | None = None,
+    data_source: Source = "forecast",
+) -> dict[str, Any]:
+    with read_snapshot():
+        tenant_membership(actor, tenant_id)
+        region = Region.objects.active().get(pk=region_id, tenant_id=tenant_id)
+        plant = Plant.objects.get(pk=plant_id, region=region)
+        plant.region = region
+        return production_comparison(
+            plant, start_date=start_date, end_date=end_date, data_source=data_source
+        )
 
 
 def production_comparison(
@@ -42,8 +86,6 @@ def production_comparison(
     end_date: date | None = None,
     data_source: Source = "forecast",
 ) -> dict[str, Any]:
-    """Each past day's production beside the figure the forecast screen shows for that day and
-    source: the best saved forecast, or the satellite figure."""
     now = timezone.now()
     first, last = _validated_range(start_date, end_date, plant_today(plant, now))
     with stored_data("plant", plant.pk, first, "production"):
@@ -88,8 +130,35 @@ def _forecast_figures(
     production: tuple[NativeProductionDay, ...],
     now: datetime,
 ) -> dict[date, Figure]:
-    saved = saved_forecasts(plant, first, last, RESOLUTION_MINUTES, now)
-    return {row.date: _forecast_figure(saved[row.date], row.total_mwh) for row in production}
+    issued = method_days(plant.pk, first, last, now)
+    saved = saved_forecasts(
+        plant, first, last, RESOLUTION_MINUTES, now, excluded_days=issued.keys()
+    )
+    return {
+        row.date: (
+            _method_figure(plant, row.date, issued[row.date])
+            if row.date in issued
+            else _forecast_figure(saved[row.date], row.total_mwh)
+        )
+        for row in production
+    }
+
+
+def _method_figure(plant: Plant, day: date, selected: MethodDay) -> Figure:
+    issue = selected.issue
+    if issue is None:
+        return Figure(None, DayReason.FORECAST_NOT_AVAILABLE)
+    try:
+        result, provenance = method_result(issue, selected.series, RESOLUTION_MINUTES)
+        total = day_total(result)
+    except CALCULATION_FAULTS as error:
+        log_fault("plant", plant.pk, day, "performance", error)
+        return Figure(None, DayReason.INVALID_FORECAST_DATA)
+    return Figure(
+        total,
+        DayReason.INVALID_FORECAST_DATA if total is None else None,
+        IssuedForecast(provenance),
+    )
 
 
 def _forecast_figure(forecasts: DayForecasts, production_mwh: float | None) -> Figure:
@@ -99,8 +168,7 @@ def _forecast_figure(forecasts: DayForecasts, production_mwh: float | None) -> F
     return Figure(
         best.total_mwh,
         DayReason.INVALID_FORECAST_DATA if best.total_mwh is None else None,
-        best.shown.snapshot_id,
-        best.shown.calibration_id,
+        SavedForecast(best.shown.snapshot_id, best.shown.calibration_id),
     )
 
 
@@ -125,21 +193,25 @@ def _satellite_figure(plant: Plant, day: date, satellite: SatelliteData) -> Figu
         return Figure(None, DayReason.INVALID_FORECAST_DATA)
     if result is None:
         return Figure(None, DayReason.ESTIMATED_ACTUALS_NOT_AVAILABLE)
-    calibration = chosen.calibration.pk if chosen.calibration is not None else None
+    source = SatelliteFigure(chosen.calibration.pk if chosen.calibration is not None else None)
     if total is None:
-        return Figure(None, DayReason.INVALID_FORECAST_DATA, calibration_id=calibration)
-    return Figure(total, calibration_id=calibration)
+        return Figure(None, DayReason.INVALID_FORECAST_DATA, source)
+    return Figure(total, source=source)
 
 
 def _day(production: NativeProductionDay, figure: Figure) -> dict[str, Any]:
     measured, predicted = production.total_mwh, figure.energy_mwh
     error = predicted - measured if measured is not None and predicted is not None else None
+    source = figure.source
     return {
         "date": production.date,
         "status": "missing" if error is None else "matched",
         "reason": DayReason.INCOMPLETE_OR_INVALID_DAY if measured is None else figure.reason,
-        "forecast_id": figure.forecast_id,
-        "calibration_id": figure.calibration_id,
+        "forecast_id": source.forecast_id if isinstance(source, SavedForecast) else None,
+        "calibration_id": source.calibration_id
+        if isinstance(source, SavedForecast | SatelliteFigure)
+        else None,
+        "issue": source.issue if isinstance(source, IssuedForecast) else None,
         "measured_energy_mwh": measured,
         "predicted_energy_mwh": predicted,
         "error_mwh": error,

@@ -11,6 +11,7 @@ from pyracast.accounts.models import Language, Membership
 from pyracast.connections.models import SiteBinding
 from pyracast.db import TIME_ITEMS, choices_check, json_shape_check, lease_check
 from pyracast.forecasts.models import ForecastSnapshot
+from pyracast.plants.models import MethodIssue
 from pyracast.regions.models import Region
 
 # The recipients a mail server must accept for one message (RFC 5321, section 4.5.3.1.8).
@@ -247,6 +248,7 @@ class NotificationDelivery(models.Model):
     lease_expires_at = models.DateTimeField(null=True)
     language = models.CharField(max_length=2, choices=Language, default=Language.EN)
     snapshot = models.ForeignKey(ForecastSnapshot, on_delete=models.PROTECT, null=True)
+    method_issue = models.ForeignKey(MethodIssue, on_delete=models.PROTECT, null=True)
     binding = models.ForeignKey(SiteBinding, on_delete=models.PROTECT)
     preparation_deadline = models.DateTimeField()
     # The rendered mail; the retention sweep clears it on ended deliveries, the columns below stay.
@@ -279,6 +281,10 @@ class NotificationDelivery(models.Model):
                 name="notificationdelivery_prepared_format_chk",
             ),
             choices_check("forecast_kind", PreparedMessageKind, blank=True),
+            models.CheckConstraint(
+                condition=models.Q(snapshot__isnull=True) | models.Q(method_issue__isnull=True),
+                name="%(class)s_one_forecast_source_chk",
+            ),
             models.CheckConstraint(
                 condition=models.Q(
                     forecast_kind="", forecast_complete__isnull=True, prepared_at__isnull=True

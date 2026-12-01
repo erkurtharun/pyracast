@@ -1,11 +1,14 @@
 from dataclasses import asdict
-from datetime import datetime
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
 
 from django.core.management.base import CommandError
+from django.utils import timezone
 
 from pyracast.forecast_method.contract import PlantFacts, Site
 from pyracast.openmeteo.access import Mode
-from pyracast.plants.models import MethodIssue, Plant, PlantMethodFacts
+from pyracast.plants.models import MethodIssue, Plant, PlantMethodFacts, PublishedSeries
+from pyracast.plants.published_series import published_series_by_day
 
 from .inputs import WeatherSite, dated_facts, prepare
 from .models import MethodSlotJob
@@ -25,6 +28,18 @@ def _issue(row: MethodIssue) -> dict[str, object]:
     }
 
 
+def publication_record(row: PublishedSeries) -> dict[str, object]:
+    return {
+        "id": row.pk,
+        "plant_id": row.plant_id,
+        "series": row.series,
+        "first_day": row.first_day,
+        "recorded_at": row.recorded_at,
+        "actor_id": row.actor_id,
+        "reason": row.reason,
+    }
+
+
 def status(plant: Plant, limit: int) -> dict[str, object]:
     latest = PlantMethodFacts.objects.filter(plant=plant).order_by("-revision").first()
     jobs = list(
@@ -37,9 +52,16 @@ def status(plant: Plant, limit: int) -> dict[str, object]:
         plant=plant, slot_at__in=[job["slot_at"] for job in jobs]
     ).order_by("version", "target_date"):
         issues.setdefault(row.slot_at, []).append(_issue(row))
+    today = timezone.now().astimezone(ZoneInfo(plant.region.timezone)).date()
+    series = published_series_by_day(plant.pk, today, today + timedelta(days=2))
     return {
         "facts_revision": latest.revision if latest is not None else None,
         "slots": [{**job, "issues": issues.get(job["slot_at"], [])} for job in jobs],
+        "published_series": {day.isoformat(): value for day, value in series.items()},
+        "publication_history": [
+            publication_record(row)
+            for row in PublishedSeries.objects.filter(plant=plant).order_by("-recorded_at", "-pk")
+        ],
     }
 
 

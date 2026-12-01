@@ -117,6 +117,8 @@ def answer(client: Client, url: str, query: dict[str, str], names: dict[str, Any
     caches["throttle"].clear()
     response = client.get(url, query)
     body = response.json()
+    if response.status_code == 200 and "plant_id" in body:
+        assert body.pop("issue") is None
     text = json.dumps(canonical(body, names), sort_keys=True, separators=(",", ":"))
     return f"{summary(response.status_code, body)} {hashlib.sha256(text.encode()).hexdigest()[:16]}"
 

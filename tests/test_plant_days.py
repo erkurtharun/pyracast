@@ -67,6 +67,7 @@ FORECAST_DAY = {
     "stale_reason",
     "unavailable_reason",
     "collected_at",
+    "issue",
     "total_mwh",
     "partial",
     "affected",
@@ -127,6 +128,7 @@ def screen_energy(result: dict[str, Any]) -> tuple[float | None, bool]:
 
 def reduced_forecast(read: dict[str, Any]) -> dict[str, Any]:
     result, scenario = read["result"], read["outage_scenario"]
+    issue = read["issue"]
     windows = ((result or {}).get("daylight") or {}).get("windows")
     total, partial = screen_energy(result) if result else (None, False)
     affected_rows = {
@@ -156,7 +158,10 @@ def reduced_forecast(read: dict[str, Any]) -> dict[str, Any]:
         "freshness": read["freshness"],
         "stale_reason": read["stale_reason"],
         "unavailable_reason": read["unavailable_reason"],
-        "collected_at": result["provenance"]["collected_at"] if result else None,
+        "collected_at": issue["issued_at"]
+        if issue
+        else (result["provenance"]["collected_at"] if result else None),
+        "issue": issue,
         "total_mwh": total,
         "partial": partial,
         "affected": None
@@ -542,6 +547,7 @@ def test_a_refused_or_empty_day_carries_its_reason_without_rows(
         "unavailable_reason": "calculation_out_of_range",
         "daylight_windows": None,
         "collected_at": None,
+        "issue": None,
         "total_mwh": None,
         "partial": False,
         "affected": None,
@@ -591,6 +597,7 @@ def test_a_damaged_past_day_is_refused_while_every_other_day_is_answered(
         "unavailable_reason": "calculation_out_of_range",
         "daylight_windows": None,
         "collected_at": None,
+        "issue": None,
         "total_mwh": None,
         "partial": False,
         "affected": None,
@@ -617,11 +624,15 @@ def damage_steps(records: list[logging.LogRecord], *parts: str) -> list[str]:
 
 def failing_on(monkeypatch: pytest.MonkeyPatch, day: date, error: Exception) -> None:
     def failing(
-        plant: Plant, target_date: date, resolution_minutes: int, now: datetime
+        plant: Plant,
+        target_date: date,
+        resolution_minutes: int,
+        now: datetime,
+        **options: Any,
     ) -> dict[str, object]:
         if target_date == day:
             raise error
-        return automatic_outlook(plant, target_date, resolution_minutes, now)
+        return automatic_outlook(plant, target_date, resolution_minutes, now, **options)
 
     monkeypatch.setattr("pyracast.plants.plant_days.automatic_outlook", failing)
 
@@ -867,6 +878,7 @@ def only_the_reference_day_refused(
         "unavailable_reason": "calculation_out_of_range",
         "daylight_windows": None,
         "collected_at": None,
+        "issue": None,
         "total_mwh": None,
         "partial": False,
         "affected": None,
@@ -922,6 +934,7 @@ def test_a_live_snapshot_row_that_is_not_an_object_refuses_only_its_day(
         "unavailable_reason": "calculation_out_of_range",
         "daylight_windows": None,
         "collected_at": None,
+        "issue": None,
         "total_mwh": None,
         "partial": False,
         "affected": None,

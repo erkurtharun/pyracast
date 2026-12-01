@@ -3,6 +3,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, date, datetime, time, timedelta
 from io import StringIO
 from threading import Event
+from zoneinfo import ZoneInfo
 
 import pytest
 from django.conf import LazySettings
@@ -172,6 +173,7 @@ def test_status_refuses_invalid_arguments_and_has_an_empty_initial_report(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     system, plant = neutral_plant(monkeypatch)
+    monkeypatch.setattr(timezone, "now", lambda: SLOT)
     scope = ("--username", system.admin.username, "--plant-id", str(plant.pk))
     for args, message in (
         (("--slots", "0"), "positive"),
@@ -198,7 +200,19 @@ def test_status_refuses_invalid_arguments_and_has_an_empty_initial_report(
         )
     output = StringIO()
     call_command("forecast_method_status", *scope, stdout=output)
-    assert json.loads(output.getvalue()) == {"facts_revision": None, "slots": []}
+
+    from pyracast.plants.models import PublishedSeries
+
+    assert not PublishedSeries.objects.filter(plant=plant).exists()
+    today = SLOT.astimezone(ZoneInfo(system.region.timezone)).date()
+    assert json.loads(output.getvalue()) == {
+        "facts_revision": None,
+        "slots": [],
+        "published_series": {
+            (today + timedelta(days=offset)).isoformat(): "solcast" for offset in range(3)
+        },
+        "publication_history": [],
+    }
 
 
 def test_enrolment_refuses_invalid_facts_and_a_plant_trashed_after_lookup(

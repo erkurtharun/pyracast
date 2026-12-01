@@ -20,7 +20,7 @@ no model and is not shown.
 
 ## Overview
 
-65 tables and 126 single-column foreign keys.
+66 tables and 129 single-column foreign keys.
 
 ```mermaid
 erDiagram
@@ -54,6 +54,7 @@ erDiagram
     plants_plantmethodfacts
     plants_plantsubmission
     plants_productionobservation
+    plants_publishedseries
     incidents_incidentrevision
     incidents_plantincident
     notifications_deliveryrecipient
@@ -162,6 +163,8 @@ erDiagram
     plants_plant ||--o{ plants_productionobservation : "plant_id"
     auth_user ||--o{ plants_productionobservation : "recorded_by_id"
     plants_productionobservation |o--o| plants_productionobservation : "supersedes_id"
+    auth_user ||--o{ plants_publishedseries : "actor_id"
+    plants_plant ||--o{ plants_publishedseries : "plant_id"
     auth_user ||--o{ incidents_incidentrevision : "actor_id"
     incidents_plantincident ||--o{ incidents_incidentrevision : "incident_id"
     auth_user ||--o{ incidents_plantincident : "created_by_id"
@@ -172,6 +175,7 @@ erDiagram
     connections_sitebinding ||--o{ notifications_notificationdelivery : "binding_id"
     forecasts_forecastsnapshot |o--o{ notifications_notificationdelivery : "snapshot_id"
     notifications_reminderschedule ||--o{ notifications_notificationdelivery : "schedule_id"
+    plants_methodissue |o--o{ notifications_notificationdelivery : "method_issue_id"
     accounts_workspaceinvitation |o--o{ notifications_outboundmail : "invitation_id"
     accounts_membership ||--o{ notifications_remindermemberrole : "membership_id"
     notifications_reminderschedule ||--o{ notifications_remindermemberrole : "schedule_id"
@@ -802,6 +806,15 @@ erDiagram
         bigint supersedes_id FK, UK "nullable; references plants_productionobservation.id"
         timestamp_with_time_zone created_at
     }
+    plants_publishedseries {
+        bigint id PK
+        varchar_30 series
+        date first_day
+        timestamp_with_time_zone recorded_at
+        text reason
+        integer actor_id FK "references auth_user.id"
+        bigint plant_id FK "references plants_plant.id"
+    }
     auth_user |o--o{ plants_calibrationactivation : "actor_id"
     plants_calibrationrun |o--o{ plants_calibrationactivation : "calibration_id"
     plants_plant ||--o{ plants_calibrationactivation : "plant_id"
@@ -836,6 +849,8 @@ erDiagram
     plants_plant ||--o{ plants_productionobservation : "plant_id"
     auth_user ||--o{ plants_productionobservation : "recorded_by_id"
     plants_productionobservation |o--o| plants_productionobservation : "supersedes_id"
+    auth_user ||--o{ plants_publishedseries : "actor_id"
+    plants_plant ||--o{ plants_publishedseries : "plant_id"
 ```
 
 ### Constraints and indexes
@@ -946,6 +961,11 @@ erDiagram
 - `productionobservation_quality_chk`: `CHECK ("quality" IN ('valid', 'outage', 'curtailed', 'invalid'))`
 - `productionobservation_revision_guard`: `TRIGGER BEFORE INSERT OR UPDATE FOR EACH ROW EXECUTE FUNCTION guard_productionobservation_revision()`
 
+#### `plants_publishedseries`
+
+- `publishedseries_immutable`: `TRIGGER BEFORE UPDATE FOR EACH ROW EXECUTE FUNCTION refuse_publishedseries_update()`
+- `publishedseries_series_chk`: `CHECK ("series" IN ('solcast', 'open-blend-v2'))`
+
 ## incidents (`pyracast.incidents`)
 
 ```mermaid
@@ -1038,6 +1058,7 @@ erDiagram
         boolean forecast_complete "nullable"
         varchar_14 forecast_kind
         timestamp_with_time_zone prepared_at "nullable"
+        bigint method_issue_id FK "nullable; references plants_methodissue.id"
     }
     notifications_notificationsettings {
         smallint id PK
@@ -1100,6 +1121,7 @@ erDiagram
     connections_sitebinding ||--o{ notifications_notificationdelivery : "binding_id"
     forecasts_forecastsnapshot |o--o{ notifications_notificationdelivery : "snapshot_id"
     notifications_reminderschedule ||--o{ notifications_notificationdelivery : "schedule_id"
+    plants_methodissue |o--o{ notifications_notificationdelivery : "method_issue_id"
     accounts_workspaceinvitation |o--o{ notifications_outboundmail : "invitation_id"
     accounts_membership ||--o{ notifications_remindermemberrole : "membership_id"
     notifications_reminderschedule ||--o{ notifications_remindermemberrole : "schedule_id"
@@ -1123,6 +1145,7 @@ erDiagram
 - `notificationdelivery_language_chk`: `CHECK ("language" IN ('en', 'tr'))`
 - `notificationdelivery_last_error_chk`: `CHECK ("last_error" IN ('', 'missed_schedule', 'delivery_deadline_exceeded', 'cancelled_by_settings_change', 'schedule_or_authority_changed', 'no_recipients', 'invalid_recipient', 'recipient_limit_exceeded', 'definition_trashed', 'interrupted_send', 'interrupted_connection', 'mail_not_sent', 'mail_configuration_invalid', 'mail_credentials_rejected', 'mail_authorization_revoked', 'mail_rate_limited', 'mail_rejected', 'mail_sender_forbidden', 'mail_preparation_failed', 'mail_outcome_uncertain'))`
 - `notificationdelivery_lease_chk`: `CHECK ((("lease_expires_at" IS NOT NULL AND "lease_token" IS NOT NULL AND "status" IN ('sending', 'uncertain')) OR ("lease_expires_at" IS NULL AND "lease_token" IS NULL AND NOT ("status" IN ('sending')))))`
+- `notificationdelivery_one_forecast_source_chk`: `CHECK (("snapshot_id" IS NULL OR "method_issue_id" IS NULL))`
 - `notificationdelivery_prepared_at_chk`: `CHECK ((("forecast_complete" IS NULL AND "forecast_kind" = '' AND "prepared_at" IS NULL) OR (NOT ("forecast_kind" = '') AND "prepared_at" IS NOT NULL)))`
 - `notificationdelivery_prepared_format_chk`: `CHECK (("prepared_message" -> 'format') IN ('"xlsx"'::jsonb, '"plain"'::jsonb))`
 - `notificationdelivery_prepared_message_chk`: `CHECK ((NOT ("status" = 'sending') OR "prepared_message" IS NOT NULL))`

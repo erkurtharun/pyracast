@@ -288,23 +288,23 @@ def decoded_issuance(
         payloads, scenarios = issuance.payloads, issuance.outage_scenarios
         if not isinstance(payloads, dict) or not isinstance(scenarios, dict):
             raise TypeError("Stored issuance payloads are not objects.")
-        result, scenario = _stored_result(payloads[resolution]), scenarios.get(resolution)
+        result, scenario = stored_result(payloads[resolution]), scenarios.get(resolution)
         if scenario is not None:
-            _stored_scenario(scenario)
+            stored_scenario(scenario)
         finite_numbers(result)
         finite_numbers(scenario)
     return result, scenario
 
 
-def _stored_scenario(scenario: object) -> None:
+def stored_scenario(scenario: object) -> None:
     if not isinstance(scenario, dict):
         raise TypeError("A stored outage scenario is not an object.")
     if scenario["status"] not in SCENARIO_STATUSES:
         raise ValueError("A stored outage scenario has no known status.")
-    _stored_result(scenario["result"])
+    stored_result(scenario["result"])
 
 
-def _stored_result(result: object) -> dict[str, Any]:
+def stored_result(result: object) -> dict[str, Any]:
     if not isinstance(result, dict) or not isinstance(result["quality_flags"], list):
         raise TypeError("A stored result is not an object with quality flags.")
     intervals, provenance = result["intervals"], result["provenance"]
@@ -315,7 +315,7 @@ def _stored_result(result: object) -> dict[str, Any]:
         raise TypeError("A stored daylight summary is not an object.")
     for summary in (result, daylight or {}):
         for key in SUMMARY_FIGURES:
-            _stored_figure(summary.get(key))
+            stored_figure(summary.get(key))
     if provenance.get("collected_at") is not None:
         _stored_instant(provenance["collected_at"])
     for row in intervals:
@@ -323,17 +323,19 @@ def _stored_result(result: object) -> dict[str, Any]:
             raise TypeError("A stored interval is not an object.")
         _stored_instant(row["start"])
         _stored_instant(row["end"])
-        _stored_figure(row.get("energy_mwh"))
+        stored_figure(row.get("energy_mwh"))
     return result
 
 
-def _stored_figure(value: object) -> None:
+def stored_figure(value: object) -> float | None:
     if value is None:
-        return
+        return None
     if isinstance(value, bool) or not isinstance(value, int | float):
         raise TypeError("A stored figure is not a number.")
-    if not isfinite(float(value)):
+    number = float(value)
+    if not isfinite(number):
         raise ValueError("A stored figure is not finite.")
+    return number
 
 
 def _stored_instant(value: object) -> None:

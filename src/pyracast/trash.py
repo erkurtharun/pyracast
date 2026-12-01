@@ -57,6 +57,7 @@ from pyracast.plants.models import (
     PlantMethodFacts,
     PlantSubmission,
     ProductionObservation,
+    PublishedSeries,
 )
 from pyracast.regions.audit import record_audit
 from pyracast.regions.models import (
@@ -259,6 +260,7 @@ def _purge_plant(plant: Plant, budget: _Budget) -> None:
     _delete(ForecastIssuance.objects.filter(plant=plant), budget)
     _delete(MethodIssue.objects.filter(plant=plant), budget)
     _delete(MethodSlotJob.objects.filter(plant=plant), budget)
+    _delete(PublishedSeries.objects.filter(plant=plant), budget)
     _delete(PlantMethodFacts.objects.filter(plant=plant), budget)
     _detach(
         CalibrationRun.objects.filter(plant=plant, comparison_activation__isnull=False),
@@ -289,10 +291,10 @@ def _purge_region(region: Region, plants: list[Plant], budget: _Budget) -> None:
         .order_by("pk")
         .values_list("pk", flat=True)
     )
-    for plant in plants:
-        _purge_plant(plant, budget)
     _delete(DeliveryRecipient.objects.filter(delivery__schedule__region=region), budget)
     _delete(NotificationDelivery.objects.filter(schedule__region=region), budget)
+    for plant in plants:
+        _purge_plant(plant, budget)
     _delete(ReminderRecipientTie.objects.filter(recipient__schedule__region=region), budget)
     _delete(ReminderRecipient.objects.filter(schedule__region=region), budget)
     _delete(ReminderMemberRole.objects.filter(schedule__region=region), budget)

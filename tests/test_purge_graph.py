@@ -73,6 +73,7 @@ FOREIGN_KEYS = {
     ("method_forecasts.MethodSlotJob", "plant"): ORDERED,
     ("notifications.DeliveryRecipient", "delivery"): ORDERED,
     ("notifications.NotificationDelivery", "binding"): ORDERED,
+    ("notifications.NotificationDelivery", "method_issue"): ORDERED,
     ("notifications.NotificationDelivery", "schedule"): ORDERED,
     ("notifications.NotificationDelivery", "snapshot"): ORDERED,
     ("notifications.ReminderMemberRole", "schedule"): ORDERED,
@@ -100,6 +101,7 @@ FOREIGN_KEYS = {
     ("plants.PlantConfiguration", "region"): ORDERED,
     ("plants.PlantEvent", "plant"): ORDERED,
     ("plants.PlantMethodFacts", "plant"): ORDERED,
+    ("plants.PublishedSeries", "plant"): ORDERED,
     ("plants.PlantSubmission", "base_configuration"): ORDERED,
     ("plants.PlantSubmission", "plant"): ORDERED,
     ("plants.ProductionObservation", "configuration"): ORDERED,
@@ -198,7 +200,17 @@ def _recording(
 def test_every_purge_statement_keeps_the_stated_references_consistent(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    from pyracast.plants.models import PublishedSeries
+
     system, plant = make_plant(monkeypatch)
+    publication = PublishedSeries.objects.create(
+        plant=plant,
+        series=VERSION,
+        first_day=NOW.date(),
+        recorded_at=NOW,
+        actor=system.admin,
+        reason="Publish the new series",
+    )
     facts = enroll(system, plant, monkeypatch, at=NOW)
     job = pending_slot(plant, NOW)
     issue = MethodIssue.objects.create(
@@ -241,6 +253,7 @@ def test_every_purge_statement_keeps_the_stated_references_consistent(
     assert not MethodIssue.objects.filter(pk=issue.pk).exists()
     assert not MethodSlotJob.objects.filter(pk=job.pk).exists()
     assert not PlantMethodFacts.objects.filter(pk=facts.pk).exists()
+    assert not PublishedSeries.objects.filter(pk=publication.pk).exists()
 
     def positions(label: str, *kinds: str) -> list[int]:
         return [

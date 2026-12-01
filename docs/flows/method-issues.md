@@ -2,7 +2,8 @@
 
 Enrolled plants use their existing collection schedule to compute and retain forecasts for the
 next two local days. The worker records one immutable result or failure per version, slot and
-target day. Customer forecasts and reminders continue to read the published Solcast data.
+target day. Generation, saved days and Comparison use the series published for each date.
+Forecast emails use Solcast until a method series is published for a day.
 
 ## Entry points
 
@@ -14,8 +15,12 @@ target day. Customer forecasts and reminders continue to read the published Solc
   on or before the plant's local date when the facts are recorded.
 - `pyracast forecast_method_status --username USER --plant-id ID [--slots N]` prints the latest
   revision, recent jobs and each target day's status, members, runs, energy and compute time.
+  It also prints the effective series for the next three local dates starting today and the
+  publication history, newest record first.
   `--export-inputs SLOT_ISO` exports canonical input JSON and reports whether its digests match
   the recorded issue. Write these exports to the private analysis directory.
+- `pyracast publish_forecast_series --username USER --plant-id ID --series SERIES --reason REASON [--now]`
+  records the publication and prints the new row and the previous series on its first day.
 
 ## Sequence
 
@@ -42,12 +47,39 @@ sequenceDiagram
 | `method_forecasts_methodslotjob` | Unique plant and slot, lease, attempts and retry time |
 | `hosted_weather_hostedrun` | Credential-free runs, keyed by point, model, run and mode |
 | `plants_methodissue` | Unique plant, version, slot and target day. Stores status, input digests, target run ids and SHA-256 digests, and issued figures with frozen outage scenarios |
+| `plants_publishedseries` | Append-only effective local dates, series, recording times, actors and reasons |
 
 ## Authorization
 
-An active platform administrator is required for both commands. Dispatch and delivery use the
+An active platform administrator is required for all three commands. Dispatch and delivery use the
 application database role. Collection eligibility and enrollment control scheduling, and the
 worker locks the tenant, region, plant and job before claiming or writing an issue.
+
+## Publication
+
+- `published_series` and `published_series_by_day` resolve each plant's series from the newest
+  applicable record by recording time and then id. A record applies on and after its first
+  local date. Dates without a record use `solcast`. The range accessor uses one query.
+- The first day is at least tomorrow and comes after the latest tomorrow shown in a prepared
+  reminder. The command uses the reminder's saved preparation timestamp even after retention
+  clears its rendered message. The tenant, region and plant are locked while the command checks
+  the operator, reminders and issues and writes the record.
+- Publishing a method series requires eligible paid issues for both local days after one of the
+  two latest slots. Selecting the series already in force from the first day onward is refused. Use
+  `--series solcast --now` for a rollback effective today. Earlier dates retain the previously
+  recorded series. The command exits with 1 on refusal and 2 for invalid arguments, missing
+  authority or a busy plant.
+- `plants/issued_forecasts.py` selects published method days and their newest paid issue known at
+  the read time and issued strictly before the day's cutoff. An optional slot bound supports
+  reading at a scheduled send. A failed or free issue leaves older eligible issues available.
+  A method day with zero eligible issues carries an empty result for that series. An issue is
+  stale when its age exceeds 24 hours at the earlier of the read time and the cutoff.
+- Generation, the days response and Comparison use the shared selector. The days response
+  supplies the saved offline figures. Calibration status uses the range accessor for the
+  current local day.
+- The forecast email reads each day's published series. On method days it caps issue selection at
+  the send slot and the preparation deadline, and uses the issue's saved 60-minute figures. The
+  delivery stores the issue selected for tomorrow. See [reminder delivery](reminder-delivery.md).
 
 ## Failure paths
 
@@ -95,5 +127,7 @@ worker locks the tenant, region, plant and job before claiming or writing an iss
 ## Tests
 
 The `tests/test_method_*.py` files pin the gate, history and meter vintage, payloads, retries,
-leases, commands and customer read isolation. The PostgreSQL schema and purge tests cover
-same-plant references and deletion order.
+leases, commands and customer read isolation. `tests/test_published_series.py`,
+`tests/test_publish_command.py` and `tests/test_issued_forecasts.py` cover publication precedence,
+rollback, reminder and cutoff boundaries, and snapshot isolation. The PostgreSQL schema and
+purge tests cover immutability, same-plant references and deletion order.

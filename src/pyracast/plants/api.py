@@ -27,7 +27,7 @@ from pyracast.plants.models import (
     CalibrationRun,
     Plant,
 )
-from pyracast.plants.performance import production_comparison
+from pyracast.plants.performance import plant_production_comparison
 from pyracast.plants.plant_days import plant_days
 from pyracast.plants.production import production_history
 from pyracast.plants.production_changes import (
@@ -73,7 +73,7 @@ class ScopedView[ModelT: Model](GenericAPIView[ModelT]):
         )
         return (
             Plant.objects.filter(region=region)
-            .select_related("current_configuration", "submission")
+            .select_related("current_configuration", "submission", "region")
             .order_by("id")
         )
 
@@ -188,10 +188,11 @@ class ProductionPreviewView(ScopedView[Plant]):
 class PerformanceView(ScopedView[Plant]):
     @extend_schema(parameters=[PerformanceQuery], responses=PerformanceOutput)
     def get(self, request: Request, **_kwargs: Any) -> Response:
-        plant = self.plant()
+        scope = self.scope()
         data = PerformanceQuery(data=request.query_params)
         data.is_valid(raise_exception=True)
-        return Response(PerformanceOutput(production_comparison(plant, **data.validated_data)).data)
+        result = plant_production_comparison(*scope, **data.validated_data)
+        return Response(PerformanceOutput(result).data)
 
 
 class CalibrationsView(ScopedView[CalibrationRun]):

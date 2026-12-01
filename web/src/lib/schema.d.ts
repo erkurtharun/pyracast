@@ -952,6 +952,7 @@ export interface components {
                 | null;
             current_calibration:
                 components["schemas"]["CurrentCalibrationOutput"] | null;
+            calibration_scope: components["schemas"]["CalibrationScopeEnum"];
             last_attempt:
                 | components["schemas"]["AutomaticCalibrationAttemptOutput"]
                 | null;
@@ -1009,6 +1010,12 @@ export interface components {
                 | null;
             readonly dataset_manifest: unknown;
         };
+        /**
+         * @description * `forecasts_and_satellite_data` - forecasts_and_satellite_data
+         *     * `satellite_data` - satellite_data
+         * @enum {string}
+         */
+        CalibrationScopeEnum: "forecasts_and_satellite_data" | "satellite_data";
         /**
          * @description * `pending` - Pending
          *     * `running` - Running
@@ -1780,6 +1787,7 @@ export interface components {
                 components["schemas"]["DaylightWindowOutput"][] | null;
             /** Format: date-time */
             collected_at: string | null;
+            issue?: components["schemas"]["IssueOutput"] | null;
             /** Format: double */
             total_mwh: number | null;
             partial: boolean;
@@ -2170,6 +2178,13 @@ export interface components {
             complete?: boolean;
             quality_flags?: string[];
         };
+        IssueOutput: {
+            version: components["schemas"]["VersionEnum"];
+            /** Format: date-time */
+            slot_at: string;
+            /** Format: date-time */
+            issued_at: string;
+        };
         /**
          * @description * `en` - English
          *     * `tr` - Türkçe
@@ -2512,6 +2527,7 @@ export interface components {
                 | null;
             forecast_id: number | null;
             calibration_id: number | null;
+            issue?: components["schemas"]["IssueOutput"] | null;
             /** Format: double */
             measured_energy_mwh: number | null;
             /** Format: double */
@@ -2643,6 +2659,7 @@ export interface components {
             calibration_id: number | null;
             issuance_id?: number | null;
             snapshot_id?: number | null;
+            issue?: components["schemas"]["IssueOutput"] | null;
             result: components["schemas"]["PlantForecastResultOutput"] | null;
             regional_irradiance:
                 components["schemas"]["IrradianceSummaryOutput"] | null;
@@ -3421,6 +3438,11 @@ export interface components {
             id: number;
             name: string;
         };
+        /**
+         * @description * `open-blend-v2` - open-blend-v2
+         * @enum {string}
+         */
+        VersionEnum: "open-blend-v2";
         VintageOutput: {
             provider?: string;
             source_kind?: string;

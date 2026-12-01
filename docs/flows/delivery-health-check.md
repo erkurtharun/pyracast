@@ -61,6 +61,10 @@ sequenceDiagram
 | `forecasts_requestattempt` | R | Provider requests per binding and UTC day over seven days |
 | RabbitMQ queues | R | Message, consumer and dead-letter counts per work queue (`background.broker.queue_states`) |
 
+For a reminder with a published method forecast for tomorrow, the same counters use `current` for
+the latest update at or before the send, `saved_complete` for an older issue and `unavailable` when
+there is no eligible issue. `saved_partial` applies to Solcast snapshots.
+
 ## Authorization
 
 - Command and watchdog: no application check. Access is shell or Docker access on the host.
@@ -85,7 +89,8 @@ sequenceDiagram
 ## Rules and invariants
 
 - The `method` phase and queue are checked with the other dispatcher phases and broker queues.
-  [Method status](method-issues.md) shows individual shadow jobs and issue outcomes.
+  [Method status](method-issues.md) shows individual shadow jobs, issue outcomes and the effective
+  series for each of the next three local dates starting today.
 
 - Unhealthy phase: no row, `succeeded_at` null or older than `now - lag`, or non-empty `last_error`. A failed run keeps the earlier `succeeded_at`; a failed status write leaves the row to go stale. A phase that records `items_failed:<n>` is unhealthy.
 - Waiting work is `pending` or `retry` with `available_at` older than the lag for collections and reminders, and `pending` only for EPIAS jobs, which have no `retry` status. Interrupted is `running` or `sending` with an expired lease (a null lease on those statuses cannot be stored). A calibration run is overdue a lag after its claim may take it, and never before a lag after it started waiting (`available_at`, set at creation and at each requeue; null reads as its creation).

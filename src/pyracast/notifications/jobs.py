@@ -200,6 +200,7 @@ def _claim(
             return None
         frozen = delivery.prepared_message is not None
         frozen_snapshot_id, frozen_at = delivery.snapshot_id, delivery.prepared_at
+        frozen_issue_id = delivery.method_issue_id
         try:
             if not prepare_delivery(delivery, now):
                 return None
@@ -209,8 +210,10 @@ def _claim(
         except Exception as error:
             log_failure(logger, "notification_preparation_failed", error, delivery_id=delivery.pk)
             delivery.snapshot_id, delivery.prepared_at = None, now
+            delivery.method_issue_id = None
             if frozen:
                 delivery.snapshot_id = frozen_snapshot_id
+                delivery.method_issue_id = frozen_issue_id
                 delivery.prepared_at = frozen_at or delivery.scheduled_for
             delivery.forecast_kind = PreparedMessageKind.UNAVAILABLE
             delivery.forecast_complete = None

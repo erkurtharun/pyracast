@@ -25,11 +25,13 @@ from pyracast.plants.automation_state import AutomationCause, next_check, set_au
 from pyracast.plants.calibration_data import current_source_validation
 from pyracast.plants.calibration_runs import OPEN_STATUSES
 from pyracast.plants.events import record_plant_event
+from pyracast.plants.issued_forecasts import published_series_by_day
 from pyracast.plants.models import (
     CalibrationActivation,
     CalibrationAssessment,
     CalibrationRun,
     CalibrationStatus,
+    ForecastSeries,
     Plant,
     PlantEvent,
     PlantEventAction,
@@ -37,6 +39,7 @@ from pyracast.plants.models import (
 )
 from pyracast.plants.operations import configuration_is_current, current_configuration
 from pyracast.plants.preparation import prepare_calibration, request_preparation
+from pyracast.plants.production import plant_today
 from pyracast.regions.models import Region, active_region
 
 MIN_AUTOMATIC_DAYS = 30
@@ -110,6 +113,9 @@ def _last_attempt(plant: Plant) -> PlantEvent | None:
 
 
 def automation_status(plant: Plant) -> dict[str, Any]:
+    now = timezone.now()
+    today = plant_today(plant, now)
+    series = published_series_by_day(plant.pk, today, today)[today]
     last = _last_attempt(plant)
     configuration = plant.current_configuration
     disabled = (
@@ -129,7 +135,10 @@ def automation_status(plant: Plant) -> dict[str, Any]:
         and configuration_is_current(configuration),
         "next_check_at": plant.next_calibration_check_at,
         "disabled_cause": disabled.details.get("cause") if disabled is not None else None,
-        "current_calibration": current_selection(plant, timezone.now()),
+        "current_calibration": current_selection(plant, now),
+        "calibration_scope": (
+            "forecasts_and_satellite_data" if series is ForecastSeries.SOLCAST else "satellite_data"
+        ),
         "last_attempt": (
             {
                 "calibration_id": last.details.get("calibration_id"),

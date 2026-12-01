@@ -55,7 +55,7 @@ sections and a row here.
 | [forecast-collection-execution](forecast-collection-execution.md) | Run a collection job: fetch the provider, store the snapshot and publish the result |
 | [openmeteo-fetch](openmeteo-fetch.md) | Fetch typed hourly weather inputs from the public or customer API |
 | [hosted-weather](hosted-weather.md) | Store immutable weather runs and load a plant point's history |
-| [method-issues](method-issues.md) | Compute and retain shadow forecasts at a plant's update times |
+| [method-issues](method-issues.md) | Compute shadow forecasts at plant update times and record dated series publication |
 | [provider-quota-and-backoff](provider-quota-and-backoff.md) | Provider quota ledger, forecast budget, cooldown and credential blocks |
 | [historical-reference-import](historical-reference-import.md) | Import a historical provider export as reference data |
 | [reference-capacity-normalization](reference-capacity-normalization.md) | Rescale reference snapshots to another binding capacity |
@@ -98,7 +98,7 @@ sections and a row here.
 | Flow | Covers |
 | --- | --- |
 | [reminder-configuration](reminder-configuration.md) | Configure the forecast email of a site |
-| [reminder-delivery](reminder-delivery.md) | Schedule, prepare and send forecast reminder emails |
+| [reminder-delivery](reminder-delivery.md) | Schedule, prepare, send and preview published forecast emails |
 
 ## Configuration and lifecycle
 

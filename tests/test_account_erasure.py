@@ -154,6 +154,7 @@ KEPT = {
     "plants.CalibrationActivation.actor": HISTORY,
     "plants.PlantEvent.actor": HISTORY,
     "plants.PlantMethodFacts.actor": HISTORY,
+    "plants.PublishedSeries.actor": HISTORY,
     "incidents.PlantIncident.created_by": HISTORY,
     "incidents.PlantIncident.updated_by": HISTORY,
     "incidents.IncidentRevision.actor": HISTORY,
@@ -483,6 +484,8 @@ def test_every_relation_to_an_account_is_erased_or_kept_for_a_stated_reason() ->
 def test_erasure_leaves_no_personal_data_and_keeps_the_history_that_points_at_the_account(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    from pyracast.plants.models import ForecastSeries, PublishedSeries
+
     seed = seeded(monkeypatch)
     person = seed.person
     PlantMethodFacts.objects.create(
@@ -494,6 +497,14 @@ def test_erasure_leaves_no_personal_data_and_keeps_the_history_that_points_at_th
         recorded_at=NOW,
         actor=person,
         reason="Dated capacity",
+    )
+    PublishedSeries.objects.create(
+        plant=Plant.objects.get(region=seed.system.region),
+        series=ForecastSeries.OPEN_BLEND_V2,
+        first_day=NOW.date(),
+        recorded_at=NOW,
+        actor=person,
+        reason="Publish the new series",
     )
     before = pointing_at(person)
     assert rows_holding(PERSONAL) == [
@@ -538,6 +549,7 @@ def test_erasure_leaves_no_personal_data_and_keeps_the_history_that_points_at_th
         "plants.PlantEvent.actor",
         "plants.PlantMethodFacts.actor",
         "plants.PlantSubmission.submitted_by",
+        "plants.PublishedSeries.actor",
         "regions.AuditEvent.actor",
         "regions.RegionLocationChangeRequest.requested_by",
     }

@@ -49,6 +49,7 @@ PURGED = frozenset(
         "plants.PlantMethodFacts",
         "plants.PlantSubmission",
         "plants.ProductionObservation",
+        "plants.PublishedSeries",
         "regions.AuditEvent",
         "regions.Region",
         "regions.RegionLocationChangeRequest",

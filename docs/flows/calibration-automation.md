@@ -114,6 +114,11 @@ sequenceDiagram
 
 ## Rules and invariants
 
+- The status returned by GET and PATCH includes `calibration_scope`. It is
+  `satellite_data` while the plant's current local day is published on a method series and
+  `forecasts_and_satellite_data` otherwise. Calibration continues to
+  evaluate and promote factors for satellite data and the Solcast series.
+
 - Lock order ([decision record](../ARCHITECTURE.md#tenancy-and-authorization)): the person first, `FOR NO KEY UPDATE` and only while active: enabling locks the acting administrator; the due check, the requested preparation and the run's claim, publication and failure read the plant's enabler without a lock and then lock it; disabling locks no person. Then tenant, region, plant and (worker) calibration run, the provider account only at run publication. The membership (`FOR UPDATE OF` the membership) is locked under the tenant only when the authorization rule is evaluated for an active enabler. When the plant has another enabler once it is locked, the round decides nothing: the due check and the requested preparation leave the plant as due as it is for the next dispatcher cycle, and a run transition completes its state and leaves the promotion to the preparation it requests. `disable_workspace_automation` locks the tenant, all its regions and the enabled plants (those of trashed locations included) in primary-key order.
 - `set_automation_state` is a no-op without an event when the state and enabler are unchanged. An enabling PATCH still tries promotion when the latest ready run is not the active one and no run is open, so a failing guard appends another skip event each time; enabling does not re-evaluate the run that is already active.
 - Enabling stores the acting administrator; only that user can keep authorizing. Reassignment, reset and configuration revision clear the flag, enabler and slot and record a disable event with its `cause` (the panel shows it); deactivating the enabler leaves automation on but paused.

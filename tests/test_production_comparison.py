@@ -40,7 +40,7 @@ pytestmark = pytest.mark.django_db(transaction=True)
 DAY = date(2026, 11, 8)
 # Factor 0.8 on 52 MW over the 21 daylight half hours of 8 November.
 CALIBRATED_SATELLITE_MWH = 0.8 * 52 * 10.5
-QUERY_CEILINGS: dict[Source, int] = {"forecast": 5, "satellite": 10}
+QUERY_CEILINGS: dict[Source, int] = {"forecast": 6, "satellite": 10}
 
 
 def _path(system: System, plant: Plant, endpoint: str = "performance") -> str:

@@ -1,3 +1,4 @@
+from collections.abc import Collection
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from typing import Any
@@ -104,11 +105,22 @@ def _past_day(forecasts: DayForecasts, selection: ForecastSelection) -> PastDayF
 
 
 def saved_forecasts(
-    plant: Plant, first: date, last: date, resolution_minutes: int, now: datetime
+    plant: Plant,
+    first: date,
+    last: date,
+    resolution_minutes: int,
+    now: datetime,
+    *,
+    excluded_days: Collection[date],
 ) -> dict[date, DayForecasts]:
-    """The saved forecasts of each day from `first` to `last`, read once for the range."""
-    saved = saved_issuances(plant, first, last, now)
-    days = (first + timedelta(days=offset) for offset in range((last - first).days + 1))
+    days = tuple(
+        day
+        for offset in range((last - first).days + 1)
+        if (day := first + timedelta(days=offset)) not in excluded_days
+    )
+    if not days:
+        return {}
+    saved = saved_issuances(plant, days[0], days[-1], now)
     return {
         day: _forecasts(plant, day, resolution_minutes, saved.get(day, []), LaterFetches())
         for day in days
