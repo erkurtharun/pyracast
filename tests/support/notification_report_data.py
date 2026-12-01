@@ -11,7 +11,9 @@ from tests.support.notification_preparation import complete_saved
 from tests.support.notifications import SLOT, configured
 
 
-def report_delivery(monkeypatch: pytest.MonkeyPatch) -> tuple[System, Plant, NotificationDelivery]:
+def report_delivery(
+    monkeypatch: pytest.MonkeyPatch, *, with_snapshot: bool = True
+) -> tuple[System, Plant, NotificationDelivery]:
     monkeypatch.setattr(timezone, "now", lambda: NOW)
     system, _ = configured()
     plant = create_plant(
@@ -20,7 +22,9 @@ def report_delivery(monkeypatch: pytest.MonkeyPatch) -> tuple[System, Plant, Not
         system.region.pk,
         PlantParameters(name="Electrical plant", dc_capacity_mw=130, export_limit_mw=100),
     )
-    return system, plant, saved_delivery(system)
+    if with_snapshot:
+        return system, plant, saved_delivery(system)
+    return system, plant, NotificationDelivery.objects.get(pk=enqueue_due(SLOT)[0])
 
 
 def region_delivery(monkeypatch: pytest.MonkeyPatch) -> tuple[System, NotificationDelivery]:
