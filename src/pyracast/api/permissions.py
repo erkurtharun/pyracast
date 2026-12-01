@@ -28,7 +28,6 @@ class Access(StrEnum):
 class Throttle(StrEnum):
     FORECAST = "forecast"
     DAYS = "days"
-    CALIBRATION = "calibration"
     PRODUCTION_IMPORT = "production_import"
     SUBMISSION = "submission"
     INVITATION = "invitation"
@@ -84,11 +83,6 @@ ROUTE_POLICIES: Mapping[str, Mapping[str, Policy]] = {
     REGION + "restore/": {"POST": Policy(Access.ADMIN, Throttle.SUBMISSION)},
     REGION + "resubmit/": {"POST": Policy(Access.ADMIN, Throttle.SUBMISSION)},
     PLANT: {"PUT": ADMIN},
-    PLANT + "calibration/automation/": {"GET": MEMBER, "PATCH": ADMIN},
-    PLANT + "calibration/reset/": {"POST": ADMIN},
-    PLANT + "calibrations/": {"GET": MEMBER, "POST": Policy(Access.ADMIN, Throttle.CALIBRATION)},
-    PLANT + "calibrations/<int:calibration_id>/": {"GET": MEMBER},
-    PLANT + "calibrations/<int:calibration_id>/activate/": {"POST": ADMIN},
     PLANT + "change-requests/incidents/": {"POST": Policy(Access.MEMBER, Throttle.SUBMISSION)},
     PLANT + "change-requests/production/": {
         "POST": Policy(Access.MEMBER, Throttle.PRODUCTION_IMPORT)

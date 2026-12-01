@@ -458,9 +458,11 @@ STORED_VOCABULARIES = (
     StoredVocabulary(PlantConfiguration, "measurement_basis", _plant_configuration),
     StoredVocabulary(PlantConfiguration, "mounting_type", _plant_configuration),
     StoredVocabulary(ProductionObservation, "quality", _observation),
-    StoredVocabulary(CalibrationRun, "status", _calibration_run),
-    StoredVocabulary(CalibrationRun, "last_error", _calibration_run, retired=("ValueError",)),
-    StoredVocabulary(CalibrationRun, "assessment", _calibration_run),
+    StoredVocabulary(CalibrationRun, "status", _calibration_run, published=False),
+    StoredVocabulary(
+        CalibrationRun, "last_error", _calibration_run, published=False, retired=("ValueError",)
+    ),
+    StoredVocabulary(CalibrationRun, "assessment", _calibration_run, published=False),
     StoredVocabulary(PlantEvent, "action", _plant_event),
     StoredVocabulary(MethodIssue, "version", _method_issue, published=False),
     StoredVocabulary(MethodIssue, "mode", _method_issue, published=False),

@@ -163,7 +163,6 @@ export async function mockApi(
         account?: AccountState;
     } = {},
 ): Promise<AccountState> {
-    let automationEnabled = false;
     let submittedSite: Mock<Schemas["SiteOutput"]> | undefined;
     let submittedPlant: Mock<Schemas["PlantOutput"]> | undefined;
     await page.route("**/api/**", async (route) => {
@@ -320,36 +319,6 @@ export async function mockApi(
                 days: [],
                 intervals: [],
             });
-        else if (path.endsWith("/calibration/automation/")) {
-            if (method === "PATCH")
-                automationEnabled = route.request().postDataJSON().enabled;
-            data = answer("CalibrationAutomationOutput", {
-                calibration_scope: "forecasts_and_satellite_data",
-                enabled: automationEnabled,
-                authorized: automationEnabled,
-                configuration_id: 31,
-                configuration_current: true,
-                next_check_at: null,
-                disabled_cause: null,
-                current_calibration: null,
-                last_attempt: null,
-            });
-        } else if (path.endsWith("/calibrations/"))
-            data =
-                method === "POST"
-                    ? answer("CalibrationOutput", {
-                          id: 41,
-                          configuration_id: 31,
-                          status: "pending",
-                          assessment: "",
-                          factor: null,
-                          result: {},
-                          dataset_sha256: "",
-                      })
-                    : answer(
-                          "PaginatedCalibrationSummaryOutputList",
-                          paged([]),
-                      );
         else if (path.endsWith("/reminders/")) data = defaultReminders();
         else if (path.endsWith("/location-change-requests/"))
             data = answer("PaginatedLocationChangeOutputList", paged([]));

@@ -96,8 +96,7 @@ slot. The worker invokes each registered version and retains its result for the 
 days. Platform administrators can record the date a plant starts publishing a series and roll
 back to Solcast. Generation, forecast CSV, saved days, Comparison and forecast emails follow
 the series of each date. Generation and the saved forecast show its update time. A forecast CSV
-includes that time in its filename. The Calibration tab is available when the plant's current
-local day uses calibration in forecasts. See
+includes that time in its filename. See
 [method issues and publication](flows/method-issues.md).
 
 ## Parity and budget

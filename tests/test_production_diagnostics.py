@@ -55,7 +55,7 @@ def _live_plant(monkeypatch: pytest.MonkeyPatch) -> tuple[System, Plant, Calibra
     system, plant = make_plant(monkeypatch)
     PlantConfiguration.objects.filter(plant=plant).update(created_at=NOW)
     run = ready_run(system, plant)
-    activate_calibration(system.member, system.tenant.pk, system.region.pk, plant.pk, run.pk)
+    activate_calibration(system.admin, system.tenant.pk, system.region.pk, plant.pk, run.pk)
     publish_snapshot(snapshot_for(system, NOW.date(), collected_at=NOW))
     return system, plant, run
 
@@ -213,7 +213,7 @@ def test_editing_an_outage_title_keeps_the_production_diagnostic(
     run = ready_run(system, plant)
     _suspect(run)
     scope = system.member, system.tenant.pk, system.region.pk, plant.pk
-    activate_calibration(*scope, run.pk)
+    activate_calibration(system.admin, *scope[1:], run.pk)
     previous = _outlook(system, plant)["production_diagnostic"]
     assert previous is not None
 
@@ -241,7 +241,7 @@ def test_first_calibration_is_promoted_despite_a_suspected_derating(
     run = evaluated_run(system, plant)
     _suspect(run)
     set_calibration_automation(
-        system.member, system.tenant.pk, system.region.pk, plant.pk, enabled=True
+        system.admin, system.tenant.pk, system.region.pk, plant.pk, enabled=True
     )
     assert CalibrationActivation.objects.get().calibration_id == run.pk
 
@@ -255,7 +255,7 @@ def test_suspected_derating_pauses_promotion_over_an_active_calibration(
     first.result["holdout_day_dates"] = [date(2026, 10, day).isoformat() for day in range(24, 31)]
     declare_native_sources(first)
     first.save()
-    activate_calibration(system.member, system.tenant.pk, system.region.pk, plant.pk, first.pk)
+    activate_calibration(system.admin, system.tenant.pk, system.region.pk, plant.pk, first.pk)
     candidate = evaluated_run(system, plant)
     candidate.window_start, candidate.window_end = date(2026, 10, 1), date(2026, 11, 6)
     candidate.result["holdout_day_dates"] = [
@@ -294,7 +294,7 @@ def test_tracking_outlook_models_geometry_and_ignores_factors_from_another_trans
     assert min(powers) == pytest.approx(52, rel=0.2)
     legacy = ready_run(system, plant)
     with pytest.raises(ValidationError):
-        activate_calibration(system.member, system.tenant.pk, system.region.pk, plant.pk, legacy.pk)
+        activate_calibration(system.admin, system.tenant.pk, system.region.pk, plant.pk, legacy.pk)
     CalibrationRun.objects.filter(pk=run.pk).update(
         result=run.result | {"transfer_model": TRACKING_MODEL_VERSION}
     )

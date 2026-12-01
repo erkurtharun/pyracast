@@ -476,8 +476,8 @@ CASES: dict[str, Case] = {
     ),
     "estimated_actuals_unavailable": Case(
         400,
-        "No satellite data for the selected time range.",
-        "Seçilen zaman aral\u0131ğ\u0131 için uydu verisi yok.",
+        "Production cannot be entered for this time range yet.",
+        "Bu zaman aral\u0131ğ\u0131 için üretim henüz girilemiyor.",
         domain("DomainError", "estimated_actuals_unavailable"),
     ),
     "location_unchanged": Case(

@@ -246,7 +246,7 @@ def test_a_calibration_of_earlier_technical_details_asks_for_a_new_calibration(
     )
 
     with translation.override(accept), pytest.raises(DomainError) as refusal:
-        activate_calibration(system.member, system.tenant.pk, system.region.pk, plant.pk, run.pk)
+        activate_calibration(system.admin, system.tenant.pk, system.region.pk, plant.pk, run.pk)
     with translation.override(accept):
         assert (refusal.value.code, refusal.value.messages) == ("configuration_changed", [text])
 
@@ -266,7 +266,7 @@ def test_a_calibration_of_a_plant_whose_connection_is_blocked_says_no_data_arriv
     ProviderAccount.objects.filter(pk=system.account.pk).update(enabled=False)
 
     with translation.override(accept), pytest.raises(DomainError) as refusal:
-        activate_calibration(system.member, system.tenant.pk, system.region.pk, plant.pk, run.pk)
+        activate_calibration(system.admin, system.tenant.pk, system.region.pk, plant.pk, run.pk)
     with translation.override(accept):
         assert (refusal.value.code, refusal.value.messages) == ("configuration_changed", [text])
 

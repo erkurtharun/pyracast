@@ -1,6 +1,7 @@
 import json
 from collections.abc import Iterator
 from pathlib import Path
+from typing import cast
 
 import pytest
 from django.conf import settings
@@ -57,7 +58,8 @@ def test_calibration_operations_are_absent_from_the_customer_api(
 
 def test_api_has_no_calibration_throttle() -> None:
     assert "calibration" not in {scope.value for scope in Throttle}
-    assert "calibration" not in settings.REST_FRAMEWORK["DEFAULT_THROTTLE_RATES"]
+    rates = cast(dict[str, str], settings.REST_FRAMEWORK["DEFAULT_THROTTLE_RATES"])
+    assert "calibration" not in rates
 
 
 def calibration_terms(value: object, path: tuple[str, ...] = ()) -> Iterator[tuple[str, ...]]:

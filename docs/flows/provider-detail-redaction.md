@@ -35,7 +35,7 @@ sequenceDiagram
 
 | Table | R/W | What |
 | --- | --- | --- |
-| None | - | Pure in-memory transformation of the response payload. It reads and writes no table, queue or external service. It projects JSON columns that other flows store (`ForecastResult.payload`, `CalibrationRun.dataset_manifest` and `result`) and leaves them untouched. |
+| None | - | Pure in-memory transformation of the response payload. It reads and writes no table, queue or external service. It projects JSON columns that other flows store (such as `ForecastResult.payload`) and leaves them untouched. |
 
 ## Authorization
 
@@ -68,6 +68,6 @@ sequenceDiagram
 
 ## Tests
 
-- `tests/test_public_data.py`: user text and production attribution preserved, the two provider-named `source_kind` values mapped to public names and any other removed, `quality_flags` rewrite, user text rewritten inside a technical subtree, `provider: None` dropped, the allowlisted provenance subtrees, the renderer giving the same bytes with no request and on any path (built with `APIRequestFactory`), calibration detail over the real API with a check that stored rows are unchanged, credential removal at any depth. Its email test checks `notifications.mail` `build_message`, which does not use this projection.
+- `tests/test_public_data.py`: user text and production attribution preserved, the two provider-named `source_kind` values mapped to public names and any other removed, `quality_flags` rewrite, user text rewritten inside a technical subtree, `provider: None` dropped, the allowlisted provenance subtrees, the renderer giving the same bytes with no request and on any path (built with `APIRequestFactory`), credential removal at any depth. Its email test checks `notifications.mail` `build_message`, which does not use this projection.
 - `tests/test_public_schema.py`: the generated schema validates and contains no provider name. `web/tests/public-site.spec.ts` checks marketing pages only.
 - Gaps: no test sweeps every customer endpoint for provider names; none pins `provenance.binding_id` as public; none for a new unlisted field, for `provider: fixture`, for the key collision, or for deployment under a script prefix; no Playwright test sees a redacted API payload.

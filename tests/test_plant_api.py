@@ -13,15 +13,12 @@ from rest_framework.exceptions import ValidationError
 from pyracast.accounts.models import Membership, Tenant, WorkspaceRole
 from pyracast.api.serializers import FiniteFloat
 from pyracast.connections.models import SiteBinding
-from pyracast.forecasts.history import HISTORY_SELECTION_POLICY
 from pyracast.forecasts.models import CollectionJob, ForecastSnapshot
 from pyracast.plants.models import (
-    CalibrationRun,
     Plant,
     PlantConfiguration,
     ProductionObservation,
 )
-from pyracast.plants.numerics import POLICY_VERSION
 from pyracast.plants.serializers import AwareDateTime
 from pyracast.regions.models import Region
 from tests.support.domain import make_system
@@ -207,7 +204,6 @@ def test_tenant_scope_and_production_input_validation() -> None:
     assert client.get(base).status_code == 403
     assert client.post(preview, payload, content_type="application/json").status_code == 403
     own_scope = f"/api/tenants/{other.pk}/regions/{plant['region_id']}/plants/{plant['id']}/"
-    assert client.get(own_scope + "calibrations/").status_code == 404
     assert (
         client.post(
             own_scope + "production/preview/", payload, content_type="application/json"
@@ -216,90 +212,14 @@ def test_tenant_scope_and_production_input_validation() -> None:
     )
 
 
-def test_calibration_pending_forecast_and_csrf() -> None:
+def test_forecast_query_validation_and_plant_edit_csrf() -> None:
     client, base, plant = setup_plant()
     detail = f"{base}{plant['id']}/"
-    end = timezone.now().date() - timedelta(days=2)
-    response = client.post(
-        detail + "calibrations/",
-        {
-            "configuration_id": plant["current_configuration"]["id"],
-            "start_date": (end - timedelta(days=6)).isoformat(),
-            "end_date": end.isoformat(),
-        },
-        content_type="application/json",
-    )
-    assert response.status_code == 202, response.content
-    run = response.json()
-    assert run["status"] == "pending"
-    assert run["completed_at"] is None
-    assert CalibrationRun.objects.get().status == "pending"
-    report = client.get(detail + f"calibrations/{run['id']}/").json()
-    assert report["id"] == run["id"]
-    assert report["dataset_manifest"] == {}
-    listing = client.get(detail + "calibrations/").json()
-    assert listing["count"] == 1
-    assert "dataset_manifest" not in listing["results"][0]
-    assert (
-        client.post(
-            detail + f"calibrations/{run['id']}/activate/", {}, content_type="application/json"
-        ).status_code
-        == 400
-    )
-    assert (
-        client.post(
-            detail + "calibration/reset/", {"extra": 1}, content_type="application/json"
-        ).status_code
-        == 400
-    )
     assert client.get(detail + "forecast/?date=2020-01-01&resolution_minutes=15").status_code == 400
     assert (
         client.get(detail + "forecast/?date=2020-01-01&as_of=2020-01-01T09:00:00").status_code
         == 400
     )
-    saved = CalibrationRun.objects.get()
-    saved.status = "ready"
-    saved.factor = 1.0
-    saved.assessment = "provisional"
-    saved.completed_at = timezone.now()
-    saved.result = {
-        "policy_version": "regularized-huber-v3",
-        "holdout_days": 1,
-        "candidate": {"mae": 1},
-        "baseline": {"mae": 2},
-    }
-    saved.dataset_manifest = {
-        "selection_policy": "first-available-day-ahead-v1",
-        "source_kind": "forecast",
-    }
-    saved.save()
-    assert (
-        client.post(
-            detail + f"calibrations/{run['id']}/activate/", {}, content_type="application/json"
-        ).status_code
-        == 400
-    )
-    saved.dataset_manifest = {
-        "selection_policy": HISTORY_SELECTION_POLICY,
-        "source_kind": "estimated_actuals",
-    }
-    saved.save(update_fields=("dataset_manifest",))
-    assert (
-        client.post(
-            detail + f"calibrations/{run['id']}/activate/", {}, content_type="application/json"
-        ).status_code
-        == 400
-    )
-    saved.result["policy_version"] = POLICY_VERSION
-    saved.save(update_fields=("result",))
-    activation = client.post(
-        detail + f"calibrations/{run['id']}/activate/", {}, content_type="application/json"
-    )
-    assert activation.status_code == 200
-    assert activation.json()["calibration_id"] == run["id"]
-    reset = client.post(detail + "calibration/reset/", {}, content_type="application/json")
-    assert reset.status_code == 200
-    assert reset.json()["calibration_id"] is None
     assert (
         client.put(
             detail,
@@ -380,7 +300,7 @@ def test_numeric_and_datetime_fields_reject_invalid_values() -> None:
             AwareDateTime().run_validation(timestamp)
 
 
-def test_openapi_has_distinct_forecast_and_status_components() -> None:
+def test_openapi_has_distinct_region_and_plant_forecast_components() -> None:
     output = StringIO()
     call_command(
         "spectacular", format="openapi-json", validate=True, fail_on_warn=True, stdout=output
@@ -390,5 +310,3 @@ def test_openapi_has_distinct_forecast_and_status_components() -> None:
     assert "regional_irradiance" in components["PlantForecastOutput"]["properties"]
     assert "binding_id" in components["ForecastOutput"]["properties"]
     assert "binding_id" not in components["PlantForecastOutput"]["properties"]
-    assert "ready" in components["CalibrationStatusEnum"]["enum"]
-    assert "approved" not in components["CalibrationStatusEnum"]["enum"]

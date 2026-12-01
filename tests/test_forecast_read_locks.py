@@ -164,7 +164,7 @@ def test_open_forecast_read_lets_writers_commit_and_keeps_its_snapshot(
     system, plant = make_plant(monkeypatch)
     scope = (system.member, system.tenant.pk, system.region.pk, plant.pk)
     run = ready_run(system, plant)
-    activate_calibration(*scope, run.pk)
+    activate_calibration(system.admin, *scope[1:], run.pk)
     published = publish_snapshot(snapshot_for(system, DAY, collected_at=NOW))
     original_configuration = plant.current_configuration_id
     reached, resume = Event(), Event()

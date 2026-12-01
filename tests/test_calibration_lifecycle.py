@@ -84,12 +84,12 @@ def test_a_run_failed_at_its_attempt_limit_records_its_reason(
     assert completion(run)["reason"] == "attempt_limit"
 
 
-def test_a_configuration_revision_supersedes_open_runs_and_disables_automation_with_causes(
+def test_a_configuration_revision_completes_open_runs_as_superseded(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     system, plant = make_plant(monkeypatch)
     scope = (system.member, system.tenant.pk, system.region.pk, plant.pk)
-    set_calibration_automation(*scope, enabled=True)
+    enabled = set_calibration_automation(system.admin, *scope[1:], enabled=True)
     run = request_run(system, plant)
 
     revise_plant(*scope, PlantParameters(name="Changed", dc_capacity_mw=140))
@@ -97,12 +97,13 @@ def test_a_configuration_revision_supersedes_open_runs_and_disables_automation_w
     run.refresh_from_db()
     assert (run.status, run.completed_at, run.lease_token) == ("superseded", NOW, None)
     assert completion(run)["reason"] == "configuration_changed"
-    disabled = PlantEvent.objects.get(action="calibration_automation_disabled")
     plant.refresh_from_db()
-    assert disabled.details == {
-        "configuration_id": plant.current_configuration_id,
-        "cause": "configuration_revised",
-    }
+    assert plant.automatic_calibration_enabled
+    assert plant.automatic_calibration_enabled_by_id == enabled.automatic_calibration_enabled_by_id
+    assert plant.next_calibration_check_at == enabled.next_calibration_check_at
+    assert not PlantEvent.objects.filter(
+        plant=plant, action="calibration_automation_disabled"
+    ).exists()
 
 
 @pytest.mark.parametrize(
@@ -162,7 +163,7 @@ def test_concurrent_workers_claim_a_run_exactly_once(monkeypatch: pytest.MonkeyP
 
 def calibrate(plant: Plant, **options: object) -> None:
     arguments: dict[str, object] = {
-        "username": "member",
+        "username": "admin",
         "plant_id": plant.pk,
         "configuration_id": plant.current_configuration_id,
         "start_date": "2026-11-02",
@@ -257,7 +258,7 @@ def test_requested_and_prepared_runs_pin_the_same_inputs_for_one_window(
     assert plant.current_configuration_id is not None
 
     requested = request_calibration(
-        system.member,
+        system.admin,
         system.tenant.pk,
         system.region.pk,
         plant.pk,

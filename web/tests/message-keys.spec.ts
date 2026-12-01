@@ -31,27 +31,8 @@ test("a value of a shared enumeration labels a key only where its producer names
     expect(
         unusedKeys(web, {
             Outages: { proposalReasons: { throttled: "throttled" } },
-            Calibrations: { status_messages: { curtailed: "curtailed" } },
         }),
-    ).toEqual([
-        "Outages.proposalReasons.throttled",
-        "Calibrations.status_messages.curtailed",
-    ]);
-});
-
-test("a literal of the fit module labels a calibration status only where a fit result returns it", () => {
-    expect(
-        unusedKeys(web, {
-            Calibrations: {
-                status_messages: {
-                    censored_training: "censored_training",
-                    insufficient: "insufficient",
-                    ready: "ready",
-                    rejected: "rejected",
-                },
-            },
-        }),
-    ).toEqual(["Calibrations.status_messages.censored_training"]);
+    ).toEqual(["Outages.proposalReasons.throttled"]);
 });
 
 test("every translation call names its namespace and keys in a form the key check reads", () => {
@@ -186,7 +167,7 @@ test("a code labels its key only where a module named as the family's producer h
     const root = tree({
         "web/src/flags.ts": [
             "declare function useCodeLabel(namespace: string): (code: string) => string;",
-            'export const label = useCodeLabel("Calibrations.values");',
+            'export const label = useCodeLabel("Forecast.values");',
         ].join("\n"),
         "src/pyracast/plants/numerics.py": 'EXCLUSIONS = {"quality": 0}\n',
         "src/pyracast/plants/models.py": 'STATES = ["valid", "outage"]\n',
@@ -195,10 +176,10 @@ test("a code labels its key only where a module named as the family's producer h
         expect(
             unusedKeys(
                 path.join(root, "web"),
-                { Calibrations: { values: { quality: "q", valid: "v" } } },
-                { "Calibrations.values": ["src/pyracast/plants/numerics.py"] },
+                { Forecast: { values: { quality: "q", valid: "v" } } },
+                { "Forecast.values": ["src/pyracast/plants/numerics.py"] },
             ),
-        ).toEqual(["Calibrations.values.valid"]);
+        ).toEqual(["Forecast.values.valid"]);
     } finally {
         rmSync(root, { recursive: true, force: true });
     }

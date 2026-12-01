@@ -24,14 +24,8 @@ from pyracast.change_requests.models import ProductionChangeAction
 from pyracast.errors import ENTER_A_VALUE, UNEXPECTED, ErrorCode
 from pyracast.forecasts.outlook import SOURCES
 from pyracast.forecasts.selection import REQUESTED_MODES
-from pyracast.plants.activation import ActivationBlocker, SelectionState, selection_state
-from pyracast.plants.automation_state import AutomationCause
 from pyracast.plants.day_reason import DayReason
 from pyracast.plants.models import (
-    CalibrationActivation,
-    CalibrationAssessment,
-    CalibrationError,
-    CalibrationRun,
     ForecastSeries,
     MeasurementBasis,
     MountingType,
@@ -314,12 +308,6 @@ class ObservationOutput(serializers.ModelSerializer[ProductionObservation]):
         read_only_fields = fields
 
 
-class CalibrationInput(InputSerializer):
-    configuration_id = serializers.IntegerField(min_value=1)
-    start_date = serializers.DateField()
-    end_date = serializers.DateField()
-
-
 class ProductionQuery(InputSerializer):
     start_date = serializers.DateField(required=False)
     end_date = serializers.DateField(required=False)
@@ -455,112 +443,8 @@ class ProductionHistoryOutput(serializers.Serializer[dict[str, Any]]):
     intervals = ProductionIntervalOutput(many=True)
 
 
-class CalibrationSummaryOutput(serializers.ModelSerializer[CalibrationRun]):
-    configuration_id = serializers.IntegerField()
-    binding_id = serializers.IntegerField()
-    requested_by_id = serializers.IntegerField()
-    assessment = serializers.ChoiceField(
-        choices=CalibrationAssessment.choices, allow_blank=True, read_only=True
-    )
-    reason = serializers.SerializerMethodField()
-    selection_state = serializers.SerializerMethodField()
-
-    @extend_schema_field(serializers.ChoiceField(choices=CalibrationError.choices, allow_null=True))
-    def get_reason(self, run: CalibrationRun) -> str | None:
-        return run.last_error or None
-
-    @extend_schema_field(serializers.ChoiceField(choices=SelectionState.choices))
-    def get_selection_state(self, run: CalibrationRun) -> str:
-        return selection_state(run, self.context["selection"])
-
-    class Meta:
-        model = CalibrationRun
-        fields = (
-            "id",
-            "configuration_id",
-            "binding_id",
-            "requested_by_id",
-            "window_start",
-            "window_end",
-            "cutoff_at",
-            "created_at",
-            "completed_at",
-            "status",
-            "reason",
-            "selection_state",
-            "assessment",
-            "factor",
-            "result",
-            "dataset_sha256",
-        )
-        read_only_fields = fields
-
-
-class CalibrationOutput(CalibrationSummaryOutput):
-    activation_blocker = serializers.SerializerMethodField()
-
-    @extend_schema_field(
-        serializers.ChoiceField(choices=ActivationBlocker.choices, allow_null=True)
-    )
-    def get_activation_blocker(self, run: CalibrationRun) -> str | None:
-        blocker: str | None = self.context["blocker"]
-        return blocker
-
-    class Meta:
-        model = CalibrationRun
-        fields = (*CalibrationSummaryOutput.Meta.fields, "activation_blocker", "dataset_manifest")
-        read_only_fields = fields
-
-
-class ActivationOutput(serializers.ModelSerializer[CalibrationActivation]):
-    configuration_id = serializers.IntegerField()
-    calibration_id = serializers.IntegerField(allow_null=True)
-    actor_id = serializers.IntegerField(allow_null=True)
-
-    class Meta:
-        model = CalibrationActivation
-        fields = ("id", "configuration_id", "calibration_id", "actor_id", "created_at")
-        read_only_fields = fields
-
-
 class EmptyInput(InputSerializer):
     pass
-
-
-class CalibrationAutomationInput(InputSerializer):
-    enabled = serializers.BooleanField()
-
-
-class AutomaticCalibrationAttemptOutput(serializers.Serializer[dict[str, Any]]):
-    calibration_id = serializers.IntegerField(allow_null=True)
-    status = serializers.ChoiceField(choices=("activated", "skipped"))
-    reason = serializers.CharField()
-    created_at = serializers.DateTimeField()
-
-
-class CurrentCalibrationOutput(serializers.Serializer[dict[str, Any]]):
-    activation_id = serializers.IntegerField()
-    calibration_id = serializers.IntegerField(allow_null=True)
-    factor = serializers.FloatField(allow_null=True)
-    actor_id = serializers.IntegerField(allow_null=True)
-    origin = serializers.ChoiceField(choices=("manual", "automatic"))
-    created_at = serializers.DateTimeField()
-    effective = serializers.BooleanField()
-    evidence_changed = serializers.BooleanField()
-
-
-class CalibrationAutomationOutput(serializers.Serializer[dict[str, Any]]):
-    enabled = serializers.BooleanField()
-    authorized = serializers.BooleanField()
-    configuration_id = serializers.IntegerField(allow_null=True)
-    configuration_current = serializers.BooleanField()
-    next_check_at = serializers.DateTimeField(allow_null=True)
-    disabled_cause = serializers.ChoiceField(choices=AutomationCause.choices, allow_null=True)
-    current_calibration = CurrentCalibrationOutput(allow_null=True)
-    calibration_scope = serializers.ChoiceField(
-        choices=("forecasts_and_satellite_data", "satellite_data")
-    )
-    last_attempt = AutomaticCalibrationAttemptOutput(allow_null=True)
 
 
 class PlantForecastQuery(ForecastQuery):

@@ -120,7 +120,7 @@ def test_preparation_pins_reset_and_refits_once_after_comparator_change(
     system, plant = make_plant(monkeypatch)
     incumbent = ready_run(system, plant)
     active = activate_calibration(
-        system.member, system.tenant.pk, system.region.pk, plant.pk, incumbent.pk
+        system.admin, system.tenant.pk, system.region.pk, plant.pk, incumbent.pk
     )
     add_days(system, plant, 1, 7)
     run = CalibrationRun.objects.exclude(pk=incumbent.pk).get()
@@ -129,7 +129,7 @@ def test_preparation_pins_reset_and_refits_once_after_comparator_change(
     run.result = {"policy_version": POLICY_VERSION}
     run.save(update_fields=("status", "completed_at", "result"))
     assert prepare_calibration(plant.pk) is None
-    reset = reset_calibration(system.member, system.tenant.pk, system.region.pk, plant.pk)
+    reset = reset_calibration(system.admin, system.tenant.pk, system.region.pk, plant.pk)
     next_run = prepare_calibration(plant.pk)
     assert next_run is not None
     assert next_run.comparison_activation_id == reset.pk
@@ -145,7 +145,7 @@ def test_activating_candidate_does_not_repeat_the_same_dataset(
     system, plant = make_plant(monkeypatch)
     add_days(system, plant, 2, 7)
     run = ready_run(system, plant)
-    activate_calibration(system.member, system.tenant.pk, system.region.pk, plant.pk, run.pk)
+    activate_calibration(system.admin, system.tenant.pk, system.region.pk, plant.pk, run.pk)
     assert prepare_calibration(plant.pk) is None
 
 
@@ -296,7 +296,7 @@ def test_narrow_manual_run_does_not_suppress_wider_automatic_window(
     CalibrationRun.objects.all().delete()
     assert plant.current_configuration_id is not None
     manual = request_calibration(
-        system.member,
+        system.admin,
         system.tenant.pk,
         system.region.pk,
         plant.pk,

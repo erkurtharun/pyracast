@@ -12,8 +12,6 @@ from tests.support.series_reads import series_reads_fixture as series_reads_fixt
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
-SCOPE = "forecasts_and_satellite_data"
-
 
 def test_publication_starts_on_its_first_day_and_rollback_restores_the_prior_reads(
     series_reads: SeriesReads,
@@ -33,20 +31,9 @@ def test_publication_starts_on_its_first_day_and_rollback_restores_the_prior_rea
         day for day in before["days"]["forecast"] if day["date"] in (today, tomorrow)
     ]
     assert switched["comparison"] == before["comparison"]
-    assert switched["calibration"] == before["calibration"]
 
     series_reads.publish(0, ForecastSeries.SOLCAST, at=NOW + timedelta(seconds=1))
     assert answers(series_reads) == before
-
-
-def test_calibration_scope_changes_when_the_local_day_uses_the_published_method(
-    series_reads: SeriesReads,
-) -> None:
-    assert series_reads.read("calibration/automation").get("calibration_scope") == SCOPE
-    series_reads.publish(1)
-    assert series_reads.read("calibration/automation")["calibration_scope"] == SCOPE
-    series_reads.publish(0)
-    assert series_reads.read("calibration/automation")["calibration_scope"] == "satellite_data"
 
 
 def test_range_matches_single_day_publication_for_overlapping_edits(

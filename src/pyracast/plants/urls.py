@@ -3,10 +3,6 @@ from django.urls import path
 from pyracast.change_requests.api import IncidentRequestsView, ProductionRequestsView
 from pyracast.incidents.api import CancelView, IncidentsView, IncidentView, ResolveView
 from pyracast.plants.api import (
-    ActivateView,
-    CalibrationAutomationView,
-    CalibrationsView,
-    CalibrationView,
     PerformanceView,
     PlantDaysView,
     PlantForecastView,
@@ -15,7 +11,6 @@ from pyracast.plants.api import (
     ProductionChangesView,
     ProductionPreviewView,
     ProductionView,
-    ResetView,
 )
 from pyracast.plants.epias_api import EpiasConnectionView
 
@@ -33,11 +28,6 @@ urlpatterns = [
     path("<int:plant_id>/production/preview/", ProductionPreviewView.as_view()),
     path("<int:plant_id>/production-source/", EpiasConnectionView.as_view()),
     path("<int:plant_id>/performance/", PerformanceView.as_view()),
-    path("<int:plant_id>/calibrations/", CalibrationsView.as_view()),
-    path("<int:plant_id>/calibrations/<int:calibration_id>/", CalibrationView.as_view()),
-    path("<int:plant_id>/calibrations/<int:calibration_id>/activate/", ActivateView.as_view()),
-    path("<int:plant_id>/calibration/reset/", ResetView.as_view()),
-    path("<int:plant_id>/calibration/automation/", CalibrationAutomationView.as_view()),
     path("<int:plant_id>/forecast/", PlantForecastView.as_view()),
     path("<int:plant_id>/days/", PlantDaysView.as_view()),
 ]

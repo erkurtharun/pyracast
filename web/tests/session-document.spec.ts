@@ -4,6 +4,8 @@ import {
     firstAccount,
     mockApi,
     paged,
+    plant,
+    region,
     type AccountState,
 } from "./support/workspace";
 import {
@@ -347,48 +349,6 @@ test("a restored document asks for a fresh load with only the loading state show
     expect(await isMarked(page)).toBe(true);
 });
 
-const calibrationRun = answer("CalibrationOutput", {
-    id: 40,
-    configuration_id: 31,
-    binding_id: 7,
-    requested_by_id: 1,
-    window_start: "2026-01-01",
-    window_end: "2026-01-10",
-    cutoff_at: "2026-01-11T00:00:00Z",
-    created_at: "2026-01-11T01:00:00Z",
-    completed_at: "2026-01-11T02:00:00Z",
-    status: "ready",
-    reason: null,
-    selection_state: "active",
-    assessment: "evaluated",
-    factor: 1.1,
-    result: {},
-    dataset_sha256: "",
-    activation_blocker: null,
-    dataset_manifest: {},
-});
-
-const calibrationInForce = answer("CalibrationAutomationOutput", {
-    calibration_scope: "forecasts_and_satellite_data",
-    enabled: false,
-    authorized: false,
-    configuration_id: 31,
-    configuration_current: true,
-    next_check_at: null,
-    disabled_cause: null,
-    current_calibration: {
-        activation_id: 3,
-        calibration_id: 40,
-        factor: 1.1,
-        actor_id: 1,
-        origin: "manual",
-        created_at: "2026-01-12T09:00:00Z",
-        effective: true,
-        evidence_changed: false,
-    },
-    last_attempt: null,
-});
-
 function heldAfter(holding: () => boolean) {
     let reach!: () => void;
     const reached = new Promise<void>((resolve) => (reach = resolve));
@@ -410,59 +370,48 @@ test("an action still running when another user's session arrives sends nothing 
 }) => {
     const account = await mockApi(page);
     await serveSession(page, account);
-    let reset = false;
-    const list = heldAfter(() => reset);
-    const automation = heldAfter(() => reset);
-    await page.route("**/plants/21/calibrations/", async (route) => {
-        await list.pass();
-        await route.fulfill({ json: paged([calibrationRun]) });
+    await page.clock.setFixedTime(new Date("2026-11-11T12:00:00Z"));
+    let saved = false;
+    const outages = heldAfter(() => saved);
+    const sites = heldAfter(() => saved);
+    await page.route("**/api/tenants/1/sites/", async (route) => {
+        await sites.pass();
+        await route.fulfill({ json: paged([{ ...region, plant }]) });
     });
-    await page.route("**/plants/21/calibrations/40/", (route) =>
-        route.fulfill({ json: calibrationRun }),
-    );
-    await page.route("**/plants/21/calibration/reset/", (route) => {
-        reset = true;
-        return route.fulfill({ json: {} });
+    await page.route("**/plants/21/outages/", async (route) => {
+        if (route.request().method() === "POST") {
+            saved = true;
+            await route.fulfill({ json: answer("IncidentOutput", { id: 40 }) });
+            return;
+        }
+        await outages.pass();
+        await route.fulfill({ json: answer("IncidentPage", paged([])) });
     });
-    await page.route("**/plants/21/calibration/automation/", async (route) => {
-        await automation.pass();
-        await route.fulfill({ json: calibrationInForce });
-    });
-    await page.goto("/app/");
-    await page.getByRole("button", { name: /East array/ }).click();
+    await page.goto("/app/w/1/plants/11/outages/");
     await page
-        .getByRole("button", { name: "Calibration", exact: true })
+        .getByRole("button", { name: "Report outage", exact: true })
         .click();
-    await page
-        .getByRole("row", { name: /^40\s/ })
-        .getByRole("button", { name: "View details" })
-        .click();
-    await expect(page.locator(".calibration-detail .tags")).toContainText(
-        "In use",
-    );
+    await page.getByLabel("Title").fill("Inverter disconnected");
+    await page.getByLabel("Start", { exact: true }).fill("2026-11-11T09:00");
+    await page.getByLabel("Effect").selectOption({ label: "Full outage" });
     await markDocument(page);
     const outstanding = await outstandingAnswers(page);
     const reload = await holdReload(page);
     const observe = await tagObserver(page);
-    await page
-        .getByRole("button", { name: "Use forecasts without calibration" })
-        .click();
-    await page
-        .getByRole("button", { name: "Use forecasts without calibration" })
-        .click();
-    await Promise.all([list.reached, automation.reached]);
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await Promise.all([outages.reached, sites.reached]);
     account.current = secondAccount;
     await observe("tag-b");
     await reload.reached;
-    const automationOnly = outstanding(1);
-    list.release();
-    await automationOnly;
+    const sitesOnly = outstanding(1);
+    outages.release();
+    await sitesOnly;
     const none = outstanding(0);
-    automation.release();
+    sites.release();
     await none;
     reload.release();
     await expect(
-        page.getByRole("heading", { name: "Calibrations", exact: true }),
+        page.getByRole("heading", { name: "Outages", exact: true }),
     ).toBeVisible();
     expect(await isMarked(page)).toBe(false);
     expect(

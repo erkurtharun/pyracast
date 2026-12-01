@@ -148,7 +148,7 @@ def test_archive_preserves_applied_calibration_after_later_outage_and_model_chan
     source = snapshot_for(system, DAY)
     run = ready_run(system, plant)
     activation = activate_calibration(
-        system.member, system.tenant.pk, system.region.pk, plant.pk, run.pk
+        system.admin, system.tenant.pk, system.region.pk, plant.pk, run.pk
     )
     eligible = source.collected_at - timedelta(hours=1)
     CalibrationRun.objects.filter(pk=run.pk).update(
@@ -171,7 +171,7 @@ def test_archive_preserves_applied_calibration_after_later_outage_and_model_chan
         available_inverter_mw=None,
         available_export_mw=None,
     )
-    reset_calibration(*args)
+    reset_calibration(system.admin, *args[1:])
 
     def unavailable(*args: Any, **kwargs: Any) -> None:
         raise AssertionError("Archive replay must not execute live incident policy.")

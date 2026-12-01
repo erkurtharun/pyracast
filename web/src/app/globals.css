@@ -1082,13 +1082,6 @@ details details {
 .provenance .stats {
     margin-top: var(--space-3);
 }
-.calibration-detail {
-    min-width: 0;
-    margin-top: var(--space-4-5);
-    padding-top: var(--space-4-5);
-    border-top: 1px solid var(--line);
-    overflow-wrap: anywhere;
-}
 .production-table {
     min-width: 0;
 }

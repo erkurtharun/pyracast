@@ -77,7 +77,8 @@ def test_calibration_commands_are_reserved_for_platform_administrators(
             selected = activation.calibration_id or "baseline"
             line = f"Activation {activation.pk}; calibration {selected}."
         elif choice == "request":
-            requested = CalibrationRun.objects.get(plant=plant, requested_by=actor)
+            requested = CalibrationRun.objects.exclude(pk=run.pk).get(plant=plant)
+            assert requested.requested_by_id == actor.pk
             line = (
                 f"Calibration {requested.pk}: pending; assessment: pending. "
                 "No activation was performed."
@@ -193,7 +194,7 @@ def test_operator_workflow_and_permissions(tmp_path: Path, monkeypatch: pytest.M
     with pytest.raises(CommandError):
         call_command(
             "calibrate_plant",
-            username="member",
+            username=system.admin.username,
             plant_id=plant.pk,
             configuration_id=config_id,
             start_date="invalid",
@@ -201,7 +202,7 @@ def test_operator_workflow_and_permissions(tmp_path: Path, monkeypatch: pytest.M
         )
     call_command(
         "calibrate_plant",
-        username="member",
+        username=system.admin.username,
         plant_id=plant.pk,
         configuration_id=config_id,
         stdout=out,
@@ -210,7 +211,7 @@ def test_operator_workflow_and_permissions(tmp_path: Path, monkeypatch: pytest.M
     assert CalibrationRun.objects.get().status == "pending"
     call_command(
         "calibrate_plant",
-        username="member",
+        username=system.admin.username,
         plant_id=plant.pk,
         configuration_id=config_id,
         run=True,
@@ -222,12 +223,16 @@ def test_operator_workflow_and_permissions(tmp_path: Path, monkeypatch: pytest.M
     with pytest.raises(CommandError):
         call_command(
             "activate_calibration",
-            username="member",
+            username=system.admin.username,
             plant_id=plant.pk,
             calibration_id=CalibrationRun.objects.get().pk,
         )
     call_command(
-        "activate_calibration", username="member", plant_id=plant.pk, baseline=True, stdout=out
+        "activate_calibration",
+        username=system.admin.username,
+        plant_id=plant.pk,
+        baseline=True,
+        stdout=out,
     )
     assert CalibrationActivation.objects.get().calibration_id is None
     User.objects.create_user(username="intruder", is_superuser=True)

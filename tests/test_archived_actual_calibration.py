@@ -229,7 +229,7 @@ def test_seven_composite_native_days_fit_without_synthetic_provider_snapshots(
         "pyracast.plants.operations.timezone.now", lambda: NOW + timedelta(minutes=2)
     )
     activation = activate_calibration(
-        system.member, system.tenant.pk, system.region.pk, plant.pk, run.pk
+        system.admin, system.tenant.pk, system.region.pk, plant.pk, run.pk
     )
     assert activation.calibration_id == run.pk
 

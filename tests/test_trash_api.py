@@ -30,7 +30,7 @@ def test_trash_restore_hides_all_location_and_plant_routes(
     assert client.get(tenant + "sites/").json()["count"] == 0
     for path in ("plants/", "collection-schedule/", "reminders/", "forecast/?date=2026-11-08"):
         assert client.get(region + path).status_code == 404
-    for path in ("production/", "calibrations/", "forecast/?date=2026-11-08"):
+    for path in ("production/", "forecast/?date=2026-11-08"):
         assert client.get(detail + path).status_code == 404
     entry = client.get(tenant + "trash/regions/").json()["results"][0]
     assert entry["restore_blocker"] is None

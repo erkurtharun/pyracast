@@ -110,7 +110,7 @@ def test_provisional_fit_freezes_sources_then_settlement_prepares_a_new_candidat
 
     moment = NOW + timedelta(minutes=1)
     monkeypatch.setattr(timezone, "now", lambda: moment)
-    activate_calibration(system.member, system.tenant.pk, system.region.pk, plant.pk, run.pk)
+    activate_calibration(system.admin, system.tenant.pk, system.region.pk, plant.pk, run.pk)
     saved = publish_snapshot(snapshot_for(system, date(2026, 11, 10), collected_at=moment))
     outlook = plant_outlook(
         system.member,
@@ -319,7 +319,7 @@ def test_changed_production_identity_uses_baseline_and_preserves_archived_foreca
     moment = NOW + timedelta(minutes=1)
     monkeypatch.setattr(timezone, "now", lambda: moment)
     activation = activate_calibration(
-        system.member, system.tenant.pk, system.region.pk, plant.pk, run.pk
+        system.admin, system.tenant.pk, system.region.pk, plant.pk, run.pk
     )
     target = date(2026, 11, 10)
     saved = publish_snapshot(snapshot_for(system, target, collected_at=moment))

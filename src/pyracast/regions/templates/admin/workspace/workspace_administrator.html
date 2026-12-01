@@ -7,7 +7,6 @@
     <h2 id="impact-title">{% translate "What a change does" %}</h2>
     <ul class="plain-list">
       {% if impact.administrator %}<li>{% blocktranslate with member=impact.administrator.email|default:impact.administrator.username %}New role of {{ member }}: Member{% endblocktranslate %}{% if not impact.administrator.is_active %} <span class="badge badge--suspended">{% translate "Inactive account" %}</span>{% endif %}</li>{% endif %}
-      <li>{% if impact.plants %}{% translate "Automatic calibration stops on these plants; the new workspace administrator can turn it on again:" %} {{ impact.plants|join:", " }}{% else %}{% translate "No plant uses automatic calibration." %}{% endif %}</li>
       <li>{% if impact.invitations %}{% translate "These open invitations are withdrawn:" %} {{ impact.invitations|join:", " }}{% else %}{% translate "No invitation is open." %}{% endif %}</li>
     </ul>
   </section>

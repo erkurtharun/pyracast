@@ -71,7 +71,7 @@ def test_durable_fit_freezes_inputs_and_requires_separate_activation(
     assert run.dataset_sha256 == digest
     assert run.attempts == 1
     monkeypatch.setattr(timezone, "now", lambda: NOW + timedelta(minutes=1))
-    activate_calibration(system.member, system.tenant.pk, system.region.pk, plant.pk, run.pk)
+    activate_calibration(system.admin, system.tenant.pk, system.region.pk, plant.pk, run.pk)
     assert CalibrationActivation.objects.get().calibration_id == run.pk
     assert not pending_calibration_ids(NOW)
 
@@ -84,11 +84,11 @@ def test_worker_compares_against_the_activation_at_request_time(
     incumbent.factor = 0.8
     incumbent.save(update_fields=("factor",))
     activation = activate_calibration(
-        system.member, system.tenant.pk, system.region.pk, plant.pk, incumbent.pk
+        system.admin, system.tenant.pk, system.region.pk, plant.pk, incumbent.pk
     )
     history(system, plant)
     run = request_run(system, plant)
-    reset_calibration(system.member, system.tenant.pk, system.region.pk, plant.pk)
+    reset_calibration(system.admin, system.tenant.pk, system.region.pk, plant.pk)
     assert run_calibration(run.pk, NOW)
     run.refresh_from_db()
     assert run.dataset_manifest["comparison_activation_id"] == activation.pk
@@ -97,14 +97,14 @@ def test_worker_compares_against_the_activation_at_request_time(
     assert run.result["incumbent_factor"] == 0.8
     assert run.result["incumbent"]
     with pytest.raises(ValidationError, match="changed"):
-        activate_calibration(system.member, system.tenant.pk, system.region.pk, plant.pk, run.pk)
+        activate_calibration(system.admin, system.tenant.pk, system.region.pk, plant.pk, run.pk)
 
 
 def test_worker_uses_identity_for_pinned_reset_and_retries_invalid_incumbent(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     system, plant = make_plant(monkeypatch)
-    reset = reset_calibration(system.member, system.tenant.pk, system.region.pk, plant.pk)
+    reset = reset_calibration(system.admin, system.tenant.pk, system.region.pk, plant.pk)
     history(system, plant)
     run = request_run(system, plant)
     assert run_calibration(run.pk, NOW)
@@ -113,7 +113,7 @@ def test_worker_uses_identity_for_pinned_reset_and_retries_invalid_incumbent(
     assert run.result["comparison_activation_id"] == reset.pk
     monkeypatch.setattr(timezone, "now", lambda: NOW + timedelta(minutes=1))
     active = activate_calibration(
-        system.member, system.tenant.pk, system.region.pk, plant.pk, run.pk
+        system.admin, system.tenant.pk, system.region.pk, plant.pk, run.pk
     )
     next_run = request_run(system, plant)
     run.factor = None

@@ -1,6 +1,6 @@
 # Edit a plant's name and technical configuration
 
-A workspace administrator saves the plant name and electrical or geometry parameters from the Settings tab (or the `configure_plant` command); a platform administrator does the same from the console details page. The values are one typed `PlantParameters` (`plants/parameters.py`), validated before any transaction opens. One server rule (`operations.plant_edit_block`) refuses the edit of a suspended plant or of an approved plant whose approved connection is not current. While the region is pending or rejected the save records the declaration in the plant's `PlantSubmission`, which approval activates; otherwise it is saved against the current approved binding. A save whose values and binding equal the declaration changes nothing; a name-only change renames the plant and its region; any other change appends an immutable `PlantConfiguration` revision, switches the plant to it, turns automatic calibration off, supersedes unfinished calibration runs and inserts fresh history jobs for a connected EPİAŞ plant. Every change advances `Plant.parameters_revision`, and a save made from an older revision is refused. Viewers see the form read-only.
+A workspace administrator saves the plant name and electrical or geometry parameters from the Settings tab (or the `configure_plant` command); a platform administrator does the same from the console details page. The values are one typed `PlantParameters` (`plants/parameters.py`), validated before any transaction opens. One server rule (`operations.plant_edit_block`) refuses the edit of a suspended plant or of an approved plant whose approved connection is not current. While the region is pending or rejected the save records the declaration in the plant's `PlantSubmission`, which approval activates; otherwise it is saved against the current approved binding. A save whose values and binding equal the declaration changes nothing; a name-only change renames the plant and its region; any other change appends an immutable `PlantConfiguration` revision, switches the plant to it, preserves the automatic calibration schedule, supersedes unfinished calibration runs and inserts fresh history jobs for a connected EPİAŞ plant. Every change advances `Plant.parameters_revision`, and a save made from an older revision is refused. Viewers see the form read-only.
 
 ## Entry points
 
@@ -44,7 +44,7 @@ sequenceDiagram
     else name only
         O->>DB: "plant_renamed, and region_renamed when the region name differs"
     else declared values or binding changed
-        O->>DB: "rename, insert revision n+1, repoint plant, automation off, supersede runs"
+        O->>DB: "rename, insert revision n+1, repoint plant, supersede runs"
         O->>DB: "event configuration_created, EpiasCollectionJob rows if connected"
     end
     O->>DB: "parameters_revision + 1 when a value or the name changed"
@@ -60,7 +60,7 @@ sequenceDiagram
 | `connections_sitebinding`, `connections_provideraccount` | R | `binding_is_current` (region approved at the binding's revision, account enabled and authorized, credential revision) |
 | `plants_plant` | R/W | Locked; `name`, `parameters_revision`, `current_configuration`, automation flags and `next_calibration_check_at` |
 | `plants_plantsubmission` | W | Upserted while the region is pending or rejected, with `base_configuration` = the configuration current then; it is the declaration while that base is still current (`parameters.declaration`) |
-| `plants_plantconfiguration`, `plants_plantevent`, `plants_calibrationrun` | R/W, W, W | New row per changed save, `revision` = previous + 1; events `submission_saved`, `configuration_created`, `plant_renamed` (old and new name), `calibration_automation_disabled` (cause `configuration_revised`, only when automation was on); `pending` and `running` runs become `superseded` (reason `configuration_changed`) with one `calibration_completed` event each |
+| `plants_plantconfiguration`, `plants_plantevent`, `plants_calibrationrun` | R/W, W, W | New row per changed save, `revision` = previous + 1; events `submission_saved`, `configuration_created`, `plant_renamed` (old and new name); `pending` and `running` runs become `superseded` (reason `configuration_changed`) with one `calibration_completed` event each |
 | `metering_epiasconnection`, `metering_epiascollectionjob`, `forecasts_collectionschedule` | R, W, R | Enabled connection: 90 realtime jobs and, with a settlement plant, 12 settlement months for the new configuration; rows only, dispatched later |
 | `regions_region`, `regions_auditevent` | W | A new plant name also renames the region: `region_renamed` |
 

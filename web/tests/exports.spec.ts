@@ -9,8 +9,6 @@ import {
     type CsvExport,
 } from "../src/lib/csv";
 import {
-    calibrationExport,
-    calibrationsExport,
     forecastExport,
     type ForecastRow,
     outagesExport,
@@ -631,7 +629,6 @@ test("an empty list gives the header and no fabricated row", () => {
     for (const file of [
         productionExport(plant, "2026-11-10", [], "actual-production"),
         outagesExport(plant, [], "outages"),
-        calibrationsExport(plant, [], "calibrations", null),
     ])
         expect(lines(file)).toHaveLength(2);
 });
@@ -647,94 +644,6 @@ test("the outage file names its columns, types and states as the screen does and
         '"Santral","Başlık","Tür","Durum","Başlangıç","Bitiş","Devrede kalan panel gücü (MW)","Devrede kalan inverter gücü (MW)","Şebekeye verilebilecek güç (MW)","Notlar"',
         `"Doğu: array","'=HYPERLINK(""x""), ""quoted""","İnverter","Devam ediyor","2026-11-11T11:00:00+03:00",,0,,1.5,"line one\nline two"`,
     ]);
-});
-
-const result = {
-    provisional_production: false,
-    training_days: 20,
-    holdout_days: 7,
-    valid_days: 27,
-    baseline: { daily_mae_mwh: 2, interval_mae_mw: 0.4 },
-    candidate: { daily_mae_mwh: 1.5, interval_mae_mw: 0.3 },
-};
-
-const run: Schemas["CalibrationOutput"] = {
-    id: 40,
-    configuration_id: 31,
-    binding_id: 7,
-    requested_by_id: 1,
-    window_start: "2026-01-01",
-    window_end: "2026-01-30",
-    cutoff_at: "2026-01-31T00:00:00Z",
-    created_at: "2026-01-31T01:00:00Z",
-    completed_at: "2026-01-31T02:00:00Z",
-    status: "ready",
-    reason: null,
-    selection_state: "candidate",
-    assessment: "evaluated",
-    factor: 1.1,
-    result,
-    dataset_sha256: "f00",
-    activation_blocker: "configuration_changed",
-    dataset_manifest: { provider: "secret" },
-};
-
-test("the calibration list file says which calibration is in use and preliminary as the screen does", () => {
-    const inUse: Schemas["CalibrationOutput"] = {
-        ...run,
-        id: 41,
-        assessment: "provisional",
-        result: { ...result, provisional_production: true },
-    };
-    const chosen: Schemas["CalibrationOutput"] = {
-        ...run,
-        selection_state: "active",
-    };
-    const list = calibrationsExport(
-        plant,
-        [inUse, chosen],
-        "calibrations",
-        inUse.id,
-    );
-    expect(list.filename).toBe("pyracast-dogu-array-calibrations.csv");
-    expect(lines(list).slice(0, 3)).toEqual([
-        '"Plant","No.","Period start","Period end","Status","In use","Preliminary","Real-time (EPİAŞ)","Factor"',
-        '"Doğu: array",41,"2026-01-01","2026-01-30","Calculated","Yes","Yes","Yes",1.1',
-        '"Doğu: array",40,"2026-01-01","2026-01-30","Calculated","No","No","No",1.1',
-    ]);
-    expect(lines(list, "tr").slice(0, 3)).toEqual([
-        '"Santral","No.","Dönem başlangıcı","Dönem bitişi","Durum","Kullanımda","Ön sonuç","Gerçek zamanlı (EPİAŞ)","Katsayı"',
-        '"Doğu: array",41,"2026-01-01","2026-01-30","Hesaplandı","Evet","Evet","Evet",1.1',
-        '"Doğu: array",40,"2026-01-01","2026-01-30","Hesaplandı","Hayır","Hayır","Hayır",1.1',
-    ]);
-    expect(
-        lines(calibrationsExport(plant, [chosen], "calibrations", null))[1],
-    ).toBe(
-        '"Doğu: array",40,"2026-01-01","2026-01-30","Calculated","No","No","No",1.1',
-    );
-});
-
-test("the calibration file holds the detail's days and daily errors and no calculation record", () => {
-    const detail = calibrationExport(plant, run, "calibration-40", false);
-    expect(detail.filename).toBe("pyracast-dogu-array-calibration-40.csv");
-    expect(lines(detail)).toEqual([
-        '"Plant","No.","Period start","Period end","Status","In use","Preliminary","Real-time (EPİAŞ)","Factor","Calibration days","Test days","Error without calibration (MWh)","Error with this calibration (MWh)"',
-        '"Doğu: array",40,"2026-01-01","2026-01-30","Calculated","No","No","No",1.1,20,7,2,1.5',
-        "",
-    ]);
-    expect(lines(detail, "tr").slice(0, 2)).toEqual([
-        '"Santral","No.","Dönem başlangıcı","Dönem bitişi","Durum","Kullanımda","Ön sonuç","Gerçek zamanlı (EPİAŞ)","Katsayı","Kalibrasyon günleri","Test günleri","Kalibrasyonsuz hata (MWh)","Bu kalibrasyonla hata (MWh)"',
-        '"Doğu: array",40,"2026-01-01","2026-01-30","Hesaplandı","Hayır","Hayır","Hayır",1.1,20,7,2,1.5',
-    ]);
-    const chosen = { ...run, selection_state: "active" } as const;
-    expect(
-        [true, false].map(
-            (inUse) =>
-                lines(calibrationExport(plant, chosen, "c", inUse))[1]?.split(
-                    ",",
-                )[5],
-        ),
-    ).toEqual(['"Yes"', '"No"']);
 });
 
 const comparisonDay = {
@@ -820,8 +729,6 @@ test("every plant file keeps its dates and kind when the plant name is long or h
             },
             "karsilastirma",
         ),
-        calibrationsExport(long, [], "kalibrasyonlar", null),
-        calibrationExport(long, run, "kalibrasyon-40", false),
         outagesExport(long, [], "kesintiler"),
         plantExport(
             long,
@@ -830,14 +737,10 @@ test("every plant file keeps its dates and kind when the plant name is long or h
             "teknik-bilgiler",
         ),
     ].map((file) => file.filename);
-    expect(names.map((name) => name.length)).toEqual([
-        154, 154, 154, 154, 154, 154,
-    ]);
+    expect(names.map((name) => name.length)).toEqual([154, 154, 154, 154]);
     expect(names.map((name) => name.replace(/^pyracast-c+-/, ""))).toEqual([
         "2026-11-10-gerceklesen-uretim.csv",
         "2026-11-01-2026-11-02-karsilastirma.csv",
-        "kalibrasyonlar.csv",
-        "kalibrasyon-40.csv",
         "kesintiler.csv",
         "teknik-bilgiler.csv",
     ]);

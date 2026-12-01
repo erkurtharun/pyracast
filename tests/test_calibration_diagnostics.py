@@ -40,7 +40,7 @@ def test_identity_calibration_remains_an_explicit_comparison_reference(
     active = ready_run(system, plant)
     active.factor = 1.0
     active.save(update_fields=("factor",))
-    activate_calibration(system.member, system.tenant.pk, system.region.pk, plant.pk, active.pk)
+    activate_calibration(system.admin, system.tenant.pk, system.region.pk, plant.pk, active.pk)
     add_days(system, plant, 1, 1, daylight_only=True)
     run = CalibrationRun.objects.exclude(pk=active.pk).get()
     assert run_calibration(run.pk, NOW)

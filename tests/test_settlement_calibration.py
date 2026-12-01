@@ -191,7 +191,7 @@ def test_changed_settlement_identity_cannot_publish_or_activate(
     connection.eic = "OTHER"
     connection.save()
     with pytest.raises(DomainError) as refusal:
-        activate_calibration(system.member, system.tenant.pk, system.region.pk, plant.pk, ready.pk)
+        activate_calibration(system.admin, system.tenant.pk, system.region.pk, plant.pk, ready.pk)
     assert (refusal.value.code, refusal.value.messages) == (
         "production_source_changed",
         [

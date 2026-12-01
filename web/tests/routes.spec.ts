@@ -52,9 +52,6 @@ test("every application screen has one address built in one place", () => {
             view: "collection",
         }),
     ).toBe("/app/w/5/plants/11/settings/?view=collection");
-    expect(
-        routes.plant(5, 11, "calibration", { date: "2026-11-18", view: "x" }),
-    ).toBe("/app/w/5/plants/11/calibration/");
 });
 
 test("the screen of an address names the active navigation entry", () => {
@@ -72,15 +69,9 @@ test("route segments accept only positive ids and known plant sections", () => {
     expect(routeId("12")).toBe(12);
     for (const value of ["0", "-1", "1e3", "12a", "", " 12", "01", undefined])
         expect(routeId(value), String(value)).toBeUndefined();
-    for (const section of [
-        "forecast",
-        "production",
-        "calibration",
-        "outages",
-        "settings",
-    ])
+    for (const section of ["forecast", "production", "outages", "settings"])
         expect(isPlantSection(section)).toBe(true);
-    for (const section of ["members", "Forecast", "", undefined])
+    for (const section of ["members", "calibration", "Forecast", "", undefined])
         expect(isPlantSection(section)).toBe(false);
 });
 
@@ -103,9 +94,6 @@ test("a plant address keeps only a valid date and a view of its section", () => 
     expect(
         plantAddress("settings", query("date=2026-11-18&view=collection")),
     ).toEqual({ view: "collection" });
-    expect(
-        plantAddress("calibration", query("date=2026-11-18&view=actuals")),
-    ).toEqual({});
 });
 
 test("a plant view falls back to the first view of its section", () => {

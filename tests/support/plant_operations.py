@@ -135,7 +135,7 @@ def publish_snapshot(
 def request_run(system: System, plant: Plant) -> CalibrationRun:
     assert plant.current_configuration_id is not None
     return request_calibration(
-        system.member,
+        system.admin,
         system.tenant.pk,
         system.region.pk,
         plant.pk,

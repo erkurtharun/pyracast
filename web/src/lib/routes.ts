@@ -3,7 +3,6 @@ import { isLanguage, type Language } from "@/i18n/language";
 const plantSections = [
     "forecast",
     "production",
-    "calibration",
     "outages",
     "settings",
 ] as const;

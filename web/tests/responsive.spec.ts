@@ -50,23 +50,6 @@ async function setup(page: Page) {
             },
         }),
     );
-    const calibration = {
-        id: 40,
-        window_start: "2026-01-01",
-        window_end: "2026-01-07",
-        status: "ready",
-        selection_state: "candidate",
-        activation_blocker: null,
-        assessment: "evaluated",
-        factor: 1.1,
-        result: { provisional_production: true },
-    };
-    await page.route("**/calibrations/", (route) =>
-        route.fulfill({ json: paged([calibration]) }),
-    );
-    await page.route("**/calibrations/40/", (route) =>
-        route.fulfill({ json: calibration }),
-    );
     await page.route("**/api/**/outages/", (route) =>
         route.fulfill({
             json: answer("IncidentPage", {
@@ -345,13 +328,6 @@ for (const width of [320, 390, 768, 1440]) {
             await page.setViewportSize({ width, height: 844 });
             await page.clock.setFixedTime(new Date("2026-11-12T12:00:00Z"));
             await mockPublishedForecast(page, language);
-            await page.route("**/plants/21/calibration/automation/", (route) =>
-                route.fulfill({
-                    json: answer("CalibrationAutomationOutput", {
-                        calibration_scope: "satellite_data",
-                    }),
-                }),
-            );
             await page.route("**/plants/21/performance/**", (route) =>
                 route.fulfill({ json: methodComparison() }),
             );
@@ -360,12 +336,6 @@ for (const width of [320, 390, 768, 1440]) {
                 name: tr ? "Ortalama güç (MW)" : "Average power (MW)",
             });
             await expect(chart).toBeVisible();
-            await expect(
-                page.getByRole("button", {
-                    name: tr ? "Kalibrasyon" : "Calibration",
-                    exact: true,
-                }),
-            ).toHaveCount(0);
             await fits(page, "Forecast", width === 390);
             if (width === 390 || width === 1440) {
                 await page.screenshot({
@@ -479,29 +449,8 @@ for (const width of [320, 390, 768, 1440]) {
         await page
             .getByRole("button", { name: "Forecast", exact: true })
             .click();
-        for (const tab of ["Calibration", "Production", "Outages"]) {
+        for (const tab of ["Production", "Outages"]) {
             await page.getByRole("button", { name: tab, exact: true }).click();
-            if (tab === "Calibration") {
-                await expect(
-                    page.getByText("Real-time (EPİAŞ)", { exact: true }),
-                ).toHaveCount(1);
-                await page
-                    .getByRole("button", { name: "View details" })
-                    .click();
-                await expect(
-                    page.getByText("Real-time (EPİAŞ)", { exact: true }),
-                ).toHaveCount(2);
-                const factor = page
-                    .locator(".calibration-detail .stat")
-                    .filter({
-                        has: page.getByText("Factor", { exact: true }),
-                    });
-                await expect(
-                    factor.getByText("Factor", { exact: true }),
-                ).toBeVisible();
-                await expect(factor.locator("strong")).toBeVisible();
-                await expect(factor.locator("strong")).toHaveText("1.1");
-            }
             if (tab === "Production") {
                 const table = page.getByRole("table", {
                     name: "Actual production values",
@@ -635,7 +584,7 @@ for (const width of [320, 390, 768, 1440]) {
                     .getByRole("button", { name: "Report outage" })
                     .click();
             await fits(page, tab, audit);
-            if (tab === "Calibration" || tab === "Outages")
+            if (tab === "Outages")
                 await page.screenshot({
                     path: testInfo.outputPath(`${tab.toLowerCase()}.png`),
                     fullPage: true,

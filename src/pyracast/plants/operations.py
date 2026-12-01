@@ -11,8 +11,7 @@ from django.db.models import Max
 from django.utils import timezone
 from django.utils.translation import gettext, gettext_lazy
 
-from pyracast.accounts.authorization import authorize_workspace_admin, tenant_membership
-from pyracast.accounts.models import WorkspaceRole
+from pyracast.accounts.authorization import authorize_workspace_admin
 from pyracast.connections.currency import binding_is_current, connection_is_authorized
 from pyracast.connections.models import SiteBinding
 from pyracast.errors import (
@@ -22,7 +21,6 @@ from pyracast.errors import (
     DomainError,
     ErrorCode,
 )
-from pyracast.plants.automation_state import AutomationCause, set_automation_state
 from pyracast.plants.calibration_runs import (
     OPEN_STATUSES,
     SupersedeReason,
@@ -123,9 +121,6 @@ def _save_configuration(actor: User, plant: Plant, values: dict[str, object]) ->
     plant.current_configuration = configuration
     plant.save(update_fields=("current_configuration",))
     now = timezone.now()
-    set_automation_state(
-        plant, actor, enabled=False, cause=AutomationCause.CONFIGURATION_REVISED, now=now
-    )
     supersede_open_runs([plant.pk], SupersedeReason.CONFIGURATION_CHANGED, now)
     record_plant_event(
         plant_id=plant.pk,
@@ -307,7 +302,7 @@ def request_calibration(
     end_date: date,
 ) -> CalibrationRun:
     with transaction.atomic():
-        tenant_membership(actor, tenant_id, role=WorkspaceRole.ADMIN, lock=True)
+        authorize_workspace_admin(actor, tenant_id, platform=True)
         region = Region.objects.active().select_for_update().get(pk=region_id, tenant_id=tenant_id)
         plant = Plant.objects.select_for_update().get(pk=plant_id, region=region)
         configuration = current_configuration(plant)

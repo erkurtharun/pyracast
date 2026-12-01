@@ -276,7 +276,7 @@ def test_console_details_save_keeps_the_calibration_schedule_and_supersedes_the_
 ) -> None:
     system, plant = make_plant(monkeypatch)
     enabled = set_calibration_automation(
-        system.member, system.tenant.pk, system.region.pk, plant.pk, enabled=True
+        system.admin, system.tenant.pk, system.region.pk, plant.pk, enabled=True
     )
     pending = request_run(system, plant)
     client, _ = verified_admin()
@@ -291,7 +291,11 @@ def test_console_details_save_keeps_the_calibration_schedule_and_supersedes_the_
     assert plant.automatic_calibration_enabled_by_id == enabled.automatic_calibration_enabled_by_id
     assert plant.next_calibration_check_at == enabled.next_calibration_check_at
     pending.refresh_from_db()
-    assert (pending.status, pending.last_error) == ("superseded", "configuration_changed")
+    assert pending.status == "superseded"
+    event = PlantEvent.objects.get(
+        plant=plant, action="calibration_completed", details__calibration_id=pending.pk
+    )
+    assert event.details["reason"] == "configuration_changed"
     assert not PlantEvent.objects.filter(
         plant=plant, action="calibration_automation_disabled"
     ).exists()

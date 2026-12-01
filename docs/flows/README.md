@@ -84,8 +84,8 @@ sections and a row here.
 | Flow | Covers |
 | --- | --- |
 | [calibration-run](calibration-run.md) | Prepare or request a calibration run and fit it in a worker |
-| [calibration-activation](calibration-activation.md) | Review calibrations, use one or use forecasts without calibration |
-| [calibration-automation](calibration-automation.md) | Automatic calibration: toggle, daily check and promotion |
+| [calibration-activation](calibration-activation.md) | Select a calibration or restore the baseline |
+| [calibration-automation](calibration-automation.md) | Schedule and promote calibration in the background |
 
 ## Outages
 

@@ -1,23 +1,20 @@
 import logging
-from dataclasses import dataclass
 from datetime import date, datetime
 from functools import partial
 from math import isfinite
-from typing import Any, cast
+from typing import cast
 from zoneinfo import ZoneInfo
 
 from django.contrib.auth.models import User
 from django.core.exceptions import ValidationError
 from django.db import transaction
-from django.db.models import QuerySet
 from django.utils import timezone
 
-from pyracast.accounts.authorization import require_platform_admin, tenant_membership
-from pyracast.accounts.models import Membership, Tenant, WorkspaceRole
+from pyracast.accounts.authorization import authorize_workspace_admin
+from pyracast.accounts.models import Tenant
 from pyracast.background.failures import isolate, log_failure
 from pyracast.plants.activation import (
     activation_blocker,
-    current_selection,
     record_activation,
     selection,
 )
@@ -25,13 +22,11 @@ from pyracast.plants.automation_state import AutomationCause, next_check, set_au
 from pyracast.plants.calibration_data import current_source_validation
 from pyracast.plants.calibration_runs import OPEN_STATUSES
 from pyracast.plants.events import record_plant_event
-from pyracast.plants.issued_forecasts import published_series_by_day
 from pyracast.plants.models import (
     CalibrationActivation,
     CalibrationAssessment,
     CalibrationRun,
     CalibrationStatus,
-    ForecastSeries,
     Plant,
     PlantEvent,
     PlantEventAction,
@@ -39,7 +34,6 @@ from pyracast.plants.models import (
 )
 from pyracast.plants.operations import configuration_is_current, current_configuration
 from pyracast.plants.preparation import prepare_calibration, request_preparation
-from pyracast.plants.production import plant_today
 from pyracast.regions.models import Region, active_region
 
 MIN_AUTOMATIC_DAYS = 30
@@ -52,139 +46,11 @@ MAX_PROMOTION_FAILURES = 3
 logger = logging.getLogger(__name__)
 
 
-@dataclass(frozen=True)
-class Enabler:
-    """The enabling person read before the workspace's rows, locked while the account is active."""
-
-    user_id: int | None
-    active: bool
-
-
-def lock_person(user_id: int | None) -> Enabler:
-    # A person's row before a workspace's rows, the order of the account processes. No key
-    # update: it keeps the account active until commit, and a workspace writer that commits a
-    # row naming this person does not wait for it.
-    active = (
-        user_id is not None
-        and User.objects.select_for_update(no_key=True).filter(pk=user_id, is_active=True).exists()
-    )
-    return Enabler(user_id, active)
-
-
-def lock_enabler(plant_id: int) -> Enabler:
-    """Lock the plant's enabling person before its workspace; once the plant is locked, a
-    different enabler there means that this round decides nothing."""
-    return lock_person(
-        Plant.objects.filter(pk=plant_id)
-        .values_list("automatic_calibration_enabled_by_id", flat=True)
-        .first()
-    )
-
-
-def _authorized(plant: Plant, enabler: Enabler | None = None) -> bool:
-    actor_id = plant.automatic_calibration_enabled_by_id
-    if actor_id is None:
-        return False
-    members = Membership.objects.filter(
-        user_id=actor_id,
-        user__is_active=True,
-        tenant_id=plant.region.tenant_id,
-        role=WorkspaceRole.ADMIN,
-    )
-    if enabler is None:
-        return members.exists()
-    # The membership row only: `exists()` would drop OF and lock the joined person too.
-    return enabler.active and members.select_for_update(of=("self",)).first() is not None
-
-
-def _last_attempt(plant: Plant) -> PlantEvent | None:
-    return (
-        PlantEvent.objects.filter(
-            plant=plant,
-            details__configuration_id=plant.current_configuration_id,
-            action__in=(
-                PlantEventAction.CALIBRATION_AUTOMATIC_SKIPPED,
-                PlantEventAction.CALIBRATION_AUTOMATICALLY_ACTIVATED,
-            ),
-        )
-        .order_by("-created_at", "-pk")
-        .first()
-    )
-
-
-def automation_status(plant: Plant) -> dict[str, Any]:
-    now = timezone.now()
-    today = plant_today(plant, now)
-    series = published_series_by_day(plant.pk, today, today)[today]
-    last = _last_attempt(plant)
-    configuration = plant.current_configuration
-    disabled = (
-        None
-        if plant.automatic_calibration_enabled
-        else PlantEvent.objects.filter(
-            plant=plant, action=PlantEventAction.CALIBRATION_AUTOMATION_DISABLED
-        )
-        .order_by("-created_at", "-pk")
-        .first()
-    )
-    return {
-        "enabled": plant.automatic_calibration_enabled,
-        "authorized": _authorized(plant),
-        "configuration_id": plant.current_configuration_id,
-        "configuration_current": configuration is not None
-        and configuration_is_current(configuration),
-        "next_check_at": plant.next_calibration_check_at,
-        "disabled_cause": disabled.details.get("cause") if disabled is not None else None,
-        "current_calibration": current_selection(plant, now),
-        "calibration_scope": (
-            "forecasts_and_satellite_data" if series is ForecastSeries.SOLCAST else "satellite_data"
-        ),
-        "last_attempt": (
-            {
-                "calibration_id": last.details.get("calibration_id"),
-                "status": "activated"
-                if last.action == "calibration_automatically_activated"
-                else "skipped",
-                "reason": last.details.get("reason", "accepted"),
-                "created_at": last.created_at,
-            }
-            if last is not None
-            else None
-        ),
-    }
-
-
-@transaction.atomic
-def automated_plants(tenant_id: int) -> QuerySet[Plant]:
-    """The plants an administrator change switches to manual calibration, trashed ones too."""
-    return Plant.objects.filter(
-        region__tenant_id=tenant_id, automatic_calibration_enabled=True
-    ).order_by("pk")
-
-
-def disable_workspace_automation(actor: User, tenant_id: int) -> None:
-    require_platform_admin(actor)
-    Tenant.objects.select_for_update().get(pk=tenant_id)
-    list(
-        Region.objects.select_for_update()
-        .filter(tenant_id=tenant_id)
-        .order_by("pk")
-        .values_list("pk", flat=True)
-    )
-    plants = automated_plants(tenant_id).select_for_update(of=("self",))
-    now = timezone.now()
-    for plant in plants:
-        set_automation_state(
-            plant, actor, enabled=False, cause=AutomationCause.WORKSPACE_DISABLED, now=now
-        )
-
-
 def set_calibration_automation(
     actor: User, tenant_id: int, region_id: int, plant_id: int, *, enabled: bool
 ) -> Plant:
     with transaction.atomic():
-        enabler = lock_person(actor.pk) if enabled else None
-        tenant_membership(actor, tenant_id, role=WorkspaceRole.ADMIN, lock=True)
+        authorize_workspace_admin(actor, tenant_id, platform=True)
         region = Region.objects.active().select_for_update().get(pk=region_id, tenant_id=tenant_id)
         plant = Plant.objects.select_for_update().get(pk=plant_id, region=region)
         if enabled:
@@ -192,11 +58,10 @@ def set_calibration_automation(
         set_automation_state(
             plant, actor, enabled=enabled, cause=AutomationCause.TOGGLE, now=timezone.now()
         )
-        if enabler is not None:
+        if enabled:
             latest = (
-                CalibrationRun.objects.filter(
-                    plant=plant, configuration_id=plant.current_configuration_id
-                )
+                CalibrationRun.objects.select_for_update()
+                .filter(plant=plant, configuration_id=plant.current_configuration_id)
                 .order_by("-created_at", "-pk")
                 .first()
             )
@@ -208,7 +73,7 @@ def set_calibration_automation(
                     plant=plant, status__in=OPEN_STATUSES
                 ).exists()
             ):
-                promote_automatic_calibration(plant, latest, timezone.now(), enabler)
+                promote_automatic_calibration(plant, latest, timezone.now())
             request_preparation([plant.pk])
         return plant
 
@@ -299,21 +164,11 @@ def _metric(value: object) -> float | None:
     return float(value) if isfinite(value) and value >= 0 else None
 
 
-def promote_automatic_calibration(
-    plant: Plant, run: CalibrationRun, now: datetime, enabler: Enabler
-) -> bool:
-    """The caller holds the plant lock and `enabler`, locked before the workspace's rows. When the
-    plant has another enabler by now, nothing is decided: the preparation the caller requests
-    decides with that one."""
-    if (
-        not plant.automatic_calibration_enabled
-        or plant.automatic_calibration_enabled_by_id != enabler.user_id
-    ):
+def promote_automatic_calibration(plant: Plant, run: CalibrationRun, now: datetime) -> bool:
+    if not plant.automatic_calibration_enabled:
         return False
     reason: str | None
-    if not _authorized(plant, enabler):
-        reason = "authorization_revoked"
-    elif not configuration_is_current(run.configuration):
+    if not configuration_is_current(run.configuration):
         reason = "configuration_changed"
     elif run.status != CalibrationStatus.READY:
         reason = f"candidate_{run.status}"
@@ -328,11 +183,11 @@ def promote_automatic_calibration(
     return True
 
 
-def attempt_promotion(plant: Plant, run: CalibrationRun, now: datetime, enabler: Enabler) -> bool:
+def attempt_promotion(plant: Plant, run: CalibrationRun, now: datetime) -> bool:
     """Promote in a savepoint; a raising promotion is recorded as skip promotion_failed."""
     try:
         with transaction.atomic():
-            promote_automatic_calibration(plant, run, now, enabler)
+            promote_automatic_calibration(plant, run, now)
     except Exception as error:
         log_failure(logger, "calibration_promotion_failed", error, run=run.pk)
         record_automatic_skip(plant, run.pk, "promotion_failed")
@@ -345,7 +200,8 @@ def _undecided_candidate(plant: Plant) -> CalibrationRun | None:
     undecided: neither activated nor skipped for a reason. A raising promotion decides nothing
     until it has failed MAX_PROMOTION_FAILURES times."""
     run = (
-        CalibrationRun.objects.filter(plant=plant, configuration_id=plant.current_configuration_id)
+        CalibrationRun.objects.select_for_update()
+        .filter(plant=plant, configuration_id=plant.current_configuration_id)
         .order_by("-created_at", "-pk")
         .first()
     )
@@ -370,19 +226,11 @@ def _undecided_candidate(plant: Plant) -> CalibrationRun | None:
     return None if decided else run
 
 
-def promote_undecided_candidate(plant_id: int, now: datetime, enabler: Enabler) -> bool:
-    """Promote a ready candidate whose promotion is undecided; the caller holds the plant lock
-    and its enabler.
-
-    False while a raising promotion has attempts left: the caller retries later.
-    """
+def promote_undecided_candidate(plant_id: int, now: datetime) -> bool:
+    # False leaves the preparation request due for a retry after a promotion error.
     plant = Plant.objects.select_related("region").get(pk=plant_id)
     run = _undecided_candidate(plant) if plant.automatic_calibration_enabled else None
-    return (
-        run is None
-        or attempt_promotion(plant, run, now, enabler)
-        or _undecided_candidate(plant) is None
-    )
+    return run is None or attempt_promotion(plant, run, now) or _undecided_candidate(plant) is None
 
 
 def prepare_due_calibrations(now: datetime, limit: int = 100) -> list[int]:
@@ -414,31 +262,17 @@ def _due_plants(now: datetime) -> PlantQuerySet:
 def _prepare_due(row: tuple[int, int, int], now: datetime) -> int | None:
     plant_id, region_id, tenant_id = row
     with transaction.atomic():
-        enabler = lock_enabler(plant_id)
         Tenant.objects.select_for_update().get(pk=tenant_id)
         region = Region.objects.select_for_update().filter(pk=region_id).first()
         if region is None or region.deleted_at is not None:
             return None
         plant = _due_plants(now).select_for_update().filter(pk=plant_id).first()
-        if plant is None or plant.automatic_calibration_enabled_by_id != enabler.user_id:
+        if plant is None:
             return None
-        run = None
-        if _authorized(plant, enabler):
-            run = prepare_calibration(plant.pk, now)
-        elif not _paused(plant):
-            record_automatic_skip(plant, None, "authorization_revoked")
+        run = prepare_calibration(plant.pk, now)
         plant.next_calibration_check_at = next_check(plant, now)
         plant.save(update_fields=("next_calibration_check_at",))
         return None if run is None else run.pk
-
-
-def _paused(plant: Plant) -> bool:
-    last = _last_attempt(plant)
-    return (
-        last is not None
-        and last.action == PlantEventAction.CALIBRATION_AUTOMATIC_SKIPPED
-        and last.details.get("reason") == "authorization_revoked"
-    )
 
 
 def _defer_due_check(row: tuple[int, int, int], now: datetime) -> None:

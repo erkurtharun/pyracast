@@ -139,7 +139,7 @@ def test_calibrated_power_is_clipped_before_aggregating_source_ownership_pieces(
     system, plant = make_plant(monkeypatch)
     scope = (system.member, system.tenant.pk, system.region.pk, plant.pk)
     calibration = ready_run(system, plant)
-    activate_calibration(*scope, calibration.pk)
+    activate_calibration(system.admin, *scope[1:], calibration.pk)
     old = publish_snapshot(snapshot_for(system, DAY, power_kw=2))
     latest = snapshot_for(system, DAY, power_kw=0.4, collected_at=CURRENT - timedelta(hours=5))
     latest.normalized_intervals = latest.normalized_intervals[20:]
@@ -179,7 +179,7 @@ def test_outage_scenario_keeps_the_composite_morning_and_the_calibration_in_use(
     scope = (system.member, system.tenant.pk, system.region.pk, plant.pk)
     calibration = ready_run(system, plant) if calibrated else None
     if calibration is not None:
-        activate_calibration(*scope, calibration.pk)
+        activate_calibration(system.admin, *scope[1:], calibration.pk)
     old = publish_snapshot(snapshot_for(system, DAY, power_kw=0.1))
     latest = snapshot_for(system, DAY, power_kw=0.2, collected_at=CURRENT - timedelta(hours=5))
     latest.normalized_intervals = latest.normalized_intervals[21:]

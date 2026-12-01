@@ -112,17 +112,14 @@ def test_the_administrator_page_lists_what_a_change_would_do() -> None:
     assert "current@example.com" in impact
     assert "Inactive account" in impact
     assert "New role of current@example.com: Member" in impact
-    assert "Automated park" in impact
+    assert "Automated park" not in impact
     assert "Manual park" not in impact
     assert "open@example.com" in impact
     assert "expired@example.com" not in impact
     assert "expired-admin@example.com" in impact
-    assert (
-        list(
-            Plant.objects.filter(automatic_calibration_enabled=True).values_list("name", flat=True)
-        )
-        == []
-    )
+    assert list(
+        Plant.objects.filter(automatic_calibration_enabled=True).values_list("name", flat=True)
+    ) == ["Automated park"]
     revoked = dict(WorkspaceInvitation.objects.values_list("email", "revoked_reason"))
     assert revoked == {
         "open@example.com": InvitationRevocation.ADMINISTRATOR_CHANGED,
@@ -142,5 +139,5 @@ def test_a_workspace_without_an_administrator_shows_no_one_to_demote() -> None:
 
     impact = page[page.index('id="impact-title"') :]
     assert "New role of" not in impact
-    assert "No plant uses automatic calibration." in impact
+    assert "No plant uses automatic calibration." not in impact
     assert "No invitation is open." in impact

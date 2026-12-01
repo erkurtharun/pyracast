@@ -82,8 +82,8 @@ A tenant is a workspace. Access derives from an active membership of the tenant 
 tenant ownership is never a writable request field. A workspace has one `admin` (a partial unique
 constraint allows no second) and any number of `viewer` members; viewers read and propose, the
 administrator decides and edits directly. A platform administrator is an active staff superuser;
-that status grants nothing on `/api/tenants/` routes and acts on workspaces only through the
-console.
+workspace operations run through the console and platform calibration commands. Tenant API
+access requires membership.
 
 Authorization is checked at three places, so that no single omission opens data:
 
@@ -92,12 +92,12 @@ Authorization is checked at three places, so that no single omission opens data:
 2. Views and querysets scope every read to the URL tenant.
 3. Operations check the role again through `accounts/authorization.py`. A writer locks the tenant
    row first and rereads its membership under that lock, so a reassignment or removal cannot
-   interleave with a write; reads take no tenant lock. Only console views pass `platform=True`,
-   which replaces the membership with a platform-administrator check.
+   interleave with a write; reads take no tenant lock. Console operations and calibration commands pass
+   `platform=True` to check the platform role before taking the tenant lock.
 
 Lock order: a transaction that locks a person's account (`auth_user`, `FOR NO KEY UPDATE`)
-locks it before any workspace row; workspace rows follow as tenant, region, plant, then request
-rows. One order, so a person/workspace lock inversion cannot deadlock, and a writer that only
+locks it before any workspace row. Workspace rows follow as tenant, region, plant, then request
+or calibration run. One order, so a person/workspace lock inversion cannot deadlock, and a writer that only
 references the person does not wait. `tests/test_lock_order.py` checks it for the operations it
 lists; flow pages name their own sequence and link here. See [tenant-authorization](flows/tenant-authorization.md).
 

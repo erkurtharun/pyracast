@@ -85,7 +85,7 @@ export function budgetLimit(recorded: number, tolerancePercent: number) {
 
 const literally = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-// Turbopack registers a module's exports by name (`e.s(["Calibrations",0,...`), the one stable
+// Turbopack registers a module's exports by name (`e.s(["ProductionSection",0,...`), the one stable
 // name an on-demand chunk carries; its file names and module ids change with every build. The name
 // is looked for up to the registration's first `]`; a miss fails the measurement.
 function exporting(dist: string, files: string[], name: string) {

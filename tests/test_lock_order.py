@@ -177,7 +177,7 @@ def lock_order() -> Iterator[LockOrder]:
 
 def automated(system: System, plant: Plant) -> None:
     set_calibration_automation(
-        system.member, system.tenant.pk, system.region.pk, plant.pk, enabled=True
+        system.admin, system.tenant.pk, system.region.pk, plant.pk, enabled=True
     )
 
 
@@ -289,26 +289,26 @@ def requested_preparation(
 
 
 @pytest.mark.parametrize(
-    "operation",
+    ("operation", "locks_person"),
     [
-        erasure,
-        removal,
-        acceptance,
-        source_connection,
-        source_disconnection,
-        due_check,
-        enabling,
-        claim,
-        publication,
-        failure,
-        requested_preparation,
-        reclamation,
+        (erasure, True),
+        (removal, True),
+        (acceptance, True),
+        (source_connection, True),
+        (source_disconnection, True),
+        (due_check, False),
+        (enabling, False),
+        (claim, False),
+        (publication, False),
+        (failure, False),
+        (requested_preparation, False),
+        (reclamation, True),
     ],
-    ids=lambda operation: operation.__name__,
 )
-def test_a_transaction_locks_a_person_before_any_workspace_row(
+def test_workspace_lock_order(
     monkeypatch: pytest.MonkeyPatch,
     operation: Callable[[pytest.MonkeyPatch, System, Plant], Callable[[], object]],
+    locks_person: bool,
 ) -> None:
     system, plant, _linked = connected(monkeypatch)
     run = operation(monkeypatch, system, plant)
@@ -316,7 +316,7 @@ def test_a_transaction_locks_a_person_before_any_workspace_row(
     with lock_order() as order:
         run()
 
-    assert PERSON in order.locked
+    assert (PERSON in order.locked) is locks_person
     assert order.locked & WORKSPACE
     assert order.late == []
 

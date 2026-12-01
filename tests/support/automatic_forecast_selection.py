@@ -26,7 +26,7 @@ def reference_transition(
     system, plant = make_plant(monkeypatch)
     if calibrated:
         run = ready_run(system, plant)
-        activate_calibration(system.member, system.tenant.pk, system.region.pk, plant.pk, run.pk)
+        activate_calibration(system.admin, system.tenant.pk, system.region.pk, plant.pk, run.pk)
     start, _ = local_day_bounds(DAY, system.binding.timezone)
     old = snapshot_for(system, DAY, power_kw=0.1)
     old.normalized_intervals = old.normalized_intervals[:archive_periods]
