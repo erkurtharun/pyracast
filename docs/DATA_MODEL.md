@@ -728,6 +728,7 @@ erDiagram
         bigint configuration_id FK "nullable; references plants_plantconfiguration.id"
         bigint plant_id FK "references plants_plant.id"
         bigint facts_id FK "references plants_plantmethodfacts.id"
+        varchar_13 origin
     }
     plants_plant {
         bigint id PK
@@ -896,7 +897,9 @@ erDiagram
 - `methodissue_immutable`: `TRIGGER BEFORE UPDATE FOR EACH ROW EXECUTE FUNCTION refuse_methodissue_update()`
 - `methodissue_issued_at_chk`: `CHECK ("issued_at" >= ("slot_at"))`
 - `methodissue_mode_chk`: `CHECK ("mode" IN ('paid', 'free'))`
+- `methodissue_origin_chk`: `CHECK ("origin" IN ('live', 'retrospective'))`
 - `methodissue_payload_chk`: `CHECK ((("configuration_id" IS NOT NULL AND "outage_scenarios" IS NOT NULL AND "payloads" IS NOT NULL AND "status" = 'issued' AND "steps" IS NOT NULL) OR (NOT ("status" = 'issued') AND "outage_scenarios" IS NULL AND "payloads" IS NULL AND "steps" IS NULL)))`
+- `methodissue_retrospective_chk`: `CHECK (("origin" = 'live' OR ("issued_at" >= ("cutoff_at") AND "status" = 'issued')))`
 - `methodissue_slot_day_uniq`: `UNIQUE ("plant_id", "version", "slot_at", "target_date")`
 - `methodissue_status_chk`: `CHECK ("status" IN ('issued', 'too_few_members', 'short_meter_history', 'short_analog_history', 'missing_hours', 'no_configuration', 'unsupported_mounting', 'facts_incomplete', 'method_error', 'attempts_exhausted'))`
 - `methodissue_version_chk`: `CHECK ("version" IN ('open-blend-v2'))`

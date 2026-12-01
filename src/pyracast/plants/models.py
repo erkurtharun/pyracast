@@ -477,6 +477,11 @@ class PublishedSeries(models.Model):
         constraints = (choices_check("series", ForecastSeries),)
 
 
+class MethodIssueOrigin(models.TextChoices):
+    LIVE = "live", "Live"
+    RETROSPECTIVE = "retrospective", "Retrospective"
+
+
 class MethodIssueStatus(models.TextChoices):
     ISSUED = "issued", "Issued"
     TOO_FEW_MEMBERS = "too_few_members", "Too few members"
@@ -522,6 +527,9 @@ class MethodIssue(models.Model):
     cutoff_at = models.DateTimeField()
     issued_at = models.DateTimeField()
     mode = models.CharField(max_length=4, choices=(("paid", "Paid"), ("free", "Free")))
+    origin = models.CharField(
+        max_length=13, choices=MethodIssueOrigin, default=MethodIssueOrigin.LIVE
+    )
     status = models.CharField(max_length=30, choices=MethodIssueStatus)
     payloads = models.JSONField(null=True)
     outage_scenarios = models.JSONField(null=True)
@@ -559,6 +567,12 @@ class MethodIssue(models.Model):
                     & Q(payloads__isnull=True, outage_scenarios__isnull=True, steps__isnull=True)
                 ),
                 name="methodissue_payload_chk",
+            ),
+            choices_check("origin", MethodIssueOrigin),
+            models.CheckConstraint(
+                condition=Q(origin=MethodIssueOrigin.LIVE)
+                | Q(status=MethodIssueStatus.ISSUED, issued_at__gte=F("cutoff_at")),
+                name="methodissue_retrospective_chk",
             ),
         )
 

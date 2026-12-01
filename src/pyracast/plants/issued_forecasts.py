@@ -4,7 +4,7 @@ from datetime import date, datetime, timedelta
 
 from django.db.models import F, Q, QuerySet
 
-from .models import ForecastSeries, MethodIssue, MethodIssueStatus
+from .models import ForecastSeries, MethodIssue, MethodIssueOrigin, MethodIssueStatus
 from .published_series import published_series_by_day as published_series_by_day
 
 
@@ -17,6 +17,7 @@ class MethodDay:
 def _eligible_issues(plant_id: int, known_by: datetime) -> QuerySet[MethodIssue]:
     return MethodIssue.objects.filter(
         plant_id=plant_id,
+        origin=MethodIssueOrigin.LIVE,
         status=MethodIssueStatus.ISSUED,
         mode="paid",
         issued_at__lte=known_by,
@@ -65,6 +66,24 @@ def method_days(plant_id: int, first: date, last: date, now: datetime) -> dict[d
 
 def method_day(plant_id: int, day: date, now: datetime) -> MethodDay | None:
     return method_days(plant_id, day, day, now).get(day)
+
+
+def retrospective_days(
+    plant_id: int, first: date, last: date, today: date
+) -> dict[date, MethodIssue]:
+    issues = (
+        MethodIssue.objects.filter(
+            plant_id=plant_id,
+            origin=MethodIssueOrigin.RETROSPECTIVE,
+            status=MethodIssueStatus.ISSUED,
+            mode="paid",
+            version=ForecastSeries.OPEN_BLEND_V2,
+            target_date__range=(first, min(last, today - timedelta(days=1))),
+        )
+        .order_by("target_date", "-slot_at", "-issued_at", "-pk")
+        .distinct("target_date")
+    )
+    return {issue.target_date: issue for issue in issues}
 
 
 def issue_is_stale(issue: MethodIssue, now: datetime) -> bool:
