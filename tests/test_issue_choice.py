@@ -201,19 +201,32 @@ def test_manual_choice_is_scoped_to_the_offered_issues(
     selection(read.forecast(-1, forecast_id=own.pk), "manual", None, own, own)
 
 
-def damage_summary(issue: MethodIssue) -> None:
+def damage_summary(
+    issue: MethodIssue, field: str = "energy_mwh", value: object = "damaged"
+) -> None:
     assert issue.payloads is not None
-    issue.payloads["60"]["daylight"]["energy_mwh"] = "damaged"
+    hourly = issue.payloads["60"]
+    summary = hourly if field == "daylight" else hourly["daylight"]
+    summary[field] = value
     stored_again(issue)
 
 
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("energy_mwh", "damaged"),
+        ("complete", "damaged"),
+        ("status", False),
+        ("daylight", "damaged"),
+    ],
+)
 def test_a_damaged_summary_leaves_only_the_sound_option(
-    series_reads: SeriesReads, caplog: pytest.LogCaptureFixture
+    series_reads: SeriesReads, caplog: pytest.LogCaptureFixture, field: str, value: object
 ) -> None:
     read = series_reads
     read.publish(-1)
     damaged = read.issue(-1, issued_at=local_time(-2, 8, 50))
-    damage_summary(damaged)
+    damage_summary(damaged, field, value)
     good = read.issue(-1, issued_at=local_time(-2, 9, 50))
     selection(read.forecast(-1), "auto", "latest", good, good)
     assert caplog.text.count(f"step=options record=method_issue:{damaged.pk}") == 1

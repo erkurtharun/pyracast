@@ -1602,6 +1602,7 @@ if (workerState === "figures")
                             unavailable_reason: null,
                             collected_at: "2026-11-11T06:00:00.123456Z",
                             issue: forecastIssue,
+                            rule: "latest",
                             total_mwh: 1.5,
                             partial: false,
                             affected: null,

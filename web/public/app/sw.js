@@ -65,6 +65,7 @@ const TEXTS = {
         previous: "Previous saved day",
         next: "Next saved day",
         forecastData: (time) => `Forecast data: ${time}`,
+        closest: "Closest to actual",
         forecastOverdue: "Newer forecast data was not available.",
         reasons: {
             configuration_unavailable: "No configuration for this day.",
@@ -139,6 +140,7 @@ const TEXTS = {
         previous: "Önceki kayıtlı gün",
         next: "Sonraki kayıtlı gün",
         forecastData: (time) => `Tahmin verisi: ${time}`,
+        closest: "Gerçeğe en yakın",
         forecastOverdue: "Daha yeni tahmin verisi alınamadı.",
         reasons: {
             configuration_unavailable: "Bu güne ait yapılandırma yok.",
@@ -726,6 +728,7 @@ const FORECAST_DAY = {
     stale_reason: orNull(isText),
     unavailable_reason: orNull(isText),
     collected_at: orNull(isInstant),
+    rule: (value) => value == null || isText(value),
     issue: (value) =>
         value === undefined ||
         value === null ||
@@ -1083,6 +1086,13 @@ function forecastDay(text, plant, day, format, language) {
     if (day.unavailable_reason !== null) {
         return `<p class="mark">${escape(label(text.reasons, day.unavailable_reason))}</p>`;
     }
+    const dateOf = localDate(day.timezone);
+    if (
+        day.date < dateOf(format.now) &&
+        dateOf(Date.parse(day.issue.issued_at)) >= day.date
+    ) {
+        return `<p class="mark">${escape(text.reasons.forecast_unavailable)}</p>`;
+    }
     const time = new Intl.DateTimeFormat(language, {
         ...DATE_TIME,
         timeZone: day.timezone,
@@ -1093,7 +1103,11 @@ function forecastDay(text, plant, day, format, language) {
             ? label(text.impacts, day.affected.status)
             : "",
     ].filter(Boolean);
-    const provenance = `<div class="meta"><p>${escape(text.forecastData(time))}</p></div>
+    const closest =
+        day.rule === "closest_to_production"
+            ? `<p>${escape(text.closest)}</p>`
+            : "";
+    const provenance = `<div class="meta"><p>${escape(text.forecastData(time))}</p>${closest}</div>
 ${notes.map((value) => `<p class="mark">${escape(value)}</p>`).join("")}`;
     const affected = day.affected;
     const totals = `<div class="totals">

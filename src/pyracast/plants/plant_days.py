@@ -11,8 +11,9 @@ from pyracast.accounts.authorization import tenant_membership
 from pyracast.db import read_snapshot
 from pyracast.errors import DomainError, ErrorCode
 from pyracast.forecasts.faults import DamagedStoredDataError, log_fault, stored_data
+from pyracast.forecasts.selection import ForecastSelection, SelectionRule
 from pyracast.plants.history import automatic_outlook
-from pyracast.plants.issued_forecasts import MethodDay, method_days
+from pyracast.plants.issue_choice import Chosen, chosen_days
 from pyracast.plants.method_outlook import Issue
 from pyracast.plants.models import Plant
 from pyracast.plants.production import (
@@ -66,6 +67,7 @@ class ForecastDay:
     affected: Affected | None
     rows: tuple[ForecastRow, ...]
     issue: Issue | None = None
+    rule: SelectionRule | None = None
 
 
 @dataclass(frozen=True)
@@ -107,7 +109,9 @@ def plant_days(actor: User, tenant_id: int, region_id: int, plant_id: int) -> Pl
         today = now.astimezone(ZoneInfo(region.timezone)).date()
         first = today - timedelta(days=FORECAST_DAYS_BEFORE)
         last = today + timedelta(days=FORECAST_DAYS_AFTER)
-        selections = method_days(plant.pk, first, last, now)
+        production = _production_days(plant, today, now)
+        totals = {day.date: day.total_mwh for day in production}
+        selections = chosen_days(plant, first, last, now=now, production=totals.get)
         return PlantDays(
             plant_id=plant.pk,
             name=plant.name,
@@ -116,12 +120,12 @@ def plant_days(actor: User, tenant_id: int, region_id: int, plant_id: int) -> Pl
                 _forecast_day(plant, first + timedelta(days=offset), now, selections)
                 for offset in range((last - first).days + 1)
             ),
-            production=_production_days(plant, today, now),
+            production=production,
         )
 
 
 def _forecast_day(
-    plant: Plant, day: date, now: datetime, selections: dict[date, MethodDay]
+    plant: Plant, day: date, now: datetime, selections: dict[date, Chosen]
 ) -> ForecastDay:
     try:
         with stored_data("plant", plant.pk, day, "days"):
@@ -142,6 +146,7 @@ def _projected(day: date, outlook: dict[str, Any]) -> ForecastDay:
     result: dict[str, Any] | None = outlook["result"]
     scenario: dict[str, Any] | None = outlook["outage_scenario"]
     issue: Issue | None = outlook.get("issue")
+    selection: ForecastSelection | None = outlook.get("selection") if issue is not None else None
     total, partial = _energy(result)
     return ForecastDay(
         date=day,
@@ -157,6 +162,7 @@ def _projected(day: date, outlook: dict[str, Any]) -> ForecastDay:
         affected=_affected(scenario),
         rows=_forecast_rows(result, scenario, mixed=outlook["source_kind"] == "mixed"),
         issue=issue,
+        rule=selection.rule if selection is not None else None,
     )
 
 

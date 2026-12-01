@@ -8,6 +8,7 @@ export type CsvColumn =
     | "start"
     | "end"
     | "forecast_mwh"
+    | "forecast_time"
     | "power_mw"
     | "without_outage_mwh"
     | "with_outage_mwh"
@@ -154,7 +155,7 @@ export function csvFilename(...parts: string[]): string {
     return `${safe.join("-").slice(0, NAME_LIMIT)}.csv`;
 }
 
-function asciiSlug(name: string): string {
+export function asciiSlug(name: string): string {
     return name
         .toLocaleLowerCase("tr")
         .replaceAll("ı", "i")

@@ -278,6 +278,7 @@
             "start": "Start",
             "end": "End",
             "forecast_mwh": "Forecast (MWh)",
+            "forecast_time": "Forecast time",
             "power_mw": "Average power (MW)",
             "without_outage_mwh": "Without outage (MWh)",
             "with_outage_mwh": "With outage (MWh)",

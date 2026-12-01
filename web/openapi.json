@@ -7639,6 +7639,17 @@
                         ],
                         "nullable": true
                     },
+                    "rule": {
+                        "nullable": true,
+                        "oneOf": [
+                            {
+                                "$ref": "#/components/schemas/SelectionRuleEnum"
+                            },
+                            {
+                                "$ref": "#/components/schemas/NullEnum"
+                            }
+                        ]
+                    },
                     "total_mwh": {
                         "type": "number",
                         "format": "double",
@@ -7670,6 +7681,7 @@
                     "freshness",
                     "partial",
                     "rows",
+                    "rule",
                     "source_kind",
                     "stale_reason",
                     "timezone",

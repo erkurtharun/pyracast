@@ -6,13 +6,13 @@ from pyracast.forecasts.selection import (
     ForecastOption,
     automatic_selection,
     day_options,
+    day_total,
     is_day_ahead,
     live_selection,
     manual_selection,
     offers_later_fetches,
 )
 from pyracast.forecasts.sources import supplying_fetches
-from pyracast.plants.forecast_choice import day_total
 
 SUNRISE = datetime(2026, 11, 7, 4, tzinfo=UTC)
 

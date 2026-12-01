@@ -1,11 +1,28 @@
 from collections import defaultdict
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
+from typing import TYPE_CHECKING, TypedDict, cast
 
 from django.db.models import F, Q, QuerySet
+from django.db.models.fields.json import KeyTransform
 
-from .models import ForecastSeries, MethodIssue, MethodIssueOrigin, MethodIssueStatus
+from pyracast.forecasts.faults import DamagedStoredDataError, decoding, log_fault
+from pyracast.forecasts.selection import ForecastOption, day_total, is_day_ahead
+from pyracast.plants.forecast_archive import forecast_cutoff
+from pyracast.plants.forecasting import stored_figure
+
+from .models import (
+    ForecastSeries,
+    MethodIssue,
+    MethodIssueOrigin,
+    MethodIssueStatus,
+    PlantConfiguration,
+)
 from .published_series import published_series_by_day as published_series_by_day
+
+if TYPE_CHECKING:
+    from django_stubs_ext import WithAnnotations
 
 
 @dataclass(frozen=True, slots=True)
@@ -13,10 +30,10 @@ class Issued:
     issue: MethodIssue
 
 
-@dataclass(frozen=True, slots=True)
-class MethodDay:
-    series: ForecastSeries
-    issue: MethodIssue | None
+class _IssueSummary(TypedDict):
+    daylight: object
+    complete: object
+    energy_mwh: object
 
 
 def _eligible_issues(plant_id: int, known_by: datetime) -> QuerySet[MethodIssue]:
@@ -46,33 +63,79 @@ def issued_days(
     return {issue.target_date: Issued(issue) for issue in issues}
 
 
-def method_days(plant_id: int, first: date, last: date, now: datetime) -> dict[date, MethodDay]:
-    days = {
-        day: MethodDay(series, None)
-        for day, series in published_series_by_day(plant_id, first, last).items()
-        if series is not ForecastSeries.SOLCAST
-    }
-    if not days:
-        return days
-    days_by_series: defaultdict[ForecastSeries, list[date]] = defaultdict(list)
-    for day, selection in days.items():
-        days_by_series[selection.series].append(day)
-    applicable = Q()
-    for series, target_dates in days_by_series.items():
-        applicable |= Q(version=series, target_date__in=target_dates)
+def issue_options(
+    plant_id: int, first: date, last: date, *, known_by: datetime, today: date
+) -> dict[date, tuple[ForecastOption, ...]]:
+    hourly = KeyTransform("60", "payloads")
     issues = (
-        _eligible_issues(plant_id, now)
-        .filter(applicable, issued_at__lt=F("cutoff_at"))
+        _eligible_issues(plant_id, known_by)
+        .filter(
+            Q(target_date__gte=today) | Q(issued_at__lt=F("cutoff_at")),
+            version=ForecastSeries.OPEN_BLEND_V2,
+            target_date__range=(first, last),
+        )
+        .only(
+            "target_date",
+            "issued_at",
+            "configuration__binding__timezone",
+            "configuration__binding__latitude",
+            "configuration__binding__longitude",
+        )
+        .annotate(
+            daylight=KeyTransform("daylight", hourly),
+            complete=KeyTransform("complete", hourly),
+            energy_mwh=KeyTransform("energy_mwh", hourly),
+        )
         .order_by("target_date", "-slot_at", "-issued_at", "-pk")
-        .distinct("target_date")
     )
+    cutoffs: dict[tuple[int, date], datetime] = {}
+    by_day: defaultdict[date, list[ForecastOption]] = defaultdict(list)
     for issue in issues:
-        days[issue.target_date] = MethodDay(days[issue.target_date].series, issue)
-    return days
+        day = issue.target_date
+        try:
+            total = _option_total(issue)
+        except DamagedStoredDataError as damage:
+            log_fault("plant", plant_id, day, "options", damage)
+            continue
+        binding = cast(PlantConfiguration, issue.configuration).binding
+        key = (binding.pk, day)
+        if key not in cutoffs:
+            cutoffs[key] = forecast_cutoff(day - timedelta(days=1), binding)
+        by_day[day].append(
+            ForecastOption(
+                issue.pk,
+                issue.issued_at,
+                is_day_ahead(issue.issued_at, cutoffs[key], by_approval=False),
+                total,
+            )
+        )
+    return {day: tuple(options) for day, options in by_day.items()}
 
 
-def method_day(plant_id: int, day: date, now: datetime) -> MethodDay | None:
-    return method_days(plant_id, day, day, now).get(day)
+def _option_total(row: WithAnnotations[MethodIssue, _IssueSummary]) -> float | None:
+    with decoding("method_issue", row.pk):
+        summary = {"complete": row.complete, "energy_mwh": row.energy_mwh}
+        _check_summary(summary)
+        daylight = row.daylight
+        if daylight is not None:
+            if not isinstance(daylight, dict) or not isinstance(daylight["status"], str):
+                raise TypeError("A stored daylight summary has an invalid shape.")
+            _check_summary(daylight)
+        return day_total(summary | {"daylight": daylight})
+
+
+def _check_summary(summary: Mapping[str, object]) -> None:
+    if not isinstance(summary["complete"], bool):
+        raise TypeError("A stored summary needs a completeness flag.")
+    stored_figure(summary.get("energy_mwh"))
+
+
+def issues_by_id(plant_id: int, ids: Collection[int]) -> dict[int, MethodIssue]:
+    return (
+        MethodIssue.objects.filter(plant_id=plant_id)
+        .select_related("configuration__binding")
+        .in_bulk(ids)
+    )
 
 
 def retrospective_days(

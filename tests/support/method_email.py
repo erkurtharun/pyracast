@@ -117,6 +117,7 @@ def issue(
         "energy_mwh": energy,
         "daylight": {
             "windows": [window],
+            "complete": True,
             "energy_mwh": energy,
             "coverage_fraction": 1.0,
             "status": "polar_day" if continuous_daylight else "normal",

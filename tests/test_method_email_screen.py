@@ -9,7 +9,7 @@ from pyracast.incidents.operations import save_incident
 from pyracast.notifications.mail import build_message
 from pyracast.notifications.models import NotificationDelivery
 from pyracast.notifications.preparation import prepare_delivery
-from pyracast.plants.issued_forecasts import method_day
+from pyracast.plants.issue_choice import chosen_days
 from pyracast.plants.models import Plant, PlantMethodFacts
 from tests.support.domain import NOW, System
 from tests.support.method_email import TODAY, TOMORROW, issue, publish
@@ -36,8 +36,8 @@ def test_workbook_matches_the_published_issue_before_the_next_update_completes(
     sheet = attached_sheet(build_message(delivery))
     zone = ZoneInfo(system.region.timezone)
     for index, expected in enumerate((today, tomorrow)):
-        selection = method_day(plant.pk, expected.target_date, now)
-        assert selection is not None
+        target = expected.target_date
+        selection = chosen_days(plant, target, target, now=now, production=lambda _: None)[target]
         assert selection.issue == expected
         assert report["days"][index].get("issue_id") == expected.pk
         assert selection.issue.payloads is not None
@@ -78,8 +78,9 @@ def test_workbook_matches_the_published_issue_before_the_next_update_completes(
         preparation_deadline=second_slot + timedelta(minutes=15),
     )
     assert prepare_delivery(second, second_slot)
-    selection = method_day(plant.pk, TOMORROW, second_slot)
-    assert selection is not None
+    selection = chosen_days(plant, TOMORROW, TOMORROW, now=second_slot, production=lambda _: None)[
+        TOMORROW
+    ]
     assert selection.issue == later
     assert second.prepared_message is not None
     row = second.prepared_message["report_context"]["days"][1]
@@ -130,8 +131,7 @@ def test_later_update_inside_grace_does_not_replace_the_send_slots_issue(
     preferred = issue(facts, TOMORROW, slot, 60, delay=timedelta(minutes=1))
     newer = issue(facts, TOMORROW, SLOT + timedelta(minutes=5), 90, delay=timedelta(minutes=1))
     now = SLOT + timedelta(minutes=7)
-    selection = method_day(plant.pk, TOMORROW, now)
-    assert selection is not None
+    selection = chosen_days(plant, TOMORROW, TOMORROW, now=now, production=lambda _: None)[TOMORROW]
     assert selection.issue == newer
     assert prepare_delivery(delivery, now)
     assert delivery.prepared_message is not None

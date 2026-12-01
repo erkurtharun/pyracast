@@ -297,6 +297,7 @@
         "forecast_time": "Tahmin saati",
         "automatic": "Otomatik",
         "best": "En iyi tahmin",
+        "closest": "Gerçeğe en yakın",
         "manual": "Manuel",
         "back_to_automatic": "Otomatiğe dön"
     },

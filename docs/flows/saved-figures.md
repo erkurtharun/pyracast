@@ -73,6 +73,11 @@ The days response carries the hourly forecast figures. The worker shows an avail
 its `source_kind` is `forecast`, it has no row-level `sources`, and it carries an `issue` with a nonblank
 version and valid slot and update timestamps. This applies to interval rows, daily totals and outage
 totals. The page shows "Forecast data" with `issue.issued_at` in plant time and a plain stale notice when needed.
+The saved forecast is the Automatic pick. The optional `rule` adds "Closest to actual" beside the data
+time when it is `closest_to_production`.
+A day that has passed on the plant's clock shows figures only if the saved issue was made on an earlier
+plant-calendar day. The device has no cutoff timestamp to check. It shows "No forecast data for this day."
+for a same-day issue until a successful refresh supplies the historical pick.
 A valid unavailable forecast day carries no issue or figures and shows its reason. Rejected days are omitted
 from the saved list while their neighbours stay available.
 
