@@ -12,6 +12,7 @@ from django.utils import timezone
 from pyracast.accounts.models import Membership, Tenant, WorkspaceRole
 from pyracast.errors import DomainError
 from pyracast.irradiance import local_day_bounds
+from pyracast.plants import training
 from pyracast.plants.activation import activate_calibration, reset_calibration
 from pyracast.plants.automation import (
     prepare_due_calibrations,
@@ -19,11 +20,16 @@ from pyracast.plants.automation import (
     record_automatic_skip,
     set_calibration_automation,
 )
-from pyracast.plants.calibration_data import current_source_validation
+from pyracast.plants.calibration_data import (
+    CalibrationDataset,
+    build_calibration_dataset,
+    current_source_validation,
+)
 from pyracast.plants.models import (
     CalibrationActivation,
     CalibrationRun,
     Plant,
+    PlantConfiguration,
     PlantEvent,
     ProductionObservation,
 )
@@ -233,10 +239,6 @@ def test_daily_calibration_prepares_and_promotes_while_enabled(
         assert (event.actor_id, event.details["cause"]) == (system.admin.pk, "toggle")
         later = due + timedelta(days=1)
         assert prepare_due_calibrations(later) == []
-        assert run_calibration(prepared[0], later)
-        assert CalibrationRun.objects.get(pk=prepared[0]).status == "ready"
-        assert not CalibrationActivation.objects.filter(calibration_id=prepared[0]).exists()
-        assert CalibrationActivation.objects.filter(plant=plant).count() == 1
 
 
 def test_a_revision_keeps_the_calibration_schedule_and_supersedes_the_open_run(
@@ -518,6 +520,42 @@ def test_offline_fit_publication_automatically_promotes_without_external_io(
     assert CalibrationRun.objects.count() == 1
 
 
+def test_offline_fit_finishes_without_promotion_when_automation_is_disabled_after_claim(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, plant = make_plant(monkeypatch)
+    set_calibration_automation(
+        system.admin, system.tenant.pk, system.region.pk, plant.pk, enabled=True
+    )
+    import_fit_history(system, plant)
+    run = CalibrationRun.objects.get(plant=plant)
+
+    def disable_before_building_dataset(
+        claimed: CalibrationRun, configuration: PlantConfiguration
+    ) -> CalibrationDataset:
+        assert transaction.get_autocommit()
+        assert CalibrationRun.objects.get(pk=claimed.pk).status == "running"
+        call_command(
+            "calibration_automation",
+            "--username",
+            system.admin.username,
+            "--plant-id",
+            str(plant.pk),
+            "--off",
+        )
+        return build_calibration_dataset(claimed, configuration)
+
+    monkeypatch.setattr(training, "build_calibration_dataset", disable_before_building_dataset)
+
+    assert run_calibration(run.pk, NOW)
+    run.refresh_from_db()
+    assert (run.status, run.assessment) == ("ready", "evaluated")
+    assert not CalibrationActivation.objects.filter(calibration=run).exists()
+    assert not PlantEvent.objects.filter(
+        plant=plant, action="calibration_automatic_skipped", details__calibration_id=run.pk
+    ).exists()
+
+
 def test_concurrent_daily_dispatchers_advance_the_due_slot_once(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -710,8 +748,6 @@ def test_daily_scan_rejects_invalid_batch_limits(limit: int) -> None:
 def test_terminal_fit_failures_keep_baseline_and_record_the_failure(
     monkeypatch: pytest.MonkeyPatch, failure: str
 ) -> None:
-    from pyracast.plants import training
-
     system, plant = make_plant(monkeypatch)
     set_calibration_automation(
         system.admin, system.tenant.pk, system.region.pk, plant.pk, enabled=True

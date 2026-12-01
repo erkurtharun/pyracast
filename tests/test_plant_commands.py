@@ -9,6 +9,7 @@ from django.core.management.base import CommandError
 from django.utils import timezone
 
 from pyracast.accounts.models import Membership, WorkspaceRole
+from pyracast.plants.automation import set_calibration_automation
 from pyracast.plants.models import (
     CalibrationActivation,
     CalibrationRun,
@@ -16,8 +17,9 @@ from pyracast.plants.models import (
     PlantEvent,
     ProductionObservation,
 )
-from tests.support.domain import make_system
-from tests.support.plant_operations import make_plant, ready_run, saved_actuals
+from tests.support.calibration_automation import import_fit_history
+from tests.support.domain import NOW, make_system
+from tests.support.plant_operations import make_plant, ready_run, request_run, saved_actuals
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -40,6 +42,13 @@ def test_calibration_commands_are_reserved_for_platform_administrators(
 ) -> None:
     system, plant = make_plant(monkeypatch)
     run = ready_run(system, plant)
+    next_check = NOW + timedelta(days=1)
+    if choice == "off":
+        Plant.objects.filter(pk=plant.pk).update(
+            automatic_calibration_enabled=True,
+            automatic_calibration_enabled_by=system.member,
+            next_calibration_check_at=next_check,
+        )
     if role == "platform":
         actor = system.admin
     elif role == "administrator":
@@ -69,6 +78,10 @@ def test_calibration_commands_are_reserved_for_platform_administrators(
     }[choice]
     args = [command, "--username", actor.username, "--plant-id", str(plant.pk), *options]
     output = StringIO()
+    disabled_events = PlantEvent.objects.filter(
+        plant=plant, action="calibration_automation_disabled"
+    )
+    previous_disabled = set(disabled_events.values_list("pk", flat=True))
     if role == "platform":
         call_command(*args, stdout=output)
         if choice in {"calibration", "baseline"}:
@@ -79,12 +92,19 @@ def test_calibration_commands_are_reserved_for_platform_administrators(
         elif choice == "request":
             requested = CalibrationRun.objects.exclude(pk=run.pk).get(plant=plant)
             assert requested.requested_by_id == actor.pk
-            line = (
-                f"Calibration {requested.pk}: pending; assessment: pending. "
-                "No activation was performed."
-            )
+            line = f"Calibration {requested.pk}: pending; assessment: pending."
         else:
             line = f"Automatic calibration {choice} for plant {plant.pk}."
+            plant.refresh_from_db()
+            if choice == "on":
+                assert plant.automatic_calibration_enabled
+                assert plant.automatic_calibration_enabled_by_id == actor.pk
+            else:
+                assert not plant.automatic_calibration_enabled
+                assert plant.automatic_calibration_enabled_by_id is None
+                assert plant.next_calibration_check_at is None
+                disabled = disabled_events.exclude(pk__in=previous_disabled).get()
+                assert (disabled.details["cause"], disabled.actor_id) == ("toggle", actor.pk)
         assert output.getvalue().strip() == line
     else:
         before = list(PlantEvent.objects.filter(plant=plant).values())
@@ -98,9 +118,70 @@ def test_calibration_commands_are_reserved_for_platform_administrators(
             run.pk
         ]
         plant.refresh_from_db()
-        assert not plant.automatic_calibration_enabled
-        assert plant.automatic_calibration_enabled_by_id is None
-        assert plant.next_calibration_check_at is None
+        assert plant.automatic_calibration_enabled is (choice == "off")
+        assert plant.automatic_calibration_enabled_by_id == (
+            system.member.pk if choice == "off" else None
+        )
+        assert plant.next_calibration_check_at == (next_check if choice == "off" else None)
+
+
+def test_calibrate_plant_run_reports_the_result_when_automation_promotes_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, plant = make_plant(monkeypatch)
+    set_calibration_automation(
+        system.admin, system.tenant.pk, system.region.pk, plant.pk, enabled=True
+    )
+    import_fit_history(system, plant)
+    run = CalibrationRun.objects.get(plant=plant)
+    output = StringIO()
+
+    call_command(
+        "calibrate_plant",
+        "--username",
+        system.admin.username,
+        "--plant-id",
+        str(plant.pk),
+        "--configuration-id",
+        str(run.configuration_id),
+        "--start-date",
+        run.window_start.isoformat(),
+        "--end-date",
+        run.window_end.isoformat(),
+        "--run",
+        stdout=output,
+    )
+
+    assert CalibrationActivation.objects.get(plant=plant).calibration_id == run.pk
+    assert output.getvalue() == f"Calibration {run.pk}: ready; assessment: evaluated.\n"
+
+
+def test_calibrate_plant_run_refuses_to_fit_before_the_cutoff(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, plant = make_plant(monkeypatch)
+    run = request_run(system, plant)
+    CalibrationRun.objects.filter(pk=run.pk).update(cutoff_at=NOW + timedelta(minutes=1))
+    output = StringIO()
+
+    with pytest.raises(
+        CommandError,
+        match=rf"^Calibration {run.pk} is held by another worker or waits for its cutoff\.$",
+    ):
+        call_command(
+            "calibrate_plant",
+            username=system.admin.username,
+            plant_id=plant.pk,
+            configuration_id=run.configuration_id,
+            start_date=run.window_start.isoformat(),
+            end_date=run.window_end.isoformat(),
+            run=True,
+            stdout=output,
+        )
+
+    run.refresh_from_db()
+    assert (run.status, run.attempts) == ("pending", 0)
+    assert output.getvalue() == ""
 
 
 @pytest.mark.parametrize(

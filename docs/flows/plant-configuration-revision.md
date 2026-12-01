@@ -58,7 +58,7 @@ sequenceDiagram
 | --- | --- | --- |
 | `accounts_tenant`, `accounts_membership`, `regions_region` | R | Tenant then region locked; membership read by the route policy and `authorize_workspace_admin`; region `status` and `approved_binding` decide the block and the branch |
 | `connections_sitebinding`, `connections_provideraccount` | R | `binding_is_current` (region approved at the binding's revision, account enabled and authorized, credential revision) |
-| `plants_plant` | R/W | Locked; `name`, `parameters_revision`, `current_configuration`, automation flags and `next_calibration_check_at` |
+| `plants_plant` | R/W | Locked; `name`, `parameters_revision` and `current_configuration` |
 | `plants_plantsubmission` | W | Upserted while the region is pending or rejected, with `base_configuration` = the configuration current then; it is the declaration while that base is still current (`parameters.declaration`) |
 | `plants_plantconfiguration`, `plants_plantevent`, `plants_calibrationrun` | R/W, W, W | New row per changed save, `revision` = previous + 1; events `submission_saved`, `configuration_created`, `plant_renamed` (old and new name); `pending` and `running` runs become `superseded` (reason `configuration_changed`) with one `calibration_completed` event each |
 | `metering_epiasconnection`, `metering_epiascollectionjob`, `forecasts_collectionschedule` | R, W, R | Enabled connection: 90 realtime jobs and, with a settlement plant, 12 settlement months for the new configuration; rows only, dispatched later |

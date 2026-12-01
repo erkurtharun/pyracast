@@ -58,6 +58,19 @@ for (const role of ["admin", "viewer"] as const) {
     });
 }
 
+test("the slashless calibration address redirects to Forecast with the selected date", async ({
+    request,
+}) => {
+    const response = await request.get(
+        `${plantPath}/calibration?date=2026-12-01`,
+        {
+            maxRedirects: 0,
+        },
+    );
+    expect(response.status()).toBe(307);
+    expect(response.headers().location).toBe(`${forecastPath}?date=2026-12-01`);
+});
+
 test("the former calibration address opens Forecast with the selected date", async ({
     page,
 }) => {

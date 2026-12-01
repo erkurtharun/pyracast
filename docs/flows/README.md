@@ -119,7 +119,7 @@ sections and a row here.
 | [admin-overview-and-operations](admin-overview-and-operations.md) | Console overview, plant list and operations health |
 | [admin-record-browser](admin-record-browser.md) | Browse platform records in the read-only console lists |
 | [admin-workspace-management](admin-workspace-management.md) | Create and manage workspaces from the console: creation, rename, invitations, member removal |
-| [workspace-admin-reassignment](workspace-admin-reassignment.md) | Reassign the workspace administrator from the console: impact list, transfer, automation shutdown, invitation revocation and role mail |
+| [workspace-admin-reassignment](workspace-admin-reassignment.md) | Reassign the workspace administrator from the console: impact list, transfer, invitation revocation and role mail |
 | [platform-settings](platform-settings.md) | Set the global recipients-per-plant limit and review the plants it pauses |
 | [provider-credential-recovery](provider-credential-recovery.md) | Provider accounts console: replace an API key with automatic revalidation, or clear a provider delay |
 

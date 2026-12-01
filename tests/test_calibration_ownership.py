@@ -3,6 +3,8 @@ from datetime import date, timedelta
 
 import pytest
 from django.contrib.auth.models import User
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 
 from pyracast.accounts.models import Membership, WorkspaceRole
 from pyracast.errors import ErrorCode, ForbiddenError
@@ -47,10 +49,20 @@ def enable(actor: User, system: System, plant: Plant, _run: CalibrationRun) -> N
     assert result.automatic_calibration_enabled_by_id == actor.pk
 
 
+def disable(actor: User, system: System, plant: Plant, _run: CalibrationRun) -> None:
+    result = set_calibration_automation(
+        actor, system.tenant.pk, system.region.pk, plant.pk, enabled=False
+    )
+    result.refresh_from_db()
+    assert not result.automatic_calibration_enabled
+    event = PlantEvent.objects.get(plant=plant, action="calibration_automation_disabled")
+    assert event.actor_id == actor.pk
+
+
 Operation = Callable[[User, System, Plant, CalibrationRun], None]
 
 
-@pytest.mark.parametrize("operation", [activate, reset, request, enable])
+@pytest.mark.parametrize("operation", [activate, reset, request, enable, disable])
 @pytest.mark.parametrize("role", ["administrator", "viewer", "inactive-staff", "superuser"])
 def test_only_platform_administrators_can_change_calibration(
     monkeypatch: pytest.MonkeyPatch, operation: Operation, role: str
@@ -75,10 +87,15 @@ def test_only_platform_administrators_can_change_calibration(
     )
     before = list(PlantEvent.objects.filter(plant=plant).values())
 
-    with pytest.raises(ForbiddenError) as refusal:
+    with CaptureQueriesContext(connection) as queries, pytest.raises(ForbiddenError) as refusal:
         operation(actor, system, plant, run)
 
     assert refusal.value.code == ErrorCode.PLATFORM_ADMIN_REQUIRED
+    assert [
+        query["sql"]
+        for query in queries.captured_queries
+        if "FOR UPDATE" in query["sql"].upper() or "FOR NO KEY UPDATE" in query["sql"].upper()
+    ] == []
     assert list(PlantEvent.objects.filter(plant=plant).values()) == before
     assert not CalibrationActivation.objects.filter(plant=plant).exists()
     assert list(CalibrationRun.objects.filter(plant=plant).values_list("pk", flat=True)) == [run.pk]
@@ -88,11 +105,16 @@ def test_only_platform_administrators_can_change_calibration(
     assert plant.next_calibration_check_at == NOW + timedelta(days=1)
 
 
-@pytest.mark.parametrize("operation", [activate, reset, request, enable])
+@pytest.mark.parametrize("operation", [activate, reset, request, enable, disable])
 def test_platform_administrator_can_change_calibration_without_a_membership(
     monkeypatch: pytest.MonkeyPatch, operation: Operation
 ) -> None:
     system, plant = make_plant(monkeypatch)
+    if operation is disable:
+        enabler = User.objects.create_user("enabler", is_staff=True, is_superuser=True)
+        set_calibration_automation(
+            enabler, system.tenant.pk, system.region.pk, plant.pk, enabled=True
+        )
     run = ready_run(system, plant)
     assert not Membership.objects.filter(user=system.admin).exists()
 
