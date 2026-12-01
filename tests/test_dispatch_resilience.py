@@ -172,7 +172,7 @@ def test_phase_records_duration_and_published_count(
     ]
     assert len(finished) == 6
     assert re.fullmatch(
-        r"dispatch_phase_finished phase=collection duration_ms=\d+ published=2 error=", finished[1]
+        r"dispatch_phase_finished phase=collection duration_ms=\d+ published=2 error=", finished[0]
     )
 
 

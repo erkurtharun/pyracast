@@ -1,6 +1,8 @@
+import ast
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, date, datetime, timedelta
 from importlib.util import find_spec
+from pathlib import Path
 
 import pytest
 from django.db import DatabaseError, IntegrityError, connection, connections, transaction
@@ -143,3 +145,23 @@ def test_publication_inserted_during_a_snapshot_is_visible_on_the_next_read(
         pool.submit(record).result(timeout=10)
         assert published_series(plant.pk, TODAY) is SOLCAST
     assert published_series(plant.pk, TODAY) is METHOD
+
+
+def test_application_code_never_writes_publication_rows() -> None:
+    package = Path(__file__).resolve().parents[1] / "src" / "pyracast"
+    writers = []
+    for source in package.rglob("*.py"):
+        relative = source.relative_to(package)
+        if "migrations" in relative.parts:
+            continue
+        for node in ast.walk(ast.parse(source.read_bytes(), filename=str(relative))):
+            if isinstance(node, ast.Call) and (
+                ast.unparse(node.func) == "PublishedSeries"
+                or ast.unparse(node.func)
+                in {
+                    f"PublishedSeries.objects.{method}"
+                    for method in ("create", "bulk_create", "get_or_create", "update_or_create")
+                }
+            ):
+                writers.append(relative.as_posix())
+    assert writers == []

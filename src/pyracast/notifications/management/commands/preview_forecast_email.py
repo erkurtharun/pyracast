@@ -11,14 +11,18 @@ from pyracast.accounts.addresses import is_plain
 from pyracast.accounts.authorization import is_platform_admin
 from pyracast.accounts.models import Language
 from pyracast.mail.send import send
-from pyracast.notifications.mail import build_message
-from pyracast.notifications.models import NotificationDelivery, ReminderSchedule
+from pyracast.notifications.mail import render_message
+from pyracast.notifications.models import (
+    NotificationDelivery,
+    PreparedMessageKind,
+    ReminderSchedule,
+)
 from pyracast.notifications.preparation import compose
 from pyracast.notifications.recipients import recipient_key
 from pyracast.notifications.reminder_slot import method_waiting
 from pyracast.notifications.report_data import ReportDay
 from pyracast.notifications.scheduler import PREPARATION_GRACE
-from pyracast.plants.models import ForecastSeries, Plant
+from pyracast.plants.models import Plant
 
 
 def _authorize(username: str, address: str) -> None:
@@ -52,12 +56,6 @@ class Command(BaseCommand):
     def add_arguments(self, parser: CommandParser) -> None:
         parser.add_argument("--username", required=True)
         parser.add_argument("--plant-id", type=int, required=True)
-        parser.add_argument(
-            "--series",
-            choices=[series for series in ForecastSeries if series != ForecastSeries.SOLCAST],
-            type=ForecastSeries,
-            required=True,
-        )
         parser.add_argument("--to", required=True)
         parser.add_argument("--at")
         parser.add_argument("--language", choices=Language.values)
@@ -91,11 +89,12 @@ class Command(BaseCommand):
         if method_waiting(delivery, plant.pk, now):
             self.stdout.write("The scheduled forecast update is still pending.")
         prepared_at = min(now, delivery.preparation_deadline)
-        series = cast(ForecastSeries, options["series"])
-        forecast = compose(delivery, prepared_at, lambda _day: series, plant=plant)
-        delivery.snapshot, delivery.method_issue = forecast.snapshot, forecast.issue
-        message = build_message(
-            delivery, forecast.results, prepared_at=prepared_at, report_context=forecast.context
+        forecast = compose(delivery, prepared_at, plant=plant)
+        message = render_message(
+            delivery,
+            forecast.context,
+            prepared_at=prepared_at,
+            stale=forecast.kind == PreparedMessageKind.SAVED_COMPLETE,
         )
         message.to = [address]
         domain = parseaddr(message.from_email)[1].rpartition("@")[2]
@@ -103,5 +102,5 @@ class Command(BaseCommand):
         send(message)
         self.stdout.write(f"Forecast kind {forecast.kind}")
         for day in cast(list[ReportDay], forecast.context["days"]):
-            self.stdout.write(f"{day['date']} issue {day.get('issue_id')}")
+            self.stdout.write(f"{day['date']} issue {day['issue_id']}")
         self.stdout.write(str(message.subject))

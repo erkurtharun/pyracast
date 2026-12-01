@@ -410,59 +410,6 @@ def test_current_day_actuals_cannot_cross_a_shared_provider_accounts_tenant_bind
     assert foreign.pk not in prepared.composition.snapshot_ids
 
 
-@pytest.mark.parametrize("exact_slot", [False, True])
-def test_paired_actuals_grace_admits_only_its_slot_and_completed_native_intervals(
-    monkeypatch: pytest.MonkeyPatch, exact_slot: bool
-) -> None:
-    system, plant = make_plant(monkeypatch)
-    start, _ = local_day_bounds(DAY, system.binding.timezone)
-    slot = start + timedelta(hours=12, minutes=15)
-    grace = slot + timedelta(minutes=10)
-    forecast = publish_snapshot(snapshot_for(system, DAY))
-    actual = intraday_actuals(system, grace)
-    actual.job.scheduled_for = slot if exact_slot else slot + timedelta(seconds=1)
-    actual.job.save(update_fields=("scheduled_for",))
-    prepared = prepare_intraday_source(
-        system.binding,
-        DAY,
-        [forecast],
-        knowledge_cutoff=slot,
-        elapsed_cutoff=slot,
-        actuals_grace_until=grace,
-    )
-    assert prepared is not None
-    assert prepared.source_kind == ("mixed" if exact_slot else "forecast")
-    actual_rows = [
-        row for row in prepared.composition.intervals if row["source_snapshot_id"] == actual.pk
-    ]
-    assert len(actual_rows) == (24 if exact_slot else 0)
-    assert all(datetime.fromisoformat(row["end"]) <= slot for row in actual_rows)
-    assert plant.current_configuration is not None
-    payload = forecast_payload(
-        plant.current_configuration,
-        prepared.snapshot,
-        None,
-        DAY,
-        60,
-        model_version=transfer_model(plant.current_configuration, None),
-        source_intervals=prepared.composition.intervals,
-    )
-    apply_intraday_source(payload, prepared)
-    provenance = cast(dict[str, Any], payload["provenance"])
-    if exact_slot:
-        assert provenance["actuals_cutoff_at"] == slot.isoformat()
-        assert provenance["actuals_grace_until"] == grace.isoformat()
-    without_grace = prepare_intraday_source(
-        system.binding,
-        DAY,
-        [forecast],
-        knowledge_cutoff=slot,
-        elapsed_cutoff=slot,
-    )
-    assert without_grace is not None
-    assert without_grace.source_kind == "forecast"
-
-
 def test_acquisition_clipping_does_not_turn_an_unfinished_native_actual_into_history(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

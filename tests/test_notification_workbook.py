@@ -57,7 +57,7 @@ TODAY, TOMORROW, DAY_THREE = date(2026, 10, 26), date(2026, 10, 27), date(2026, 
 INK, TINT, WHITE, NOTE = "09383A", "DDEBEA", "FFFFFF", "F1F5F9"
 
 
-def _report(*days: ReportDay, electrical: bool = True, stale: bool = False) -> ForecastReport:
+def _report(*days: ReportDay, stale: bool = False) -> ForecastReport:
     return ForecastReport(
         plant_name="=unsafe\x01",
         timezone="Europe/Berlin",
@@ -65,8 +65,7 @@ def _report(*days: ReportDay, electrical: bool = True, stale: bool = False) -> F
         prepared_at=datetime(2026, 10, 26, 13, 5, tzinfo=UTC),
         days=days
         or (_day(TODAY, intervals=(_interval(10, 0.0), _interval(11, None))), _day(TOMORROW)),
-        unit="MWh" if electrical else "kWh/m²",
-        electrical=electrical,
+        unit="MWh",
         stale=stale,
     )
 
@@ -132,11 +131,10 @@ def _widths(sheet: Worksheet) -> list[float]:
 
 
 @pytest.mark.parametrize(
-    ("language", "electrical", "name", "line", "label", "headings", "top", "columns"),
+    ("language", "name", "line", "label", "headings", "top", "columns"),
     [
         (
             "en",
-            True,
             "Forecast",
             "Generation forecast · Pyracast",
             "Forecast (MWh)",
@@ -146,7 +144,6 @@ def _widths(sheet: Worksheet) -> list[float]:
         ),
         (
             "tr",
-            True,
             "Tahmin",
             "Üretim tahmini · Pyracast",
             "Tahmin (MWh)",
@@ -154,31 +151,10 @@ def _widths(sheet: Worksheet) -> list[float]:
             ['"Tahmin verisi: "dd.mm.yyyy hh:mm', "Saat dilimi", "Birim", "Tarih"],
             ["Başlang\u0131ç", "Bitiş"],
         ),
-        (
-            "en",
-            False,
-            "Irradiance",
-            "Solar irradiance forecast (GHI) · Pyracast",
-            "Irradiance (kWh/m²)",
-            ["Daily totals", "Interval values"],
-            ['"Forecast data: "dd mmm yyyy hh:mm', "Time zone", "Unit", "Date"],
-            ["From", "To"],
-        ),
-        (
-            "tr",
-            False,
-            "Iş\u0131n\u0131m",
-            "Güneş \u0131ş\u0131n\u0131m\u0131 tahmini (GHI) · Pyracast",
-            "Iş\u0131n\u0131m (kWh/m²)",
-            ["Günlük toplamlar", "Aral\u0131k değerleri"],
-            ['"Tahmin verisi: "dd.mm.yyyy hh:mm', "Saat dilimi", "Birim", "Tarih"],
-            ["Başlang\u0131ç", "Bitiş"],
-        ),
     ],
 )
 def test_one_sheet_shows_the_daily_totals_and_under_them_a_block_per_day(
     language: str,
-    electrical: bool,
     name: str,
     line: str,
     label: str,
@@ -186,7 +162,7 @@ def test_one_sheet_shows_the_daily_totals_and_under_them_a_block_per_day(
     top: list[str],
     columns: list[str],
 ) -> None:
-    book = _book(_report(electrical=electrical), language)
+    book = _book(_report(), language)
     sheet = cast(Worksheet, book.active)
     day_format = "dd.mm.yyyy" if language == "tr" else "dd mmm yyyy"
     assert book.sheetnames == [name]
@@ -200,7 +176,7 @@ def test_one_sheet_shows_the_daily_totals_and_under_them_a_block_per_day(
     assert sheet["A4"].value == datetime(2026, 10, 26, 14, 2)
     assert sheet["A4"].number_format == top[0]
     assert sheet["A5"].value == f"{top[1]}: Europe/Berlin (UTC+1)"
-    assert sheet["A6"].value == f"{top[2]}: " + ("MWh" if electrical else "kWh/m²")
+    assert sheet["A6"].value == f"{top[2]}: MWh"
     assert [sheet.cell(row, 1).value for row in (3, 7, 8)] == [None, None, headings[0]]
     assert sheet["A8"].font.b
     assert [sheet.cell(9, column).value for column in (1, 2, 3)] == [top[3], None, label]
@@ -473,8 +449,8 @@ def test_a_body_row_is_measured_by_the_text_written_to_its_cell() -> None:
 
 def test_turkish_subtitle_and_missing_data_note_rows_stay_one_line_high() -> None:
     missing = _day(date(2026, 5, 10), None, coverage=0.0)
-    sheet = _sheet(_report(_day(date(2026, 5, 9)), missing, electrical=False), "tr")
-    assert sheet["A2"].value == "Güneş \u0131ş\u0131n\u0131m\u0131 tahmini (GHI) · Pyracast"
+    sheet = _sheet(_report(_day(date(2026, 5, 9)), missing), "tr")
+    assert sheet["A2"].value == "Üretim tahmini · Pyracast"
     assert sheet["A12"].value == "10 May\u0131s 2026 Pazar: tahmin verisi yok."
     assert sheet.row_dimensions[2].height == sheet.row_dimensions[12].height == 25
 

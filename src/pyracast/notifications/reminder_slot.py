@@ -1,7 +1,7 @@
 from datetime import UTC, datetime
 from zoneinfo import ZoneInfo
 
-from pyracast.forecasts.models import CollectionEndpoint, CollectionSchedule
+from pyracast.forecasts.models import CollectionSchedule
 from pyracast.forecasts.timing import forecast_timing, latest_forecast_slot
 from pyracast.irradiance import local_day_bounds
 from pyracast.local_time import local_slot
@@ -27,43 +27,19 @@ def update_slot(delivery: NotificationDelivery) -> datetime | None:
     )
 
 
-def collection_slot(delivery: NotificationDelivery) -> bool:
-    return update_slot(delivery) == delivery.scheduled_for
-
-
 def method_waiting(delivery: NotificationDelivery, plant_id: int, now: datetime) -> bool:
     deadline = delivery.preparation_deadline
-    if now >= deadline or not collection_slot(delivery):
-        return False
-    job = MethodSlotJob.objects.filter(plant_id=plant_id, slot_at=delivery.scheduled_for).first()
-    return (
-        job is None
-        or job.status in (SlotStatus.PENDING, SlotStatus.RUNNING)
-        or (job.status == SlotStatus.RETRY and job.available_at < deadline)
-    )
-
-
-def missed_collection(delivery: NotificationDelivery) -> bool:
-    """Whether the slot collects forecasts itself and tomorrow's forecast comes from another
-    collection."""
-    snapshot = delivery.snapshot
-    if snapshot is None:
-        return False
-    job = snapshot.job
-    own = (
-        job.scheduled_for == delivery.scheduled_for
-        and job.endpoint == CollectionEndpoint.FORECASTS
-        and job.reference_import_id is None
-    )
-    return not own and collection_slot(delivery)
-
-
-def missed_update(delivery: NotificationDelivery) -> bool:
-    issue = delivery.method_issue
-    if issue is None:
+    if now >= deadline:
         return False
     slot = update_slot(delivery)
-    return slot is not None and issue.slot_at < slot
+    if slot is None:
+        return False
+    job = MethodSlotJob.objects.filter(plant_id=plant_id, slot_at=slot).first()
+    if job is None:
+        return slot == delivery.scheduled_for
+    return job.status in (SlotStatus.PENDING, SlotStatus.RUNNING) or (
+        job.status == SlotStatus.RETRY and job.available_at < deadline
+    )
 
 
 def edition(delivery: NotificationDelivery) -> str | None:

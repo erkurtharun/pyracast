@@ -100,16 +100,16 @@ def _retention() -> PhaseOutcome:
 def phases(actors: Mapping[str, Actor[[int], None]]) -> tuple[Phase, ...]:
     return (
         (
+            "collection",
+            partial(_collection, actors[COLLECTION.actor], actors[REVALIDATION.actor]),
+        ),
+        ("method", partial(dispatch_method_issues, actors[METHOD_ISSUE.actor])),
+        (
             "notifications",
             _published(
                 partial(dispatch_notifications, actors[REMINDER.actor], actors[OUTBOUND_MAIL.actor])
             ),
         ),
-        (
-            "collection",
-            partial(_collection, actors[COLLECTION.actor], actors[REVALIDATION.actor]),
-        ),
-        ("method", partial(dispatch_method_issues, actors[METHOD_ISSUE.actor])),
         ("calibration", _published(partial(dispatch_calibrations, actors[CALIBRATION.actor]))),
         ("retention", _retention),
         ("metering", _published(partial(dispatch_epias, actors[METERING.actor]))),

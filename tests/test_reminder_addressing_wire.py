@@ -37,6 +37,7 @@ from pyracast.notifications.scheduler import enqueue_due
 from pyracast.notifications.serializers import ReminderInput
 from pyracast.regions.models import AuditEvent
 from tests.support.domain import NOW, System, make_system
+from tests.support.method_email import TODAY, TOMORROW, enroll_reminder, issue
 from tests.support.notification_groups import member
 from tests.support.notifications import (
     ABSENT_HEADERS,
@@ -48,7 +49,6 @@ from tests.support.notifications import (
     mailboxes,
     moved,
     parsed,
-    saved,
     smtp_wire,
     store,
     ties,
@@ -384,7 +384,9 @@ SHAPES = {
 
 def prepare_shape(system: System, monkeypatch: pytest.MonkeyPatch, shape: str) -> None:
     if shape == "file":
-        saved(system)
+        facts = enroll_reminder(system, monkeypatch)
+        issue(facts, TODAY, NOW, 50)
+        issue(facts, TOMORROW, NOW, 75)
     if shape == "notice":
 
         def broken(*args: object, **kwargs: object) -> EmailMessage:
@@ -393,8 +395,7 @@ def prepare_shape(system: System, monkeypatch: pytest.MonkeyPatch, shape: str) -
         monkeypatch.setattr(jobs, "build_message", broken)
 
 
-HEADING = "Site: solar irradiance forecast (GHI), not electricity generation"
-INCOMPLETE = "Data is missing for some hours, so no daily total is given."
+HEADING = "Site: generation forecast"
 NO_FIGURES = (
     "The forecast for Wednesday 11 November 2026 could not be prepared. "
     "This email contains no figures."
@@ -408,14 +409,14 @@ def expected_text(system: System, shape: str) -> str:
         lines = [
             HEADING,
             "",
-            f"Tomorrow (Wed 11 Nov 2026): {INCOMPLETE}",
-            f"Today (Tue 10 Nov 2026): {INCOMPLETE}",
+            "Tomorrow (Wed 11 Nov 2026): 150.00 MWh",
+            "Today (Tue 10 Nov 2026): 100.00 MWh",
             "",
             "Forecast data: 9 Nov 2026, 16:00 (UTC+3)",
-            "Interval values are in the attached Excel file.",
+            "Hourly values are in the attached Excel file.",
             "",
             "Open forecast in Pyracast:",
-            f"{plant}?date=2026-11-11&view=irradiance",
+            f"{plant}?date=2026-11-11",
         ]
     else:
         heading = [HEADING, ""] if shape == "no figures" else []

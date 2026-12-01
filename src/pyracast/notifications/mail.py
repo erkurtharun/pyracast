@@ -27,25 +27,27 @@ def _headers(delivery: NotificationDelivery) -> dict[str, str]:
     return {"Message-ID": message_id(delivery), **reminder_headers(delivery.language)}
 
 
-def build_message(
+def build_message(delivery: NotificationDelivery) -> EmailMultiAlternatives:
+    payload = cast(dict[str, str], delivery.prepared_message)
+    if payload.get("format") == PreparedMessageFormat.PLAIN:
+        return build_unavailable_message(delivery)[0]
+    return _restore_message(delivery, payload)
+
+
+def render_message(
     delivery: NotificationDelivery,
-    results: list[dict[str, object] | None] | None = None,
+    report_context: dict[str, object],
     *,
-    prepared_at: datetime | None = None,
-    report_context: dict[str, object] | None = None,
+    prepared_at: datetime,
+    stale: bool,
 ) -> EmailMultiAlternatives:
-    if delivery.prepared_message is not None:
-        if delivery.prepared_message.get("format") == PreparedMessageFormat.PLAIN:
-            return build_unavailable_message(delivery)[0]
-        return _restore_message(delivery, cast(dict[str, str], delivery.prepared_message))
     with translation.override(delivery.language):
         return _restore_message(
             delivery,
             render_forecast(
-                delivery,
-                results,
-                prepared_at=prepared_at or delivery.scheduled_for,
+                prepared_at=prepared_at,
                 report_context=report_context,
+                stale=stale,
                 mail=forecast_mail(delivery),
             ),
         )

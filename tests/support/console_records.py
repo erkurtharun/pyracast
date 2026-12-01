@@ -33,6 +33,8 @@ from pyracast.regions.models import RegionLocationChangeRequest
 from tests.support.change_request_boundaries import incident_values, make_request_case
 from tests.support.domain import NOW, System
 from tests.support.invariants import stored_again
+from tests.support.method_email import TOMORROW, issue
+from tests.support.method_issues import enroll
 from tests.support.notifications import SLOT
 from tests.support.plant_operations import publish_snapshot, ready_run, snapshot_for
 
@@ -156,6 +158,7 @@ def console_records(monkeypatch: pytest.MonkeyPatch) -> ConsoleRecords:
         now=NOW,
     )
     result = published_result(system)
+    issue(enroll(system, plant, monkeypatch), TOMORROW, NOW, MARKER_FORECAST / 2)
     (delivery_id,) = enqueue_due(SLOT)
     delivery = NotificationDelivery.objects.get(pk=delivery_id)
     assert list(delivery.recipient_rows.values_list("address", flat=True)) == [MARKER_RECIPIENT]
