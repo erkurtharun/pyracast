@@ -1,7 +1,8 @@
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta
 from itertools import product
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import pytest
 from django.test import Client
@@ -16,6 +17,7 @@ from pyracast.plants.models import (
     CalibrationActivation,
     ForecastSeries,
     MethodIssue,
+    MethodIssueOrigin,
     MethodIssueStatus,
     Plant,
     PlantMethodFacts,
@@ -185,6 +187,38 @@ class SeriesReads:
             cutoff_at=cutoff_at or start + 6 * HOUR,
             mode=mode,
             status=status,
+            payloads=payloads,
+            outage_scenarios=scenarios,
+            steps=steps,
+            inputs={"test_internal": "private"},
+            diagnostics={"members": MEMBERS, "test_internal": "private"},
+        )
+
+    def retrospective(
+        self, offset: int, clock: time, *, calculated_at: datetime | None = None
+    ) -> MethodIssue:
+        day = local_day(offset)
+        configuration = self.plant.current_configuration
+        assert configuration is not None
+        zone = configuration.binding.timezone
+        slot = datetime.combine(day - timedelta(days=1), clock, ZoneInfo(zone))
+        start, _ = local_day_bounds(day, zone)
+        issued_at = calculated_at or NOW
+        payloads, scenarios, steps = self._payloads(
+            day, issued_at, damage=False, partial=False, frozen=False
+        )
+        return MethodIssue.objects.create(
+            plant=self.plant,
+            facts=self.facts,
+            configuration=configuration,
+            version=METHOD,
+            target_date=day,
+            slot_at=slot,
+            issued_at=issued_at,
+            cutoff_at=start + 6 * HOUR,
+            mode="paid",
+            origin=MethodIssueOrigin.RETROSPECTIVE,
+            status=MethodIssueStatus.ISSUED,
             payloads=payloads,
             outage_scenarios=scenarios,
             steps=steps,

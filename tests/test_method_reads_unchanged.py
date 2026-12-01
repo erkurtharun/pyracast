@@ -1,6 +1,6 @@
 import ast
 import json
-from datetime import timedelta
+from datetime import time, timedelta
 from os import PathLike
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -20,6 +20,7 @@ from tests.support.method_issues import VERSION, enroll
 from tests.support.notification_report_data import report_delivery
 from tests.support.notifications import SLOT
 from tests.support.plant_operations import publish_snapshot, snapshot_for
+from tests.support.series_reads import SeriesReads, local_day
 
 if TYPE_CHECKING:
     from _typeshed import SizedBuffer
@@ -102,17 +103,19 @@ def prepared_message(delivery_id: int) -> bytes:
 
 
 @pytest.mark.parametrize(
-    ("store_shadow_issues", "publish_offset"),
+    ("store_shadow_issues", "store_retrospective_issues", "publish_offset"),
     [
-        (False, None),
-        (True, None),
-        (True, 0),
-        (True, 1),
-        (True, 2),
+        (False, False, None),
+        (True, False, None),
+        (True, True, None),
+        (True, False, 0),
+        (True, False, 1),
+        (True, False, 2),
     ],
     ids=[
         "existing-reads",
         "shadow-issues",
+        "retrospective-issues",
         "published-today",
         "published-tomorrow",
         "published-later",
@@ -122,6 +125,7 @@ def test_unpublished_issues_leave_customer_reads_and_prepared_mail_unchanged(
     client: Client,
     monkeypatch: pytest.MonkeyPatch,
     store_shadow_issues: bool,
+    store_retrospective_issues: bool,
     publish_offset: int | None,
     stable_workbook: None,
 ) -> None:
@@ -181,6 +185,12 @@ def test_unpublished_issues_leave_customer_reads_and_prepared_mail_unchanged(
             target_date=SLOT.date() + timedelta(days=2),
             status="too_few_members",
         )
+        if store_retrospective_issues:
+            read = SeriesReads(system, plant, facts, client)
+            today = (SLOT.date() - local_day(0)).days
+            for offset in (today - 1, today):
+                for clock in (time(8, 50), time(9, 50)):
+                    read.retrospective(offset, clock, calculated_at=SLOT)
 
     if publish_offset is not None:
         PublishedSeries.objects.create(
@@ -209,6 +219,7 @@ def test_customer_reads_and_forecast_email_use_only_the_shared_forecast_selector
     }
     tables = {"plants_methodissue", "plants_plantmethodfacts", "plants_publishedseries"}
     reverse_relations = {f"{name.lower()}_set" for name in models}
+    model_symbols = models | {"MethodIssueOrigin"}
     selectors = {
         "published_series",
         "published_series_by_day",
@@ -216,6 +227,7 @@ def test_customer_reads_and_forecast_email_use_only_the_shared_forecast_selector
         "method_days",
         "day_issue",
         "issue_is_stale",
+        "retrospective_days",
     }
     for source in package.rglob("*.py"):
         relative = source.relative_to(package)
@@ -230,7 +242,12 @@ def test_customer_reads_and_forecast_email_use_only_the_shared_forecast_selector
             "plants/method_outlook.py": {"issued_forecasts", "issue_is_stale", "MethodIssue"},
             "plants/performance.py": {"issued_forecasts", "method_days"},
             "plants/plant_days.py": {"issued_forecasts", "method_days"},
-            "plants/issued_forecasts.py": {"MethodIssue", "MethodIssue.objects"} | selectors,
+            "plants/issued_forecasts.py": {
+                "MethodIssue",
+                "MethodIssue.objects",
+                "MethodIssueOrigin",
+            }
+            | selectors,
             "plants/published_series.py": {
                 "PublishedSeries",
                 "PublishedSeries.objects",
@@ -250,15 +267,15 @@ def test_customer_reads_and_forecast_email_use_only_the_shared_forecast_selector
         for node in ast.walk(tree):
             if isinstance(node, ast.alias):
                 imported = node.name.rsplit(".", 1)[-1]
-                reads.update({imported} & (models | selectors | {"issued_forecasts"}))
+                reads.update({imported} & (model_symbols | selectors | {"issued_forecasts"}))
             elif isinstance(node, ast.ImportFrom) and node.module is not None:
                 reads.update(
                     {node.module.rsplit(".", 1)[-1]} & {"issued_forecasts", "published_series"}
                 )
             elif isinstance(node, ast.Name):
-                reads.update({node.id} & models)
+                reads.update({node.id} & model_symbols)
             elif isinstance(node, ast.Attribute):
-                reads.update({node.attr} & (models | reverse_relations))
+                reads.update({node.attr} & (model_symbols | reverse_relations))
                 if (
                     node.attr == "objects"
                     and isinstance(node.value, ast.Name)

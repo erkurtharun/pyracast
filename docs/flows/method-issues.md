@@ -14,7 +14,8 @@ Forecast emails use Solcast until a method series is published for a day.
   covers the first history day, and both capacities are positive and finite. The history starts
   on or before the plant's local date when the facts are recorded.
 - `pyracast forecast_method_status --username USER --plant-id ID [--slots N]` prints the latest
-  revision, recent jobs and each target day's status, members, runs, energy and compute time.
+  revision and recent jobs. It lists each job's live issues with their origin, status, members,
+  runs, energy and compute time.
   It also prints the effective series for the next three local dates starting today and the
   publication history, newest record first.
   `--export-inputs SLOT_ISO` exports canonical input JSON and reports whether its digests match
@@ -46,7 +47,7 @@ sequenceDiagram
 | `plants_plantmethodfacts` | Immutable altitude, history start and dated capacities, with operator and reason |
 | `method_forecasts_methodslotjob` | Unique plant and slot, lease, attempts and retry time |
 | `hosted_weather_hostedrun` | Credential-free runs, keyed by point, model, run and mode |
-| `plants_methodissue` | Unique plant, version, slot and target day. Stores status, input digests, target run ids and SHA-256 digests, and issued figures with frozen outage scenarios |
+| `plants_methodissue` | Unique plant, version, slot and target day. Stores status, input digests, target run ids and SHA-256 digests, and issued figures with frozen outage scenarios. Origin is `live` or `retrospective`. A retrospective row requires `issued` status and a calculation time at or after its day's cutoff. |
 | `plants_publishedseries` | Append-only effective local dates, series, recording times, actors and reasons |
 
 ## Authorization
@@ -69,11 +70,13 @@ worker locks the tenant, region, plant and job before claiming or writing an iss
   `--series solcast --now` for a rollback effective today. Earlier dates retain the previously
   recorded series. The command exits with 1 on refusal and 2 for invalid arguments, missing
   authority or a busy plant.
-- `plants/issued_forecasts.py` selects published method days and their newest paid issue known at
+- `plants/issued_forecasts.py` selects published method days and their newest paid live issue known at
   the read time and issued strictly before the day's cutoff. An optional slot bound supports
   reading at a scheduled send. A failed or free issue leaves older eligible issues available.
   A method day with zero eligible issues carries an empty result for that series. An issue is
   stale when its age exceeds 24 hours at the earlier of the read time and the cutoff.
+- `retrospective_days` returns the paid retrospective issue with the latest update time for each
+  past local day in the requested range. It has no caller yet.
 - Generation, the days response and Comparison use the shared selector. The days response
   supplies the saved offline figures. Generation, its CSV filename and the saved page use
   the issue's update time. Calibration status uses the range accessor for the current local
@@ -132,3 +135,5 @@ leases, commands and customer read isolation. `tests/test_published_series.py`,
 `tests/test_publish_command.py` and `tests/test_issued_forecasts.py` cover publication precedence,
 rollback, reminder and cutoff boundaries, and snapshot isolation. The PostgreSQL schema and
 purge tests cover immutability, same-plant references and deletion order.
+`tests/test_retrospective_issues.py` covers origin constraints, issue selection, operator status
+and unchanged customer reads.

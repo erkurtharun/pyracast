@@ -7,7 +7,13 @@ from django.utils import timezone
 
 from pyracast.forecast_method.contract import PlantFacts, Site
 from pyracast.openmeteo.access import Mode
-from pyracast.plants.models import MethodIssue, Plant, PlantMethodFacts, PublishedSeries
+from pyracast.plants.models import (
+    MethodIssue,
+    MethodIssueOrigin,
+    Plant,
+    PlantMethodFacts,
+    PublishedSeries,
+)
 from pyracast.plants.published_series import published_series_by_day
 
 from .inputs import WeatherSite, dated_facts, prepare
@@ -21,6 +27,7 @@ def _issue(row: MethodIssue) -> dict[str, object]:
         "issued_at": row.issued_at,
         "status": row.status,
         "mode": row.mode,
+        "origin": row.origin,
         "members": row.diagnostics.get("members", []),
         "runs": row.inputs.get("target_runs", {}),
         "energy_mwh": row.payloads["60"]["energy_mwh"] if row.payloads is not None else None,
@@ -49,7 +56,7 @@ def status(plant: Plant, limit: int) -> dict[str, object]:
     )
     issues: dict[datetime, list[dict[str, object]]] = {}
     for row in MethodIssue.objects.filter(
-        plant=plant, slot_at__in=[job["slot_at"] for job in jobs]
+        plant=plant, origin=MethodIssueOrigin.LIVE, slot_at__in=[job["slot_at"] for job in jobs]
     ).order_by("version", "target_date"):
         issues.setdefault(row.slot_at, []).append(_issue(row))
     today = timezone.now().astimezone(ZoneInfo(plant.region.timezone)).date()
