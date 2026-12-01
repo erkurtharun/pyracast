@@ -350,6 +350,13 @@ for (const width of [320, 390, 768, 1440]) {
             await page.setViewportSize({ width, height: 844 });
             await page.clock.setFixedTime(new Date("2026-11-12T12:00:00Z"));
             await mockPublishedForecast(page, language);
+            await page.route("**/plants/21/calibration/automation/", (route) =>
+                route.fulfill({
+                    json: answer("CalibrationAutomationOutput", {
+                        calibration_scope: "satellite_data",
+                    }),
+                }),
+            );
             await page.route("**/plants/21/performance/**", (route) =>
                 route.fulfill({ json: methodComparison() }),
             );
@@ -358,6 +365,12 @@ for (const width of [320, 390, 768, 1440]) {
                 name: tr ? "Ortalama güç (MW)" : "Average power (MW)",
             });
             await expect(chart).toBeVisible();
+            await expect(
+                page.getByRole("button", {
+                    name: tr ? "Kalibrasyon" : "Calibration",
+                    exact: true,
+                }),
+            ).toHaveCount(0);
             await fits(page, "Forecast", width === 390);
             if (width === 390 || width === 1440) {
                 await page.screenshot({

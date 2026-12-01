@@ -353,6 +353,35 @@ test("a refused forecast time falls back to the published forecast without a tim
     await showsAutomatic(forecast.controls, forecast.times);
 });
 
+test("another validation error keeps the chosen forecast time and the automatic answer", async ({
+    page,
+}) => {
+    const { requests, controls, times, panel } = await openForecast(
+        page,
+        "2026-11-11",
+    );
+    const automaticReads = requests.length;
+    const message = "Choose a different forecast date.";
+    await page.route("**/plants/21/forecast/**", (route) =>
+        new URL(route.request().url()).searchParams.has("forecast_id")
+            ? route.fulfill({
+                  status: 400,
+                  json: {
+                      code: "invalid_request",
+                      message,
+                      fields: { date: message },
+                  },
+              })
+            : route.fallback(),
+    );
+    await times.selectOption("12");
+    await expect(panel.getByRole("alert")).toContainText(message);
+    await expect(times).toHaveValue("12");
+    await controls.getByRole("button", { name: "Back to automatic" }).click();
+    await expect(panel.locator(".stat strong")).toHaveText("12.50 MWh");
+    expect(requests).toHaveLength(automaticReads);
+});
+
 test("the irradiance view sends the chosen time and leaving the date returns to Automatic", async ({
     page,
 }) => {

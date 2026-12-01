@@ -14,14 +14,13 @@ const PAGE_HEADERS = {
         "default-src 'none'; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'",
 };
 
-const DEVICE_TIME = {
+const DATE_TIME = {
     year: "numeric",
     month: "short",
     day: "numeric",
     hour: "2-digit",
     minute: "2-digit",
     hourCycle: "h23",
-    timeZoneName: "shortOffset",
 };
 
 const TEXTS = {
@@ -73,6 +72,8 @@ const TEXTS = {
         },
         mixed: "Estimates for completed intervals where available; forecast elsewhere.",
         collected: (time) => `Source data collected on ${time}.`,
+        forecastData: (time) => `Forecast data: ${time}`,
+        forecastOverdue: "Newer forecast data was not available.",
         staleReasons: {
             collection_overdue:
                 "The newest provider collection is more than a day old.",
@@ -161,6 +162,8 @@ const TEXTS = {
         },
         mixed: "Tamamlanan aralıklarda varsa gerçekleşen tahminleri, diğer aralıklarda öngörü.",
         collected: (time) => `Kaynak verinin alınma zamanı: ${time}.`,
+        forecastData: (time) => `Tahmin verisi: ${time}`,
+        forecastOverdue: "Daha yeni tahmin verisi alınamadı.",
         staleReasons: {
             collection_overdue:
                 "Sağlayıcıdan alınan en yeni veri bir günden eski.",
@@ -756,6 +759,14 @@ const FORECAST_DAY = {
     stale_reason: orNull(isText),
     unavailable_reason: orNull(isText),
     collected_at: orNull(isInstant),
+    issue: (value) =>
+        value === undefined ||
+        value === null ||
+        matches(value, {
+            version: (version) => isText(version) && version.trim() !== "",
+            slot_at: isInstant,
+            issued_at: isInstant,
+        }),
     total_mwh: isFigure,
     partial: isFlag,
     affected: orNull((affected) =>
@@ -910,8 +921,9 @@ function formats(language, zone, now) {
         maximumFractionDigits: 3,
     });
     const device = new Intl.DateTimeFormat(language, {
-        ...DEVICE_TIME,
+        ...DATE_TIME,
         timeZone: zone,
+        timeZoneName: "shortOffset",
     });
     const calendar = new Intl.DateTimeFormat(language, {
         dateStyle: "long",
@@ -1099,16 +1111,25 @@ ${partial ? `<small>${escape(text.partial)}</small>` : ""}</p>
 }
 
 function forecastDay(text, plant, day, format, language) {
-    const metadata = [
-        text.source(label(text.sourceKinds, day.source_kind)),
-        day.collected_at === null
-            ? ""
-            : text.collected(format.device(day.collected_at)),
-    ].filter(Boolean);
+    const metadata = day.issue
+        ? [
+              text.forecastData(
+                  new Intl.DateTimeFormat(language, {
+                      ...DATE_TIME,
+                      timeZone: day.timezone,
+                  }).format(new Date(day.issue.issued_at)),
+              ),
+          ]
+        : [
+              text.source(label(text.sourceKinds, day.source_kind)),
+              day.collected_at === null
+                  ? ""
+                  : text.collected(format.device(day.collected_at)),
+          ].filter(Boolean);
     const notes = [
         day.source_kind === "mixed" ? text.mixed : "",
-        day.stale_reason === null
-            ? ""
+        day.issue && day.stale_reason === "collection_overdue"
+            ? text.forecastOverdue
             : label(text.staleReasons, day.stale_reason),
         day.affected && day.affected.status !== "estimated"
             ? label(text.impacts, day.affected.status)

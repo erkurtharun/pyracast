@@ -94,8 +94,10 @@ the day's finite hard-blend values during daylight and is `None` when no dayligh
 The shadow forecast job prepares weather and meter history held at an enrolled plant's update
 slot. The worker invokes each registered version and retains its result for the next two local
 days. Platform administrators can record the date a plant starts publishing a series and roll
-back to Solcast. Generation, saved days, Comparison and forecast emails follow the series of
-each date. See
+back to Solcast. Generation, forecast CSV, saved days, Comparison and forecast emails follow
+the series of each date. Generation and the saved forecast show its update time. A forecast CSV
+includes that time in its filename. The Calibration tab is available when the plant's current
+local day uses calibration in forecasts. See
 [method issues and publication](flows/method-issues.md).
 
 ## Parity and budget

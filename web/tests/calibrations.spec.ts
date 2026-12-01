@@ -1138,15 +1138,34 @@ test("activating a candidate without its calibration days says its factor applie
 }) => {
     await mockApi(page);
     await routeRuns(page, () => [run(40)]);
+    await routeAutomation(page, {
+        enabled: true,
+        authorized: true,
+        last_attempt: {
+            calibration_id: 39,
+            status: "activated",
+            reason: "accepted",
+            created_at: "2026-01-12T03:00:00Z",
+        },
+    });
     await openCalibration(page);
+    await expect(page.locator("p", { hasText: "Last result:" })).toContainText(
+        "Calibration No. 39: Put into use.",
+    );
     await reviewActivation(page, 40);
+    const confirmation = page.getByRole("region", {
+        name: "Use calibration No. 40?",
+    });
     await expect(
-        page
-            .getByRole("region", { name: "Use calibration No. 40?" })
-            .getByText(
-                "Factor 1.1 applies to new forecasts. Forecasts already made stay as they are.",
-                { exact: true },
-            ),
+        confirmation.getByText(
+            "Factor 1.1 applies to new forecasts. Forecasts already made stay as they are.",
+            { exact: true },
+        ),
+    ).toBeVisible();
+    await expect(
+        confirmation.getByText("Automatic calibration stays on.", {
+            exact: true,
+        }),
     ).toBeVisible();
 });
 
@@ -1545,7 +1564,7 @@ for (const day of plantDays)
         );
     });
 
-test("a blocked run states no request reason until the calibration status is loaded", async ({
+test("a calibration request needs the plant status and available runs", async ({
     page,
 }) => {
     await mockApi(page);
@@ -1560,7 +1579,20 @@ test("a blocked run states no request reason until the calibration status is loa
         await gate;
         return route.fulfill({ json: automation() });
     });
-    await openCalibration(page);
+    await page.goto(`${plantPath}/calibration/`);
+    await expect(
+        page.getByRole("status").filter({ hasText: "Loading section" }),
+    ).toBeVisible();
+    await expect(
+        page.getByRole("heading", { name: "Calibrations", exact: true }),
+    ).toHaveCount(0);
+    await expect(
+        page.getByRole("button", { name: "Calibration", exact: true }),
+    ).toHaveCount(0);
+    await expect(
+        page.getByRole("button", { name: /Calculate new calibration/ }),
+    ).toHaveCount(0);
+    release();
     await page
         .getByRole("row", { name: /^40\s/ })
         .getByRole("button", { name: "View details" })
@@ -1570,12 +1602,25 @@ test("a blocked run states no request reason until the calibration status is loa
     ).toBeVisible();
     await expect(page.getByText(/queued or being calculated/)).toHaveCount(0);
     await expect(
-        page.getByRole("button", { name: /Calculate new calibration/ }),
-    ).toHaveCount(0);
-    release();
-    await expect(
         page.getByRole("button", {
             name: "Calculate new calibration for 1 Jan 2026 – 10 Jan 2026",
         }),
     ).toBeVisible();
+    const refusal = "The calibration list is unavailable.";
+    await page.route("**/plants/21/calibrations/", (route) =>
+        route.fulfill({
+            status: 403,
+            json: errorBody("permission_denied", refusal),
+        }),
+    );
+    await page.getByRole("button", { name: "Refresh", exact: true }).click();
+    await expect(
+        page.getByRole("alert").filter({ hasText: refusal }),
+    ).toBeVisible();
+    await expect(
+        page.getByText(/This calibration cannot be used/),
+    ).toBeVisible();
+    await expect(
+        page.getByRole("button", { name: /Calculate new calibration/ }),
+    ).toHaveCount(0);
 });

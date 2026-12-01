@@ -3,7 +3,7 @@ import { useTranslations } from "next-intl";
 import dynamic from "next/dynamic";
 import { Suspense, useState, useSyncExternalStore } from "react";
 import type { Plant, PlantScope, Site } from "@/lib/api";
-import { useRefresh } from "@/lib/api/query";
+import { cadence, useApiQuery, useRefresh } from "@/lib/api/query";
 import { plantDay, type PlantDays } from "@/lib/format/time";
 import { useFormat } from "@/lib/format/use-format";
 import { useNavigate } from "@/lib/leave-guard";
@@ -16,11 +16,12 @@ import {
 } from "@/lib/routes";
 import { OwnPendingRequests } from "@/features/inbox/operational-inbox";
 import { useShownPlant } from "@/features/saved/saved-figures";
+import { Replace } from "@/features/workspace/redirect";
 import { useWorkspace } from "@/features/workspace/workspace-shell";
 import { ViewNav } from "@/ui/action";
 import { ExportPlant } from "@/ui/export-plant";
 import { usePageTitle } from "@/ui/page-title";
-import { Notice } from "@/ui/ui";
+import { Notice, ReadFailed } from "@/ui/ui";
 import { StatusTag } from "@/ui/vocabulary";
 import { useCanManageWorkspace } from "@/ui/workspace-access";
 import { ReviewNotice } from "./review-notice";
@@ -98,6 +99,12 @@ export function PlantWorkspace({
     const { tenant } = useWorkspace();
     const navigate = useNavigate();
     const refresh = useRefresh();
+    const automation = useApiQuery(
+        "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/calibration/automation/",
+        { path: scope },
+        { poll: cadence.steady },
+    );
+    const calibrationScope = automation.data?.calibration_scope;
     const navigation = usePlantNavigation(scope, tab, address);
     const forecastView = plantView("forecast", address);
     const [forecastOptions, setForecastOptions] = useState<ForecastOptions>({
@@ -175,7 +182,9 @@ export function PlantWorkspace({
                 views={[
                     ["forecast", t("forecast")],
                     ["production", t("production")],
-                    ["calibration", t("calibration")],
+                    ...(calibrationScope === "forecasts_and_satellite_data"
+                        ? [["calibration", t("calibration")] as const]
+                        : []),
                     ["outages", t("outages")],
                     ["settings", t("settings")],
                 ]}
@@ -234,12 +243,29 @@ export function PlantWorkspace({
                             keep={navigation.keep}
                             onSaved={changed}
                         />
+                    ) : calibrationScope === "satellite_data" ? (
+                        <Replace
+                            href={routes.plant(
+                                scope.tenant_id,
+                                scope.region_id,
+                            )}
+                        />
+                    ) : !automation.data ? (
+                        automation.error ? (
+                            <ReadFailed resource={automation} />
+                        ) : (
+                            <p role="status">{t("loadingSection")}</p>
+                        )
                     ) : !configuration ? (
                         <Notice>{t("calibrationUnavailable")}</Notice>
                     ) : (
                         <Calibrations
                             key={`calibration-${configuration.id}`}
                             scope={scope}
+                            automation={{
+                                ...automation,
+                                data: automation.data,
+                            }}
                         />
                     )}
                 </Suspense>

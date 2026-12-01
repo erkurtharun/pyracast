@@ -71,8 +71,13 @@ sequenceDiagram
 
 The forecast source for the saved copy is the days response. Each day follows its published
 series. A method day takes its hourly figures and timestamp from the same issue the Generation
-view shows. A missing or refused method day has no saved figures. The refresh schedule sets when
+view shows. Its existing forecast data label shows `issue.issued_at` in plant time.
+A missing or refused method day has no saved figures. The refresh schedule sets when
 a device first sees a publication or rollback.
+
+The worker accepts a day with no `issue` field, a null issue or an issue with a nonblank text version and
+valid slot and update timestamps. A malformed issue removes that day from the saved-page selection.
+Other saved days remain available.
 
 An open plant page keeps its current view when the browser reports that the device went offline.
 It shows a status message until the browser reports a connection again. Failed reads and unconfirmed

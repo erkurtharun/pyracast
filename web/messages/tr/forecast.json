@@ -168,7 +168,6 @@
     "CalibrationAutomation": {
         "automatic_calibration": "Otomatik kalibrasyon",
         "automatic_calibration_enabled": "Tahminleri otomatik kalibre et",
-        "loading_automatic_calibration": "Otomatik kalibrasyon yükleniyor…",
         "authorization_unavailable_calibration_is_paused": "Otomatik kalibrasyonu çalışma alanı yöneticisinin yeniden açması gerekiyor.",
         "next_check": "Sonraki kontrol:",
         "not_scheduled": "Planlanmadı",

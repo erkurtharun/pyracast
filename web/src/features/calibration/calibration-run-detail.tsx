@@ -9,12 +9,7 @@ import { useExportPlant } from "@/ui/export-plant";
 import { Notice, Stat } from "@/ui/ui";
 import { useCodeLabel } from "@/ui/vocabulary";
 import { CalibrationMarks } from "./calibration-marks";
-import {
-    firstCalibrationDay,
-    type Action,
-    type AutomationStatus,
-    type RequestState,
-} from "./model";
+import { firstCalibrationDay, type Action, type RequestState } from "./model";
 
 const REQUEST_REFUSALS = {
     configuration: "await_configuration",
@@ -29,10 +24,10 @@ const REQUEST_REFUSALS = {
 // What an activation does is stated before it is confirmed: plants/activation.py turns automation on.
 function ActivationEffect({
     run,
-    automation,
+    automationEnabled,
 }: {
     run: Calibration;
-    automation: AutomationStatus | undefined;
+    automationEnabled: boolean;
 }) {
     const t = useTranslations("Calibrations");
     const format = useFormat();
@@ -49,7 +44,7 @@ function ActivationEffect({
                       })}
             </p>
             <p>
-                {automation?.enabled
+                {automationEnabled
                     ? t("activation_keeps_automation")
                     : t("activation_turns_automation_on")}
             </p>
@@ -61,7 +56,7 @@ export function CalibrationRunDetail({
     run,
     inUse,
     action,
-    automation,
+    automationEnabled,
     canManage,
     request,
     exportPending,
@@ -72,7 +67,7 @@ export function CalibrationRunDetail({
     run: Calibration;
     inUse: boolean;
     action: Action;
-    automation: AutomationStatus | undefined;
+    automationEnabled: boolean;
     canManage: boolean;
     request: RequestState;
     exportPending: boolean;
@@ -136,7 +131,10 @@ export function CalibrationRunDetail({
                         onConfirm={() => onActivate(run)}
                     >
                         <strong>{t("activate_title", { id: run.id })}</strong>
-                        <ActivationEffect run={run} automation={automation} />
+                        <ActivationEffect
+                            run={run}
+                            automationEnabled={automationEnabled}
+                        />
                     </ConfirmAction>
                 ) : (
                     <button

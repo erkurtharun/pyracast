@@ -324,11 +324,13 @@ if (workerState === "figures")
                             days: [
                                 forecastDay("2026-11-11", {
                                     issue: forecastIssue,
+                                    timezone: "Europe/Istanbul",
                                     freshness: "stale",
                                     stale_reason: "collection_overdue",
                                 }),
                             ],
                         }),
+                        { zone: "America/Los_Angeles" },
                     );
                     const tr = language === "tr";
                     expect(body).toMatch(
@@ -350,6 +352,7 @@ if (workerState === "figures")
             for (const [field, issue] of Object.entries({
                 structure: [],
                 version: { ...forecastIssue, version: "" },
+                "version type": { ...forecastIssue, version: 1 },
                 slot: { ...forecastIssue, slot_at: "soon" },
                 update: { ...forecastIssue, issued_at: null },
             })) {

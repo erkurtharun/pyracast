@@ -135,6 +135,7 @@ test("viewer reads shared settings without write controls or requests", async ({
     await page.route("**/api/**/calibration/automation/", (route) =>
         route.fulfill({
             json: answer("CalibrationAutomationOutput", {
+                calibration_scope: "forecasts_and_satellite_data",
                 enabled: true,
                 authorized: true,
                 configuration_id: 31,

@@ -21,6 +21,7 @@ import {
 import { parseProduction } from "../src/lib/production";
 import type { Language } from "../src/i18n/language";
 import { csvTexts, fileTexts } from "./support/production-csv";
+import { test as browserTest } from "./support/test";
 import type { components } from "../src/lib/schema";
 import {
     methodDate,
@@ -34,54 +35,55 @@ const plant = { id: 21, name: "Doğu: array", timezone: "Europe/Istanbul" };
 
 for (const language of ["en", "tr"] as const) {
     const tr = language === "tr";
-    test(`the published forecast download is named for its update time in ${language}`, async ({
-        page,
-    }) => {
-        await mockPublishedForecast(page, language);
-        await page.goto(`${plantPath}/forecast/?date=${methodDate}`);
-        const downloaded = page.waitForEvent("download");
-        await page
-            .getByRole("button", {
-                name: tr ? "CSV indir" : "Download CSV",
-                exact: true,
-            })
-            .click();
-        const file = await downloaded;
-        const rows = Papa.parse<string[]>(
-            await readFile((await file.path())!, "utf8"),
-            { skipEmptyLines: true },
-        ).data;
-        expect(rows).toEqual([
-            tr
-                ? [
-                      "Santral",
-                      "Veri",
-                      "Başlangıç",
-                      "Bitiş",
-                      "Tahmin (MWh)",
-                      "Ortalama güç (MW)",
-                  ]
-                : [
-                      "Plant",
-                      "Data",
-                      "Start",
-                      "End",
-                      "Forecast (MWh)",
-                      "Average power (MW)",
-                  ],
-            [
-                "East array",
-                tr ? "Tahmin" : "Forecast",
-                "2026-11-11T09:00:00+03:00",
-                "2026-11-11T10:00:00+03:00",
-                "12",
-                "12",
-            ],
-        ]);
-        expect(file.suggestedFilename()).toBe(
-            `pyracast-east-array-2026-11-11-20261110T0915-${tr ? "uretim" : "generation"}.csv`,
-        );
-    });
+    browserTest(
+        `the published forecast download is named for its update time in ${language}`,
+        async ({ page }) => {
+            await mockPublishedForecast(page, language);
+            await page.goto(`${plantPath}/forecast/?date=${methodDate}`);
+            const downloaded = page.waitForEvent("download");
+            await page
+                .getByRole("button", {
+                    name: tr ? "CSV indir" : "Download CSV",
+                    exact: true,
+                })
+                .click();
+            const file = await downloaded;
+            const rows = Papa.parse<string[]>(
+                await readFile(await file.path(), "utf8"),
+                { skipEmptyLines: true },
+            ).data;
+            expect(rows).toEqual([
+                tr
+                    ? [
+                          "Santral",
+                          "Veri",
+                          "Başlangıç",
+                          "Bitiş",
+                          "Tahmin (MWh)",
+                          "Ortalama güç (MW)",
+                      ]
+                    : [
+                          "Plant",
+                          "Data",
+                          "Start",
+                          "End",
+                          "Forecast (MWh)",
+                          "Average power (MW)",
+                      ],
+                [
+                    "East array",
+                    tr ? "Tahmin" : "Forecast",
+                    "2026-11-11T09:00:00+03:00",
+                    "2026-11-11T10:00:00+03:00",
+                    "12",
+                    "12",
+                ],
+            ]);
+            expect(file.suggestedFilename()).toBe(
+                `pyracast-east-array-2026-11-11-20261110T0915-${tr ? "uretim" : "generation"}.csv`,
+            );
+        },
+    );
 }
 
 function written(file: CsvExport, language: Language = "en") {

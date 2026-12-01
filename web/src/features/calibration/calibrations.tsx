@@ -3,7 +3,7 @@ import { useTranslations } from "next-intl";
 import { useEffect, useRef, useState } from "react";
 import type { Calibration, PlantScope } from "@/lib/api";
 import { api } from "@/lib/api/client";
-import { cadence, useApiList, useApiQuery, useRefresh } from "@/lib/api/query";
+import { cadence, useApiList, useRefresh } from "@/lib/api/query";
 import { calibrationsExport } from "@/lib/exports";
 import { plantDay } from "@/lib/format/time";
 import { CsvDownload } from "@/ui/csv-download";
@@ -16,14 +16,26 @@ import { CalibrationAutomationPanel } from "./calibration-automation";
 import { CalibrationRunDetail } from "./calibration-run-detail";
 import { CalibrationRunList } from "./calibration-runs";
 import { CalibrationSelection } from "./calibration-selection";
-import { calibrationInUse, requestState, type Action, type Run } from "./model";
+import {
+    calibrationInUse,
+    requestState,
+    type Action,
+    type LoadedAutomation,
+    type Run,
+} from "./model";
 
 type DetailState =
     | { status: "idle" | "loading" }
     | { status: "loaded"; data: Calibration }
     | { status: "error"; error: string };
 
-export function Calibrations({ scope }: { scope: PlantScope }) {
+export function Calibrations({
+    scope,
+    automation,
+}: {
+    scope: PlantScope;
+    automation: LoadedAutomation;
+}) {
     const t = useTranslations("Calibrations");
     const canManage = useCanManageWorkspace();
     const plant = useExportPlant();
@@ -45,11 +57,6 @@ export function Calibrations({ scope }: { scope: PlantScope }) {
     }, [scope.plant_id]);
     const runs = useApiList(
         "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/calibrations/",
-        { path: scope },
-        { poll: cadence.steady },
-    );
-    const automation = useApiQuery(
-        "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/calibration/automation/",
         { path: scope },
         { poll: cadence.steady },
     );
@@ -98,12 +105,13 @@ export function Calibrations({ scope }: { scope: PlantScope }) {
         }
     }
     const pending = action.status === "pending" || automationPending;
+    const status = automation.data;
     // A request needs the current, approved configuration.
-    const configurationId = automation.data?.configuration_current
-        ? automation.data.configuration_id
+    const configurationId = status.configuration_current
+        ? status.configuration_id
         : null;
     const selected = detail.status === "loaded" ? detail.data : undefined;
-    const inUse = automation.error ? null : calibrationInUse(automation.data);
+    const inUse = automation.error ? null : calibrationInUse(status);
     return (
         <>
             <CalibrationAutomationPanel
@@ -145,25 +153,21 @@ export function Calibrations({ scope }: { scope: PlantScope }) {
                         </button>
                     </div>
                 </div>
-                {automation.data && (
-                    <CalibrationSelection
-                        status={automation.data}
-                        loadedAt={
-                            automation.error ? automation.updatedAt : null
-                        }
-                        action={action}
-                        canManage={canManage}
-                        onAction={setAction}
-                        onReset={() =>
-                            void perform("reset", () =>
-                                api.post(
-                                    "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/calibration/reset/",
-                                    { path: scope },
-                                ),
-                            )
-                        }
-                    />
-                )}
+                <CalibrationSelection
+                    status={status}
+                    loadedAt={automation.error ? automation.updatedAt : null}
+                    action={action}
+                    canManage={canManage}
+                    onAction={setAction}
+                    onReset={() =>
+                        void perform("reset", () =>
+                            api.post(
+                                "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/calibration/reset/",
+                                { path: scope },
+                            ),
+                        )
+                    }
+                />
                 {action.status === "failed" && (
                     <Notice error>{action.error}</Notice>
                 )}
@@ -215,13 +219,13 @@ export function Calibrations({ scope }: { scope: PlantScope }) {
                         run={selected}
                         inUse={selected.id === inUse}
                         action={action}
-                        automation={automation.data}
+                        automationEnabled={status.enabled}
                         canManage={canManage}
                         exportPending={performing > 0}
                         request={requestState(
                             selected,
                             runs.data?.results,
-                            automation.data,
+                            status.configuration_current,
                             plantDay(plant.timezone),
                         )}
                         onAction={setAction}

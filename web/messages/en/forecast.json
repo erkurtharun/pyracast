@@ -168,7 +168,6 @@
     "CalibrationAutomation": {
         "automatic_calibration": "Automatic calibration",
         "automatic_calibration_enabled": "Calibrate forecasts automatically",
-        "loading_automatic_calibration": "Loading automatic calibration…",
         "authorization_unavailable_calibration_is_paused": "The workspace administrator needs to turn automatic calibration on again.",
         "next_check": "Next check:",
         "not_scheduled": "Not scheduled",
