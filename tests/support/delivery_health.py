@@ -1,4 +1,4 @@
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
@@ -8,9 +8,38 @@ from pyracast.forecasts.models import (
     ForecastResult,
     ForecastSnapshot,
 )
+from pyracast.plants.models import MethodIssue, Plant, PlantMethodFacts
 from tests.support.domain import System
 
 NOW = datetime(2026, 11, 12, 13, tzinfo=UTC)
+
+
+def weather_issue(
+    plant: Plant,
+    facts: PlantMethodFacts,
+    at: datetime,
+    *,
+    refused: bool,
+    offset: int = 1,
+    retrospective: bool = False,
+) -> MethodIssue:
+    return MethodIssue.objects.create(
+        plant=plant,
+        facts=facts,
+        configuration_id=plant.current_configuration_id,
+        version="open-blend-v2",
+        slot_at=at,
+        target_date=at.date() + timedelta(days=offset),
+        cutoff_at=at,
+        issued_at=at,
+        mode="paid",
+        origin="retrospective" if retrospective else "live",
+        status="issued" if retrospective else "too_few_members",
+        payloads={} if retrospective else None,
+        steps=[] if retrospective else None,
+        outage_scenarios={} if retrospective else None,
+        inputs={"provider_outcomes": {"access": "provider_access_denied"} if refused else {}},
+    )
 
 
 def recent_forecast(system: System) -> ForecastSnapshot:

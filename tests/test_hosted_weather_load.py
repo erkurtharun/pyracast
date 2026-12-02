@@ -662,3 +662,88 @@ def test_history_refuses_to_make_requests_inside_a_transaction(weather_plant: Pl
             max_calls=16,
             dry_run=False,
         )
+
+
+@pytest.mark.parametrize(
+    ("case", "pending", "status"),
+    [
+        ("partial", 1, 200),
+        ("partial", 1, 503),
+        ("known-gap", 0, 200),
+        ("settled", 0, 200),
+        ("fixed-lead", 0, 200),
+    ],
+)
+def test_history_only_reloads_a_named_run_awaiting_daylight_values(
+    weather_plant: Plant, case: str, pending: int, status: int
+) -> None:
+    from pyracast.hosted_weather.history import load_history
+    from pyracast.hosted_weather.models import HostedRun
+
+    until = datetime(
+        2026, 6 if case == "known-gap" else 4, 20 if case == "known-gap" else 4, tzinfo=UTC
+    )
+    mode = access_for("", production=False)
+    fixed = case == "fixed-lead"
+    model = Model.ECMWF_AIFS025_SINGLE if case == "known-gap" else Model.ICON_GLOBAL
+    fetched = until + timedelta(hours=24 if case == "settled" else 6)
+    run_param = until.replace(tzinfo=None).isoformat(timespec="minutes")
+    first_stamp = (until + timedelta(hours=1)).replace(tzinfo=None).isoformat(timespec="minutes")
+
+    def partial_response(request: httpx.Request) -> httpx.Response:
+        response = recorded_history(request)
+        params = request.url.params
+        matches = (
+            params.get("run") == run_param
+            if not fixed
+            else params.get("start_hour") == first_stamp
+            and params["hourly"].split(",")[0].endswith("1")
+        )
+        if case == "known-gap" or params["models"] != model or not matches:
+            return response
+        payload = response.json()
+        if fixed:
+            payload["hourly"]["direct_normal_irradiance_previous_day1"][12] = None
+        else:
+            payload["hourly"]["direct_normal_irradiance"][13] = None
+        return httpx.Response(200, json=payload)
+
+    load = partial(
+        load_history,
+        weather_plant,
+        until.date(),
+        until,
+        access=mode,
+        sleep=refuse_socket,
+        max_calls=30,
+    )
+    initial = load(
+        now=lambda: fetched, transport=httpx.MockTransport(partial_response), dry_run=False
+    )
+    assert initial.stopped is None
+    assert initial.stored == initial.planned > 0
+    rows = HostedRun.objects.filter(
+        model=model, kind="fixed_24h" if fixed else "single_run", first_hour=until
+    )
+    first = rows.get()
+    assert first.dni[12 if case != "known-gap" else 2] is None
+    later = fetched + timedelta(hours=1)
+    dry = load(now=lambda: later, transport=httpx.MockTransport(refuse_socket), dry_run=True)
+    requests: list[httpx.Request] = []
+    transport = recorder(
+        requests, recorded_history if status == 200 else lambda _: httpx.Response(status)
+    )
+    result = load(now=lambda: later, transport=transport, dry_run=False)
+
+    assert len(requests) == pending
+    assert dry.planned == result.planned == pending
+    assert result.calls == pending
+    assert result.stored == (pending if status == 200 else 0)
+    if pending and status == 200:
+        assert requests[0].url.params["run"] == run_param
+        second = rows.get(version=2)
+        assert second.fetched_at == later
+        assert second.dni[12] is not None
+        assert rows.get(version=1).pk == first.pk
+    else:
+        assert rows.get().pk == first.pk

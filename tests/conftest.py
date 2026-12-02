@@ -118,6 +118,7 @@ MIGRATION = frozenset(
         "test_collection_times_migration",
         "test_delivery_metadata_migration",
         "test_epias_revision_migration",
+        "test_hosted_weather_version_migration",
         "test_invariant_migrations",
         "test_invitation_lifecycle_migration",
         "test_invitation_link_migration",

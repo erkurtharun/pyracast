@@ -14,8 +14,9 @@ from pyracast.platform_admin.read_models import (
     recent_work_context,
 )
 from tests.support.api import verified_admin
-from tests.support.delivery_health import NOW, recent_forecast
+from tests.support.delivery_health import NOW, recent_forecast, weather_issue
 from tests.support.metering import connected
+from tests.support.method_issues import enroll, neutral_plant
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -113,6 +114,47 @@ def test_health_filter_lists_only_affected_plants_and_preserves_search(
     view = operations_context("dispatch")
     assert view["show_dispatch"] is True
     assert view["show_collections"] is False
+
+
+@pytest.mark.parametrize(
+    ("language", "label", "help_text", "reason"),
+    [
+        (
+            "en",
+            "Weather data key refused",
+            "Forecast updates continue from the weather data already stored. "
+            "Ask the deployment operator to replace the weather data key.",
+            "The weather data key was refused at the latest update.",
+        ),
+        (
+            "tr",
+            "Hava verisi anahtar\u0131 reddedildi",
+            "Tahmin güncellemeleri kay\u0131tl\u0131 hava verisiyle sürüyor. "
+            "Hava verisi anahtar\u0131n\u0131 sistem sorumlusu değiştirmelidir.",
+            "Hava verisi anahtar\u0131 son güncellemede reddedildi.",
+        ),
+    ],
+)
+def test_weather_key_alarm_links_to_the_affected_plant(
+    monkeypatch: pytest.MonkeyPatch, language: str, label: str, help_text: str, reason: str
+) -> None:
+    system, plant = neutral_plant(monkeypatch)
+    facts = enroll(system, plant, monkeypatch, at=NOW - timedelta(days=4))
+    recent_forecast(system)
+    weather_issue(plant, facts, NOW, refused=True)
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    client, _ = verified_admin()
+    url = "/admin/plants/?issue=weather_key_refused"
+
+    overview = client.get("/admin/", headers={"Accept-Language": language})
+    assert overview.context["health"].counts["weather_key_refused"] == 1
+    page = overview.content.decode()
+    assert label in page
+    assert help_text in page
+    assert url in page
+    filtered = client.get(url, headers={"Accept-Language": language})
+    assert [row.id for row in filtered.context["plants"]] == [system.region.pk]
+    assert reason in filtered.content.decode()
 
 
 def test_metering_periods_publication_waits_and_email_content_are_distinct(
