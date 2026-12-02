@@ -38,9 +38,6 @@ if TYPE_CHECKING:
     from pyracast.platform_admin.site import PlatformAdminSite
 
 DATE_FORMAT = "j M Y"
-CLOCK_CHANGE = gettext_lazy(
-    "This time does not occur on the chosen day. Choose another day or time."
-)
 
 REASONS = {
     "too_few_members": gettext_lazy("Too little weather data"),
@@ -87,14 +84,6 @@ class RetrospectiveForm(forms.Form):
         widget=forms.DateInput(format="%Y-%m-%d", attrs={"type": "date"}),
         input_formats=["%Y-%m-%d"],
     )
-    times = forms.MultipleChoiceField(
-        label=gettext_lazy("Reference time (day before, plant time)"),
-        widget=forms.CheckboxSelectMultiple,
-        error_messages={
-            "required": gettext_lazy("Choose at least one time."),
-            "invalid_choice": gettext_lazy("Choose a time from the list."),
-        },
-    )
     expected_facts = forms.IntegerField(min_value=1, widget=forms.HiddenInput)
 
     def __init__(
@@ -112,10 +101,6 @@ class RetrospectiveForm(forms.Form):
         attrs = {"min": period.first.isoformat(), "max": period.last.isoformat()}
         for name in ("first_day", "last_day"):
             self.fields[name].widget.attrs.update(attrs)
-        times = cast("forms.MultipleChoiceField", self.fields["times"])
-        times.choices = [(clock, clock) for clock in period.times]
-        if len(period.times) == 1:
-            times.widget = forms.MultipleHiddenInput()
 
     def clean(self) -> dict[str, Any]:
         values = self.cleaned_data
@@ -130,29 +115,21 @@ class RetrospectiveForm(forms.Form):
                         "last": formats.date_format(self.period.last, DATE_FORMAT),
                     },
                 )
-        times = self.chosen_times()
-        if len(times) != len(set(times)):
-            self.add_error("times", _("Choose a time from the list."))
         first, last = values.get("first_day"), values.get("last_day")
         if first is not None and last is not None:
             if first > last:
                 self.add_error("last_day", _("The last day must not be before the first day."))
-            elif "times" in values and (last - first).days + 1 > (
-                days := selections.MAX_UNITS // len(times)
-            ):
+            elif (last - first).days + 1 > selections.MAX_UNITS:
                 self.add_error(
                     "last_day",
                     ngettext(
-                        "With these times, choose up to %(days)s day.",
-                        "With these times, choose up to %(days)s days.",
-                        days,
+                        "Choose up to %(days)s day.",
+                        "Choose up to %(days)s days.",
+                        selections.MAX_UNITS,
                     )
-                    % {"days": days},
+                    % {"days": selections.MAX_UNITS},
                 )
         return values
-
-    def chosen_times(self) -> tuple[str, ...]:
-        return tuple(self.cleaned_data.get("times", ()))
 
 
 def _initial_day(query: QueryDict, name: str, period: Period, default: date) -> date:
@@ -166,16 +143,13 @@ def _initial_day(query: QueryDict, name: str, period: Period, default: date) -> 
 
 
 def initial_choices(
-    query: QueryDict, period: Period, default_time: str, default_days: tuple[date, date]
+    query: QueryDict, period: Period, default_days: tuple[date, date]
 ) -> dict[str, object]:
     first = _initial_day(query, "first_day", period, default_days[0])
     last = _initial_day(query, "last_day", period, default_days[1])
     if first > last:
         first = last = period.last
-    times = query.getlist("times")
-    if not (times and len(times) == len(set(times)) and set(times) <= set(period.times)):
-        times = [default_time]
-    return {"first_day": first, "last_day": last, "times": times}
+    return {"first_day": first, "last_day": last}
 
 
 def _duration(minutes: int) -> str:
@@ -314,9 +288,9 @@ def _page_form(
     if overview is None or (selection := overview.selection) is None or selection.period is None:
         return None, {}
     period = selection.period
-    if overview.default_time is None or overview.default_days is None:
+    if overview.default_days is None:
         return None, {}
-    initial = initial_choices(request.GET, period, overview.default_time, overview.default_days)
+    initial = initial_choices(request.GET, period, overview.default_days)
     initial["expected_facts"] = overview.expected_facts
     data = form_data(request)
     form = RetrospectiveForm(data, period=period, initial=initial)
@@ -324,7 +298,6 @@ def _page_form(
         data = QueryDict(mutable=True)
         for name in ("first_day", "last_day"):
             data[name] = str(initial[name])
-        data.setlist("times", cast("list[str]", initial["times"]))
     return form, _preview_context(RetrospectiveForm(data, period=period, preview=True), selection)
 
 
@@ -332,16 +305,9 @@ def _preview_context(form: RetrospectiveForm, selection: Selection) -> dict[str,
     if not form.is_valid():
         return {"size_state": "invalid", "size_line": str(next(iter(form.errors.values()))[0])}
     values = form.cleaned_data
-    size = selections.selection_preview(
-        selection, values["first_day"], values["last_day"], form.chosen_times()
-    )
+    size = selections.selection_preview(selection, values["first_day"], values["last_day"])
     if not size.to_calculate:
-        if size.saved:
-            return {
-                "size_state": "saved",
-                "size_line": _("All selected results are already saved."),
-            }
-        return {"size_state": "empty", "size_line": str(CLOCK_CHANGE)}
+        return {"size_state": "saved", "size_line": _("All selected results are already saved.")}
     count = _("To calculate: %(count)s") % {"count": size.to_calculate}
     if size.saved:
         count += " " + _("(%(count)s already saved)") % {"count": size.saved}
@@ -360,7 +326,7 @@ def _start(request: HttpRequest, region_id: int, form: RetrospectiveForm) -> Htt
         region_id,
         values["first_day"],
         values["last_day"],
-        form.chosen_times(),
+        form.period.times,
         expected_facts=values["expected_facts"],
         now=timezone.now(),
     )
@@ -378,12 +344,9 @@ def _whole_period(query: QueryDict, form: RetrospectiveForm) -> tuple[str, bool]
     linked = query.copy()
     linked["first_day"] = str(form.period.first)
     linked["last_day"] = str(form.period.last)
-    times = form["times"]
-    selected = form.period.times if times.is_hidden else times.value() or ()
-    linked.setlist("times", selected)
     days = (form.period.last - form.period.first).days + 1
     same = all(str(form[name].value()) == linked[name] for name in ("first_day", "last_day"))
-    visible = bool(selected) and len(selected) * days <= selections.MAX_UNITS and not same
+    visible = days <= selections.MAX_UNITS and not same
     return f"?{linked.urlencode()}", visible
 
 
@@ -396,8 +359,6 @@ def _conflicted_form(
         data["expected_facts"] = str(details["expected_facts"])
         form = RetrospectiveForm(data, period=form.period, initial=form.initial)
         form.add_error(None, _("Plant details changed. Check your selection."))
-    elif refusal.code == ErrorCode.INVALID_REQUEST and refusal.field == "times":
-        form.add_error("times", CLOCK_CHANGE)
     else:
         add_refusal(form, refusal)
     return form

@@ -11,6 +11,7 @@
     <div><dt>{% translate "Connection" %}</dt><dd>{% if plant_summary %}<span class="badge badge--{{ plant_summary.connection|slugify }}">{% translate plant_summary.connection %}</span>{% elif binding %}<span class="badge">{{ binding.get_health_display }}</span>{% else %}<span class="badge badge--not-configured">{% translate "Not configured" %}</span>{% endif %}</dd></div>
     <div><dt>{% translate "Last saved forecast" %}</dt><dd>{% if last_collected_at %}<time datetime="{{ last_collected_at|date:'c' }}">{{ last_collected_at|date:"j M Y, H:i T" }}</time>{% else %}<span class="muted">{% translate "None saved yet" %}</span>{% endif %}</dd></div>
   </dl>
+  {% if not update_zone_qualified %}<p class="callout callout--warn">{% blocktranslate with zone=region.timezone %}Forecasts are not updated in time zone {{ zone }}.{% endblocktranslate %}</p>{% endif %}
 {% endblock %}
 {% block content %}
   <section class="panel" aria-labelledby="historical-title">
@@ -68,8 +69,11 @@
               <div><dt>{% translate "Distance of the move" %}</dt><dd>{{ change.distance_km|floatformat:1 }} km</dd></div>
               <div class="facts-wide"><dt>{% translate "Reason" %}</dt><dd>{{ change.reason|default:_("No reason given") }}</dd></div>
             </dl>
-            {% if change.timezone_changes %}<p class="callout callout--warn">{% blocktranslate with old=region.timezone new=change.timezone %}The time zone changes from {{ old }} to {{ new }}: plant days, forecast update times and forecast email send times follow the new time zone.{% endblocktranslate %}</p>{% endif %}
-            <p class="callout callout--warn">{% translate "Accepting the new location removes approval. Set up, validate and approve a replacement connection before collection resumes." %}</p>
+            <div class="callout callout--warn">
+              {% if not change.update_zone_qualified %}<p>{% blocktranslate with zone=change.timezone %}If you approve, forecasts are not updated in time zone {{ zone }}, even after the plant is approved again.{% endblocktranslate %}</p>{% endif %}
+              {% if change.timezone_changes %}<p>{% blocktranslate with old=region.timezone new=change.timezone %}The time zone changes from {{ old }} to {{ new }}: plant days and forecast email send times follow the new time zone.{% endblocktranslate %}</p>{% endif %}
+              <p>{% translate "Accepting the new location removes approval. Set up, validate and approve a replacement connection before collection resumes." %}</p>
+            </div>
             <form method="post" action="{% url 'admin:workspace_decision' region.pk %}">
               {% csrf_token %}
               <input type="hidden" name="{{ review_form.expected_revision.html_name }}" value="{{ review_form.expected_revision.value|unlocalize }}">

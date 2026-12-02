@@ -23,6 +23,7 @@ class HealthCheck:
     action_url: str
     action_label: str
     category: HealthCategory
+    recent: bool = True
 
 
 @dataclass(frozen=True)
@@ -39,6 +40,7 @@ class Presentation:
     help: Promise
     action_label: Promise
     category: HealthCategory
+    recent: bool = True
 
 
 PLANTS = gettext_lazy("Review affected plants")
@@ -57,6 +59,32 @@ PRESENTATION: Mapping[str, Presentation] = {
         gettext_lazy("Ask the workspace administrator to correct the saved recipient addresses."),
         PLANTS,
         "action",
+    ),
+    "tomorrow_missing": Presentation(
+        gettext_lazy("Missing forecasts"),
+        gettext_lazy(
+            "The next day's forecast is still missing 20 minutes after the morning update time."
+        ),
+        PLANTS,
+        "action",
+    ),
+    "morning_weather_late": Presentation(
+        gettext_lazy("Morning weather data late"),
+        gettext_lazy("Some weather data was late on at least 3 mornings in the last 14 days."),
+        PLANTS,
+        "review",
+        recent=False,
+    ),
+    "weather_grid_cell_changed": Presentation(
+        gettext_lazy("Weather data from another grid cell"),
+        gettext_lazy(
+            "The weather service now answers this plant's location from a different grid cell "
+            "than before. "
+            "Stored data stays as it is and forecasts continue."
+        ),
+        PLANTS,
+        "review",
+        recent=False,
     ),
     "unvalidated_provider_credentials": Presentation(
         gettext_lazy("Provider keys awaiting validation"),
@@ -250,6 +278,7 @@ def presented(key: str, count: int) -> HealthCheck:
         action_url=action_url(key),
         action_label=str(presentation.action_label),
         category=presentation.category,
+        recent=presentation.recent,
     )
 
 

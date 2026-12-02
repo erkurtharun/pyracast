@@ -20,6 +20,7 @@ from pyracast.metering.models import EpiasCollectionJob
 from pyracast.notifications.models import NotificationDelivery, ReminderSchedule
 from pyracast.orchestration.delivery_health import delivery_health
 from pyracast.orchestration.dispatcher import record_dispatch_phase
+from pyracast.plants.models import MethodIssueOrigin
 from pyracast.regions.models import Region
 from tests.support.command_output import process_streams
 from tests.support.delivery_health import NOW, answering_broker, recent_forecast, weather_issue
@@ -29,6 +30,7 @@ from tests.support.metering import connected
 from tests.support.method_issues import enroll, neutral_plant
 from tests.support.notifications import store
 from tests.support.providers import replace_key
+from tests.support.retrospective import held_issue
 
 
 @pytest.mark.django_db(transaction=True)
@@ -72,6 +74,14 @@ def test_weather_key_alarm_counts_only_plants_refused_at_the_latest_live_slot(
 ) -> None:
     system, plant = neutral_plant(monkeypatch)
     facts = enroll(system, plant, monkeypatch, at=NOW - timedelta(days=4))
+    reference = NOW.replace(hour=5, minute=40)
+    held_issue(
+        facts,
+        day=reference.date() + timedelta(days=1),
+        slot=reference,
+        issued_at=reference,
+        origin=MethodIssueOrigin.LIVE,
+    )
     recent_forecast(system)
     for phase in DispatcherPhase.values:
         record_dispatch_phase(phase, NOW)

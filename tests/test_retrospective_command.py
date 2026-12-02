@@ -51,7 +51,7 @@ def test_trial_computes_the_same_retrospective_day_without_storing_any_rows(
     recorded_access(monkeypatch, settings)
     fake_version(monkeypatch)
     run = held_run(SLOT.replace(hour=0, minute=0), fetched_at=NOW)
-    args = ("--from", DAY.isoformat(), "--to", DAY.isoformat(), "--time", TIMES[1])
+    args = ("--from", DAY.isoformat(), "--to", DAY.isoformat(), "--time", TIMES[0])
     (trial,) = lines(system.admin.username, facts, "--retrospective", "trial", *args)
     assert trial["status"] == "issued"
     assert trial["slot_at"] == SLOT.isoformat()
@@ -67,7 +67,7 @@ def test_trial_computes_the_same_retrospective_day_without_storing_any_rows(
         system.region.pk,
         DAY,
         DAY,
-        TIMES[1:],
+        TIMES,
         expected_facts=facts.pk,
         now=NOW,
     )
@@ -112,19 +112,19 @@ def test_stored_lines_preserve_digests_and_include_a_refused_and_an_untouched_up
     request = start_retrospective(
         system.admin,
         system.region.pk,
-        DAY,
+        DAY - timedelta(days=1),
         DAY,
         TIMES,
         expected_facts=facts.pk,
         now=NOW,
     )
-    held_run(SLOT.replace(hour=0, minute=0), fetched_at=NOW)
+    midnight = SLOT.replace(hour=0, minute=0)
+    for offset in (-1, 0):
+        held_run(midnight + timedelta(days=offset), fetched_at=NOW)
     deliver_retrospective_unit(request.units.get(slot_at=SLOT).pk)
     fake_version(monkeypatch, status="too_few_members")
     deliver_retrospective_unit(request.units.get(slot_at__lt=SLOT).pk)
-    held_run(
-        SLOT.replace(hour=0, minute=0) - timedelta(days=1), fetched_at=NOW + timedelta(seconds=1)
-    )
+    held_run(midnight - timedelta(days=2), fetched_at=NOW + timedelta(seconds=1))
     following = DAY + timedelta(days=1)
     refused, computed, *untouched = lines(
         system.admin.username,
@@ -132,12 +132,12 @@ def test_stored_lines_preserve_digests_and_include_a_refused_and_an_untouched_up
         "--retrospective",
         "stored",
         "--from",
-        DAY.isoformat(),
+        (DAY - timedelta(days=1)).isoformat(),
         "--to",
         following.isoformat(),
     )
-    assert refused["target_date"] == DAY.isoformat()
-    assert datetime.fromisoformat(refused["slot_at"]) == SLOT - timedelta(hours=1)
+    assert refused["target_date"] == (DAY - timedelta(days=1)).isoformat()
+    assert datetime.fromisoformat(refused["slot_at"]) == SLOT - timedelta(days=1)
     assert (refused["status"], refused["inputs"], refused["digests_equal"]) == (
         "too_few_members",
         None,
@@ -148,10 +148,10 @@ def test_stored_lines_preserve_digests_and_include_a_refused_and_an_untouched_up
     row = MethodIssue.objects.get(plant=plant)
     assert computed["recorded"] == row.inputs
     assert computed["steps"] == row.steps
-    assert [item["target_date"] for item in untouched] == [following.isoformat()] * 2
+    assert [item["target_date"] for item in untouched] == [following.isoformat()]
     assert [(item["status"], item["inputs"], item["digests_equal"]) for item in untouched] == [
         (None, None, None)
-    ] * 2
+    ]
 
 
 def test_live_input_export_ignores_retrospective_rows_without_live_inputs(
@@ -193,7 +193,7 @@ def test_live_input_export_ignores_retrospective_rows_without_live_inputs(
                 "--time",
                 "03:00",
             ),
-            "Choose distinct update times from the retrospective period.",
+            "Choose the morning update time from the retrospective period.",
         ),
         (
             (
@@ -223,10 +223,11 @@ def test_retrospective_options_refuse_before_computing(
     assert (error.value.returncode, str(error.value)) == (2, message)
 
 
-def test_the_command_refuses_the_days_without_scheduled_update_times(
+def test_the_command_refuses_the_days_for_an_unqualified_zone(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, _, facts = retrospective_plant(monkeypatch, times=())
+    system, _, facts = retrospective_plant(monkeypatch)
+    type(system.region).objects.filter(pk=system.region.pk).update(timezone="Europe/Berlin")
     day = DAY.isoformat()
     with pytest.raises(CommandError) as error:
         lines(system.admin.username, facts, "--retrospective", "trial", "--from", day, "--to", day)
@@ -244,7 +245,7 @@ def test_the_command_refuses_more_updates_than_a_request_can_hold(
     from tests.support.method_issues import pending_slot
 
     system, plant, facts = retrospective_plant(monkeypatch)
-    later = NOW + timedelta(days=365)
+    later = NOW + timedelta(days=1000)
     pending_slot(plant, later)
     monkeypatch.setattr(timezone, "now", lambda: later)
     with pytest.raises(CommandError) as error:
@@ -284,7 +285,7 @@ def test_trial_emits_a_refusal_when_its_vintage_has_no_configuration(
         "--to",
         DAY.isoformat(),
         "--time",
-        TIMES[1],
+        TIMES[0],
     )
     assert line["status"] == "no_configuration"
     assert line["recorded"] is None

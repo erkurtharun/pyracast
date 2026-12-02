@@ -32,7 +32,7 @@ sequenceDiagram
             W->>W: "summarize_health gives checks, tone, action_url"
         end
         opt plants or operations with an issue of the page's own scope
-            W->>DB: "listed(check) narrows the plant list or the job table"
+            W->>DB: "Read the selected check and its filtered rows"
         end
         W->>DB: "overview: status counts, 6 pending, 6 location requests, 8 audit events"
         W->>DB: "plants: annotated regions, 20 per page"
@@ -50,6 +50,7 @@ sequenceDiagram
 | `connections_sitebinding`, `connections_provideraccount` | R | The binding of the current region revision gives the connection badge; `approved_binding` drives health counters and filters |
 | `forecasts_forecastsnapshot`, `forecasts_forecastresult`, `forecasts_collectionjob`, `forecasts_requestattempt` | R | Last saved forecast: newest `forecast` snapshot of the approved binding with a succeeded job and a result; job table; provider requests per binding and UTC day (last 7 days) |
 | `forecasts_dispatcherstatus`, `forecasts_collectionschedule` | R | Per-phase attempt, success, error, duration and published count; disabled collection removes a region from stale and unvalidated checks |
+| `plants_methodissue`, `plants_plantmethodfacts`, `method_forecasts_methodslotjob`, `method_forecasts_methodcheck`, `hosted_weather_hostedrun` | R | Missing forecasts, late mornings and grid cell changes |
 | `notifications_notificationdelivery`, `notifications_deliveryrecipient`, `notifications_reminderschedule`, `notifications_reminderrecipient`, `notifications_outboundmail` | R | Delivery rows and recipient counts from the frozen envelope or current candidates. Saved addresses and workspace members are revalidated for the invalid-recipient check. Account and invitation mail contribute outcome counts |
 | `metering_epiascollectionjob`, `plants_calibrationrun` | R | EPİAŞ and calibration job tables and counters; rows of trashed plant locations excluded |
 | `regions_regionlocationchangerequest`, `regions_auditevent` | R | Pending location-change count and queue (6); last 8 events of live plants and of provider accounts |
@@ -80,11 +81,12 @@ The message broker is read on Operations only (queue message, consumer and dead-
 
 ## Rules and invariants
 
-- One `HealthReport` feeds the overview, operations, the plant filters and the CLI. The console uses the dispatcher heartbeat lag (5 minutes, `DISPATCH_LAG`); the CLI accepts `--max-lag-minutes`. The plant list reads only the filtered check (`listed`), not the whole report; its banner count is the number of listed plants.
+- The overview, operations and CLI read `HealthReport`. The console uses the dispatcher heartbeat lag (5 minutes, `DISPATCH_LAG`); the CLI accepts `--max-lag-minutes`. The plant list reads only the selected check. A single timestamp and read snapshot supply matching plants, reasons and the filtered banner count. Clearing search filters retains the selected health check.
 - Windows: failed, missed, paused, unavailable, partial and mail-authentication outcomes look back 24 hours by `scheduled_for` (outbound mail by `finished_at`, calibrations by `completed_at`); overdue and interrupted work has no lower bound. An active region (approved, enabled account, collection not disabled) is stale when its newest saved forecast `collected_at` is older than 26 hours or missing. A phase is unhealthy when it never succeeded, succeeded before `now - lag`, or carries `last_error`.
-- Summary tone precedence is action, then delay, then review. Checks that are not alarms (`saved_forecast_notifications`, `queued_calibrations`, `running_calibrations`) are never listed; `paused_notifications` does not affect `healthy` but appears as a "review" check linking to the paused deliveries. Broker, missing-queue and `dispatch` checks come first, in that order, when present. Mail checks link to the outbound mail list of the record browser.
+- Summary tone precedence is action, then delay, then review. The console omits `saved_forecast_notifications`, `queued_calibrations` and `running_calibrations`. The `paused_notifications` review check links to paused deliveries and leaves `healthy` unchanged. Broker, missing-queue and `dispatch` checks come first, in that order, when present. Mail checks link to the outbound mail list of the record browser.
 - Counts and lists differ in unit for account checks: `provider_cooldowns` and `blocked_provider_credentials` count provider accounts, the filtered plant list shows every affected region. `invalid_reminder_recipients` counts current schedules. The plant list says why each plant is listed; each Operations list says "Showing first–last of total".
 - A weather key refusal at the plant's newest live forecast reference or on its newest finished morning job appears under "Weather data key refused" when it meets the [delivery health cutoff](delivery-health-check.md#rules-and-invariants). The link lists the affected plants and gives the reason for each.
+- Missing forecasts is an action check starting at 06:00 UTC. The affected-plant row names the missing day and its expected update in plant time. Repeated late weather and grid cell changes are for review. Their rows show the morning count or the model and UTC instant of each change. These reviews have their own windows. See [delivery health](delivery-health-check.md) for the checks and the operator's `forecast_method_status` command.
 - Connection badge precedence: Not configured, Needs attention, Provider delay, Needs validation, Healthy. It describes the binding of the current revision and is independent of approval status and freshness. Forecast email deliveries show their model labels (Preparing, Will retry, Sending, Sent, Not sent, Not known whether sent, Skipped, Cancelled) with no console override. No page offers retry, requeue or resend. Status and error labels come from the translated model vocabularies.
 - Operations displays recipient counts as numbers, including `0`. The plant page displays a singular or plural count, or one "No recipients" line when the count is zero.
 - The Overview, Operations and Settings pages have no lead line; the overview stat and filter link of waiting plants say "In review"; health checks and lists name "forecast emails", and the email list is headed "Forecast email history". The recent-work window shows only the "Show all work" link; the all-work window links back with "Show recent and open work".
@@ -93,6 +95,7 @@ The message broker is read on Operations only (queue message, consumer and dead-
 
 ## Tests
 
+- `tests/test_morning_update_followthrough.py` covers the morning and grid advisories, dated reasons, filter links and console wording.
 - `tests/test_admin_workspace.py`: access matrix across identities, GET pages without provider or mail I/O, status counts, connection badges, operations rows and dispatch phases, oldest-pending queue, plant name fallback.
 - `tests/test_console_data_boundary.py` checks recipient counts on Operations and delivery history on the plant page in English and Turkish, including zero and skipped deliveries.
 - `tests/test_admin_health.py` (checks, tone, links), `tests/test_admin_health_queries.py` (filters match counter boundaries), `tests/test_admin_health_views.py` (filtered views, labels), `tests/test_admin_health_console.py` (own checks only, empty filtered list, 24 h window and open rows, pages of 20, window links, workers panel, undeclared queues, calibrations, check time), `tests/test_delivery_health.py` (report, phases, query budget, CLI), `tests/test_operation_labels.py`, `tests/test_language.py`, `tests/test_admin_console_wording.py`.

@@ -3,19 +3,24 @@ from __future__ import annotations
 import math
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from datetime import datetime, timedelta
-from typing import TYPE_CHECKING, Any, TypedDict
+from datetime import UTC, datetime, timedelta
+from typing import TYPE_CHECKING, Any, TypedDict, cast
+from zoneinfo import ZoneInfo
 
+from django.contrib.postgres.expressions import ArraySubquery
 from django.core.paginator import Paginator
-from django.db.models import Count, OuterRef, Q, QuerySet, Subquery, TextChoices
+from django.db.models import Count, Exists, F, OuterRef, Q, QuerySet, Subquery, TextChoices
 from django.db.models.fields.json import KT
+from django.db.models.functions import JSONObject
 from django.http import QueryDict
 from django.urls import reverse
 from django.utils import timezone
+from django.utils.formats import date_format
 from django.utils.translation import gettext as _
 from django.utils.translation import gettext_lazy, gettext_noop
 
 from pyracast.connections.models import SiteBinding
+from pyracast.db import read_snapshot
 from pyracast.forecasts.budget import OPEN as OPEN_COLLECTIONS
 from pyracast.forecasts.models import (
     CollectionEndpoint,
@@ -25,6 +30,8 @@ from pyracast.forecasts.models import (
     SnapshotSourceKind,
 )
 from pyracast.metering.models import EpiasJobError, EpiasJobStatus
+from pyracast.method_forecasts.grid_cells import grid_cell_changes
+from pyracast.method_forecasts.scheduler import late_mornings, missing_tomorrow_reference
 from pyracast.notifications.models import (
     NotificationDeliveryError,
     NotificationDeliveryStatus,
@@ -60,6 +67,7 @@ from pyracast.regions.models import (
     active_region,
 )
 from pyracast.regions.review import REVIEW_DECISIONS
+from pyracast.update_clock import qualified_zone
 
 if TYPE_CHECKING:
     from django_stubs_ext import StrOrPromise, WithAnnotations
@@ -81,7 +89,7 @@ class PlantSummary:
     connection: str
     last_collected_at: datetime | None
     review_url: str
-    issue_reason: str = ""
+    issue_reasons: tuple[str, ...] = ()
     issue_time: datetime | None = None
 
 
@@ -167,22 +175,83 @@ def workspace_regions() -> QuerySet[WithAnnotations[Region, WorkspaceAnnotations
     )
 
 
+class GridChange(TypedDict):
+    model: str
+    instant: str
+    height_only: bool
+
+
+def grid_changes_by_region(window: Window) -> dict[int, tuple[str, ...]]:
+    changes = grid_cell_changes(window.now).order_by("-first_hour", "model", "mode", "kind")
+    details = changes.values(
+        detail=JSONObject(
+            model=F("model"),
+            instant=F("first_hour"),
+            height_only=Q(
+                cell_latitude=F("previous_latitude"), cell_longitude=F("previous_longitude")
+            ),
+        )
+    )
+    rows = (
+        Region.objects.active()
+        .filter(
+            Exists(Plant.objects.filter(region_id=OuterRef("pk"))), status=RegionStatus.APPROVED
+        )
+        .annotate(grid_changes=ArraySubquery(details))
+        .values_list("pk", "grid_changes")
+    )
+    return {
+        region_id: tuple(
+            dict.fromkeys(grid_change_reason(change) for change in cast(list[GridChange], changes))
+        )
+        for region_id, changes in rows
+        if changes
+    }
+
+
+def grid_change_reason(change: GridChange) -> str:
+    run = date_format(datetime.fromisoformat(change["instant"]).astimezone(UTC), "j M Y, H:i")
+    message = (
+        _("%(model)s: height changed since the run of %(run)s UTC")
+        if change["height_only"]
+        else _("%(model)s: since the run of %(run)s UTC")
+    )
+    return message % {"model": change["model"], "run": run}
+
+
 def listed_because(
-    issue: str, region: WithAnnotations[Region, WorkspaceAnnotations]
-) -> tuple[str, datetime | None]:
+    issue: str,
+    region: WithAnnotations[Region, WorkspaceAnnotations],
+    now: datetime,
+    details: tuple[str, ...],
+) -> tuple[tuple[str, ...], datetime | None]:
+    if issue == "tomorrow_missing":
+        update = missing_tomorrow_reference(now).astimezone(ZoneInfo(region.timezone))
+        day = update.date() + timedelta(days=1)
+        return (
+            _("No forecast for %(day)s. Expected update: %(update)s")
+            % {"day": date_format(day, "j M"), "update": date_format(update, "j M Y, H:i T")},
+        ), None
+    if details:
+        return details, None
     if issue == "regions_without_recent_forecasts":
         if region.workspace_last_collected_at is None:
-            return _("No forecast saved yet"), None
-        return _("Last forecast"), region.workspace_last_collected_at
+            return (_("No forecast saved yet"),), None
+        return (_("Last forecast"),), region.workspace_last_collected_at
     if issue == "provider_cooldowns":
-        return str(LISTED_BECAUSE[issue]), region.workspace_request_blocked_until
-    return str(LISTED_BECAUSE[issue]), None
+        return (str(LISTED_BECAUSE[issue]),), region.workspace_request_blocked_until
+    return (str(LISTED_BECAUSE[issue]),), None
 
 
 def summarize_plant(
-    region: WithAnnotations[Region, WorkspaceAnnotations], issue: str = ""
+    region: WithAnnotations[Region, WorkspaceAnnotations],
+    issue: str = "",
+    *,
+    now: datetime | None = None,
+    details: tuple[str, ...] = (),
 ) -> PlantSummary:
-    issue_reason, issue_time = listed_because(issue, region) if issue else ("", None)
+    now = now if now is not None else timezone.now()
+    issue_reasons, issue_time = listed_because(issue, region, now, details) if issue else ((), None)
     connection = gettext_noop("Healthy")
     if region.workspace_binding_id is None:
         connection = gettext_noop("Not configured")
@@ -195,7 +264,7 @@ def summarize_plant(
         connection = gettext_noop("Needs attention")
     elif (
         region.workspace_request_blocked_until is not None
-        and region.workspace_request_blocked_until > timezone.now()
+        and region.workspace_request_blocked_until > now
     ):
         connection = gettext_noop("Provider delay")
     elif (
@@ -218,7 +287,7 @@ def summarize_plant(
         connection=connection,
         last_collected_at=region.workspace_last_collected_at,
         review_url=reverse("admin:workspace_plant", args=(region.pk,)),
-        issue_reason=issue_reason,
+        issue_reasons=issue_reasons,
         issue_time=issue_time,
     )
 
@@ -226,38 +295,58 @@ def summarize_plant(
 def plant_list_context(
     query: str, status: str, page: str, issue: str = "", *, location_change: str = ""
 ) -> dict[str, Any]:
-    regions = workspace_regions()
-    if location_change == LocationChangeStatus.PENDING:
-        regions = regions.filter(
-            regionlocationchangerequest__status=LocationChangeStatus.PENDING
-        ).distinct()
-    else:
-        location_change = ""
-    selected = own_check(issue, PLANT_SCOPES)
-    if selected is not None:
-        window = Window(timezone.now(), DISPATCH_LAG)
-        regions = regions.filter(pk__in=listed(selected, window).values("pk"))
-    if query:
-        regions = regions.filter(
-            Q(name__icontains=query)
-            | Q(tenant__name__icontains=query)
-            | Q(plant__name__icontains=query)
-        ).distinct()
-    if status in RegionStatus.values:
-        regions = regions.filter(status=status)
-    else:
-        status = ""
-    page_obj = Paginator(regions, 20).get_page(page)
-    issue = selected.key if selected else ""
-    return {
-        "plants": [summarize_plant(region, issue) for region in page_obj],
-        "page_obj": page_obj,
-        "q": query,
-        "status": status,
-        "status_choices": RegionStatus.choices,
-        "health_filter": presented(issue, page_obj.paginator.count) if selected else None,
-        "location_change": location_change,
-    }
+    with read_snapshot():
+        now = timezone.now()
+        regions = workspace_regions()
+        if location_change == LocationChangeStatus.PENDING:
+            regions = regions.filter(
+                regionlocationchangerequest__status=LocationChangeStatus.PENDING
+            ).distinct()
+        else:
+            location_change = ""
+        selected = own_check(issue, PLANT_SCOPES)
+        details: dict[int, tuple[str, ...]] = {}
+        if selected is not None:
+            window = Window(now, DISPATCH_LAG)
+            if issue == "morning_weather_late":
+                details = {
+                    region_id: (
+                        _("Weather data late on %(count)s mornings in the last 14 days")
+                        % {"count": count},
+                    )
+                    for region_id, count in late_mornings(now).items()
+                }
+                identifiers = list(details)
+            elif issue == "weather_grid_cell_changed":
+                details = grid_changes_by_region(window)
+                identifiers = list(details)
+            else:
+                identifiers = list(listed(selected, window).values_list("pk", flat=True))
+            regions = regions.filter(pk__in=identifiers)
+        if query:
+            regions = regions.filter(
+                Q(name__icontains=query)
+                | Q(tenant__name__icontains=query)
+                | Q(plant__name__icontains=query)
+            ).distinct()
+        if status in RegionStatus.values:
+            regions = regions.filter(status=status)
+        else:
+            status = ""
+        page_obj = Paginator(regions, 20).get_page(page)
+        issue = selected.key if selected else ""
+        return {
+            "plants": [
+                summarize_plant(region, issue, now=now, details=details.get(region.pk, ()))
+                for region in page_obj
+            ],
+            "page_obj": page_obj,
+            "q": query,
+            "status": status,
+            "status_choices": RegionStatus.choices,
+            "health_filter": presented(issue, page_obj.paginator.count) if selected else None,
+            "location_change": location_change,
+        }
 
 
 def overview_context() -> dict[str, Any]:
@@ -629,6 +718,7 @@ def review_context(region_id: int) -> dict[str, Any]:
     work = recent_work_context(region.pk, limit=5)
     return {
         "plant_summary": summary,
+        "update_zone_qualified": qualified_zone(region.timezone),
         "last_collected_at": summary.last_collected_at,
         "recent_collections": work["collections"],
         "recent_deliveries": work["deliveries"],
@@ -652,6 +742,7 @@ def review_context(region_id: int) -> dict[str, Any]:
                     (region.latitude, region.longitude), (change.latitude, change.longitude)
                 ),
                 "timezone_changes": change.timezone != region.timezone,
+                "update_zone_qualified": qualified_zone(change.timezone),
             }
             for change in RegionLocationChangeRequest.objects.filter(
                 region=region, status=LocationChangeStatus.PENDING

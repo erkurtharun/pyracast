@@ -12,7 +12,9 @@ or from held runs at the 05:55 check. A later check can recover missing weather 
 - `pyracast set_method_facts --username USER --plant-id ID --altitude-m METRES --history-from YYYY-MM-DD --facts YYYY-MM-DD:DC_MW:EXPORT_MW --reason REASON`
   records a new revision. Repeat `--facts` for later capacity changes. The first declaration
   covers the first history day, and both capacities are positive and finite. The history starts
-  on or before the plant's local date when the facts are recorded.
+  on or before the plant's local date when the facts are recorded. Each revision requires a
+  qualified time zone (currently Europe/Istanbul). The command checks the saved zone under the
+  region lock and exits with code 2 before storing facts in any other zone.
 - `pyracast forecast_method_status --username USER --plant-id ID [--slots N]` prints the latest
   revision, recent jobs, their phases and completed checks. It groups issues by morning
   reference and lists their labels, origin, status, runs, energy and compute time.

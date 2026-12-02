@@ -1,13 +1,13 @@
 # Collection and delivery health report
 
-The host watchdog (at most every five minutes), an operator running `pyracast check_delivery_health`, and a platform administrator opening the console Overview, Operations or filtered Plants pages all read the same typed report, `orchestration.delivery_health.HealthReport`. It reads dispatcher progress and the state of collection, reminder, outbound mail, EPIAS and calibration jobs, provider accounts, regions and reminder schedules, plus the broker queues, and has `healthy` true only when every alarm counter is zero, every dispatcher phase succeeded within the allowed lag, the broker answers and every work queue is declared. The command prints the report as JSON, with `alarms` naming each alarm counter above zero, and exits non-zero when unhealthy; the watchdog turns a failing report into one `pyracast_delivery_unhealthy` event, and the console renders the same counters as grouped health checks.
+The host watchdog (at most every five minutes), an operator running `pyracast check_delivery_health`, and a platform administrator opening the console Overview, Operations or filtered Plants pages all read the same typed report, `orchestration.delivery_health.HealthReport`. It reads dispatcher progress and the state of collection, reminder, outbound mail, EPIAS and calibration jobs, provider accounts, regions and reminder schedules, morning forecasts, weather checks and grid metadata, plus the broker queues, and has `healthy` true only when every alarm counter is zero, every dispatcher phase succeeded within the allowed lag, the broker answers and every work queue is declared. The command prints the report as JSON, with `alarms` naming each alarm counter above zero, and exits non-zero when unhealthy; the watchdog turns a failing report into one `pyracast_delivery_unhealthy` event, and the console renders the same counters as grouped health checks.
 
 ## Entry points
 
 - Command `check_delivery_health [--max-lag-minutes N]` (`pyracast.orchestration.management.commands.check_delivery_health`, `Command.handle`). Default lag 5, values below 1 are rejected. It reads the broker, then the database inside one transaction with `statement_timeout` 10 s.
 - Watchdog `deploy/watchdog.py` `check_delivery` (systemd `pyracast-watchdog.timer`): runs `docker compose exec -T api pyracast check_delivery_health` at most every 300 s (the mtime of `/var/lib/pyracast/delivery-checked`), as its own step under the watchdog's 210 s deadline; it runs only when no `release-blocked` marker exists and `pyracast.service` is active, and whatever the restart step found.
 - Console `GET /admin/` (`PlatformAdminSite.index`, `overview_context`), `GET /admin/operations/?issue=<key>` (`pages.operations`, `operations_context`, which also reads the broker), `GET /admin/plants/?issue=<key>` (`pages.plants`, `plant_list_context`, which lists the plants of one check without computing the report). The console always uses the fixed 5 minute lag.
-- Producer of the phase rows: `pyracast dispatch --loop` (flow `dispatcher-cycle`). The checks themselves are the table `orchestration.delivery_health.CHECKS`, one condition per key shared by the counter and the console list. No customer frontend (`web/`) screen is involved.
+- Producer of the phase rows: `pyracast dispatch --loop` (flow `dispatcher-cycle`). The checks themselves are the table `orchestration.delivery_health.CHECKS`, one condition per key. The filtered plant list reads membership and reasons in one snapshot. No customer frontend (`web/`) screen is involved.
 
 ## Sequence
 
@@ -27,7 +27,7 @@ sequenceDiagram
     W->>C: "exec api pyracast check_delivery_health"
     C->>B: "read_broker: passive declare of each queue and its dead-letter queue"
     C->>H: "now, lag, broker"
-    H->>DB: "phases, jobs, mail, accounts, regions, forecasts, schedules, requests"
+    H->>DB: "phases, jobs, mail, accounts, regions, forecasts, schedules, requests, morning checks and weather grid metadata"
     H-->>C: report
     C-->>W: "JSON alone on stdout, log records on stderr"
     alt non-zero exit
@@ -42,7 +42,7 @@ sequenceDiagram
     A->>A: "summarize_health, hide zero counts"
     A->>DB: "operations: job lists, filtered when the issue key is listed"
     opt plants page and issue key is listed
-        A->>DB: "listed(check, window): the plants of that check"
+        A->>DB: "Read the chosen check once in the plant-list snapshot"
     end
 ```
 
@@ -58,7 +58,9 @@ sequenceDiagram
 | `connections_provideraccount` | R | Cooldown and authentication-failed revision of enabled accounts used by approved regions |
 | `regions_region`, `connections_sitebinding`, `forecasts_collectionschedule` | R | Approved active regions, validated credential revision and collection switch. Provider checks apply only to enabled accounts |
 | `forecasts_forecastsnapshot`, `forecasts_forecastresult` | R | Newest succeeded (job status) published forecast per binding |
-| `plants_methodissue`, `method_forecasts_methodslotjob` | R | Weather key refusal recorded at each approved plant's newest live update |
+| `plants_methodissue`, `method_forecasts_methodslotjob` | R | Weather key refusal at the newest live update. Issued live rows at the due morning reference drive the missing-forecast alarm |
+| `plants_plantmethodfacts`, `method_forecasts_methodcheck` | R | Enrolment eligibility and distinct morning references with late weather |
+| `hosted_weather_hostedrun` | R | Stored model grid cell and elevation changes per requested point |
 | `forecasts_requestattempt` | R | Provider requests per binding and UTC day over seven days |
 | RabbitMQ queues | R | Message, consumer and dead-letter counts per work queue (`background.broker.queue_states`) |
 
@@ -84,7 +86,8 @@ there is no eligible issue. `saved_partial` applies to Solcast snapshots.
 | A statement runs longer than 10 s | The command fails inside its slot, exit 1 |
 | Command outlasts the watchdog's remaining time | `TimeoutExpired`, event `pyracast_watchdog_step_failed` with `step=delivery` and `outcome=timeout`, exit 1 |
 | Non-zero exit inside watchdog | Event `pyracast_delivery_unhealthy` with the report's `alarms`, `unhealthy_dispatch_phases` (as `dispatch_phases`), `broker_unreachable` and `missing_queues`; other steps continue. Stdout that is not a report object with those fields, or whose `broker.queues` is not a mapping of queue states, gives `outcome: unreadable` with `exit_status`. Stderr is not parsed |
-| `?issue=` key unknown, on another page's scope, or its count is zero (summary omits zero counts) | Page renders unfiltered, no filter chip |
+| `?issue=` key is unknown or on another page's scope | Page renders unfiltered, without a filter banner |
+| A recognized plant check currently has no matches | The filter banner stays and the plant list is empty |
 | Operations `?issue=` for a plant-scoped key | Every job and dispatch section is hidden (section derived from the link fragment) |
 
 ## Rules and invariants
@@ -98,6 +101,10 @@ there is no eligible issue. `saved_partial` applies to Solcast snapshots.
 - Failed and uncertain outcomes and delivery-shaped counters look back 24 hours by scheduled or finish time. A later success does not clear them.
 - `weather_key_refused` alarms once per approved plant outside the trash when an issue at its newest live reference records a refusal and was issued at or after the 24-hour cutoff. This includes issues committed after the report start. A newer live reference without a refusal or an issue aging past the cutoff clears the issue alarm. Past-day calculations are excluded.
 - The newest finished morning job can also raise the alarm if it recorded a refusal and finished at or after the cutoff, including when it issued nothing. A newer succeeded or failed morning without a refusal clears the job alarm. Pending and stale jobs leave it in place until the cutoff passes its finish time.
+- `tomorrow_missing` becomes an alarm at 06:00 UTC for a plant eligible for the 05:40 UTC reference. A live issued row for its next local day clears it, including one saved by a catch-up. The previous reference still applies after local midnight until the next deadline.
+- `morning_weather_late` is advisory from three distinct late mornings among the latest 14. It reads nonempty `late_days` from completed checks. Refused keys, service failures and permanent gaps do not contribute.
+- `weather_grid_cell_changed` is advisory for stored grid or elevation changes in the last 14 days. It uses the [hosted weather metadata](hosted-weather.md#rules-and-invariants) without contacting the provider.
+- Run `forecast_method_status` for a plant listed under missing forecasts or late weather. It shows issues by reference and records the outcomes of each morning check.
 - Informational counters never affect `healthy`: `saved_forecast_notifications`, `paused_notifications` (last-24h `skipped` deliveries with `recipient_limit_exceeded`, `no_recipients` or `invalid_recipient`, so a customer's own over-limit or empty list does not page the operator) and `queued_calibrations` and `running_calibrations`. A stored invalid address still raises `invalid_reminder_recipients`, which is an alarm. The console still lists paused deliveries as "review", and cooldowns as "delay".
 - Outbound mail: `overdue_outbound_mail` (waiting past the lag, or sending with an expired lease), `failed_outbound_mail` and `uncertain_outbound_mail` (last day, never resent) are alarms; the console links them to the outbound mail admin list, the uncertain count to the list filtered by `status=uncertain`.
 - A region is stale when it is approved, on an enabled account, not switched off by its schedule, and its newest succeeded published forecast is missing or older than 26 hours; a region whose first forecast job is still open is watched by the job checks instead. Collection, email and metering rows of trashed regions are excluded; a plant has no trash of its own.
@@ -105,6 +112,7 @@ there is no eligible issue. `saved_partial` applies to Solcast snapshots.
 
 ## Tests
 
+- `tests/test_morning_update_followthrough.py` pins the deadline, catch-up, eligibility, review reasons and bounded grid reads.
 - `tests/test_delivery_health.py`: phases, counters, leases, credential rotation, recipients, paused deliveries, command JSON and exit, per-statement bound, bounded query budget. `tests/test_delivery_health_contract.py`: every printed key with its type. `tests/test_health_report.py`: calibration checks, provider requests, the broker section (unanswered, lost connection, undeclared and dead-letter queues), stale plants, event mail, the lag argument, a fixed statement count whatever the tenants.
 - `tests/test_health_checks.py` and `tests/test_admin_health.py` (presentation, summary and categories), `tests/test_admin_health_queries.py` (each issue filter equals its counter, 24 h boundary), `tests/test_admin_health_views.py` and `tests/test_admin_health_console.py` (filtered pages, dispatch and workers panels, queues), `tests/test_admin_workspace.py` (non-admins redirected, no provider or email I/O on GET), `tests/test_language.py` (Overview and Operations render in Turkish). Playwright: `web/integration/admin-csp.spec.ts` (filtered Operations page under CSP).
 - `tests/test_delivery_metadata.py`: the checks and the console read the typed metadata of deliveries whose rendered mail was cleared, and no health or history query selects `prepared_message`.

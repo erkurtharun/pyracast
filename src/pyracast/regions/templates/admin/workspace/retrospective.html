@@ -50,12 +50,7 @@
             {% include "admin/workspace/field.html" with field=form.first_day %}
             {% include "admin/workspace/field.html" with field=form.last_day %}
           </div>
-          {% if form.times.is_hidden %}
-            <input type="hidden" name="{{ form.times.html_name }}" value="{{ period.times.0 }}">
-            <p>{% blocktranslate with clock=period.times.0 %}Reference time: day before, {{ clock }}{% endblocktranslate %}</p>
-          {% else %}
-            {% include "admin/workspace/field.html" with field=form.times %}
-          {% endif %}
+          <dl class="facts facts--compact"><div><dt>{% translate "Update time" %}</dt><dd>{% blocktranslate with time=period.times.0 %}Previous day, {{ time }} plant time{% endblocktranslate %}</dd></div></dl>
           {% include "admin/workspace/retrospective_size.html" %}
           <div class="form-actions"><button class="btn btn--primary" type="submit" aria-describedby="calculation-size">{% translate "Start calculation" %}</button></div>
         </form>

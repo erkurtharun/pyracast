@@ -30,6 +30,8 @@ from pyracast.forecasts.models import (
 from pyracast.mail.errors import CREDENTIAL_FAILURES
 from pyracast.metering import jobs as metering_jobs
 from pyracast.metering.models import EpiasCollectionJob, EpiasJobStatus
+from pyracast.method_forecasts.grid_cells import grid_cell_changes
+from pyracast.method_forecasts.scheduler import late_morning_counts, regions_missing_tomorrow
 from pyracast.method_forecasts.status import regions_with_weather_key_refusal
 from pyracast.notifications import jobs as reminder_jobs
 from pyracast.notifications import outbox
@@ -43,7 +45,7 @@ from pyracast.notifications.models import (
 from pyracast.notifications.operations import invalid_recipient_region_ids
 from pyracast.orchestration.kinds import QUEUES
 from pyracast.plants import training
-from pyracast.plants.models import CalibrationRun, CalibrationStatus, active_plant
+from pyracast.plants.models import CalibrationRun, CalibrationStatus, Plant, active_plant
 from pyracast.regions.models import Region, RegionStatus, active_region
 
 logger = logging.getLogger(__name__)
@@ -158,6 +160,28 @@ CHECKS: tuple[Check, ...] = (
         "invalid_reminder_recipients",
         "plants",
         _invalid_recipients,
+    ),
+    Check(
+        "tomorrow_missing",
+        "plants",
+        lambda window: Q(pk__in=regions_missing_tomorrow(window.now)),
+    ),
+    Check(
+        "morning_weather_late",
+        "plants",
+        lambda window: Q(pk__in=late_morning_counts(window.now).values("job__plant__region_id")),
+        alarm=False,
+    ),
+    Check(
+        "weather_grid_cell_changed",
+        "plants",
+        lambda window: Q(
+            pk__in=Region.objects.filter(
+                Exists(Plant.objects.filter(region_id=OuterRef("pk"))),
+                Exists(grid_cell_changes(window.now)),
+            ).values("pk")
+        ),
+        alarm=False,
     ),
     Check(
         "unvalidated_provider_credentials",

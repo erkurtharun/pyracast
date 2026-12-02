@@ -10,7 +10,7 @@ from uuid import uuid4
 from zoneinfo import ZoneInfo
 
 import pytest
-from django.conf import LazySettings, settings
+from django.conf import LazySettings
 from django.core.management import CommandError, call_command
 from django.db import IntegrityError, connection, connections, transaction
 from django.utils import timezone
@@ -46,7 +46,7 @@ from tests.support.retrospective import (
     held_run,
     retrospective_plant,
 )
-from tests.support.trash_operations import sibling, sibling_plant
+from tests.support.trash_operations import sibling_plant
 
 if TYPE_CHECKING:
     from pytest_django.fixtures import DjangoAssertNumQueries
@@ -71,7 +71,7 @@ def request_days(
     facts: PlantMethodFacts,
     *,
     first: date = DAY,
-    times: tuple[str, ...] = TIMES[1:],
+    times: tuple[str, ...] = TIMES,
     now: datetime = NOW,
 ) -> RetrospectiveRequest:
     return start_retrospective(
@@ -374,7 +374,7 @@ def test_only_a_held_past_day_lease_prevents_another_unit_from_being_sent(
     from pyracast.method_forecasts.retrospective_runtime import dispatch_retrospective
 
     system, _, facts = site
-    request = request_days(system, facts, times=TIMES)
+    request = request_days(system, facts, first=DAY - timedelta(days=1))
     earlier, later = request.units.order_by("slot_at")
     request.units.filter(pk=earlier.pk).update(
         status="running", lease_token=uuid4(), lease_expires_at=NOW + STEP if held else NOW
@@ -388,14 +388,14 @@ def test_only_a_held_past_day_lease_prevents_another_unit_from_being_sent(
 @pytest.mark.parametrize(
     ("clock", "publishes"),
     [
-        ("08:39:59", True),
-        ("08:40:00", False),
-        ("09:15:00", False),
-        ("10:35:00", False),
-        ("10:35:01", True),
+        ("08:29:59", True),
+        ("08:30:00", False),
+        ("09:10:00", False),
+        ("09:10:01", True),
+        ("09:25:00", True),
     ],
 )
-def test_the_phase_skips_both_inclusive_update_windows(
+def test_the_phase_skips_the_inclusive_morning_window(
     monkeypatch: pytest.MonkeyPatch,
     site: tuple[System, Plant, PlantMethodFacts],
     clock: str,
@@ -415,8 +415,8 @@ def test_the_phase_skips_both_inclusive_update_windows(
 @pytest.mark.parametrize(
     ("first", "later", "publishes"),
     [
-        pytest.param("08:39:59", "08:40:00", False, id="entering-window"),
-        pytest.param("08:39:58", "08:39:59", True, id="still-quiet"),
+        pytest.param("08:29:59", "08:30:00", False, id="entering-window"),
+        pytest.param("08:29:58", "08:29:59", True, id="still-quiet"),
     ],
 )
 def test_dispatch_uses_the_clock_after_selecting_the_head(
@@ -439,68 +439,6 @@ def test_dispatch_uses_the_clock_after_selecting_the_head(
     assert [call.args for call in actor.send.call_args_list] == ([(unit.pk,)] if publishes else [])
     unit.refresh_from_db()
     assert unit.dispatched_at == (decided_at if publishes else None)
-
-
-@pytest.mark.parametrize("schedule", ["default", "disabled", "trashed", "unapproved"])
-def test_only_active_approved_regions_with_enabled_updates_protect_their_times(
-    monkeypatch: pytest.MonkeyPatch,
-    site: tuple[System, Plant, PlantMethodFacts],
-    schedule: str,
-) -> None:
-    from pyracast.method_forecasts.retrospective_runtime import dispatch_retrospective
-
-    system, _, facts = site
-    unit = request_days(system, facts).units.get()
-    region, _ = sibling(system)
-    cutoff = settings.PYRACAST_CUTOFF_LOCAL.strftime("%H:%M")
-    if schedule != "default":
-        CollectionSchedule.objects.create(
-            region=region, times=[cutoff], enabled=schedule != "disabled", effective_from=NOW
-        )
-    if schedule == "trashed":
-        trash_region(system.member, system.tenant.pk, region.pk)
-    if schedule == "unapproved":
-        type(region).objects.filter(pk=region.pk).update(status="pending", approved_binding=None)
-    monkeypatch.setattr(timezone, "now", lambda: local_clock(f"2026-12-02T{cutoff}"))
-    actor = MagicMock()
-
-    publishes = schedule != "default"
-    assert dispatch_retrospective(actor) == int(publishes)
-    assert [call.args for call in actor.send.call_args_list] == ([(unit.pk,)] if publishes else [])
-
-
-def test_the_next_local_day_can_protect_the_last_minutes_of_today(
-    monkeypatch: pytest.MonkeyPatch, site: tuple[System, Plant, PlantMethodFacts]
-) -> None:
-    from pyracast.method_forecasts.retrospective_runtime import dispatch_retrospective
-
-    system, _, facts = site
-    request_days(system, facts)
-    CollectionSchedule.objects.filter(region=system.region).update(times=["00:05"])
-    monkeypatch.setattr(timezone, "now", lambda: local_clock("2026-12-01T23:55:00"))
-    actor = MagicMock()
-
-    assert dispatch_retrospective(actor) == 0
-    actor.send.assert_not_called()
-
-
-def test_update_windows_use_each_regions_zone_and_skip_nonexistent_times(
-    site: tuple[System, Plant, PlantMethodFacts],
-) -> None:
-    from pyracast.method_forecasts.retrospective_throttle import in_update_window, update_times
-
-    system, _, _ = site
-    region, _ = sibling(system)
-    berlin = ZoneInfo("Europe/Berlin")
-    type(region).objects.filter(pk=region.pk).update(timezone=berlin.key)
-    CollectionSchedule.objects.create(region=region, times=["02:30"], effective_from=NOW)
-    valid = local_clock("2026-03-28T02:30", berlin)
-    nonexistent = local_clock("2026-03-29T02:30", berlin)
-
-    assert in_update_window(valid)
-    assert valid in update_times(nonexistent)
-    assert nonexistent not in update_times(nonexistent)
-    assert not in_update_window(nonexistent)
 
 
 def newer_request_facts(system: System, monkeypatch: pytest.MonkeyPatch) -> PlantMethodFacts:
@@ -617,17 +555,17 @@ def test_the_console_and_dispatcher_agree_on_the_first_due_unit(
     assert head.pk == expected
 
 
-def test_protected_windows_merge_and_clip_at_inclusive_bounds(
-    site: tuple[System, Plant, PlantMethodFacts],
-) -> None:
-    system, _, _ = site
-    region, _ = sibling(system)
-    CollectionSchedule.objects.create(region=region, times=["09:30"], effective_from=NOW)
-    sample = local_clock("2026-12-02T09:00")
+def test_protected_windows_clip_at_inclusive_bounds() -> None:
+    sample = datetime(2026, 12, 2, 5, 0, tzinfo=UTC)
     assert update_windows(sample, timedelta(minutes=60)) == (
-        (sample, local_clock("2026-12-02T10:00")),
+        (datetime(2026, 12, 2, 5, 30, tzinfo=UTC), datetime(2026, 12, 2, 6, 0, tzinfo=UTC)),
     )
-    end = local_clock("2026-12-02T10:35")
+    inside = datetime(2026, 12, 2, 5, 45, tzinfo=UTC)
+    assert update_windows(inside, timedelta(days=1)) == (
+        (inside, datetime(2026, 12, 2, 6, 10, tzinfo=UTC)),
+        (datetime(2026, 12, 3, 5, 30, tzinfo=UTC), datetime(2026, 12, 3, 5, 45, tzinfo=UTC)),
+    )
+    end = datetime(2026, 12, 2, 6, 10, tzinfo=UTC)
     assert update_windows(end, STEP) == ((end, end),)
 
 
@@ -637,7 +575,7 @@ def test_overlapping_dispatchers_publish_and_reserve_only_one_unit(
     from pyracast.method_forecasts.retrospective_runtime import dispatch_retrospective
 
     system, _, facts = site
-    request = request_days(system, facts, times=TIMES)
+    request = request_days(system, facts, first=DAY - timedelta(days=1))
     broker = StubBroker()
     actor = register_actors(broker)["compute_retrospective_unit"]
     together = Barrier(2, timeout=10)
@@ -701,7 +639,7 @@ def test_two_concurrent_claims_with_expired_reservations_take_only_one_lease(
     from pyracast.background.deadlines import DISPATCH_RESERVATION
 
     system, plant, facts = site
-    request = request_days(system, facts, times=TIMES)
+    request = request_days(system, facts, first=DAY - timedelta(days=1))
     request.units.update(dispatched_at=NOW - DISPATCH_RESERVATION)
     scopes = [unit_scope(system, unit, plant) for unit in request.units.all()]
     together = Barrier(2, timeout=10)
@@ -762,7 +700,7 @@ def test_dispatch_returns_without_reserving_while_a_claim_holds_the_publish_lock
     from pyracast.background.deadlines import DISPATCH_RESERVATION
 
     system, plant, facts = site
-    request = request_days(system, facts, times=TIMES)
+    request = request_days(system, facts, first=DAY - timedelta(days=1))
     earlier, head = request.units.order_by("slot_at")
     first_actor = MagicMock()
     assert retrospective_runtime.dispatch_retrospective(first_actor) == 1
@@ -813,7 +751,7 @@ def test_the_worker_yields_at_claim_without_spending_an_attempt(
     if blocker == "live_job":
         pending_slot(plant, NOW)
     else:
-        monkeypatch.setattr(timezone, "now", lambda: local_clock("2026-12-02T09:50:00"))
+        monkeypatch.setattr(timezone, "now", lambda: local_clock("2026-12-02T08:40:00"))
     scope = retrospective_runtime.UnitScope(
         unit.pk, request.pk, plant.pk, system.region.pk, system.tenant.pk
     )
@@ -943,6 +881,9 @@ def test_cycle_publishes_newly_due_epias_jobs_before_considering_retrospective_w
     assert meter.enabled
     assert not EpiasCollectionJob.objects.exists()
     now = local_clock("2026-12-02T00:00:00")
+    CollectionSchedule.objects.create(
+        region=system.region, times=["08:50", "09:50"], effective_from=NOW
+    )
     CollectionJob.objects.create(
         binding=system.binding,
         endpoint="estimated_actuals",
@@ -1017,7 +958,7 @@ def test_the_shared_worker_computes_the_reserved_unit_before_the_next_is_sent(
     from pyracast.method_forecasts.retrospective_runtime import dispatch_retrospective
 
     system, _, facts = site
-    request = request_days(system, facts, times=TIMES)
+    request = request_days(system, facts, first=DAY - timedelta(days=1))
     recorded_access(monkeypatch, settings)
     fake_version(monkeypatch)
     midnight = SLOT.replace(hour=0, minute=0)

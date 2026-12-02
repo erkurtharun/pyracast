@@ -3131,14 +3131,6 @@ msgstr ""
 msgid "Distance of the move"
 msgstr "Taşıma mesafesi"
 
-msgid ""
-"The time zone changes from %(old)s to %(new)s: plant days, forecast update "
-"times and forecast email send times follow the new time zone."
-msgstr ""
-"Saat dilimi %(old)s yerine %(new)s olur: santral günleri, tahmin güncelleme "
-"saatleri ve tahmin e-postası gönderim saatleri yeni saat dilimine göre "
-"işler."
-
 msgid "Showing %(first)s–%(last)s of %(total)s"
 msgstr "%(total)s kayıttan %(first)s–%(last)s gösteriliyor"
 
@@ -3269,14 +3261,6 @@ msgstr "Sonuç"
 msgid "The selected results are already saved."
 msgstr "Seçilen sonuçlar zaten kayıtlı."
 
-msgid "With these times, choose up to %(days)s day."
-msgid_plural "With these times, choose up to %(days)s days."
-msgstr[0] "Bu saatlerle en çok %(days)s gün seçebilirsiniz."
-msgstr[1] "Bu saatlerle en çok %(days)s gün seçebilirsiniz."
-
-msgid "This time does not occur on the chosen day. Choose another day or time."
-msgstr "Seçilen saat bu günde yok. Başka bir gün veya saat seçin."
-
 msgid "Plant details changed. Check your selection."
 msgstr "Santral bilgileri değişti. Seçiminizi kontrol edin."
 
@@ -3304,11 +3288,8 @@ msgstr "İlk gün"
 msgid "Last day"
 msgstr "Son gün"
 
-msgid "Reference time (day before, plant time)"
-msgstr "Esas alınan saat (önceki gün, santral saati)"
-
-msgid "Reference time: day before, %(clock)s"
-msgstr "Esas alınan saat: önceki gün %(clock)s"
+msgid "Update time"
+msgstr "Güncelleme saati"
 
 msgid "Start calculation"
 msgstr "Hesaplamayı başlat"
@@ -3414,12 +3395,6 @@ msgstr "Son gün ilk günden önce olamaz."
 msgid "Choose a day between %(first)s and %(last)s."
 msgstr "%(first)s ile %(last)s arasında bir gün seçin."
 
-msgid "Choose at least one time."
-msgstr "En az bir saat seçin."
-
-msgid "Choose a time from the list."
-msgstr "Listeden bir saat seçin."
-
 msgid "A calculation is already running for this plant."
 msgstr "Bu santralde bir hesaplama sürüyor."
 
@@ -3489,3 +3464,50 @@ msgstr "Tahmin güncellemeleri kayıtlı hava verisiyle sürüyor. Hava verisi a
 
 msgid "The weather data key was refused at the latest update."
 msgstr "Hava verisi anahtarı son güncellemede reddedildi."
+
+msgid "Previous day, %(time)s plant time"
+msgstr "Önceki gün, santral saatiyle %(time)s"
+
+msgid "The time zone changes from %(old)s to %(new)s: plant days and forecast email send times follow the new time zone."
+msgstr "Saat dilimi %(old)s yerine %(new)s olur: santral günleri ve tahmin e-postası gönderim saatleri yeni saat dilimine göre işler."
+
+msgid "If you approve, forecasts are not updated in time zone %(zone)s, even after the plant is approved again."
+msgstr "Onaylarsanız santral yeniden onaylansa bile %(zone)s saat diliminde tahminler güncellenmez."
+
+msgid "Forecasts are not updated in time zone %(zone)s."
+msgstr "%(zone)s saat diliminde tahminler güncellenmez."
+
+msgid "Missing forecasts"
+msgstr "Eksik tahminler"
+
+msgid "The next day's forecast is still missing 20 minutes after the morning update time."
+msgstr "Sabah güncelleme saatinden 20 dakika sonra ertesi günün tahmini hâlâ yok."
+
+msgid "No forecast for %(day)s. Expected update: %(update)s"
+msgstr "%(day)s için tahmin yok. Beklenen güncelleme: %(update)s"
+
+msgid "Morning weather data late"
+msgstr "Sabah hava verisi geç geliyor"
+
+msgid "Some weather data was late on at least 3 mornings in the last 14 days."
+msgstr "Son 14 günde en az 3 sabah hava verisinin bir kısmı geç geldi."
+
+msgid "Weather data late on %(count)s mornings in the last 14 days"
+msgstr "Son 14 günde %(count)s sabah hava verisi geç geldi"
+
+msgid "Weather data from another grid cell"
+msgstr "Hava verisi başka bir ızgara hücresinden"
+
+msgid "The weather service now answers this plant's location from a different grid cell than before. Stored data stays as it is and forecasts continue."
+msgstr "Hava servisi bu santralin konumunu artık öncekinden farklı bir ızgara hücresinden yanıtlıyor. Kayıtlı veri olduğu gibi kalır, tahminler sürer."
+
+msgid "%(model)s: since the run of %(run)s UTC"
+msgstr "%(model)s: %(run)s UTC yayınından beri"
+
+msgid "%(model)s: height changed since the run of %(run)s UTC"
+msgstr "%(model)s: %(run)s UTC yayınından beri rakım değişti"
+
+msgid "Choose up to %(days)s day."
+msgid_plural "Choose up to %(days)s days."
+msgstr[0] "En çok %(days)s gün seçebilirsiniz."
+msgstr[1] "En çok %(days)s gün seçebilirsiniz."

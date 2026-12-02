@@ -177,23 +177,12 @@ def test_daily_reconciliation_preserves_acquisitions_and_history(
 
 
 def test_scheduler_respects_slots_and_rejects_naive_time(monkeypatch: pytest.MonkeyPatch) -> None:
-    system, plant, linked = connected(monkeypatch)
+    _, plant, linked = connected(monkeypatch)
     with pytest.raises(ValidationError, match="aware timestamp"):
         enqueue_due_epias_jobs(now=NOW.replace(tzinfo=None))
     with pytest.raises(ValidationError, match="aware timestamp"):
         claim_epias_job(1, NOW.replace(tzinfo=None))
     assert enqueue_due_epias_jobs(now=NOW - timedelta(hours=2)) == []
-    schedule = CollectionSchedule.objects.create(
-        region=system.region, enabled=False, times=["16:00"], effective_from=NOW
-    )
-    assert enqueue_due_epias_jobs(now=NOW + timedelta(days=1)) == []
-    schedule.enabled = True
-    schedule.times = ["18:00", "16:00"]
-    schedule.effective_from = NOW + timedelta(days=2)
-    schedule.save()
-    assert enqueue_due_epias_jobs(now=NOW + timedelta(days=1)) == []
-    schedule.effective_from = NOW - timedelta(days=1)
-    schedule.save()
     EpiasConnection.objects.filter(pk=linked.pk).update(updated_at=NOW + timedelta(days=2))
     assert enqueue_due_epias_jobs(now=NOW + timedelta(days=1)) == []
     EpiasConnection.objects.filter(pk=linked.pk).update(updated_at=NOW)

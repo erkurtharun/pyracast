@@ -4,7 +4,6 @@ import pytest
 from django.utils import timezone
 
 from pyracast.forecast_method.contract import Member
-from pyracast.forecasts.models import CollectionSchedule
 from pyracast.hosted_weather.models import HostedRun
 from pyracast.plants.models import MethodIssue, MethodIssueOrigin, Plant, PlantMethodFacts
 from tests.support.domain import System
@@ -12,19 +11,15 @@ from tests.support.method_issues import VERSION, enroll, neutral_plant
 
 NOW = datetime(2026, 12, 1, 10, tzinfo=UTC)
 DAY = date(2026, 11, 24)
-TIMES = ("08:50", "09:50")
-SLOT = datetime(2026, 11, 23, 6, 50, tzinfo=UTC)
+TIMES = ("08:40",)
+SLOT = datetime(2026, 11, 23, 5, 40, tzinfo=UTC)
 
 
 def retrospective_plant(
-    monkeypatch: pytest.MonkeyPatch, *, times: tuple[str, ...] = TIMES
+    monkeypatch: pytest.MonkeyPatch,
 ) -> tuple[System, Plant, PlantMethodFacts]:
     system, plant = neutral_plant(monkeypatch)
     facts = enroll(system, plant, monkeypatch, at=NOW)
-    CollectionSchedule.objects.update_or_create(
-        region=system.region,
-        defaults={"times": list(times), "enabled": True, "effective_from": NOW},
-    )
     plant.refresh_from_db()
     monkeypatch.setattr(timezone, "now", lambda: NOW)
     return system, plant, facts

@@ -576,7 +576,10 @@ def test_location_review_shows_the_distance_of_the_move_and_a_time_zone_change()
     client, _ = verified_admin()
     page = client.get(reverse("admin:workspace_plant", args=(system.region.pk,))).content
     assert b"139.7 km" in page
-    assert b"The time zone changes" in page
+    assert (
+        b"The time zone changes from Europe/Istanbul to UTC: plant days "
+        b"and forecast email send times follow the new time zone." in page
+    )
 
 
 def test_a_location_review_within_the_same_zone_states_no_time_zone_change() -> None:

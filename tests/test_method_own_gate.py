@@ -11,13 +11,12 @@ from dramatiq import Message
 from dramatiq.brokers.stub import StubBroker
 
 from pyracast.forecasts.models import CollectionJob, CollectionSchedule
-from pyracast.forecasts.timing import update_timing
 from pyracast.method_forecasts.models import MethodSlotJob
 from pyracast.method_forecasts.runtime import Scope, _claim, deliver_method_issue
 from pyracast.method_forecasts.scheduler import dispatch_method_issues
 from pyracast.orchestration.kinds import METHOD_ISSUE, register_actors
 from pyracast.plants.models import MethodIssue, Plant
-from pyracast.regions.models import Region, approved_at_current_revision
+from pyracast.regions.models import Region
 from pyracast.trash import trash_region
 from tests.support.domain import NOW, System
 from tests.support.method_issues import (
@@ -236,52 +235,6 @@ def test_claim_rechecks_approval_and_the_morning_clock(
             0,
         )
     assert not MethodIssue.objects.exists()
-
-
-@pytest.mark.parametrize("state", ["approved", "pending", "suspended", "moved", "trashed", "off"])
-def test_update_timing_follows_active_approval_and_the_schedule(
-    scheduled_plant: tuple[System, Plant, CollectionSchedule], state: str
-) -> None:
-    system, _, schedule = scheduled_plant
-    regions = Region.objects.filter(pk=system.region.pk)
-    if state == "pending":
-        regions.update(status=state, approved_binding=None)
-    elif state == "suspended":
-        regions.update(status=state)
-    elif state == "moved":
-        regions.update(revision=F("revision") + 1)
-    elif state == "trashed":
-        trash_region(system.member, system.tenant.pk, system.region.pk)
-    elif state == "off":
-        schedule.enabled = False
-        schedule.save(update_fields=("enabled",))
-    region = regions.select_related("approved_binding").get()
-    eligible = regions.active().filter(approved_at_current_revision()).exists() and schedule.enabled
-    assert (update_timing(region, schedule) is not None) == eligible
-
-
-def test_update_timing_uses_the_saved_clocks_without_a_quota_cut(
-    scheduled_plant: tuple[System, Plant, CollectionSchedule],
-) -> None:
-    system, _, schedule = scheduled_plant
-    region = Region.objects.select_related("approved_binding").get(pk=system.region.pk)
-    type(system.account).objects.filter(pk=system.account.pk).update(daily_quota=1)
-    approval = CollectionJob.objects.get(binding=system.binding, endpoint="forecasts")
-    timing = update_timing(region, None)
-    assert timing is not None
-    assert (timing.times, timing.effective_from, timing.first_job_id) == (
-        ("16:00",),
-        approval.scheduled_for,
-        approval.pk,
-    )
-    schedule.effective_from = approval.scheduled_for - timedelta(seconds=1)
-    timing = update_timing(region, schedule)
-    assert timing is not None
-    assert (timing.times, timing.effective_from) == (TIMES, approval.scheduled_for)
-    schedule.effective_from = approval.scheduled_for + timedelta(seconds=1)
-    timing = update_timing(region, schedule)
-    assert timing is not None
-    assert (timing.times, timing.effective_from) == (TIMES, schedule.effective_from)
 
 
 @pytest.mark.parametrize("count", [1, 3])

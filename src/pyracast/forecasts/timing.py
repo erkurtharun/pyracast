@@ -4,7 +4,7 @@ from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from django.conf import settings
-from django.db.models import QuerySet
+from django.db.models import OuterRef, QuerySet, Subquery
 
 from pyracast.collection_window import SLOT_SEARCH_DAYS
 from pyracast.connections.currency import region_is_current
@@ -53,6 +53,12 @@ def approval_job(binding_id: int) -> tuple[int, datetime] | None:
         .filter(binding_id=binding_id)
         .values_list("pk", "scheduled_for")
         .first()
+    )
+
+
+def approval_job_time(binding: OuterRef) -> Subquery:
+    return Subquery(
+        _forecast_jobs_by_creation().filter(binding_id=binding).values("scheduled_for")[:1]
     )
 
 
@@ -115,13 +121,6 @@ def _timing(binding: SiteBinding, schedule: CollectionSchedule | None) -> Foreca
         max(first_slot, schedule.effective_from) if schedule is not None else first_slot
     )
     return ForecastTiming(tuple(times), effective_from, first_job_id)
-
-
-def update_timing(region: Region, schedule: CollectionSchedule | None) -> ForecastTiming | None:
-    binding = region.approved_binding
-    if binding is None or not region_is_current(binding, region):
-        return None
-    return _timing(binding, schedule)
 
 
 def update_start(region: Region) -> datetime | None:

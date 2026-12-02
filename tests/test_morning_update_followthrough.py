@@ -8,6 +8,7 @@ from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
 
+from pyracast.accounts.models import UserLanguagePreference
 from pyracast.forecasts.models import CollectionJob, CollectionSchedule, DispatcherPhase
 from pyracast.metering.jobs import _current, claim_epias_job
 from pyracast.metering.models import EpiasCollectionJob
@@ -148,12 +149,17 @@ def test_a_customer_time_does_not_open_a_quiet_window(monkeypatch: pytest.Monkey
     assert not in_update_window(REFERENCE.replace(hour=8, minute=35))
 
 
+@pytest.mark.parametrize("initial", [False, True])
 def test_a_paused_forecast_schedule_does_not_stop_the_nightly_meter(
     monkeypatch: pytest.MonkeyPatch,
+    initial: bool,
 ) -> None:
     system, _, meter = connected(monkeypatch)
     schedule(system, ["08:50"], enabled=False)
-    ids = enqueue_connection(meter, NEXT_NIGHT)
+    if initial:
+        type(meter).objects.filter(pk=meter.pk).update(updated_at=NEXT_NIGHT)
+        meter.updated_at = NEXT_NIGHT
+    ids = enqueue_connection(meter, NEXT_NIGHT, initial=initial)
     assert ids
     job = EpiasCollectionJob.objects.get(
         pk__in=ids, target_date=NEXT_NIGHT.date() - timedelta(days=1)
@@ -343,7 +349,7 @@ def test_the_missing_forecast_reason_keeps_its_day_after_plant_midnight(
     at = REFERENCE.replace(hour=21, minute=10)
     healthy_at(system, at)
     monkeypatch.setattr(timezone, "now", lambda: at)
-    client, _ = verified_admin()
+    client, admin = verified_admin()
 
     answering_broker(monkeypatch)
     overview = client.get("/admin/")
@@ -354,6 +360,9 @@ def test_the_missing_forecast_reason_keeps_its_day_after_plant_midnight(
     assert b'href="?issue=tomorrow_missing"' in response.content
     html = response.content.decode()
     assert html.index(">Plant</th>") < html.index(">Why listed</th>") < html.index(">Review</th>")
+    UserLanguagePreference.objects.create(user=admin, language="tr")
+    translated = client.get("/admin/plants/", {"issue": "tomorrow_missing"}).content.decode()
+    assert "4 Ara için tahmin yok. Beklenen güncelleme: 3 Ara 2026, 08:40 +03" in translated
 
 
 def test_the_console_explains_the_consequences_of_a_move_to_an_unqualified_zone(
@@ -386,8 +395,6 @@ def test_the_console_explains_the_consequences_of_a_move_to_an_unqualified_zone(
 def test_repeated_late_weather_is_listed_for_review_in_turkish(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from pyracast.accounts.models import UserLanguagePreference
-
     system, plant = neutral_plant(monkeypatch)
     facts = enroll(system, plant, monkeypatch, at=REFERENCE - timedelta(days=4))
     issue_yesterday(facts)
@@ -485,21 +492,26 @@ def test_grid_cell_changes_use_each_plant_point_and_expire(
     )
     monkeypatch.setattr(timezone, "now", lambda: REFERENCE)
     client, _ = verified_admin()
+    url = "/admin/plants/"
+    issue = {"issue": "weather_grid_cell_changed"}
+    assert client.get(url, issue).status_code == 200
 
     with CaptureQueriesContext(connection) as initial:
         report = delivery_health(REFERENCE)
+        page = client.get(url, issue)
     for days in range(2, 6):
         earlier = run_at - timedelta(days=days)
         held_run(earlier, fetched_at=earlier + timedelta(hours=1))
     with CaptureQueriesContext(connection) as scaled:
         assert delivery_health(REFERENCE).counts == report.counts
+        response = client.get(url, issue)
 
     changed = kind in ("changed", "height")
     assert report.counts["weather_grid_cell_changed"] == int(changed)
     assert "weather_grid_cell_changed" not in report.alarms
     assert len(scaled) == len(initial)
-    response = client.get("/admin/plants/", {"issue": "weather_grid_cell_changed"})
     assert [row.id for row in response.context["plants"]] == ([plant.region_id] if changed else [])
+    assert page.context["plants"] == response.context["plants"]
     if changed:
         phrase = b"height changed since the run of" if kind == "height" else b"since the run of"
         assert phrase in response.content
