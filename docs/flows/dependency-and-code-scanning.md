@@ -12,7 +12,7 @@ GitHub Actions runs the scans: CI on every push to `main`, a ready pull request 
 - `.github/workflows/release.yml` job `scan`: downloads the CI image archives, verifies and loads them and runs `deploy/scan-images.sh` again before job `deploy` authenticates to the cloud. Job `authorize` (`deploy/release_authorization.py`) accepts a CI run only when its `CI result` job succeeded.
 - `.github/workflows/image-rescan.yml` job `rescan` ("Image rescan", daily and on dispatch): with the repository variable `GCP_IMAGE_RESCAN` (Terraform's `image_rescan_setting`, read by `deploy/image_rescan.py`) it logs in to the registry with a read-only workload identity and scans the five deployed `production` images; without it, it rebuilds the five images from `main` and scans those.
 - `.github/dependabot.yml`: six monthly ecosystems (uv, github-actions, docker with five directories, gomod, terraform, npm), each with a cooldown (5 days; 14 for uv and npm majors), groups for uv, npm and actions, and ignores for the `python` and `node` base-image majors (python minors too), `uv-build`, `typescript` 6 and later, and `pika` 1.5 and later (also capped in `pyproject.toml`), because pika 1.5 deprecates the `BlockingConnection` that Dramatiq calls; the ignore and the cap are lifted once a Dramatiq release no longer calls it.
-- The `static` job runs Ruff with the Bandit rules (`S` in `pyproject.toml`, `S101` allowed in tests).
+- Python part 1 runs Ruff with the Bandit rules (`S` in `pyproject.toml`, `S101` allowed in tests).
 - Qodana is local-only (no workflow, script or hook runs it): `qodana scan --config qodana.yaml` for Python and `qodana scan --only-directory web --config qodana-js.yaml` for `web/`, both native, both failing on a critical or high finding, with `QODANA_TOKEN` in the environment. The web configuration adds the defect inspections that ESLint, the type check and knip do not cover; layout and naming stay with the formatter and ESLint. A developer runs the README `pip-audit` commands or `bash deploy/scan-images.sh BACKEND_IMAGE WEB_IMAGE GATEWAY_IMAGE POSTGRES_IMAGE RABBITMQ_IMAGE`.
 
 ## Sequence
@@ -20,9 +20,8 @@ GitHub Actions runs the scans: CI on every push to `main`, a ready pull request 
 ```mermaid
 flowchart TD
   trig["push, ready pull request, dispatch"] --> aud["audit on slim: pip-audit and npm audit"]
-  trig --> ver["static: check.py incl. Ruff S rules"]
   trig --> web["Web parts and coverage closer"]
-  trig --> py["Python parts and coverage closer"]
+  trig --> py["Python parts and coverage closer. Part 1 runs Ruff S rules."]
   trig --> dep["deployment: build 5 images, load, scan"]
   dbot["Dependabot monthly"] -->|"opens PR"| trig
   cq["codeql.yml: main push, ready PR, weekly"] --> cqa["analyze per language, results to code scanning"]
@@ -36,6 +35,7 @@ flowchart TD
   aud --> ok["CI result green"]
   chk --> ok
   qg --> ok
+  py --> ok
   web --> ok
   ok -->|"workflow_run or early dispatch, GCP_DEPLOY_ENABLED"| auth["Release authorize: CI result job success"]
   auth --> rs["scan: download, verify and load CI archives, scan-images.sh"]

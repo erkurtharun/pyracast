@@ -19,7 +19,7 @@
         "test:integration": "playwright test --config playwright.integration.config.ts",
         "test:production": "playwright test --config playwright.production.config.ts",
         "test:coverage": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON testing/run-coverage.mjs",
-        "test:coverage:merge": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON testing/run-coverage.mjs --merge",
+        "test:coverage-combine": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON testing/combine-parts.mjs",
         "budget": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON testing/check-bundle-budget.mjs",
         "knip": "knip",
         "check:static": "npm run format:check && npm run lint && npm run typecheck && npm run knip && npm run build && npm run budget",

@@ -322,35 +322,3 @@ function mergeFile(
         ...tables(records, statistics),
     };
 }
-
-export function mergeScriptRecords(parts: ScriptRecords[]): ScriptRecords {
-    const sources = new Map<string, Map<string, FileCoverage[]>>();
-    for (const part of parts) {
-        for (const [source, scripts] of Object.entries(part)) {
-            const merged =
-                sources.get(source) ?? new Map<string, FileCoverage[]>();
-            sources.set(source, merged);
-            for (const [script, record] of Object.entries(scripts)) {
-                const previous = merged.get(script) ?? [];
-                previous.push(record);
-                merged.set(script, previous);
-            }
-        }
-    }
-    return Object.fromEntries(
-        [...sources].map(([source, scripts]) => [
-            source,
-            Object.fromEntries(
-                [...scripts].map(([script, records]) => [
-                    script,
-                    records.length === 1
-                        ? records[0]!
-                        : mergeFile(source, records, {
-                              unitedOnEqualRanges: { functions: 0, groups: 0 },
-                              armsSomeRecordLacks: 0,
-                          }),
-                ]),
-            ),
-        ]),
-    );
-}

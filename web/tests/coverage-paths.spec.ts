@@ -46,11 +46,8 @@ import {
 } from "../testing/coverage-options";
 import { coverageFigures } from "../testing/coverage-floor";
 import CoverageReporter from "../testing/coverage-reporter";
-import {
-    finalizeCoverage,
-    mergeEvidence,
-    scriptRecords,
-} from "../testing/merge-coverage";
+import { scriptRecords } from "../testing/merge-coverage";
+import type { FullConfig, Suite } from "@playwright/test/reporter";
 import {
     ingestServerSnapshot,
     runSnapshot,
@@ -1122,7 +1119,7 @@ test("the report adds each side's mapped execution and keeps the baseline for wh
     });
 });
 
-const coverageIdentity = { sha: "a".repeat(40), runId: "711", buildId: "48" };
+const coverageIdentity = { sha: "a".repeat(40), runId: "711" };
 
 test("a test part records coverage below the floor without judging it", async () => {
     await inCheckout(
@@ -1134,56 +1131,58 @@ test("a test part records coverage below the floor without judging it", async ()
             await ingestServerSnapshot(serverBuild(web));
             await addBrowserCoverage([sharedScript()]);
             const part = { ...coverageIdentity, index: 1, count: 3 };
-            await quietly(() => new CoverageReporter({ part }).onEnd());
-            expect(existsSync("coverage/part.json")).toBe(true);
+            const reporter = new CoverageReporter({ part });
+            reporter.onBegin(
+                {} as FullConfig,
+                {
+                    allTests: () => [
+                        {
+                            id: "test-id",
+                            results: [{ status: "passed" }],
+                            outcome: () => "expected",
+                        },
+                    ],
+                } as unknown as Suite,
+            );
+            await quietly(() => reporter.onEnd());
+            const evidence = JSON.parse(
+                readFileSync("coverage/part.json", "utf8"),
+            );
+            expect(evidence.identity).toEqual(part);
+            expect(evidence.results).toEqual([
+                { id: "test-id", outcome: "expected" },
+            ]);
+            expect(
+                Object.keys(evidence.browser["web/src/lib/shared.ts"])[0],
+            ).toMatch(/^1\//);
+            expect(Object.keys(evidence.server).length).toBeGreaterThan(0);
+            expect(Object.keys(evidence.baseline)).toContain(
+                "web/src/lib/unmapped.ts",
+            );
             expect(existsSync("coverage/lcov.info")).toBe(false);
         },
     );
 });
 
-test("only the whole suite's browser and server coverage is judged at the floor", async () => {
-    await inCheckout(
-        {
-            "src/lib/shared.ts": authored["src/lib/shared.ts"],
-            "src/app/layout.tsx": authored["src/app/layout.tsx"],
-            "coverage-floor.json": '{"lines":100,"branches":0,"functions":0}',
-        },
-        async (web) => {
-            await ingestServerSnapshot(serverBuild(web));
-            await addBrowserCoverage([sharedScript()]);
-            const browser = await scriptRecords(browserCoverage());
-            const server = await scriptRecords(serverCoverage());
-            const parts = [
-                { browser, server: {} },
-                { browser: {}, server },
-                { browser, server: {} },
-            ].map((records, index) => ({
-                ...records,
-                identity: { ...coverageIdentity, index: index + 1, count: 3 },
-                uncountedScripts: [],
-            }));
-
-            await finalizeCoverage(mergeEvidence(parts, coverageIdentity));
-            expect(
-                coverageFigures(readFileSync("coverage/lcov.info", "utf8"))
-                    .lines,
-            ).toBe(100);
-
-            const sharedOnly = Object.fromEntries(
-                Object.entries(server).filter(([source]) =>
-                    source.endsWith("/shared.ts"),
-                ),
-            );
-            const incomplete = parts.map((part) => ({
-                ...part,
-                server: part.identity.index === 2 ? sharedOnly : {},
-            }));
+for (const idle of ["browser", "Next server"] as const) {
+    test(`a test part refuses to publish when the ${idle} is idle`, async () => {
+        await inCheckout(authored, async (web) => {
+            if (idle === "browser")
+                await ingestServerSnapshot(serverBuild(web));
+            else {
+                serverBuild(web);
+                await addBrowserCoverage([sharedScript()]);
+            }
+            const part = { ...coverageIdentity, index: 1, count: 2 };
             await expect(
-                finalizeCoverage(mergeEvidence(incomplete, coverageIdentity)),
-            ).rejects.toThrow("Frontend coverage fell");
-        },
-    );
-});
+                new CoverageReporter({ part }).onEnd(),
+            ).rejects.toThrow(
+                `No mapped execution of an authored source in the coverage of: ${idle}`,
+            );
+            expect(existsSync("coverage/part.json")).toBe(false);
+        });
+    });
+}
 
 const consolePath = "src/pyracast/regions/static/pyracast";
 const sampleKey = `${consolePath}/admin-sample.js`;
@@ -2373,9 +2372,19 @@ const testing = path.resolve("testing");
 const lockModule = path.join(testing, "coverage-lock.mjs");
 const serverSettings = pathToFileURL(path.resolve("tests/support/server.ts"));
 
-function wrapperRun(web: string, args: string[], lockPort: number) {
+function wrapperRun(
+    web: string,
+    args: string[],
+    lockPort: number,
+    entry = "run-coverage.mjs",
+) {
     mkdirSync(path.join(web, "testing"), { recursive: true });
-    for (const script of ["run-coverage.mjs", "coverage-lock.mjs"])
+    for (const script of [
+        "run-coverage.mjs",
+        "coverage-lock.mjs",
+        "coverage-shard.ts",
+        "combine-parts.mjs",
+    ])
         copyFileSync(
             path.join(testing, script),
             path.join(web, "testing", script),
@@ -2391,7 +2400,7 @@ function wrapperRun(web: string, args: string[], lockPort: number) {
     }
     const result = spawnSync(
         process.execPath,
-        [path.join(web, "testing", "run-coverage.mjs"), ...args],
+        [path.join(web, "testing", entry), ...args],
         { encoding: "utf8" },
     );
     const kept = ["coverage", ".next-coverage"].every((directory) =>
@@ -2427,6 +2436,17 @@ test("the coverage wrapper refuses to run while its port is held and leaves no l
                 `Port ${port} on 127.0.0.1 is taken: another coverage run on this machine holds it`,
             );
             expect(refused.kept).toBe(true);
+            const combine = wrapperRun(
+                web,
+                ["parts"],
+                port,
+                "combine-parts.mjs",
+            );
+            expect(combine.status).toBe(1);
+            expect(combine.stderr).toContain(
+                `Another coverage process holds port ${port}`,
+            );
+            expect(combine.kept).toBe(true);
         } finally {
             await closed(holder);
         }

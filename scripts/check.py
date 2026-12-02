@@ -12,23 +12,22 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import psutil
+from coverage import CoverageData
 
 if TYPE_CHECKING or __package__:
     from scripts.pytest_shard import (
         DURATIONS,
+        downloaded_shards,
         finish_shard,
-        newest_shards,
         parse_shard,
-        read_manifest,
         validate_shards,
     )
 else:
     from pytest_shard import (
         DURATIONS,
+        downloaded_shards,
         finish_shard,
-        newest_shards,
         parse_shard,
-        read_manifest,
         validate_shards,
     )
 
@@ -64,30 +63,24 @@ def arguments(argv: list[str] | None) -> tuple[argparse.Namespace, list[str]]:
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--shard")
     mode.add_argument("--combine-shards", type=Path)
-    mode.add_argument("--collect-tests", type=Path)
     mode.add_argument("--changed-coverage", action="store_true")
-    parser.add_argument("--collection", type=Path)
     parser.add_argument("--base")
     parser.add_argument("--shard-output", type=Path)
     scope = parser.add_mutually_exclusive_group()
     scope.add_argument("--static-only", action="store_true", help="skip pytest")
     scope.add_argument("--tests-only", action="store_true", help="run only pytest")
     args = parser.parse_args(argv[:split])
-    if (args.combine_shards or args.collect_tests) and (
-        args.static_only or args.tests_only or pytest_arguments
-    ):
-        parser.error("Collection and combine take no stage selection or pytest arguments")
-    if bool(args.combine_shards) != bool(args.collection):
-        parser.error("--combine-shards and --collection must be used together")
+    if args.combine_shards and (args.static_only or args.tests_only or pytest_arguments):
+        parser.error("--combine-shards takes no stage selection or pytest arguments")
     if args.changed_coverage and (
         args.static_only
         or args.tests_only
-        or not pytest_arguments
-        or pytest_arguments[0].startswith("-")
-    ):
-        parser.error(
-            "--changed-coverage requires pytest arguments after -- starting with a test path"
+        or not any(
+            not value.startswith("-") and Path(value.split("::", 1)[0]).exists()
+            for value in pytest_arguments
         )
+    ):
+        parser.error("--changed-coverage requires pytest arguments after -- naming a test path")
     if args.base and not args.changed_coverage:
         parser.error("--base requires --changed-coverage")
     if args.static_only and (args.shard or pytest_arguments):
@@ -151,6 +144,15 @@ def static_stages(root: Path) -> list[Stage]:
     ]
 
 
+def pytest_addopts_without_reports(settings: dict[str, Any]) -> str:
+    options = [
+        option
+        for option in settings["tool"]["pytest"]["addopts"]
+        if not option.startswith("--cov-report")
+    ]
+    return f"addopts={shlex.join(options)}"
+
+
 def pytest_stage(
     args: argparse.Namespace,
     settings: dict[str, Any],
@@ -167,11 +169,6 @@ def pytest_stage(
             f"--cov-fail-under={coverage_floor}",
         ]
         return "pytest", [*command, *pytest_arguments]
-    options = [
-        option
-        for option in settings["tool"]["pytest"]["addopts"]
-        if not option.startswith("--cov-report")
-    ]
     # Partial measurements are gated only after every shard is combined at the shared floor.
     command = [
         sys.executable,
@@ -182,7 +179,7 @@ def pytest_stage(
         "-n",
         "auto",
         "-o",
-        f"addopts={shlex.join(options)}",
+        pytest_addopts_without_reports(settings),
         "--cov-report=",
         "--cov-fail-under=0",
     ]
@@ -229,29 +226,44 @@ def collect_tests(output: Path, root: Path, environment: dict[str, str]) -> int:
     )
 
 
-def combine_shards(
-    artifacts: Path, inventory: Path, floor: int, root: Path, environment: dict[str, str]
-) -> int:
+def combine_shards(artifacts: Path, floor: int, root: Path, environment: dict[str, str]) -> int:
+    durations = root / DURATIONS
     try:
         (root / "coverage.xml").unlink(missing_ok=True)
-        outputs = newest_shards(artifacts.resolve())
-        files = validate_shards(outputs, durations=root / DURATIONS)
-        collected = read_manifest(outputs[0] / "manifest.json")["collected"]
-        if json.loads(inventory.read_text(encoding="utf-8")) != collected:
-            raise ValueError("Test results do not match the static collection")
+        outputs = downloaded_shards(artifacts.resolve())
+        with tempfile.TemporaryDirectory() as temporary:
+            inventory = Path(temporary) / "inventory.json"
+            if collect_tests(inventory, root, environment):
+                return 2
+            expected: object = json.loads(inventory.read_text(encoding="utf-8"))
+        if not isinstance(expected, list) or not all(isinstance(node, str) for node in expected):
+            raise ValueError("Invalid independent test collection")
+        evidence = validate_shards(outputs, durations=durations, inventory=expected)
     except (ValueError, OSError) as error:
         print(f"Invalid test shards: {error}", file=sys.stderr)
         return 2
     coverage = [sys.executable, "-m", "coverage"]
-    return run_stages(
+    if result := run_stages(
         [
-            ("coverage combine", [*coverage, "combine", "--keep", *map(str, files)]),
+            ("coverage combine", [*coverage, "combine", "--keep", *map(str, evidence.files)]),
             ("coverage report", [*coverage, "report", f"--fail-under={floor}"]),
             ("coverage xml", [*coverage, "xml"]),
         ],
         root,
         environment,
+    ):
+        return result
+    first_part_extra = (
+        json.loads(durations.read_text(encoding="utf-8")).get("first_part_extra", 0)
+        if durations.is_file()
+        else 0
     )
+    for filename, content in (
+        ("test-results.json", dict(sorted(evidence.results.items()))),
+        ("test-durations.json", evidence.durations(first_part_extra)),
+    ):
+        (root / filename).write_text(json.dumps(content, indent=2) + "\n", encoding="utf-8")
+    return 0
 
 
 def changed_python_files(
@@ -280,10 +292,11 @@ def changed_python_files(
 def changed_coverage(
     root: Path,
     base: str,
-    coverage: dict[str, Any],
+    settings: dict[str, Any],
     pytest_arguments: list[str],
     environment: dict[str, str],
 ) -> int:
+    coverage = settings["tool"]["coverage"]
     try:
         files = changed_python_files(root, base, coverage["run"]["source"], environment)
     except (OSError, ValueError) as error:
@@ -291,30 +304,46 @@ def changed_coverage(
         return 2
     if not files:
         print("No changed Python files under the coverage source.", flush=True)
-        test = [sys.executable, "-m", "pytest", "--no-cov", *pytest_arguments]
+        test = [sys.executable, "-m", "pytest", "-n", "auto", "--no-cov", *pytest_arguments]
         return run_stages([CATALOGS, ("pytest", test)], root, environment)
     test = [
         sys.executable,
         "-m",
         "pytest",
+        "-n",
+        "auto",
+        "-o",
+        pytest_addopts_without_reports(settings),
         "--cov-report=",
         "--cov-fail-under=0",
         *pytest_arguments,
     ]
     floor = coverage["report"]["fail_under"]
-    report = [
-        sys.executable,
-        "-m",
-        "coverage",
-        "report",
-        f"--fail-under={floor}",
-        f"--include={','.join(files)}",
-    ]
     with tempfile.TemporaryDirectory() as temporary:
-        environment = environment | {"COVERAGE_FILE": str(Path(temporary) / "changed.dat")}
+        data_file = Path(temporary) / "changed.dat"
+        environment = environment | {"COVERAGE_FILE": str(data_file)}
         if result := run_stages([CATALOGS, ("pytest", test)], root, environment):
             return result
-        return int(bool(run_stages([("changed coverage", report)], root, environment)))
+        data = CoverageData(basename=str(data_file), read_only=True)
+        try:
+            data.read()
+            measured = {(root / name).resolve(): name for name in data.measured_files()}
+        finally:
+            data.close(force=True)
+        selected = {name: measured.get((root / name).resolve()) for name in files}
+        missing = [name for name, measured_name in selected.items() if measured_name is None]
+        for name in missing:
+            print(f"{name}: 0% (no measured coverage)", flush=True)
+        report = [
+            sys.executable,
+            "-m",
+            "coverage",
+            "report",
+            f"--fail-under={floor}",
+            *(measured_name or str(Path(name)) for name, measured_name in selected.items()),
+        ]
+        result = run_stages([("changed coverage", report)], root, environment)
+        return int(bool(result or missing))
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -326,13 +355,7 @@ def main(argv: list[str] | None = None) -> int:
     coverage_floor = coverage["report"]["fail_under"]
     environment = os.environ.copy()
     if args.combine_shards:
-        return combine_shards(
-            args.combine_shards, args.collection, coverage_floor, root, environment
-        )
-    if args.collect_tests:
-        return collect_tests(args.collect_tests, root, environment)
-    if args.changed_coverage:
-        return changed_coverage(root, args.base or "main", coverage, pytest_arguments, environment)
+        return combine_shards(args.combine_shards, coverage_floor, root, environment)
     if not args.static_only:
         try:
             environment[XDIST_WORKERS] = xdist_workers(environment)
@@ -340,6 +363,10 @@ def main(argv: list[str] | None = None) -> int:
             print(error, file=sys.stderr)
             return 2
         print(f"pytest-xdist workers: {environment[XDIST_WORKERS]}", flush=True)
+    if args.changed_coverage:
+        return changed_coverage(
+            root, args.base or "origin/main", settings, pytest_arguments, environment
+        )
     try:
         stages = [] if args.tests_only else static_stages(root)
     except FileNotFoundError as error:

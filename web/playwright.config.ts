@@ -13,8 +13,6 @@ const part = coverage && shard ? partIdentity(shard) : undefined;
 const reporter: PlaywrightTestConfig["reporter"] = coverage
     ? [["list"], ["./testing/coverage-reporter.ts", { part }]]
     : "list";
-if (part && Array.isArray(reporter))
-    reporter.push(["blob", { outputDir: "coverage/blob" }]);
 export default defineConfig({
     testDir: "./tests",
     fullyParallel: true,

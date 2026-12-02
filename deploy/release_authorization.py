@@ -20,18 +20,14 @@ STOP_JOB = "Stop the pull request run"
 # A run of main skips these jobs when the merged pull request's run passed them on its tree.
 PROVEN_JOBS = frozenset(
     {
-        "Static checks and builds",
-        "Python coverage and test inventory",
-        "Web coverage and test inventory",
-        "Browser scenarios (ubuntu-latest)",
+        "Python coverage",
+        "Web coverage",
         "Scientific (ubuntu-latest)",
     }
 )
-PARTED_SUITES = ("Python tests", "Web tests")
-SKIPPED_PARTS_SUFFIX = " (${{ matrix.part }}/${{ strategy.job-total }})"
 PR_REQUIRED_JOBS = PROVEN_JOBS | {
     IMAGE_JOB,
-    "Find another run of this tree",
+    "Check each tree once",
     "Web production build (ubuntu-latest)",
     "Dependency audit",
     SONAR_JOB,
@@ -217,11 +213,10 @@ def _proof_of_skipped_jobs(
         [job["conclusion"] for job in facts["jobs"] if job["name"] == name]
         for name in sorted(PROVEN_JOBS)
     ]
-    conclusions.extend([_parted_result(facts["jobs"], suite)] for suite in PARTED_SUITES)
     if all(found == ["success"] for found in conclusions):
         return None
     if not all(found in (["success"], ["skipped"]) for found in conclusions):
-        suites = ", ".join(sorted(PROVEN_JOBS.union(PARTED_SUITES)))
+        suites = ", ".join(sorted(PROVEN_JOBS))
         raise RefusedError(f"CI run {run['id']} did not end each of {suites} once")
     if run["event"] != "push":
         raise RefusedError(f"Only a push to main may skip suites in CI run {run['id']}")
@@ -269,31 +264,11 @@ def _skippable(proof: Mapping[str, Any]) -> frozenset[str]:
 
 def _passed_every_job(jobs: Sequence[Mapping[str, Any]], skippable: Collection[str]) -> bool:
     names = [job["name"] for job in jobs]
-    return (
-        all(names.count(name) == 1 for name in PR_REQUIRED_JOBS)
-        and all(_parted_result(jobs, suite) == "success" for suite in PARTED_SUITES)
-        and all(
-            job["conclusion"] == "success"
-            or (job["conclusion"] == "skipped" and job["name"] in skippable)
-            for job in jobs
-        )
-    )
-
-
-def _parted_result(jobs: Sequence[Mapping[str, Any]], suite: str) -> str | None:
-    matching = [
-        (job["name"], job["conclusion"])
+    return all(names.count(name) == 1 for name in PR_REQUIRED_JOBS) and all(
+        job["conclusion"] == "success"
+        or (job["conclusion"] == "skipped" and job["name"] in skippable)
         for job in jobs
-        if job["name"] == suite or job["name"].startswith(f"{suite} (")
-    ]
-    if matching == [(suite + SKIPPED_PARTS_SUFFIX, "skipped")]:
-        return "skipped"
-    count = len(matching)
-    if count >= 2 and set(matching) == {
-        (f"{suite} ({part}/{count})", "success") for part in range(1, count + 1)
-    }:
-        return "success"
-    return None
+    )
 
 
 def _proof(proof: Mapping[str, Any], commit: Any, main: str) -> Proof:
@@ -571,7 +546,7 @@ def _prove(proof_path: Path, environ: Mapping[str, str], root: Path) -> int:
     _append(
         summary,
         f"CI run {proof.run} of pull request #{proof.pull_request} passed every job on this tree; "
-        f"{', '.join(sorted(PROVEN_JOBS | set(PARTED_SUITES)))} are not run again.",
+        f"{', '.join(sorted(PROVEN_JOBS))} are not run again.",
     )
     return 0
 

@@ -8,7 +8,12 @@ from tests.support.workflows import WORKFLOWS, ci_jobs, release_jobs, step, work
 SONAR = WORKFLOWS.parents[1] / "sonar-project.properties"
 UPLOAD = "actions/upload-artifact@"
 DOWNLOAD = "actions/download-artifact@"
-REPORTS = ("pytest-results-", "playwright-results-", "playwright-production-results-")
+REPORTS = (
+    "test-results",
+    "test-durations",
+    "playwright-results-",
+    "playwright-production-results-",
+)
 GUARD = "Require the artifacts the producing jobs uploaded"
 NEEDS_OUTPUT = re.compile(r"\$\{\{ needs\.(?P<job>[\w-]+)\.outputs\.(?P<key>[\w-]+) \}\}")
 ENV = re.compile(r"\$\{\{ env\.(?P<name>\w+) \}\}")
@@ -73,12 +78,12 @@ def test_every_uploaded_artifact_has_a_consumer_or_is_a_report() -> None:
             assert (source, identifier) == ("ci.yml", "deployment")
         elif name.startswith("pr-tested-"):
             assert (source, identifier) == ("ci.yml", "pr_tested")
-        elif name.startswith("pr-tree-"):
-            assert (source, identifier) == ("ci.yml", "duplicate_tree")
+        elif name.startswith("ci-tree-"):
+            assert (source, identifier) == ("ci.yml", "same_tree")
             assert "listArtifactsForRepo" in str(ci_jobs()[identifier]["steps"])
         elif name.startswith(("python-part-", "web-part-")):
             suite = name.split("-")[0]
-            assert (source, identifier) == ("ci.yml", f"{suite}_tests")
+            assert (source, identifier) == ("ci.yml", f"{suite}_part")
             assert any(
                 step["with"].get("pattern") == f"{suite}-part-*"
                 for step in downloads(ci_jobs()[f"{suite}_coverage"])
@@ -98,7 +103,7 @@ def test_every_ci_download_reads_the_artifact_ids_its_producers_uploaded() -> No
     jobs = ci_jobs()
     consumers = {identifier: job for identifier, job in jobs.items() if downloads(job)}
 
-    assert set(consumers) == {"sonar", "python_coverage", "web_tests", "web_coverage"}
+    assert set(consumers) == {"sonar", "python_coverage", "web_coverage"}
     for identifier, job in consumers.items():
         for download in downloads(job):
             options = download["with"]
@@ -161,12 +166,8 @@ def test_each_sonar_report_path_receives_the_report_its_producer_uploaded() -> N
 
 def test_no_consumer_derives_an_artifact_from_the_run_attempt() -> None:
     for identifier, job in ci_jobs().items():
-        for download in downloads(job):
-            assert "github.run_attempt" not in str(download), identifier
-            assert all(
-                "github.run_attempt" not in reference
-                for reference in artifact_references(job, download)
-            ), identifier
+        if downloads(job):
+            assert "github.run_attempt" not in str(job), identifier
 
 
 def test_only_the_closing_jobs_read_numbered_evidence_uploaded_by_successful_parts() -> None:
@@ -182,31 +183,17 @@ def test_only_the_closing_jobs_read_numbered_evidence_uploaded_by_successful_par
     assert patterns == {"python_coverage": "python-part-*", "web_coverage": "web-part-*"}
 
     for suite in ("python", "web"):
-        job = jobs[f"{suite}_tests"]
+        job = jobs[f"{suite}_part"]
         (evidence,) = [
             candidate
             for candidate in job["steps"]
             if uses(candidate, UPLOAD) and candidate["with"]["name"].startswith(f"{suite}-part-")
         ]
         assert evidence.get("if", "success()") in {"success()", "${{ success() }}"}
-        assert (
-            evidence["with"]["name"]
-            == f"{suite}-part-${{{{ matrix.part }}}}-${{{{ github.run_attempt }}}}"
-        )
+        assert evidence["with"]["name"] == f"{suite}-part-${{{{ matrix.part }}}}"
         assert evidence["with"]["if-no-files-found"] == "error"
-
-
-def test_the_web_parts_and_their_merge_read_the_same_coverage_build() -> None:
-    jobs = ci_jobs()
-    users = {
-        identifier
-        for identifier, job in jobs.items()
-        for download in downloads(job)
-        if "${{ needs.static.outputs.coverage-build }}" in artifact_references(job, download)
-    }
-
-    assert users == {"web_tests", "web_coverage"}
-    upload_behind(jobs["static"], "coverage-build")
+        assert evidence["with"]["overwrite"] is True
+        assert evidence["with"]["retention-days"] == 1
 
 
 def test_the_release_reads_the_attempt_from_the_image_artifact_name_ci_uploads() -> None:

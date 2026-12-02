@@ -9,17 +9,15 @@ SKIPPABLE = frozenset({"sonar"})
 PROOF_JOB = "merge_proof"
 PROVEN_JOBS = frozenset(
     {
-        "static",
-        "python_tests",
+        "python_part",
         "python_coverage",
-        "web_tests",
+        "web_part",
         "web_coverage",
-        "browser_scenarios",
         "scientific",
     }
 )
-REQUIRED = (
-    PROVEN_JOBS | SKIPPABLE | {PROOF_JOB, "deployment", "web_production", "audit", "duplicate_tree"}
+REQUIRED_JOBS = (
+    PROVEN_JOBS | SKIPPABLE | {PROOF_JOB, "deployment", "web_production", "audit", "same_tree"}
 )
 
 
@@ -34,9 +32,11 @@ def proven(needs: Mapping[str, Mapping[str, Any]]) -> bool:
 
 
 def skippable(needs: Mapping[str, Mapping[str, Any]], event: str) -> frozenset[str]:
+    base = SKIPPABLE
+    if event in {"push", "workflow_dispatch"}:
+        base |= {"same_tree"}
     if event != "push":
-        return SKIPPABLE | {PROOF_JOB}
-    base = SKIPPABLE | {"duplicate_tree"}
+        return base | {PROOF_JOB}
     return base | PROVEN_JOBS if proven(needs) else base
 
 
@@ -72,9 +72,9 @@ def main(environ: Mapping[str, str] = os.environ) -> int:
     if environ.get("PULL_REQUEST_DRAFT") == "true":
         print("A draft pull request is not verified; mark it ready for review to run CI.")
         return 1
-    if set(needs) != REQUIRED:
-        missing = ", ".join(sorted(REQUIRED - needs.keys()))
-        extra = ", ".join(sorted(needs.keys() - REQUIRED))
+    if set(needs) != REQUIRED_JOBS:
+        missing = ", ".join(sorted(REQUIRED_JOBS - needs.keys()))
+        extra = ", ".join(sorted(needs.keys() - REQUIRED_JOBS))
         print(f"Unexpected CI job list. Missing: {missing or 'none'}. Extra: {extra or 'none'}.")
         return 1
     print(f"Judging CI jobs: {', '.join(sorted(needs))}.")

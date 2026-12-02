@@ -1,13 +1,22 @@
 import { writeFile } from "node:fs/promises";
-import type { Reporter } from "@playwright/test/reporter";
-import { uncountedScripts } from "./coverage-maps";
+import type {
+    FullConfig,
+    FullResult,
+    Reporter,
+    Suite,
+    TestCase,
+} from "@playwright/test/reporter";
+import { measuredSources, uncountedScripts } from "./coverage-maps";
 import {
     browserCoverage,
     browserEntry,
     serverCoverage,
 } from "./coverage-options";
 import {
+    baselineRecords,
     finalizeCoverage,
+    partRecords,
+    requireActiveSides,
     scriptRecords,
     type CoveragePartIdentity,
 } from "./merge-coverage";
@@ -43,28 +52,50 @@ function browserScriptErrors(): string[] {
 }
 
 export default class CoverageReporter implements Reporter {
+    private tests: TestCase[] = [];
+
     constructor(
         private readonly options: { part?: CoveragePartIdentity } = {},
     ) {}
 
-    async onEnd(): Promise<void> {
-        const uncountedScripts = browserScriptErrors();
-        if (uncountedScripts.length)
-            throw new Error(uncountedScripts.join("; "));
+    onBegin(_config: FullConfig, suite: Suite): void {
+        this.tests = suite.allTests();
+    }
+
+    async onEnd(result?: FullResult): Promise<void> {
+        if (result && result.status !== "passed") return;
+        const errors = browserScriptErrors();
+        if (errors.length) throw new Error(errors.join("; "));
         const browser = await scriptRecords(browserCoverage());
         const server = await scriptRecords(serverCoverage());
-        if (this.options.part) {
+        const part = this.options.part;
+        if (part) {
+            requireActiveSides({ browser, server });
+            const baseline = await baselineRecords(measuredSources());
+            const results = this.tests.map((test) => {
+                const status = test.results[0]?.status;
+                if (
+                    test.results.length !== 1 ||
+                    (status !== "passed" && status !== "skipped")
+                )
+                    throw new Error(
+                        `Web test did not pass or skip once: ${test.id}`,
+                    );
+                return { id: test.id, outcome: test.outcome() };
+            });
             await writeFile(
                 "coverage/part.json",
                 JSON.stringify({
-                    identity: this.options.part,
-                    browser,
-                    server,
-                    uncountedScripts,
+                    identity: part,
+                    browser: partRecords(part.index, browser),
+                    server: partRecords(part.index, server),
+                    baseline: partRecords(part.index, baseline),
+                    results,
                 }),
             );
             return;
         }
         await finalizeCoverage({ browser, server });
+        await writeFile("coverage/verified", "");
     }
 }

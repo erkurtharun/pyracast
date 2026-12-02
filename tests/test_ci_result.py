@@ -7,12 +7,10 @@ from scripts import ci_result
 
 PASSED: dict[str, object] = {"result": "success", "outputs": {}}
 SUITES = (
-    "static",
-    "python_tests",
+    "python_part",
     "python_coverage",
-    "web_tests",
+    "web_part",
     "web_coverage",
-    "browser_scenarios",
     "scientific",
 )
 
@@ -23,13 +21,11 @@ def part_job_results() -> dict[str, dict[str, object]]:
         for name in (
             "merge_proof",
             "deployment",
-            "duplicate_tree",
-            "static",
-            "python_tests",
+            "same_tree",
+            "python_part",
             "python_coverage",
-            "web_tests",
+            "web_part",
             "web_coverage",
-            "browser_scenarios",
             "web_production",
             "scientific",
             "audit",
@@ -49,10 +45,7 @@ def push_needs(proof: str = "success", proven: object = "true", **results: str) 
     value: dict[str, Any] = part_job_results()
     value.update(
         merge_proof={"result": proof, "outputs": {"proven": proven}},
-        **{
-            name: {"result": "skipped", "outputs": {}}
-            for name in (*SUITES, "sonar", "duplicate_tree")
-        },
+        **{name: {"result": "skipped", "outputs": {}} for name in (*SUITES, "sonar", "same_tree")},
     )
     for name, result in results.items():
         value[name] = {"result": result, "outputs": {}}
@@ -65,15 +58,15 @@ def test_every_passing_job_passes_the_aggregate() -> None:
 
 @pytest.mark.parametrize("result", ["failure", "cancelled", "skipped"])
 def test_a_job_that_did_not_pass_fails_the_aggregate(result: str) -> None:
-    assert ci_result.failures(needs(python_tests=result, deployment="success"), "push") == [
-        "python_tests"
+    assert ci_result.failures(needs(python_part=result, deployment="success"), "push") == [
+        "python_part"
     ]
 
 
 def test_sonar_may_be_skipped_because_its_needs_are_judged_on_their_own() -> None:
     assert ci_result.failures(needs(sonar="skipped"), "push") == []
-    assert ci_result.failures(needs(sonar="skipped", python_tests="failure"), "push") == [
-        "python_tests"
+    assert ci_result.failures(needs(sonar="skipped", python_part="failure"), "push") == [
+        "python_part"
     ]
 
 
@@ -84,8 +77,8 @@ def test_a_sonar_run_that_did_not_pass_fails_the_aggregate(result: str) -> None:
 
 def test_every_failing_job_is_named_in_order() -> None:
     assert ci_result.failures(
-        needs(python_tests="failure", deployment="cancelled"), "pull_request"
-    ) == ["deployment", "python_tests"]
+        needs(python_part="failure", deployment="cancelled"), "pull_request"
+    ) == ["deployment", "python_part"]
 
 
 def test_a_push_proven_by_its_first_job_may_skip_the_suites_it_proved() -> None:
@@ -134,21 +127,20 @@ def test_a_push_whose_first_job_did_not_pass_fails_even_when_every_suite_ran() -
     assert ci_result.failures(push_needs(proven="false", **ran), "push") == []
 
 
-@pytest.mark.parametrize("event", ["pull_request", "workflow_dispatch"])
-def test_a_run_that_is_not_a_push_skips_the_first_job(event: str) -> None:
+@pytest.mark.parametrize(
+    ("event", "tree"), [("pull_request", "success"), ("workflow_dispatch", "skipped")]
+)
+def test_a_run_that_is_not_a_push_skips_the_first_job(event: str, tree: str) -> None:
     ran = {name: "success" for name in SUITES}
 
-    assert (
-        ci_result.failures(push_needs(proof="skipped", duplicate_tree="success", **ran), event)
-        == []
-    )
+    assert ci_result.failures(push_needs(proof="skipped", same_tree=tree, **ran), event) == []
 
 
 def test_main_reports_the_aggregate(capsys: pytest.CaptureFixture[str]) -> None:
     assert ci_result.main({"NEEDS": json.dumps(needs()), "GITHUB_EVENT_NAME": "push"}) == 0
     judged, passed = capsys.readouterr().out.splitlines()
     assert judged == f"Judging CI jobs: {', '.join(sorted(part_job_results()))}."
-    assert passed == "All 13 CI jobs passed."
+    assert passed == f"All {len(part_job_results())} CI jobs passed."
     assert ci_result.main({"NEEDS": json.dumps(needs(deployment="failure"))}) == 1
     assert capsys.readouterr().out.splitlines()[-1] == "These CI jobs did not pass: deployment."
 
@@ -156,11 +148,12 @@ def test_main_reports_the_aggregate(capsys: pytest.CaptureFixture[str]) -> None:
 def test_main_names_the_suites_a_proven_push_skipped(capsys: pytest.CaptureFixture[str]) -> None:
     assert ci_result.main({"NEEDS": json.dumps(push_needs()), "GITHUB_EVENT_NAME": "push"}) == 0
     assert capsys.readouterr().out.splitlines()[-1] == (
-        "All 13 CI jobs passed or were passed on this tree by the pull request."
+        f"All {len(part_job_results())} CI jobs passed or were passed "
+        "on this tree by the pull request."
     )
     assert ci_result.main({"NEEDS": json.dumps(push_needs()), "GITHUB_EVENT_NAME": ""}) == 1
     assert capsys.readouterr().out.splitlines()[-1] == (
-        f"These CI jobs did not pass: {', '.join(sorted((*SUITES, 'duplicate_tree')))}."
+        f"These CI jobs did not pass: {', '.join(sorted((*SUITES, 'same_tree')))}."
     )
 
 
@@ -211,11 +204,13 @@ def test_the_aggregate_requires_the_exact_job_list(
 @pytest.mark.parametrize(
     ("job", "event", "proof", "expected"),
     [
-        ("python_tests", "pull_request", "true", 1),
-        ("python_tests", "push", "false", 1),
-        ("python_tests", "push", "true", 0),
-        ("duplicate_tree", "pull_request", "false", 1),
-        ("duplicate_tree", "push", "false", 0),
+        ("python_part", "pull_request", "true", 1),
+        ("python_coverage", "pull_request", "true", 1),
+        ("web_coverage", "pull_request", "true", 1),
+        ("python_part", "push", "false", 1),
+        ("python_part", "push", "true", 0),
+        ("same_tree", "pull_request", "false", 1),
+        ("same_tree", "push", "false", 0),
     ],
 )
 def test_only_the_event_and_proof_allow_a_required_job_to_skip(

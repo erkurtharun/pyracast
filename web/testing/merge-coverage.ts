@@ -1,3 +1,4 @@
+import { shardNumbers } from "./coverage-shard";
 import { existsSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -7,7 +8,6 @@ import {
 } from "monocart-coverage-reports";
 import {
     combineCoverage,
-    mergeScriptRecords,
     executed,
     withoutFallback,
     type CoverageMap,
@@ -59,7 +59,9 @@ function ran(records: ScriptRecords): boolean {
     );
 }
 
-async function baselineRecords(sources: string[]): Promise<ScriptRecords> {
+export async function baselineRecords(
+    sources: string[],
+): Promise<ScriptRecords> {
     const options = baselineCoverage();
     const entries = baselineEntries(sources);
     if (entries.length) await new CoverageReport(options).add(entries);
@@ -67,51 +69,61 @@ async function baselineRecords(sources: string[]): Promise<ScriptRecords> {
 }
 
 type CoverageSides = { browser: ScriptRecords; server: ScriptRecords };
+type CoverageRecords = CoverageSides & { baseline: ScriptRecords };
+type Result = { id: string; outcome: string };
 
-export type CoverageRunIdentity = {
+type CoverageRunIdentity = {
     sha: string;
     runId: string;
-    buildId: string;
 };
 
 export type CoveragePartIdentity = CoverageRunIdentity & {
     index: number;
     count: number;
 };
-export type CoveragePart = CoverageSides & {
+export type CoveragePart = CoverageRecords & {
     identity: CoveragePartIdentity;
-    uncountedScripts: string[];
+    results: Result[];
 };
 
 export function runIdentity(): CoverageRunIdentity {
-    const {
-        GITHUB_SHA: sha,
-        GITHUB_RUN_ID: runId,
-        COVERAGE_BUILD_ARTIFACT: buildId,
-    } = process.env;
-    if (!sha || !runId || !buildId)
-        throw new Error(
-            "Coverage parts require a commit, run and build artifact",
-        );
-    return { sha, runId, buildId };
+    const { GITHUB_SHA: sha, GITHUB_RUN_ID: runId } = process.env;
+    if (!sha || !runId)
+        throw new Error("Coverage parts require a commit and run");
+    return { sha, runId };
 }
 
 export function partIdentity(shard: string): CoveragePartIdentity {
-    const [index, count] = shard.split("/").map(Number);
-    if (!index || !count || count < 2 || index > count)
-        throw new Error("Invalid coverage part");
-    return { ...runIdentity(), index, count };
+    const numbers = shardNumbers(shard);
+    return { ...runIdentity(), ...numbers };
+}
+
+export function partRecords(
+    index: number,
+    records: ScriptRecords,
+): ScriptRecords {
+    return Object.fromEntries(
+        Object.entries(records).map(([source, scripts]) => [
+            source,
+            Object.fromEntries(
+                Object.entries(scripts).map(([key, record]) => [
+                    `${index}/${key}`,
+                    record,
+                ]),
+            ),
+        ]),
+    );
 }
 
 export function mergeEvidence(
     parts: CoveragePart[],
     expected: CoverageRunIdentity,
-): CoverageSides {
+): CoverageRecords {
     const count = parts[0]?.identity.count;
     if (!count || !Number.isSafeInteger(count) || count < 2)
         throw new Error("Missing a valid web part count");
     const found = new Set<number>();
-    for (const { identity, uncountedScripts } of parts) {
+    for (const { identity } of parts) {
         const { index } = identity;
         if (
             !Number.isSafeInteger(index) ||
@@ -123,26 +135,36 @@ export function mergeEvidence(
         if (
             identity.count !== count ||
             identity.sha !== expected.sha ||
-            identity.runId !== expected.runId ||
-            identity.buildId !== expected.buildId
+            identity.runId !== expected.runId
         )
             throw new Error(
-                `Web part ${index} belongs to a different run, build or partition`,
+                `Web part ${index} belongs to a different run or partition`,
             );
-        if (uncountedScripts.length)
-            throw new Error(uncountedScripts.join("; "));
         found.add(index);
     }
     for (let index = 1; index <= count; index += 1) {
         if (!found.has(index)) throw new Error(`Missing web part ${index}`);
     }
-    return {
-        browser: mergeScriptRecords(parts.map((part) => part.browser)),
-        server: mergeScriptRecords(parts.map((part) => part.server)),
-    };
+    const records: CoverageRecords = { browser: {}, server: {}, baseline: {} };
+    for (const part of parts) {
+        for (const side of ["browser", "server", "baseline"] as const) {
+            for (const [source, scripts] of Object.entries(part[side])) {
+                const combined = (records[side][source] ??= {});
+                for (const [key, record] of Object.entries(scripts)) {
+                    if (
+                        !key.startsWith(`${part.identity.index}/`) ||
+                        key in combined
+                    )
+                        throw new Error(
+                            `Invalid script key in web part ${part.identity.index}: ${key}`,
+                        );
+                    combined[key] = record;
+                }
+            }
+        }
+    }
+    return records;
 }
-
-type Result = { id: string; outcome: string };
 
 export function requireTestInventory(
     expected: string[],
@@ -161,10 +183,7 @@ export function requireTestInventory(
         throw new Error(`Missing web tests: ${[...missing].join(", ")}`);
 }
 
-export async function finalizeCoverage({
-    browser,
-    server,
-}: CoverageSides): Promise<void> {
+export function requireActiveSides({ browser, server }: CoverageSides): void {
     const idle = Object.entries({ browser, "Next server": server })
         .filter(([, records]) => !ran(records))
         .map(([side]) => side);
@@ -172,8 +191,18 @@ export async function finalizeCoverage({
         throw new Error(
             `No mapped execution of an authored source in the coverage of: ${idle.join(", ")}`,
         );
+}
+
+export async function finalizeCoverage({
+    browser,
+    server,
+    baseline,
+}: CoverageSides & {
+    baseline?: ScriptRecords;
+}): Promise<void> {
+    requireActiveSides({ browser, server });
     const sources = measuredSources();
-    const baseline = await baselineRecords(sources);
+    baseline ??= await baselineRecords(sources);
     const { coverage, statistics } = combineCoverage({
         sources,
         browser,
