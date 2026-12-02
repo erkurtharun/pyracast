@@ -1,7 +1,6 @@
 from collections.abc import Collection
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
-from typing import Any
 
 from pyracast.connections.models import SiteBinding
 from pyracast.errors import DomainError, ErrorCode
@@ -15,6 +14,7 @@ from pyracast.forecasts.selection import (
     automatic_selection,
     best_selection,
     day_options,
+    day_total,
     is_day_ahead,
     live_selection,
     offers_later_fetches,
@@ -125,17 +125,6 @@ def saved_forecasts(
         day: _forecasts(plant, day, resolution_minutes, saved.get(day, []), LaterFetches())
         for day in days
     }
-
-
-def day_total(result: dict[str, Any]) -> float | None:
-    """The day total the answer shows: the daylight energy of a complete day, in MWh."""
-    daylight: dict[str, Any] | None = result.get("daylight")
-    summary = daylight if daylight is not None else result
-    shown = summary.get("complete") is True or (
-        daylight is not None and daylight.get("status") == "polar_night"
-    )
-    energy = summary.get("energy_mwh")
-    return float(energy) if shown and energy is not None else None
 
 
 def _chosen_outlook(

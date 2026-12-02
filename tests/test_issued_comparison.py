@@ -1,3 +1,6 @@
+from datetime import datetime, time, timedelta
+from zoneinfo import ZoneInfo
+
 import pytest
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
@@ -41,6 +44,36 @@ def test_comparison_fetches_publications_and_issues_once_per_range(
         production_comparison(
             series_reads.plant, start_date=local_day(-period), end_date=local_day(-1)
         )
-    for table in ("plants_publishedseries", "plants_methodissue"):
-        assert sum(f'FROM "{table}"' in query["sql"] for query in queries) == 1
-    assert len(queries) <= 7
+    assert sum('FROM "plants_publishedseries"' in query["sql"] for query in queries) == 1
+    assert sum('FROM "plants_methodissue"' in query["sql"] for query in queries) == 2
+    assert len(queries) <= 8
+
+
+@pytest.mark.parametrize("tied", [False, True], ids=["closest", "watt-hour-tie"])
+def test_comparison_scores_the_best_offered_forecast(series_reads: SeriesReads, tied: bool) -> None:
+    read = series_reads
+    read.publish(-1)
+    read.meter(-1, 8)
+    zone = ZoneInfo("Europe/Istanbul")
+    early_time = datetime.combine(local_day(-3), time(9, 50), zone)
+    earlier_slot = datetime.combine(local_day(-2), time(8, 50), zone)
+    new_slot = datetime.combine(local_day(-2), time(9, 50), zone)
+    early = read.issue(-1, issued_at=early_time, power_mw=20 if not tied else 5)
+    auto = read.issue(
+        -1, slot_at=earlier_slot, issued_at=new_slot + timedelta(minutes=10), power_mw=21
+    )
+    newest = read.issue(-1, issued_at=new_slot, power_mw=21.000000001 if tied else 40)
+    cutoff = datetime.combine(local_day(-1), time(6), zone)
+    for instant in (cutoff, cutoff + timedelta(hours=1)):
+        read.issue(-1, issued_at=instant, cutoff_at=cutoff, power_mw=20)
+
+    expected = newest if tied else early
+    compared = read.compare(-1, -1)[0]
+    assert datetime.fromisoformat(compared["issue"]["slot_at"]) == expected.slot_at
+    best = read.forecast(-1, selection_mode="best")
+    assert compared["issue"] == best["issue"]
+    assert compared["predicted_energy_mwh"] == best["result"]["daylight"]["energy_mwh"]
+    automatic = read.forecast(-1)
+    assert (
+        datetime.fromisoformat(automatic["issue"]["slot_at"]) == (newest if tied else auto).slot_at
+    )

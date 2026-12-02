@@ -17,21 +17,23 @@ function forecastRead(page: Page) {
 async function pollOnce(page: Page) {
     const polled = forecastRead(page);
     await page.clock.runFor(30_000);
-    await polled;
+    return polled;
 }
 
 const savedAt = "2026-11-14T03:00:00Z";
 const laterAt = "2026-11-14T09:00:00Z";
+const methodAt = "2026-11-14T07:00:00Z";
 const PLANT_TIMES = new Map([
     ["2026-11-14T03:00:00Z", "14 Nov 2026, 06:00"],
     ["2026-11-14T09:00:00Z", "14 Nov 2026, 12:00"],
+    [methodAt, "14 Nov 2026, 10:00"],
 ]);
 const plantTime = (value: string) => PLANT_TIMES.get(value) ?? value;
 
-async function openToday(page: Page) {
-    await page.clock.install({ time: new Date("2026-11-14T20:59:40Z") });
+async function openToday(page: Page, start = "2026-11-14T20:59:40Z") {
+    await page.clock.install({ time: new Date(start) });
     await mockApi(page);
-    const day = { ended: false };
+    const day = { ended: false, methodPublished: false };
     await page.route("**/plants/21/forecast/**", async (route) => {
         const url = new URL(route.request().url());
         expect(url.searchParams.has("data_source")).toBe(false);
@@ -50,12 +52,20 @@ async function openToday(page: Page) {
                 },
             });
         const energy = past ? 230 : 237.773;
+        const latestAt = day.methodPublished ? methodAt : laterAt;
         await route.fulfill({
             json: {
                 date,
                 timezone: region.timezone,
                 freshness: past ? "archived" : "fresh",
                 source_kind: "forecast",
+                issue: day.methodPublished
+                    ? {
+                          version: "open-blend-v2",
+                          slot_at: methodAt,
+                          issued_at: methodAt,
+                      }
+                    : null,
                 selection: {
                     mode: chosen ? "manual" : "auto",
                     rule: chosen ? null : "latest",
@@ -63,7 +73,7 @@ async function openToday(page: Page) {
                     options: past
                         ? [{ forecast_id: 1, fetched_at: savedAt }]
                         : [
-                              { forecast_id: 2, fetched_at: laterAt },
+                              { forecast_id: 2, fetched_at: latestAt },
                               { forecast_id: 1, fetched_at: savedAt },
                           ],
                 },
@@ -72,7 +82,7 @@ async function openToday(page: Page) {
                     energy_mwh: energy,
                     coverage_fraction: 1,
                     quality_flags: [],
-                    provenance: { collected_at: past ? savedAt : laterAt },
+                    provenance: { collected_at: past ? savedAt : latestAt },
                     intervals: [
                         {
                             start: "2026-11-14T09:00:00Z",
@@ -151,6 +161,66 @@ test("after midnight the day keeps a forecast saved before its sunrise", async (
     ).toBeVisible();
 });
 
+test("a publication that reuses the chosen id at another time returns to Automatic", async ({
+    page,
+}) => {
+    const { day, controls, times, dataLine } = await openToday(
+        page,
+        "2026-11-14T19:00:00Z",
+    );
+    const manual = controls.getByText("Manual", { exact: true });
+    const chosen = forecastRead(page);
+    await times.selectOption("2");
+    expect(new URL((await chosen).url()).searchParams.get("forecast_id")).toBe(
+        "2",
+    );
+    await expect(manual).toBeVisible();
+    await expect(dataLine).toHaveText(`Forecast data: ${plantTime(laterAt)}`);
+
+    const methodDataLine = `Forecast data: ${plantTime(methodAt)}`;
+    const display = await page.evaluateHandle((line) => {
+        const observed = { showedOtherTimeAsManual: false };
+        const observer = new MutationObserver(() => {
+            if (
+                document.querySelector(".forecast-controls .tag")
+                    ?.textContent === "Manual" &&
+                document
+                    .querySelector("section.panel")
+                    ?.textContent?.includes(line)
+            )
+                observed.showedOtherTimeAsManual = true;
+        });
+        observer.observe(document.body, {
+            childList: true,
+            characterData: true,
+            subtree: true,
+        });
+        return observed;
+    }, methodDataLine);
+
+    await page.clock.pauseAt(new Date("2026-11-14T19:00:10Z"));
+    day.methodPublished = true;
+    const polled = await pollOnce(page);
+    expect(new URL(polled.url()).searchParams.get("forecast_id")).toBe("2");
+    expect(polled.status()).toBe(200);
+    await page.clock.resume();
+
+    await expect(times).toHaveValue("");
+    await expect(times.locator("option:checked")).toHaveText("Automatic");
+    await expect(manual).toHaveCount(0);
+    await expect(dataLine).toHaveText(methodDataLine);
+    const resolution = forecastRead(page);
+    await page.getByLabel("Interval").selectOption("30");
+    const refreshed = new URL((await resolution).url());
+    expect(refreshed.searchParams.get("resolution_minutes")).toBe("30");
+    expect(refreshed.searchParams.has("forecast_id")).toBe(false);
+    await expect(dataLine).toHaveText(methodDataLine);
+    await expect(manual).toHaveCount(0);
+    expect(await display.jsonValue()).toEqual({
+        showedOtherTimeAsManual: false,
+    });
+});
+
 test("a time chosen today that is refused after midnight shows the automatic forecast", async ({
     page,
 }) => {
@@ -168,6 +238,11 @@ test("a time chosen today that is refused after midnight shows the automatic for
     await expect(times).toHaveValue("");
     await expect(times.locator("option:checked")).toHaveText("Automatic");
     await expect(controls.locator(".tag")).toHaveCount(0);
+    const resolution = forecastRead(page);
+    await page.getByLabel("Interval").selectOption("30");
+    const refreshed = new URL((await resolution).url());
+    expect(refreshed.searchParams.has("forecast_id")).toBe(false);
+    await expect(times.locator("option:checked")).toHaveText("Automatic");
     await expect(panel).not.toContainText("237.77");
     await page.getByText("Show table", { exact: true }).click();
     await expect(

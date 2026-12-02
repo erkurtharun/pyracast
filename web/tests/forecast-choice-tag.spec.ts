@@ -1,0 +1,202 @@
+import { expect, test, type Page } from "./support/test";
+import {
+    forecastIssue,
+    methodComparison,
+    methodDate,
+    plantPath,
+    publishedForecast,
+} from "./support/forecast-series";
+import {
+    mockApi,
+    paged,
+    sessionIdentity,
+    tenantRow,
+} from "./support/workspace";
+
+const labels = {
+    en: {
+        closest: "Closest to actual",
+        best: "Best forecast",
+        time: "Forecast time",
+        data: "Forecast data:",
+        download: "Download CSV",
+        forecastFile: "-closest-to-actual-generation.csv",
+        comparisonFile: "-best-forecast-comparison.csv",
+        plainComparisonFile: "-2026-11-11-comparison.csv",
+        comparison: "Comparison",
+    },
+    tr: {
+        closest: "Gerçeğe en yakın",
+        best: "En iyi tahmin",
+        time: "Tahmin saati",
+        data: "Tahmin verisi:",
+        download: "CSV indir",
+        forecastFile: "-gercege-en-yakin-uretim.csv",
+        comparisonFile: "-en-iyi-tahmin-karsilastirma.csv",
+        plainComparisonFile: "-2026-11-11-karsilastirma.csv",
+        comparison: "Karşılaştırma",
+    },
+};
+
+async function openWorkspace(
+    page: Page,
+    language: "en" | "tr",
+    role: "admin" | "viewer",
+) {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.clock.setFixedTime(new Date("2026-11-12T12:00:00Z"));
+    const account = await mockApi(page);
+    await page.route("**/api/session/", (route) =>
+        route.fulfill({
+            json: { ...sessionIdentity(account.current), language },
+        }),
+    );
+    await page.route("**/api/tenants/", (route) =>
+        route.fulfill({
+            json: paged([tenantRow({ id: 1, name: "Sunfield Energy", role })]),
+        }),
+    );
+}
+
+async function assertNoOverflow(page: Page) {
+    expect(
+        await page.evaluate(() => document.documentElement.scrollWidth),
+    ).toBeLessThanOrEqual(390);
+}
+
+for (const language of ["en", "tr"] as const) {
+    const words = labels[language];
+    for (const role of ["admin", "viewer"] as const) {
+        for (const mode of [
+            "auto",
+            "best",
+            "manual",
+            "past-latest",
+            "today",
+        ] as const) {
+            test(`the data line labels the ${mode} forecast for an ${role} in ${language}`, async ({
+                page,
+            }) => {
+                await openWorkspace(page, language, role);
+                const today = "2026-11-12";
+                await page.route("**/plants/21/forecast/**", (route) => {
+                    const query = new URL(route.request().url()).searchParams;
+                    const date = query.get("date") ?? methodDate;
+                    const selectionMode = query.has("forecast_id")
+                        ? "manual"
+                        : query.get("selection_mode") === "best"
+                          ? "best"
+                          : "auto";
+                    return route.fulfill({
+                        json: {
+                            ...publishedForecast(60),
+                            date,
+                            selection: {
+                                mode: selectionMode,
+                                rule:
+                                    selectionMode === "manual"
+                                        ? null
+                                        : mode === "past-latest" ||
+                                            date === today
+                                          ? "latest"
+                                          : "closest_to_production",
+                                forecast_id: 1,
+                                options: [
+                                    {
+                                        forecast_id: 1,
+                                        fetched_at: forecastIssue.issued_at,
+                                    },
+                                ],
+                            },
+                        },
+                    });
+                });
+                const date = mode === "today" ? today : methodDate;
+                await page.goto(`${plantPath}/forecast/?date=${date}`);
+                const panel = page.locator("section.panel");
+                const select = page.getByLabel(words.time, { exact: true });
+                if (mode === "manual" || mode === "best") {
+                    const token =
+                        mode === "manual"
+                            ? "forecast_id=1"
+                            : "selection_mode=best";
+                    const response = page.waitForResponse((answer) =>
+                        answer.url().includes(token),
+                    );
+                    await select.selectOption(mode === "manual" ? "1" : "best");
+                    expect((await response).ok()).toBe(true);
+                }
+                await expect(
+                    panel.getByText(new RegExp(`^${words.data}`)),
+                ).toBeVisible();
+                const tag = panel.getByText(words.closest, { exact: true });
+                if (mode === "auto" || mode === "best") {
+                    await expect.soft(tag).toBeVisible();
+                    const file = page.waitForEvent("download");
+                    await panel
+                        .getByRole("button", { name: words.download })
+                        .click();
+                    expect((await file).suggestedFilename()).toMatch(
+                        new RegExp(`${words.forecastFile}$`),
+                    );
+                } else {
+                    await expect(tag).toHaveCount(0);
+                }
+                await assertNoOverflow(page);
+            });
+        }
+        for (const scored of [true, false]) {
+            test(`Comparison with ${scored ? "a" : "no"} scored issue labels the file for an ${role} in ${language}`, async ({
+                page,
+            }) => {
+                await openWorkspace(page, language, role);
+                await page.route("**/plants/21/performance/**", (route) => {
+                    const answer = methodComparison();
+                    return route.fulfill({
+                        json: scored
+                            ? answer
+                            : {
+                                  ...answer,
+                                  matched_days: 1,
+                                  relative_error: 0,
+                                  daily_mae_mwh: 0,
+                                  daily_bias_mwh: 0,
+                                  days: answer.days?.map((day) =>
+                                      day.date === methodDate
+                                          ? {
+                                                ...day,
+                                                status: "missing",
+                                                reason: "incomplete_or_invalid_day",
+                                                measured_energy_mwh: null,
+                                                error_mwh: null,
+                                            }
+                                          : day,
+                                  ),
+                              },
+                    });
+                });
+                await page.goto(`${plantPath}/production/?view=comparison`);
+                const panel = page.locator("section").filter({
+                    has: page.getByRole("heading", {
+                        name: words.comparison,
+                        exact: true,
+                    }),
+                });
+                await expect(panel.locator(".stats").first()).toBeVisible();
+                const tag = panel.getByText(words.best, { exact: true });
+                if (scored) await expect.soft(tag).toBeVisible();
+                else await expect(tag).toHaveCount(0);
+                const file = page.waitForEvent("download");
+                await panel
+                    .getByRole("button", { name: words.download })
+                    .click();
+                expect((await file).suggestedFilename()).toMatch(
+                    new RegExp(
+                        `${scored ? words.comparisonFile : words.plainComparisonFile}$`,
+                    ),
+                );
+                await assertNoOverflow(page);
+            });
+        }
+    }
+}

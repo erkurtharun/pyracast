@@ -21,6 +21,7 @@ def test_saved_day_uses_the_hourly_issue_and_its_issue_time(series_reads: Series
     assert [row["mwh"] for row in day["rows"]] == [
         row["energy_mwh"] for row in shown["result"]["intervals"]
     ]
+    assert day["rule"] == "latest"
 
 
 @pytest.mark.parametrize("damaged_input", ["payload", "steps"])

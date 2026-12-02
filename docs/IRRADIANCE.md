@@ -532,8 +532,8 @@ one the forecast screen shows for that day and source, at 60 minutes:
   `forecast_not_available`; a day whose saved forecasts are all unreadable, or none has a complete
   daylight total, is `invalid_forecast_data`. The screen's Automatic choice uses the day-ahead rule
   (nearest among the forecasts fetched since the previous day's sunrise, not by the approval job).
-- `forecast` on a method series uses the published issue of that day. Best forecast and Automatic show
-  the same issue. The complete daylight total supplies the comparison figure.
+- `forecast` on a method series scores the Best forecast among the issues the day offers (`chosen_days`,
+  `mode="best"`) and names it in `issue`. The complete daylight total supplies the comparison figure.
 - `satellite`: the satellite data of the day, calibrated with the activated calibration whose
   training period had begun by that day (as the forecast screen shows it).
 

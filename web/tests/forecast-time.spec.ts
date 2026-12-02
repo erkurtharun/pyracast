@@ -142,8 +142,13 @@ test("a past day opens in Automatic with no mark and a chosen time is sent and m
     );
     await expect(page.locator("section.panel .tag")).toHaveCount(0);
 
-    await page.getByRole("button", { name: "Back to automatic" }).click();
+    const backToAutomatic = page.getByRole("button", {
+        name: "Back to automatic",
+    });
+    await backToAutomatic.focus();
+    await backToAutomatic.press("Enter");
     await showsAutomatic(controls, times);
+    await expect(times).toBeFocused();
     await expect(total).toHaveText("12.50 MWh");
 });
 
@@ -211,16 +216,16 @@ test("the downloads of Automatic and the best forecast are named by the fetch ti
 
     await expect(shown).toHaveText("Forecast data: 10 Nov 2026, 06:00");
     expect(await download()).toBe(
-        "pyracast-east-array-2026-11-11-20261110T0600-generation.csv",
+        "pyracast-east-array-2026-11-11-20261110T0600-closest-to-actual-generation.csv",
     );
     await times.selectOption("best");
     await expect(shown).toHaveText("Forecast data: 10 Nov 2026, 17:00");
     expect(await download()).toBe(
-        "pyracast-east-array-2026-11-11-20261110T1700-generation.csv",
+        "pyracast-east-array-2026-11-11-20261110T1700-closest-to-actual-generation.csv",
     );
 });
 
-test("a refused forecast time falls back to the published forecast without a time picker", async ({
+test("a refused forecast time returns the published forecast and picker to Automatic", async ({
     page,
 }) => {
     const forecast = await openForecast(page, "2026-11-11");
@@ -263,10 +268,8 @@ test("a refused forecast time falls back to the published forecast without a tim
     }
     await expect(figure).toHaveText("12.00 MWh");
     expect(attempts).toEqual(["12", null]);
-    await expect(forecast.times).toHaveCount(0);
-    await expect(forecast.controls.getByText("Back to automatic")).toHaveCount(
-        0,
-    );
+    await showsAutomatic(forecast.controls, forecast.times);
+    await expect(forecast.times.locator('option[value="1"]')).toHaveCount(1);
 });
 
 test("a refused forecast time is forgotten when the interval changes", async ({

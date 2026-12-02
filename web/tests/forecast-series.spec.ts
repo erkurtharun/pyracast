@@ -41,7 +41,7 @@ async function openForecast(page: Page, language: "en" | "tr") {
 for (const language of ["en", "tr"] as const) {
     const words = labels[language];
 
-    test(`the published forecast shows both resolutions without a time picker in ${language}`, async ({
+    test(`the published forecast offers its issue time at both resolutions in ${language}`, async ({
         page,
     }) => {
         await page.setViewportSize({ width: 390, height: 844 });
@@ -57,9 +57,9 @@ for (const language of ["en", "tr"] as const) {
                 panel.getByRole("img", { name: words.chart }),
             ).toBeVisible();
             await expect(panel.locator(".stat strong")).toHaveText(words.total);
-            await expect(
-                page.getByLabel(words.time, { exact: true }),
-            ).toHaveCount(0);
+            const times = page.getByLabel(words.time, { exact: true });
+            await expect(times).toHaveValue("");
+            await expect(times.locator('option[value="1"]')).toHaveCount(1);
             await panel.getByText(words.table, { exact: true }).click();
             await expect(
                 panel.getByRole("table", { name: table }).getByRole("row"),
@@ -98,6 +98,7 @@ for (const language of ["en", "tr"] as const) {
                         ...publishedForecast(60),
                         date,
                         issue: null,
+                        selection: null,
                         freshness: "missing",
                         unavailable_reason: "forecast_unavailable",
                         result: null,

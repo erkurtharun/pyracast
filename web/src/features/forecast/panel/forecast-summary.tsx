@@ -5,7 +5,7 @@ import { forecastExport } from "@/lib/exports";
 import { contactEmail } from "@/lib/public-metadata";
 import { CsvDownload } from "@/ui/csv-download";
 import { useExportPlant } from "@/ui/export-plant";
-import { Notice } from "@/ui/ui";
+import { Notice, Tag } from "@/ui/ui";
 import { useCanManageWorkspace } from "@/ui/workspace-access";
 import type { ForecastInterval as Interval } from "../forecast-intervals";
 import { useFormat } from "@/lib/format/use-format";
@@ -35,6 +35,7 @@ export function ForecastSummary({
     rows: Interval[];
 }) {
     const t = useTranslations("Forecast");
+    const choice = useTranslations("DataSource");
     const format = useFormat();
     const plant = useExportPlant();
     const canManage = useCanManageWorkspace();
@@ -49,6 +50,10 @@ export function ForecastSummary({
         affectedDaylight?.status !== "polar_night";
     const latestShortfall = diagnostic?.latest_day_status === "shortfall";
     const collected = forecastFetchedAt(forecast, result);
+    const tag =
+        forecast.selection?.rule === "closest_to_production"
+            ? choice("closest")
+            : undefined;
     return (
         <>
             <div className="section-heading">
@@ -67,11 +72,17 @@ export function ForecastSummary({
                         </p>
                     )}
                     {collected && (
-                        <p className="fine">
-                            {t("collected_at", {
-                                time: format.time(collected, forecast.timezone),
-                            })}
-                        </p>
+                        <div className="button-group forecast-choice-label">
+                            <p className="fine">
+                                {t("collected_at", {
+                                    time: format.time(
+                                        collected,
+                                        forecast.timezone,
+                                    ),
+                                })}
+                            </p>
+                            {tag && <Tag>{tag}</Tag>}
+                        </div>
                     )}
                 </div>
                 <div className="button-group">
@@ -82,6 +93,7 @@ export function ForecastSummary({
                                 scenario: Boolean(scenario),
                                 fetchedAt: shownForecastTime(forecast),
                                 file: t("generation_file"),
+                                tag,
                             })
                         }
                     />

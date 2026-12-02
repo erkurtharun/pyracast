@@ -22,7 +22,6 @@ def test_forecast_uses_the_published_issue_at_each_resolution(
     series_reads.publish(1)
 
     answer = series_reads.forecast(1, resolution)
-    assert answer["selection"] is None
     assert answer["issue"] == {
         "version": METHOD.value,
         "issued_at": "2026-11-09T12:00:00Z",
@@ -37,7 +36,15 @@ def test_forecast_uses_the_published_issue_at_each_resolution(
     assert answer["result"]["energy_mwh"] == 24 * 76
     assert len(answer["result"]["intervals"]) == 1440 // resolution
     assert set(answer["result"]["provenance"]) == {"series", "slot_at", "issued_at"}
-    assert not {"inputs", "diagnostics", "steps", "mode", "facts"} & keys(answer)
+    assert not {"inputs", "diagnostics", "steps", "mode", "facts"} & keys(
+        {key: value for key, value in answer.items() if key != "selection"}
+    )
+    assert answer["selection"] == {
+        "mode": "auto",
+        "rule": "latest",
+        "forecast_id": issue.pk,
+        "options": [{"forecast_id": issue.pk, "fetched_at": answer["issue"]["issued_at"]}],
+    }
 
 
 def keys(value: Any) -> set[str]:

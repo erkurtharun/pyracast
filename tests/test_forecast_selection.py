@@ -6,6 +6,7 @@ from pyracast.forecasts.selection import (
     ForecastOption,
     automatic_selection,
     day_options,
+    day_total,
     is_day_ahead,
     live_selection,
     manual_selection,
@@ -14,6 +15,21 @@ from pyracast.forecasts.selection import (
 from pyracast.forecasts.sources import supplying_fetches
 
 SUNRISE = datetime(2026, 11, 7, 4, tzinfo=UTC)
+
+
+@pytest.mark.parametrize(
+    ("daylight", "expected"),
+    [
+        ({"complete": True, "status": "normal", "energy_mwh": 18}, 18),
+        ({"complete": False, "status": "normal", "energy_mwh": None}, None),
+        ({"complete": False, "status": "polar_night", "energy_mwh": 0}, 0),
+        ({"complete": False, "status": "polar_night", "energy_mwh": None}, None),
+    ],
+)
+def test_day_total_uses_the_daylight_summary(
+    daylight: dict[str, object], expected: float | None
+) -> None:
+    assert day_total({"complete": True, "energy_mwh": 30, "daylight": daylight}) == expected
 
 
 def _option(

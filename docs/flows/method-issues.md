@@ -62,11 +62,12 @@ worker locks the tenant, region, plant and job before claiming or writing an iss
   applicable record by recording time and then id. A record applies on and after its first
   local date. Dates without a record use `solcast`. The range accessor uses one query.
 - Customer reads use existing publication rows. The application has no publication command.
-- `plants/issued_forecasts.py` selects published method days and their newest paid live issue known at
-  the read time and issued strictly before the day's cutoff. A failed or free issue leaves older
-  eligible issues available.
-  A method day with zero eligible issues carries an empty result for that series. An issue is
-  stale when its age exceeds 24 hours at the earlier of the read time and the cutoff.
+- `plants.issue_choice.chosen_days` resolves the published method days and reads paid live options
+  through `issue_options` for exactly those days, in one statement. Issues must be known at read
+  time and, for a past day, issued strictly before its stored cutoff. Options are newest slot
+  first. The chosen issues are loaded together after selection. A method day with no eligible issue
+  carries an empty result. An issue is stale when its age exceeds 24 hours at the earlier of the read
+  time and the cutoff.
 - `retrospective_days` returns the paid retrospective issue with the latest update time for each
   past local day in the requested range. It has no caller yet.
 - Generation, the days response and Comparison use the shared selector. The days response

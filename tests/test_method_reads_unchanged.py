@@ -131,12 +131,14 @@ def test_customer_reads_and_forecast_email_use_only_the_shared_forecast_selector
     selectors = {
         "published_series",
         "published_series_by_day",
-        "method_day",
-        "method_days",
+        "chosen_days",
+        "issue_options",
+        "issues_by_id",
         "issued_days",
         "issue_is_stale",
         "retrospective_days",
     }
+    selector_modules = {"issued_forecasts", "issue_choice"}
     for source in package.rglob("*.py"):
         relative = source.relative_to(package)
         if relative.as_posix() in {"plants/models.py", "trash.py"} or (
@@ -146,10 +148,17 @@ def test_customer_reads_and_forecast_email_use_only_the_shared_forecast_selector
         tree = ast.parse(source.read_bytes(), filename=str(relative))
         allowed = {
             "plants/automation.py": {"issued_forecasts", "published_series_by_day"},
-            "plants/history.py": {"issued_forecasts", "method_day", "published_series_by_day"},
+            "plants/history.py": {"issue_choice", "chosen_days"},
+            "plants/issue_choice.py": {
+                "MethodIssue",
+                "issued_forecasts",
+                "issue_options",
+                "issues_by_id",
+                "published_series_by_day",
+            },
             "plants/method_outlook.py": {"issued_forecasts", "issue_is_stale", "MethodIssue"},
-            "plants/performance.py": {"issued_forecasts", "method_days"},
-            "plants/plant_days.py": {"issued_forecasts", "method_days"},
+            "plants/performance.py": {"issue_choice", "chosen_days"},
+            "plants/plant_days.py": {"issue_choice", "chosen_days"},
             "plants/issued_forecasts.py": {
                 "MethodIssue",
                 "MethodIssue.objects",
@@ -174,10 +183,10 @@ def test_customer_reads_and_forecast_email_use_only_the_shared_forecast_selector
         for node in ast.walk(tree):
             if isinstance(node, ast.alias):
                 imported = node.name.rsplit(".", 1)[-1]
-                reads.update({imported} & (model_symbols | selectors | {"issued_forecasts"}))
+                reads.update({imported} & (model_symbols | selectors | selector_modules))
             elif isinstance(node, ast.ImportFrom) and node.module is not None:
                 reads.update(
-                    {node.module.rsplit(".", 1)[-1]} & {"issued_forecasts", "published_series"}
+                    {node.module.rsplit(".", 1)[-1]} & (selector_modules | {"published_series"})
                 )
             elif isinstance(node, ast.Name):
                 reads.update({node.id} & model_symbols)
@@ -321,3 +330,17 @@ def test_forecast_email_composition_detects_forbidden_imports_and_model_referenc
 
     allowed = ast.parse("from ..plants.issued_forecasts import Issued, issued_days")
     assert not _forecast_email_import_violations(Path("preparation.py"), allowed)
+
+
+def test_notifications_do_not_use_the_customer_forecast_choice() -> None:
+    notifications = Path(__file__).resolve().parents[1] / "src" / "pyracast" / "notifications"
+    forbidden = {"plants.issue_choice", "forecasts.selection"}
+    for source in notifications.rglob("*.py"):
+        imports: set[str] = set()
+        for node in ast.walk(ast.parse(source.read_bytes(), filename=str(source))):
+            if isinstance(node, ast.Import):
+                imports.update(alias.name for alias in node.names)
+            if isinstance(node, ast.ImportFrom) and node.module is not None:
+                imports.add(node.module)
+                imports.update(f"{node.module}.{alias.name}" for alias in node.names)
+        assert not {name.removeprefix("pyracast.") for name in imports} & forbidden, source
