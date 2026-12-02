@@ -77,7 +77,7 @@ def test_weather_key_alarm_counts_only_plants_refused_at_the_latest_live_slot(
         record_dispatch_phase(phase, NOW)
     at = NOW - (timedelta(days=1, seconds=1) if case == "past-window" else timedelta(hours=2))
     for offset in range(3):
-        weather_issue(plant, facts, at, refused=True, offset=offset)
+        weather_issue(plant, facts, at, refused=case != "after-report-time", offset=offset)
     weather_issue(plant, facts, NOW, refused=False, retrospective=True)
     if case == "cleared":
         weather_issue(plant, facts, NOW - timedelta(hours=1), refused=False)

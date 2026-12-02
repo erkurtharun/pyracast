@@ -89,7 +89,7 @@ or writing an issue.
 | Run refused (400), incomplete or temporarily unavailable | Record the miss and continue checking until the window closes. Use the newest complete held fallback at 05:55. A permanent gap settles the member immediately. |
 | Provider sends Retry-After | Stop requests in the current check and skip requests in later checks before the cooldown expires. The window deadline still applies. |
 | Insufficient inputs | Reconsider the day at the next window check. Record the failure at the final window check or when a refused key closes the window. An unsuccessful or unchanged catch-up computation writes no issue. |
-| Request budget runs out | Record unrequested runs as transient misses and compute ready days from held runs in the same delivery. |
+| 40 s request start cutoff reached | Record each needed run skipped for time as a `transient` miss with `requested` false and compute ready days from held runs. |
 | Compute budget or calculation failure | Retry with held weather. The check record retains the first attempt's start, observations and committed days. Record exhaustion when attempts run out. |
 | Lost lease | Keep the spent attempt and skip elapsed checks. After the window ends, compute from held runs immediately for uncommitted days. A later morning supersedes yesterday's job. |
 | Location revision or approval changed before commit | End the job as stale and keep committed issues with their recorded provenance. |

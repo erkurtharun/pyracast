@@ -4,6 +4,7 @@ import httpx
 import pytest
 
 from pyracast.background.deadlines import LEASE
+from pyracast.hosted_weather.models import HostedRun
 from pyracast.method_forecasts.models import SlotPhase
 from tests.support.morning import (
     DAY,
@@ -14,9 +15,11 @@ from tests.support.morning import (
     REFERENCE,
     TICK,
     TODAY,
+    TOMORROW,
     WINDOW,
     Morning,
     hold_run,
+    is_gate,
     morning_version,
 )
 from tests.support.morning import morning as morning
@@ -29,6 +32,8 @@ def test_a_refused_key_finishes_from_held_weather_and_the_next_morning_can_fetch
     morning: Morning, status: int
 ) -> None:
     morning.hold_previous()
+    icon = hold_run(ICON, GATE_ICON, REFERENCE - TICK, missing=33)
+    gfs = hold_run(GFS, GATE_ICON, REFERENCE - TICK, missing=33)
     morning_version(morning)
     morning.transport(lambda _: httpx.Response(status))
     morning.cycle(REFERENCE + TICK)
@@ -40,7 +45,18 @@ def test_a_refused_key_finishes_from_held_weather_and_the_next_morning_can_fetch
         SlotPhase.WINDOW,
         True,
     )
-    assert len(morning.received) == 1
+    (request,) = morning.received
+    assert is_gate(request, ICON)
+    assert set(
+        HostedRun.objects.filter(model__in=(ICON, GFS), run_time=GATE_ICON).values_list(
+            "pk", "version"
+        )
+    ) == {(icon, 1), (gfs, 1)}
+    assert {
+        (run["member"], run["outcome"], run["requested"])
+        for run in morning.checks().get(check_at=REFERENCE).runs
+        if run["day"] == TOMORROW.isoformat() and run["member"] in (ICON, GFS)
+    } == {(ICON, "key_refused", True), (GFS, "key_refused", False)}
     rows = list(morning.rows())
     assert [row.target_date for row in rows] == list(DAYS)
     assert all(
@@ -136,7 +152,7 @@ def test_a_temporary_failure_sets_the_cooldown_without_spending_an_attempt(
 
 def test_a_refusal_during_catch_up_alerts_without_replacing_issued_days(morning: Morning) -> None:
     from pyracast.method_forecasts.status import regions_with_weather_key_refusal
-    from tests.support.morning import CATCH_UP, is_gate, weather
+    from tests.support.morning import CATCH_UP, weather
 
     morning.hold_previous()
     morning_version(morning)

@@ -122,7 +122,7 @@ def test_a_recovery_outside_the_request_budget_leaves_the_held_run_intact(
     queue = morning.cycle(REFERENCE + TICK, deliver=False)
     assert queue["method"] == [morning.job().pk]
     elapsed = iter((0.0,))
-    deliver_method_issue(morning.job().pk, monotonic=lambda: next(elapsed, 101.0))
+    deliver_method_issue(morning.job().pk, monotonic=lambda: next(elapsed, 40.0))
     assert not morning.received
     assert list(
         HostedRun.objects.filter(model=ICON.value, run_time=GATE_ICON).values_list("pk", "version")
