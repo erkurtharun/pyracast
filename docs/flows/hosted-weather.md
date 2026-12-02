@@ -102,7 +102,7 @@ Provider refusals remain eligible for a later attempt.
 
 - The unique key is point, model, kind, first hour, mode and version. A paid load only uses paid
   rows. A fixed lead has version one.
-- The console health review compares each run's held cell and elevation with the preceding held run for the same requested point, access mode, model and kind. It uses the latest stored version of each run as of the check time. A change stays visible for 14 days by the run's first UTC hour. The review shows the model and run time, and identifies elevation-only changes. It reads metadata and requires no weather request or change to forecast selection.
+- "Weather grid cell or height changed" compares stored runs for each active approved plant at its rounded point. For each access mode, model and kind, it compares the latest stored version of a run with the latest stored version of the preceding run as of the check time. Each event stays visible for 14 days from the run's first UTC hour. The row names the model, the UTC run time and whether the grid cell changed or only the height changed. The review reads stored metadata and forecasts continue as before.
 - The point is the region location rounded to 0.01 degree. Plants in the same cell share
   history. A move within the cell keeps that history. A move out of it needs a new load.
   The old rows stay.

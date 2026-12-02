@@ -9,7 +9,7 @@
   <dl class="state-strip">
     <div><dt>{% translate "Review" context "review status" %}</dt><dd><span class="badge badge--{{ region.status|slugify }}">{{ region.get_status_display }}</span></dd></div>
     <div><dt>{% translate "Connection" %}</dt><dd>{% if plant_summary %}<span class="badge badge--{{ plant_summary.connection|slugify }}">{% translate plant_summary.connection %}</span>{% elif binding %}<span class="badge">{{ binding.get_health_display }}</span>{% else %}<span class="badge badge--not-configured">{% translate "Not configured" %}</span>{% endif %}</dd></div>
-    <div><dt>{% translate "Last saved forecast" %}</dt><dd>{% if last_collected_at %}<time datetime="{{ last_collected_at|date:'c' }}">{{ last_collected_at|date:"j M Y, H:i T" }}</time>{% else %}<span class="muted">{% translate "None saved yet" %}</span>{% endif %}</dd></div>
+    <div><dt>{% translate "Last provider forecast" %}</dt><dd>{% if last_collected_at %}<time datetime="{{ last_collected_at|date:'c' }}">{{ last_collected_at|date:"j M Y, H:i T" }}</time>{% else %}<span class="muted">{% translate "None saved yet" %}</span>{% endif %}</dd></div>
   </dl>
   {% if not update_zone_qualified %}<p class="callout callout--warn">{% blocktranslate with zone=region.timezone %}Forecasts are not updated in time zone {{ zone }}.{% endblocktranslate %}</p>{% endif %}
 {% endblock %}

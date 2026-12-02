@@ -187,9 +187,10 @@ the console updates the results, form, history and authenticator notice in place
   An admitted unit finishes on its existing lease.
 - The worker takes the publication lock before checking live priority and whether another
   unit has a held lease or a current reservation. If either check blocks admission, it clears
-  its own reservation and yields without spending an attempt. Once admitted it takes the plant
-  locks, samples the clock again and checks whether it can lease the unit. A later quiet cycle
-  can send a yielded unit again. The shared worker uses the 210-second actor limit and the unit
+  its own reservation and yields without spending an attempt. After locking the plant and unit,
+  the worker reads the clock again. If the quiet window has started, it clears the reservation
+  and yields without taking a lease or spending an attempt. A later quiet cycle can send a
+  yielded unit again. The shared worker uses the 210-second actor limit and the unit
   may spend up to three attempts.
 - A cycle that skips publication records success with zero published. Errors and stale phase
   status appear in delivery health. Live dispatchers run independently of past-day state.

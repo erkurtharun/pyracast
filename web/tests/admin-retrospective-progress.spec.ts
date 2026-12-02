@@ -163,8 +163,7 @@ async function withCalculationPage(
                         : `<form method="post" data-retrospective-form data-preview-url="${endpoint}preview/" data-max-units="1000">
                   <label>First day <input type="date" name="first_day" min="2026-04-04" max="2026-11-30" value="2026-11-30"></label>
                   <label>Last day <input type="date" name="last_day" min="2026-04-04" max="2026-11-30" value="2026-11-30"></label>
-                  <label><input type="checkbox" name="times" value="08:50">08:50</label>
-                  <label><input type="checkbox" name="times" value="09:50" checked>09:50</label>
+                  <dl class="facts facts--compact"><div><dt>Update time</dt><dd>Previous day, 08:40 plant time</dd></div></dl>
                   ${preview("work", "To calculate: 1")}
                   <button type="submit" aria-describedby="calculation-size">Start calculation</button>
                 </form>`
@@ -332,18 +331,20 @@ for (const state of ["idle", "finished"] as const) {
     });
 }
 
-test("choosing dates and times updates the address and the whole period link", async ({
+test("choosing dates updates the address and the whole period link", async ({
     page,
 }) => {
     await withCalculationPage(page, "idle", "open", async () => {
+        await expect(
+            page.getByText("Previous day, 08:40 plant time"),
+        ).toBeVisible();
+        await expect(page.getByRole("checkbox")).toHaveCount(0);
         await page.getByLabel("First day").fill("2026-11-23");
         const afterDateChange = new URL(page.url());
         await expect(page.locator("[data-console-language-next]")).toHaveValue(
             afterDateChange.pathname + afterDateChange.search,
         );
         await page.getByLabel("Last day").fill("2026-11-29");
-        await page.getByLabel("08:50").check();
-        await page.getByLabel("09:50").uncheck();
         const currentAddress = new URL(page.url());
         await expect(page.locator("[data-console-language-next]")).toHaveValue(
             currentAddress.pathname + currentAddress.search,
@@ -356,7 +357,6 @@ test("choosing dates and times updates the address and the whole period link", a
             ["page", "2"],
             ["reason", "missing_hours"],
             ["request", "17"],
-            ["times", "08:50"],
         ]);
         const whole = page.getByRole("link", { name: "Whole period" });
         const link = new URL(
@@ -364,7 +364,7 @@ test("choosing dates and times updates the address and the whole period link", a
         );
         expect(link.searchParams.get("first_day")).toBe("2026-04-04");
         expect(link.searchParams.get("last_day")).toBe("2026-11-30");
-        expect(link.searchParams.getAll("times")).toEqual(["08:50"]);
+        expect(link.searchParams.has("times")).toBe(false);
         const confirmation = page.getByRole("link", {
             name: "Confirm with your authenticator",
         });
@@ -778,7 +778,7 @@ test("the read-only preview updates the selection size and hides a start with no
         const preview = new URL(previewRequest, page.url());
         expect(preview.pathname).toBe(`${endpoint}preview/`);
         expect(preview.searchParams.get("first_day")).toBe("2026-11-28");
-        expect(preview.searchParams.getAll("times")).toEqual(["09:50"]);
+        expect(preview.searchParams.has("times")).toBe(false);
         await first.fill("2026-11-27");
         await expect(size).toBeEmpty();
         await expect(start).toBeVisible();

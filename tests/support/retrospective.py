@@ -1,4 +1,5 @@
 from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
 
 import pytest
 from django.utils import timezone
@@ -33,6 +34,8 @@ def held_run(
     fixed: bool = False,
     cell_latitude: float = 39,
     elevation_m: float = 1000,
+    point: tuple[float | Decimal, float | Decimal] = (39, 35),
+    version: int = 1,
 ) -> HostedRun:
     count = 24 if fixed else 72
     return HostedRun.objects.create(
@@ -41,8 +44,8 @@ def held_run(
         first_hour=start,
         run_time=None if fixed else start,
         hour_count=count,
-        latitude=39,
-        longitude=35,
+        latitude=point[0],
+        longitude=point[1],
         mode="paid",
         cell_latitude=cell_latitude,
         cell_longitude=35,
@@ -55,6 +58,7 @@ def held_run(
         request={},
         fetched_at=fetched_at,
         sha256="f" * 64,
+        version=version,
     )
 
 

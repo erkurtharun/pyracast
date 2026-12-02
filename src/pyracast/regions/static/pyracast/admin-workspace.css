@@ -836,6 +836,9 @@ a.stat:hover {
 .callout h3 {
     margin-top: 0;
 }
+.callout p + p {
+    margin-top: 8px;
+}
 .notice--warning,
 .callout--warn {
     border-color: var(--amber-684);

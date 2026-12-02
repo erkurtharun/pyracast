@@ -143,3 +143,23 @@ def test_prepared_notification_reason_does_not_claim_the_message_was_sent() -> N
     with override("en"):
         check = summarize_health(healthy_report(partial_forecasts=1)).checks[0]
     assert check.label == "Forecast emails prepared with partial forecasts"
+
+
+def test_summary_orders_action_then_delay_then_review_in_presentation_order() -> None:
+    summary = summarize_health(
+        healthy_report(
+            tomorrow_missing=1,
+            morning_weather_late=1,
+            weather_grid_cell_changed=1,
+            provider_cooldowns=1,
+            overdue_notifications=1,
+        )
+    )
+
+    assert [check.key for check in summary.checks] == [
+        "tomorrow_missing",
+        "overdue_notifications",
+        "provider_cooldowns",
+        "morning_weather_late",
+        "weather_grid_cell_changed",
+    ]

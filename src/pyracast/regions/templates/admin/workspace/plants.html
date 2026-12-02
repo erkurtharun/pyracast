@@ -40,7 +40,7 @@
               {% if health_filter %}<th scope="col">{% translate "Why listed" %}</th>{% endif %}
               <th scope="col">{% translate "Review" context "review status" %}</th>
               <th scope="col">{% translate "Connection" %}</th>
-              <th scope="col">{% translate "Last saved forecast" %}</th>
+              <th scope="col">{% translate "Last provider forecast" %}</th>
               <th scope="col">{% translate "Location" %}</th>
               <th scope="col"><span class="visually-hidden">{% translate "Open" %}</span></th>
             </tr>
@@ -54,7 +54,15 @@
                     <span class="row-meta">{{ plant.company }}{% if plant.name != plant.plant_name %} · {{ plant.name }}{% endif %}</span>
                   </span>
                 </th>
-                {% if health_filter %}<td data-label="{% translate "Why listed" %}">{% for reason in plant.issue_reasons %}{% if not forloop.first %}<br>{% endif %}{{ reason }}{% endfor %}{% if plant.issue_time %} <time datetime="{{ plant.issue_time|date:'c' }}">{{ plant.issue_time|date:"j M Y, H:i T" }}</time>{% endif %}</td>{% endif %}
+                {% if health_filter %}
+                  <td data-label="{% translate "Why listed" %}">
+                    <span class="cell">
+                      {% for reason in plant.issue_reasons %}
+                        <span>{{ reason }}{% if forloop.last and plant.issue_time %} <time datetime="{{ plant.issue_time|date:'c' }}">{{ plant.issue_time|date:"j M Y, H:i T" }}</time>{% endif %}</span>
+                      {% endfor %}
+                    </span>
+                  </td>
+                {% endif %}
                 <td data-label="{% translate "Review" context "review status" %}">
                   <span class="cell">
                     <span class="badge badge--{{ plant.status|slugify }}">{{ plant.status_label }}</span>
@@ -62,7 +70,7 @@
                   </span>
                 </td>
                 <td data-label="{% translate "Connection" %}"><span class="badge badge--{{ plant.connection|slugify }}">{% translate plant.connection %}</span></td>
-                <td data-label="{% translate "Last saved forecast" %}">
+                <td data-label="{% translate "Last provider forecast" %}">
                   {% if plant.last_collected_at %}
                     <time datetime="{{ plant.last_collected_at|date:'c' }}">{{ plant.last_collected_at|date:"j M Y, H:i T" }}</time>
                   {% else %}

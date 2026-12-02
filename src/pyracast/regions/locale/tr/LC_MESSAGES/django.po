@@ -396,8 +396,8 @@ msgstr "Son deneme"
 msgid "Last error"
 msgstr "Son hata"
 
-msgid "Last saved forecast"
-msgstr "Son kayıtlı tahmin"
+msgid "Last provider forecast"
+msgstr "Son sağlayıcı tahmini"
 
 msgid "Last success"
 msgstr "Son başarı"
@@ -3480,11 +3480,11 @@ msgstr "%(zone)s saat diliminde tahminler güncellenmez."
 msgid "Missing forecasts"
 msgstr "Eksik tahminler"
 
-msgid "The next day's forecast is still missing 20 minutes after the morning update time."
-msgstr "Sabah güncelleme saatinden 20 dakika sonra ertesi günün tahmini hâlâ yok."
+msgid "The morning update has not saved the next day's forecast 20 minutes after its time."
+msgstr "Sabah güncellemesi, saatinden 20 dakika sonra ertesi günün tahminini hâlâ kaydetmedi."
 
-msgid "No forecast for %(day)s. Expected update: %(update)s"
-msgstr "%(day)s için tahmin yok. Beklenen güncelleme: %(update)s"
+msgid "No new forecast for %(day)s. Morning update: %(update)s"
+msgstr "%(day)s için yeni tahmin yok. Sabah güncellemesi: %(update)s"
 
 msgid "Morning weather data late"
 msgstr "Sabah hava verisi geç geliyor"
@@ -3495,17 +3495,20 @@ msgstr "Son 14 günde en az 3 sabah hava verisinin bir kısmı geç geldi."
 msgid "Weather data late on %(count)s mornings in the last 14 days"
 msgstr "Son 14 günde %(count)s sabah hava verisi geç geldi"
 
-msgid "Weather data from another grid cell"
-msgstr "Hava verisi başka bir ızgara hücresinden"
+msgid "Weather grid cell or height changed"
+msgstr "Hava ızgara hücresi veya rakımı değişti"
 
-msgid "The weather service now answers this plant's location from a different grid cell than before. Stored data stays as it is and forecasts continue."
-msgstr "Hava servisi bu santralin konumunu artık öncekinden farklı bir ızgara hücresinden yanıtlıyor. Kayıtlı veri olduğu gibi kalır, tahminler sürer."
+msgid "The weather service changed the grid cell or height it uses for these plants' locations. Stored data stays as it is and forecasts continue."
+msgstr "Hava servisi bu santrallerin konumları için kullandığı ızgara hücresini veya rakımı değiştirdi. Kayıtlı veri olduğu gibi kalır, tahminler sürer."
 
-msgid "%(model)s: since the run of %(run)s UTC"
-msgstr "%(model)s: %(run)s UTC yayınından beri"
+msgid "%(model)s: grid cell changed on the run of %(run)s UTC"
+msgstr "%(model)s: %(run)s UTC yayınında ızgara hücresi değişti"
 
-msgid "%(model)s: height changed since the run of %(run)s UTC"
-msgstr "%(model)s: %(run)s UTC yayınından beri rakım değişti"
+msgid "%(model)s: height changed on the run of %(run)s UTC"
+msgstr "%(model)s: %(run)s UTC yayınında rakım değişti"
+
+msgid "For review"
+msgstr "İnceleme için"
 
 msgid "Choose up to %(days)s day."
 msgid_plural "Choose up to %(days)s days."

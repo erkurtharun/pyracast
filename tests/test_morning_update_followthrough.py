@@ -1,4 +1,6 @@
+import re
 from datetime import UTC, date, datetime, timedelta
+from html import escape
 
 import pytest
 from django.core.management import call_command
@@ -10,6 +12,7 @@ from django.utils import timezone
 
 from pyracast.accounts.models import UserLanguagePreference
 from pyracast.forecasts.models import CollectionJob, CollectionSchedule, DispatcherPhase
+from pyracast.hosted_weather.points import coordinate_decimal
 from pyracast.metering.jobs import _current, claim_epias_job
 from pyracast.metering.models import EpiasCollectionJob
 from pyracast.metering.scheduler import enqueue_connection
@@ -17,7 +20,8 @@ from pyracast.method_forecasts import runtime
 from pyracast.method_forecasts.models import MethodCheck, MethodSlotJob
 from pyracast.method_forecasts.retrospective import Slot, computable_period, requested_slots
 from pyracast.method_forecasts.retrospective_throttle import in_update_window
-from pyracast.orchestration.delivery_health import delivery_health
+from pyracast.method_forecasts.scheduler import regions_missing_tomorrow
+from pyracast.orchestration.delivery_health import Window, check, delivery_health, listed
 from pyracast.orchestration.dispatcher import record_dispatch_phase
 from pyracast.plants.models import MethodIssueOrigin, Plant, PlantMethodFacts
 from pyracast.regions.models import Region
@@ -28,7 +32,7 @@ from tests.support.domain import System
 from tests.support.metering import NEXT_NIGHT, connect, connected
 from tests.support.method_issues import enroll, neutral_plant, pending_slot
 from tests.support.retrospective import held_issue, held_run
-from tests.support.trash_operations import sibling_plant
+from tests.support.trash_operations import sibling, sibling_plant
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -292,6 +296,35 @@ def test_the_morning_alarm_reads_eligible_live_issues_after_the_deadline(
     assert report.healthy is not missing
 
 
+@pytest.mark.parametrize(("reference_offset", "missing"), [(70, False), (-1440, True)])
+def test_a_live_next_day_forecast_counts_from_the_expected_morning_onward(
+    monkeypatch: pytest.MonkeyPatch, reference_offset: int, missing: bool
+) -> None:
+    system, plant = neutral_plant(monkeypatch)
+    facts = enroll(system, plant, monkeypatch, at=REFERENCE - timedelta(days=4))
+    reference = REFERENCE + timedelta(minutes=reference_offset)
+    held_issue(
+        facts, day=TOMORROW, slot=reference, issued_at=reference, origin=MethodIssueOrigin.LIVE
+    )
+
+    assert list(regions_missing_tomorrow(REFERENCE.replace(hour=10, minute=0))) == (
+        [plant.region_id] if missing else []
+    )
+
+
+def test_the_morning_alarm_excludes_plants_whose_approval_job_is_after_the_reference(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, plant = neutral_plant(monkeypatch)
+    enroll(system, plant, monkeypatch, at=REFERENCE - timedelta(days=4))
+    assert list(regions_missing_tomorrow(DUE)) == [plant.region_id]
+    CollectionJob.objects.filter(binding=system.binding).update(
+        scheduled_for=REFERENCE + timedelta(seconds=1)
+    )
+
+    assert list(regions_missing_tomorrow(DUE)) == []
+
+
 def late_check(plant: Plant, reference: datetime, delay: int, outcome: str = "late") -> None:
     from pyracast.method_forecasts.models import MethodSlotJob
 
@@ -341,28 +374,49 @@ def test_late_weather_counts_distinct_recent_mornings_without_an_alarm(
     assert report.healthy
 
 
+@pytest.mark.parametrize(
+    ("language", "heading", "help_text", "reason"),
+    [
+        (
+            "en",
+            "Missing forecasts",
+            "The morning update has not saved the next day's forecast 20 minutes after its time.",
+            "No new forecast for 4 Dec. Morning update: 3 Dec 2026, 08:40 +03",
+        ),
+        (
+            "tr",
+            "Eksik tahminler",
+            "Sabah güncellemesi, saatinden 20 dakika sonra ertesi günün tahminini hâlâ kaydetmedi.",
+            "4 Ara için yeni tahmin yok. Sabah güncellemesi: 3 Ara 2026, 08:40 +03",
+        ),
+    ],
+)
 def test_the_missing_forecast_reason_keeps_its_day_after_plant_midnight(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, language: str, heading: str, help_text: str, reason: str
 ) -> None:
     system, plant = neutral_plant(monkeypatch)
-    enroll(system, plant, monkeypatch, at=REFERENCE - timedelta(days=4))
+    facts = enroll(system, plant, monkeypatch, at=REFERENCE - timedelta(days=4))
+    yesterday = REFERENCE - timedelta(days=1)
+    held_issue(
+        facts, day=TOMORROW, slot=yesterday, issued_at=yesterday, origin=MethodIssueOrigin.LIVE
+    )
     at = REFERENCE.replace(hour=21, minute=10)
     healthy_at(system, at)
     monkeypatch.setattr(timezone, "now", lambda: at)
     client, admin = verified_admin()
+    UserLanguagePreference.objects.create(user=admin, language=language)
 
     answering_broker(monkeypatch)
     overview = client.get("/admin/")
-    assert b"Missing forecasts" in overview.content
-    assert b"The next day&#x27;s forecast is still missing" in overview.content
     response = client.get("/admin/plants/", {"issue": "tomorrow_missing", "q": plant.name})
-    assert b"No forecast for 4 Dec. Expected update: 3 Dec 2026, 08:40 +03" in response.content
+    assert heading in overview.content.decode()
     assert b'href="?issue=tomorrow_missing"' in response.content
     html = response.content.decode()
-    assert html.index(">Plant</th>") < html.index(">Why listed</th>") < html.index(">Review</th>")
-    UserLanguagePreference.objects.create(user=admin, language="tr")
-    translated = client.get("/admin/plants/", {"issue": "tomorrow_missing"}).content.decode()
-    assert "4 Ara için tahmin yok. Beklenen güncelleme: 3 Ara 2026, 08:40 +03" in translated
+    if language == "en":
+        assert (
+            html.index(">Plant</th>") < html.index(">Why listed</th>") < html.index(">Review</th>")
+        )
+    assert (reason in html, escape(help_text) in overview.content.decode()) == (True, True)
 
 
 def test_the_console_explains_the_consequences_of_a_move_to_an_unqualified_zone(
@@ -378,7 +432,7 @@ def test_the_console_explains_the_consequences_of_a_move_to_an_unqualified_zone(
         longitude=13,
         timezone="Europe/Berlin",
     )
-    client, _ = verified_admin()
+    client, admin = verified_admin()
     url = reverse("admin:workspace_plant", args=(system.region.pk,))
     html = client.get(url).content.decode()
     warning = "If you approve, forecasts are not updated in time zone Europe/Berlin"
@@ -388,7 +442,18 @@ def test_the_console_explains_the_consequences_of_a_move_to_an_unqualified_zone(
     block = html[start : html.index("</div>", start)]
     assert block.index(warning) < block.index(changed) < block.index("approval")
 
+    preference = UserLanguagePreference.objects.create(user=admin, language="tr")
+    assert (
+        "Onaylarsan\u0131z santral yeniden onaylansa bile Europe/Berlin saat diliminde "
+        "tahminler güncellenmez." in client.get(url).content.decode()
+    )
     Region.objects.filter(pk=system.region.pk).update(timezone="Europe/Berlin")
+    assert (
+        '<p class="callout callout--warn">Europe/Berlin saat diliminde tahminler güncellenmez.</p>'
+        in client.get(url).content.decode()
+    )
+    preference.language = "en"
+    preference.save(update_fields=("language",))
     assert b"Forecasts are not updated in time zone Europe/Berlin." in client.get(url).content
 
 
@@ -409,10 +474,41 @@ def test_repeated_late_weather_is_listed_for_review_in_turkish(
     assert "Recent outcomes need review" in overview
     assert "Morning weather data late" in overview
     assert "Scheduled in the last 24 hours" not in overview
+    assert "For review" not in overview
 
     UserLanguagePreference.objects.create(user=admin, language="tr")
     page = client.get("/admin/plants/", {"issue": "morning_weather_late"})
     assert "Son 14 günde 3 sabah hava verisi geç geldi" in page.content.decode()
+
+
+@pytest.mark.parametrize(
+    ("language", "missing", "late", "tag"),
+    [
+        ("en", "Missing forecasts", "Morning weather data late", "For review"),
+        ("tr", "Eksik tahminler", "Sabah hava verisi geç geliyor", "İnceleme için"),
+    ],
+)
+def test_an_attention_card_tags_only_its_review_heading(
+    monkeypatch: pytest.MonkeyPatch, language: str, missing: str, late: str, tag: str
+) -> None:
+    system, plant = neutral_plant(monkeypatch)
+    enroll(system, plant, monkeypatch, at=REFERENCE - timedelta(days=4))
+    healthy_at(system, DUE)
+    monkeypatch.setattr(timezone, "now", lambda: DUE)
+    for days in range(3):
+        late_check(plant, REFERENCE - timedelta(days=days), 15)
+    client, admin = verified_admin()
+    UserLanguagePreference.objects.create(user=admin, language=language)
+    answering_broker(monkeypatch)
+
+    overview = client.get("/admin/").content.decode()
+
+    action, review = re.findall(r'<div class="health-check-heading">(.*?)</div>', overview, re.S)
+    assert missing in action
+    assert late in review
+    assert tag not in action
+    assert tag in review
+    assert overview.count(tag) == 1
 
 
 def test_morning_and_meter_paths_do_not_read_the_customer_schedule(
@@ -425,14 +521,13 @@ def test_morning_and_meter_paths_do_not_read_the_customer_schedule(
     system, plant = neutral_plant(monkeypatch)
     facts = enroll(system, plant, monkeypatch, at=REFERENCE - timedelta(days=4))
     plant.refresh_from_db()
-    system.binding.region = plant.region
     meter = connect(plant, system.admin)
     at = REFERENCE.replace(hour=6)
     job_ids = enqueue_connection(meter, NEXT_NIGHT)
     job = EpiasCollectionJob.objects.get(
         pk__in=job_ids, target_date=NEXT_NIGHT.date() - timedelta(days=1)
     )
-    reminder = ReminderSchedule(region=system.region)
+    reminder = ReminderSchedule(region=plant.region)
     delivery = NotificationDelivery(schedule=reminder, binding=system.binding, scheduled_for=at)
     with CaptureQueriesContext(connection) as statements:
         _schedule(facts, REFERENCE - timedelta(seconds=1))
@@ -513,6 +608,211 @@ def test_grid_cell_changes_use_each_plant_point_and_expire(
     assert [row.id for row in response.context["plants"]] == ([plant.region_id] if changed else [])
     assert page.context["plants"] == response.context["plants"]
     if changed:
-        phrase = b"height changed since the run of" if kind == "height" else b"since the run of"
-        assert phrase in response.content
-        assert b"3 Dec 2026, 00:00 UTC" in response.content
+        change = "height" if kind == "height" else "grid cell"
+        assert f"icon_global: {change} changed on the run of 3 Dec 2026, 00:00 UTC" in (
+            response.content.decode()
+        )
+
+
+@pytest.fixture
+def grid_reversal(monkeypatch: pytest.MonkeyPatch) -> System:
+    system, _ = neutral_plant(monkeypatch)
+    first = datetime(2026, 11, 30, tzinfo=UTC)
+    for day, latitude in enumerate((39, 39.05, 39)):
+        run = first + timedelta(days=day)
+        held_run(run, fetched_at=run + timedelta(hours=1), cell_latitude=latitude)
+    monkeypatch.setattr(timezone, "now", lambda: REFERENCE)
+    return system
+
+
+@pytest.mark.parametrize(
+    ("language", "reasons"),
+    [
+        (
+            "en",
+            (
+                "icon_global: grid cell changed on the run of 2 Dec 2026, 00:00 UTC",
+                "icon_global: grid cell changed on the run of 1 Dec 2026, 00:00 UTC",
+            ),
+        ),
+        (
+            "tr",
+            (
+                "icon_global: 2 Ara 2026, 00:00 UTC yay\u0131n\u0131nda "
+                "\u0131zgara hücresi değişti",
+                "icon_global: 1 Ara 2026, 00:00 UTC yay\u0131n\u0131nda "
+                "\u0131zgara hücresi değişti",
+            ),
+        ),
+    ],
+)
+def test_a_grid_cell_reversal_lists_each_change_as_a_past_event(
+    grid_reversal: System, language: str, reasons: tuple[str, str]
+) -> None:
+    client, admin = verified_admin()
+    UserLanguagePreference.objects.create(user=admin, language=language)
+
+    page = client.get("/admin/plants/", {"issue": "weather_grid_cell_changed"})
+
+    assert [(row.id, row.issue_reasons) for row in page.context["plants"]] == [
+        (grid_reversal.region.pk, reasons)
+    ]
+    assert all(reason in page.content.decode() for reason in reasons)
+
+
+def test_grid_reasons_share_one_cell_with_a_span_for_each_event(grid_reversal: System) -> None:
+    client, _ = verified_admin()
+
+    page = client.get("/admin/plants/", {"issue": "weather_grid_cell_changed"})
+
+    cell = re.search(r'<td data-label="Why listed">(.*?)</td>', page.content.decode(), re.S)
+    assert cell is not None
+    assert "<br" not in cell[1]
+    assert re.fullmatch(
+        r'\s*<span class="cell">\s*<span>[^<]+</span>\s*<span>[^<]+</span>\s*</span>\s*',
+        cell[1],
+    )
+
+
+def test_a_height_only_change_names_the_event_in_turkish(monkeypatch: pytest.MonkeyPatch) -> None:
+    neutral_plant(monkeypatch)
+    first = datetime(2026, 11, 30, tzinfo=UTC)
+    run = first + timedelta(days=1)
+    held_run(first, fetched_at=first + timedelta(hours=1))
+    held_run(run, fetched_at=run + timedelta(hours=1), elevation_m=1050)
+    monkeypatch.setattr(timezone, "now", lambda: REFERENCE)
+    client, admin = verified_admin()
+    UserLanguagePreference.objects.create(user=admin, language="tr")
+
+    page = client.get("/admin/plants/", {"issue": "weather_grid_cell_changed"})
+
+    assert "icon_global: 1 Ara 2026, 00:00 UTC yay\u0131n\u0131nda rak\u0131m değişti" in (
+        page.content.decode()
+    )
+
+
+@pytest.mark.parametrize(
+    ("language", "heading", "help_text", "recent"),
+    [
+        (
+            "en",
+            "Weather grid cell or height changed",
+            "The weather service changed the grid cell or height it uses for these plants' "
+            "locations. Stored data stays as it is and forecasts continue.",
+            "Scheduled in the last 24 hours",
+        ),
+        (
+            "tr",
+            "Hava \u0131zgara hücresi veya rak\u0131m\u0131 değişti",
+            "Hava servisi bu santrallerin konumlar\u0131 için kulland\u0131ğ\u0131 "
+            "\u0131zgara hücresini veya rak\u0131m\u0131 değiştirdi. "
+            "Kay\u0131tl\u0131 veri olduğu gibi kal\u0131r, tahminler sürer.",
+            "Son 24 saat için planlanan",
+        ),
+    ],
+)
+def test_the_grid_advisory_uses_its_own_lookback_on_overview(
+    grid_reversal: System, language: str, heading: str, help_text: str, recent: str
+) -> None:
+    healthy_at(grid_reversal, REFERENCE)
+    client, admin = verified_admin()
+    UserLanguagePreference.objects.create(user=admin, language=language)
+
+    page = client.get("/admin/")
+
+    assert [item.key for item in page.context["health_summary"].checks] == [
+        "weather_grid_cell_changed"
+    ]
+    overview = page.content.decode()
+    assert recent not in overview
+    assert heading in overview
+    assert escape(help_text) in overview
+
+
+def test_grid_health_checks_only_active_approved_regions_with_plants(
+    grid_reversal: System,
+) -> None:
+    trashed = sibling_plant(grid_reversal)
+    suspended = sibling_plant(grid_reversal)
+    empty, _ = sibling(grid_reversal)
+    Region.objects.filter(pk=trashed.region_id).update(
+        latitude=39, longitude=35, deleted_at=REFERENCE
+    )
+    Region.objects.filter(pk=suspended.region_id).update(
+        latitude=39.001, longitude=35, status="suspended"
+    )
+    Region.objects.filter(pk=empty.pk).update(latitude=39.002, longitude=35)
+    grid_check = check("weather_grid_cell_changed")
+    window = Window(REFERENCE, timedelta(minutes=5))
+
+    with CaptureQueriesContext(connection) as queries:
+        ids = list(listed(grid_check, window).values_list("pk", flat=True))
+
+    assert ids == [grid_reversal.region.pk]
+    assert delivery_health(REFERENCE).counts[grid_check.key] == 1
+    assert queries[0]["sql"].count('FROM "regions_region"') == 1
+
+
+def test_grid_checks_match_weather_stored_at_the_rounded_plant_point(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, plant = neutral_plant(monkeypatch)
+    latitude, longitude = 38.765, 35.4849
+    Region.objects.filter(pk=system.region.pk).update(latitude=latitude, longitude=longitude)
+    point = (coordinate_decimal(latitude), coordinate_decimal(longitude))
+    previous = datetime(2026, 11, 30, tzinfo=UTC)
+    run = previous + timedelta(days=1)
+    held_run(previous, fetched_at=previous + timedelta(hours=1), point=point)
+    held_run(run, fetched_at=run + timedelta(hours=1), point=point, cell_latitude=39.05)
+    monkeypatch.setattr(timezone, "now", lambda: REFERENCE)
+    client, _ = verified_admin()
+
+    assert delivery_health(REFERENCE).counts["weather_grid_cell_changed"] == 1
+    page = client.get("/admin/plants/", {"issue": "weather_grid_cell_changed"})
+    assert [row.id for row in page.context["plants"]] == [plant.region_id]
+
+
+@pytest.mark.parametrize("latest_changed", [True, False])
+def test_only_the_latest_version_of_a_weather_run_decides_a_grid_change(
+    monkeypatch: pytest.MonkeyPatch, latest_changed: bool
+) -> None:
+    _, plant = neutral_plant(monkeypatch)
+    previous = datetime(2026, 11, 30, tzinfo=UTC)
+    run = previous + timedelta(days=1)
+    held_run(previous, fetched_at=previous + timedelta(hours=1))
+    held_run(
+        run, fetched_at=run + timedelta(hours=1), cell_latitude=39 if latest_changed else 39.05
+    )
+    held_run(
+        run,
+        fetched_at=run + timedelta(hours=2),
+        cell_latitude=39.05 if latest_changed else 39,
+        version=2,
+    )
+    monkeypatch.setattr(timezone, "now", lambda: REFERENCE)
+    client, _ = verified_admin()
+
+    assert delivery_health(REFERENCE).counts["weather_grid_cell_changed"] == int(latest_changed)
+    page = client.get("/admin/plants/", {"issue": "weather_grid_cell_changed"})
+    assert [(row.id, len(row.issue_reasons)) for row in page.context["plants"]] == (
+        [(plant.region_id, 1)] if latest_changed else []
+    )
+
+
+@pytest.mark.parametrize(
+    ("language", "label"),
+    [("en", "Last provider forecast"), ("tr", "Son sağlay\u0131c\u0131 tahmini")],
+)
+def test_console_plant_pages_label_the_provider_forecast(
+    monkeypatch: pytest.MonkeyPatch, language: str, label: str
+) -> None:
+    system, _ = neutral_plant(monkeypatch)
+    client, admin = verified_admin()
+    UserLanguagePreference.objects.create(user=admin, language=language)
+
+    plants = client.get("/admin/plants/").content.decode()
+    review = client.get(reverse("admin:workspace_plant", args=(system.region.pk,))).content.decode()
+
+    assert f'<th scope="col">{label}</th>' in plants
+    assert f'<td data-label="{label}">' in plants
+    assert f"<dt>{label}</dt>" in review

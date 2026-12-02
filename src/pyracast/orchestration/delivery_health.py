@@ -7,7 +7,7 @@ from functools import reduce
 from operator import or_
 from typing import Any, Literal
 
-from django.db.models import Count, Exists, F, OuterRef, Q, QuerySet, Subquery, Value
+from django.db.models import Case, Count, Exists, F, OuterRef, Q, QuerySet, Subquery, Value, When
 from django.db.models.functions import Coalesce, Greatest, Least
 from django.db.models.lookups import LessThan
 
@@ -176,10 +176,8 @@ CHECKS: tuple[Check, ...] = (
         "weather_grid_cell_changed",
         "plants",
         lambda window: Q(
-            pk__in=Region.objects.filter(
-                Exists(Plant.objects.filter(region_id=OuterRef("pk"))),
-                Exists(grid_cell_changes(window.now)),
-            ).values("pk")
+            Exists(Plant.objects.filter(region_id=OuterRef("pk"))),
+            Exists(grid_cell_changes(window.now, OuterRef("latitude"), OuterRef("longitude"))),
         ),
         alarm=False,
     ),
@@ -379,14 +377,18 @@ def _counts(window: Window) -> dict[str, int]:
         counts |= (
             table()
             .filter(reduce(or_, conditions.values()))
-            .aggregate(
+            .annotate(
                 **{
-                    item.key: Count(
-                        f"{ACCOUNT}id" if item.per_account else "pk",
-                        filter=condition,
-                        distinct=item.per_account,
+                    f"matched_{item.key}": Case(
+                        When(condition, then=F(f"{ACCOUNT}id" if item.per_account else "pk"))
                     )
                     for item, condition in conditions.items()
+                }
+            )
+            .aggregate(
+                **{
+                    item.key: Count(f"matched_{item.key}", distinct=item.per_account)
+                    for item in conditions
                 }
             )
         )

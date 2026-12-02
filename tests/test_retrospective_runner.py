@@ -768,6 +768,25 @@ def test_the_worker_yields_at_claim_without_spending_an_attempt(
     assert not MethodIssue.objects.filter(plant=plant).exists()
 
 
+def test_a_claim_crossing_into_the_morning_window_releases_its_reservation(
+    monkeypatch: pytest.MonkeyPatch, site: tuple[System, Plant, PlantMethodFacts]
+) -> None:
+    system, plant, facts = site
+    request = request_days(system, facts)
+    assert retrospective_runtime.dispatch_retrospective(MagicMock()) == 1
+    unit = request.units.get()
+    assert unit.dispatched_at == NOW
+    before = local_clock("2026-12-02T08:29:59")
+    after = local_clock("2026-12-02T08:30:01")
+    clock = chain((before,), repeat(after))
+    monkeypatch.setattr(timezone, "now", lambda: next(clock))
+
+    lease = retrospective_runtime._claim(unit_scope(system, unit, plant))
+
+    saved = request.units.get()
+    assert (lease, saved.status, saved.attempts, saved.dispatched_at) == (None, "pending", 0, None)
+
+
 @pytest.mark.parametrize("live_arrives", [True, False])
 def test_claim_releases_the_reservation_whether_it_yields_or_takes_a_lease(
     site: tuple[System, Plant, PlantMethodFacts], live_arrives: bool

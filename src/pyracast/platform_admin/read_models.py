@@ -182,7 +182,9 @@ class GridChange(TypedDict):
 
 
 def grid_changes_by_region(window: Window) -> dict[int, tuple[str, ...]]:
-    changes = grid_cell_changes(window.now).order_by("-first_hour", "model", "mode", "kind")
+    changes = grid_cell_changes(window.now, OuterRef("latitude"), OuterRef("longitude")).order_by(
+        "-first_hour", "model", "mode", "kind"
+    )
     details = changes.values(
         detail=JSONObject(
             model=F("model"),
@@ -212,9 +214,9 @@ def grid_changes_by_region(window: Window) -> dict[int, tuple[str, ...]]:
 def grid_change_reason(change: GridChange) -> str:
     run = date_format(datetime.fromisoformat(change["instant"]).astimezone(UTC), "j M Y, H:i")
     message = (
-        _("%(model)s: height changed since the run of %(run)s UTC")
+        _("%(model)s: height changed on the run of %(run)s UTC")
         if change["height_only"]
-        else _("%(model)s: since the run of %(run)s UTC")
+        else _("%(model)s: grid cell changed on the run of %(run)s UTC")
     )
     return message % {"model": change["model"], "run": run}
 
@@ -229,7 +231,7 @@ def listed_because(
         update = missing_tomorrow_reference(now).astimezone(ZoneInfo(region.timezone))
         day = update.date() + timedelta(days=1)
         return (
-            _("No forecast for %(day)s. Expected update: %(update)s")
+            _("No new forecast for %(day)s. Morning update: %(update)s")
             % {"day": date_format(day, "j M"), "update": date_format(update, "j M Y, H:i T")},
         ), None
     if details:

@@ -52,7 +52,6 @@ METERING = gettext_lazy("Review production collection")
 CALIBRATIONS = gettext_lazy("Review calibrations")
 RECOVERS = gettext_lazy("Check the dispatcher and worker; the dispatcher recovers expired leases.")
 
-# The console order; every check that can make the report unhealthy has an entry.
 PRESENTATION: Mapping[str, Presentation] = {
     "invalid_reminder_recipients": Presentation(
         gettext_lazy("Invalid forecast email recipients"),
@@ -63,7 +62,7 @@ PRESENTATION: Mapping[str, Presentation] = {
     "tomorrow_missing": Presentation(
         gettext_lazy("Missing forecasts"),
         gettext_lazy(
-            "The next day's forecast is still missing 20 minutes after the morning update time."
+            "The morning update has not saved the next day's forecast 20 minutes after its time."
         ),
         PLANTS,
         "action",
@@ -76,10 +75,10 @@ PRESENTATION: Mapping[str, Presentation] = {
         recent=False,
     ),
     "weather_grid_cell_changed": Presentation(
-        gettext_lazy("Weather data from another grid cell"),
+        gettext_lazy("Weather grid cell or height changed"),
         gettext_lazy(
-            "The weather service now answers this plant's location from a different grid cell "
-            "than before. "
+            "The weather service changed the grid cell or height it uses for these plants' "
+            "locations. "
             "Stored data stays as it is and forecasts continue."
         ),
         PLANTS,
@@ -332,6 +331,7 @@ def summarize_health(report: HealthReport) -> HealthSummary:
                 category="action",
             ),
         )
+    checks.sort(key=lambda item: ("action", "delay", "review").index(item.category))
     categories = {item.category for item in checks}
     if "action" in categories:
         return HealthSummary(_("Action needed"), "attention", tuple(checks), report.checked_at)

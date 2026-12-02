@@ -300,7 +300,7 @@ def test_a_closed_calculation_period_keeps_recent_results_available(
     assert page.status_code == 200
     html = page.content.decode()
     assert "There are no days to calculate for this plant." in html
-    assert "All results (2)" in html
+    assert "All results (1)" in html
     assert "Other calculations" not in html
     assert "first_day" not in Controls(html).inputs
 
@@ -1058,7 +1058,7 @@ def test_the_result_list_opens_on_request_and_stays_out_of_the_fragment(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     system, _, facts = retrospective_plant(monkeypatch)
-    request = start(system, facts, DAY - timedelta(days=25), DAY)
+    request = start(system, facts, DAY - timedelta(days=51), DAY)
     finish(request)
     client, _ = verified_admin()
     page = page_url(system.region.pk)

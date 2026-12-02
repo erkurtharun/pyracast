@@ -134,7 +134,7 @@ def regions_missing_tomorrow(now: datetime) -> QuerySet[Plant, int]:
         plant_id=OuterRef("pk"),
         origin=MethodIssueOrigin.LIVE,
         status=MethodIssueStatus.ISSUED,
-        reference_at=reference,
+        reference_at__gte=reference,
         issued_at__lte=now,
     )
     missing = Q()
