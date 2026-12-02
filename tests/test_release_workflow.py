@@ -3,6 +3,7 @@ import json
 import re
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from pathlib import Path
+from textwrap import dedent
 from typing import Any
 
 import pytest
@@ -146,11 +147,11 @@ def test_test_parts_share_the_matrix_count_and_close_their_own_coverage() -> Non
 FAIL_FAST = "${{ github.event_name == 'pull_request' }}"
 
 
-def test_earlier_tree_lookup_only_reads_actions_on_a_ready_pull_request() -> None:
+def test_earlier_tree_lookup_only_reads_contents_and_actions_on_a_ready_pull_request() -> None:
     job = ci_jobs()["same_tree"]
     assert job["name"] == "Check each tree once"
     assert job["if"] == TREE_CONDITION
-    assert job["permissions"] == {"actions": "read"}
+    assert job["permissions"] == {"contents": "read", "actions": "read"}
     marker = step(job, "Publish this run's tree marker")
     assert marker["with"]["name"] == "ci-tree-${{ steps.tested.outputs.tree }}"
     assert marker["with"]["retention-days"] == 1
@@ -158,6 +159,21 @@ def test_earlier_tree_lookup_only_reads_actions_on_a_ready_pull_request() -> Non
     assert "listArtifactsForRepo" in lookup
     assert "name: expected" in lookup
     assert "getWorkflowRun" in lookup
+
+
+def test_earlier_tree_lookup_checks_out_only_its_script_from_the_merge_commit() -> None:
+    jobs = ci_jobs()
+    job = jobs["same_tree"]
+    assert job["steps"][0] == {
+        "uses": jobs["pr_tested"]["steps"][0]["uses"],
+        "with": {
+            "persist-credentials": False,
+            "fetch-depth": 1,
+            "sparse-checkout": "/scripts/same_tree.py",
+            "sparse-checkout-cone-mode": False,
+        },
+    }
+    assert "git fetch" not in commands(job)
 
 
 def test_codeql_runs_for_ready_pull_requests_and_skips_drafts() -> None:
@@ -1591,12 +1607,18 @@ def test_a_passed_pull_request_run_records_its_tested_tree_in_a_job_without_repo
     assert read["env"] == {"PULL_REQUEST_HEAD": "${{ github.event.pull_request.head.sha }}"}
     for fragment in ("python", "uv ", "scripts/", "deploy/", "npm", "npx", "bash ", "./", "sh "):
         assert fragment not in read["run"], fragment
-    assert (
-        "mapfile -t parents < <(git cat-file commit HEAD | sed -n '/^$/q; s/^parent //p')"
-        in read["run"]
+    assert read["run"] == dedent(
+        """\
+        mapfile -t parents < <(git cat-file commit HEAD | sed -n '/^$/q; s/^parent //p')
+        if [[ ${#parents[@]} -eq 2 && "${parents[1]}" == "$PULL_REQUEST_HEAD" ]]; then
+          git rev-parse 'HEAD^{tree}' > "$RUNNER_TEMP/pr-tested.txt"
+          echo "base=${parents[0]}" >> "$GITHUB_OUTPUT"
+          echo "tree=$(cat "$RUNNER_TEMP/pr-tested.txt")" >> "$GITHUB_OUTPUT"
+        else
+          echo '::warning::HEAD is not the merge of this pull request; no tested tree is recorded.'
+        fi
+        """
     )
-    assert "git rev-parse 'HEAD^{tree}'" in read["run"]
-    assert '"${parents[1]}" == "$PULL_REQUEST_HEAD"' in read["run"]
     assert record["name"] == "Record the tested tree for the push of its squash merge"
     assert record["if"] == "steps.tested.outputs.tree != ''"
     assert str(record["uses"]).startswith("actions/upload-artifact@")
