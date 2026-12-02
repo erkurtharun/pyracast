@@ -313,26 +313,23 @@ function PerformanceResults({
                                 )}
                             </Notice>
                         )}
-                        {notCompared > 0 &&
-                            (missingReasons.size > 0 ? (
-                                <details open={data.matched_days === 0}>
-                                    <summary>{unavailableDates}</summary>
-                                    <ul>
-                                        {[...missingReasons].map(
-                                            ([reason, dates]) => (
-                                                <li key={reason}>
-                                                    {t("reason_dates", {
-                                                        reason,
-                                                        dates: dates.join(", "),
-                                                    })}
-                                                </li>
-                                            ),
-                                        )}
-                                    </ul>
-                                </details>
-                            ) : (
-                                <p>{unavailableDates}</p>
-                            ))}
+                        {missingReasons.size > 0 && (
+                            <details open={data.matched_days === 0}>
+                                <summary>{unavailableDates}</summary>
+                                <ul>
+                                    {[...missingReasons].map(
+                                        ([reason, dates]) => (
+                                            <li key={reason}>
+                                                {t("reason_dates", {
+                                                    reason,
+                                                    dates: dates.join(", "),
+                                                })}
+                                            </li>
+                                        ),
+                                    )}
+                                </ul>
+                            </details>
+                        )}
                         <div className="toolbar">
                             <div className="button-group">
                                 <CsvDownload

@@ -1,7 +1,12 @@
 import { expect, test } from "./support/test";
 import type { Locator, Page } from "@playwright/test";
 import { accessibilityViolations } from "./support/accessibility";
-import { answer, mockApi, type Mock } from "./support/workspace";
+import {
+    answer,
+    missingPerformanceDay,
+    mockApi,
+    type Mock,
+} from "./support/workspace";
 import type { components } from "../src/lib/schema";
 import { errorBody } from "./support/errors";
 import {
@@ -501,7 +506,9 @@ test("a range with requested days and none compared counts the days not compared
                 relative_error: null,
                 daily_mae_mwh: null,
                 daily_bias_mwh: null,
-                days: [],
+                days: Array.from({ length: 30 }, (_, index) =>
+                    missingPerformanceDay(day(index)),
+                ),
             }),
         }),
     );
