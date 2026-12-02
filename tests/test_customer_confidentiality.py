@@ -27,9 +27,6 @@ from tests.support.provisional_measurements import DAY
 
 CUSTOMER_FIELDS = {
     "action",
-    "activation_blocker",
-    "activation_id",
-    "actor_id",
     "added",
     "address",
     "address_roles",
@@ -41,10 +38,8 @@ CUSTOMER_FIELDS = {
     "applied_revision_id",
     "archived_days",
     "as_of",
-    "assessment",
     "attempts",
     "attention",
-    "authorized",
     "automatic",
     "available_at",
     "available_count",
@@ -61,14 +56,10 @@ CUSTOMER_FIELDS = {
     "binding_id",
     "binding_revision",
     "calibration_id",
-    "calibration_scope",
     "can_admin",
     "can_edit",
     "can_propose",
     "can_propose_revert",
-    "configuration_current",
-    "current_calibration",
-    "disabled_cause",
     "restore_blocker",
     "can_revert",
     "can_review",
@@ -82,7 +73,6 @@ CUSTOMER_FIELDS = {
     "collected_at",
     "complete",
     "complete_through",
-    "completed_at",
     "configuration",
     "configuration_id",
     "configuration_revision",
@@ -100,13 +90,10 @@ CUSTOMER_FIELDS = {
     "current",
     "current_configuration",
     "current_energy_mwh",
-    "cutoff_at",
     "daily_bias_mwh",
     "daily_mae_mwh",
     "daily_reminder_limit",
     "data_source",
-    "dataset_manifest",
-    "dataset_sha256",
     "date",
     "day",
     "daylight",
@@ -145,7 +132,6 @@ CUSTOMER_FIELDS = {
     "energy_scope",
     "error_mwh",
     "evaluated_at",
-    "evidence_changed",
     "evidence_state",
     "existing",
     "expected_revision",
@@ -202,7 +188,6 @@ CUSTOMER_FIELDS = {
     "kind",
     "language",
     "language_preference",
-    "last_attempt",
     "last_delivery",
     "last_error",
     "last_settlement_date",
@@ -235,7 +220,6 @@ CUSTOMER_FIELDS = {
     "native_intervals",
     "new_energy_mwh",
     "next",
-    "next_check_at",
     "next_collection_at",
     "notes",
     "observation",
@@ -302,7 +286,6 @@ CUSTOMER_FIELDS = {
     "relative_error",
     "reminder",
     "request_id",
-    "requested_by_id",
     "requested_days",
     "requests_today",
     "resolution_minutes",
@@ -325,7 +308,6 @@ CUSTOMER_FIELDS = {
     "selection_cutoff",
     "selection_mode",
     "selection_policy",
-    "selection_state",
     "sent_at",
     "session_tag",
     "settlement_plant_id",
@@ -538,7 +520,7 @@ def test_every_customer_get_keeps_provider_internals_private(
         published_at=NOW,
     )
     assert plant.current_configuration is not None
-    run = CalibrationRun.objects.create(
+    CalibrationRun.objects.create(
         plant=plant,
         configuration=plant.current_configuration,
         binding=system.binding,
@@ -559,12 +541,11 @@ def test_every_customer_get_keeps_provider_internals_private(
         "region_id": system.region.pk,
         "plant_id": plant.pk,
         "request_id": request.pk,
-        "calibration_id": run.pk,
     }
     client = Client()
     client.force_login(system.member)
     routes = sorted(_get_routes(get_resolver().url_patterns))
-    assert len(routes) >= 20
+    assert len(routes) == 19
     for route in routes:
         path = "/" + route
         for name, value in values.items():
@@ -576,39 +557,6 @@ def test_every_customer_get_keeps_provider_internals_private(
         assert "solcast" not in content.casefold(), route
         assert not [value for value in PRIVATE_VALUES if value in content], route
         assert not PRIVATE_KEYS & set(_keys(response.json())), route
-    calibration = client.get(
-        f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}/plants/{plant.pk}"
-        f"/calibrations/{run.pk}/"
-    ).json()
-    reference = calibration["dataset_manifest"]["sources"]["2026-11-08"]
-    assert reference["reference_import"] == {
-        "id": 7,
-        "sha256": "b" * 64,
-        "imported_at": NOW.isoformat(),
-        "source_settings": {
-            "product": "historical_rooftop_pv",
-            "settings_matched": True,
-            "unit": "kW",
-            "timestamp_convention": "period_end",
-            "period": "PT30M",
-            "upload_provenance": {
-                "file_verified_fields": ["capacity"],
-                "operator_declared_fields": ["azimuth"],
-                "warnings": ["timezone_assumed"],
-            },
-        },
-    }
-    assert reference["capacity_normalization"] == {
-        "policy": "capacity-ratio-v1",
-        "source_capacity_kw": 1.0,
-        "target_capacity_kw": 2.0,
-        "factor": 2.0,
-        "normalized_at": NOW.isoformat(),
-    }
-    run.refresh_from_db()
-    assert run.dataset_manifest["sources"]["2026-11-08"]["reference_import"]["source_name"] == (
-        "private-upload-k05.json"
-    )
 
 
 @pytest.mark.django_db(transaction=True)

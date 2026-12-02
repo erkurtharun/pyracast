@@ -69,11 +69,7 @@ BACK_EDGES: dict[tuple[str, str], str] = {
     (
         "accounts.operations",
         "notifications.recipients",
-    ): "member removal and administrator change call notifications and plants explicitly",
-    (
-        "accounts.operations",
-        "plants.automation",
-    ): "member removal and administrator change call notifications and plants explicitly",
+    ): "member removal and administrator change call notifications explicitly",
     ("accounts.session_lock", "api.errors"): "the busy-session answer reuses the API error body",
     ("accounts.session_tag", "api.errors"): "the changed-session answer reuses the API error body",
     (
@@ -134,11 +130,7 @@ FUNCTION_IMPORTS: dict[tuple[str, str], str] = {
     (
         "accounts.operations",
         "notifications.recipients",
-    ): "member removal and administrator change call notifications and plants explicitly",
-    (
-        "accounts.operations",
-        "plants.automation",
-    ): "member removal and administrator change call notifications and plants explicitly",
+    ): "member removal and administrator change call notifications explicitly",
     ("forecasts.actuals", "forecasts.history"): "breaks an import cycle",
     ("forecasts.history", "plants.forecast_archive"): "breaks an import cycle",
     (

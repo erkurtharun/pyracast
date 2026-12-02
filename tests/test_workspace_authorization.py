@@ -17,8 +17,7 @@ from pyracast.forecasts.schedule import configure_schedule
 from pyracast.incidents.operations import finish_incident, save_incident
 from pyracast.notifications.models import ReminderSchedule
 from pyracast.notifications.operations import configure_reminders
-from pyracast.plants import activation, operations
-from pyracast.plants.automation import set_calibration_automation
+from pyracast.plants import operations
 from pyracast.plants.models import Plant, PlantEvent
 from pyracast.plants.parameters import PlantParameters
 from pyracast.plants.production_changes import ObservationInput, import_observations
@@ -42,10 +41,6 @@ pytestmark = pytest.mark.django_db(transaction=True)
         ("put", "regions/{region}/reminders/"),
         ("post", "regions/{region}/plants/"),
         ("put", "regions/{region}/plants/{plant}/"),
-        ("post", "regions/{region}/plants/{plant}/calibrations/"),
-        ("post", "regions/{region}/plants/{plant}/calibrations/1/activate/"),
-        ("post", "regions/{region}/plants/{plant}/calibration/reset/"),
-        ("patch", "regions/{region}/plants/{plant}/calibration/automation/"),
         ("post", "regions/{region}/plants/{plant}/outages/"),
         ("put", "regions/{region}/plants/{plant}/outages/1/"),
         ("post", "regions/{region}/plants/{plant}/outages/1/resolve/"),
@@ -117,18 +112,6 @@ def mutation_calls(system: System, actor: User, plant: Plant) -> list[Callable[[
             unit="MWh",
             observations=[ObservationInput(NOW - timedelta(hours=1), NOW, 1)],
         ),
-        lambda: operations.request_calibration(
-            actor,
-            tenant_id,
-            region_id,
-            plant_id,
-            configuration_id=1,
-            start_date=(NOW - timedelta(days=10)).date(),
-            end_date=NOW.date(),
-        ),
-        lambda: activation.activate_calibration(actor, tenant_id, region_id, plant_id, 1),
-        lambda: activation.reset_calibration(actor, tenant_id, region_id, plant_id),
-        lambda: set_calibration_automation(actor, tenant_id, region_id, plant_id, enabled=False),
         lambda: save_incident(actor, tenant_id, region_id, plant_id),
         lambda: finish_incident(
             actor, tenant_id, region_id, plant_id, incident_id=1, expected_revision=1, cancel=True

@@ -44,7 +44,7 @@ def _activate(
     run.factor = factor
     run.result["training_day_dates"] = training_start
     run.save()
-    activate_calibration(system.member, system.tenant.pk, system.region.pk, plant.pk, run.pk)
+    activate_calibration(system.admin, system.tenant.pk, system.region.pk, plant.pk, run.pk)
     return run
 
 
@@ -100,7 +100,7 @@ def test_each_day_uses_the_newest_calibration_whose_period_had_begun(
     assert cast(dict[str, Any], earlier["result"])["factor"] == 0.5
     assert later["calibration_id"] == second.pk
     assert cast(dict[str, Any], later["result"])["factor"] == 0.6
-    reset_calibration(system.member, system.tenant.pk, system.region.pk, plant.pk)
+    reset_calibration(system.admin, system.tenant.pk, system.region.pk, plant.pk)
     assert _past(system, plant)["calibration_id"] is None
     assert _past(system, plant, later_day)["calibration_id"] is None
 

@@ -50,7 +50,7 @@ def require_platform_admin(actor: User) -> None:
 def authorize_workspace_admin(
     actor: User, tenant_id: int, *, platform: bool = False, lock: bool = True
 ) -> None:
-    # Only the console passes `platform`; tenant API routes always require the membership.
+    # Console and operator commands pass `platform`; tenant API writers use membership.
     if not platform:
         tenant_membership(actor, tenant_id, role=WorkspaceRole.ADMIN, lock=lock)
         return

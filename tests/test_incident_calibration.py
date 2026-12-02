@@ -4,16 +4,15 @@ from typing import Any, cast
 import pytest
 from django.contrib.auth.models import User
 from django.db import transaction
-from django.test import Client
 from django.utils import timezone
 
-from pyracast.accounts.models import Membership, WorkspaceRole
+from pyracast.errors import DomainError
 from pyracast.incidents.models import IncidentRevision, PlantIncident
 from pyracast.incidents.operations import finish_incident, save_incident
 from pyracast.irradiance import local_day_bounds
 from pyracast.plants import training
 from pyracast.plants.activation import activate_calibration
-from pyracast.plants.automation import automation_status, set_calibration_automation
+from pyracast.plants.automation import set_calibration_automation
 from pyracast.plants.calibration_data import build_calibration_dataset
 from pyracast.plants.calibration_runs import pin_inputs
 from pyracast.plants.history import automatic_outlook, plant_outlook
@@ -114,7 +113,8 @@ def _settled_calibration(
         else:
             assert plant.current_configuration_id is not None
             run = request_calibration(
-                *_scope(system, plant),
+                system.admin,
+                *_scope(system, plant)[1:],
                 configuration_id=plant.current_configuration_id,
                 start_date=start_date,
                 end_date=date(2026, 11, 8),
@@ -126,7 +126,7 @@ def _settled_calibration(
     completed_at = run.completed_at
     assert completed_at is not None
     monkeypatch.setattr(timezone, "now", lambda: completed_at)
-    activate_calibration(*_scope(system, plant), run.pk)
+    activate_calibration(system.admin, *_scope(system, plant)[1:], run.pk)
     return run
 
 
@@ -189,18 +189,20 @@ def test_changed_outage_evidence_blocks_a_candidate_and_automatic_promotion(
 ) -> None:
     system, plant = make_plant(monkeypatch)
     scope = _scope(system, plant)
-    set_calibration_automation(*scope, enabled=True)
+    set_calibration_automation(system.admin, *scope[1:], enabled=True)
     run = evaluated_run(system, plant)
     start = _training_night(system)
     incident(system, plant, start, start + timedelta(hours=1))
-    client = Client()
-    client.force_login(system.member)
-    url = f"/api/tenants/{scope[1]}/regions/{scope[2]}/plants/{scope[3]}/calibrations/{run.pk}/"
+    with pytest.raises(DomainError) as refusal:
+        activate_calibration(system.admin, *scope[1:], run.pk)
 
-    refused = client.post(f"{url}activate/", {}, content_type="application/json")
-
-    assert (refused.status_code, refused.json()["code"]) == (400, "outage_history_changed")
-    assert client.get(url).json()["activation_blocker"] == "outage_history_changed"
+    assert (refusal.value.code, refusal.value.messages) == (
+        "outage_history_changed",
+        [
+            "Outages in its period changed after this calibration was calculated. "
+            "Calculate a new calibration."
+        ],
+    )
     skip = PlantEvent.objects.get(plant=plant, action="calibration_automatic_skipped")
     assert (skip.details["calibration_id"], skip.details["reason"]) == (
         run.pk,
@@ -321,7 +323,7 @@ def test_live_and_automatic_outlooks_keep_the_calibration_when_outage_evidence_c
     with transaction.atomic():
         history(system, plant)
         ready = ready_run(system, plant)
-        activate_calibration(*scope, ready.pk)
+        activate_calibration(system.admin, *scope[1:], ready.pk)
     assert not CalibrationRun.objects.filter(plant=plant, status="pending").exists()
     monkeypatch.setattr(timezone, "now", lambda: NOW + timedelta(days=1))
     target = date(2026, 11, 11)
@@ -348,40 +350,12 @@ def test_live_and_automatic_outlooks_keep_the_calibration_when_outage_evidence_c
     assert day.total_mwh == original_payload["daylight"]["energy_mwh"]
 
 
-def test_the_calibration_in_use_reports_changed_evidence(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    system, plant = make_plant(monkeypatch)
-    run = ready_run(system, plant)
-    activate_calibration(*_scope(system, plant), run.pk)
-    start = _training_night(system)
-    incident(system, plant, start, start + timedelta(hours=1))
-    plant.refresh_from_db()
-
-    current = automation_status(plant)["current_calibration"]
-    assert current["effective"] is True
-    assert current["evidence_changed"] is True
-    viewer = User.objects.create_user(username="viewer")
-    Membership.objects.create(user=viewer, tenant=system.tenant, role=WorkspaceRole.VIEWER)
-    client = Client()
-    client.force_login(viewer)
-    url = (
-        f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}"
-        f"/plants/{plant.pk}/calibration/automation/"
-    )
-    response = client.get(url)
-    assert response.status_code == 200
-    reported = response.json()["current_calibration"]
-    assert reported["effective"] is True
-    assert reported["evidence_changed"] is True
-
-
-def test_replacing_the_calibration_clears_the_changed_evidence_notice_and_flag(
+def test_replacing_the_calibration_clears_the_changed_evidence_flag(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     system, plant = make_plant(monkeypatch)
     scope = _scope(system, plant)
-    activate_calibration(*scope, ready_run(system, plant).pk)
+    activate_calibration(system.admin, *scope[1:], ready_run(system, plant).pk)
     target = date(2026, 11, 10)
     publish_snapshot(snapshot_for(system, target, collected_at=NOW))
     start = _training_night(system)
@@ -392,11 +366,8 @@ def test_replacing_the_calibration_clears_the_changed_evidence_notice_and_flag(
     )
 
     successor = ready_run(system, plant)
-    activate_calibration(*scope, successor.pk)
+    activate_calibration(system.admin, *scope[1:], successor.pk)
 
-    current = automation_status(plant)["current_calibration"]
-    assert current["effective"] is True
-    assert current["evidence_changed"] is False
     outlook = plant_outlook(*scope, target_date=target, resolution_minutes=60)
     assert outlook["calibration_id"] == successor.pk
     assert (
@@ -411,15 +382,10 @@ def test_the_calibration_in_use_can_be_chosen_again_after_its_evidence_changes(
     system, plant = make_plant(monkeypatch)
     scope = _scope(system, plant)
     run = ready_run(system, plant)
-    activation = activate_calibration(*scope, run.pk)
+    activation = activate_calibration(system.admin, *scope[1:], run.pk)
     start = _training_night(system)
     incident(system, plant, start, start + timedelta(hours=1))
-    client = Client()
-    client.force_login(system.member)
-    url = f"/api/tenants/{scope[1]}/regions/{scope[2]}/plants/{scope[3]}/calibrations/{run.pk}/"
-
-    assert client.get(url).json()["activation_blocker"] is None
-    assert activate_calibration(*scope, run.pk).pk == activation.pk
+    assert activate_calibration(system.admin, *scope[1:], run.pk).pk == activation.pk
 
 
 def test_a_successor_compares_against_the_factor_still_in_use(
@@ -429,7 +395,7 @@ def test_a_successor_compares_against_the_factor_still_in_use(
     with transaction.atomic():
         history(system, plant)
         run = ready_run(system, plant)
-        activate_calibration(*_scope(system, plant), run.pk)
+        activate_calibration(system.admin, *_scope(system, plant)[1:], run.pk)
     start = _training_night(system)
     incident(system, plant, start, start + timedelta(hours=1))
     successor = CalibrationRun.objects.get(plant=plant, status="pending")
@@ -445,7 +411,7 @@ def test_past_satellite_data_keeps_the_calibration_after_outage_evidence_changes
     run.result["training_day_dates"] = ["2026-11-02"]
     run.save(update_fields=("result",))
     scope = _scope(system, plant)
-    activate_calibration(*scope, run.pk)
+    activate_calibration(system.admin, *scope[1:], run.pk)
     target = date(2026, 11, 5)
     actual_snapshot_for(system, target)
     original = plant_outlook(*scope, target_date=target, resolution_minutes=60, source="satellite")
@@ -464,7 +430,7 @@ def test_an_issuance_keeps_its_payload_and_scenario_after_later_outage_edits(
     system, plant = make_plant(monkeypatch)
     ready = ready_run(system, plant)
     scope = _scope(system, plant)
-    activate_calibration(*scope, ready.pk)
+    activate_calibration(system.admin, *scope[1:], ready.pk)
     target = date(2026, 11, 10)
     outage = incident(system, plant, NOW - timedelta(hours=1), None)
     source = publish_snapshot(snapshot_for(system, target, collected_at=NOW))
@@ -580,7 +546,10 @@ def test_an_outage_title_edit_leaves_a_ready_candidate_activatable(
 
     _edit(system, plant, outage, title="Updated title")
 
-    assert activate_calibration(*_scope(system, plant), run.pk).calibration_id == run.pk
+    assert (
+        activate_calibration(system.admin, *_scope(system, plant)[1:], run.pk).calibration_id
+        == run.pk
+    )
 
 
 def test_ending_an_outage_after_the_calibration_window_does_not_prepare_a_run(
@@ -605,9 +574,8 @@ def test_ending_an_outage_after_the_calibration_window_does_not_prepare_a_run(
     pending.refresh_from_db()
     assert pending.status == "pending"
     assert CalibrationRun.objects.filter(plant=plant).count() == 2
-    current = automation_status(plant)["current_calibration"]
-    assert current["calibration_id"] == ready.pk
-    assert current["evidence_changed"] is False
+    assert CalibrationActivation.objects.get(plant=plant).calibration_id == ready.pk
+    assert not exclusions_changed(ready, timezone.now())
     assert _calibration_events(plant) == events
 
 

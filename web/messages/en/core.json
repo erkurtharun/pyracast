@@ -307,17 +307,7 @@
             "date": "Date",
             "reason": "Reason",
             "forecast_difference_mwh": "Forecast − actual (MWh)",
-            "realtime": "Real-time (EPİAŞ)",
-            "number": "No.",
-            "period_start": "Period start",
-            "period_end": "Period end",
-            "in_use": "In use",
-            "preliminary": "Preliminary",
-            "factor": "Factor",
-            "calibration_days": "Calibration days",
-            "test_days": "Test days",
-            "error_without_mwh": "Error without calibration (MWh)",
-            "error_with_mwh": "Error with this calibration (MWh)"
+            "realtime": "Real-time (EPİAŞ)"
         },
         "words": {
             "yes": "Yes",
@@ -402,15 +392,6 @@
             "missing": "No forecast data for this day.",
             "archived": "Saved forecast"
         },
-        "CalibrationStatus": {
-            "pending": "Queued",
-            "running": "Calculating",
-            "ready": "Calculated",
-            "insufficient": "Not enough data",
-            "rejected": "Accuracy criteria not met",
-            "failed": "Failed",
-            "superseded": "Outdated"
-        },
         "ChangeRequestKind": {
             "production": "Production correction",
             "incident": "Outage"
@@ -491,35 +472,10 @@
             "invalid_recipient": "Invalid address",
             "over_recipient_limit": "Too many recipients"
         },
-        "CalibrationAssessment": {
-            "insufficient": "Not enough data",
-            "provisional": "Preliminary",
-            "evaluated": "Final"
-        },
         "IncidentStatus": {
             "active": "Ongoing",
             "resolved": "Ended",
             "cancelled": "Entered in error"
-        },
-        "SelectionState": {
-            "active": "In use",
-            "candidate": "Calculated",
-            "previous_configuration": "Outdated",
-            "not_ready": "Not usable"
-        },
-        "ActivationBlocker": {
-            "configuration_changed": "the technical details changed",
-            "production_source_changed": "the actual production changed",
-            "outage_history_changed": "the outages changed",
-            "incumbent_changed": "the calibration in use changed",
-            "calibration_not_activatable": "it cannot be used"
-        },
-        "AutomationCause": {
-            "toggle": "turned off by a workspace administrator",
-            "manual_activation": "a calibration was chosen by hand",
-            "reset": "forecasts were set to run without calibration",
-            "configuration_revised": "the technical details changed",
-            "workspace_disabled": "turned off by Pyracast for this workspace"
         },
         "CollectionState": {
             "collecting": "Updating automatically",

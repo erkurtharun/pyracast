@@ -40,6 +40,15 @@ pytestmark = pytest.mark.django_db(transaction=True)
 
 PERSON = "auth_user"
 WORKSPACE = frozenset({"accounts_tenant", "regions_region", "plants_plant"})
+CALIBRATION_LOCK_ORDER = (
+    "accounts_tenant",
+    "regions_region",
+    "plants_plant",
+    "plants_calibrationrun",
+)
+CALIBRATION_ROW_LOCK = re.compile(
+    rf'\bFROM "({"|".join(CALIBRATION_LOCK_ORDER)})" .*\bFOR (?:NO KEY )?UPDATE\b'
+)
 GUARDED = WORKSPACE | {PERSON}
 GUARDED_TABLE = re.compile(
     r"(?<![\w$])(auth_user|accounts_tenant|regions_region|plants_plant)(?![\w$])"
@@ -104,6 +113,7 @@ def proven_persons(sql: str, params: Any, rows: int) -> frozenset[object] | None
 class LockOrder:
     locked: set[str] = field(default_factory=set)
     late: list[str] = field(default_factory=list)
+    calibration: list[list[str]] = field(default_factory=list)
 
 
 @dataclass
@@ -112,6 +122,7 @@ class _Transaction:
     open_person_cursor: bool = False
     held_persons: frozenset[object] = frozenset()
     savepoints: list[tuple[str, frozenset[object]]] = field(default_factory=list)
+    calibration: list[str] = field(default_factory=list)
 
     def follow_savepoint(self, sql: str) -> None:
         if SAVEPOINT_WORD.search(sql.casefold()) is None:
@@ -158,6 +169,10 @@ def lock_order() -> Iterator[LockOrder]:
             order.locked.add(PERSON)
         if rows > 0:
             order.locked |= acquired & WORKSPACE
+            if (match := CALIBRATION_ROW_LOCK.search(sql)) and match[1] not in state.calibration:
+                if not state.calibration:
+                    order.calibration.append(state.calibration)
+                state.calibration.append(match[1])
         already_held = proven is not None and proven <= state.held_persons
         workspace = bool(acquired & WORKSPACE)
         late_person = PERSON in acquired and (state.workspace or workspace) and not already_held
@@ -177,7 +192,7 @@ def lock_order() -> Iterator[LockOrder]:
 
 def automated(system: System, plant: Plant) -> None:
     set_calibration_automation(
-        system.member, system.tenant.pk, system.region.pk, plant.pk, enabled=True
+        system.admin, system.tenant.pk, system.region.pk, plant.pk, enabled=True
     )
 
 
@@ -289,26 +304,26 @@ def requested_preparation(
 
 
 @pytest.mark.parametrize(
-    "operation",
+    ("operation", "locks_person"),
     [
-        erasure,
-        removal,
-        acceptance,
-        source_connection,
-        source_disconnection,
-        due_check,
-        enabling,
-        claim,
-        publication,
-        failure,
-        requested_preparation,
-        reclamation,
+        (erasure, True),
+        (removal, True),
+        (acceptance, True),
+        (source_connection, True),
+        (source_disconnection, True),
+        (due_check, False),
+        (enabling, False),
+        (claim, False),
+        (publication, False),
+        (failure, False),
+        (requested_preparation, False),
+        (reclamation, True),
     ],
-    ids=lambda operation: operation.__name__,
 )
-def test_a_transaction_locks_a_person_before_any_workspace_row(
+def test_workspace_lock_order(
     monkeypatch: pytest.MonkeyPatch,
     operation: Callable[[pytest.MonkeyPatch, System, Plant], Callable[[], object]],
+    locks_person: bool,
 ) -> None:
     system, plant, _linked = connected(monkeypatch)
     run = operation(monkeypatch, system, plant)
@@ -316,9 +331,14 @@ def test_a_transaction_locks_a_person_before_any_workspace_row(
     with lock_order() as order:
         run()
 
-    assert PERSON in order.locked
+    assert (PERSON in order.locked) is locks_person
     assert order.locked & WORKSPACE
     assert order.late == []
+    if not locks_person:
+        assert order.calibration
+        for locked in order.calibration:
+            assert locked[0] == "accounts_tenant"
+            assert locked == [table for table in CALIBRATION_LOCK_ORDER if table in locked]
 
 
 def reminder_save(system: System) -> Callable[[], object]:

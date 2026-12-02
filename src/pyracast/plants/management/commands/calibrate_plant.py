@@ -41,6 +41,5 @@ class Command(BaseCommand):
                     f"Calibration {run.pk} is held by another worker or waits for its cutoff."
                 )
         self.stdout.write(
-            f"Calibration {run.pk}: {run.status}; assessment: {run.assessment or 'pending'}. "
-            "No activation was performed."
+            f"Calibration {run.pk}: {run.status}; assessment: {run.assessment or 'pending'}."
         )

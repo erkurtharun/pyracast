@@ -83,7 +83,7 @@ sequenceDiagram
 | Statement over 60 s | 503 `request_timeout` |
 | Preview or commit request fails | Alert above the form or `ActionForm` error; the old preview table stays visible after a failed commit. A lost preview shows the message of a failed read (network, invalid answer, or the request error with its status for a bare gateway status or the maintenance refusal) with Try again, which reads it again |
 | Confirmation whose answer was lost | The "Change not confirmed" alert, with the repeatable text while the same preview is confirmed again (the capacity acknowledgement is the form's checkbox, so unchecking it shows the general text), and the production rows are read again; while the preview read failed the general notice stays beside that failure |
-| Command: no estimated actuals for the interval | "Observation import failed: No satellite data for the selected time range." |
+| Command: no estimated actuals for the interval | "Observation import failed: Production cannot be entered for this time range yet." |
 | Command: any other validation or permission refusal | `CommandError` "Observation import failed: " plus the refusal message; unreadable file, header, row, unknown user or plant gives "Observation import failed: invalid file, input, access, or record." |
 
 ## Rules and invariants

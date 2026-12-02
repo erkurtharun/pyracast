@@ -43,7 +43,6 @@ def test_unpublished_issues_leave_the_present_answers_unchanged(series_reads: Se
             issued_at=issue.issued_at - timedelta(hours=2),
         )
     present = answers(series_reads)
-    assert present["calibration"].pop("calibration_scope") == "forecasts_and_satellite_data"
     for day in present["days"]["forecast"]:
         assert day.pop("rule") is None
     for day in (

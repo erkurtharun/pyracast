@@ -186,7 +186,7 @@ def test_active_calibration_is_available_at_issuance(
     source = snapshot_for(system, DAY)
     run = ready_run(system, plant)
     activation = activate_calibration(
-        system.member, system.tenant.pk, system.region.pk, plant.pk, run.pk
+        system.admin, system.tenant.pk, system.region.pk, plant.pk, run.pk
     )
     eligible = source.collected_at - timedelta(hours=1)
     CalibrationRun.objects.filter(pk=run.pk).update(

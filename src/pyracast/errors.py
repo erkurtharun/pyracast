@@ -156,7 +156,9 @@ MESSAGES: Mapping[ErrorCode, StrPromise] = {
     ErrorCode.PLANT_SUBMISSION_REQUIRED: _(
         "Complete the plant's technical details before sending it for approval."
     ),
-    ErrorCode.ESTIMATED_ACTUALS_UNAVAILABLE: _("No satellite data for the selected time range."),
+    ErrorCode.ESTIMATED_ACTUALS_UNAVAILABLE: _(
+        "Production cannot be entered for this time range yet."
+    ),
     ErrorCode.LOCATION_UNCHANGED: _("Enter a location different from the current location."),
     ErrorCode.LOCATION_ALREADY_EXISTS: _(
         "This workspace already has a plant at this location. Open the existing plant."

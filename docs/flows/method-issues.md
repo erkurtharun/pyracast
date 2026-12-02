@@ -72,8 +72,7 @@ worker locks the tenant, region, plant and job before claiming or writing an iss
   past local day in the requested range. It has no caller yet.
 - Generation, the days response and Comparison use the shared selector. The days response
   supplies the saved offline figures. Generation, its CSV filename and the saved page use
-  the issue's update time. Calibration status uses the range accessor for the current local
-  day, which decides whether the plant offers the Calibration tab.
+  the issue's update time.
 - The forecast email uses `issued_days` to select both days without looking up publication rows.
   It bounds the update by the send slot and the issue time by the preparation deadline and
   uses the issue's saved 60-minute figures. The delivery stores tomorrow's selected issue.

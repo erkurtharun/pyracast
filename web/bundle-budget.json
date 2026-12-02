@@ -6,7 +6,6 @@
         "/app/w/[tenantId]/plants/[siteId]/[section]": 778958
     },
     "onDemand": {
-        "Calibrations": 15132,
         "Outages": 19887,
         "ProductionSection": 34430,
         "ForecastPerformance": 7130,

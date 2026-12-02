@@ -355,5 +355,4 @@ def answers(read: SeriesReads) -> dict[str, Any]:
             )
             for source in ("forecast", "satellite")
         },
-        "calibration": read.read("calibration/automation"),
     }

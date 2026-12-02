@@ -87,11 +87,11 @@ def test_automation_writers_store_the_whole_automation_state(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     system, plant = make_plant(monkeypatch)
-    scope = (system.member, system.tenant.pk, system.region.pk, plant.pk)
+    scope = (system.admin, system.tenant.pk, system.region.pk, plant.pk)
 
     enabled = set_calibration_automation(*scope, enabled=True)
 
-    assert enabled.automatic_calibration_enabled_by_id == system.member.pk
+    assert enabled.automatic_calibration_enabled_by_id == system.admin.pk
     assert enabled.next_calibration_check_at is not None
     assert _clean() == (0, 0)
     disabled = set_calibration_automation(*scope, enabled=False)

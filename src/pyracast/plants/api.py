@@ -4,7 +4,6 @@ from typing import Any, cast
 from django.contrib.auth.models import User
 from django.db.models import Model, QuerySet
 from django.shortcuts import get_object_or_404
-from django.utils import timezone
 from drf_spectacular.utils import extend_schema
 from rest_framework.exceptions import Throttled
 from rest_framework.generics import GenericAPIView
@@ -14,19 +13,8 @@ from rest_framework.response import Response
 from pyracast.api.errors import current_on_conflict
 from pyracast.change_requests.queries import with_own_pending_requests
 from pyracast.plants import operations
-from pyracast.plants.activation import (
-    activate_calibration,
-    activation_blocker,
-    reset_calibration,
-    selection,
-)
-from pyracast.plants.automation import automation_status, set_calibration_automation
 from pyracast.plants.history import plant_outlook
-from pyracast.plants.models import (
-    CalibrationActivation,
-    CalibrationRun,
-    Plant,
-)
+from pyracast.plants.models import Plant
 from pyracast.plants.performance import plant_production_comparison
 from pyracast.plants.plant_days import plant_days
 from pyracast.plants.production import production_history
@@ -38,13 +26,6 @@ from pyracast.plants.production_changes import (
     preview_production,
 )
 from pyracast.plants.serializers import (
-    ActivationOutput,
-    CalibrationAutomationInput,
-    CalibrationAutomationOutput,
-    CalibrationInput,
-    CalibrationOutput,
-    CalibrationSummaryOutput,
-    EmptyInput,
     ObservationImport,
     ObservationImportOutput,
     PerformanceOutput,
@@ -193,85 +174,6 @@ class PerformanceView(ScopedView[Plant]):
         data.is_valid(raise_exception=True)
         result = plant_production_comparison(*scope, **data.validated_data)
         return Response(PerformanceOutput(result).data)
-
-
-class CalibrationsView(ScopedView[CalibrationRun]):
-    serializer_class = CalibrationSummaryOutput
-
-    @extend_schema(responses=CalibrationSummaryOutput(many=True))
-    def get(self, _request: Request, **_kwargs: Any) -> Response:
-        plant = self.plant()
-        rows = (
-            CalibrationRun.objects.filter(plant=plant)
-            .defer("dataset_manifest")
-            .order_by("-created_at", "-id")
-        )
-        page = self.paginate_queryset(rows)
-        context = {"selection": selection(plant)}
-        return self.get_paginated_response(
-            CalibrationSummaryOutput(page, many=True, context=context).data
-        )
-
-    @extend_schema(request=CalibrationInput, responses={202: CalibrationOutput})
-    def post(self, request: Request, **_kwargs: Any) -> Response:
-        scope = self.scope()
-        data = CalibrationInput(data=request.data)
-        data.is_valid(raise_exception=True)
-        run = operations.request_calibration(*scope, **data.validated_data)
-        return Response(_detail(self.plant(), run), status=202)
-
-
-def _detail(plant: Plant, run: CalibrationRun) -> Any:
-    blocker = activation_blocker(plant, plant.current_configuration, run, timezone.now())
-    context = {"selection": selection(plant), "blocker": blocker}
-    return CalibrationOutput(run, context=context).data
-
-
-class CalibrationView(ScopedView[CalibrationRun]):
-    serializer_class = CalibrationOutput
-
-    @extend_schema(responses=CalibrationOutput)
-    def get(self, _request: Request, **kwargs: Any) -> Response:
-        plant = self.plant()
-        run = get_object_or_404(CalibrationRun, plant=plant, pk=kwargs["calibration_id"])
-        return Response(_detail(plant, run))
-
-
-class ActivateView(ScopedView[CalibrationActivation]):
-    serializer_class = ActivationOutput
-
-    @extend_schema(request=EmptyInput, responses=ActivationOutput)
-    def post(self, request: Request, **kwargs: Any) -> Response:
-        scope = self.scope()
-        data = EmptyInput(data=request.data)
-        data.is_valid(raise_exception=True)
-        activation = activate_calibration(*scope, kwargs["calibration_id"])
-        return Response(ActivationOutput(activation).data)
-
-
-class ResetView(ScopedView[CalibrationActivation]):
-    serializer_class = ActivationOutput
-
-    @extend_schema(request=EmptyInput, responses=ActivationOutput)
-    def post(self, request: Request, **_kwargs: Any) -> Response:
-        scope = self.scope()
-        data = EmptyInput(data=request.data)
-        data.is_valid(raise_exception=True)
-        return Response(ActivationOutput(reset_calibration(*scope)).data)
-
-
-class CalibrationAutomationView(ScopedView[Plant]):
-    @extend_schema(responses=CalibrationAutomationOutput)
-    def get(self, _request: Request, **_kwargs: Any) -> Response:
-        return Response(CalibrationAutomationOutput(automation_status(self.plant())).data)
-
-    @extend_schema(request=CalibrationAutomationInput, responses=CalibrationAutomationOutput)
-    def patch(self, request: Request, **_kwargs: Any) -> Response:
-        scope = self.scope()
-        data = CalibrationAutomationInput(data=request.data)
-        data.is_valid(raise_exception=True)
-        plant = set_calibration_automation(*scope, **data.validated_data)
-        return Response(CalibrationAutomationOutput(automation_status(plant)).data)
 
 
 class PlantForecastView(ScopedView[Plant]):

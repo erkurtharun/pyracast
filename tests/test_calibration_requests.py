@@ -56,7 +56,7 @@ def write_observations(system: System, plant: Plant, _: Path) -> None:
 
 def enable_automation(system: System, plant: Plant, _: Path) -> None:
     set_calibration_automation(
-        system.member, system.tenant.pk, system.region.pk, plant.pk, enabled=True
+        system.admin, system.tenant.pk, system.region.pk, plant.pk, enabled=True
     )
 
 
@@ -276,13 +276,11 @@ def failing_promotions(monkeypatch: pytest.MonkeyPatch, failures: int) -> list[i
     original = automation.promote_automatic_calibration
     calls: list[int] = []
 
-    def fail_first(
-        plant: Plant, candidate: CalibrationRun, now: datetime, enabler: automation.Enabler
-    ) -> bool:
+    def fail_first(plant: Plant, candidate: CalibrationRun, now: datetime) -> bool:
         calls.append(candidate.pk)
         if len(calls) <= failures:
             raise RuntimeError("private promotion detail")
-        return original(plant, candidate, now, enabler)
+        return original(plant, candidate, now)
 
     monkeypatch.setattr(automation, "promote_automatic_calibration", fail_first)
     return calls

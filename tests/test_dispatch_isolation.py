@@ -66,7 +66,7 @@ def test_one_dispatch_run_publishes_other_plants_and_backs_off_a_failing_plant(
     healthy = sibling_plant(system)
     assert healthy.current_configuration_id is not None
     run = request_calibration(
-        system.member,
+        system.admin,
         system.tenant.pk,
         healthy.region_id,
         healthy.pk,

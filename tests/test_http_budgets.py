@@ -7,12 +7,10 @@ from django.test import Client
 from django.urls import URLPattern, URLResolver, get_resolver
 
 from pyracast.forecasts.schedule import configure_schedule
-from pyracast.plants.activation import activate_calibration
-from pyracast.plants.models import Plant
 from pyracast.regions.operations import submit_region
 from tests.support.budgets import assert_scale_invariant, count_queries, query_budget
 from tests.support.domain import NOW, System
-from tests.support.plant_operations import make_plant, ready_run
+from tests.support.plant_operations import make_plant
 
 pytestmark = pytest.mark.django_db(transaction=True, databases=["default", "auth_cache"])
 
@@ -29,8 +27,6 @@ POLLED = {
     f"{REGION}plants/": ("", 19),
     f"{PLANT}forecast/": (f"date={DAY}&resolution_minutes=60&data_source=forecast", 29),
     f"{PLANT}production/": (f"start_date={DAY}&end_date={DAY}&native_intervals=true", 31),
-    f"{PLANT}calibrations/": ("", 19),
-    f"{PLANT}calibration/automation/": ("", 19),
 }
 NOT_POLLED = frozenset(
     {
@@ -44,7 +40,6 @@ NOT_POLLED = frozenset(
         f"{PLANT}outages/",
         f"{PLANT}production-source/",
         f"{PLANT}performance/",
-        f"{PLANT}calibrations/<int:calibration_id>/",
     }
 )
 
@@ -109,27 +104,6 @@ def test_polled_reads_stay_within_their_statement_budget(workspace: Workspace, r
 
     assert response.status_code == 200, response.content
     assert not [statement for statement in captured if "FOR UPDATE" in statement]
-
-
-def test_automation_status_reads_the_calibration_in_use_within_its_budget(
-    workspace: Workspace,
-) -> None:
-    system = workspace.system
-    plant = Plant.objects.get(pk=workspace.plant_id)
-    run = ready_run(system, plant)
-    activate_calibration(system.member, system.tenant.pk, system.region.pk, plant.pk, run.pk)
-    url = workspace.url(f"{PLANT}calibration/automation/", "")
-    workspace.client.get(url)
-
-    with query_budget(21) as statements:
-        response = workspace.client.get(url)
-
-    assert response.status_code == 200, response.content
-    current = response.json()["current_calibration"]
-    assert current["calibration_id"] == run.pk
-    assert current["effective"] is True
-    assert current["evidence_changed"] is False
-    assert not [statement for statement in statements if "FOR UPDATE" in statement]
 
 
 def test_a_saved_collection_schedule_reads_as_many_statements_as_the_default_one(

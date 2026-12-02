@@ -62,7 +62,7 @@ def _calibration(system: System, plant: Plant, model: str) -> CalibrationRun:
 
 
 def _activate(system: System, plant: Plant, run: CalibrationRun) -> None:
-    activate_calibration(system.member, system.tenant.pk, system.region.pk, plant.pk, run.pk)
+    activate_calibration(system.admin, system.tenant.pk, system.region.pk, plant.pk, run.pk)
 
 
 def _outlook(system: System, plant: Plant, target_date: date, **options: Any) -> dict[str, Any]:

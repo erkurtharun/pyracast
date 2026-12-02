@@ -1,15 +1,13 @@
 from dataclasses import dataclass
 from datetime import datetime
 from math import isfinite
-from typing import Any
 
 from django.contrib.auth.models import User
 from django.db import models, transaction
 from django.utils import timezone
 from django.utils.translation import gettext_lazy
 
-from pyracast.accounts.authorization import tenant_membership
-from pyracast.accounts.models import WorkspaceRole
+from pyracast.accounts.authorization import authorize_workspace_admin
 from pyracast.errors import DomainError, ErrorCode
 from pyracast.forecasts.actuals import ACTUAL_COMPOSITION_POLICY
 from pyracast.forecasts.history import HISTORY_SELECTION_POLICY
@@ -17,7 +15,6 @@ from pyracast.forecasts.models import SnapshotSourceKind
 from pyracast.plants.automation_state import AutomationCause, set_automation_state
 from pyracast.plants.calibration_runs import current_activation
 from pyracast.plants.events import record_plant_event
-from pyracast.plants.forecasting import calibration_at
 from pyracast.plants.incident_policy import exclusions_changed
 from pyracast.plants.measurements import production_identity_current
 from pyracast.plants.models import (
@@ -36,8 +33,6 @@ from pyracast.regions.models import Region
 
 
 class ActivationBlocker(models.TextChoices):
-    """Why a run cannot be activated; each value is also the API error code of the refusal."""
-
     CONFIGURATION_CHANGED = ErrorCode.CONFIGURATION_CHANGED.value
     PRODUCTION_SOURCE_CHANGED = ErrorCode.PRODUCTION_SOURCE_CHANGED.value
     OUTAGE_HISTORY_CHANGED = ErrorCode.OUTAGE_HISTORY_CHANGED.value
@@ -48,13 +43,6 @@ class ActivationBlocker(models.TextChoices):
 OBSOLETE_CALIBRATION = gettext_lazy(
     "This calibration was calculated for earlier technical details. Calculate a new calibration."
 )
-
-
-class SelectionState(models.TextChoices):
-    ACTIVE = "active"
-    CANDIDATE = "candidate"
-    PREVIOUS_CONFIGURATION = "previous_configuration"
-    NOT_READY = "not_ready"
 
 
 @dataclass(frozen=True)
@@ -88,8 +76,6 @@ def _activatable(run: CalibrationRun, configuration: PlantConfiguration, now: da
 def activation_blocker(
     plant: Plant, configuration: PlantConfiguration | None, run: CalibrationRun, now: datetime
 ) -> ActivationBlocker | None:
-    """The one activation policy: manual activation, automatic promotion and the run read
-    model all ask it, so a screen shows the reason the operation refuses with."""
     if (
         configuration is None
         or run.configuration_id != configuration.pk
@@ -144,11 +130,11 @@ def activate_calibration(
     actor: User, tenant_id: int, region_id: int, plant_id: int, calibration_id: int
 ) -> CalibrationActivation:
     with transaction.atomic():
-        tenant_membership(actor, tenant_id, role=WorkspaceRole.ADMIN, lock=True)
+        authorize_workspace_admin(actor, tenant_id, platform=True)
         region = Region.objects.active().select_for_update().get(pk=region_id, tenant_id=tenant_id)
         plant = Plant.objects.select_for_update().get(pk=plant_id, region=region)
         configuration = current_configuration(plant)
-        run = CalibrationRun.objects.get(pk=calibration_id, plant=plant)
+        run = CalibrationRun.objects.select_for_update().get(pk=calibration_id, plant=plant)
         now = timezone.now()
         blocker = activation_blocker(plant, configuration, run, now)
         if blocker is not None:
@@ -165,7 +151,7 @@ def reset_calibration(
     actor: User, tenant_id: int, region_id: int, plant_id: int
 ) -> CalibrationActivation:
     with transaction.atomic():
-        tenant_membership(actor, tenant_id, role=WorkspaceRole.ADMIN, lock=True)
+        authorize_workspace_admin(actor, tenant_id, platform=True)
         region = Region.objects.active().select_for_update().get(pk=region_id, tenant_id=tenant_id)
         plant = Plant.objects.select_for_update().get(pk=plant_id, region=region)
         set_automation_state(
@@ -180,32 +166,3 @@ def selection(plant: Plant) -> Selection:
     return Selection(
         plant.current_configuration_id, current.calibration_id if current is not None else None
     )
-
-
-def selection_state(run: CalibrationRun, current: Selection) -> SelectionState:
-    if run.configuration_id != current.configuration_id:
-        return SelectionState.PREVIOUS_CONFIGURATION
-    if run.pk == current.active_calibration_id:
-        return SelectionState.ACTIVE
-    if run.status == CalibrationStatus.READY:
-        return SelectionState.CANDIDATE
-    return SelectionState.NOT_READY
-
-
-def current_selection(plant: Plant, now: datetime) -> dict[str, Any] | None:
-    configuration = plant.current_configuration
-    current = None if configuration is None else current_activation(plant, configuration)
-    if configuration is None or current is None:
-        return None
-    run = current.calibration
-    applied = calibration_at(configuration, now)
-    return {
-        "activation_id": current.pk,
-        "calibration_id": current.calibration_id,
-        "factor": run.factor if run is not None else None,
-        "actor_id": current.actor_id,
-        "origin": "manual" if current.actor_id is not None else "automatic",
-        "created_at": current.created_at,
-        "effective": run is None or (applied is not None and applied.pk == run.pk),
-        "evidence_changed": run is not None and exclusions_changed(run, now),
-    }

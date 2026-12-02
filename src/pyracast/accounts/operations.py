@@ -116,9 +116,6 @@ def reassign_workspace_admin(
     )
     if current_admin_id != expected_admin_id:
         raise ConflictError(ErrorCode.WORKSPACE_ADMIN_CHANGED)
-    from pyracast.plants.automation import disable_workspace_automation
-
-    disable_workspace_automation(actor, tenant_id)
     Membership.objects.filter(tenant_id=tenant_id, role=WorkspaceRole.ADMIN).update(
         role=WorkspaceRole.VIEWER
     )

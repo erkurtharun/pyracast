@@ -465,8 +465,8 @@ msgstr "E-posta hazırlanamadı"
 msgid "Mail rejected"
 msgstr "E-posta reddedildi"
 
-msgid "No satellite data for the selected time range."
-msgstr "Seçilen zaman aralığı için uydu verisi yok."
+msgid "Production cannot be entered for this time range yet."
+msgstr "Bu zaman aralığı için üretim henüz girilemiyor."
 
 msgid "Meter point"
 msgstr "Ölçüm noktası"
@@ -1972,11 +1972,10 @@ msgstr ""
 "onay bekler; sağlayıcı bağlantısı kurulmalı, doğrulanmalı ve onaylanmalıdır."
 
 msgid ""
-"Changed technical details of an approved plant are saved as a new revision "
-"and turn off automatic calibration."
+"Changed technical details of an approved plant are saved as a new revision."
 msgstr ""
 "Onaylı bir santralin değişen teknik bilgileri yeni bir revizyon olarak "
-"kaydedilir ve otomatik kalibrasyonu kapatır."
+"kaydedilir."
 
 msgid ""
 "Create a workspace for each customer, then add its plants and invite its "
@@ -2811,16 +2810,6 @@ msgstr "Değişikliğin etkisi"
 
 msgid "New role of %(member)s: Member"
 msgstr "%(member)s için yeni rol: Üye"
-
-msgid ""
-"Automatic calibration stops on these plants; the new workspace administrator"
-" can turn it on again:"
-msgstr ""
-"Bu santrallerde otomatik kalibrasyon durur; yeni çalışma alanı yöneticisi "
-"yeniden açabilir:"
-
-msgid "No plant uses automatic calibration."
-msgstr "Otomatik kalibrasyon kullanan santral yok."
 
 msgid "These open invitations are withdrawn:"
 msgstr "Şu açık davetler geri çekilir:"

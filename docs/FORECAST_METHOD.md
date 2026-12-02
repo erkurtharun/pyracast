@@ -95,9 +95,7 @@ The shadow forecast job prepares weather and meter history held at an enrolled p
 slot. The worker invokes each registered version and retains its result for the next two local
 days. Generation, forecast CSV, saved days and Comparison follow the recorded series for each
 date. Generation and the saved forecast show its update time. A forecast CSV includes that time
-in its filename. The Calibration tab is available when the plant's current local day uses
-calibration in forecasts. Forecast emails use the latest eligible live method issue for each
-day. See
+in its filename. Forecast emails use the latest eligible live method issue for each day. See
 [method issues and publication](flows/method-issues.md).
 A platform administrator can calculate past days from stored inputs as [retrospective values](flows/retrospective-values.md).
 

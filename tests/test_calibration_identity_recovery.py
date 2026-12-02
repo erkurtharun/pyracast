@@ -4,15 +4,16 @@ from math import ceil, nextafter
 import pytest
 from django.db import transaction
 
+from pyracast.accounts.models import Tenant
 from pyracast.irradiance import local_day_bounds
 from pyracast.plants.activation import activate_calibration
 from pyracast.plants.automation import (
-    lock_enabler,
     promote_automatic_calibration,
     set_calibration_automation,
 )
 from pyracast.plants.models import (
     CalibrationActivation,
+    CalibrationRun,
     Plant,
     PlantEvent,
     ProductionObservation,
@@ -69,7 +70,7 @@ def test_durable_identity_recovery_obeys_promotion_and_observation_guards(
     ]
     incumbent.save()
     activation = activate_calibration(
-        system.member, system.tenant.pk, system.region.pk, plant.pk, incumbent.pk
+        system.admin, system.tenant.pk, system.region.pk, plant.pk, incumbent.pk
     )
     holdout_days = 7 if days >= 30 else max(2, ceil(days * 0.2))
     observations = []
@@ -163,11 +164,12 @@ def test_durable_identity_recovery_obeys_promotion_and_observation_guards(
             candidate.factor = forged_factor
             candidate.save(update_fields=("factor", "result"))
             with transaction.atomic():
-                enabler = lock_enabler(plant.pk)
+                Tenant.objects.select_for_update().get(pk=system.tenant.pk)
                 Region.objects.select_for_update().get(pk=plant.region_id)
                 locked = Plant.objects.select_for_update().get(pk=plant.pk)
+                run = CalibrationRun.objects.select_for_update().get(pk=candidate.pk)
                 assert not promote_automatic_calibration(
-                    locked, candidate, candidate.completed_at + timedelta(seconds=1), enabler
+                    locked, run, candidate.completed_at + timedelta(seconds=1)
                 )
             assert CalibrationActivation.objects.count() == 1
             assert CalibrationActivation.objects.get().calibration_id == incumbent.pk
@@ -182,7 +184,7 @@ def test_zero_only_holdout_cannot_validate_first_automatic_calibration(
     configuration = plant.current_configuration
     assert configuration is not None
     set_calibration_automation(
-        system.member, system.tenant.pk, system.region.pk, plant.pk, enabled=True
+        system.admin, system.tenant.pk, system.region.pk, plant.pk, enabled=True
     )
     observations = []
     for offset in range(30):

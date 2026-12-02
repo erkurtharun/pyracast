@@ -28,10 +28,9 @@ TENANT = "api/tenants/<int:tenant_id>/"
 REGION = TENANT + "regions/<int:region_id>/"
 PLANT = REGION + "plants/<int:plant_id>/"
 PUBLIC, ACCOUNT, MEMBER, ADMIN = "public", "account", "member", "admin"
-FORECAST, DAYS, CALIBRATION, IMPORT, SUBMISSION, INVITATION = (
+FORECAST, DAYS, IMPORT, SUBMISSION, INVITATION = (
     "forecast",
     "days",
-    "calibration",
     "production_import",
     "submission",
     "invitation",
@@ -71,11 +70,6 @@ POLICIES: dict[str, dict[str, tuple[str, str | None]]] = {
     REGION + "restore/": {"POST": (ADMIN, SUBMISSION)},
     REGION + "resubmit/": {"POST": (ADMIN, SUBMISSION)},
     PLANT: {"PUT": (ADMIN, None)},
-    PLANT + "calibration/automation/": {"GET": (MEMBER, None), "PATCH": (ADMIN, None)},
-    PLANT + "calibration/reset/": {"POST": (ADMIN, None)},
-    PLANT + "calibrations/": {"GET": (MEMBER, None), "POST": (ADMIN, CALIBRATION)},
-    PLANT + "calibrations/<int:calibration_id>/": {"GET": (MEMBER, None)},
-    PLANT + "calibrations/<int:calibration_id>/activate/": {"POST": (ADMIN, None)},
     PLANT + "change-requests/incidents/": {"POST": (MEMBER, SUBMISSION)},
     PLANT + "change-requests/production/": {"POST": (MEMBER, IMPORT)},
     PLANT + "days/": {"GET": (MEMBER, DAYS)},
@@ -105,7 +99,6 @@ REFUSALS: dict[str, dict[str, tuple[int, str]]] = {
 }
 OK, NO_CONTENT = (200, None), (204, None)
 INVALID, NOT_FOUND = (400, "invalid_request"), (404, "not_found")
-NO_CONFIGURATION = (400, "configuration_unavailable")
 # Admitted roles' answers with a real tenant, region and plant, other ids absent and body {}.
 ANSWERS: dict[str, dict[str, tuple[int, str | None]]] = {
     "api/csp-reports/": {"POST": (415, "unsupported_media_type")},
@@ -139,11 +132,6 @@ ANSWERS: dict[str, dict[str, tuple[int, str | None]]] = {
     REGION + "restore/": {"POST": OK},
     REGION + "resubmit/": {"POST": INVALID},
     PLANT: {"PUT": INVALID},
-    PLANT + "calibration/automation/": {"GET": OK, "PATCH": INVALID},
-    PLANT + "calibration/reset/": {"POST": NO_CONFIGURATION},
-    PLANT + "calibrations/": {"GET": OK, "POST": INVALID},
-    PLANT + "calibrations/<int:calibration_id>/": {"GET": NOT_FOUND},
-    PLANT + "calibrations/<int:calibration_id>/activate/": {"POST": NO_CONFIGURATION},
     PLANT + "change-requests/incidents/": {"POST": INVALID},
     PLANT + "change-requests/production/": {"POST": INVALID},
     PLANT + "days/": {"GET": OK},
@@ -253,9 +241,7 @@ def test_each_role_meets_the_route_policy(route: str, method: str) -> None:
     )
     access = POLICIES[route][method][0]
     present = {"tenant_id": system.tenant.pk, "region_id": system.region.pk, "plant_id": plant.pk}
-    absent = dict.fromkeys(
-        ("request_id", "invitation_id", "user_id", "calibration_id", "incident_id"), 999999
-    )
+    absent = dict.fromkeys(("request_id", "invitation_id", "user_id", "incident_id"), 999999)
     url = concrete(route, {**present, **absent})
     if route.endswith("/forecast/"):
         url += f"?date={timezone.localdate(timezone=ZoneInfo(system.region.timezone))}"

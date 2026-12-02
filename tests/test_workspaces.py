@@ -67,7 +67,7 @@ def test_database_enforces_a_nonblank_workspace_name_and_single_admin(
         Membership.objects.filter(tenant=tenant, user=viewer).update(role="owner")
 
 
-def test_platform_reassignment_requires_active_existing_member_and_current_selection(
+def test_platform_reassignment_requires_active_member_and_matching_admin(
     workspace: tuple[Tenant, User, User],
 ) -> None:
     tenant, administrator, viewer = workspace

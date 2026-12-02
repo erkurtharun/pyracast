@@ -307,17 +307,7 @@
             "date": "Tarih",
             "reason": "Neden",
             "forecast_difference_mwh": "Tahmin − gerçekleşen (MWh)",
-            "realtime": "Gerçek zamanlı (EPİAŞ)",
-            "number": "No.",
-            "period_start": "Dönem başlangıcı",
-            "period_end": "Dönem bitişi",
-            "in_use": "Kullanımda",
-            "preliminary": "Ön sonuç",
-            "factor": "Katsayı",
-            "calibration_days": "Kalibrasyon günleri",
-            "test_days": "Test günleri",
-            "error_without_mwh": "Kalibrasyonsuz hata (MWh)",
-            "error_with_mwh": "Bu kalibrasyonla hata (MWh)"
+            "realtime": "Gerçek zamanlı (EPİAŞ)"
         },
         "words": {
             "yes": "Evet",
@@ -402,15 +392,6 @@
             "missing": "Bu gün için tahmin verisi yok.",
             "archived": "Kayıtlı tahmin"
         },
-        "CalibrationStatus": {
-            "pending": "Sırada",
-            "running": "Hesaplanıyor",
-            "ready": "Hesaplandı",
-            "insufficient": "Yetersiz veri",
-            "rejected": "Doğruluk ölçütleri karşılanmadı",
-            "failed": "Hesaplanamadı",
-            "superseded": "Eskidi"
-        },
         "ChangeRequestKind": {
             "production": "Üretim düzeltmesi",
             "incident": "Kesinti"
@@ -491,35 +472,10 @@
             "invalid_recipient": "Geçersiz adres",
             "over_recipient_limit": "Alıcı sınırı aşıldı"
         },
-        "CalibrationAssessment": {
-            "insufficient": "Yetersiz veri",
-            "provisional": "Ön sonuç",
-            "evaluated": "Kesin sonuç"
-        },
         "IncidentStatus": {
             "active": "Devam ediyor",
             "resolved": "Sona erdi",
             "cancelled": "Hatalı kayıt"
-        },
-        "SelectionState": {
-            "active": "Kullanımda",
-            "candidate": "Hesaplandı",
-            "previous_configuration": "Eskidi",
-            "not_ready": "Kullanılamaz"
-        },
-        "ActivationBlocker": {
-            "configuration_changed": "teknik bilgiler değişti",
-            "production_source_changed": "gerçekleşen üretim değişti",
-            "outage_history_changed": "kesinti kayıtları değişti",
-            "incumbent_changed": "kullanımdaki kalibrasyon değişti",
-            "calibration_not_activatable": "kullanılamaz"
-        },
-        "AutomationCause": {
-            "toggle": "bir çalışma alanı yöneticisi kapattı",
-            "manual_activation": "bir kalibrasyon elle seçildi",
-            "reset": "tahminlerde kalibrasyon kullanılmaması seçildi",
-            "configuration_revised": "teknik bilgiler değişti",
-            "workspace_disabled": "Pyracast bu çalışma alanı için kapattı"
         },
         "CollectionState": {
             "collecting": "Otomatik güncelleniyor",

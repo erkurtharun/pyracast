@@ -132,30 +132,6 @@ test("viewer reads shared settings without write controls or requests", async ({
             },
         }),
     );
-    await page.route("**/api/**/calibration/automation/", (route) =>
-        route.fulfill({
-            json: answer("CalibrationAutomationOutput", {
-                calibration_scope: "forecasts_and_satellite_data",
-                enabled: true,
-                authorized: true,
-                configuration_id: 31,
-                configuration_current: true,
-                next_check_at: null,
-                disabled_cause: null,
-                current_calibration: {
-                    activation_id: 3,
-                    calibration_id: 40,
-                    factor: 1.1,
-                    actor_id: 1,
-                    origin: "manual",
-                    created_at: "2026-01-12T09:00:00Z",
-                    effective: true,
-                    evidence_changed: false,
-                },
-                last_attempt: null,
-            }),
-        }),
-    );
     const writes: string[] = [];
     page.on("request", (request) => {
         if (
@@ -196,17 +172,6 @@ test("viewer reads shared settings without write controls or requests", async ({
     await expect(
         page.getByRole("button", { name: "Report outage", exact: true }),
     ).toBeVisible();
-    await page
-        .getByRole("button", { name: "Calibration", exact: true })
-        .click();
-    await expect(
-        page.getByRole("button", { name: "Use forecasts without calibration" }),
-    ).toHaveCount(0);
-    await expect(
-        page.getByRole("checkbox", {
-            name: "Calibrate forecasts automatically",
-        }),
-    ).toBeDisabled();
     await page.getByRole("button", { name: "Account", exact: true }).click();
     await page.getByText("Change email", { exact: true }).click();
     await expect(

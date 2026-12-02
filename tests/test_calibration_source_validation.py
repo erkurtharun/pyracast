@@ -138,7 +138,7 @@ def test_real_fit_distinguishes_imported_product_from_current_hobby_validation(
     assert plant.current_configuration_id is not None
     PlantConfiguration.objects.filter(pk=plant.current_configuration_id).update(created_at=NOW)
     set_calibration_automation(
-        system.member, system.tenant.pk, system.region.pk, plant.pk, enabled=True
+        system.admin, system.tenant.pk, system.region.pk, plant.pk, enabled=True
     )
     imported = HistoricalReferenceImport.objects.create(
         binding=system.binding,

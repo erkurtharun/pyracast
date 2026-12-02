@@ -13,8 +13,6 @@ class AutomationCause(models.TextChoices):
     TOGGLE = "toggle"
     MANUAL_ACTIVATION = "manual_activation"
     RESET = "reset"
-    CONFIGURATION_REVISED = "configuration_revised"
-    WORKSPACE_DISABLED = "workspace_disabled"
 
 
 def next_check(plant: Plant, now: datetime) -> datetime:

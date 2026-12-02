@@ -171,7 +171,7 @@ def test_new_current_configuration_and_calibration_are_available_today(
     PlantConfiguration.objects.filter(plant=plant).update(created_at=NOW)
     run = ready_run(system, plant)
     scope = (system.member, system.tenant.pk, system.region.pk, plant.pk)
-    activate_calibration(*scope, run.pk)
+    activate_calibration(system.admin, *scope[1:], run.pk)
     publish_snapshot(snapshot_for(system, NOW.date(), collected_at=NOW))
     result = plant_outlook(*scope, target_date=NOW.date(), resolution_minutes=60)
     payload = cast(dict[str, Any], result["result"])

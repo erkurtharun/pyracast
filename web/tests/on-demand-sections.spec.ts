@@ -1,4 +1,3 @@
-import { cadence } from "../src/lib/api/query";
 import { errorBody } from "./support/errors";
 import { isMarked, markDocument } from "./support/session";
 import { expect, test, type Page } from "./support/test";
@@ -6,17 +5,15 @@ import {
     accountWith,
     mockApi,
     paged,
-    plant,
-    region,
     sessionIdentity,
     type AccountState,
 } from "./support/workspace";
 
 const chunks = "**/_next/static/**/*.js";
 const englishCatalogue = (body: string) =>
-    body.includes("Use forecasts without calibration");
+    body.includes("Download technical details (CSV)");
 const turkishCatalogue = (body: string) =>
-    body.includes("Tahminlerde kalibrasyon kullanma");
+    body.includes("Teknik bilgileri indir (CSV)");
 // Code that reads the namespace's texts; a catalogue holds it as a key, not as an argument.
 const readingTexts = (namespace: string) => (body: string) =>
     body.includes(`("${namespace}")`);
@@ -132,13 +129,6 @@ const tab = (page: Page, name: string) =>
 
 const sections = [
     {
-        name: "calibration",
-        before: [],
-        open: "Calibration",
-        shown: (page: Page) =>
-            page.getByRole("heading", { name: "Calibrations", exact: true }),
-    },
-    {
         name: "production history with its import and editing",
         before: [],
         open: "Production",
@@ -198,20 +188,17 @@ test("a section whose code cannot be loaded shows the page error and loads it on
 }) => {
     await openForecast(page);
     await page.route(chunks, (route) => route.abort("internetdisconnected"));
-    await tab(page, "Calibration").click();
+    await tab(page, "Outages").click();
     await expect(
         page.getByRole("heading", { name: "This page could not be displayed" }),
     ).toBeVisible();
-    await expect(page).toHaveURL("/app/w/1/plants/11/calibration/");
+    await expect(page).toHaveURL("/app/w/1/plants/11/outages/");
     await page.unroute(chunks);
     await page.getByRole("button", { name: "Try again", exact: true }).click();
     await expect(
-        page.getByRole("heading", { name: "Calibrations", exact: true }),
+        page.getByRole("heading", { name: "Outages", exact: true }),
     ).toBeVisible();
-    await expect(tab(page, "Calibration")).toHaveAttribute(
-        "aria-current",
-        "page",
-    );
+    await expect(tab(page, "Outages")).toHaveAttribute("aria-current", "page");
 });
 
 test("a plant screen failure keeps the workspace navigation and offers a reload", async ({
@@ -219,7 +206,7 @@ test("a plant screen failure keeps the workspace navigation and offers a reload"
 }) => {
     await openForecast(page);
     await page.route(chunks, (route) => route.abort("internetdisconnected"));
-    await tab(page, "Calibration").click();
+    await tab(page, "Outages").click();
     await expect(
         page.getByRole("heading", { name: "This page could not be displayed" }),
     ).toBeVisible();
@@ -234,7 +221,7 @@ test("a plant screen failure keeps the workspace navigation and offers a reload"
         .getByRole("button", { name: "Reload page", exact: true })
         .click();
     await expect(
-        page.getByRole("heading", { name: "Calibrations", exact: true }),
+        page.getByRole("heading", { name: "Outages", exact: true }),
     ).toBeVisible();
     expect(await page.evaluate(() => "failedDocument" in window)).toBe(false);
 });
@@ -282,16 +269,8 @@ test("a Turkish visit loads only the Turkish catalogue", async ({
         page.getByRole("heading", { name: "Santraller" }),
     ).toBeVisible();
     const bodies = await Promise.all(scripts);
-    expect(
-        bodies.some((body) =>
-            body.includes("Tahminlerde kalibrasyon kullanma"),
-        ),
-    ).toBe(true);
-    expect(
-        bodies.some((body) =>
-            body.includes("Use forecasts without calibration"),
-        ),
-    ).toBe(false);
+    expect(bodies.some(turkishCatalogue)).toBe(true);
+    expect(bodies.some(englishCatalogue)).toBe(false);
 });
 
 test("a language changed in another tab replaces the whole screen once its catalogue arrives", async ({
@@ -304,7 +283,7 @@ test("a language changed in another tab replaces the whole screen once its catal
     await page.evaluate(() => window.dispatchEvent(new Event("focus")));
     await expect(page.getByLabel("Tahmin tarihi")).toBeVisible();
     await expect(page.locator("html")).toHaveAttribute("lang", "tr");
-    await expect(tab(page, "Kalibrasyon")).toBeVisible();
+    await expect(tab(page, "Kesintiler")).toBeVisible();
 });
 
 test("a tab change keeps the outgoing section and marks the tabs busy until the next section's code arrives", async ({
@@ -312,7 +291,7 @@ test("a tab change keeps the outgoing section and marks the tabs busy until the 
 }) => {
     await openForecast(page);
     const section = await interceptScript(page, () => true, "held");
-    await tab(page, "Calibration").click();
+    await tab(page, "Outages").click();
     await section.reached;
     await expect(page.getByLabel("Forecast date")).toBeVisible();
     await expect(
@@ -322,7 +301,7 @@ test("a tab change keeps the outgoing section and marks the tabs busy until the 
     await expect(page.getByText("Loading section…")).toHaveCount(0);
     section.release();
     await expect(
-        page.getByRole("heading", { name: "Calibrations", exact: true }),
+        page.getByRole("heading", { name: "Outages", exact: true }),
     ).toBeVisible();
     await expect(
         page.getByRole("navigation", { name: "Plant sections" }),
@@ -358,50 +337,6 @@ test("a link into an on-demand section keeps the plant header, tabs and back but
         page.getByRole("heading", { name: "Outages", exact: true }),
     ).toBeVisible();
     await expect(page.getByText("Loading section…")).toHaveCount(0);
-});
-
-test("a refresh that brings an on-demand section replaces only the section slot", async ({
-    page,
-}) => {
-    await mockPlant(page);
-    let configured = false;
-    await page.route("**/api/tenants/1/sites/", (route) =>
-        route.fulfill({
-            json: paged([
-                {
-                    ...region,
-                    reminder: null,
-                    plant: configured
-                        ? plant
-                        : { ...plant, current_configuration: null },
-                },
-            ]),
-        }),
-    );
-    await page.goto("/app/w/1/plants/11/calibration/");
-    await expect(
-        page.getByText(
-            "Calibration is available after Pyracast approves the plant.",
-        ),
-    ).toBeVisible();
-    const section = await interceptScript(page, () => true, "held");
-    configured = true;
-    await page.clock.runFor(cadence.background);
-    await section.reached;
-    await expect(
-        page.getByRole("heading", { name: "East array", level: 1 }),
-    ).toBeVisible();
-    await expect(tab(page, "Calibration")).toHaveAttribute(
-        "aria-current",
-        "page",
-    );
-    await expect(
-        page.getByRole("status").filter({ hasText: "Loading section…" }),
-    ).toHaveCount(1);
-    section.release();
-    await expect(
-        page.getByRole("heading", { name: "Calibrations", exact: true }),
-    ).toBeVisible();
 });
 
 for (const visit of [
@@ -783,7 +718,7 @@ test("a catalogue that cannot be loaded offers a retry that loads the page again
     await page.route(chunks, async (route) => {
         const response = await route.fetch();
         const body = await response.text();
-        if (blocked && body.includes("Use forecasts without calibration"))
+        if (blocked && englishCatalogue(body))
             await route.abort("internetdisconnected");
         else await route.fulfill({ response, body });
     });

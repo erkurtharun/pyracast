@@ -613,9 +613,6 @@ test("Back while section changes load leaves the restored section in charge of i
     await button("Comparison").click();
     await expect(page).toHaveURL(/\/production\/\?view=comparison$/);
     await expect(button("Comparison")).toHaveAttribute("aria-current", "page");
-    await button("Calibration").click();
-    await expect(page).toHaveURL(/\/calibration\/$/);
-    await expect(button("Calibration")).toHaveAttribute("aria-current", "page");
 });
 
 test("a superseded section change that fails loads its own section in full", async ({
@@ -1154,17 +1151,6 @@ test("mock contract: follows tenant pagination and keeps missing intervals visib
     const scan = await accessibilityViolations(page);
     expect(scan).toEqual([]);
 });
-async function openJournal(page: Page) {
-    await page.goto("/app/");
-    await page
-        .getByRole("button", { name: /East array|Antalya solar park/ })
-        .click();
-    await page.getByRole("button", { name: "Production", exact: true }).click();
-    await expect(
-        page.getByRole("heading", { name: "Actual production" }),
-    ).toBeVisible();
-}
-
 test("performance hides stale CSV while a selected range is loading", async ({
     page,
 }) => {
@@ -1318,7 +1304,7 @@ test("the forecast comparison shows its metrics, days not compared and the selec
                 }),
             })
             .getByText(
-                /Additional metrics|How the comparison is measured|Compares the last forecast|without calibration|producing intervals/,
+                /Additional metrics|How the comparison is measured|Compares the last forecast|producing intervals/,
             ),
     ).toHaveCount(0);
     await page.getByLabel("Start date").fill("2026-11-01");
@@ -1357,93 +1343,6 @@ test("the forecast comparison shows its metrics, days not compared and the selec
         Status: "Not compared",
         Reason: "No forecast to compare for this day",
         "Forecast − actual (MWh)": "",
-    });
-});
-
-test("calibration detail gives the rejection reasons, its period and days, and the error without and with it", async ({
-    page,
-}) => {
-    await mockApi(page);
-    const run = {
-        id: 40,
-        window_start: "2026-01-01",
-        window_end: "2026-01-10",
-        status: "rejected",
-        selection_state: "not_ready",
-        reason: null,
-        activation_blocker: "calibration_not_activatable",
-        assessment: "provisional",
-        factor: 1.1,
-        result: {
-            metric_scope: "daylight_intervals",
-            valid_days: 10,
-            training_days: 8,
-            holdout_days: 2,
-            training_support: { informative_days: 4, minimum_days: 5 },
-            reasons: ["incumbent_mae_regression", "zero_production_holdout"],
-            rolling_origin: { status: "diagnostic", folds: [{}, {}] },
-            baseline: { daily_mae_mwh: 3 },
-            candidate: { daily_mae_mwh: 2 },
-            incumbent: { daily_mae_mwh: 1 },
-            incumbent_factor: 1.2,
-        },
-    };
-    await page.route("**/plants/21/calibrations/", (route) =>
-        route.fulfill({ json: paged([run]) }),
-    );
-    await page.route("**/plants/21/calibrations/40/", (route) =>
-        route.fulfill({ json: run }),
-    );
-    await openJournal(page);
-    await page
-        .getByRole("button", { name: "Calibration", exact: true })
-        .click();
-    await page.getByRole("button", { name: "View details" }).click();
-    await expect(
-        page.getByText(
-            "It increased the error compared with the calibration in use then.",
-        ),
-    ).toBeVisible();
-    await expect(
-        page.getByText(
-            "Days without production among the test days prevent a change of calibration.",
-        ),
-    ).toBeVisible();
-    const detail = page.locator(".calibration-detail");
-    await expect(detail.locator(".stat")).toHaveText([
-        "Factor1.1",
-        "Period1 Jan 2026 – 10 Jan 2026",
-        "Calibration days8",
-        "Test days2",
-        "Error without calibration3.00 MWh",
-        "Error with this calibration2.00 MWh",
-    ]);
-    await expect(detail.locator(".tags")).toContainText("Preliminary");
-    await expect(
-        detail.getByText(
-            /needed|overlap daylight|calibration in use then \(factor|per interval|Statistics and values not used|Calculation record|Values not used|Days used/,
-        ),
-    ).toHaveCount(0);
-    await expect(detail.getByRole("table")).toHaveCount(0);
-    const download = page.waitForEvent("download");
-    await page
-        .locator(".calibration-detail")
-        .getByRole("button", { name: "Download CSV" })
-        .click();
-    const exported = Papa.parse<Record<string, string>>(
-        await readFile(await (await download).path(), "utf8"),
-        { header: true, skipEmptyLines: true },
-    ).data;
-    expect(exported[0]).toMatchObject({
-        Plant: "East array",
-        "No.": "40",
-        Status: "Accuracy criteria not met",
-        Preliminary: "Yes",
-        Factor: "1.1",
-        "Calibration days": "8",
-        "Test days": "2",
-        "Error without calibration (MWh)": "3",
-        "Error with this calibration (MWh)": "2",
     });
 });
 

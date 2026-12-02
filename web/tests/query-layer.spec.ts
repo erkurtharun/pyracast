@@ -114,7 +114,6 @@ test("a hidden tab makes no request", async ({ page }) => {
 for (const screen of [
     { name: "portfolio" },
     { name: "plant forecast", section: "Forecast" },
-    { name: "plant calibration", section: "Calibration" },
     { name: "plant production as a member", section: "Production" },
     { name: "plant settings", section: "Settings" },
     { name: "inbox", inbox: true },

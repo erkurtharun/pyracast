@@ -88,14 +88,13 @@ def test_customer_answers_never_name_the_weather_models(series_reads: SeriesRead
     ]
     days = series_reads.read("days")
     comparison = series_reads.compare(-1, -1)
-    calibration = series_reads.read("calibration/automation")
 
     assert all(answer["issue"] is not None for answer in forecasts)
     assert all(answer["outage_scenario"] is not None for answer in forecasts)
     issued_days = {day["date"] for day in days["forecast"] if day["issue"] is not None}
     assert {local_day(offset).isoformat() for offset in (-1, 0, 1)} <= issued_days
     assert [day["issue"] is not None for day in comparison] == [True]
-    body = json.dumps([forecasts, days, comparison, calibration])
+    body = json.dumps([forecasts, days, comparison])
     assert [name for name in MEMBERS if name in body] == []
 
 

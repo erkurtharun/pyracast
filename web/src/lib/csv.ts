@@ -36,17 +36,7 @@ export type CsvColumn =
     | "date"
     | "reason"
     | "forecast_difference_mwh"
-    | "realtime"
-    | "number"
-    | "period_start"
-    | "period_end"
-    | "in_use"
-    | "preliminary"
-    | "factor"
-    | "calibration_days"
-    | "test_days"
-    | "error_without_mwh"
-    | "error_with_mwh";
+    | "realtime";
 
 export type CsvWord =
     | "yes"

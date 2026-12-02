@@ -458,21 +458,6 @@ test("Refresh list reads an idle inbox list again", async ({ page }) => {
     await read;
 });
 
-test("a first automatic calibration read that failed offers Retry, which reads it again", async ({
-    page,
-}) => {
-    await page.clock.setFixedTime(now);
-    await signIn(page);
-    await failFirstRead(page, "**/calibration/automation/");
-    await page.goto("/app/w/1/plants/11/calibration/");
-    await retryFailedRead(page);
-    await expect(
-        page.getByRole("checkbox", {
-            name: "Calibrate forecasts automatically",
-        }),
-    ).toBeVisible();
-});
-
 test("a first production read that failed offers Retry, which reads the day again", async ({
     page,
 }) => {

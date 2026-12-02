@@ -1,10 +1,10 @@
+import json
 from copy import deepcopy
 from io import BytesIO
 from typing import Any
 from zipfile import ZipFile
 
 import pytest
-from django.test import Client
 from rest_framework.request import Request
 from rest_framework.test import APIRequestFactory
 
@@ -16,11 +16,9 @@ from pyracast.notifications.mail import build_message
 from pyracast.notifications.models import NotificationDelivery
 from pyracast.notifications.preparation import prepare_delivery
 from pyracast.notifications.scheduler import enqueue_due
-from pyracast.plants.models import CalibrationRun
 from tests.support.domain import NOW
 from tests.support.method_email import TOMORROW, enroll_reminder, issue
 from tests.support.notifications import SLOT, attached_sheet, configured
-from tests.support.plant_operations import make_plant
 
 
 def test_public_projection_preserves_customer_text_and_production_attribution() -> None:
@@ -189,12 +187,7 @@ def test_saved_forecast_email_hides_the_provider_in_all_alternatives(
     assert account.external_account_id == "private-account"
 
 
-@pytest.mark.django_db(transaction=True)
-def test_calibration_details_hide_nested_provider_identity_and_preserve_manifest(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    system, plant = make_plant(monkeypatch)
-    assert plant.current_configuration is not None
+def test_nested_provider_identity_is_removed_without_changing_input() -> None:
     manifest = {
         "sources": {
             "2026-11-08": {
@@ -207,25 +200,15 @@ def test_calibration_details_hide_nested_provider_identity_and_preserve_manifest
         "observations": [{"observation_id": 11, "source": "My Solcast meter note"}],
         "raw_payload": {"private": "Solcast"},
     }
-    run = CalibrationRun.objects.create(
-        plant=plant,
-        configuration=plant.current_configuration,
-        binding=system.binding,
-        requested_by=system.member,
-        window_start=NOW.date(),
-        window_end=NOW.date(),
-        cutoff_at=NOW,
-        dataset_manifest=deepcopy(manifest),
-        dataset_sha256="a" * 64,
-        result={"quality_flags": ["solcast_unvalidated"], "provisional_production": True},
-    )
-    client = Client()
-    client.force_login(system.member)
-    response = client.get(
-        f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}/plants/{plant.pk}/calibrations/{run.pk}/"
-    )
-    assert response.status_code == 200
-    public = response.json()
+    payload = {
+        "dataset_manifest": manifest,
+        "dataset_sha256": "a" * 64,
+        "result": {"quality_flags": ["solcast_unvalidated"], "provisional_production": True},
+    }
+    original = deepcopy(payload)
+
+    public = json.loads(CustomerJSONRenderer().render(payload))
+
     assert public["dataset_manifest"]["sources"]["2026-11-08"] == {
         "source_kind": "estimated_actuals",
         "snapshot_id": 71,
@@ -237,8 +220,7 @@ def test_calibration_details_hide_nested_provider_identity_and_preserve_manifest
         "quality_flags": ["reference_unvalidated"],
         "provisional_production": True,
     }
-    run.refresh_from_db()
-    assert run.dataset_manifest == manifest
+    assert payload == original
 
 
 @pytest.mark.parametrize("technical", [False, True])

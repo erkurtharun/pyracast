@@ -48,7 +48,7 @@ def test_trashed_location_blocks_domain_and_restores_access(
     assert not configuration_is_current(configuration)
     assert prepare_calibration(plant.pk) is None
     with pytest.raises(Region.DoesNotExist):
-        reset_calibration(system.member, system.tenant.pk, system.region.pk, plant.pk)
+        reset_calibration(system.admin, system.tenant.pk, system.region.pk, plant.pk)
     with pytest.raises(Region.DoesNotExist):
         plant_outlook(
             system.member,

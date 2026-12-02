@@ -147,7 +147,6 @@ def test_customer_reads_and_forecast_email_use_only_the_shared_forecast_selector
             continue
         tree = ast.parse(source.read_bytes(), filename=str(relative))
         allowed = {
-            "plants/automation.py": {"issued_forecasts", "published_series_by_day"},
             "plants/history.py": {"issue_choice", "chosen_days"},
             "plants/issue_choice.py": {
                 "MethodIssue",

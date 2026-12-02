@@ -42,7 +42,7 @@ def test_saved_forecast_keeps_its_calibration_after_the_transfer_model_changes(
 ) -> None:
     system, plant = make_plant(monkeypatch)
     run = ready_run(system, plant)
-    activate_calibration(system.member, system.tenant.pk, system.region.pk, plant.pk, run.pk)
+    activate_calibration(system.admin, system.tenant.pk, system.region.pk, plant.pk, run.pk)
     source = publish_snapshot(snapshot_for(system, DAY, collected_at=NOW))
     saved = _replay(system, plant, 60, source)
     assert saved["calibration_id"] == run.pk
