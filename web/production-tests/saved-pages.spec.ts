@@ -100,6 +100,8 @@ async function seed(page: Page, seeded: Seed) {
             openedAt: null,
             attemptedAt: null,
             refreshedAt: now - 2 * HOUR,
+            timezone: "Europe/Istanbul",
+            readOn: "2026-11-12",
         },
         days: [
             ...seeded.dates.map(forecastDay),
