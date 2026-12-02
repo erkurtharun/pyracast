@@ -95,6 +95,7 @@ def test_workspace_requires_live_verified_platform_administrator(identity: str) 
         f"/admin/plants/{system.region.pk}/decision/",
         reverse("admin:workspace_retrospective", args=(system.region.pk,)),
         reverse("admin:workspace_retrospective_progress", args=(system.region.pk,)),
+        reverse("admin:workspace_retrospective_preview", args=(system.region.pk,)),
     ):
         assert client.get(url).status_code == 302
         assert client.post(url, {"max_recipients": 50}).status_code == 302

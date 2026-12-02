@@ -121,6 +121,7 @@ CONSOLE_ROUTES = sorted(
         "admin/plants/<int:region_id>/historical-import/",
         "admin/plants/<int:region_id>/retrospective/",
         "admin/plants/<int:region_id>/retrospective/progress/",
+        "admin/plants/<int:region_id>/retrospective/preview/",
         "admin/provider-accounts/",
         "admin/provider-accounts/<int:account_id>/",
         "admin/provider-accounts/<int:account_id>/delay/",

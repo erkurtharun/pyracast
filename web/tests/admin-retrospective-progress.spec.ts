@@ -31,8 +31,14 @@ function escapeHtmlAttribute(value: string): string {
 function fragment(state: State, summary: string, query: string, poll = 0) {
     return `<section data-retrospective-progress data-state="${state}"
         data-poll="${poll}"
+        data-snapshot-time="11:30 UTC"
+        data-run-heading="${state === "finished" ? "Finished" : "Calculating"}"
+        data-completion-announcement="Finished · Calculated 3 · Not calculated 0"
         data-progress-url="${escapeHtmlAttribute(`${endpoint}progress/${query}`)}">
         <p data-progress-summary>${summary}</p>
+        <p data-retrospective-activity>Now: 16 Sep 2026 · 09:50</p>
+        <p data-retrospective-estimate>About 45 minutes left</p>
+        <button type="button" hidden data-retrospective-pause data-pause-label="Pause updates" data-resume-label="Resume updates">Pause updates</button>
         <a href="${endpoint}?request=17&amp;page=1&amp;failed=1">Previous</a>
         </section>`;
 }
@@ -75,6 +81,21 @@ async function withCalculationPage(
                     ),
                 );
             }
+        } else if (url.pathname === `${endpoint}preview/`) {
+            requests.push(url.pathname + url.search);
+            const day = url.searchParams.get("first_day");
+            if (day === "2026-11-27") {
+                response.writeHead(503);
+                response.end();
+            } else if (day === "2026-11-28") {
+                response.end(
+                    '<p id="calculation-size" data-retrospective-size data-selection-state="saved">All selected results are already saved.</p>',
+                );
+            } else {
+                response.end(
+                    '<p id="calculation-size" data-retrospective-size data-selection-state="work">To calculate: 3 · about 2 minutes; live work can extend this.</p>',
+                );
+            }
         } else if (url.pathname === endpoint) {
             visits.push(url.pathname + url.search);
             const pageAddress = escapeHtmlAttribute(url.pathname + url.search);
@@ -90,20 +111,30 @@ async function withCalculationPage(
                 <p class="notice notice--warning" hidden data-retrospective-refresh-error data-announcement="${refreshError}">${refreshError}
                   <a href="${pageAddress}" data-retrospective-reload>${reloadText}</a>
                 </p>
+                <p hidden data-retrospective-reconnecting data-message="Last updated {time}. Reconnecting."></p>
+                <p hidden data-retrospective-stopped>Progress is not refreshing. <button type="button" data-retrospective-refresh>Refresh</button></p>
+                <p hidden data-retrospective-proof>Confirm your identity to see progress.
+                  <a href="/admin/confirm/?next=${encodeURIComponent(url.pathname + url.search)}">Confirm identity</a>
+                </p>
+                <p hidden data-retrospective-session>Your session has ended.
+                  <a href="/admin/login/?next=${encodeURIComponent(url.pathname + url.search)}">Sign in</a>
+                </p>
+                <main data-retrospective-content>
                 ${fragment(current, "Calculated 1", progressQuery)}
                 ${
                     current === "open"
                         ? ""
-                        : `<form method="post" data-retrospective-form>
+                        : `<form method="post" data-retrospective-form data-preview-url="${endpoint}preview/" data-max-units="1000">
                   <label>First forecast day <input type="date" name="first_day" min="2026-04-04" max="2026-11-30" value="2026-11-30"></label>
                   <label>Last forecast day <input type="date" name="last_day" min="2026-04-04" max="2026-11-30" value="2026-11-30"></label>
                   <a href="?first_day=2026-04-04&amp;last_day=2026-11-30" data-retrospective-whole-period>Whole period (2026-04-04 – 2026-11-30)</a>
                   <label><input type="checkbox" name="times" value="08:50">08:50</label>
                   <label><input type="checkbox" name="times" value="09:50" checked>09:50</label>
-                  <button type="submit">Calculate and save</button>
+                  <p id="calculation-size" data-retrospective-size data-selection-state="work">To calculate: 1</p>
+                  <button type="submit" aria-describedby="calculation-size">Calculate and save</button>
                 </form>`
                 }
-                <script src="/admin-retrospective.js" defer></script></html>`);
+                </main><script src="/admin-retrospective.js" defer></script></html>`);
         } else {
             response.end("<h1>Sign in</h1>");
         }
@@ -357,5 +388,184 @@ test("the start button disables as soon as the form is submitted", async ({
         const submit = page.getByRole("button", { name: "Calculate and save" });
         await submit.click();
         await expect(submit).toBeDisabled();
+    });
+});
+
+test("completion replaces the results and form in the current document", async ({
+    page,
+}) => {
+    await withCalculationPage(
+        page,
+        "open",
+        "finished",
+        async (requests, visits) => {
+            await page.evaluate(() =>
+                Reflect.set(window, "calculationMarker", true),
+            );
+            const previous = page.getByRole("link", { name: "Previous" });
+            await previous.focus();
+            await page.clock.runFor(10_000);
+            await expect(
+                page.locator("[data-retrospective-form]"),
+            ).toBeVisible();
+            expect(
+                await page.evaluate(() =>
+                    Reflect.get(window, "calculationMarker"),
+                ),
+            ).toBe(true);
+            await expect(previous).toBeFocused();
+            await expect(page.getByRole("status")).toHaveText(
+                "Finished · Calculated 3 · Not calculated 0",
+            );
+            await page.clock.runFor(30_000);
+            expect(requests).toEqual([progressUrl]);
+            expect(visits).toEqual([
+                endpoint + selection,
+                endpoint + selection,
+            ]);
+        },
+    );
+});
+
+test("the administrator can pause updates and resume immediately", async ({
+    page,
+}) => {
+    await withCalculationPage(page, "open", "open", async (requests) => {
+        await expect(
+            page.getByRole("button", { name: "Pause updates" }),
+        ).toBeVisible();
+        await page.getByRole("button", { name: "Pause updates" }).click();
+        await page.clock.runFor(30_000);
+        expect(requests).toEqual([]);
+        const resume = page.getByRole("button", { name: "Resume updates" });
+        await resume.click();
+        await expect(
+            page.locator("[data-retrospective-progress]"),
+        ).toHaveAttribute("data-poll", "1");
+        await expect(
+            page.getByRole("button", { name: "Pause updates" }),
+        ).toBeFocused();
+        expect(requests).toEqual([progressUrl]);
+    });
+});
+
+test("a network failure preserves the counts and retries at increasing intervals", async ({
+    page,
+}) => {
+    await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1000));
+    await page.addInitScript(() => {
+        let attempts = 0;
+        const fetch = window.fetch;
+        window.fetch = (...args) => {
+            if (!String(args[0]).includes("/progress/")) return fetch(...args);
+            document.documentElement.dataset.attempts = String(++attempts);
+            return Promise.reject(new TypeError("Connection lost"));
+        };
+    });
+    await withCalculationPage(page, "open", "open", async () => {
+        const documentRoot = page.locator("html");
+        await page.clock.runFor(10_000);
+        await expect(
+            page.getByText("Last updated 11:30 UTC. Reconnecting."),
+        ).toBeVisible();
+        await expect(page.getByText("Now: 16 Sep 2026 · 09:50")).toBeHidden();
+        await expect(page.getByText("About 45 minutes left")).toBeHidden();
+        await expect(page.locator("[data-progress-summary]")).toHaveText(
+            "Calculated 1",
+        );
+        for (const [index, delay] of [20_000, 40_000, 80_000].entries()) {
+            await page.clock.runFor(delay - 1);
+            await expect(documentRoot).toHaveAttribute(
+                "data-attempts",
+                String(index + 1),
+            );
+            await page.clock.runFor(1);
+            await expect(documentRoot).toHaveAttribute(
+                "data-attempts",
+                String(index + 2),
+            );
+        }
+        await expect(
+            page.getByText("Progress is not refreshing."),
+        ).toBeVisible();
+        await page
+            .getByRole("button", { name: "Refresh", exact: true })
+            .click();
+        await expect(documentRoot).toHaveAttribute("data-attempts", "5");
+    });
+});
+
+for (const [answer, label, destination] of [
+    ["403", "Confirm identity", "/admin/confirm/"],
+    ["redirect", "Sign in", "/admin/login/"],
+] as const) {
+    test(`the access stop offers ${label} and preserves the return address`, async ({
+        page,
+    }) => {
+        await withCalculationPage(page, "open", answer, async (requests) => {
+            await page.clock.runFor(10_000);
+            const link = page.getByRole("link", { name: label, exact: true });
+            await expect(link).toBeVisible();
+            const address = new URL(
+                await link.evaluate((anchor: HTMLAnchorElement) => anchor.href),
+            );
+            expect(address.pathname).toBe(destination);
+            expect(address.searchParams.get("next")).toBe(endpoint + selection);
+            await page.evaluate(() =>
+                window.dispatchEvent(new Event("online")),
+            );
+            await page.clock.runFor(160_000);
+            expect(requests).toEqual([progressUrl]);
+        });
+    });
+}
+
+test("a hidden tab makes no requests and refreshes once when visible", async ({
+    page,
+}) => {
+    await withCalculationPage(page, "open", "open", async (requests) => {
+        const visibility = (hidden: boolean) =>
+            page.evaluate((value) => {
+                Reflect.defineProperty(document, "hidden", {
+                    value,
+                    configurable: true,
+                });
+                document.dispatchEvent(new Event("visibilitychange"));
+            }, hidden);
+        await visibility(true);
+        await page.clock.runFor(10_000);
+        const current = page.locator("[data-retrospective-progress]");
+        await expect(current).toHaveAttribute("data-poll", "0");
+        expect(requests).toEqual([]);
+        await visibility(false);
+        await expect(current).toHaveAttribute("data-poll", "1");
+        expect(requests).toEqual([progressUrl]);
+    });
+});
+
+test("the read-only preview updates the selection size and hides a start with no work", async ({
+    page,
+}) => {
+    await withCalculationPage(page, "idle", "open", async (requests) => {
+        const first = page.getByLabel("First forecast day");
+        const start = page.getByRole("button", { name: "Calculate and save" });
+        const size = page.locator("[data-retrospective-size]");
+        await first.fill("2026-11-28");
+        await expect(size).toHaveText(
+            "All selected results are already saved.",
+        );
+        await expect(start).toBeHidden();
+        const preview = new URL(requests[0], page.url());
+        expect(preview.pathname).toBe(`${endpoint}preview/`);
+        expect(preview.searchParams.get("first_day")).toBe("2026-11-28");
+        expect(preview.searchParams.getAll("times")).toEqual(["09:50"]);
+        await first.fill("2026-11-27");
+        await expect(size).toBeHidden();
+        await expect(start).toBeVisible();
+        await first.fill("2026-11-29");
+        await expect(size).toContainText("To calculate: 3");
+        await expect(start).toHaveAccessibleDescription(
+            "To calculate: 3 · about 2 minutes; live work can extend this.",
+        );
     });
 });

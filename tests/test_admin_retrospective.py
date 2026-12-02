@@ -1,8 +1,11 @@
-from datetime import date, datetime, timedelta
+import re
+import time
+from datetime import UTC, date, datetime, timedelta
 from html.parser import HTMLParser
 from types import SimpleNamespace
 from typing import Any
 from urllib.parse import urlsplit
+from uuid import uuid4
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -12,12 +15,15 @@ from django.db import connection
 from django.test import Client
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
+from django.utils import timezone
 
 from pyracast.accounts.models import Membership, WorkspaceRole
 from pyracast.forecasts.models import CollectionJob, CollectionSchedule
 from pyracast.local_time import local_slot
+from pyracast.method_forecasts import retrospective as retrospective_reads
 from pyracast.method_forecasts.models import REFUSALS, RetrospectiveRequest
 from pyracast.method_forecasts.retrospective import start_retrospective
+from pyracast.method_forecasts.retrospective_throttle import live_priority
 from pyracast.plants.models import MountingType, Plant, PlantConfiguration, PlantMethodFacts
 from pyracast.trash import trash_region
 from tests.support.api import verified_admin
@@ -845,3 +851,303 @@ def test_the_form_and_day_results_use_turkish_console_wording(
         )
         for text in ("Hesapland\u0131", "Hesaplanamad\u0131", "Bekliyor", "Hava verisi eksik"):
             assert text in html
+
+
+@pytest.mark.parametrize("language", ["en", "tr"])
+def test_the_open_card_shows_the_current_calculation_and_grouped_failures(
+    monkeypatch: pytest.MonkeyPatch, language: str
+) -> None:
+    system, _, facts = retrospective_plant(monkeypatch)
+    CollectionJob.objects.filter(binding=system.binding).update(status="succeeded")
+    request = start(system, facts, date(2026, 8, 2), LAST)
+    sample = datetime(2026, 12, 1, 11, 30, tzinfo=UTC)
+    monkeypatch.setattr(timezone, "now", lambda: sample)
+    assert not live_priority(sample)
+    failures = {
+        (date(2026, 11, 20), 6): "too_few_members",
+        (date(2026, 11, 19), 6): "too_few_members",
+        (date(2026, 11, 10), 5): "method_error",
+    }
+    finished = list(request.units.order_by("-target_date", "-slot_at")[:150])
+    for index, unit in enumerate(finished):
+        unit.reason = failures.get((unit.target_date, unit.slot_at.hour), "")
+        unit.outcome = "not_computed" if unit.reason else "computed"
+        unit.status = "done"
+        unit.finished_at = sample - timedelta(minutes=1, seconds=30 * (149 - index))
+    request.units.bulk_update(finished, ["reason", "outcome", "status", "finished_at"])
+    request.units.filter(
+        target_date=date(2026, 9, 16), slot_at=datetime(2026, 9, 15, 6, 50, tzinfo=UTC)
+    ).update(status="running", lease_token=uuid4(), lease_expires_at=sample + timedelta(minutes=2))
+    client, _ = verified_admin()
+    page = client.get(page_url(system.region.pk), HTTP_ACCEPT_LANGUAGE=language)
+    fragment = client.get(progress_url(system.region.pk), HTTP_ACCEPT_LANGUAGE=language)
+    assert page.status_code == fragment.status_code == 200
+    line = "Şimdi: 16 Eyl 2026 · 09:50" if language == "tr" else "Now: 16 Sep 2026 · 09:50"
+    progress = "Biten: 150 / 242" if language == "tr" else "Done: 150 of 242"
+    for response in (page, fragment):
+        html = response.content.decode()
+        assert progress in html
+        assert '<progress value="150" max="242"' in html
+        assert line in html
+        assert ("Hesaplan\u0131yor" if language == "tr" else "Calculating") in html
+        assert (
+            "Yaklaş\u0131k 45 dakika kald\u0131" if language == "tr" else "About 45 minutes left"
+        ) in html
+        assert ("Hesaplanan 147" if language == "tr" else "Calculated 147") in html
+        assert ("Hesaplanamayan 3" if language == "tr" else "Not calculated 3") in html
+        assert ("Zaten kay\u0131tl\u0131" if language == "tr" else "Already saved") not in html
+        assert ("Hesaplanamayanlar (3)" if language == "tr" else "Not calculated (3)") in html
+        weather = "Hava verisi yetersiz (2)" if language == "tr" else "Too little weather data (2)"
+        error = "Hesaplama hatas\u0131 (1)" if language == "tr" else "Calculation error (1)"
+        assert html.index(weather) < html.index(error)
+        month = "Kas" if language == "tr" else "Nov"
+        assert f"19 {month} 2026 \u2013 20 {month} 2026 · 09:50" in html
+        assert f"10 {month} 2026 · 08:50" in html
+        assert ("Güncellemeyi durdur" if language == "tr" else "Pause updates") in html
+        assert "<progress " in html
+        assert 'name="first_day"' not in html
+        assert "rows--tight" not in html
+    assert ("Tüm sonuçlar (242)" if language == "tr" else "All results (242)") in (
+        page.content.decode()
+    )
+
+
+def test_the_bar_excludes_keys_saved_when_calculation_started(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, _, facts = retrospective_plant(monkeypatch)
+    first = date(2026, 8, 2)
+    zone = ZoneInfo(system.region.timezone)
+    for index in range(239):
+        day = first + timedelta(days=index // 2)
+        slot = local_slot(day - timedelta(days=1), TIMES[index % 2], zone)
+        assert slot is not None
+        held_issue(facts, day=day, slot=slot)
+    request = start(system, facts, first, LAST)
+    client, _ = verified_admin()
+    html = client.get(progress_url(system.region.pk), {"request": request.pk}).content.decode()
+    assert "Done: 0 of 3" in html
+    assert '<progress value="0" max="3"' in html
+    assert "Already saved 239" in html
+
+
+def test_the_default_selection_covers_the_whole_period_and_shows_its_size(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, _, _ = retrospective_plant(monkeypatch)
+    client, _ = verified_admin()
+    html = client.get(page_url(system.region.pk)).content.decode()
+    fields = Controls(html).inputs
+    assert fields["first_day"][0]["value"] == str(FIRST)
+    assert fields["last_day"][0]["value"] == str(LAST)
+    assert "To calculate: 241 · about 2 hours; live work can extend this." in html
+    assert "Whole period (" not in html
+
+
+@pytest.mark.parametrize("language", ["en", "tr"])
+def test_the_form_names_the_result_days_and_reference_time(
+    monkeypatch: pytest.MonkeyPatch, language: str
+) -> None:
+    system, _, _ = retrospective_plant(monkeypatch)
+    client, _ = verified_admin()
+    response = client.get(
+        page_url(system.region.pk),
+        {"first_day": DAY, "last_day": DAY},
+        HTTP_ACCEPT_LANGUAGE=language,
+    )
+    html = response.content.decode()
+    words = (
+        (
+            "Geçmiş günler için üretim tahmini",
+            "İlk gün",
+            "Son gün",
+            "Esas al\u0131nan saat (önceki gün, santral saati)",
+            "Hesaplamay\u0131 başlat",
+            "Tüm dönem (4 Nis 2026 \u2013 30 Kas 2026)",
+        )
+        if language == "tr"
+        else (
+            "Generation estimates for past days",
+            "First day",
+            "Last day",
+            "Reference time (day before, plant time)",
+            "Start calculation",
+            "Whole period (4 Apr 2026 \u2013 30 Nov 2026)",
+        )
+    )
+    for text in words:
+        assert text in html
+
+
+def test_preview_counts_the_work_that_start_records(monkeypatch: pytest.MonkeyPatch) -> None:
+    system, _, facts = retrospective_plant(monkeypatch)
+    held_issue(facts)
+    prior = start(system, facts, DAY, DAY, TIMES[:1])
+    finish(prior, "not_computed", "attempts_exhausted")
+    url = reverse("admin:workspace_retrospective_preview", args=(system.region.pk,))
+    sign_in = time.time()
+    monkeypatch.setattr(time, "time", lambda: sign_in)
+    client, _ = verified_admin()
+    selection = body(facts=facts.pk)
+    response = client.get(url, selection)
+    assert response.status_code == 200
+    html = response.content.decode()
+    assert "To calculate: 1 (1 already saved) · 1 failed before" in html
+    assert client.post(url, selection).status_code == 405
+    assert list(RetrospectiveRequest.objects.values_list("pk", flat=True)) == [prior.pk]
+    request = start(system, facts)
+    assert request.units.filter(outcome="").count() == 1
+    monkeypatch.setattr(time, "time", lambda: sign_in + 3601)
+    assert client.get(url, selection).status_code == 403
+
+
+@pytest.mark.parametrize("case", ["all_saved", "clock_skipped", "invalid", "trashed"])
+def test_the_preview_reports_why_a_selection_has_no_work(
+    monkeypatch: pytest.MonkeyPatch, case: str
+) -> None:
+    system, _, facts = retrospective_plant(monkeypatch, times=("02:30", *TIMES))
+    client, _ = verified_admin()
+    day, times = DAY, TIMES[1:]
+    if case == "all_saved":
+        held_issue(facts)
+    if case == "clock_skipped":
+        system.region.timezone = system.binding.timezone = "Australia/Sydney"
+        system.region.save(update_fields=("timezone",))
+        system.binding.save(update_fields=("timezone",))
+        day, times = date(2026, 10, 5), ("02:30",)
+    if case == "invalid":
+        times = ("00:00",)
+    if case == "trashed":
+        trash_region(system.member, system.tenant.pk, system.region.pk)
+    url = reverse("admin:workspace_retrospective_preview", args=(system.region.pk,))
+    response = client.get(url, body(day, day, times, facts=facts.pk))
+    assert response.status_code == (404 if case == "trashed" else 200)
+    html = response.content.decode()
+    if case == "all_saved":
+        assert "All selected results are already saved." in html
+    if case == "clock_skipped":
+        assert "This time does not occur on the chosen day. Choose another day or time." in html
+    if case == "invalid":
+        assert "Choose a time from the list." in html
+    assert not RetrospectiveRequest.objects.exists()
+
+
+def test_the_result_list_opens_on_request_and_stays_out_of_the_fragment(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, _, facts = retrospective_plant(monkeypatch)
+    request = start(system, facts, DAY - timedelta(days=25), DAY)
+    finish(request)
+    client, _ = verified_admin()
+    page = page_url(system.region.pk)
+    html = client.get(page, {"request": request.pk, "all": 1}).content.decode()
+    calculated = re.compile(r">\s*Calculated<")
+    assert len(calculated.findall(html)) == 50
+    assert "Hide list" in html
+    second = client.get(page, {"request": request.pk, "all": 1, "page": 2}).content.decode()
+    assert len(calculated.findall(second)) == 2
+    assert "All results (52)" in client.get(page).content.decode()
+    assert not calculated.search(client.get(page).content.decode())
+    fragment = client.get(progress_url(system.region.pk), {"all": 1}).content.decode()
+    assert not calculated.search(fragment)
+
+
+def test_failure_ranges_collapse_days_and_expand_only_the_chosen_reason(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, _, facts = retrospective_plant(monkeypatch)
+    request = start(system, facts, FIRST, FIRST + timedelta(days=49))
+    dates = [FIRST + timedelta(days=offset) for offset in (33, 36, 39, 42)]
+    refused = request.units.filter(slot_at__hour=6).filter(
+        target_date__in=[*(FIRST + timedelta(days=offset) for offset in range(30)), *dates]
+    )
+    refused.update(status="done", outcome="not_computed", reason="too_few_members", finished_at=NOW)
+    request.units.filter(target_date=dates[-1], slot_at__hour=5).update(
+        status="done", outcome="not_computed", reason="method_error", finished_at=NOW
+    )
+    finish(request)
+    client, _ = verified_admin()
+    url = page_url(system.region.pk)
+    query = {"request": request.pk}
+    html = client.get(url, query).content.decode()
+    assert "Show 2 more date ranges" in html
+    assert "4 Apr 2026 \u2013 3 May 2026 · 09:50" not in html
+    shown = client.get(url, {**query, "reason": "too_few_members"}).content.decode()
+    assert "4 Apr 2026 \u2013 3 May 2026 · 09:50" in shown
+    assert "7 May 2026 · 09:50" in shown
+    assert "16 May 2026 · 09:50" in shown
+    assert "16 May 2026 · 08:50" in shown
+    assert "Show 2 more date ranges" not in shown
+
+
+def test_the_capped_default_ends_on_the_newest_day_with_work(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, _, facts = retrospective_plant(monkeypatch)
+    latest_slot = local_slot(LAST - timedelta(days=1), TIMES[1], ZoneInfo(system.region.timezone))
+    assert latest_slot is not None
+    held_issue(facts, day=LAST, slot=latest_slot)
+    monkeypatch.setattr(retrospective_reads, "MAX_UNITS", 100)
+    client, _ = verified_admin()
+    url = page_url(system.region.pk)
+    html = client.get(url).content.decode()
+    fields = Controls(html).inputs
+    assert fields["first_day"][0]["value"] == "2026-08-22"
+    assert fields["last_day"][0]["value"] == "2026-11-29"
+    assert "Whole period (" not in html
+    selection = {"first_day": FIRST, "last_day": LAST, "times": TIMES}
+    assert "With these times, choose up to 50 days." in client.get(url, selection).content.decode()
+
+
+def test_a_pinned_finished_calculation_links_to_the_running_calculation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, _, facts = retrospective_plant(monkeypatch)
+    prior = start(system, facts, now=NOW - timedelta(minutes=1))
+    finish(prior)
+    client, _ = verified_admin()
+    path = page_url(system.region.pk)
+    query = {"request": prior.pk}
+    assert "Other calculations" not in client.get(path, query).content.decode()
+    active = start(system, facts)
+    html = client.get(path, query).content.decode()
+    assert "Open the running calculation</a>" in html
+    assert f'href="{path}">Open the running calculation</a>' in html
+    assert f'href="?request={active.pk}"' in html
+    assert f'href="?request={prior.pk}"' not in html
+
+
+def test_other_calculations_take_ten_after_excluding_the_shown_request(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, _, facts = retrospective_plant(monkeypatch)
+    requests = []
+    for offset in range(11, 0, -1):
+        day = DAY - timedelta(days=offset)
+        request = start(system, facts, day, day, TIMES[1:], now=NOW - timedelta(days=offset))
+        finish(request)
+        requests.append(request)
+    client, _ = verified_admin()
+    html = client.get(page_url(system.region.pk)).content.decode()
+    assert "Other calculations" in html
+    history = html.split("Other calculations", 1)[1]
+    assert f'href="?request={requests[-1].pk}"' not in history
+    links = [f'href="?request={request.pk}"' for request in reversed(requests[:-1])]
+    assert [history.index(link) for link in links] == sorted(history.index(link) for link in links)
+    assert "22 Nov 2026 · 09:50 · 29 Nov 2026 10:00 UTC" in history
+
+
+def test_full_results_limit_the_read_to_fifty_rows(monkeypatch: pytest.MonkeyPatch) -> None:
+    system, _, facts = retrospective_plant(monkeypatch)
+    request = start(system, facts, DAY - timedelta(days=149), DAY)
+    finish(request)
+    client, _ = verified_admin()
+    with CaptureQueriesContext(connection) as queries:
+        response = client.get(page_url(system.region.pk), {"all": 1, "request": request.pk})
+    assert response.status_code == 200
+    unit_reads = [
+        row["sql"]
+        for row in queries.captured_queries
+        if 'FROM "method_forecasts_retrospectiveunit"' in row["sql"]
+    ]
+    assert any("LIMIT 50" in sql for sql in unit_reads), unit_reads
