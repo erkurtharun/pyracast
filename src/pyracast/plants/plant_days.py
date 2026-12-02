@@ -177,19 +177,7 @@ def _forecast_windows(result: dict[str, Any] | None) -> tuple[DaylightWindow, ..
     windows = ((result or {}).get("daylight") or {}).get("windows")
     if windows is None:
         return None
-
-    def boundary(stamp: str) -> datetime:
-        value = datetime.fromisoformat(stamp)
-        if value.tzinfo is None:
-            raise ValueError("A daylight window needs a UTC offset.")
-        return value.astimezone(UTC)
-
-    try:
-        return tuple(
-            DaylightWindow(boundary(row["start"]), boundary(row["end"])) for row in windows
-        )
-    except ValueError, OverflowError:
-        return None
+    return tuple(DaylightWindow(_instant(row["start"]), _instant(row["end"])) for row in windows)
 
 
 def _energy(result: dict[str, Any] | None) -> tuple[float | None, bool]:

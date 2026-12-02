@@ -249,6 +249,13 @@ def _store_overflowing_energy(issue: MethodIssue) -> None:
         ("nested_configuration_field", "TypeError"),
         ("nested_incident_field", "TypeError"),
         ("nested_revision_id", "TypeError"),
+        ("naive_window_start", "ValueError"),
+        ("unreadable_window_end", "ValueError"),
+        ("window_without_end", "KeyError"),
+        ("reversed_window", "ValueError"),
+        ("windows_not_array", "TypeError"),
+        ("window_not_object", "TypeError"),
+        ("frozen_window", "ValueError"),
     ],
 )
 def test_a_damaged_method_record_is_refused_without_exposing_its_body(
@@ -260,7 +267,9 @@ def test_a_damaged_method_record_is_refused_without_exposing_its_body(
         "scenario_not_an_object",
         "nested_incident_field",
         "nested_revision_id",
+        "frozen_window",
     }
+    damaged_window = "window" in damage
     offset = -1 if frozen else 1
     resolution = (
         "30"
@@ -353,6 +362,23 @@ def test_a_damaged_method_record_is_refused_without_exposing_its_body(
         case "nested_revision_id":
             assert issue.outage_scenarios is not None
             issue.outage_scenarios[resolution]["incident_revision_ids"] = [private]
+        case "naive_window_start":
+            result["daylight"]["windows"][0]["start"] = "2026-11-10T07:00:00"
+        case "unreadable_window_end":
+            result["daylight"]["windows"][0]["end"] = "sunset"
+        case "window_without_end":
+            del result["daylight"]["windows"][0]["end"]
+        case "reversed_window":
+            window = result["daylight"]["windows"][0]
+            window["start"], window["end"] = window["end"], window["start"]
+        case "windows_not_array":
+            result["daylight"]["windows"] = None
+        case "window_not_object":
+            result["daylight"]["windows"][0] = []
+        case "frozen_window":
+            assert issue.outage_scenarios is not None
+            window = issue.outage_scenarios[resolution]["result"]["daylight"]["windows"][0]
+            window["end"] = window["start"]
     if not frozen:
         series_reads.outage()
     if damage == "overflowing_figure":
@@ -384,6 +410,17 @@ def test_a_damaged_method_record_is_refused_without_exposing_its_body(
         assert days[local_day(1).isoformat()]["unavailable_reason"] == "calculation_out_of_range"
         assert days[local_day(1).isoformat()]["rows"] == []
         assert days[local_day(2).isoformat()]["issue"] is not None
+    if damaged_window:
+        caplog.clear()
+        day = days_by_date(series_reads)[local_day(offset).isoformat()]
+        assert day["unavailable_reason"] == "calculation_out_of_range"
+        assert day["rows"] == []
+        assert day["issue"] is None
+        assert [
+            record.getMessage().split("record=")[-1]
+            for record in caplog.records
+            if "forecast_read_fault" in record.getMessage()
+        ] == [f"method_issue:{issue.pk} error={fault}"]
     if frozen:
         series_reads.meter(-2)
         series_reads.meter(-1)

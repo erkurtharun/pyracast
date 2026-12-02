@@ -478,11 +478,9 @@ def test_a_refused_or_empty_day_carries_its_reason_without_rows(
         )
 
 
-@pytest.mark.parametrize(
-    "stamp", [None, "malformed", "2026-11-09T06:00:00", "0001-01-01T00:00:00+23:59"]
-)
-def test_a_day_keeps_its_figures_without_usable_daylight_windows(
-    series_reads: SeriesReads, stamp: str | None
+@pytest.mark.parametrize(("windows", "shown"), [(None, None), ([], [])], ids=["absent", "empty"])
+def test_a_day_keeps_its_figures_without_daylight_windows(
+    series_reads: SeriesReads, windows: list[object] | None, shown: list[object] | None
 ) -> None:
     issue = series_reads.issue(0)
     before = by_date(series_reads.read("days")["forecast"])[TODAY]
@@ -491,15 +489,56 @@ def test_a_day_keeps_its_figures_without_usable_daylight_windows(
     assert before["rows"]
     assert issue.payloads is not None
     daylight = issue.payloads["60"]["daylight"]
-    if stamp is None:
+    if windows is None:
         del daylight["windows"]
     else:
-        daylight["windows"][0]["start"] = stamp
+        daylight["windows"] = windows
     stored_again(issue)
 
     after = by_date(series_reads.read("days")["forecast"])[TODAY]
 
-    assert after == before | {"daylight_windows": None}
+    assert after == before | {"daylight_windows": shown}
+
+
+@pytest.mark.parametrize(
+    ("damage", "fault"),
+    [
+        ("malformed", "ValueError"),
+        ("2026-11-09T06:00:00", "ValueError"),
+        ("0001-01-01T00:00:00+23:59", "OverflowError"),
+        ("reversed", "ValueError"),
+        ("empty", "ValueError"),
+    ],
+)
+def test_a_day_with_damaged_daylight_windows_is_refused(
+    series_reads: SeriesReads, damage: str, fault: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    issue = series_reads.issue(0)
+    assert by_date(series_reads.read("days")["forecast"])[TODAY]["daylight_windows"]
+    assert issue.payloads is not None
+    [window, *_] = issue.payloads["60"]["daylight"]["windows"]
+    match damage:
+        case "reversed":
+            window["start"], window["end"] = window["end"], window["start"]
+        case "empty":
+            window["end"] = window["start"]
+        case _:
+            window["start"] = damage
+    stored_again(issue)
+
+    with caplog.at_level(logging.WARNING, logger=FAULTS):
+        after = by_date(series_reads.read("days")["forecast"])[TODAY]
+
+    assert after["unavailable_reason"] == "calculation_out_of_range"
+    assert after["daylight_windows"] is None
+    assert after["issue"] is None
+    assert after["total_mwh"] is None
+    assert after["rows"] == []
+    assert [
+        record.getMessage().split("record=")[-1]
+        for record in caplog.records
+        if record.name == FAULTS
+    ] == [f"method_issue:{issue.pk} error={fault}"]
 
 
 def test_an_unknown_outage_over_all_daylight_has_no_affected_total(

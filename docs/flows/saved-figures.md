@@ -102,7 +102,7 @@ the first and last positive energy value, including any affected estimate. The d
 windows already calculated for that forecast or production day. With an older copy or no usable windows
 metadata, the page uses the positive span, or the span of known readings if there are no positive ones.
 The days API marks an issue whose stored daylight windows cannot be decoded as unavailable and supplies no rows
-for that day. An incomplete daylight summary with zero coverage keeps the day partial and leaves its total missing.
+for that day; an issue that stores no windows keeps its figures without windows. An incomplete daylight summary with zero coverage keeps the day partial and leaves its total missing.
 The full plant-local day remains available. The forecast interval table opens by default. The chart uses elapsed time, and missing intervals carry
 no measured or forecast value. An invalid production reading keeps its value and quality in the
 interval table and is omitted from the chart. The display range never changes a saved total.

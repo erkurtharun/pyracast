@@ -278,8 +278,8 @@ def _stored_daylight(value: object) -> None:
     )
     if "windows" in daylight:
         for row in _stored_rows(daylight["windows"]):
-            if not isinstance(row["start"], str) or not isinstance(row["end"], str):
-                raise TypeError("Stored daylight window bounds are not text.")
+            if _stored_instant(row["end"]) <= _stored_instant(row["start"]):
+                raise ValueError("A stored daylight window does not end after it starts.")
 
 
 def _stored_object(value: object) -> dict[str, Any]:
@@ -320,13 +320,13 @@ def stored_figure(value: object) -> float | None:
     return number
 
 
-def _stored_instant(value: object) -> None:
+def _stored_instant(value: object) -> datetime:
     if not isinstance(value, str):
         raise TypeError("A stored instant is not text.")
     moment = datetime.fromisoformat(value)
     if moment.utcoffset() is None:
         raise ValueError("A stored instant has no UTC offset.")
-    moment.astimezone(UTC)
+    return moment.astimezone(UTC)
 
 
 def missing_forecast(plant: Plant, target_date: date, now: datetime) -> dict[str, object]:
