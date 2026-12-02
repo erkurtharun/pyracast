@@ -172,4 +172,4 @@ def test_an_interrupted_final_attempt_is_closed_without_a_sixth_attempt(
 
     assert (settled.status, settled.attempts, settled.lease_token) == ("failed", 5, None)
     assert not recorded
-    assert list(MethodIssue.objects.values_list("status", flat=True)) == ["attempts_exhausted"] * 2
+    assert list(MethodIssue.objects.values_list("status", flat=True)) == ["attempts_exhausted"] * 3

@@ -135,9 +135,26 @@ def test_status_replays_the_same_inputs_after_another_run_is_stored(
     report = json.loads(output.getvalue())
     assert report["facts_revision"] == 1
     assert report["slots"][0]["attempts"] == 1
+    assert len(report["slots"][0]["issues"]) == 3
     assert {row["status"] for row in report["slots"][0]["issues"]} == {"issued"}
     assert {row["origin"] for row in report["slots"][0]["issues"]} == {"live"}
 
+    day = SLOT.date()
+    target_days = [[day.isoformat()], [(day + timedelta(days=i)).isoformat() for i in (1, 2)]]
+
+    def export() -> dict[str, object]:
+        stream = StringIO()
+        call_command(
+            "forecast_method_status", *flags, "--export-inputs", SLOT.isoformat(), stdout=stream
+        )
+        replay = json.loads(stream.getvalue())
+        assert replay["digests_equal"] is True
+        assert [call["target_days"] for call in replay["calls"]] == target_days
+        assert all(call["digests_equal"] is True for call in replay["calls"])
+        assert all(call["inputs"]["slot_at"] == SLOT.isoformat() for call in replay["calls"])
+        return dict(replay)
+
+    before = export()
     later = SLOT + timedelta(days=1)
     monkeypatch.setattr(timezone, "now", lambda: later)
     HostedRun.objects.create(
@@ -161,13 +178,7 @@ def test_status_replays_the_same_inputs_after_another_run_is_stored(
         sha256="f" * 64,
     )
     deliver_method_issue(pending_slot(plant, later).pk)
-    output = StringIO()
-    call_command(
-        "forecast_method_status", *flags, "--export-inputs", SLOT.isoformat(), stdout=output
-    )
-    replay = json.loads(output.getvalue())
-    assert replay["digests_equal"] is True
-    assert replay["inputs"]["slot_at"] == SLOT.isoformat()
+    assert export() == before
 
 
 def test_status_refuses_invalid_arguments_and_has_an_empty_initial_report(

@@ -55,6 +55,21 @@ def full_inputs(parity: ParityFixture) -> MethodInput:
     return case_inputs(parity, next(case for case in parity["cases"] if case["name"] == "full"))
 
 
+def test_the_method_issues_the_local_slot_day(
+    run_forecast: Forecast, full_inputs: MethodInput
+) -> None:
+    day = full_inputs.target_days[0]
+    slot = datetime.combine(day, datetime.min.time(), ZoneInfo(full_inputs.plant.timezone))
+    inputs = replace(
+        full_inputs,
+        slot_at=slot,
+        target_days=(day,),
+        runs=tuple(run for run in full_inputs.runs if run.day == day),
+    )
+    (result,) = run_forecast(VERSION, inputs).days
+    assert (result.day, result.status) == (day, "issued")
+
+
 @pytest.mark.parametrize("member", tuple(Member))
 def test_member_weather_matches_the_reference_chain_matrices(
     parity: ParityFixture, full_inputs: MethodInput, member: Member
@@ -360,9 +375,11 @@ def refusal_inputs() -> dict[str, MethodInput]:
         "empty targets": replace(base, target_days=()),
         "repeated target": replace(base, target_days=(first_target, first_target)),
         "unsorted targets": replace(base, target_days=targets[::-1]),
-        "target on the local slot day": replace(
+        "target before the local slot day": replace(
             base,
-            slot_at=datetime.combine(first_target, datetime.min.time(), ZoneInfo("Asia/Istanbul")),
+            slot_at=datetime.combine(
+                first_target + timedelta(days=1), datetime.min.time(), ZoneInfo("Asia/Istanbul")
+            ),
             plant=replace(base.plant, timezone="Asia/Istanbul"),
         ),
         "short weather run": replace(base, runs=(replace(first, hours=first.hours[:-1]), *other)),
@@ -420,7 +437,7 @@ def refusal_inputs() -> dict[str, MethodInput]:
         ("empty targets", "Target days must be non-empty and strictly increasing"),
         ("repeated target", "Target days must be non-empty and strictly increasing"),
         ("unsorted targets", "Target days must be non-empty and strictly increasing"),
-        ("target on the local slot day", "Target days must follow the local slot date"),
+        ("target before the local slot day", "Target days must not precede the local slot date"),
         ("short weather run", "Run hours must match the local day"),
         ("wrong weather hour", "Run hours must match the local day"),
         ("unordered weather hours", "Run hours must match the local day"),

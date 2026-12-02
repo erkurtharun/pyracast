@@ -398,7 +398,7 @@ def test_issue_rows_refuse_invalid_status_mode_version_or_missing_payloads(
         "attempts_exhausted",
     ],
 )
-def test_a_slot_failure_saves_the_reason_for_both_target_days(
+def test_a_slot_failure_saves_the_reason_for_every_target_day(
     monkeypatch: pytest.MonkeyPatch, failure: str
 ) -> None:
     from pyracast.method_forecasts.runtime import deliver_method_issue
@@ -431,7 +431,7 @@ def test_a_slot_failure_saves_the_reason_for_both_target_days(
         if failure == "method_error":
             raise ArithmeticError("Private calculation details")
 
-    fake_version(monkeypatch, before_return=break_method)
+    calls = fake_version(monkeypatch, before_return=break_method)
     if failure == "attempts_exhausted":
         for expected_attempt in range(1, 6):
             monkeypatch.setattr(timezone, "now", lambda moment=job.available_at: moment)
@@ -452,7 +452,12 @@ def test_a_slot_failure_saves_the_reason_for_both_target_days(
     rows = MethodIssue.objects.filter(plant=plant).values_list(
         "status", "payloads", "outage_scenarios", "steps"
     )
-    assert list(rows) == [(failure, None, None, None)] * 2
+    assert list(rows) == [(failure, None, None, None)] * 3
+    assert [inputs.target_days for inputs in calls] == (
+        [(SLOT.date() + timedelta(days=1), SLOT.date() + timedelta(days=2))]
+        if failure == "method_error"
+        else []
+    )
 
 
 def test_local_calibration_leaves_the_versioned_forecast_unchanged(
@@ -513,7 +518,7 @@ def test_local_calibration_leaves_the_versioned_forecast_unchanged(
 
 
 @pytest.mark.parametrize("kind", ["wrong_version", "partial_hours"])
-def test_an_invalid_method_result_becomes_a_failure_for_both_days(
+def test_an_invalid_method_result_becomes_a_failure_for_every_target_day(
     monkeypatch: pytest.MonkeyPatch, kind: str
 ) -> None:
     from pyracast.method_forecasts import issue
@@ -522,7 +527,7 @@ def test_an_invalid_method_result_becomes_a_failure_for_both_days(
 
     system, plant = neutral_plant(monkeypatch)
     enroll(system, plant, monkeypatch)
-    fake_version(monkeypatch)
+    calls = fake_version(monkeypatch)
     original = issue.forecast
     weather_transport(monkeypatch)
     monkeypatch.setattr(timezone, "now", lambda: SLOT)
@@ -540,7 +545,9 @@ def test_an_invalid_method_result_becomes_a_failure_for_both_days(
     assert list(MethodIssue.objects.values_list("status", "payloads")) == [
         ("method_error", None),
         ("method_error", None),
+        ("method_error", None),
     ]
+    assert len(calls) == 1
 
 
 def test_production_without_provider_access_exhausts_the_slot_without_free_requests(
@@ -570,6 +577,7 @@ def test_production_without_provider_access_exhausts_the_slot_without_free_reque
     assert list(MethodIssue.objects.values_list("status", "mode")) == [
         ("attempts_exhausted", "paid"),
         ("attempts_exhausted", "paid"),
+        ("attempts_exhausted", "paid"),
     ]
 
 
@@ -589,7 +597,7 @@ def test_an_unsupported_utc_offset_records_input_failure_without_a_request(
     monkeypatch.setattr(timezone, "now", lambda: SLOT)
     deliver_method_issue(pending_slot(plant).pk)
     assert not sent
-    assert list(MethodIssue.objects.values_list("status", flat=True)) == ["method_error"] * 2
+    assert list(MethodIssue.objects.values_list("status", flat=True)) == ["method_error"] * 3
 
 
 def test_a_polar_night_failure_uses_local_midnight_as_cutoff(
@@ -613,4 +621,4 @@ def test_a_polar_night_failure_uses_local_midnight_as_cutoff(
     first = datetime(2026, 11, 28, 21, tzinfo=UTC)
     assert list(
         MethodIssue.objects.order_by("target_date").values_list("cutoff_at", flat=True)
-    ) == [first, first + timedelta(days=1)]
+    ) == [first - timedelta(days=1), first, first + timedelta(days=1)]

@@ -128,9 +128,14 @@ def test_a_full_weather_history_fits_the_slot_compute_budget(
     assert seconds < 90
     assert peak < 350_000_000
     saved = list(MethodIssue.objects.filter(plant=plant).order_by("target_date"))
-    assert len(saved) == 2
+    assert [row.target_date for row in saved] == [
+        slot_day + timedelta(days=offset) for offset in range(3)
+    ]
     for row in saved:
         assert row.status == "issued"
         assert row.payloads
-    assert len(captured) == 1
-    assert captured[0].meter == meter
+    assert [inputs.target_days for inputs in captured] == [
+        (slot_day + timedelta(days=1), slot_day + timedelta(days=2)),
+        (slot_day,),
+    ]
+    assert all(inputs.meter == meter for inputs in captured)

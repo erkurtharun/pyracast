@@ -68,6 +68,8 @@ def held_issue(
     slot: datetime = SLOT,
     origin: MethodIssueOrigin = MethodIssueOrigin.RETROSPECTIVE,
     inputs: dict[str, object] | None = None,
+    issued_at: datetime = NOW,
+    cutoff_at: datetime | None = None,
 ) -> MethodIssue:
     return MethodIssue.objects.create(
         plant=facts.plant,
@@ -76,8 +78,8 @@ def held_issue(
         version=VERSION,
         slot_at=slot,
         target_date=day,
-        cutoff_at=slot + timedelta(days=1),
-        issued_at=NOW,
+        cutoff_at=cutoff_at if cutoff_at is not None else slot + timedelta(days=1),
+        issued_at=issued_at,
         mode="paid",
         origin=origin,
         status="issued",

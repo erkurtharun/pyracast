@@ -115,6 +115,8 @@ def test_history_uses_the_gate_relation_and_retains_fixed_lead_gaps() -> None:
     reordered = assemble(plant, SLOT, history_start, tuple(reversed(rows)), (), as_of=SLOT)
     assert history_digest(result.history) == history_digest(reordered.history)
     assert result == reordered
+    same_day = assemble(plant, SLOT, history_start, rows, (), as_of=SLOT, target_days=(TODAY,))
+    assert same_day.history == tuple(run for run in result.history if run.day < TODAY)
 
 
 def test_local_days_follow_clock_changes_and_require_whole_utc_hours() -> None:
