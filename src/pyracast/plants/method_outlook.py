@@ -49,8 +49,8 @@ def _decode_issue_result(issue: MethodIssue, resolution: str) -> dict[str, Any]:
     limit = stored_figure(result["limit_mw"])
     if limit is not None and limit <= 0:
         raise ValueError("Stored issue limit must be positive.")
-    if not isinstance(result["configuration"], dict):
-        raise TypeError("Stored issue has an invalid configuration.")
+    if "configuration" not in result:
+        raise KeyError("configuration")
     return result
 
 

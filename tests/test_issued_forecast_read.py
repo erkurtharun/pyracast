@@ -248,6 +248,9 @@ def _store_overflowing_energy(issue: MethodIssue) -> None:
         ("nested_interval_field", "TypeError"),
         ("nested_configuration_field", "TypeError"),
         ("nested_incident_field", "TypeError"),
+        ("nested_incident_end", "TypeError"),
+        ("nested_incident_cancellation", "TypeError"),
+        ("nested_incident_figure", "TypeError"),
         ("nested_revision_id", "TypeError"),
         ("naive_window_start", "ValueError"),
         ("unreadable_window_end", "ValueError"),
@@ -266,6 +269,9 @@ def test_a_damaged_method_record_is_refused_without_exposing_its_body(
         "frozen_flag",
         "scenario_not_an_object",
         "nested_incident_field",
+        "nested_incident_end",
+        "nested_incident_cancellation",
+        "nested_incident_figure",
         "nested_revision_id",
         "frozen_window",
     }
@@ -359,6 +365,14 @@ def test_a_damaged_method_record_is_refused_without_exposing_its_body(
         case "nested_incident_field":
             assert issue.outage_scenarios is not None
             issue.outage_scenarios[resolution]["incidents"] = [{"title": private}]
+        case "nested_incident_end" | "nested_incident_cancellation" | "nested_incident_figure":
+            assert issue.outage_scenarios is not None
+            damaged_incident = {
+                "nested_incident_end": {"ends_at": private},
+                "nested_incident_cancellation": {"cancelled_at": 5},
+                "nested_incident_figure": {"available_dc_mw": "12"},
+            }[damage]
+            issue.outage_scenarios[resolution]["incidents"] = [damaged_incident]
         case "nested_revision_id":
             assert issue.outage_scenarios is not None
             issue.outage_scenarios[resolution]["incident_revision_ids"] = [private]
