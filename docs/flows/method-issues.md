@@ -91,7 +91,7 @@ before claiming or writing an issue.
 | Request or compute budget reached during day-ahead work | Defer and reuse stored runs. On the fifth attempt all three days record `attempts_exhausted`. |
 | Day-ahead input preparation raises a validation error | All three days record `method_error`. |
 | Every version fails the day-ahead call | All three days record `method_error` and no same-day call runs. |
-| Same-day provider error or budget exhausted | The slot's own day records `attempts_exhausted`. The job succeeds with its saved day-ahead rows. |
+| Same-day provider error or budget exhausted | A non-refusal error on a required request or an exhausted stage budget records `attempts_exhausted` for the slot's own day. The job succeeds with its saved day-ahead rows. |
 | Same-day input or calculation error | The slot's own day records `method_error`. The job succeeds with its saved day-ahead rows. |
 | Insufficient inputs or a method calculation error | Keep `too_few_members`, `short_meter_history`, `short_analog_history`, `missing_hours` or `method_error` without figures. Other versions can still issue. |
 | Lost lease | A new claim with saved day-ahead issues completes only the slot's own day with their recorded site and provider outcomes, or records `attempts_exhausted` for it at the attempt limit. Without saved issues the slot runs again, or all three days record `attempts_exhausted` at the attempt limit. |
@@ -123,8 +123,10 @@ Same-day failure rows written without a prepared input manifest carry only
   can remain missing in the inputs. The permanent leading radiation gaps are three stored
   hours for AIFS, one for IFS and zero for ICON and GFS. An unmet daylight hour beyond the
   leading gap and inside the 72-hour window makes the newest held acquisition eligible for one
-  recovery request per update when it was fetched before the slot and less than 24 hours after
-  initialization. A successful response is appended as the next version even if its values match.
+  recovery request per run per delivery when it was fetched before the slot and less than 24 hours
+  after initialization. A successful response is appended as the next version even if its values
+  match. If a version advances, the stage checks the same days again against the newest versions
+  and can fetch earlier cycles.
   History uses the D+1 gate relation, then the 00:00 UTC
   D−2 fallback and the fixed 24-hour archive. The day-ahead call includes history through
   the slot day. The same-day call uses the same lead relation and ends history the day before
@@ -134,8 +136,11 @@ Same-day failure rows written without a prepared input manifest carry only
   New work reads each run's highest version fetched by the end of the fetch step in the recorded
   provider mode. Replay uses the exact weather row IDs and meter acquisitions recorded with the
   issue. Free-mode issues are local to development.
-- A request must start before 100 s. Same-day work and each input preparation must start
-  before 90 s. The actor limit is 210 s and the lease is 300 s. A slot uses at most five attempts.
+- A required request must start before 100 s. A recovery request must start before 40 s to
+  reserve 50 s for the provider response before the 90 s compute start limit. After the recovery
+  cutoff the job keeps the held version and records `compute_budget`. Same-day work and each
+  input preparation must start before 90 s. The actor limit is 210 s and the lease is 300 s.
+  A slot uses at most five attempts.
 - Issued figures are stored at 30 and 60 minutes with the export limit in effect on the target
   date. The figures and frozen outage scenarios span the whole local day, including 23- and
   25-hour days, using daylight at the plant's region point. The scenario uses the median steps

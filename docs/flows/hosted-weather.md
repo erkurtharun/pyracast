@@ -24,9 +24,9 @@ sequenceDiagram
     C->>C: "Validate dates and select access mode"
     C->>P: "Plan keys for the date range and time zone"
     P-->>C: "Planned items"
-    C->>DB: "Read held keys for the point and mode"
-    DB-->>C: "Held keys"
-    C->>C: "Drop held keys from the plan"
+    C->>DB: "Read held versions in the plan's hour range"
+    DB-->>C: "Newest versions for the point and mode"
+    C->>C: "Plan initial versions for missing keys and next versions for eligible partial named runs"
     alt Dry run
         C->>C: "Return pending and held counts"
     else Load
@@ -56,7 +56,8 @@ sequenceDiagram
 3. Named runs start two days before `--from`, with a floor of 2026-04-02 UTC. Through `--until`,
    the plan includes all four models at 00:00 UTC and the two ECMWF models at 18:00 UTC.
    The dry run and the load plan include missing rows and any named run whose newest version
-   awaits completion across its stored window.
+   awaits completion across its stored window. Only named runs in the plan that were fetched
+   before the load started and are still unsettled need an hourly coverage check.
 4. The command prints progress to stderr every 100 processed items. The JSON report includes
    mode, plant ID, pending total and counts by model and kind, held and stored counts, calls,
    refusals and the stop code or null.
@@ -86,7 +87,7 @@ existing collection flow.
   transient failure or a schema, size or unsafe response error stops the load with exit 1.
 - A database failure exits 1 with `storage_failed`. Earlier inserts remain committed.
 - PostgreSQL also enforces array dimensions and lengths, point bounds, request credential
-  exclusion and UTC run cycles.
+  exclusion, UTC run cycles and version rules (`hostedrun_version_chk`).
 
 ## Load after release
 
@@ -105,8 +106,9 @@ Provider refusals remain eligible for a later attempt.
 - For a named run, the loader checks the newest acquisition for missing GHI, DNI, DHI or air
   temperature during daylight over the 72 hours at the rounded point and recorded elevation. It
   ignores the first three stored hours for AIFS and the first hour for IFS. A run is eligible for
-  one recovery fetch if the newest version arrived before the load started and less than 24 hours
-  after initialization. A successful fetch appends a version even if the values match the prior row.
+  one recovery request per load if the newest version arrived before the load started and less
+  than 24 hours after initialization. A successful fetch appends a version even if the values match
+  the prior row.
 - Fetches run outside a database transaction. Each row is committed in its own short transaction.
   A concurrent insert of the same version counts as held. Concurrent loads can spend duplicate requests.
 - PostgreSQL rejects updates and deletes of stored rows.

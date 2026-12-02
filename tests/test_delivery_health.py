@@ -64,7 +64,9 @@ def test_health_report_keeps_a_bounded_query_budget(delivery_count: int) -> None
 
 
 @pytest.mark.django_db(transaction=True)
-@pytest.mark.parametrize("case", ["refused", "cleared", "past-window", "trashed", "pending"])
+@pytest.mark.parametrize(
+    "case", ["refused", "cleared", "past-window", "after-report-time", "trashed", "pending"]
+)
 def test_weather_key_alarm_counts_only_plants_refused_at_the_latest_live_slot(
     monkeypatch: pytest.MonkeyPatch, case: str
 ) -> None:
@@ -79,6 +81,8 @@ def test_weather_key_alarm_counts_only_plants_refused_at_the_latest_live_slot(
     weather_issue(plant, facts, NOW, refused=False, retrospective=True)
     if case == "cleared":
         weather_issue(plant, facts, NOW - timedelta(hours=1), refused=False)
+    if case == "after-report-time":
+        weather_issue(plant, facts, NOW + timedelta(seconds=1), refused=True)
     if case == "trashed":
         Region.objects.filter(pk=system.region.pk).update(deleted_at=NOW)
     if case == "pending":
@@ -86,7 +90,7 @@ def test_weather_key_alarm_counts_only_plants_refused_at_the_latest_live_slot(
 
     report = delivery_health(NOW, timedelta(minutes=5))
 
-    alarm = case == "refused"
+    alarm = case in ("refused", "after-report-time")
     assert report.counts["weather_key_refused"] == int(alarm)
     assert ("weather_key_refused" in report.alarms) is alarm
     assert report.healthy is not alarm

@@ -6,6 +6,7 @@ from django.conf import LazySettings
 from django.utils import timezone
 
 from pyracast.background.deadlines import LEASE
+from pyracast.forecasts.models import CollectionSchedule
 from pyracast.hosted_weather.plan import HistoryItem
 from pyracast.hosted_weather.store import store_series
 from pyracast.method_forecasts.runtime import deliver_method_issue
@@ -52,6 +53,9 @@ def hold_runs(*models: Model) -> None:
 @pytest.fixture
 def enrolled_plant(monkeypatch: pytest.MonkeyPatch, settings: LazySettings) -> Plant:
     system, plant = neutral_plant(monkeypatch)
+    CollectionSchedule.objects.create(
+        region=system.region, times=["08:50", "09:50"], effective_from=EARLY - DAY
+    )
     enroll(system, plant, monkeypatch)
     recorded_access(monkeypatch, settings)
     monkeypatch.setattr(timezone, "now", lambda: EARLY)
@@ -92,6 +96,47 @@ def test_a_refused_key_finishes_from_held_weather_and_the_next_update_can_fetch(
     assert all(
         "access" not in row.inputs["provider_outcomes"]
         for row in MethodIssue.objects.filter(plant=enrolled_plant, slot_at=SLOT)
+    )
+
+
+def test_a_refused_key_leaves_a_recoverable_held_run_untouched(
+    enrolled_plant: Plant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run = EARLY.replace(hour=0, minute=0)
+    model = Model.GFS_GLOBAL
+    window = HourWindow(run, run + 3 * DAY)
+
+    def partial(request: httpx.Request) -> httpx.Response:
+        payload = recorded_history(request).json()
+        payload["hourly"]["direct_normal_irradiance"][32] = None
+        return httpx.Response(200, json=payload)
+
+    series = fetch_run(
+        configured_access(),
+        model,
+        POINT,
+        run,
+        window,
+        now=lambda: EARLY - timedelta(minutes=1),
+        transport=httpx.MockTransport(partial),
+    )
+    assert store_series(HistoryItem(model, "single_run", run, window), series, POINT) == "stored"
+    fake_version(monkeypatch)
+    requests = weather_transport(monkeypatch, lambda _: httpx.Response(403))
+    job = pending_slot(enrolled_plant, EARLY)
+
+    deliver_method_issue(job.pk)
+
+    job.refresh_from_db()
+    assert job.status == "succeeded"
+    (request,) = requests
+    assert request.url.params["models"] == Model.ICON_GLOBAL
+    tomorrow = job.slot_at.date() + DAY
+    issue = MethodIssue.objects.get(plant=enrolled_plant, slot_at=EARLY, target_date=tomorrow)
+    outcomes = issue.inputs["provider_outcomes"]
+    assert outcomes["access"] == "provider_access_denied"
+    assert (
+        outcomes[f"{model.value}/{run.isoformat()}/{tomorrow.isoformat()}"] == "incomplete_daylight"
     )
 
 

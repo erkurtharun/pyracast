@@ -12,6 +12,10 @@ LEADING_GAP: Mapping[Model, timedelta] = {
 SETTLED_AFTER = timedelta(hours=24)
 
 
+def recovery_window_open(run_time: datetime, fetched_at: datetime, *, before: datetime) -> bool:
+    return fetched_at < before and fetched_at - run_time < SETTLED_AFTER
+
+
 def awaits_completion(
     model: Model,
     run_time: datetime,
@@ -22,8 +26,6 @@ def awaits_completion(
 ) -> bool:
     first = run_time + LEADING_GAP[model]
     end = run_time + timedelta(hours=72)
-    return (
-        fetched_at < before
-        and fetched_at - run_time < SETTLED_AFTER
-        and any(first <= hour < end for hour in missing_daylight)
+    return recovery_window_open(run_time, fetched_at, before=before) and any(
+        first <= hour < end for hour in missing_daylight
     )

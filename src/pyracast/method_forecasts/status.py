@@ -15,16 +15,14 @@ from .retrospective import Slot, issue_keys, latest_facts
 from .retrospective_runtime import compute_retrospective
 
 
-def regions_with_weather_key_refusal(
-    since: datetime, through: datetime
-) -> QuerySet[MethodIssue, int]:
+def regions_with_weather_key_refusal(since: datetime) -> QuerySet[MethodIssue, int]:
     live = MethodIssue.objects.filter(origin=MethodIssueOrigin.LIVE)
     latest_slot = (
         live.filter(plant_id=OuterRef("plant_id")).order_by("-slot_at").values("slot_at")[:1]
     )
     return live.filter(
         slot_at=Subquery(latest_slot),
-        issued_at__range=(since, through),
+        issued_at__gte=since,
         inputs__provider_outcomes__access="provider_access_denied",
     ).values_list("plant__region_id", flat=True)
 

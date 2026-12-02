@@ -180,7 +180,7 @@ CHECKS: tuple[Check, ...] = (
     Check(
         "weather_key_refused",
         "plants",
-        lambda window: Q(pk__in=regions_with_weather_key_refusal(window.recent, window.now)),
+        lambda window: Q(pk__in=regions_with_weather_key_refusal(window.recent)),
     ),
     Check("regions_without_recent_forecasts", "plants", _stale),
     Check(

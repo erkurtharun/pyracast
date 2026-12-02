@@ -742,6 +742,7 @@ def test_history_only_reloads_a_named_run_awaiting_daylight_values(
     assert dry.planned == result.planned == pending
     assert result.calls == pending
     assert result.stored == (pending if status == 200 else 0)
+    assert result.stopped == ("provider_request_failed" if status == 503 else None)
     if pending and status == 200:
         assert requests[0].url.params["run"] == run_param
         second = rows.get(version=2)
@@ -750,3 +751,60 @@ def test_history_only_reloads_a_named_run_awaiting_daylight_values(
         assert rows.get(version=1).pk == first.pk
     else:
         assert rows.get().pk == first.pk
+
+
+@pytest.mark.parametrize(
+    ("dry_run", "run_offset", "first_day", "planned"),
+    [
+        pytest.param(True, timedelta(days=3), FIRST_DAY, 16, id="dry-run"),
+        pytest.param(False, timedelta(days=3), FIRST_DAY, 16, id="load"),
+        pytest.param(True, timedelta(hours=6), FIRST_DAY, 16, id="unplanned-cycle"),
+        pytest.param(True, timedelta(days=3), FIRST_DAY + timedelta(days=3), 0, id="empty-plan"),
+    ],
+)
+def test_history_ignores_partial_runs_outside_the_plan(
+    weather_plant: Plant, dry_run: bool, run_offset: timedelta, first_day: date, planned: int
+) -> None:
+    from pyracast.hosted_weather.history import load_history
+    from pyracast.hosted_weather.plan import HistoryItem
+    from pyracast.hosted_weather.store import store_series
+
+    run = UNTIL - run_offset
+    window = HourWindow(run, run + timedelta(days=3))
+    access = access_for("", production=False)
+    model = Model.ICON_GLOBAL
+
+    def partial_outside_plan(request: httpx.Request) -> httpx.Response:
+        payload = recorded_history(request).json()
+        payload["elevation"] = 45000
+        payload["hourly"]["direct_normal_irradiance"][13] = None
+        return httpx.Response(200, json=payload)
+
+    series = fetch.fetch_run(
+        access,
+        model,
+        POINT,
+        run,
+        window,
+        now=lambda: run + timedelta(hours=6),
+        transport=httpx.MockTransport(partial_outside_plan),
+    )
+    assert store_series(HistoryItem(model, "single_run", run, window), series, POINT) == "stored"
+    requests: list[httpx.Request] = []
+
+    report = load_history(
+        weather_plant,
+        first_day,
+        UNTIL,
+        access=access,
+        now=lambda: UNTIL + timedelta(days=1),
+        sleep=refuse_socket,
+        transport=recorder(requests, recorded_history),
+        max_calls=30,
+        dry_run=dry_run,
+    )
+
+    assert report.planned == planned
+    assert report.held == 0
+    assert report.stopped is None
+    assert report.calls == report.stored == len(requests) == (0 if dry_run else report.planned)

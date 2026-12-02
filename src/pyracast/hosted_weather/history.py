@@ -19,7 +19,7 @@ from pyracast.openmeteo.series import Model, ModelSeries, Point
 from pyracast.plants.models import Plant
 from pyracast.provider_retry import rate_limit_retry_after, retry_delay
 
-from .completeness import awaits_completion
+from .completeness import awaits_completion, recovery_window_open
 from .models import HostedRun
 from .plan import LEAD_DAYS, HistoryItem, Kind, history_plan
 from .points import coordinate_decimal, rounded_point
@@ -80,31 +80,46 @@ def _next_version(row: HostedRun, point: Point, before: datetime) -> int | None:
 def _pending_items(
     plan: tuple[HistoryItem, ...], point: Point, mode: Mode, before: datetime
 ) -> list[tuple[HistoryItem, int]]:
+    if not plan:
+        return []
+    keys = {(item.model, item.kind, item.window.start) for item in plan}
+    hours = [item.window.start for item in plan]
     run_key = ("model", "kind", "first_hour")
     rows = (
         HostedRun.objects.filter(
             latitude=coordinate_decimal(point.latitude),
             longitude=coordinate_decimal(point.longitude),
             mode=mode,
+            first_hour__range=(min(hours), max(hours)),
         )
         .order_by(*run_key, "-version")
         .distinct(*run_key)
-        .only(
-            *run_key,
-            "version",
-            "run_time",
-            "fetched_at",
-            "elevation_m",
-            "ghi",
-            "dni",
-            "dhi",
-            "temperature_2m",
-        )
+        .only(*run_key, "version", "run_time", "fetched_at")
     )
-    held = {
-        (row.model, row.kind, row.first_hour): _next_version(row, point, before)
-        for row in rows.iterator(chunk_size=100)
-    }
+    held: dict[tuple[str, str, datetime], int | None] = {}
+    eligible_ids: list[int] = []
+    for row in rows.iterator(chunk_size=100):
+        key = (row.model, row.kind, row.first_hour)
+        if key not in keys:
+            continue
+        held[key] = None
+        if row.run_time is not None and recovery_window_open(
+            row.run_time, row.fetched_at, before=before
+        ):
+            eligible_ids.append(row.pk)
+    eligible = HostedRun.objects.filter(pk__in=eligible_ids).only(
+        *run_key,
+        "version",
+        "run_time",
+        "fetched_at",
+        "elevation_m",
+        "ghi",
+        "dni",
+        "dhi",
+        "temperature_2m",
+    )
+    for row in eligible.iterator(chunk_size=100):
+        held[row.model, row.kind, row.first_hour] = _next_version(row, point, before)
     return [
         (item, version)
         for item in plan
