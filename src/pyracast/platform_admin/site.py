@@ -40,7 +40,11 @@ from pyracast.platform_admin.navigation import (
 from pyracast.platform_admin.plants import new_plant, plant_details_page
 from pyracast.platform_admin.read_models import overview_context
 from pyracast.platform_admin.records import register_records
-from pyracast.platform_admin.retrospective import retrospective, retrospective_progress
+from pyracast.platform_admin.retrospective import (
+    retrospective,
+    retrospective_preview,
+    retrospective_progress,
+)
 
 _REPLACED_SITE_ROUTES = {
     "autocomplete",
@@ -133,6 +137,11 @@ class PlatformAdminSite(admin.AdminSite):
                 f"{PLANT}retrospective/progress/",
                 partial(retrospective_progress, site=self),
                 "workspace_retrospective_progress",
+            ),
+            (
+                f"{PLANT}retrospective/preview/",
+                retrospective_preview,
+                "workspace_retrospective_preview",
             ),
             ("workspaces/", partial(tenant_views.workspaces, site=self), "workspace_tenants"),
             (

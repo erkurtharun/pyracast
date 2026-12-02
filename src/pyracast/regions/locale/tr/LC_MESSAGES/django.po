@@ -3228,20 +3228,8 @@ msgstr "Teknik bilgilerin yeni revizyonu oluşturuldu"
 msgid "Withdrawn"
 msgstr "Geri çekildi"
 
-msgid "First forecast day"
-msgstr "İlk tahmin günü"
-
-msgid "Last forecast day"
-msgstr "Son tahmin günü"
-
 msgid "Whole period (%(first)s – %(last)s)"
 msgstr "Tüm dönem (%(first)s – %(last)s)"
-
-msgid "Update times (plant time, day before)"
-msgstr "Güncelleme saatleri (santral saati, önceki gün)"
-
-msgid "Calculate and save"
-msgstr "Hesapla ve kaydet"
 
 msgid "No days left to calculate."
 msgstr "Hesaplanacak gün kalmadı."
@@ -3285,47 +3273,14 @@ msgstr "Tamamlandı"
 msgid "Not calculated (%(count)s)"
 msgstr "Hesaplanamayanlar (%(count)s)"
 
-msgid "All results"
-msgstr "Tüm sonuçlar"
-
 msgid "Started by %(user)s · %(time)s"
-msgstr "Başlatan %(user)s · %(time)s"
-
-msgid "Recent calculations"
-msgstr "Son hesaplamalar"
-
-msgid "Forecast day"
-msgstr "Tahmin günü"
-
-msgid "Update time"
-msgstr "Güncelleme saati"
+msgstr "Başlatan: %(user)s · %(time)s"
 
 msgid "Result"
 msgstr "Sonuç"
 
-msgid "Progress is no longer refreshing."
-msgstr "İlerleme yenilenmiyor."
-
-msgid "Calculation queued."
-msgstr "Hesaplama sıraya alındı."
-
 msgid "The selected results are already saved."
 msgstr "Seçilen sonuçlar zaten kayıtlı."
-
-msgid "Nothing can be calculated for this plant."
-msgstr "Bu santral için hesaplanacak gün yok."
-
-msgid "Choose at least one update time."
-msgstr "En az bir güncelleme saati seçin."
-
-msgid "Choose a valid update time."
-msgstr "Geçerli bir güncelleme saati seçin."
-
-msgid "Choose days between %(first)s and %(last)s."
-msgstr "%(first)s ile %(last)s arasındaki günleri seçin."
-
-msgid "The last forecast day must not be before the first."
-msgstr "Son tahmin günü ilk tahmin gününden önce olamaz."
 
 msgid "With these times, choose up to %(days)s day."
 msgid_plural "With these times, choose up to %(days)s days."
@@ -3333,16 +3288,10 @@ msgstr[0] "Bu saatlerle en çok %(days)s gün seçebilirsiniz."
 msgstr[1] "Bu saatlerle en çok %(days)s gün seçebilirsiniz."
 
 msgid "This time does not occur on the chosen day. Choose another day or time."
-msgstr "Seçilen günde bu saat yok. Başka bir gün ya da saat seçin."
-
-msgid "A calculation is in progress for this plant."
-msgstr "Bu santralde bir hesaplama sürüyor."
+msgstr "Seçilen saat bu günde yok. Başka bir gün veya saat seçin."
 
 msgid "Plant details changed. Check your selection."
 msgstr "Santral bilgileri değişti. Seçiminizi kontrol edin."
-
-msgid "Weather data missing"
-msgstr "Hava verisi eksik"
 
 msgid "Production history too short"
 msgstr "Üretim geçmişi yetersiz"
@@ -3359,5 +3308,180 @@ msgstr "Montaj türü desteklenmiyor"
 msgid "Calculation error"
 msgstr "Hesaplama hatası"
 
-msgid "Attempts failed"
-msgstr "Denemeler başarısız"
+msgid "Generation estimates for past days"
+msgstr "Geçmiş günler için üretim tahmini"
+
+msgid "First day"
+msgstr "İlk gün"
+
+msgid "Last day"
+msgstr "Son gün"
+
+msgid "Reference time (day before, plant time)"
+msgstr "Esas alınan saat (önceki gün, santral saati)"
+
+msgid "Reference time: day before, %(clock)s"
+msgstr "Esas alınan saat: önceki gün %(clock)s"
+
+msgid "Start calculation"
+msgstr "Hesaplamayı başlat"
+
+msgid "Now: %(day)s · %(clock)s"
+msgstr "Şimdi: %(day)s · %(clock)s"
+
+msgid "Next: %(day)s · %(clock)s"
+msgstr "Sıradaki: %(day)s · %(clock)s"
+
+msgid "Waiting for plant approval."
+msgstr "Santral onayı bekleniyor."
+
+msgid "Live work goes first. It then continues by itself."
+msgstr "Canlı işler önce yapılıyor. Ardından kendiliğinden sürer."
+
+msgid "Another plant's calculation is running."
+msgstr "Başka bir santralin hesabı yapılıyor."
+
+msgid "Waiting to retry."
+msgstr "Yeniden deneme bekleniyor."
+
+msgctxt "calculation row"
+msgid "Reason"
+msgstr "Neden"
+
+msgid "Reference time"
+msgstr "Esas alınan saat"
+
+msgid "Done: %(done)s of %(total)s"
+msgstr "Biten: %(done)s / %(total)s"
+
+msgid "Too little weather data"
+msgstr "Hava verisi yetersiz"
+
+msgid "Some hours could not be calculated"
+msgstr "Bazı saatler hesaplanamadı"
+
+msgid "Too few similar past days"
+msgstr "Benzer gün geçmişi yetersiz"
+
+msgid "Failed after %(count)s try"
+msgid_plural "Failed after %(count)s tries"
+msgstr[0] "%(count)s denemede hesaplanamadı"
+msgstr[1] "%(count)s denemede hesaplanamadı"
+
+msgid "About %(duration)s left"
+msgstr "Yaklaşık %(duration)s kaldı"
+
+msgid "It runs in the background; you can close this page."
+msgstr "Arka planda sürer; sayfayı kapatabilirsiniz."
+
+msgid "Finished %(time)s · took %(duration)s"
+msgstr "Bitti: %(time)s · %(duration)s sürdü"
+
+msgid "All results (%(count)s)"
+msgstr "Tüm sonuçlar (%(count)s)"
+
+msgid "Hide list"
+msgstr "Listeyi kapat"
+
+msgid "Show %(count)s more date ranges"
+msgstr "%(count)s tarih aralığı daha göster"
+
+msgid "Other calculations"
+msgstr "Diğer hesaplamalar"
+
+msgid "Open the running calculation"
+msgstr "Süren hesaplamayı aç"
+
+msgid "Pause updates"
+msgstr "Güncellemeyi durdur"
+
+msgid "Resume updates"
+msgstr "Güncellemeyi sürdür"
+
+msgid "To calculate: %(count)s"
+msgstr "Hesaplanacak: %(count)s"
+
+msgid "(%(count)s already saved)"
+msgstr "(%(count)s zaten kayıtlı)"
+
+msgid "%(count)s failed before"
+msgstr "%(count)s daha önce hesaplanamadı"
+
+msgid "about %(duration)s; live work can extend this."
+msgstr "yaklaşık %(duration)s; canlı işler uzatabilir."
+
+msgid "All selected results are already saved."
+msgstr "Seçilen sonuçların tümü zaten kayıtlı."
+
+msgid "The last day must not be before the first day."
+msgstr "Son gün ilk günden önce olamaz."
+
+msgid "Choose a day between %(first)s and %(last)s."
+msgstr "%(first)s ile %(last)s arasında bir gün seçin."
+
+msgid "Choose at least one time."
+msgstr "En az bir saat seçin."
+
+msgid "Choose a time from the list."
+msgstr "Listeden bir saat seçin."
+
+msgid "A calculation is already running for this plant."
+msgstr "Bu santralde bir hesaplama sürüyor."
+
+msgid "There are no days to calculate for this plant."
+msgstr "Bu santral için hesaplanabilecek gün yok."
+
+msgid "Last updated %(time)s. Reconnecting."
+msgstr "Son güncelleme %(time)s. Yeniden bağlanılıyor."
+
+msgid "Progress is not refreshing."
+msgstr "İlerleme yenilenmiyor."
+
+msgid "Confirm your identity to see progress."
+msgstr "İlerlemeyi görmek için kimliğinizi doğrulayın."
+
+msgid "Confirm identity"
+msgstr "Kimliğimi doğrula"
+
+msgid "Your session has ended."
+msgstr "Oturum kapandı."
+
+msgid "Finished · Calculated %(computed)s · Not calculated %(failed)s"
+msgstr "Tamamlandı · Hesaplanan %(computed)s · Hesaplanamayan %(failed)s"
+
+msgid "%(count)s hour"
+msgid_plural "%(count)s hours"
+msgstr[0] "%(count)s saat"
+msgstr[1] "%(count)s saat"
+
+msgid "%(count)s minute"
+msgid_plural "%(count)s minutes"
+msgstr[0] "%(count)s dakika"
+msgstr[1] "%(count)s dakika"
+
+msgid "%(hours)s %(minutes)s"
+msgstr "%(hours)s %(minutes)s"
+
+msgid "Day"
+msgstr "Gün"
+
+msgid "Not calculated %(failed)s"
+msgstr "Hesaplanamayan %(failed)s"
+
+msgid "Paused"
+msgstr "Ara verildi"
+
+msgid "Progress is updating again."
+msgstr "İlerleme yeniden güncelleniyor."
+
+msgid "Queued"
+msgstr "Sırada"
+
+msgid "Refresh"
+msgstr "Yenile"
+
+msgid "Sign in"
+msgstr "Giriş yap"
+
+msgid "Started by %(user)s"
+msgstr "Başlatan: %(user)s"

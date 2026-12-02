@@ -349,6 +349,22 @@ h3 {
     width: 100%;
     accent-color: var(--teal-753);
 }
+.retrospective [hidden] {
+    display: none;
+}
+.row.retrospective-result {
+    justify-content: flex-start;
+    gap: 4px 8px;
+}
+.retrospective-failure + .retrospective-failure {
+    margin-top: 16px;
+}
+.retrospective-ranges {
+    padding-left: 20px;
+}
+[data-retrospective-selection] > :last-child {
+    margin-bottom: 0;
+}
 .panel-head {
     display: flex;
     flex-wrap: wrap;

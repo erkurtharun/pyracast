@@ -650,12 +650,19 @@ CATALOGUE: dict[str | tuple[str, str], str] = {
     "Finished · Calculated %(computed)s · Not calculated %(failed)s": (
         "Tamamland\u0131 · Hesaplanan %(computed)s · Hesaplanamayan %(failed)s"
     ),
+    "%(count)s hour": "%(count)s saat",
+    "%(count)s minute": "%(count)s dakika",
+    "%(hours)s %(minutes)s": "%(hours)s %(minutes)s",
+    "Day": "Gün",
+    "Not calculated %(failed)s": "Hesaplanamayan %(failed)s",
+    "Paused": "Ara verildi",
+    "Progress is updating again.": "İlerleme yeniden güncelleniyor.",
+    "Queued": "S\u0131rada",
+    "Refresh": "Yenile",
+    "Sign in": "Giriş yap",
+    "Started by %(user)s": "Başlatan: %(user)s",
     "Past-day calculation": "Geriye dönük hesap",
-    "First forecast day": "İlk tahmin günü",
-    "Last forecast day": "Son tahmin günü",
     "Whole period (%(first)s \u2013 %(last)s)": "Tüm dönem (%(first)s \u2013 %(last)s)",
-    "Update times (plant time, day before)": "Güncelleme saatleri (santral saati, önceki gün)",
-    "Calculate and save": "Hesapla ve kaydet",
     "No days left to calculate.": "Hesaplanacak gün kalmad\u0131.",
     "Calculation progress": "Hesaplama ilerlemesi",
     "Calculated": "Hesapland\u0131",
@@ -669,41 +676,23 @@ CATALOGUE: dict[str | tuple[str, str], str] = {
     "In progress": "Sürüyor",
     "Finished": "Tamamland\u0131",
     "Not calculated (%(count)s)": "Hesaplanamayanlar (%(count)s)",
-    "All results": "Tüm sonuçlar",
-    "Started by %(user)s · %(time)s": "Başlatan %(user)s · %(time)s",
-    "Recent calculations": "Son hesaplamalar",
-    "Forecast day": "Tahmin günü",
-    "Update time": "Güncelleme saati",
+    "Started by %(user)s · %(time)s": "Başlatan: %(user)s · %(time)s",
     "Result": "Sonuç",
-    "Progress is no longer refreshing.": "İlerleme yenilenmiyor.",
-    "Calculation queued.": "Hesaplama s\u0131raya al\u0131nd\u0131.",
     "The selected results are already saved.": "Seçilen sonuçlar zaten kay\u0131tl\u0131.",
-    "Nothing can be calculated for this plant.": "Bu santral için hesaplanacak gün yok.",
-    "Choose at least one update time.": "En az bir güncelleme saati seçin.",
-    "Choose a valid update time.": "Geçerli bir güncelleme saati seçin.",
-    "Choose days between %(first)s and %(last)s.": (
-        "%(first)s ile %(last)s aras\u0131ndaki günleri seçin."
-    ),
-    "The last forecast day must not be before the first.": (
-        "Son tahmin günü ilk tahmin gününden önce olamaz."
-    ),
     "With these times, choose up to %(days)s day.": (
         "Bu saatlerle en çok %(days)s gün seçebilirsiniz."
     ),
     "This time does not occur on the chosen day. Choose another day or time.": (
-        "Seçilen günde bu saat yok. Başka bir gün ya da saat seçin."
+        "Seçilen saat bu günde yok. Başka bir gün veya saat seçin."
     ),
-    "A calculation is in progress for this plant.": "Bu santralde bir hesaplama sürüyor.",
     "Plant details changed. Check your selection.": (
         "Santral bilgileri değişti. Seçiminizi kontrol edin."
     ),
-    "Weather data missing": "Hava verisi eksik",
     "Production history too short": "Üretim geçmişi yetersiz",
     "Plant details missing": "Santral bilgisi eksik",
     "No technical details": "Teknik bilgi yok",
     "Mounting type not supported": "Montaj türü desteklenmiyor",
     "Calculation error": "Hesaplama hatas\u0131",
-    "Attempts failed": "Denemeler başar\u0131s\u0131z",
     "Member: sees the plants and sends change requests": (
         "Üye: santralleri görür ve değişiklik talebi gönderir"
     ),

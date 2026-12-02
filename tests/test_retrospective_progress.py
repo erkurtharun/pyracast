@@ -1,5 +1,4 @@
-from datetime import UTC, datetime, timedelta
-from importlib import import_module
+from datetime import UTC, date, datetime, timedelta
 from uuid import uuid4
 
 import pytest
@@ -8,6 +7,12 @@ from pyracast.db import read_snapshot
 from pyracast.forecasts.models import CollectionJob, CollectionSchedule
 from pyracast.method_forecasts.models import RetrospectiveRequest
 from pyracast.method_forecasts.retrospective import start_retrospective
+from pyracast.method_forecasts.retrospective_progress import (
+    failure_groups,
+    rounded_minutes,
+    run_snapshot,
+    time_left,
+)
 from pyracast.method_forecasts.retrospective_throttle import live_priority
 from pyracast.plants.models import MountingType, PlantConfiguration
 from pyracast.regions.models import Region, RegionStatus
@@ -41,7 +46,7 @@ def test_the_run_state_follows_the_dispatch_order(
     monkeypatch: pytest.MonkeyPatch,
     scenario: str,
     state: str,
-    activity: tuple[object, str] | None,
+    activity: tuple[date, str] | None,
 ) -> None:
     system, _, facts = retrospective_plant(monkeypatch)
     CollectionJob.objects.filter(binding=system.binding).update(status="succeeded")
@@ -76,14 +81,18 @@ def test_the_run_state_follows_the_dispatch_order(
         request.units.update(status="retry", available_at=available)
     if scenario in {"other_lease", "other_due"}:
         other = sibling_plant(system)
+        binding_id = other.region.approved_binding_id
+        configuration_id = other.current_configuration_id
+        assert binding_id is not None
+        assert configuration_id is not None
         CollectionJob.objects.create(
-            binding_id=other.region.approved_binding_id,
+            binding_id=binding_id,
             target_date=NOW.date(),
             scheduled_for=NOW - DAY_STEP,
             available_at=NOW - DAY_STEP,
             status="succeeded",
         )
-        PlantConfiguration.objects.filter(pk=other.current_configuration_id).update(
+        PlantConfiguration.objects.filter(pk=configuration_id).update(
             mounting_type=MountingType.TRACKING
         )
         other.refresh_from_db()
@@ -106,7 +115,6 @@ def test_the_run_state_follows_the_dispatch_order(
                 status="running", lease_token=uuid4(), lease_expires_at=sample + MINUTE
             )
 
-    run_snapshot = import_module("pyracast.method_forecasts.retrospective_progress").run_snapshot
     with read_snapshot():
         snapshot = run_snapshot(
             system.region.pk, request.pk, now=sample, all_results=False, reason=None, page=1
@@ -127,6 +135,8 @@ def test_the_run_state_follows_the_dispatch_order(
         ([30] * 10, 12, ((2, 5), (20, 25)), 9),
         ([30] * 10, 12, ((-5, 2),), 8),
         ([30] * 10, 12, ((7, 12),), 6),
+        ([30] * 10, 12, ((-5, 0),), 6),
+        ([30] * 10, 0, (), None),
         ([180] * 10, 481, (), None),
     ],
 )
@@ -136,7 +146,6 @@ def test_time_left_uses_recent_finishes_and_reachable_windows(
     windows: tuple[tuple[int, int], ...],
     expected: int | None,
 ) -> None:
-    time_left = import_module("pyracast.method_forecasts.retrospective_progress").time_left
     finishes = [NOW - timedelta(seconds=sum(gaps))]
     for gap in gaps:
         finishes.append(finishes[-1] + timedelta(seconds=gap))
@@ -149,10 +158,29 @@ def test_time_left_uses_recent_finishes_and_reachable_windows(
     [(569, 9), (2850, 50), (3840, 60), (7500, 130)],
 )
 def test_estimated_minutes_round_half_up(seconds: int, expected: int) -> None:
-    rounded_minutes = import_module(
-        "pyracast.method_forecasts.retrospective_progress"
-    ).rounded_minutes
     assert rounded_minutes(timedelta(seconds=seconds)) == expected
+
+
+def test_failure_ranges_keep_reference_times_separate_and_break_ties_by_reason() -> None:
+    prior = DAY - DAY_STEP
+    groups = failure_groups(
+        (
+            ("missing_hours", DAY, "09:50"),
+            ("missing_hours", prior, "09:50"),
+            ("too_few_members", DAY, "08:50"),
+            ("too_few_members", DAY, "09:50"),
+        ),
+        None,
+    )
+    assert [group.reason for group in groups] == ["too_few_members", "missing_hours"]
+    weather, hours = groups
+    assert [(span.first, span.last, span.time) for span in weather.ranges] == [
+        (DAY, DAY, "09:50"),
+        (DAY, DAY, "08:50"),
+    ]
+    assert [(span.first, span.last, span.time) for span in hours.ranges] == [
+        (prior, DAY, "09:50"),
+    ]
 
 
 @pytest.mark.django_db(transaction=True)
@@ -201,7 +229,6 @@ def test_time_left_during_a_pause_requires_a_known_window_without_live_work(
         unit.finished_at = sample - timedelta(seconds=(11 - index) * 30)
     request.units.bulk_update(finished, ["status", "outcome", "finished_at"])
     assert live_priority(sample) == (case != "waiting")
-    run_snapshot = import_module("pyracast.method_forecasts.retrospective_progress").run_snapshot
     with read_snapshot():
         snapshot = run_snapshot(
             system.region.pk, request.pk, now=sample, all_results=False, reason=None, page=1
@@ -212,8 +239,13 @@ def test_time_left_during_a_pause_requires_a_known_window_without_live_work(
 
 
 @pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize(
+    ("expires_in", "row_state"), [(timedelta(0), "queued"), (MINUTE, "calculating")]
+)
 def test_a_table_of_results_uses_the_saved_slot_in_the_plants_current_zone(
     monkeypatch: pytest.MonkeyPatch,
+    expires_in: timedelta,
+    row_state: str,
 ) -> None:
     system, _, facts = retrospective_plant(monkeypatch)
     request = start_retrospective(
@@ -222,15 +254,14 @@ def test_a_table_of_results_uses_the_saved_slot_in_the_plants_current_zone(
     request.units.update(
         status="running",
         lease_token=uuid4(),
-        lease_expires_at=NOW,
+        lease_expires_at=NOW + expires_in,
     )
     assert request.units.get().slot_at == SLOT
     Region.objects.filter(pk=system.region.pk).update(timezone="UTC")
-    run_snapshot = import_module("pyracast.method_forecasts.retrospective_progress").run_snapshot
     with read_snapshot():
         snapshot = run_snapshot(
             system.region.pk, request.pk, now=NOW, all_results=True, reason=None, page=1
         )
     assert snapshot is not None
     assert snapshot.clocks == ("06:50",)
-    assert [(row.time, row.state) for row in snapshot.results] == [("06:50", "queued")]
+    assert [(row.time, row.state) for row in snapshot.results] == [("06:50", row_state)]

@@ -1,15 +1,17 @@
-from collections.abc import Iterator, Mapping
+from collections import defaultdict
+from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import date, datetime
 from typing import TYPE_CHECKING, TypedDict
 from zoneinfo import ZoneInfo
 
 from django.contrib.auth.models import User
-from django.core.paginator import Page, Paginator
 from django.db import IntegrityError, transaction
 from django.db.models import Case, Count, F, Q, QuerySet, When
+from django.db.models.functions import ExtractHour, ExtractMinute
 
 from pyracast.accounts.authorization import require_platform_admin
+from pyracast.background.lease import claimable
 from pyracast.db import violated_constraint
 from pyracast.errors import ConflictError, DomainError, ErrorCode
 from pyracast.forecasts.models import CollectionSchedule
@@ -24,7 +26,9 @@ from pyracast.plants.models import (
     MountingType,
     Plant,
     PlantMethodFacts,
+    active_plant,
 )
+from pyracast.regions.models import RegionStatus
 
 from .gate import DAY
 from .models import (
@@ -41,7 +45,7 @@ if TYPE_CHECKING:
     from django_stubs_ext import WithAnnotations
 
 MAX_UNITS = 1000
-RESULT_PAGE = 20
+RESULT_PAGE = 50
 OPEN_REQUEST_CONSTRAINT = "retrospectiverequest_open_plant_uniq"
 
 
@@ -158,7 +162,18 @@ def issue_keys(plant: Plant) -> QuerySet[MethodIssue]:
     return MethodIssue.objects.filter(plant=plant, version=ForecastSeries.OPEN_BLEND_V2)
 
 
-def _new_unit(request: RetrospectiveRequest, slot: Slot, held: set[Slot]) -> RetrospectiveUnit:
+def _held_keys(plant: Plant, first: date, last: date) -> dict[Slot, str]:
+    return {
+        Slot(day, update): origin
+        for day, update, origin in issue_keys(plant)
+        .filter(target_date__range=(first, last))
+        .values_list("target_date", "slot_at", "origin")
+    }
+
+
+def _new_unit(
+    request: RetrospectiveRequest, slot: Slot, held: dict[Slot, str]
+) -> RetrospectiveUnit:
     unit = RetrospectiveUnit(
         request=request,
         target_date=slot.target_date,
@@ -211,12 +226,7 @@ def start_retrospective(
             slots = _requested_slots(plant, _period(plant, now, facts), first, last, times)
             if not slots:
                 raise DomainError(ErrorCode.INVALID_REQUEST, field="times")
-            held = {
-                Slot(day, update)
-                for day, update in issue_keys(plant)
-                .filter(target_date__range=(first, last))
-                .values_list("target_date", "slot_at")
-            }
+            held = _held_keys(plant, first, last)
             finished = all(slot in held for slot in slots)
             if (
                 finished
@@ -249,11 +259,9 @@ def start_retrospective(
 @dataclass(frozen=True)
 class RequestProgress:
     id: int
-    facts_id: int
     actor_name: str
     first_day: date
     last_day: date
-    times: tuple[str, ...]
     created_at: datetime
     status: str
     finished_at: datetime | None
@@ -261,70 +269,113 @@ class RequestProgress:
     computed: int
     already_there: int
     not_computed_count: int
+    saved_at_start: int
 
     @property
     def completed(self) -> int:
         return self.computed + self.already_there + self.not_computed_count
 
+    @property
+    def work_total(self) -> int:
+        return self.total - self.saved_at_start
+
+    @property
+    def work_done(self) -> int:
+        return self.completed - self.saved_at_start
+
 
 @dataclass(frozen=True)
-class DayResult:
-    target_date: date
-    time: str
-    state: str
-    reason: str
-
-
-@dataclass(frozen=True)
-class RequestPage:
+class CalculationSummary:
     progress: RequestProgress
-    results: tuple[DayResult, ...]
-    pagination: Page[int]
+    clocks: tuple[str, ...]
 
 
 @dataclass(frozen=True)
 class RetrospectivePage:
     period: Period | None
     expected_facts: int | None
-    default_times: tuple[str, ...]
-    settled: bool
-    current: RequestProgress | None
-    recent: tuple[RequestProgress, ...]
-    not_held: Mapping[str, int]
+    default_time: str | None
+    default_days: tuple[date, date] | None
+    open_request_id: int | None
+    other_calculations: tuple[CalculationSummary, ...]
 
 
-def _remaining_times(
+def _refused_keys(
+    facts: PlantMethodFacts, first: date, last: date, *, permanent_only: bool
+) -> set[Slot]:
+    rows = RetrospectiveUnit.objects.filter(
+        request__facts=facts,
+        outcome=UnitOutcome.NOT_COMPUTED,
+        target_date__range=(first, last),
+    )
+    if permanent_only:
+        rows = rows.exclude(reason=MethodIssueStatus.ATTEMPTS_EXHAUSTED)
+    return {Slot(day, slot) for day, slot in rows.values_list("target_date", "slot_at").distinct()}
+
+
+def _default_selection(
     plant: Plant, period: Period, facts: PlantMethodFacts
-) -> tuple[tuple[str, ...], dict[str, int]]:
-    dates = (period.first, period.last)
-    held = set(
-        issue_keys(plant)
-        .filter(origin=MethodIssueOrigin.RETROSPECTIVE, target_date__range=dates)
-        .values_list("target_date", "slot_at")
-    )
-    refused = set(
-        RetrospectiveUnit.objects.filter(
-            request__facts=facts,
-            outcome=UnitOutcome.NOT_COMPUTED,
-            target_date__range=dates,
-        )
-        .exclude(reason=MethodIssueStatus.ATTEMPTS_EXHAUSTED)
-        .values_list("target_date", "slot_at")
-    )
+) -> tuple[str, tuple[date, date]] | None:
+    held = _held_keys(plant, period.first, period.last)
+    settled = {slot for slot, origin in held.items() if origin == MethodIssueOrigin.RETROSPECTIVE}
+    settled.update(_refused_keys(facts, period.first, period.last, permanent_only=True))
     zone = ZoneInfo(plant.region.timezone)
     days = (period.last - period.first).days + 1
-    not_held: dict[str, int] = {}
-    defaults: tuple[str, ...] = ()
+    fallback = None
     for clock in sorted(period.times, reverse=True):
-        remaining = {
-            (slot.target_date, slot.slot_at)
+        slots = {
+            slot
             for offset in range(days)
             for slot in _slots_on(period.first + offset * DAY, (clock,), zone)
-        } - held
-        not_held[clock] = len(remaining)
-        if not defaults and remaining - refused:
-            defaults = (clock,)
-    return defaults, not_held
+        }
+        missing = slots.difference(held)
+        if not missing:
+            continue
+        last = period.last if days <= MAX_UNITS else max(slot.target_date for slot in missing)
+        first = max(period.first, last - (MAX_UNITS - 1) * DAY)
+        choice = (clock, (first, last))
+        if slots - settled:
+            return choice
+        if fallback is None:
+            fallback = choice
+    return fallback
+
+
+def _selection_plant(region_id: int) -> Plant | None:
+    return (
+        Plant.objects.active()
+        .filter(region_id=region_id)
+        .select_related("region", "current_configuration")
+        .first()
+    )
+
+
+def selection_period(region_id: int, now: datetime) -> Period | None:
+    plant = _selection_plant(region_id)
+    if plant is None or (facts := latest_facts(plant)) is None:
+        return None
+    return _period(plant, now, facts)
+
+
+@dataclass(frozen=True)
+class SelectionPreview:
+    to_calculate: int
+    saved: int
+    refused_before: int
+
+
+def selection_preview(
+    region_id: int, first: date, last: date, times: tuple[str, ...], now: datetime
+) -> SelectionPreview:
+    plant = _selection_plant(region_id)
+    if plant is None or (facts := latest_facts(plant)) is None:
+        raise DomainError(ErrorCode.DATE_OUT_OF_RANGE, field="first_day")
+    slots = set(_requested_slots(plant, _period(plant, now, facts), first, last, times))
+    if not slots:
+        return SelectionPreview(0, 0, 0)
+    missing = slots.difference(_held_keys(plant, first, last))
+    refused = _refused_keys(facts, first, last, permanent_only=False) if missing else set()
+    return SelectionPreview(len(missing), len(slots) - len(missing), len(missing & refused))
 
 
 class ProgressCounts(TypedDict):
@@ -332,12 +383,23 @@ class ProgressCounts(TypedDict):
     computed: int
     already_there: int
     not_computed_count: int
+    saved_at_start: int
 
 
 def _requests(region_id: int) -> QuerySet[RetrospectiveRequest]:
     return RetrospectiveRequest.objects.filter(
         plant__in=Plant.objects.active().filter(region_id=region_id)
     ).order_by("-created_at", "-pk")
+
+
+def due_units(now: datetime) -> QuerySet[RetrospectiveUnit]:
+    return RetrospectiveUnit.objects.filter(
+        active_plant("request__plant__"),
+        Q(status__in=(UnitStatus.PENDING, UnitStatus.RETRY), available_at__lte=now)
+        | claimable(UnitStatus.RUNNING, now),
+        request__status=RequestStatus.OPEN,
+        request__plant__region__status=RegionStatus.APPROVED,
+    ).order_by("request__created_at", "request_id", "-target_date", "-slot_at", "pk")
 
 
 def _with_counts(
@@ -348,17 +410,19 @@ def _with_counts(
         computed=Count("units", filter=Q(units__outcome=UnitOutcome.COMPUTED)),
         already_there=Count("units", filter=Q(units__outcome=UnitOutcome.ALREADY_THERE)),
         not_computed_count=Count("units", filter=Q(units__outcome=UnitOutcome.NOT_COMPUTED)),
+        saved_at_start=Count(
+            "units",
+            filter=Q(units__outcome=UnitOutcome.ALREADY_THERE, units__finished_at=F("created_at")),
+        ),
     )
 
 
 def _progress(request: WithAnnotations[RetrospectiveRequest, ProgressCounts]) -> RequestProgress:
     return RequestProgress(
         request.pk,
-        request.facts_id,
         request.actor.username,
         request.first_day,
         request.last_day,
-        tuple(request.times),
         request.created_at,
         request.status,
         request.finished_at,
@@ -366,45 +430,64 @@ def _progress(request: WithAnnotations[RetrospectiveRequest, ProgressCounts]) ->
         request.computed,
         request.already_there,
         request.not_computed_count,
+        request.saved_at_start,
     )
+
+
+def _clocks(request_ids: list[int], zone: ZoneInfo) -> dict[int, tuple[str, ...]]:
+    rows = (
+        RetrospectiveUnit.objects.filter(request_id__in=request_ids)
+        .annotate(
+            hour=ExtractHour("slot_at", tzinfo=zone), minute=ExtractMinute("slot_at", tzinfo=zone)
+        )
+        .values("request_id", "hour", "minute")
+        .annotate(unit_count=Count("pk"))
+        .order_by("request_id", "hour", "minute")
+        .values_list("request_id", "hour", "minute")
+    )
+    clocks: defaultdict[int, list[str]] = defaultdict(list)
+    for request_id, hour, minute in rows:
+        clocks[request_id].append(f"{hour:02}:{minute:02}")
+    return {request_id: tuple(values) for request_id, values in clocks.items()}
 
 
 def has_requests(plant: Plant) -> bool:
     return RetrospectiveRequest.objects.filter(plant=plant).exists()
 
 
-def retrospective_page(region_id: int, now: datetime) -> RetrospectivePage | None:
-    plants = Plant.objects.active().filter(region_id=region_id)
-    plant = plants.select_related("region").first()
+def retrospective_page(
+    region_id: int, now: datetime, *, shown: int | None = None
+) -> RetrospectivePage | None:
+    plant = _selection_plant(region_id)
     if plant is None:
         return None
     facts = latest_facts(plant)
-    period = None
-    defaults: tuple[str, ...] = ()
-    not_held: dict[str, int] = {}
-    if facts is not None:
-        period = _period(plant, now, facts)
-        if period is not None:
-            defaults, not_held = _remaining_times(plant, period, facts)
+    period = _period(plant, now, facts) if facts is not None else None
     requests = _requests(region_id)
-    recent = list(_with_counts(requests.filter(pk__in=requests.values("pk")[:10])))
-    current = _with_counts(requests.filter(status=RequestStatus.OPEN)).first()
-    if current is None and recent:
-        current = recent[0]
+    open_id = requests.filter(status=RequestStatus.OPEN).values_list("pk", flat=True).first()
+    other = requests.exclude(pk=shown) if shown is not None else requests
+    recent = list(_with_counts(other.filter(pk__in=other.values("pk")[:10])))
+    clocks = _clocks([request.pk for request in recent], ZoneInfo(plant.region.timezone))
+    default = (
+        _default_selection(plant, period, facts)
+        if facts is not None and period is not None and open_id is None
+        else None
+    )
     return RetrospectivePage(
         period,
         facts.pk if facts is not None else None,
-        defaults,
-        period is not None and not defaults,
-        _progress(current) if current is not None else None,
-        tuple(_progress(request) for request in recent),
-        not_held,
+        default[0] if default is not None else None,
+        default[1] if default is not None else None,
+        open_id,
+        tuple(
+            CalculationSummary(_progress(request), clocks.get(request.pk, ())) for request in recent
+        ),
     )
 
 
-def request_progress(
-    region_id: int, request_id: int | None, *, page: int, failed_only: bool
-) -> RequestPage | None:
+def _selected_request(
+    region_id: int, request_id: int | None
+) -> WithAnnotations[RetrospectiveRequest, ProgressCounts] | None:
     requests = _requests(region_id)
     if request_id is None:
         preferred = requests.order_by(
@@ -413,21 +496,4 @@ def request_progress(
         requests = requests.filter(pk__in=preferred.values("pk")[:1])
     else:
         requests = requests.filter(pk=request_id)
-    request = _with_counts(requests).first()
-    if request is None:
-        return None
-    progress = _progress(request)
-    zone = ZoneInfo(request.plant.region.timezone)
-    units = request.units.order_by("-target_date", "-slot_at", "pk")
-    count = progress.total
-    if failed_only:
-        units = units.filter(outcome=UnitOutcome.NOT_COMPUTED)
-        count = progress.not_computed_count
-    pagination = Paginator(range(count), RESULT_PAGE).get_page(page)
-    offset = (pagination.number - 1) * RESULT_PAGE
-    rows = units.values_list("target_date", "slot_at", "status", "outcome", "reason")
-    results = tuple(
-        DayResult(day, slot.astimezone(zone).strftime("%H:%M"), outcome or status, reason)
-        for day, slot, status, outcome, reason in rows[offset : offset + RESULT_PAGE]
-    )
-    return RequestPage(progress, results, pagination)
+    return _with_counts(requests).first()

@@ -4,14 +4,14 @@ import path from "node:path";
 import { expect, test, type Page } from "./support/test";
 
 const endpoint = "/admin/plants/7/retrospective/";
-const selection = "?request=17&page=2&failed=1";
-const progressUrl = `${endpoint}progress/${selection}`;
-const reloadText = "Reload this page";
-const refreshError = "İlerleme yenilenmiyor.";
+const selection = "?request=17&all=1&page=2&reason=missing_hours";
+const progressQuery = "?request=17&reason=missing_hours";
+const progressUrl = `${endpoint}progress/${progressQuery}`;
 
 type State = "idle" | "open" | "finished";
+type Sample = { heading: string; done: number; failed: number };
 type ProgressAnswer =
-    "open" | "finished" | "403" | "redirect" | "missing" | "network";
+    "open" | "finished" | "403" | "redirect" | "missing" | Sample[];
 
 const htmlEntities: Record<string, string> = {
     "&": "&amp;",
@@ -28,19 +28,53 @@ function escapeHtmlAttribute(value: string): string {
     );
 }
 
-function fragment(state: State, summary: string, query: string, poll = 0) {
+function fragment(
+    state: State,
+    summary: string,
+    query: string,
+    poll = 0,
+    sample?: Sample,
+) {
+    const heading =
+        sample?.heading ?? (state === "finished" ? "Finished" : "Calculating");
+    const done = sample?.done ?? 1;
+    const failed = sample?.failed ?? 0;
     return `<section data-retrospective-progress data-state="${state}"
         data-poll="${poll}"
         data-snapshot-time="11:30 UTC"
-        data-run-heading="${state === "finished" ? "Finished" : "Calculating"}"
+        data-run-heading="${heading}" data-done="${done}" data-total="10" data-failed="${failed}"
+        data-failures-announcement="Not calculated ${failed}"
         data-completion-announcement="Finished · Calculated 3 · Not calculated 0"
         data-progress-url="${escapeHtmlAttribute(`${endpoint}progress/${query}`)}">
+        <h2 id="calculation-heading" tabindex="-1">${heading}</h2>
+        <p data-retrospective-done>Done: ${done} of 10</p>
         <p data-progress-summary>${summary}</p>
         <p data-retrospective-activity>Now: 16 Sep 2026 · 09:50</p>
         <p data-retrospective-estimate>About 45 minutes left</p>
-        <button type="button" hidden data-retrospective-pause data-pause-label="Pause updates" data-resume-label="Resume updates">Pause updates</button>
-        <a href="${endpoint}?request=17&amp;page=1&amp;failed=1">Previous</a>
+        ${
+            state === "open"
+                ? `
+          <p hidden data-retrospective-reconnecting data-message="Last updated {time}. Reconnecting."></p>
+          <p hidden data-retrospective-stopped>Progress is not refreshing. <button type="button" data-retrospective-refresh>Refresh</button></p>
+          <p hidden data-retrospective-proof>Confirm your identity to see progress.
+            <a href="/admin/confirm/">Confirm identity</a>
+          </p>
+          <p hidden data-retrospective-session>Your session has ended.
+            <a href="/admin/login/">Sign in</a>
+          </p>
+          <button type="button" hidden data-retrospective-pause data-pause-label="Pause updates" data-resume-label="Resume updates">Pause updates</button>
+        `
+                : ""
+        }
+        <a href="${endpoint}?request=17&amp;reason=too_few_members">Show 2 more date ranges</a>
         </section>`;
+}
+
+function preview(state: string, text: string) {
+    return `<div data-retrospective-selection>
+        <a href="?first_day=2026-04-04&amp;last_day=2026-11-30" data-retrospective-whole-period>Whole period (4 Apr 2026 – 30 Nov 2026)</a>
+        <p id="calculation-size" data-retrospective-size data-selection-state="${state}">${text}</p>
+    </div>`;
 }
 
 async function withCalculationPage(
@@ -78,6 +112,11 @@ async function withCalculationPage(
                         answer === "finished" ? "Calculated 3" : "Calculated 2",
                         url.search,
                         requests.length,
+                        Array.isArray(answer)
+                            ? answer[
+                                  Math.min(requests.length, answer.length) - 1
+                              ]
+                            : undefined,
                     ),
                 );
             }
@@ -89,11 +128,14 @@ async function withCalculationPage(
                 response.end();
             } else if (day === "2026-11-28") {
                 response.end(
-                    '<p id="calculation-size" data-retrospective-size data-selection-state="saved">All selected results are already saved.</p>',
+                    preview("saved", "All selected results are already saved."),
                 );
             } else {
                 response.end(
-                    '<p id="calculation-size" data-retrospective-size data-selection-state="work">To calculate: 3 · about 2 minutes; live work can extend this.</p>',
+                    preview(
+                        "work",
+                        "To calculate: 3 · about 2 minutes; live work can extend this.",
+                    ),
                 );
             }
         } else if (url.pathname === endpoint) {
@@ -101,37 +143,25 @@ async function withCalculationPage(
             const pageAddress = escapeHtmlAttribute(url.pathname + url.search);
             const current =
                 requests.length && answer === "finished" ? "finished" : state;
-            const progressQuery = query || "?request=17&page=1";
-            response.end(`<!doctype html><html lang="en"><title>Past-day calculation</title>
+            const fragmentQuery = query ? progressQuery : "?request=17";
+            response.end(`<!doctype html><html lang="en"><title>Generation estimates for past days</title>
                 <form class="language-switcher" action="/admin/language/" method="post" aria-label="Language">
                   <input type="hidden" name="next" data-console-language-next value="${pageAddress}">
                 </form>
                 <a href="/admin/confirm/?next=${encodeURIComponent(url.pathname + url.search)}" data-console-confirm>Confirm with your authenticator</a>
-                <p class="visually-hidden" role="status" data-retrospective-announcement></p>
-                <p class="notice notice--warning" hidden data-retrospective-refresh-error data-announcement="${refreshError}">${refreshError}
-                  <a href="${pageAddress}" data-retrospective-reload>${reloadText}</a>
-                </p>
-                <p hidden data-retrospective-reconnecting data-message="Last updated {time}. Reconnecting."></p>
-                <p hidden data-retrospective-stopped>Progress is not refreshing. <button type="button" data-retrospective-refresh>Refresh</button></p>
-                <p hidden data-retrospective-proof>Confirm your identity to see progress.
-                  <a href="/admin/confirm/?next=${encodeURIComponent(url.pathname + url.search)}">Confirm identity</a>
-                </p>
-                <p hidden data-retrospective-session>Your session has ended.
-                  <a href="/admin/login/?next=${encodeURIComponent(url.pathname + url.search)}">Sign in</a>
-                </p>
+                <p class="visually-hidden" role="status" data-retrospective-announcement data-recovered="Progress is updating again."></p>
                 <main data-retrospective-content>
-                ${fragment(current, "Calculated 1", progressQuery)}
+                ${fragment(current, "Calculated 1", fragmentQuery)}
                 ${
                     current === "open"
                         ? ""
                         : `<form method="post" data-retrospective-form data-preview-url="${endpoint}preview/" data-max-units="1000">
-                  <label>First forecast day <input type="date" name="first_day" min="2026-04-04" max="2026-11-30" value="2026-11-30"></label>
-                  <label>Last forecast day <input type="date" name="last_day" min="2026-04-04" max="2026-11-30" value="2026-11-30"></label>
-                  <a href="?first_day=2026-04-04&amp;last_day=2026-11-30" data-retrospective-whole-period>Whole period (2026-04-04 – 2026-11-30)</a>
+                  <label>First day <input type="date" name="first_day" min="2026-04-04" max="2026-11-30" value="2026-11-30"></label>
+                  <label>Last day <input type="date" name="last_day" min="2026-04-04" max="2026-11-30" value="2026-11-30"></label>
                   <label><input type="checkbox" name="times" value="08:50">08:50</label>
                   <label><input type="checkbox" name="times" value="09:50" checked>09:50</label>
-                  <p id="calculation-size" data-retrospective-size data-selection-state="work">To calculate: 1</p>
-                  <button type="submit" aria-describedby="calculation-size">Calculate and save</button>
+                  ${preview("work", "To calculate: 1")}
+                  <button type="submit" aria-describedby="calculation-size">Start calculation</button>
                 </form>`
                 }
                 </main><script src="/admin-retrospective.js" defer></script></html>`);
@@ -146,16 +176,6 @@ async function withCalculationPage(
     if (!address || typeof address === "string")
         throw new Error("Missing local HTTP test address");
     try {
-        if (answer === "network") {
-            await page.route(
-                (url) => url.pathname === `${endpoint}progress/`,
-                async (route) => {
-                    const url = new URL(route.request().url());
-                    requests.push(url.pathname + url.search);
-                    await route.abort("failed");
-                },
-            );
-        }
         await page.goto(`http://127.0.0.1:${address.port}${endpoint}${query}`);
         await run(requests, visits);
     } finally {
@@ -172,13 +192,15 @@ test("open progress refreshes in place and keeps focus on the same result link",
         await page.evaluate(() =>
             Reflect.set(window, "calculationMarker", true),
         );
-        const previous = page.getByRole("link", { name: "Previous" });
+        const previous = page.getByRole("link", {
+            name: "Show 2 more date ranges",
+        });
         await previous.focus();
         await page.clock.runFor(10_000);
         await expect(page.locator("[data-progress-summary]")).toHaveText(
             "Calculated 2",
         );
-        await expect(page.getByRole("status")).toHaveText("Calculated 2");
+        await expect(page.getByRole("status")).toBeEmpty();
         await expect(previous).toBeFocused();
         expect(
             await page.evaluate(() => Reflect.get(window, "calculationMarker")),
@@ -187,30 +209,7 @@ test("open progress refreshes in place and keeps focus on the same result link",
     });
 });
 
-test("finished progress reloads the same results once", async ({ page }) => {
-    await withCalculationPage(
-        page,
-        "open",
-        "finished",
-        async (requests, visits) => {
-            const url = page.url();
-            const navigation = page.waitForEvent("framenavigated");
-            await page.clock.runFor(10_000);
-            expect((await navigation).url()).toBe(url);
-            await expect(
-                page.locator("[data-retrospective-progress]"),
-            ).toHaveAttribute("data-state", "finished");
-            await page.clock.runFor(30_000);
-            expect(requests).toEqual([progressUrl]);
-            expect(visits).toEqual([
-                endpoint + selection,
-                endpoint + selection,
-            ]);
-        },
-    );
-});
-
-test("an open calculation pins its request to the bare address and reloads it when finished", async ({
+test("a bare address pins the open calculation through completion", async ({
     page,
 }) => {
     await withCalculationPage(
@@ -219,22 +218,22 @@ test("an open calculation pins its request to the bare address and reloads it wh
         "finished",
         async (requests, visits) => {
             const pinned = `${endpoint}?request=17`;
-            await expect(page).toHaveURL(
-                new RegExp(`${endpoint}\\?request=17$`),
-            );
+            await expect(page).toHaveURL(new URL(pinned, page.url()).href);
             await expect(page.locator("[data-retrospective-form]")).toHaveCount(
                 0,
             );
-            const navigation = page.waitForEvent("framenavigated");
             await page.clock.runFor(10_000);
-            const reloaded = new URL((await navigation).url());
-            expect(reloaded.pathname + reloaded.search).toBe(pinned);
+            await expect(
+                page.locator("[data-retrospective-form]"),
+            ).toBeVisible();
             await expect(
                 page.locator("[data-retrospective-progress]"),
             ).toHaveAttribute("data-state", "finished");
-            expect(requests).toEqual([
-                `${endpoint}progress/?request=17&page=1`,
-            ]);
+            await page.evaluate(() =>
+                window.dispatchEvent(new Event("online")),
+            );
+            await page.clock.runFor(30_000);
+            expect(requests).toEqual([`${endpoint}progress/?request=17`]);
             expect(visits).toEqual([endpoint, pinned]);
         },
         "",
@@ -266,60 +265,54 @@ test("pinning an open request updates both return addresses", async ({
     );
 });
 
-test("an unchanged progress summary is announced only once", async ({
+test("a progress milestone is announced once while ordinary updates are silent", async ({
     page,
 }) => {
-    await withCalculationPage(page, "open", "open", async (requests) => {
-        const announcement = page.getByRole("status");
-        await announcement.evaluate((region: HTMLElement) => {
-            let writes = 0;
-            const observer = new MutationObserver((records) => {
-                writes += records.length;
-                region.dataset.writes = String(writes);
+    await withCalculationPage(
+        page,
+        "open",
+        [{ heading: "Calculating", done: 3, failed: 0 }],
+        async (requests) => {
+            const announcement = page.getByRole("status");
+            await announcement.evaluate((region: HTMLElement) => {
+                let writes = 0;
+                const observer = new MutationObserver((records) => {
+                    writes += records.length;
+                    region.dataset.writes = String(writes);
+                });
+                observer.observe(region, {
+                    childList: true,
+                    characterData: true,
+                    subtree: true,
+                });
             });
-            observer.observe(region, {
-                childList: true,
-                characterData: true,
-                subtree: true,
-            });
-        });
-        const panel = page.locator("[data-retrospective-progress]");
-        await page.clock.runFor(10_000);
-        await expect(panel).toHaveAttribute("data-poll", "1");
-        await expect(announcement).toHaveText("Calculated 2");
-        await expect(announcement).toHaveAttribute("data-writes", "1");
-        await page.clock.runFor(10_000);
-        await expect(panel).toHaveAttribute("data-poll", "2");
-        expect(await announcement.getAttribute("data-writes")).toBe("1");
-        expect(requests).toEqual([progressUrl, progressUrl]);
-    });
+            const panel = page.locator("[data-retrospective-progress]");
+            await page.clock.runFor(10_000);
+            await expect(panel).toHaveAttribute("data-poll", "1");
+            await expect(announcement).toHaveText("Done: 3 of 10");
+            await expect(announcement).toHaveAttribute("data-writes", "1");
+            await page.clock.runFor(10_000);
+            await expect(panel).toHaveAttribute("data-poll", "2");
+            expect(await announcement.getAttribute("data-writes")).toBe("1");
+            expect(requests).toEqual([progressUrl, progressUrl]);
+        },
+    );
 });
 
-for (const answer of ["403", "redirect", "missing", "network"] as const) {
-    test(`an unavailable progress response keeps the last results and offers a reload (${answer})`, async ({
-        page,
-    }) => {
-        await withCalculationPage(page, "open", answer, async (requests) => {
-            await page.clock.runFor(10_000);
-            const notice = page.locator("[data-retrospective-refresh-error]");
-            await expect(notice).toBeVisible();
-            await expect(notice).toContainText(refreshError);
-            await expect(page.getByRole("status")).toHaveText(refreshError);
-            await expect(
-                page.getByRole("link", { name: reloadText }),
-            ).toBeVisible();
-            const reload = page.getByRole("link", { name: reloadText });
-            expect(
-                await reload.evaluate((link: HTMLAnchorElement) => link.href),
-            ).toBe(page.url());
-            await expect(page.locator("[data-progress-summary]")).toHaveText(
-                "Calculated 1",
-            );
-            await page.clock.runFor(30_000);
-            expect(requests).toEqual([progressUrl]);
-        });
+test("a response without a snapshot preserves the counts and starts reconnecting", async ({
+    page,
+}) => {
+    await withCalculationPage(page, "open", "missing", async (requests) => {
+        await page.clock.runFor(10_000);
+        await expect(
+            page.locator("[data-retrospective-reconnecting]"),
+        ).toHaveText("Last updated 11:30 UTC. Reconnecting.");
+        await expect(page.locator("[data-progress-summary]")).toHaveText(
+            "Calculated 1",
+        );
+        expect(requests).toEqual([progressUrl]);
     });
-}
+});
 
 for (const state of ["idle", "finished"] as const) {
     test(`${state} results send no progress requests`, async ({ page }) => {
@@ -334,12 +327,12 @@ test("choosing dates and times updates the address and the whole period link", a
     page,
 }) => {
     await withCalculationPage(page, "idle", "open", async () => {
-        await page.getByLabel("First forecast day").fill("2026-11-23");
+        await page.getByLabel("First day").fill("2026-11-23");
         const afterDateChange = new URL(page.url());
         await expect(page.locator("[data-console-language-next]")).toHaveValue(
             afterDateChange.pathname + afterDateChange.search,
         );
-        await page.getByLabel("Last forecast day").fill("2026-11-29");
+        await page.getByLabel("Last day").fill("2026-11-29");
         await page.getByLabel("08:50").check();
         await page.getByLabel("09:50").uncheck();
         const currentAddress = new URL(page.url());
@@ -348,10 +341,11 @@ test("choosing dates and times updates the address and the whole period link", a
         );
         const current = new URL(page.url()).searchParams;
         expect([...current.entries()].sort()).toEqual([
-            ["failed", "1"],
+            ["all", "1"],
             ["first_day", "2026-11-23"],
             ["last_day", "2026-11-29"],
             ["page", "2"],
+            ["reason", "missing_hours"],
             ["request", "17"],
             ["times", "08:50"],
         ]);
@@ -385,7 +379,7 @@ test("the start button disables as soon as the form is submitted", async ({
                 once: true,
             });
         });
-        const submit = page.getByRole("button", { name: "Calculate and save" });
+        const submit = page.getByRole("button", { name: "Start calculation" });
         await submit.click();
         await expect(submit).toBeDisabled();
     });
@@ -402,7 +396,9 @@ test("completion replaces the results and form in the current document", async (
             await page.evaluate(() =>
                 Reflect.set(window, "calculationMarker", true),
             );
-            const previous = page.getByRole("link", { name: "Previous" });
+            const previous = page.getByRole("link", {
+                name: "Show 2 more date ranges",
+            });
             await previous.focus();
             await page.clock.runFor(10_000);
             await expect(
@@ -455,18 +451,26 @@ test("a network failure preserves the counts and retries at increasing intervals
     await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1000));
     await page.addInitScript(() => {
         let attempts = 0;
-        const fetch = window.fetch;
-        window.fetch = (...args) => {
-            if (!String(args[0]).includes("/progress/")) return fetch(...args);
+        const fetch = window.fetch.bind(window);
+        window.fetch = (input, init) => {
+            const url =
+                typeof input === "string"
+                    ? input
+                    : input instanceof URL
+                      ? input.href
+                      : input.url;
+            if (!url.includes("/progress/")) return fetch(input, init);
             document.documentElement.dataset.attempts = String(++attempts);
-            return Promise.reject(new TypeError("Connection lost"));
+            return attempts <= 4
+                ? Promise.reject(new TypeError("Connection lost"))
+                : fetch(input, init);
         };
     });
     await withCalculationPage(page, "open", "open", async () => {
         const documentRoot = page.locator("html");
         await page.clock.runFor(10_000);
         await expect(
-            page.getByText("Last updated 11:30 UTC. Reconnecting."),
+            page.locator("[data-retrospective-reconnecting]"),
         ).toBeVisible();
         await expect(page.getByText("Now: 16 Sep 2026 · 09:50")).toBeHidden();
         await expect(page.getByText("About 45 minutes left")).toBeHidden();
@@ -486,12 +490,21 @@ test("a network failure preserves the counts and retries at increasing intervals
             );
         }
         await expect(
-            page.getByText("Progress is not refreshing."),
+            page.locator("[data-retrospective-stopped]"),
         ).toBeVisible();
+        await expect(page.getByRole("status")).toHaveText(
+            "Progress is not refreshing.",
+        );
         await page
             .getByRole("button", { name: "Refresh", exact: true })
             .click();
         await expect(documentRoot).toHaveAttribute("data-attempts", "5");
+        await expect(page.locator("[data-progress-summary]")).toHaveText(
+            "Calculated 2",
+        );
+        await expect(page.getByRole("status")).toHaveText(
+            "Progress is updating again.",
+        );
     });
 });
 
@@ -547,15 +560,18 @@ test("the read-only preview updates the selection size and hides a start with no
     page,
 }) => {
     await withCalculationPage(page, "idle", "open", async (requests) => {
-        const first = page.getByLabel("First forecast day");
-        const start = page.getByRole("button", { name: "Calculate and save" });
+        const first = page.getByLabel("First day");
+        const start = page.getByRole("button", { name: "Start calculation" });
         const size = page.locator("[data-retrospective-size]");
         await first.fill("2026-11-28");
         await expect(size).toHaveText(
             "All selected results are already saved.",
         );
         await expect(start).toBeHidden();
-        const preview = new URL(requests[0], page.url());
+        const [previewRequest] = requests;
+        if (!previewRequest)
+            throw new Error("Expected a selection preview request");
+        const preview = new URL(previewRequest, page.url());
         expect(preview.pathname).toBe(`${endpoint}preview/`);
         expect(preview.searchParams.get("first_day")).toBe("2026-11-28");
         expect(preview.searchParams.getAll("times")).toEqual(["09:50"]);
@@ -567,5 +583,110 @@ test("the read-only preview updates the selection size and hides a start with no
         await expect(start).toHaveAccessibleDescription(
             "To calculate: 3 · about 2 minutes; live work can extend this.",
         );
+    });
+});
+
+test("two consecutive readings announce a state and rising failures are coalesced", async ({
+    page,
+}) => {
+    const samples = [
+        { heading: "Paused", done: 1, failed: 1 },
+        { heading: "Paused", done: 2, failed: 2 },
+        { heading: "Paused", done: 2, failed: 3 },
+        { heading: "Calculating", done: 5, failed: 4 },
+        { heading: "Calculating", done: 8, failed: 4 },
+    ];
+    await withCalculationPage(page, "open", samples, async () => {
+        const snapshot = page.locator("[data-retrospective-progress]");
+        const announcement = page.getByRole("status");
+        await page.clock.runFor(10_000);
+        await expect(snapshot).toHaveAttribute("data-poll", "1");
+        await expect(announcement).toHaveText("Not calculated 1");
+        await page.clock.runFor(10_000);
+        await expect(snapshot).toHaveAttribute("data-poll", "2");
+        await expect(announcement).toHaveText("Paused");
+        await page.clock.fastForward(300_000);
+        await expect(snapshot).toHaveAttribute("data-poll", "3");
+        await expect(announcement).toHaveText("Not calculated 3");
+        await page.clock.runFor(10_000);
+        await expect(snapshot).toHaveAttribute("data-poll", "4");
+        await expect(announcement).toHaveText("Done: 5 of 10");
+        await page.clock.runFor(10_000);
+        await expect(snapshot).toHaveAttribute("data-poll", "5");
+        await expect(announcement).toHaveText("Calculating · Done: 8 of 10");
+    });
+});
+
+test("returning to a tab cancels the stale request and keeps a single current request", async ({
+    page,
+}) => {
+    await page.addInitScript(() => {
+        const fetch = window.fetch.bind(window);
+        let first = true;
+        window.fetch = (resource, options) => {
+            if (!first) return fetch(resource, options);
+            first = false;
+            document.documentElement.dataset.inFlight = "true";
+            return new Promise<Response>((_resolve, reject) => {
+                options?.signal?.addEventListener(
+                    "abort",
+                    () => {
+                        document.documentElement.dataset.inFlight = "false";
+                        reject(
+                            new DOMException("Refresh cancelled", "AbortError"),
+                        );
+                    },
+                    { once: true },
+                );
+            });
+        };
+    });
+    await withCalculationPage(page, "open", "open", async (requests) => {
+        await page.clock.runFor(10_000);
+        const root = page.locator("html");
+        await expect(root).toHaveAttribute("data-in-flight", "true");
+        await page.evaluate(() => {
+            for (const hidden of [true, false]) {
+                Reflect.defineProperty(document, "hidden", {
+                    value: hidden,
+                    configurable: true,
+                });
+                document.dispatchEvent(new Event("visibilitychange"));
+            }
+        });
+        await expect(root).toHaveAttribute("data-in-flight", "false");
+        await expect(
+            page.locator("[data-retrospective-progress]"),
+        ).toHaveAttribute("data-poll", "1");
+        await expect(page.getByRole("status")).toBeEmpty();
+        expect(requests).toEqual([progressUrl]);
+    });
+});
+
+test("an online event immediately recovers a failed refresh", async ({
+    page,
+}) => {
+    await page.addInitScript(() => {
+        const fetch = window.fetch.bind(window);
+        let first = true;
+        window.fetch = (resource, options) => {
+            if (!first) return fetch(resource, options);
+            first = false;
+            return Promise.resolve(new Response("", { status: 503 }));
+        };
+    });
+    await withCalculationPage(page, "open", "open", async (requests) => {
+        await page.clock.runFor(10_000);
+        await expect(
+            page.locator("[data-retrospective-reconnecting]"),
+        ).toBeVisible();
+        await page.evaluate(() => window.dispatchEvent(new Event("online")));
+        await expect(
+            page.locator("[data-retrospective-progress]"),
+        ).toHaveAttribute("data-poll", "1");
+        await expect(page.getByRole("status")).toHaveText(
+            "Progress is updating again.",
+        );
+        expect(requests).toEqual([progressUrl]);
     });
 });

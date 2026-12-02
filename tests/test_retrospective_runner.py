@@ -1,6 +1,5 @@
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, date, datetime, timedelta
-from importlib import import_module
 from itertools import chain, repeat
 from pathlib import Path
 from threading import Barrier, Event
@@ -20,13 +19,13 @@ from dramatiq.brokers.rabbitmq import RabbitmqBroker
 from dramatiq.brokers.stub import StubBroker
 
 from pyracast.background.deadlines import ACTORS
-from pyracast.db import violated_constraint
+from pyracast.db import read_snapshot, violated_constraint
 from pyracast.forecasts.models import CollectionJob, CollectionSchedule, DispatcherStatus
 from pyracast.metering.models import EpiasCollectionJob
 from pyracast.method_forecasts import retrospective_runtime
 from pyracast.method_forecasts.models import RetrospectiveUnit
-from pyracast.method_forecasts.retrospective import start_retrospective
-from pyracast.method_forecasts.retrospective_throttle import live_priority
+from pyracast.method_forecasts.retrospective import due_units, start_retrospective
+from pyracast.method_forecasts.retrospective_throttle import live_priority, update_windows
 from pyracast.method_forecasts.scheduler import dispatch_method_issues
 from pyracast.orchestration import dispatcher
 from pyracast.orchestration.delivery_health import delivery_health
@@ -612,9 +611,6 @@ def test_the_console_and_dispatcher_agree_on_the_first_due_unit(
         expected = newer.pk
     with transaction.atomic():
         assert retrospective_runtime.next_unit(sample) == expected
-    due_units = import_module("pyracast.method_forecasts.retrospective").due_units
-    from pyracast.db import read_snapshot
-
     with read_snapshot():
         head = due_units(sample).first()
     assert head is not None
@@ -628,9 +624,6 @@ def test_protected_windows_merge_and_clip_at_inclusive_bounds(
     region, _ = sibling(system)
     CollectionSchedule.objects.create(region=region, times=["09:30"], effective_from=NOW)
     sample = local_clock("2026-12-02T09:00")
-    update_windows = import_module(
-        "pyracast.method_forecasts.retrospective_throttle"
-    ).update_windows
     assert update_windows(sample, timedelta(minutes=60)) == (
         (sample, local_clock("2026-12-02T10:00")),
     )
