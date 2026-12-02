@@ -47,6 +47,8 @@ type Listed = {
 };
 export type DaysAnswer = {
     name: string;
+    today: string;
+    timezone: string;
     forecast: unknown[];
     production: unknown[];
 };
@@ -719,6 +721,8 @@ export async function writeDays(
                     ...plant,
                     name: answer.name,
                     refreshedAt: Date.now(),
+                    readOn: answer.today,
+                    timezone: answer.timezone,
                 });
                 read.done = true;
             }),

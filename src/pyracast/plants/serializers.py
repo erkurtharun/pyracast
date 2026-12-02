@@ -1,4 +1,5 @@
 from dataclasses import fields as dataclass_fields
+from datetime import time
 from typing import Any
 
 from django.db import models
@@ -19,11 +20,13 @@ from pyracast.api.serializers import (
     PlantName,
     SelectedForecastEnvelope,
     SingleChoice,
+    SingleQueryValue,
 )
 from pyracast.change_requests.models import ProductionChangeAction
-from pyracast.errors import ENTER_A_VALUE, UNEXPECTED, ErrorCode
+from pyracast.errors import ENTER_A_VALUE, UNEXPECTED, UNKNOWN_FORECAST_TIME, ErrorCode
 from pyracast.forecasts.outlook import SOURCES
 from pyracast.forecasts.selection import REQUESTED_MODES, SELECTION_RULES
+from pyracast.local_time import CLOCK_PATTERN
 from pyracast.plants.day_reason import DayReason
 from pyracast.plants.models import (
     ForecastSeries,
@@ -316,10 +319,26 @@ class ProductionQuery(InputSerializer):
     native_intervals = serializers.BooleanField(default=False)
 
 
+FORECAST_TIME_PATTERN = rf"^{CLOCK_PATTERN.pattern}(?![\s\S])"
+
+
+class ForecastTimeField(SingleQueryValue, serializers.RegexField):
+    pass
+
+
 class PerformanceQuery(InputSerializer):
     start_date = serializers.DateField(required=False)
     end_date = serializers.DateField(required=False)
     data_source = SingleChoice(choices=SOURCES, default="forecast")
+    forecast_time = ForecastTimeField(
+        FORECAST_TIME_PATTERN,
+        required=False,
+        trim_whitespace=False,
+        error_messages={"invalid": UNKNOWN_FORECAST_TIME, "blank": UNKNOWN_FORECAST_TIME},
+    )
+
+    def validate_forecast_time(self, value: str) -> time:
+        return time.fromisoformat(value)
 
 
 class IssueOutput(serializers.Serializer[Any]):
@@ -337,6 +356,7 @@ class PerformanceDay(serializers.Serializer[dict[str, Any]]):
     forecast_id = serializers.IntegerField(allow_null=True)
     calibration_id = serializers.IntegerField(allow_null=True)
     issue = IssueOutput(allow_null=True, default=None)
+    rule = serializers.ChoiceField(choices=SELECTION_RULES, allow_null=True)
     measured_energy_mwh = serializers.FloatField(allow_null=True)
     predicted_energy_mwh = serializers.FloatField(allow_null=True)
     error_mwh = serializers.FloatField(allow_null=True)
@@ -351,6 +371,8 @@ class PerformanceOutput(serializers.Serializer[dict[str, Any]]):
     end_date = serializers.DateField()
     evaluated_at = serializers.DateTimeField()
     data_source = serializers.ChoiceField(choices=SOURCES)
+    forecast_times = serializers.ListField(child=serializers.RegexField(FORECAST_TIME_PATTERN))
+    forecast_time = serializers.RegexField(FORECAST_TIME_PATTERN, allow_null=True)
     requested_days = serializers.IntegerField()
     matched_days = serializers.IntegerField()
     relative_error = serializers.FloatField(
@@ -642,5 +664,6 @@ class PlantDaysOutput(serializers.Serializer[Any]):
     plant_id = serializers.IntegerField()
     name = serializers.CharField()
     today = serializers.DateField()
+    timezone = serializers.CharField()
     forecast = ForecastDayOutput(many=True)
     production = SavedProductionDayOutput(many=True)

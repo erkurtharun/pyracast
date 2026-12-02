@@ -37,8 +37,7 @@
         "normal_capacity": "Without outage",
         "forecast": "Forecast",
         "_data_unavailable_not_zero": "— means no value.",
-        "average_power": " Average power: {power} MW.",
-        "view_intervals": "Show table"
+        "average_power": " Average power: {power} MW."
     },
     "ForecastPerformance": {
         "production_comparison": "Comparison",
@@ -52,20 +51,19 @@
         "daylight_energy_bias": "Average daily difference",
         "difference_meaning": "{direction, select, high {Forecast too high} other {Forecast too low}}",
         "_includes_provisional_reported_production_meter_boundary": "Includes EPİAŞ real-time production.",
-        "no_complete_production_and_reference_pairs_are": "No day in this date range can be compared. Choose other dates or check the actual production.",
+        "no_complete_production_and_reference_pairs_are": "No day in this date range can be compared.",
         "date": "Date",
-        "status": "Status",
         "measured_mwh": "Actual (MWh)",
         "shown_mwh": "Forecast (MWh)",
         "error_mwh": "Forecast − actual (MWh)",
         "provisional_production": "Real-time (EPİAŞ)",
-        "matched": "Compared",
         "range_limit": "Up to 90 days.",
         "daily_comparison": "Days compared ({count, number})",
         "date_range": "{start} – {end}",
         "unavailable_dates": "Days not compared ({count, number})",
         "reasons": {
             "forecast_not_available": "No forecast to compare for this day",
+            "no_forecast_at_time": "No forecast at the chosen time",
             "incomplete_or_invalid_day": "Production values are missing or not usable",
             "invalid_forecast_data": "The data to compare with cannot be used"
         },
@@ -177,9 +175,8 @@
         "forecast_time": "Forecast time",
         "automatic": "Automatic",
         "best": "Best forecast",
-        "closest": "Closest to actual",
-        "manual": "Manual",
-        "back_to_automatic": "Back to automatic"
+        "closest_recent": "Closest to actual of recent forecasts",
+        "closest_all": "Closest to actual of all forecasts"
     },
     "CsvDownload": {
         "download_csv": "Download CSV"

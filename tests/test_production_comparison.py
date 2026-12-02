@@ -261,7 +261,6 @@ def test_each_compared_day_shows_the_figure_of_the_forecast_read(
     matched = [day for day in compared["days"] if day["status"] == "matched"]
     assert compared["data_source"] == data_source
     assert len(matched) == {"forecast": 5, "satellite": 4}[data_source]
-    mode = {"forecast": {"selection_mode": "best"}, "satellite": {}}[data_source]
     for day in matched:
         shown = _get(
             client,
@@ -269,7 +268,6 @@ def test_each_compared_day_shows_the_figure_of_the_forecast_read(
             date=day["date"],
             data_source=data_source,
             resolution_minutes="60",
-            **mode,
         )
         assert day["predicted_energy_mwh"] == _figure(shown)
         assert day["calibration_id"] == shown["calibration_id"]
@@ -278,7 +276,7 @@ def test_each_compared_day_shows_the_figure_of_the_forecast_read(
         )
         assert day["provisional_production"] is False
         if data_source == "forecast":
-            assert shown["selection"]["mode"] == "best"
+            assert shown["selection"]["mode"] == "auto"
             assert day["forecast_id"] == shown["selection"]["forecast_id"]
     if data_source == "satellite":
         assert [calibrations[day["calibration_id"]] for day in matched] == [
@@ -287,6 +285,34 @@ def test_each_compared_day_shows_the_figure_of_the_forecast_read(
             "late",
             "late",
         ]
+
+
+def test_comparison_scores_the_automatic_saved_forecast(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, plant = make_plant(monkeypatch)
+    client = _client(system.member)
+    start, _ = local_day_bounds(DAY, system.binding.timezone)
+    _production(system, plant, DAY, 0)
+    older = snapshot_for(system, DAY, power_kw=0.1, collected_at=start - timedelta(hours=38))
+    recent = snapshot_for(system, DAY, power_kw=0.9, collected_at=start - timedelta(hours=12))
+    for snapshot in (older, recent):
+        publish(snapshot)
+
+    forecast = _path(system, plant, "forecast")
+    automatic = _get(client, forecast, date=DAY.isoformat(), resolution_minutes="60")
+    best = _get(
+        client, forecast, date=DAY.isoformat(), resolution_minutes="60", selection_mode="best"
+    )
+    assert automatic["selection"]["forecast_id"] == recent.pk
+    assert best["selection"]["forecast_id"] == older.pk
+
+    compared = _get(
+        client, _path(system, plant), start_date=DAY.isoformat(), end_date=DAY.isoformat()
+    )["days"][0]
+    assert compared["forecast_id"] == automatic["selection"]["forecast_id"]
+    assert compared["predicted_energy_mwh"] == _figure(automatic)
+    assert compared["rule"] == "closest_to_production"
 
 
 def test_days_that_cannot_be_compared_name_their_reason(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -485,6 +511,11 @@ def test_the_comparison_keeps_its_access_rules_and_date_range(
     assert client.get(path).status_code == 403
     client.force_login(system.member)
     assert client.get(path).json()["requested_days"] == 30
+    refused = client.get(
+        path, {"start_date": (FIRST - timedelta(days=366)).isoformat(), "end_date": day}
+    )
+    assert refused.status_code == 400
+    assert set(refused.json()["fields"]) == {"start_date"}
     for query in (
         {"start_date": "bad"},
         {"data_source": ""},

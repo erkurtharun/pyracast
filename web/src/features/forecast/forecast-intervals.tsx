@@ -63,8 +63,8 @@ export function ForecastIntervals({
             (scenarioLabel && row.affected_energy_mwh == null),
     );
     return (
-        <details className="interval-details">
-            <summary>{t("view_intervals")}</summary>
+        <details className="interval-details" open>
+            <summary>{label}</summary>
             <ScrollRegion label={label}>
                 <table className="forecast-interval-table">
                     <caption className="sr-only">{label}</caption>

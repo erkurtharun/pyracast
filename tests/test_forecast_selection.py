@@ -1,4 +1,5 @@
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, time, timedelta
+from zoneinfo import ZoneInfo
 
 import pytest
 
@@ -11,6 +12,8 @@ from pyracast.forecasts.selection import (
     live_selection,
     manual_selection,
     offers_later_fetches,
+    timed_selection,
+    update_times,
 )
 from pyracast.forecasts.sources import supplying_fetches
 
@@ -118,6 +121,41 @@ def test_a_chosen_forecast_must_be_an_option() -> None:
     assert chosen is not None
     assert (chosen.mode, chosen.rule, chosen.forecast_id) == ("manual", None, 1)
     assert manual_selection(options, 3) is None
+
+
+def test_update_times_use_day_ahead_slots_on_the_plant_clock() -> None:
+    zone = ZoneInfo("Europe/Berlin")
+    first = datetime(2026, 10, 25, 0, 50, 19, tzinfo=UTC)
+    repeated = datetime(2026, 10, 25, 1, 50, tzinfo=UTC)
+    later = datetime(2026, 10, 25, 2, 50, tzinfo=UTC)
+    options = [
+        ForecastOption(1, first, True, slot_at=first),
+        ForecastOption(2, repeated, True, slot_at=repeated),
+        ForecastOption(3, later, True, slot_at=later),
+        ForecastOption(4, later, True),
+        ForecastOption(5, later, False, slot_at=later + timedelta(hours=1)),
+    ]
+
+    assert update_times(options, zone) == (time(3, 50), time(2, 50))
+
+
+def test_a_chosen_update_time_names_the_first_matching_day_ahead_option() -> None:
+    zone = ZoneInfo("Europe/Istanbul")
+    slot = datetime(2026, 11, 7, 5, 50, tzinfo=UTC)
+    older = slot - timedelta(days=1)
+    options = (
+        ForecastOption(4, slot, False, slot_at=slot),
+        ForecastOption(3, slot + timedelta(minutes=7), True, slot_at=slot),
+        ForecastOption(2, older, True, slot_at=older),
+        ForecastOption(1, older, True),
+    )
+
+    pick = timed_selection(options, time(8, 50), zone)
+    assert (pick.mode, pick.rule, pick.forecast_id) == ("manual", None, 3)
+    assert pick.options == options
+    missing = timed_selection(options, time(0, 0), zone)
+    assert (missing.mode, missing.rule, missing.forecast_id) == ("manual", None, None)
+    assert missing.options == options
 
 
 def test_the_approval_fetch_and_fetches_before_the_previous_sunrise_are_not_day_ahead() -> None:

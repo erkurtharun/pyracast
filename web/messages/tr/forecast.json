@@ -37,8 +37,7 @@
         "normal_capacity": "Kesinti olmadan",
         "forecast": "Tahmin",
         "_data_unavailable_not_zero": "— değer olmadığını gösterir.",
-        "average_power": " Ortalama güç: {power} MW.",
-        "view_intervals": "Tabloyu göster"
+        "average_power": " Ortalama güç: {power} MW."
     },
     "ForecastPerformance": {
         "production_comparison": "Karşılaştırma",
@@ -52,20 +51,19 @@
         "daylight_energy_bias": "Ortalama günlük fark",
         "difference_meaning": "{direction, select, high {Tahmin yüksek} other {Tahmin düşük}}",
         "_includes_provisional_reported_production_meter_boundary": "EPİAŞ gerçek zamanlı üretim verisi içerir.",
-        "no_complete_production_and_reference_pairs_are": "Bu tarih aralığında karşılaştırılabilen gün yok. Başka tarihler seçin veya gerçekleşen üretimi kontrol edin.",
+        "no_complete_production_and_reference_pairs_are": "Bu tarih aralığında karşılaştırılabilen gün yok.",
         "date": "Tarih",
-        "status": "Durum",
         "measured_mwh": "Gerçekleşen (MWh)",
         "shown_mwh": "Tahmin (MWh)",
         "error_mwh": "Tahmin − gerçekleşen (MWh)",
         "provisional_production": "Gerçek zamanlı (EPİAŞ)",
-        "matched": "Karşılaştırıldı",
         "range_limit": "En fazla 90 gün.",
         "daily_comparison": "Karşılaştırılan günler ({count, number})",
         "date_range": "{start} – {end}",
         "unavailable_dates": "Karşılaştırılamayan günler ({count, number})",
         "reasons": {
             "forecast_not_available": "Bu gün için karşılaştırılacak tahmin yok",
+            "no_forecast_at_time": "Seçilen saatte tahmin yok",
             "incomplete_or_invalid_day": "Üretim değerleri eksik veya kullanılamıyor",
             "invalid_forecast_data": "Karşılaştırılacak veri kullanılamıyor"
         },
@@ -177,9 +175,8 @@
         "forecast_time": "Tahmin saati",
         "automatic": "Otomatik",
         "best": "En iyi tahmin",
-        "closest": "Gerçeğe en yakın",
-        "manual": "Manuel",
-        "back_to_automatic": "Otomatiğe dön"
+        "closest_recent": "Son tahminlerden gerçeğe en yakın",
+        "closest_all": "Tüm tahminlerden gerçeğe en yakın"
     },
     "CsvDownload": {
         "download_csv": "CSV indir"

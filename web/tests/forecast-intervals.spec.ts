@@ -27,6 +27,7 @@ async function openForecast(
         flagged?: boolean;
         mixed?: boolean;
         language?: "en" | "tr";
+        unavailable?: boolean;
         qualityFlags?: string[];
     } = {},
 ) {
@@ -41,6 +42,16 @@ async function openForecast(
         );
     }
     await page.route("**/plants/21/forecast/**", (route) => {
+        if (options.unavailable)
+            return route.fulfill({
+                json: {
+                    date: "2026-11-14",
+                    timezone: region.timezone,
+                    freshness: "missing",
+                    source_kind: "forecast",
+                    result: null,
+                },
+            });
         const resolution = Number(
             new URL(route.request().url()).searchParams.get(
                 "resolution_minutes",
@@ -159,6 +170,41 @@ async function openForecast(
 
 const panel = (page: Page) => page.locator("section.panel");
 
+for (const language of ["en", "tr"] as const) {
+    test(`the hourly forecast rows are visible on arrival in ${language}`, async ({
+        page,
+    }) => {
+        await page.setViewportSize({ width: 390, height: 844 });
+        await openForecast(page, { language });
+        const table = page.getByRole("table", {
+            name: language === "tr" ? "Saatlik değerler" : "Hourly values",
+        });
+        await expect(table).toBeVisible();
+        await expect(table.locator("tbody tr")).toHaveCount(2);
+        await expect(page.locator(".interval-details > summary")).toHaveText(
+            language === "tr" ? "Saatlik değerler" : "Hourly values",
+        );
+        await page.locator(".interval-details > summary").click();
+        await expect(table).toBeHidden();
+    });
+
+    test(`a day without a forecast has no interval table in ${language}`, async ({
+        page,
+    }) => {
+        await page.setViewportSize({ width: 390, height: 844 });
+        await openForecast(page, { language, unavailable: true });
+        await expect(
+            panel(page).getByText(
+                language === "tr"
+                    ? "Bu gün için tahmin verisi yok."
+                    : "No forecast data for this day.",
+                { exact: true },
+            ),
+        ).toBeVisible();
+        await expect(page.locator(".interval-details")).toHaveCount(0);
+    });
+}
+
 test("a Turkish mixed day stays readable on mobile with only the time and forecast columns", async ({
     page,
 }, testInfo) => {
@@ -169,7 +215,6 @@ test("a Turkish mixed day stays readable on mobile with only the time and foreca
     ).toBeVisible();
     await expect(panel(page).getByText(/^Tahmin verisi: /)).toBeVisible();
     await expect(panel(page).locator(".tag")).toHaveCount(0);
-    await page.locator(".interval-details > summary").click();
     const table = page.getByRole("table", { name: "Saatlik değerler" });
     await expect(table.getByRole("columnheader")).toHaveText([
         "Saat",
@@ -231,14 +276,12 @@ test("generation shows a mixed day with forecast columns and hides row sources i
     );
     await expect(panel(page).getByText(/^Satellite data: /)).toHaveCount(0);
     await expect(panel(page).locator(".tag")).toHaveCount(0);
-    await page.getByText("Show table", { exact: true }).click();
     const table = page.getByRole("table");
     await expect(table.getByRole("columnheader")).toHaveText([
         "Time",
         "Forecast (MWh)",
     ]);
     await page.getByLabel("Interval", { exact: true }).selectOption("30");
-    await page.getByText("Show table", { exact: true }).click();
     await expect(
         page.getByRole("table", { name: "Half-hourly values" }),
     ).toBeVisible();
@@ -285,7 +328,6 @@ test("generation intervals show energy without redundant visible power columns",
     await expect(
         page.getByRole("checkbox", { name: "Show full day", exact: true }),
     ).toBeVisible();
-    await page.getByText("Show table", { exact: true }).click();
     const table = page.getByRole("table", { name: "Hourly values" });
     await expect(table.getByRole("columnheader")).toHaveText([
         "Time",
@@ -306,7 +348,6 @@ test("generation intervals show energy without redundant visible power columns",
         page.getByRole("img", { name: "Average power (MW)", exact: true }),
     ).toBeVisible();
     await page.getByLabel("Interval", { exact: true }).selectOption("30");
-    await page.getByText("Show table", { exact: true }).click();
     const halfHourly = page.getByRole("table", { name: "Half-hourly values" });
     await expect(halfHourly.locator(".interval-value")).toHaveText([
         "1",
@@ -347,7 +388,6 @@ for (const scenario of ["outage"] as const) {
         await expect(page.locator(".chart-legend")).toHaveText(
             "Without outageWith outage",
         );
-        await page.getByText("Show table", { exact: true }).click();
         const table = page.getByRole("table");
         await expect(table.getByRole("columnheader")).toHaveText([
             "Time",
@@ -433,7 +473,6 @@ test("generation distinguishes zero from unavailable interval values and gives n
     await expect(
         page.locator(".stat", { hasText: "Daily total" }).locator("strong"),
     ).toHaveText("— MWh");
-    await page.getByText("Show table", { exact: true }).click();
     const table = page.getByRole("table");
     await expect(table.getByRole("columnheader")).toHaveText([
         "Time",

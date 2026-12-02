@@ -13,7 +13,14 @@ const plantViews = {
 } as const;
 type ViewSection = keyof typeof plantViews;
 export type PlantView<S extends ViewSection> = (typeof plantViews)[S][number];
-export type PlantAddress = { date?: string; view?: string };
+export type PlantAddress = {
+    date?: string;
+    view?: string;
+    forecast?: "best" | number;
+    start?: string;
+    end?: string;
+    time?: string;
+};
 const datedSections: readonly PlantSection[] = ["forecast", "production"];
 
 function viewsOf(section: PlantSection): readonly string[] {
@@ -39,13 +46,29 @@ export const routes = {
         tenant: number,
         site: number,
         section: PlantSection = "forecast",
-        { date, view }: PlantAddress = {},
+        { date, view, forecast, start, end, time }: PlantAddress = {},
     ) {
         const query = new URLSearchParams();
-        if (date && datedSections.includes(section)) query.set("date", date);
+        const comparison = section === "production" && view === "comparison";
+        if (date && datedSections.includes(section) && isDay(date))
+            query.set("date", date);
         const views = viewsOf(section);
         if (view && view !== views[0] && views.includes(view))
             query.set("view", view);
+        if (section === "forecast" && isForecastChoice(forecast))
+            query.set("forecast", String(forecast));
+        if (
+            comparison &&
+            start &&
+            end &&
+            isDay(start) &&
+            isDay(end) &&
+            start <= end
+        ) {
+            query.set("start", start);
+            query.set("end", end);
+            if (time !== undefined) query.set("time", time);
+        }
         const search = query.toString();
         return `${workspace(tenant)}plants/${site}/${section}/${search ? `?${search}` : ""}`;
     },
@@ -80,17 +103,46 @@ function isDay(value: string) {
     return !Number.isNaN(day.getTime()) && day.toISOString().startsWith(value);
 }
 
+function isForecastChoice(
+    value: PlantAddress["forecast"],
+): value is "best" | number {
+    return (
+        value === "best" ||
+        (value !== undefined && Number.isSafeInteger(value) && value > 0)
+    );
+}
+
 export function plantAddress(
     section: PlantSection,
     params: URLSearchParams,
 ): PlantAddress {
-    const date = params.get("date");
+    const requestedDay = params.get("date");
+    const date =
+        requestedDay && isDay(requestedDay) && datedSections.includes(section)
+            ? { date: requestedDay }
+            : {};
     const view = params.get("view");
+    if (section === "production" && view === "comparison") {
+        const start = params.get("start");
+        const end = params.get("end");
+        if (!start || !end || !isDay(start) || !isDay(end) || start > end)
+            return { ...date, view };
+        return {
+            ...date,
+            view,
+            start,
+            end,
+            time: params.get("time") ?? undefined,
+        };
+    }
+    const pick = params.get("forecast");
+    const forecast = pick === "best" ? pick : routeId(pick ?? undefined);
     return {
-        ...(date && isDay(date) && datedSections.includes(section)
-            ? { date }
-            : {}),
+        ...date,
         ...(view && viewsOf(section).includes(view) ? { view } : {}),
+        ...(section === "forecast" && isForecastChoice(forecast)
+            ? { forecast }
+            : {}),
     };
 }
 

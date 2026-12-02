@@ -1,7 +1,7 @@
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import date, datetime
-from typing import cast
+from datetime import date, datetime, time, tzinfo
+from zoneinfo import ZoneInfo
 
 from pyracast.forecasts.outlook import chosen_forecast
 from pyracast.forecasts.selection import (
@@ -13,6 +13,7 @@ from pyracast.forecasts.selection import (
     best_selection,
     day_of,
     live_selection,
+    timed_selection,
 )
 from pyracast.plants.issued_forecasts import issue_options, issues_by_id, published_series_by_day
 from pyracast.plants.models import ForecastSeries, MethodIssue, Plant
@@ -32,9 +33,13 @@ def choose(
     mode: RequestedMode,
     forecast_id: int | None,
     production_mwh: float | None,
+    at: time | None,
+    zone: tzinfo,
 ) -> ForecastSelection:
     if forecast_id is not None:
         return chosen_forecast(options, forecast_id)
+    if at is not None:
+        return timed_selection(options, at, zone)
     if day != "past":
         return live_selection(options, options[:1])
     if mode == "best":
@@ -51,6 +56,7 @@ def chosen_days(
     production: Callable[[date], float | None],
     mode: RequestedMode = "auto",
     forecast_id: int | None = None,
+    at: time | None = None,
 ) -> dict[date, Chosen]:
     method_days = [
         day
@@ -60,6 +66,7 @@ def chosen_days(
     if not method_days:
         return {}
     today = plant_today(plant, now)
+    zone = ZoneInfo(plant.region.timezone)
     available = issue_options(plant.pk, method_days, known_by=now, today=today)
     selected = {}
     for target in method_days:
@@ -72,12 +79,23 @@ def chosen_days(
                 mode=mode,
                 forecast_id=forecast_id,
                 production_mwh=production(target)
-                if day == "past" and forecast_id is None
+                if day == "past" and forecast_id is None and at is None
                 else None,
+                at=at,
+                zone=zone,
             )
-    # Every successful choice from a nonempty list names an issue.
-    ids = {target: cast(int, selection.forecast_id) for target, selection in selected.items()}
-    issues = issues_by_id(plant.pk, set(ids.values()))
+    issues = issues_by_id(
+        plant.pk,
+        {
+            selection.forecast_id
+            for selection in selected.values()
+            if selection.forecast_id is not None
+        },
+    )
     return dict.fromkeys(method_days, Chosen(None, None)) | {
-        target: Chosen(issues[ids[target]], selection) for target, selection in selected.items()
+        target: Chosen(
+            issues[selection.forecast_id] if selection.forecast_id is not None else None,
+            selection,
+        )
+        for target, selection in selected.items()
     }

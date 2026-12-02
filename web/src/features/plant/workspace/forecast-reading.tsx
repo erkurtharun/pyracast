@@ -9,20 +9,15 @@ export type ForecastQuery = {
     scope: PlantScope;
     date: string;
     resolution: 30 | 60;
-    chosenTime?: { id: number; discardAutomatic: () => void };
+    forecastId?: number;
     best?: boolean;
     poll: number | false;
 };
 
 export function useForecastRead(
-    { scope, date, resolution, chosenTime, best, poll }: ForecastQuery,
+    { scope, date, resolution, forecastId, best, poll }: ForecastQuery,
     enabled = true,
 ): Loaded<Forecast> {
-    const onInvalidRequest =
-        chosenTime &&
-        ((fields: readonly string[]) => {
-            if (fields.includes("forecast_id")) chosenTime.discardAutomatic();
-        });
     return useApiQuery(
         "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/forecast/",
         {
@@ -30,11 +25,11 @@ export function useForecastRead(
             query: {
                 date,
                 resolution_minutes: resolution,
-                forecast_id: chosenTime?.id,
+                forecast_id: forecastId,
                 selection_mode: best ? "best" : undefined,
             },
         },
-        { poll, enabled, onInvalidRequest },
+        { poll, enabled },
     );
 }
 

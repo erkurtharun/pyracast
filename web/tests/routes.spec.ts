@@ -96,6 +96,51 @@ test("a plant address keeps only a valid date and a view of its section", () => 
     ).toEqual({ view: "collection" });
 });
 
+test("forecast choices belong to Forecast and accept Best or a positive id", () => {
+    for (const forecast of ["best", 42] as const) {
+        const query = new URLSearchParams({ forecast: String(forecast) });
+        expect(plantAddress("forecast", query)).toEqual({ forecast });
+        expect(plantAddress("production", query)).toEqual({});
+        expect(routes.plant(5, 11, "forecast", { forecast })).toBe(
+            `/app/w/5/plants/11/forecast/?forecast=${forecast}`,
+        );
+    }
+    for (const forecast of ["", "0", "-1", "01", "1.5", "9007199254740992"]) {
+        expect(
+            plantAddress("forecast", new URLSearchParams({ forecast })),
+        ).toEqual({});
+    }
+    expect(routes.plant(5, 11, "forecast", { forecast: -1 })).toBe(
+        "/app/w/5/plants/11/forecast/",
+    );
+});
+
+test("Comparison keeps a time only with an ordered pair of valid dates", () => {
+    const view = "comparison";
+    const time = "08:50";
+    const address = { view, start: "2026-11-10", end: "2026-11-11", time };
+    const parse = (query: Record<string, string>) =>
+        plantAddress("production", new URLSearchParams(query));
+    expect(parse(address)).toEqual(address);
+    expect(parse({ ...address, view: "actuals" })).toEqual({ view: "actuals" });
+    expect(routes.plant(5, 11, "production", address)).toMatch(
+        /\?view=comparison&start=2026-11-10&end=2026-11-11&time=08%3A50$/,
+    );
+    const invalidRanges: Record<string, string>[] = [
+        { end: address.end },
+        { start: address.start },
+        { start: address.end, end: address.start },
+        { start: "2026-11-31", end: "2026-12-01" },
+    ];
+    for (const range of invalidRanges) {
+        const invalid = { ...range, view, time };
+        expect(parse(invalid)).toEqual({ view });
+        expect(routes.plant(5, 11, "production", invalid)).toMatch(
+            /\?view=comparison$/,
+        );
+    }
+});
+
 test("a plant view falls back to the first view of its section", () => {
     expect(plantView("production", { view: "comparison" })).toBe("comparison");
     expect(plantView("settings", {})).toBe("configuration");

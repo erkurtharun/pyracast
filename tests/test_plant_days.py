@@ -57,7 +57,7 @@ pytestmark = pytest.mark.django_db(transaction=True)
 TODAY = date(2026, 11, 9)
 FAULTS = "pyracast.forecasts.faults"
 MISSING = object()
-ANSWER = {"plant_id", "name", "today", "forecast", "production"}
+ANSWER = {"plant_id", "name", "today", "timezone", "forecast", "production"}
 FORECAST_DAY = {
     "date",
     "timezone",
@@ -281,6 +281,7 @@ def test_the_window_is_counted_in_plant_days_across_midnight(
     assert body["plant_id"] == plant.pk
     assert body["name"] == "Plant"
     assert body["today"] == today.isoformat()
+    assert body["timezone"] == "Europe/Istanbul"
     assert [day["date"] for day in body["forecast"]] == [
         (today + timedelta(days=offset)).isoformat() for offset in range(-7, 15)
     ]

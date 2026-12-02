@@ -52,7 +52,11 @@ export function ForecastSummary({
     const collected = forecastFetchedAt(forecast, result);
     const tag =
         forecast.selection?.rule === "closest_to_production"
-            ? choice("closest")
+            ? choice(
+                  forecast.selection.mode === "best"
+                      ? "closest_all"
+                      : "closest_recent",
+              )
             : undefined;
     return (
         <>
@@ -72,16 +76,16 @@ export function ForecastSummary({
                         </p>
                     )}
                     {collected && (
-                        <div className="button-group forecast-choice-label">
+                        <div className="button-group">
                             <p className="fine">
                                 {t("collected_at", {
                                     time: format.time(
                                         collected,
-                                        forecast.timezone,
+                                        plant.timezone,
                                     ),
                                 })}
                             </p>
-                            {tag && <Tag>{tag}</Tag>}
+                            {tag && <Tag phrase>{tag}</Tag>}
                         </div>
                     )}
                 </div>

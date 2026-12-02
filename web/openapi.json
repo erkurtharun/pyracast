@@ -3678,6 +3678,15 @@
                         }
                     },
                     {
+                        "in": "query",
+                        "name": "forecast_time",
+                        "schema": {
+                            "type": "string",
+                            "pattern": "^(?:[01][0-9]|2[0-3]):[0-5][0-9](?![\\s\\S])",
+                            "minLength": 1
+                        }
+                    },
+                    {
                         "in": "path",
                         "name": "plant_id",
                         "schema": {
@@ -6510,9 +6519,14 @@
                     "fetched_at": {
                         "type": "string",
                         "format": "date-time"
+                    },
+                    "slot_at": {
+                        "type": "string",
+                        "format": "date-time",
+                        "nullable": true
                     }
                 },
-                "required": ["fetched_at", "forecast_id"]
+                "required": ["fetched_at", "forecast_id", "slot_at"]
             },
             "ForecastOutput": {
                 "type": "object",
@@ -8237,6 +8251,17 @@
                         ],
                         "nullable": true
                     },
+                    "rule": {
+                        "nullable": true,
+                        "oneOf": [
+                            {
+                                "$ref": "#/components/schemas/SelectionRuleEnum"
+                            },
+                            {
+                                "$ref": "#/components/schemas/NullEnum"
+                            }
+                        ]
+                    },
                     "measured_energy_mwh": {
                         "type": "number",
                         "format": "double",
@@ -8265,18 +8290,20 @@
                     "predicted_energy_mwh",
                     "provisional_production",
                     "reason",
+                    "rule",
                     "status"
                 ]
             },
             "PerformanceDayReasonEnum": {
                 "enum": [
                     "forecast_not_available",
+                    "no_forecast_at_time",
                     "estimated_actuals_not_available",
                     "invalid_forecast_data",
                     "incomplete_or_invalid_day"
                 ],
                 "type": "string",
-                "description": "* `forecast_not_available` - Forecast Not Available\n* `estimated_actuals_not_available` - Estimated Actuals Not Available\n* `invalid_forecast_data` - Invalid Forecast Data\n* `incomplete_or_invalid_day` - Incomplete Or Invalid Day"
+                "description": "* `forecast_not_available` - Forecast Not Available\n* `no_forecast_at_time` - No Forecast At Time\n* `estimated_actuals_not_available` - Estimated Actuals Not Available\n* `invalid_forecast_data` - Invalid Forecast Data\n* `incomplete_or_invalid_day` - Incomplete Or Invalid Day"
             },
             "PerformanceDayStatusEnum": {
                 "enum": ["matched", "missing"],
@@ -8310,6 +8337,18 @@
                     },
                     "data_source": {
                         "$ref": "#/components/schemas/DataSourceEnum"
+                    },
+                    "forecast_times": {
+                        "type": "array",
+                        "items": {
+                            "type": "string",
+                            "pattern": "^(?:[01][0-9]|2[0-3]):[0-5][0-9](?![\\s\\S])"
+                        }
+                    },
+                    "forecast_time": {
+                        "type": "string",
+                        "nullable": true,
+                        "pattern": "^(?:[01][0-9]|2[0-3]):[0-5][0-9](?![\\s\\S])"
                     },
                     "requested_days": {
                         "type": "integer"
@@ -8348,6 +8387,8 @@
                     "days",
                     "end_date",
                     "evaluated_at",
+                    "forecast_time",
+                    "forecast_times",
                     "matched_days",
                     "plant_id",
                     "relative_error",
@@ -8384,6 +8425,9 @@
                         "type": "string",
                         "format": "date"
                     },
+                    "timezone": {
+                        "type": "string"
+                    },
                     "forecast": {
                         "type": "array",
                         "items": {
@@ -8402,6 +8446,7 @@
                     "name",
                     "plant_id",
                     "production",
+                    "timezone",
                     "today"
                 ]
             },

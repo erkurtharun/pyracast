@@ -149,6 +149,8 @@ CUSTOMER_FIELDS = {
     "forecast_complete",
     "forecast_id",
     "forecast_status",
+    "forecast_time",
+    "forecast_times",
     "former_member",
     "freshness",
     "ghi_wm2",

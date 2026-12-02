@@ -1,6 +1,6 @@
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date, datetime, time, tzinfo
 from typing import Any, Literal, get_args
 
 type Day = Literal["past", "today", "future"]
@@ -20,6 +20,7 @@ class ForecastOption:
     fetched_at: datetime
     day_ahead: bool = False
     total_mwh: float | None = None
+    slot_at: datetime | None = None
 
 
 @dataclass(frozen=True)
@@ -109,6 +110,26 @@ def manual_selection(
 ) -> ForecastSelection | None:
     if all(option.forecast_id != forecast_id for option in options):
         return None
+    return ForecastSelection("manual", None, forecast_id, options)
+
+
+def update_time(option: ForecastOption, zone: tzinfo) -> time | None:
+    if not option.day_ahead or option.slot_at is None:
+        return None
+    return option.slot_at.astimezone(zone).time().replace(second=0, microsecond=0, fold=0)
+
+
+def update_times(options: Iterable[ForecastOption], zone: tzinfo) -> tuple[time, ...]:
+    clocks = {clock for option in options if (clock := update_time(option, zone)) is not None}
+    return tuple(sorted(clocks, reverse=True))
+
+
+def timed_selection(
+    options: tuple[ForecastOption, ...], at: time, zone: tzinfo
+) -> ForecastSelection:
+    forecast_id = next(
+        (option.forecast_id for option in options if update_time(option, zone) == at), None
+    )
     return ForecastSelection("manual", None, forecast_id, options)
 
 

@@ -2,13 +2,14 @@ import { expect, test } from "./support/test";
 import { mockApi, region } from "./support/workspace";
 import type { Page } from "@playwright/test";
 
-function forecastRead(page: Page) {
+function forecastRead(page: Page, id?: string | null) {
     return page.waitForResponse((response) => {
         const url = new URL(response.url());
         return (
             url.pathname ===
                 `/api/tenants/1/regions/${region.id}/plants/21/forecast/` &&
-            url.searchParams.get("date") === "2026-11-14"
+            url.searchParams.get("date") === "2026-11-14" &&
+            (id === undefined || url.searchParams.get("forecast_id") === id)
         );
     });
 }
@@ -63,7 +64,7 @@ async function openToday(page: Page, start = "2026-11-14T20:59:40Z") {
                     ? {
                           version: "open-blend-v2",
                           slot_at: methodAt,
-                          issued_at: methodAt,
+                          issued_at: laterAt,
                       }
                     : null,
                 selection: {
@@ -73,7 +74,13 @@ async function openToday(page: Page, start = "2026-11-14T20:59:40Z") {
                     options: past
                         ? [{ forecast_id: 1, fetched_at: savedAt }]
                         : [
-                              { forecast_id: 2, fetched_at: latestAt },
+                              {
+                                  forecast_id: 2,
+                                  fetched_at: laterAt,
+                                  slot_at: day.methodPublished
+                                      ? methodAt
+                                      : null,
+                              },
                               { forecast_id: 1, fetched_at: savedAt },
                           ],
                 },
@@ -143,19 +150,13 @@ test("after midnight the day keeps a forecast saved before its sunrise", async (
 
     await endTheDay(page, day);
     await expect(dataLine).toHaveText(`Forecast data: ${plantTime(savedAt)}`);
-    await expect(times.locator("option")).toHaveText([
-        "Automatic",
-        "Best forecast",
-        plantTime(savedAt),
-    ]);
+    await expect(times).toHaveCount(0);
     await expect(page.getByLabel("Forecast date")).toHaveValue("2026-11-14");
-    await expect(times).toHaveValue("");
     await expect(generation).toContainText("230");
     await expect(
         panel.getByRole("heading", { name: "Generation forecast" }),
     ).toBeVisible();
     await expect(panel.getByText(/^Satellite data: /)).toHaveCount(0);
-    await page.getByText("Show table", { exact: true }).click();
     await expect(
         page.getByRole("table", { name: "Hourly values" }),
     ).toBeVisible();
@@ -164,33 +165,37 @@ test("after midnight the day keeps a forecast saved before its sunrise", async (
 test("a publication that reuses the chosen id at another time returns to Automatic", async ({
     page,
 }) => {
-    const { day, controls, times, dataLine } = await openToday(
+    const { day, times, dataLine } = await openToday(
         page,
         "2026-11-14T19:00:00Z",
     );
-    const manual = controls.getByText("Manual", { exact: true });
     const chosen = forecastRead(page);
     await times.selectOption("2");
     expect(new URL((await chosen).url()).searchParams.get("forecast_id")).toBe(
         "2",
     );
-    await expect(manual).toBeVisible();
+    await expect(times).toHaveValue("2");
+    await expect(times.locator("option:checked")).toHaveText(
+        plantTime(laterAt),
+    );
     await expect(dataLine).toHaveText(`Forecast data: ${plantTime(laterAt)}`);
 
     const methodDataLine = `Forecast data: ${plantTime(methodAt)}`;
     const display = await page.evaluateHandle((line) => {
-        const observed = { showedOtherTimeAsManual: false };
+        const observed = { showedOtherTimeForChoice: false };
         const observer = new MutationObserver(() => {
             if (
-                document.querySelector(".forecast-controls .tag")
-                    ?.textContent === "Manual" &&
+                document.querySelector<HTMLSelectElement>(
+                    ".forecast-controls select:has(option[value='2'])",
+                )?.value === "2" &&
                 document
                     .querySelector("section.panel")
                     ?.textContent?.includes(line)
             )
-                observed.showedOtherTimeAsManual = true;
+                observed.showedOtherTimeForChoice = true;
         });
         observer.observe(document.body, {
+            attributes: true,
             childList: true,
             characterData: true,
             subtree: true,
@@ -200,6 +205,7 @@ test("a publication that reuses the chosen id at another time returns to Automat
 
     await page.clock.pauseAt(new Date("2026-11-14T19:00:10Z"));
     day.methodPublished = true;
+    const automatic = forecastRead(page, null);
     const polled = await pollOnce(page);
     expect(new URL(polled.url()).searchParams.get("forecast_id")).toBe("2");
     expect(polled.status()).toBe(200);
@@ -207,17 +213,18 @@ test("a publication that reuses the chosen id at another time returns to Automat
 
     await expect(times).toHaveValue("");
     await expect(times.locator("option:checked")).toHaveText("Automatic");
-    await expect(manual).toHaveCount(0);
+    await expect(page).toHaveURL(/date=2026-11-14$/);
     await expect(dataLine).toHaveText(methodDataLine);
+    expect((await automatic).status()).toBe(200);
     const resolution = forecastRead(page);
     await page.getByLabel("Interval").selectOption("30");
     const refreshed = new URL((await resolution).url());
     expect(refreshed.searchParams.get("resolution_minutes")).toBe("30");
     expect(refreshed.searchParams.has("forecast_id")).toBe(false);
     await expect(dataLine).toHaveText(methodDataLine);
-    await expect(manual).toHaveCount(0);
+    await expect(times).toHaveValue("");
     expect(await display.jsonValue()).toEqual({
-        showedOtherTimeAsManual: false,
+        showedOtherTimeForChoice: false,
     });
 });
 
@@ -229,22 +236,27 @@ test("a time chosen today that is refused after midnight shows the automatic for
     const chosen = forecastRead(page);
     await times.selectOption("2");
     await chosen;
-    await expect(controls.getByText("Manual", { exact: true })).toBeVisible();
+    await expect(times).toHaveValue("2");
+    await expect(times.locator("option:checked")).toHaveText(
+        plantTime(laterAt),
+    );
+    await expect(page).toHaveURL(/forecast=2/);
     await expect(generation).toContainText("237.77 MWh");
 
     await endTheDay(page, day);
     await expect(generation).toContainText("230");
     await expect(dataLine).toHaveText(`Forecast data: ${plantTime(savedAt)}`);
-    await expect(times).toHaveValue("");
-    await expect(times.locator("option:checked")).toHaveText("Automatic");
+    await expect(times).toHaveCount(0);
+    await expect
+        .poll(() => new URL(page.url()).searchParams.has("forecast"))
+        .toBe(false);
     await expect(controls.locator(".tag")).toHaveCount(0);
     const resolution = forecastRead(page);
     await page.getByLabel("Interval").selectOption("30");
     const refreshed = new URL((await resolution).url());
     expect(refreshed.searchParams.has("forecast_id")).toBe(false);
-    await expect(times.locator("option:checked")).toHaveText("Automatic");
+    await expect(times).toHaveCount(0);
     await expect(panel).not.toContainText("237.77");
-    await page.getByText("Show table", { exact: true }).click();
     await expect(
         page.getByRole("table", { name: "Hourly values" }),
     ).not.toContainText("237.77");

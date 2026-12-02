@@ -173,7 +173,7 @@ export function performanceExport(
         "start_date" | "end_date"
     > & { days: readonly Day[] },
     file: string,
-    tag?: string,
+    { mode, time }: { mode?: string; time?: string } = {},
 ): CsvExport {
     return table<Day>(
         plantFilename(
@@ -181,7 +181,7 @@ export function performanceExport(
             file,
             performance.start_date,
             performance.end_date,
-            tag ? asciiSlug(tag) : "",
+            time ? `T${time.replace(":", "")}` : mode ? asciiSlug(mode) : "",
         ),
         [
             plantColumn(plant),
@@ -206,7 +206,7 @@ export function performanceExport(
                 "forecast_time",
                 (day) =>
                     day.status === "matched"
-                        ? plantTimestamp(day.issue?.issued_at, plant.timezone)
+                        ? plantTimestamp(day.issue?.slot_at, plant.timezone)
                         : null,
             ],
             ["forecast_difference_mwh", (day) => day.error_mwh],

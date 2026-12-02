@@ -112,21 +112,23 @@ test("a customer manages one plant site through the real API", async ({
         const panel = page
             .locator("section.panel")
             .filter({ has: page.getByText(shownDay(date), { exact: true }) });
-        const toggle = panel.getByText("Show table", { exact: true });
-        await toggle.click();
+        const toggle = panel
+            .locator(".interval-details > summary")
+            .filter({ hasText: name });
         await expect(
             panel.getByRole("table", { name }).getByRole("row"),
         ).toHaveCount(rows + 1);
         await toggle.click();
+        await expect(panel.getByRole("table", { name })).toHaveCount(0);
     }
     await expectTableRows(process.env.BROWSER_DATE!, "Hourly values", 12);
-    await page.getByText("Show table", { exact: true }).click();
+    await page.locator(".interval-details > summary").click();
     await expect(
         page
             .getByRole("table", { name: "Hourly values" })
             .getByRole("columnheader"),
     ).toHaveText(["Time", "Forecast (MWh)"]);
-    await page.getByText("Show table", { exact: true }).click();
+    await page.locator(".interval-details > summary").click();
     async function daylightForecast(resolution: 30 | 60) {
         const response = await page.request.get(`${plantUrl}forecast/`, {
             params: {

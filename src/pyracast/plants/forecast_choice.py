@@ -66,7 +66,7 @@ def forecast_outlook(
         past = (
             best_forecast(forecasts, production)
             if mode == "best"
-            else _past_day(forecasts, automatic_selection(forecasts.options, production))
+            else automatic_past_day(forecasts, production)
         )
         # A day whose every saved forecast is unreadable is refused, never shown without one.
         if past.shown is DayReason.INVALID_FORECAST_DATA:
@@ -85,6 +85,10 @@ def forecast_outlook(
 
 def best_forecast(forecasts: DayForecasts, production_mwh: float | None) -> PastDayForecast:
     return _past_day(forecasts, best_selection(forecasts.options, production_mwh))
+
+
+def automatic_past_day(forecasts: DayForecasts, production_mwh: float | None) -> PastDayForecast:
+    return _past_day(forecasts, automatic_selection(forecasts.options, production_mwh))
 
 
 def _past_day(forecasts: DayForecasts, selection: ForecastSelection) -> PastDayForecast:

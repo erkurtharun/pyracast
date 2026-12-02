@@ -867,7 +867,6 @@ test("forecast crops edge zeros, retains gaps and downloads the full safe CSV", 
     await page
         .getByRole("button", { name: /East array|Antalya solar park/ })
         .click();
-    await page.getByText("Show table", { exact: true }).click();
     const table = page.getByRole("table");
     await expect(table.getByRole("row")).toHaveCount(4);
     await expect(table.getByRole("cell", { name: /^07:00–/ })).toBeVisible();
@@ -939,7 +938,6 @@ test("all-zero forecasts keep known zero values visible", async ({ page }) => {
     await page
         .getByRole("button", { name: /East array|Antalya solar park/ })
         .click();
-    await page.getByText("Show table", { exact: true }).click();
     await expect(
         page.getByRole("table").getByRole("cell", {
             name: "0 Average power: 0.00 MW.",
@@ -1141,7 +1139,6 @@ test("mock contract: follows tenant pagination and keeps missing intervals visib
     );
     await expect(page.getByText(/^Forecast data: /)).toBeVisible();
     await expect(page.getByText(/synthetic fixture/)).toHaveCount(0);
-    await page.getByText("Show table", { exact: true }).click();
     await expect(
         page.getByRole("cell", {
             name: "0.5 Average power: 1.00 MW.",
@@ -1215,7 +1212,7 @@ test("performance hides stale CSV while a selected range is loading", async ({
     await csv.click();
     const exported = await download;
     expect(exported.suggestedFilename()).toBe(
-        "pyracast-east-array-2026-11-01-2026-11-02-comparison.csv",
+        "pyracast-east-array-2026-11-01-2026-11-02-automatic-comparison.csv",
     );
     const parsed = Papa.parse<Record<string, string>>(
         await readFile(await exported.path(), "utf8"),

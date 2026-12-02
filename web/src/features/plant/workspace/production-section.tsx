@@ -24,10 +24,12 @@ export function ProductionSection({
     timezone,
     configurationId,
     view,
-    day,
+    address,
     baseDay,
     leaving,
     show,
+    replaceCurrent,
+    navigationPending,
     keep,
     onSaved,
 }: {
@@ -35,14 +37,17 @@ export function ProductionSection({
     timezone: string;
     configurationId: number | undefined;
     view: PlantView<"production">;
-    day: string | undefined;
+    address: PlantAddress;
     baseDay: string | undefined;
     leaving: boolean;
     show: (next: PlantAddress) => void;
+    replaceCurrent: (next: PlantAddress) => boolean;
+    navigationPending: boolean;
     keep: (next: PlantAddress) => void;
     onSaved: () => Promise<unknown>;
 }) {
     const t = useTranslations("PlantWorkspace");
+    const day = address.date;
     const [history, setHistory] = useState<ShownDay | null>(null);
     const [shown, setShown] = useState({ configurationId, view, day });
     const [discarded, setDiscarded] = useState<string | null>(null);
@@ -82,6 +87,10 @@ export function ProductionSection({
                         key={configurationId}
                         scope={scope}
                         timezone={timezone}
+                        address={address}
+                        show={show}
+                        replaceCurrent={replaceCurrent}
+                        navigationPending={navigationPending}
                     />
                 ) : (
                     <ProductionHistory

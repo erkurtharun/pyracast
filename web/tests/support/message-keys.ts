@@ -252,7 +252,13 @@ export type Producers = Readonly<Record<string, readonly Producer[]>>;
 
 // Each code family's producers, from the repository root; a code no producer yields labels nothing.
 const PRODUCERS: Producers = {
-    "ForecastPerformance.reasons": ["src/pyracast/plants/performance.py"],
+    "ForecastPerformance.reasons": [
+        {
+            module: "src/pyracast/plants/performance.py",
+            enumeration: "DayReason",
+            definedIn: "src/pyracast/plants/day_reason.py",
+        },
+    ],
     "Outages.proposalReasons": [
         {
             module: "src/pyracast/change_requests/policy.py",

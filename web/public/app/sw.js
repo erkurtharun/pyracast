@@ -65,7 +65,8 @@ const TEXTS = {
         previous: "Previous saved day",
         next: "Next saved day",
         forecastData: (time) => `Forecast data: ${time}`,
-        closest: "Closest to actual",
+        closest: "Closest to actual of recent forecasts",
+        checkOnline: "Connect to the internet to check this day's forecast.",
         forecastOverdue: "Newer forecast data was not available.",
         reasons: {
             configuration_unavailable: "No configuration for this day.",
@@ -140,7 +141,9 @@ const TEXTS = {
         previous: "Önceki kayıtlı gün",
         next: "Sonraki kayıtlı gün",
         forecastData: (time) => `Tahmin verisi: ${time}`,
-        closest: "Gerçeğe en yakın",
+        closest: "Son tahminlerden gerçeğe en yakın",
+        checkOnline:
+            "Bu günün tahminini kontrol etmek için internete bağlanın.",
         forecastOverdue: "Daha yeni tahmin verisi alınamadı.",
         reasons: {
             configuration_unavailable: "Bu güne ait yapılandırma yok.",
@@ -388,6 +391,7 @@ function removalOf(copy, address) {
 
 function addressOf(url) {
     const date = url.searchParams.get("date");
+    const forecast = url.searchParams.get("forecast");
     const plant = url.pathname.match(
         /^\/app\/w\/([1-9]\d*)\/plants\/([1-9]\d*)(?=\/|$)(?:\/([^/]*))?/,
     );
@@ -398,6 +402,11 @@ function addressOf(url) {
             tenant,
             site,
             kind: plant[3] === "production" ? "production" : "forecast",
+            forecast:
+                forecast === "best" ||
+                (forecast !== null &&
+                    /^[1-9]\d*$/.test(forecast) &&
+                    isId(Number(forecast))),
             date: isDate(date) ? date : undefined,
         };
     return {
@@ -701,18 +710,23 @@ function holderOf(value) {
 }
 
 function plantOf(value, key) {
-    return matches(value, {
-        tenant: isId,
-        site: isId,
-        plant: isId,
-        name: isText,
-        workspace: isText,
-        openedAt: orNull(isTime),
-        attemptedAt: orNull(isTime),
-        refreshedAt: orNull(isTime),
-    }) && sameKey(key, [value.tenant, value.site, value.plant])
+    if (
+        !matches(value, {
+            tenant: isId,
+            site: isId,
+            plant: isId,
+            name: isText,
+            workspace: isText,
+            openedAt: orNull(isTime),
+            attemptedAt: orNull(isTime),
+            refreshedAt: orNull(isTime),
+        }) ||
+        !sameKey(key, [value.tenant, value.site, value.plant])
+    )
+        return undefined;
+    return isDate(value.readOn) && isZone(value.timezone)
         ? value
-        : undefined;
+        : { ...value, readOn: null, timezone: null };
 }
 
 const rowsOf = (check, figured) => (rows) =>
@@ -949,10 +963,10 @@ function confirmation(text, token) {
 `;
 }
 
-function chosenDay(days, address, now) {
+function chosenDay(days, address, now, timezone) {
     if (address.date) return days.find((day) => day.date === address.date);
     if (days.length === 0) return undefined;
-    const zone = days.at(-1).timezone;
+    const zone = timezone ?? days.at(-1).timezone;
     const target = plantDay(zone, address.kind === "forecast" ? 1 : -1, now);
     return (
         days.find((day) => day.date === target) ??
@@ -969,7 +983,7 @@ function plantDay(timeZone, offset, now) {
 function plantPage(language, plant, address, days, format) {
     const text = TEXTS[language];
     const { kind } = address;
-    const day = chosenDay(days, address, format.now);
+    const day = chosenDay(days, address, format.now, plant.timezone);
     const index = day ? days.indexOf(day) : -1;
     const neighbours = [
         index > 0 &&
@@ -983,13 +997,16 @@ function plantPage(language, plant, address, days, format) {
             ? `<span aria-current="page">${escape(text.kinds[view])}</span>`
             : link(plantLink(plant, view), text.kinds[view]),
     );
-    const content = day
-        ? kind === "forecast"
-            ? forecastDay(text, plant, day, format, language)
-            : productionDay(text, plant, day, format, language)
-        : days.length > 0
-          ? heldDays(text, plant, kind, days, format)
-          : `<p>${escape(text.noDays)}</p>\n`;
+    const content =
+        kind === "forecast" && address.forecast
+            ? forecastMark(text.checkOnline)
+            : day
+              ? kind === "forecast"
+                  ? forecastDay(text, plant, day, format, language)
+                  : productionDay(text, plant, day, format, language)
+              : days.length > 0
+                ? heldDays(text, plant, kind, days, format)
+                : `<p>${escape(text.noDays)}</p>\n`;
     return `<!doctype html>
 <html lang="${language}">
 <head>
@@ -1082,21 +1099,27 @@ ${partial ? `<small>${escape(text.partial)}</small>` : ""}</p>
 `;
 }
 
+function forecastMark(message) {
+    return `<p class="mark">${escape(message)}</p>`;
+}
+
 function forecastDay(text, plant, day, format, language) {
+    const zone = plant.timezone ?? day.timezone;
+    const past = day.date < localDate(zone)(format.now);
     if (day.unavailable_reason !== null) {
-        return `<p class="mark">${escape(label(text.reasons, day.unavailable_reason))}</p>`;
+        const checked = plant.readOn !== null && plant.readOn > day.date;
+        return forecastMark(
+            past && !checked
+                ? text.checkOnline
+                : label(text.reasons, day.unavailable_reason),
+        );
     }
-    const dateOf = localDate(day.timezone);
-    if (
-        day.date < dateOf(format.now) &&
-        dateOf(Date.parse(day.issue.issued_at)) >= day.date
-    ) {
-        return `<p class="mark">${escape(text.reasons.forecast_unavailable)}</p>`;
-    }
+    if (past && day.freshness !== "archived")
+        return forecastMark(text.checkOnline);
     const time = new Intl.DateTimeFormat(language, {
         ...DATE_TIME,
-        timeZone: day.timezone,
-    }).format(new Date(day.issue.issued_at));
+        timeZone: zone,
+    }).format(new Date(day.issue.slot_at));
     const notes = [
         day.stale_reason !== null ? text.forecastOverdue : "",
         day.affected && day.affected.status !== "estimated"
@@ -1137,7 +1160,7 @@ ${affected ? total(text, text.affectedTotal, affected.total_mwh, affected.partia
 }
 
 function table(text, head, rows) {
-    return `<details class="interval-values">
+    return `<details class="interval-values" open>
 <summary>${escape(text.intervalValues)}</summary>
 <div class="table" role="region" aria-label="${escape(text.intervals)}" tabindex="0">
 <table>

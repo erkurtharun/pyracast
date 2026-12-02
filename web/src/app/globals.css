@@ -607,7 +607,7 @@ main#main {
     border-color: var(--amber-220);
     color: var(--amber-755);
 }
-.forecast-choice-label .tag {
+.tag-phrase {
     text-transform: none;
 }
 .tag-danger {
@@ -876,14 +876,19 @@ fieldset {
 }
 .forecast-time {
     display: flex;
-    align-items: end;
-    flex-wrap: wrap;
-    gap: var(--space-2);
     min-width: 0;
+    width: min(240px, 100%);
 }
-.forecast-time .tag {
-    margin-bottom: var(--space-2-5);
-    text-transform: none;
+@media (width < 600px) {
+    .forecast-time {
+        width: 100%;
+    }
+}
+.forecast-time > .field {
+    width: 100%;
+}
+.comparison-time {
+    margin-bottom: var(--space-4-5);
 }
 .archive-date-nav {
     display: flex;
@@ -1293,6 +1298,22 @@ details details {
 }
 .forecast-interval-table .interval-value {
     white-space: nowrap;
+}
+.comparison-values {
+    min-width: 0;
+    table-layout: fixed;
+}
+.comparison-values th,
+.comparison-values td {
+    padding-inline: var(--space-2-5);
+    white-space: normal;
+    overflow-wrap: anywhere;
+    text-align: right;
+}
+.comparison-values th:first-child,
+.comparison-values td:first-child {
+    width: 31%;
+    text-align: left;
 }
 .production-table th,
 .production-table td {

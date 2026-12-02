@@ -15,25 +15,25 @@ import {
 
 const labels = {
     en: {
-        closest: "Closest to actual",
-        best: "Best forecast",
+        closest: "Closest to actual of recent forecasts",
+        best: "Closest to actual of all forecasts",
         time: "Forecast time",
         data: "Forecast data:",
         download: "Download CSV",
-        forecastFile: "-closest-to-actual-generation.csv",
-        comparisonFile: "-best-forecast-comparison.csv",
-        plainComparisonFile: "-2026-11-11-comparison.csv",
+        forecastFile: "-closest-to-actual-of-recent-forecasts-generation.csv",
+        bestFile: "-closest-to-actual-of-all-forecasts-generation.csv",
+        comparisonFile: "-automatic-comparison.csv",
         comparison: "Comparison",
     },
     tr: {
-        closest: "Gerçeğe en yakın",
-        best: "En iyi tahmin",
+        closest: "Son tahminlerden gerçeğe en yakın",
+        best: "Tüm tahminlerden gerçeğe en yakın",
         time: "Tahmin saati",
         data: "Tahmin verisi:",
         download: "CSV indir",
-        forecastFile: "-gercege-en-yakin-uretim.csv",
-        comparisonFile: "-en-iyi-tahmin-karsilastirma.csv",
-        plainComparisonFile: "-2026-11-11-karsilastirma.csv",
+        forecastFile: "-son-tahminlerden-gercege-en-yakin-uretim.csv",
+        bestFile: "-tum-tahminlerden-gercege-en-yakin-uretim.csv",
+        comparisonFile: "-otomatik-karsilastirma.csv",
         comparison: "Karşılaştırma",
     },
 };
@@ -105,6 +105,12 @@ for (const language of ["en", "tr"] as const) {
                                     {
                                         forecast_id: 1,
                                         fetched_at: forecastIssue.issued_at,
+                                        slot_at: forecastIssue.slot_at,
+                                    },
+                                    {
+                                        forecast_id: 2,
+                                        fetched_at: "2026-11-10T05:57:00Z",
+                                        slot_at: "2026-11-10T05:50:00Z",
                                     },
                                 ],
                             },
@@ -129,15 +135,23 @@ for (const language of ["en", "tr"] as const) {
                 await expect(
                     panel.getByText(new RegExp(`^${words.data}`)),
                 ).toBeVisible();
-                const tag = panel.getByText(words.closest, { exact: true });
+                const tag = panel.getByText(
+                    mode === "best" ? words.best : words.closest,
+                    { exact: true },
+                );
                 if (mode === "auto" || mode === "best") {
                     await expect.soft(tag).toBeVisible();
+                    expect(await tag.innerText()).toBe(
+                        mode === "best" ? words.best : words.closest,
+                    );
                     const file = page.waitForEvent("download");
                     await panel
                         .getByRole("button", { name: words.download })
                         .click();
                     expect((await file).suggestedFilename()).toMatch(
-                        new RegExp(`${words.forecastFile}$`),
+                        new RegExp(
+                            `${mode === "best" ? words.bestFile : words.forecastFile}$`,
+                        ),
                     );
                 } else {
                     await expect(tag).toHaveCount(0);
@@ -145,30 +159,23 @@ for (const language of ["en", "tr"] as const) {
                 await assertNoOverflow(page);
             });
         }
-        for (const scored of [true, false]) {
-            test(`Comparison with ${scored ? "a" : "no"} scored issue labels the file for an ${role} in ${language}`, async ({
+        for (const allClosest of [true, false]) {
+            test(`Comparison with ${allClosest ? "only closest picks" : "mixed picks"} labels the file for an ${role} in ${language}`, async ({
                 page,
             }) => {
                 await openWorkspace(page, language, role);
                 await page.route("**/plants/21/performance/**", (route) => {
                     const answer = methodComparison();
                     return route.fulfill({
-                        json: scored
+                        json: allClosest
                             ? answer
                             : {
                                   ...answer,
-                                  matched_days: 1,
-                                  relative_error: 0,
-                                  daily_mae_mwh: 0,
-                                  daily_bias_mwh: 0,
                                   days: answer.days?.map((day) =>
                                       day.date === methodDate
                                           ? {
                                                 ...day,
-                                                status: "missing",
-                                                reason: "incomplete_or_invalid_day",
-                                                measured_energy_mwh: null,
-                                                error_mwh: null,
+                                                rule: "latest",
                                             }
                                           : day,
                                   ),
@@ -183,17 +190,23 @@ for (const language of ["en", "tr"] as const) {
                     }),
                 });
                 await expect(panel.locator(".stats").first()).toBeVisible();
-                const tag = panel.getByText(words.best, { exact: true });
-                if (scored) await expect.soft(tag).toBeVisible();
-                else await expect(tag).toHaveCount(0);
+                const tag = panel
+                    .getByRole("heading", {
+                        name: words.comparison,
+                        exact: true,
+                    })
+                    .locator("..")
+                    .getByText(words.closest, { exact: true });
+                if (allClosest) {
+                    await expect.soft(tag).toBeVisible();
+                    expect(await tag.innerText()).toBe(words.closest);
+                } else await expect(tag).toHaveCount(0);
                 const file = page.waitForEvent("download");
                 await panel
                     .getByRole("button", { name: words.download })
                     .click();
                 expect((await file).suggestedFilename()).toMatch(
-                    new RegExp(
-                        `${scored ? words.comparisonFile : words.plainComparisonFile}$`,
-                    ),
+                    new RegExp(`${words.comparisonFile}$`),
                 );
                 await assertNoOverflow(page);
             });

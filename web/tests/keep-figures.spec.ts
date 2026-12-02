@@ -390,6 +390,8 @@ test("a person who opens a workspace has its plant and figures kept without any 
             name: "East array",
             workspace: "Sunfield Energy",
             openedAt: null,
+            readOn: "2026-11-10",
+            timezone: "Europe/Istanbul",
         }),
     ]);
     await expectNoRemovedTexts(page);

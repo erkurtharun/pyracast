@@ -54,7 +54,6 @@ test("partial generation explains hidden missing hours", async ({ page }) => {
             name: "Show full day",
         })
         .check();
-    await page.getByText("Show table", { exact: true }).click();
     const missing = page.getByRole("row").filter({ hasText: "00:00–03:30" });
     await expect(
         missing.getByRole("cell", { name: "00:00–03:30", exact: true }),
@@ -129,7 +128,6 @@ for (const width of [320, 390]) {
             }),
         ).toBeVisible();
         await expect(page.locator("section.panel .tag")).toHaveCount(0);
-        await page.getByText("Show table", { exact: true }).click();
         await expect(page.getByRole("cell", { name: /^07:00–/ })).toBeVisible();
         await expect(page.getByRole("cell", { name: /^10:30–/ })).toBeVisible();
         await expect(page.getByText(/^Forecast update /)).toHaveCount(0);
@@ -289,7 +287,6 @@ for (const state of [
         await expect(
             page.getByRole("img", { name: "Average power (MW)", exact: true }),
         ).toBeVisible();
-        await page.getByText("Show table", { exact: true }).click();
         await expect(page.getByRole("columnheader")).toHaveCount(2);
         await expect(
             page.getByRole("table").locator(".interval-value"),

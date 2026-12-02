@@ -26,8 +26,20 @@ const SETTING = "Open figures without a connection";
 
 type Served = { answer: object };
 
+function archivedDays(total?: number, date?: string) {
+    const answer = daysAnswer(total, date);
+    return {
+        ...answer,
+        today: "2026-11-13",
+        forecast: answer.forecast.map((day) => ({
+            ...day,
+            freshness: "archived",
+        })),
+    };
+}
+
 function daysWithDaylight() {
-    const answer = daysAnswer();
+    const answer = archivedDays();
     const hour = 3_600_000;
     const start = Date.parse("2026-11-11T00:00:00+03:00");
     const energy: (number | null)[] = Array.from({ length: 24 }, () => 0);
@@ -172,7 +184,6 @@ if (workerState === "figures")
 
         await offline.getByText("Full-day chart", { exact: true }).click();
         await expect(axis).toContainText("00:00");
-        await offline.getByText("Interval values", { exact: true }).click();
         const intervals = offline.getByRole("table", {
             name: "Energy per interval",
         });
@@ -193,12 +204,12 @@ if (workerState === "figures")
             "Production",
         );
 
-        const renewed = daysAnswer(2.5);
+        const renewed = archivedDays(2.5);
         served.answer = {
             ...renewed,
             forecast: [
                 ...renewed.forecast,
-                ...daysAnswer(3, "2026-11-12").forecast,
+                ...archivedDays(3, "2026-11-12").forecast,
             ],
         };
         await context.setOffline(false);

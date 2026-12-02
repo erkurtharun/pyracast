@@ -526,14 +526,19 @@ forecast screen uses (`manual-over-settlement-over-provisional-hour-v2`, complet
 coverage required; a day resting on real-time readings is marked), and each day's figure is the
 one the forecast screen shows for that day and source, at 60 minutes:
 
-- `forecast` on Solcast: the best forecast (the screen's "Best forecast" choice): among every forecast saved
-  for the day before its sunrise, the approval fetch included, the one whose daylight total is
-  nearest to the actual production, the later fetch on a tie. A day without a saved forecast is
-  `forecast_not_available`; a day whose saved forecasts are all unreadable, or none has a complete
-  daylight total, is `invalid_forecast_data`. The screen's Automatic choice uses the day-ahead rule
-  (nearest among the forecasts fetched since the previous day's sunrise, not by the approval job).
-- `forecast` on a method series scores the Best forecast among the issues the day offers (`chosen_days`,
-  `mode="best"`) and names it in `issue`. The complete daylight total supplies the comparison figure.
+- `forecast` in Automatic scores the Forecast screen's pick for each day. For saved forecasts outside
+  the method series, it picks the total closest to measured production among forecasts fetched since
+  the previous day's sunrise, excluding approval-job fetches from that comparison. The later fetch
+  wins a tie. If no eligible total can be compared, it takes the latest readable day-ahead forecast,
+  or the newest readable saved forecast if there is no day-ahead option. A day without a saved forecast
+  is `forecast_not_available`. If all saved forecasts are unreadable or the pick has no complete
+  daylight total, the day is `invalid_forecast_data`.
+- For method days, Automatic takes the day-ahead issue closest to measured production, else the latest
+  day-ahead issue, else the newest offered issue. Best forecast is a Forecast screen choice only.
+- At a chosen update time, `forecast` scores only eligible method issues at that time in the plant's
+  region zone. A day without one is `no_forecast_at_time`. A complete daylight total supplies the
+  unadjusted comparison figure, and an unreadable past issue or frozen outage scenario makes that day
+  `invalid_forecast_data`.
 - `satellite`: the satellite data of the day, calibrated with the activated calibration whose
   training period had begun by that day (as the forecast screen shows it).
 

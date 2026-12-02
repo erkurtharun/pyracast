@@ -38,7 +38,12 @@ def selection(
         "rule": rule,
         "forecast_id": pick.pk,
         "options": [
-            {"forecast_id": issue.pk, "fetched_at": issue_time(issue)} for issue in options
+            {
+                "forecast_id": issue.pk,
+                "fetched_at": issue_time(issue),
+                "slot_at": issue.slot_at.astimezone(UTC).isoformat().replace("+00:00", "Z"),
+            }
+            for issue in options
         ],
     }
     assert shown["issue"]["issued_at"] == issue_time(pick)

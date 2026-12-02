@@ -268,7 +268,6 @@ for (const member of [false, true]) {
 
 const rounded = {
     en: {
-        table: "Show table",
         totals: [/^237\.77\u00a0MWh$/, /^120\.46\u00a0MWh$/],
         tooltip:
             /· Without outage: 3\.14\u00a0MW · With outage: 1\.23\u00a0MW$/,
@@ -278,7 +277,6 @@ const rounded = {
         ],
     },
     tr: {
-        table: "Tabloyu göster",
         totals: [/^237,77\u00a0MWh$/, /^120,46\u00a0MWh$/],
         tooltip:
             /· Kesinti olmadan: 3,14\u00a0MW · Kesinti dahil: 1,23\u00a0MW$/,
@@ -334,7 +332,6 @@ for (const language of ["en", "tr"] as const) {
             "title",
             text.tooltip,
         );
-        await page.getByText(text.table, { exact: true }).click();
         await expect(page.locator("td .sr-only")).toHaveText([
             ...text.described,
         ]);

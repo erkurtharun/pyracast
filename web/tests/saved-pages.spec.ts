@@ -97,7 +97,7 @@ function forecastDay(date: string, overrides: Row = {}) {
         date,
         timezone: "UTC",
         source_kind: "forecast",
-        freshness: "fresh",
+        freshness: date < emitted(NOW).slice(0, 10) ? "archived" : "fresh",
         stale_reason: null,
         unavailable_reason: null,
         collected_at: issue.issued_at,
@@ -245,7 +245,9 @@ for (const language of ["en", "tr"] as const) {
             );
             const dataLine = body.match(/<div class="meta">.*?<\/div>/s)?.[0];
             const closest =
-                language === "tr" ? "Gerçeğe en yakın" : "Closest to actual";
+                language === "tr"
+                    ? "Son tahminlerden gerçeğe en yakın"
+                    : "Closest to actual of recent forecasts";
             expect(dataLine).toContain(
                 language === "tr" ? "Tahmin verisi:" : "Forecast data:",
             );
@@ -256,23 +258,24 @@ for (const language of ["en", "tr"] as const) {
     }
 }
 
-test("an offline forecast issued on its own day disappears at the plant's midnight", async () => {
+test("a past day shows only a forecast checked after the plant's midnight", async () => {
     const date = "2026-11-10";
     const beforeMidnight = Date.parse(`${date}T20:59:59Z`);
     const afterMidnight = beforeMidnight + 1000;
     const address = plantAddress("forecast", date);
-    const previous = Date.parse("2026-11-09T06:15:00Z");
+    const previous = Date.parse("2026-11-09T06:50:00Z");
     const issue = (at: number) => ({
         ...forecastIssue,
         slot_at: emitted(at),
-        issued_at: emitted(at),
+        issued_at: emitted(at + 7 * 60_000),
     });
-    const copyWithIssue = (at: number) =>
+    const copyWithIssue = (at: number, freshness = "fresh") =>
         copy({
             days: [
                 forecastDay(date, {
                     timezone: "Europe/Istanbul",
                     issue: issue(at),
+                    freshness,
                     collected_at: emitted(at),
                     affected: {
                         status: "estimated",
@@ -293,19 +296,137 @@ test("an offline forecast issued on its own day disappears at the plant's midnig
     expect(bars(before, "energy")).toBe(2);
     expect(before.match(/class="total"/g)).toHaveLength(2);
 
-    const after = await savedPage(address, sameDay, localClock(afterMidnight));
-    expect(after).toContain("No forecast data for this day.");
-    expect(after).not.toContain('class="total"');
-    expect(after).not.toContain("Forecast data:");
-    expect(bars(after, "energy")).toBe(0);
+    for (const database of [copyWithIssue(previous), sameDay]) {
+        const after = await savedPage(
+            address,
+            database,
+            localClock(afterMidnight),
+        );
+        expect(after).toContain(
+            "Connect to the internet to check this day's forecast.",
+        );
+        expect(after).not.toContain('class="total"');
+        expect(after).not.toContain("Forecast data:");
+        expect(bars(after, "energy")).toBe(0);
+    }
 
-    const earlier = await savedPage(
+    const archived = await savedPage(
         address,
-        copyWithIssue(previous),
+        copyWithIssue(previous, "archived"),
         localClock(afterMidnight),
     );
-    expect(earlier).toContain("Forecast data:");
-    expect(bars(earlier, "energy")).toBe(2);
+    expect(archived).toContain("Forecast data: Nov 9, 2026, 09:50");
+    expect(bars(archived, "energy")).toBe(2);
+
+    const pinned = await savedPage(
+        `${address}&forecast=best`,
+        copyWithIssue(previous, "archived"),
+        localClock(afterMidnight),
+    );
+    expect(pinned).toContain(
+        "Connect to the internet to check this day's forecast.",
+    );
+    expect(pinned).not.toContain("Forecast data:");
+});
+
+test("the saved plant zone governs the ended day and its update time", async () => {
+    const date = "2026-11-10";
+    const address = plantAddress("forecast", date);
+    const now = Date.parse("2026-11-10T21:01:00Z");
+    const record = plant({ timezone: "Europe/Istanbul", readOn: "2026-11-11" });
+    const saved = (freshness: string) =>
+        copy({
+            plants: [record],
+            days: [
+                forecastDay(date, {
+                    timezone: "UTC",
+                    freshness,
+                    issue: {
+                        ...forecastIssue,
+                        slot_at: "2026-11-09T05:50:00Z",
+                        issued_at: "2026-11-09T05:57:00Z",
+                    },
+                }),
+            ],
+        });
+    const fresh = await savedPage(address, saved("fresh"), { now });
+    expect
+        .soft(fresh)
+        .toContain("Connect to the internet to check this day's forecast.");
+    expect.soft(fresh).not.toContain("Forecast data:");
+    const archived = await savedPage(address, saved("archived"), { now });
+    expect.soft(archived).toContain("Forecast data: Nov 9, 2026, 08:50");
+    expect(archived).toContain('<details class="interval-values" open>');
+    const upcoming = copy({
+        plants: [record],
+        days: ["2026-11-11", "2026-11-12"].map((day) =>
+            forecastDay(day, { timezone: "UTC" }),
+        ),
+    });
+    const defaultDay = await savedPage(plantAddress(), upcoming, { now });
+    expect(defaultDay).toContain('<h2><time datetime="2026-11-12">');
+});
+
+test("only valid forecast choices hold back the saved Automatic forecast", async () => {
+    const date = "2026-11-11";
+    const address = plantAddress("forecast", date);
+    for (const choice of [
+        "",
+        "zero",
+        "0",
+        "-1",
+        "01",
+        "1.5",
+        "9007199254740992",
+    ]) {
+        const body = await savedPage(
+            `${address}&forecast=${choice}`,
+            copy({ days: [forecastDay(date)] }),
+        );
+        expect(body).toContain("Forecast data:");
+    }
+    const body = await savedPage(
+        `${address}&forecast=42`,
+        copy({ days: [forecastDay(date)] }),
+    );
+    expect(body).toContain(
+        "Connect to the internet to check this day's forecast.",
+    );
+    expect(body).not.toContain("Forecast data:");
+});
+
+test("the offline copy names a missing past forecast only when its read checked the ended day", async () => {
+    const date = "2026-11-10";
+    const now = Date.parse("2026-11-10T21:00:00Z");
+    const address = plantAddress("forecast", date);
+    for (const [readOn, timezone] of [
+        [undefined, "Europe/Istanbul"],
+        ["2026-11-09", "Europe/Istanbul"],
+        [date, "Europe/Istanbul"],
+        ["2026-11-11", undefined],
+        ["2026-11-11", "Mars/Olympus"],
+        ["2026-11-11", "Europe/Istanbul"],
+    ]) {
+        const database = copy({
+            plants: [plant({ readOn, timezone, refreshedAt: now })],
+            days: [
+                forecastDay(date, {
+                    timezone: "Europe/Istanbul",
+                    freshness: "missing",
+                    unavailable_reason: "forecast_unavailable",
+                    collected_at: null,
+                    total_mwh: null,
+                    rows: [],
+                }),
+            ],
+        });
+        const body = await savedPage(address, database, { now: now + 1000 });
+        expect(body).toContain(
+            readOn === "2026-11-11" && timezone === "Europe/Istanbul"
+                ? "No forecast data for this day."
+                : "Connect to the internet to check this day's forecast.",
+        );
+    }
 });
 
 function chartEdges(body: string) {
@@ -346,7 +467,7 @@ const LABELS: Record<Language, Record<string, string>> = {
         title: "Pyracast cannot be reached · Saved on this device",
         read: "Read from the server on Nov 10, 2026, 12:00 GMT+3, 3 hours ago.",
         day: "Plant local time · UTC",
-        data: "Forecast data: Nov 10, 2026, 06:15",
+        data: "Forecast data: Nov 10, 2026, 06:00",
         stale: "Newer forecast data was not available.",
         total: totalText("Day total", "1.735", "partial estimate"),
         affected: totalText("With outages", "1.2"),
@@ -357,7 +478,7 @@ const LABELS: Record<Language, Record<string, string>> = {
         title: "Bu cihazda kayıtlı",
         read: "Sunucudan okunma: 10 Kas 2026 12:00 GMT+3, 3 saat önce.",
         day: "Santral saati · UTC",
-        data: "Tahmin verisi: 10 Kas 2026 06:15",
+        data: "Tahmin verisi: 10 Kas 2026 06:00",
         stale: "Daha yeni tahmin verisi alınamadı.",
         total: totalText("Gün toplamı", "1,735", "kısmi tahmin"),
         affected: totalText("Kesintiler dahil", "1,2"),
@@ -531,8 +652,8 @@ if (workerState === "figures")
                         const tr = language === "tr";
                         expect(body).toMatch(
                             tr
-                                ? /Tahmin verisi: 10 Kas 2026 09:15/
-                                : /Forecast data: Nov 10, 2026, 09:15/,
+                                ? /Tahmin verisi: 10 Kas 2026 09:00/
+                                : /Forecast data: Nov 10, 2026, 09:00/,
                         );
                         expect(body).toContain(
                             tr
@@ -1592,6 +1713,7 @@ if (workerState === "figures")
                     plant_id: KEY.plant,
                     name: "North field",
                     today: "2026-11-11",
+                    timezone: "Europe/Istanbul",
                     forecast: [
                         {
                             date: "2026-11-12",

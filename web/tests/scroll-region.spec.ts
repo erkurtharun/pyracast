@@ -41,7 +41,6 @@ test("wide content supports keyboard scrolling and adapts to viewport width", as
     const details = await openForecast(page, 390);
     const summary = details.locator("summary");
     const scroll = details.locator(".table-scroll");
-    await summary.click();
     await scroll.locator("table").evaluate((table) => {
         table.style.minWidth = "700px";
     });
@@ -75,11 +74,7 @@ test("scroll regions follow table content width and closed details reopening", a
     const details = await openForecast(page, 1440);
     const summary = details.locator("summary");
     const scroll = details.locator(".table-scroll");
-    await expect(scroll).toBeHidden();
-    await expect(
-        page.getByRole("region", { name: "Half-hourly values" }),
-    ).toHaveCount(0);
-    await summary.click();
+    await expect(scroll).toBeVisible();
     await expect(scroll).not.toHaveAttribute("tabindex");
     const width = await scroll.evaluate((element) => element.clientWidth);
     await scroll.locator("table").evaluate((table, minimumWidth) => {
@@ -111,7 +106,6 @@ test("simplified forecast intervals fit mobile without an extra scroll tab stop"
     const details = await openForecast(page, 390);
     const summary = details.locator("summary");
     const scroll = details.locator(".table-scroll");
-    await summary.click();
     await expect(details.getByRole("columnheader")).toHaveText([
         "Time",
         "Forecast (MWh)",

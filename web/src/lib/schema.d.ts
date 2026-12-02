@@ -1536,6 +1536,8 @@ export interface components {
             forecast_id: number;
             /** Format: date-time */
             fetched_at: string;
+            /** Format: date-time */
+            slot_at: string | null;
         };
         ForecastOutput: {
             /** Format: date */
@@ -2242,6 +2244,12 @@ export interface components {
             forecast_id: number | null;
             calibration_id: number | null;
             issue?: components["schemas"]["IssueOutput"] | null;
+            rule:
+                | (
+                      | components["schemas"]["SelectionRuleEnum"]
+                      | components["schemas"]["NullEnum"]
+                  )
+                | null;
             /** Format: double */
             measured_energy_mwh: number | null;
             /** Format: double */
@@ -2252,6 +2260,7 @@ export interface components {
         };
         /**
          * @description * `forecast_not_available` - Forecast Not Available
+         *     * `no_forecast_at_time` - No Forecast At Time
          *     * `estimated_actuals_not_available` - Estimated Actuals Not Available
          *     * `invalid_forecast_data` - Invalid Forecast Data
          *     * `incomplete_or_invalid_day` - Incomplete Or Invalid Day
@@ -2259,6 +2268,7 @@ export interface components {
          */
         PerformanceDayReasonEnum:
             | "forecast_not_available"
+            | "no_forecast_at_time"
             | "estimated_actuals_not_available"
             | "invalid_forecast_data"
             | "incomplete_or_invalid_day";
@@ -2279,6 +2289,8 @@ export interface components {
             /** Format: date-time */
             evaluated_at: string;
             data_source: components["schemas"]["DataSourceEnum"];
+            forecast_times: string[];
+            forecast_time: string | null;
             requested_days: number;
             matched_days: number;
             /**
@@ -2302,6 +2314,7 @@ export interface components {
             name: string;
             /** Format: date */
             today: string;
+            timezone: string;
             forecast: components["schemas"]["ForecastDayOutput"][];
             production: components["schemas"]["SavedProductionDayOutput"][];
         };
@@ -5801,6 +5814,7 @@ export interface operations {
                  */
                 data_source?: "forecast" | "satellite";
                 end_date?: string;
+                forecast_time?: string;
                 start_date?: string;
             };
             header?: never;
