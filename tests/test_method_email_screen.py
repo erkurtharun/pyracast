@@ -12,7 +12,7 @@ from pyracast.notifications.preparation import prepare_delivery
 from pyracast.plants.issue_choice import chosen_days
 from pyracast.plants.models import Plant, PlantMethodFacts
 from tests.support.domain import NOW, System
-from tests.support.method_email import TODAY, TOMORROW, issue, publish
+from tests.support.method_email import TODAY, TOMORROW, issue
 from tests.support.method_email import local_mail as local_mail
 from tests.support.method_email import method_email as method_email
 from tests.support.notifications import SLOT, attached_sheet
@@ -25,7 +25,6 @@ def test_workbook_matches_the_published_issue_before_the_next_update_completes(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     system, plant, delivery, facts = method_email
-    publish(system, plant, TODAY)
     today = issue(facts, TODAY, SLOT - timedelta(days=1), 64)
     tomorrow = issue(facts, TOMORROW, SLOT, 73, delay=timedelta(minutes=1))
     later = issue(facts, TOMORROW, SLOT + timedelta(minutes=5), 92, delay=timedelta(minutes=1))
@@ -129,7 +128,6 @@ def test_later_update_inside_grace_does_not_replace_the_send_slots_issue(
         available_at=SLOT,
         status="succeeded" if own_issue else "failed",
     )
-    publish(system, plant, TOMORROW)
     slot = SLOT if own_issue else SLOT - timedelta(hours=1)
     preferred = issue(facts, TOMORROW, slot, 60, delay=timedelta(minutes=1))
     newer = issue(facts, TOMORROW, SLOT + timedelta(minutes=5), 90, delay=timedelta(minutes=1))

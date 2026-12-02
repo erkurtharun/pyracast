@@ -2,7 +2,6 @@ import ast
 import re
 from pathlib import Path
 
-
 PACKAGE = Path(__file__).resolve().parents[1] / "src" / "pyracast"
 SERIES_REFERENCE = re.compile(
     r"\b(?:PublishedSeries|plants_publishedseries|published_series(?:_by_day)?|publication_history)\b",
@@ -149,11 +148,6 @@ def test_customer_reads_and_forecast_email_use_only_the_shared_forecast_selector
                 "MethodIssueOrigin",
             }
             | selectors,
-            "plants/published_series.py": {
-                "PublishedSeries",
-                "PublishedSeries.objects",
-                "published_series_by_day",
-            },
             "notifications/models.py": {"MethodIssue"},
             "notifications/preparation.py": {
                 "MethodIssue",

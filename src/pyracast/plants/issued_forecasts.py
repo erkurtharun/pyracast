@@ -19,7 +19,6 @@ from .models import (
     MethodIssueStatus,
     PlantConfiguration,
 )
-from .published_series import published_series_by_day as published_series_by_day
 
 if TYPE_CHECKING:
     from django_stubs_ext import WithAnnotations

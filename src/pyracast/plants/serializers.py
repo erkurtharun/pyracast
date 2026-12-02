@@ -653,7 +653,6 @@ class ForecastDayRowOutput(serializers.Serializer[Any]):
     end = serializers.DateTimeField()
     mwh = serializers.FloatField(allow_null=True)
     affected_mwh = serializers.FloatField(allow_null=True)
-    sources = serializers.ListField(child=serializers.CharField(), allow_null=True)
 
 
 class AffectedDayOutput(serializers.Serializer[Any]):
@@ -671,12 +670,10 @@ class DayUnavailableReason(models.TextChoices):
 
 
 class ForecastDayOutput(ForecastEnvelope):
-    source_kind = serializers.ChoiceField(choices=("forecast",))
     daylight_windows = DaylightWindowOutput(many=True, allow_null=True, required=False)
     unavailable_reason = serializers.ChoiceField(
         choices=DayUnavailableReason.choices, allow_null=True
     )
-    collected_at = serializers.DateTimeField(allow_null=True)
     issue = IssueOutput(allow_null=True, default=None)
     rule = serializers.ChoiceField(choices=SELECTION_RULES, allow_null=True)
     total_mwh = serializers.FloatField(allow_null=True)

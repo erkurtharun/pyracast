@@ -23,7 +23,6 @@ from pyracast.plants.models import (
     Plant,
     PlantMethodFacts,
     ProductionObservation,
-    PublishedSeries,
 )
 from pyracast.plants.numerics import PowerInterval, forecast
 from pyracast.solar import daylight_window
@@ -39,9 +38,7 @@ MEMBERS = [member.value for member in Member]
 
 
 def add_method_history(read: SeriesReads, offsets: Sequence[int], copies: range) -> None:
-    first = min(offsets)
     for copy in copies:
-        read.publish(first - copy - 1, at=NOW - timedelta(days=copy + 1))
         for offset in offsets:
             start, _ = local_day_bounds(local_day(offset), read.system.binding.timezone)
             latest = min(NOW - HOUR, start - HOUR)
@@ -91,16 +88,6 @@ class SeriesReads:
             **query,
         )["days"]
         return days
-
-    def publish(self, first: int, series: ForecastSeries = METHOD, at: datetime = NOW) -> None:
-        PublishedSeries.objects.create(
-            plant=self.plant,
-            series=series,
-            first_day=local_day(first),
-            recorded_at=at,
-            actor=self.system.admin,
-            reason="Select the published series",
-        )
 
     def snapshot(self, offset: int) -> ForecastSnapshot:
         day = local_day(offset)

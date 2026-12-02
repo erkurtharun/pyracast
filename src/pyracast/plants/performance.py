@@ -134,11 +134,13 @@ def _forecast_figures(
     missing = (
         DayReason.FORECAST_NOT_AVAILABLE if forecast_time is None else DayReason.NO_FORECAST_AT_TIME
     )
-    return {day: _method_figure(plant, day, issued.get(day), missing) for day in totals}, times
+    return {
+        day: _method_figure(plant, day, chosen, missing) for day, chosen in issued.items()
+    }, times
 
 
-def _method_figure(plant: Plant, day: date, selected: Chosen | None, missing: DayReason) -> Figure:
-    if selected is None or selected.issue is None:
+def _method_figure(plant: Plant, day: date, selected: Chosen, missing: DayReason) -> Figure:
+    if selected.issue is None:
         return Figure(None, missing)
     rule = cast(ForecastSelection, selected.selection).rule
     try:

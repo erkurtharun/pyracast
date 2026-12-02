@@ -17,7 +17,6 @@ def test_only_an_offered_issue_id_is_accepted_on_a_method_day(
     issuance = series_reads.plant.forecastissuance_set.get(snapshot=snapshot)
     unoffered = {snapshot.pk, issuance.pk}
     issue = series_reads.issue(1, pk=min({1, 2, 3} - unoffered))
-    series_reads.publish(1)
     assert issue.pk not in unoffered
     for identifier in unoffered:
         response = series_reads.client.get(
@@ -36,7 +35,6 @@ def test_active_calibration_does_not_change_the_issued_figures(
 ) -> None:
     series_reads.seed_readings()
     series_reads.issue(-1)
-    series_reads.publish(-1)
     forecast = series_reads.forecast(-1)
     assert forecast.get("issue") is not None
     comparison = series_reads.compare(-1, -1)
@@ -54,7 +52,6 @@ def test_active_calibration_leaves_a_live_issue_and_its_outage_scenario_unchange
     series_reads: SeriesReads,
 ) -> None:
     series_reads.issue(1)
-    series_reads.publish(1)
     series_reads.outage()
     forecast = series_reads.forecast(1)
     assert forecast["issue"] is not None
@@ -72,7 +69,6 @@ def test_customer_answers_never_name_the_weather_models(series_reads: SeriesRead
     series_reads.issue(-1, frozen=True)
     series_reads.issue(0)
     series_reads.issue(1)
-    series_reads.publish(-3)
     series_reads.outage()
     series_reads.meter(-1)
 
@@ -93,14 +89,13 @@ def test_customer_answers_never_name_the_weather_models(series_reads: SeriesRead
     assert [name for name in MEMBERS if name in body] == []
 
 
-def test_free_issue_never_fills_a_published_day(series_reads: SeriesReads) -> None:
+def test_a_free_issue_supplies_no_customer_forecast(series_reads: SeriesReads) -> None:
     series_reads.snapshot(1)
     series_reads.issue(1, mode="free")
-    series_reads.publish(1)
 
     forecast = series_reads.forecast(1)
     assert forecast["result"] is None
     assert forecast["issue"] is None
     day = days_by_date(series_reads)[local_day(1).isoformat()]
     assert day["rows"] == []
-    assert day["collected_at"] is None
+    assert day["issue"] is None

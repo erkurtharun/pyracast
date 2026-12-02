@@ -22,7 +22,6 @@ def test_forecast_uses_the_published_issue_at_each_resolution(
 ) -> None:
     series_reads.snapshot(1)
     issue = series_reads.issue(1)
-    series_reads.publish(1)
 
     answer = series_reads.forecast(1, resolution)
     assert answer["issue"] == {
@@ -77,7 +76,6 @@ def test_an_open_outage_updates_the_shown_issue(
     series_reads: SeriesReads, export: float | None
 ) -> None:
     series_reads.issue(1)
-    series_reads.publish(1)
     series_reads.outage(export)
 
     outlook = series_reads.forecast(1)
@@ -97,7 +95,6 @@ def test_an_open_outage_uses_the_issued_figures_without_private_metadata(
     series_reads: SeriesReads,
 ) -> None:
     issue = series_reads.issue(1)
-    series_reads.publish(1)
     series_reads.outage(50)
     assert issue.payloads is not None
     for key in ("provenance", "factor", "model_version"):
@@ -114,7 +111,6 @@ def test_an_issue_without_optional_bounds_or_daylight_keeps_its_full_day_figures
     series_reads: SeriesReads,
 ) -> None:
     issue = series_reads.issue(-1)
-    series_reads.publish(-1)
     assert issue.payloads is not None
     for key in ("start", "end", "daylight"):
         del issue.payloads["60"][key]
@@ -132,7 +128,6 @@ def test_past_forecast_keeps_its_saved_scenario_and_today_uses_the_open_outage(
 ) -> None:
     issue = series_reads.issue(-1, frozen=True)
     series_reads.issue(0)
-    series_reads.publish(-3)
     series_reads.outage()
 
     past = series_reads.forecast(-1)
@@ -153,7 +148,6 @@ def test_issue_becomes_stale_strictly_after_one_day_and_fifteen_minutes(
     series_reads: SeriesReads, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     series_reads.issue(1, issued_at=NOW - timedelta(days=1, minutes=15))
-    series_reads.publish(1)
 
     fresh = series_reads.forecast(1)
     assert fresh["freshness"] == "fresh"
@@ -167,7 +161,6 @@ def test_issue_becomes_stale_strictly_after_one_day_and_fifteen_minutes(
 @pytest.mark.parametrize("mode", ["auto", "best"])
 def test_days_beyond_the_issue_horizon_are_refused(series_reads: SeriesReads, mode: str) -> None:
     series_reads.snapshot(3)
-    series_reads.publish(1)
     response = series_reads.client.get(
         series_reads.path("forecast"), {"date": local_day(3).isoformat(), "selection_mode": mode}
     )
@@ -179,7 +172,6 @@ def test_an_issue_retains_the_configuration_it_was_published_with(
     series_reads: SeriesReads,
 ) -> None:
     issue = series_reads.issue(1)
-    series_reads.publish(1)
     Plant.objects.filter(pk=series_reads.plant.pk).update(current_configuration=None)
 
     answer = series_reads.forecast(1)
@@ -267,7 +259,6 @@ def test_a_damaged_method_record_is_refused_without_exposing_its_body(
         else "60"
     )
     issue = series_reads.issue(offset, frozen=frozen)
-    series_reads.publish(-3 if frozen else offset)
     assert issue.payloads is not None
     assert issue.steps is not None
     result = issue.payloads[resolution]
@@ -395,7 +386,6 @@ def test_the_forecast_refuses_a_damaged_outage_overlapping_today(
     series_reads: SeriesReads, caplog: pytest.LogCaptureFixture
 ) -> None:
     series_reads.issue(0)
-    series_reads.publish(0)
     revision = series_reads.outage().revisions.get()
     assert series_reads.forecast(0)["outage_scenario"] is not None
     snapshot = dict(revision.snapshot)

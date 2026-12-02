@@ -1,4 +1,3 @@
-from collections.abc import Mapping
 from datetime import date, datetime
 
 from django.contrib.auth.models import User
@@ -10,8 +9,8 @@ from pyracast.db import read_snapshot
 from pyracast.errors import UNEXPECTED, DomainError, ErrorCode
 from pyracast.forecasts.faults import stored_data
 from pyracast.forecasts.selection import RequestedMode
-from pyracast.plants.forecasting import missing_forecast, require_resolution
-from pyracast.plants.issue_choice import Chosen, chosen_days, chosen_forecast
+from pyracast.plants.forecasting import require_resolution
+from pyracast.plants.issue_choice import Chosen, chosen_days
 from pyracast.plants.method_outlook import method_outlook
 from pyracast.plants.models import Plant
 from pyracast.plants.production import plant_today, production_total
@@ -53,10 +52,8 @@ def plant_outlook(
                 mode=mode,
                 forecast_id=forecast_id,
             )
-            if forecast_id is not None and target_date not in selections:
-                chosen_forecast((), forecast_id)
             return day_outlook(
-                plant, target_date, resolution_minutes, now, method_selections=selections
+                plant, target_date, resolution_minutes, now, chosen=selections[target_date]
             )
 
 
@@ -66,16 +63,14 @@ def day_outlook(
     resolution_minutes: int,
     now: datetime,
     *,
-    method_selections: Mapping[date, Chosen],
+    chosen: Chosen,
 ) -> dict[str, object]:
-    if (selected := method_selections.get(target_date)) is None:
-        return missing_forecast(plant, target_date, now)
     return method_outlook(
         plant,
-        selected.issue,
+        chosen.issue,
         target_date,
         resolution_minutes,
         now,
         past=target_date < plant_today(plant, now),
-        selection=selected.selection,
+        selection=chosen.selection,
     )

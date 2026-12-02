@@ -69,10 +69,11 @@ sequenceDiagram
 
 ## What the device holds
 
-The days response carries the hourly forecast figures. The worker shows an available day only when
-its `source_kind` is `forecast`, it has no row-level `sources`, and it carries an `issue` with valid slot and update
-timestamps. This applies to interval rows, daily totals and outage
-totals. The page shows "Forecast data" with `issue.slot_at` in plant time and a plain stale notice when needed.
+The days response carries the hourly forecast figures, with `start`, `end`, `mwh` and `affected_mwh`
+per row. The worker requires an `issue` with valid slot and update timestamps before showing any
+interval, daily total or outage figure. For an older saved day, the worker ignores `collected_at`,
+requires a present `source_kind` to be `forecast` and accepts only absent or null row `sources`.
+The page shows "Forecast data" with `issue.slot_at` in plant time and a plain stale notice when needed.
 The saved forecast is the Automatic pick. The optional `rule` adds "Closest to actual of recent forecasts"
 beside the data time when it is `closest_to_production`.
 
@@ -157,7 +158,8 @@ interval table and is omitted from the chart. The display range never changes a 
 The query count stays constant as production days, their resolution and issued forecast history grow. The days read
 stays within the time of 25 single-day forecast reads at ordinary and tenfold method history. `tests/test_plant_days.py`
 checks both invariants. `tests/test_forecast_read_cost.py` checks that single-day query counts stay constant at tenfold
-method history and that their payloads stay within budget.
+method history and that their payloads stay within budget. The ten-day forecast window uses one statement for issued
+options and one for the selected issues when available.
 
 ## Tests
 

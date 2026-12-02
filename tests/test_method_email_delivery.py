@@ -16,9 +16,9 @@ from pyracast.notifications.models import NotificationDelivery
 from pyracast.notifications.overview import reminder_overview
 from pyracast.notifications.preparation import prepare_delivery
 from pyracast.orchestration.delivery_health import delivery_health
-from pyracast.plants.models import ForecastSeries, Plant, PlantMethodFacts
+from pyracast.plants.models import ForecastSeries, Plant, PlantMethodFacts, PublishedSeries
 from tests.support.domain import System
-from tests.support.method_email import TOMORROW, issue, publish
+from tests.support.method_email import TOMORROW, issue
 from tests.support.method_email import local_mail as local_mail
 from tests.support.method_email import method_email as method_email
 from tests.support.notification_preparation import complete_saved
@@ -31,8 +31,7 @@ pytestmark = pytest.mark.django_db(transaction=True)
 def test_delivery_records_and_protects_its_tomorrow_issue(
     method_email: tuple[System, Plant, NotificationDelivery, PlantMethodFacts],
 ) -> None:
-    system, plant, delivery, facts = method_email
-    publish(system, plant, TOMORROW)
+    system, _, delivery, facts = method_email
     issued = issue(facts, TOMORROW, SLOT - timedelta(hours=2), 70, delay=timedelta(minutes=2))
     assert prepare_delivery(delivery, SLOT)
     delivery.refresh_from_db()
@@ -72,7 +71,6 @@ def test_retry_reuses_the_frozen_issue_after_a_series_change(
     method_email: tuple[System, Plant, NotificationDelivery, PlantMethodFacts],
 ) -> None:
     system, plant, delivery, facts = method_email
-    publish(system, plant, TOMORROW)
     issued = issue(facts, TOMORROW, SLOT - timedelta(hours=1), 70)
 
     first: list[EmailMessage] = []
@@ -87,7 +85,14 @@ def test_retry_reuses_the_frozen_issue_after_a_series_change(
     assert delivery.status == "retry"
     assert delivery.method_issue_id == issued.pk
     frozen = delivery.prepared_message
-    publish(system, plant, TOMORROW, ForecastSeries.SOLCAST, at=SLOT + timedelta(seconds=1))
+    PublishedSeries.objects.create(
+        plant=plant,
+        series=ForecastSeries.SOLCAST,
+        first_day=TOMORROW,
+        recorded_at=SLOT + timedelta(seconds=1),
+        actor=system.admin,
+        reason="Record the legacy series",
+    )
     with replying(lambda _message: None) as second:
         assert process_notification(delivery.pk, delivery.available_at)
     delivery.refresh_from_db()
@@ -106,8 +111,7 @@ def test_first_render_failure_sends_an_unavailable_notice_without_a_forecast_sou
     method_email: tuple[System, Plant, NotificationDelivery, PlantMethodFacts],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, plant, delivery, facts = method_email
-    publish(system, plant, TOMORROW)
+    _, _, delivery, facts = method_email
     issue(facts, TOMORROW, SLOT - timedelta(hours=1), 70)
     monkeypatch.setattr("pyracast.notifications.preparation.render_message", _broken_renderer)
 
@@ -129,8 +133,7 @@ def test_retry_that_sends_an_unavailable_notice_keeps_the_issue_and_omits_its_ti
     monkeypatch: pytest.MonkeyPatch,
     role: WorkspaceRole,
 ) -> None:
-    system, plant, delivery, facts = method_email
-    publish(system, plant, TOMORROW)
+    system, _, delivery, facts = method_email
     issued = issue(facts, TOMORROW, SLOT - timedelta(hours=1), 70)
 
     def refuse(_message: EmailMessage) -> None:

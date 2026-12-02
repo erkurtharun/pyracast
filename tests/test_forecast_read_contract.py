@@ -18,7 +18,6 @@ def test_viewer_reads_the_same_customer_figures_as_the_workspace_admin(
     series_reads: SeriesReads,
 ) -> None:
     read = series_reads
-    read.publish(-1)
     read.issue(-1)
     read.issue(1)
     read.meter(-1)
@@ -75,7 +74,6 @@ def test_forecast_refuses_unknown_keys_and_empty_dates(
 def test_each_forecast_state_matches_its_schema(
     series_reads: SeriesReads, offset: int, resolution: int
 ) -> None:
-    series_reads.publish(-1)
     if offset != 2:
         series_reads.issue(offset, frozen=offset == -1)
     if offset == 0:
@@ -87,7 +85,6 @@ def test_each_forecast_state_matches_its_schema(
 def test_the_performance_read_sends_exactly_its_documented_envelope(
     series_reads: SeriesReads,
 ) -> None:
-    series_reads.publish(-2)
     for offset in (-2, -1):
         series_reads.issue(offset)
         series_reads.meter(offset)

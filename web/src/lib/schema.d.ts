@@ -1405,11 +1405,8 @@ export interface components {
                       | components["schemas"]["NullEnum"]
                   )
                 | null;
-            source_kind: components["schemas"]["ForecastSourceKindEnum"];
             daylight_windows?:
                 components["schemas"]["DaylightWindowOutput"][] | null;
-            /** Format: date-time */
-            collected_at: string | null;
             issue?: components["schemas"]["IssueOutput"] | null;
             rule:
                 | (
@@ -1433,7 +1430,6 @@ export interface components {
             mwh: number | null;
             /** Format: double */
             affected_mwh: number | null;
-            sources: string[] | null;
         };
         ForecastOptionOutput: {
             forecast_id: number;
@@ -1454,11 +1450,6 @@ export interface components {
             forecast_id: number | null;
             options: components["schemas"]["ForecastOptionOutput"][];
         };
-        /**
-         * @description * `forecast` - forecast
-         * @enum {string}
-         */
-        ForecastSourceKindEnum: "forecast";
         /**
          * @description * `fresh` - Fresh
          *     * `stale` - Stale

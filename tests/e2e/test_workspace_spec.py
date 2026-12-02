@@ -15,7 +15,6 @@ from pyracast.plants.models import (
     Plant,
     PlantMethodFacts,
     ProductionObservation,
-    PublishedSeries,
 )
 from pyracast.plants.parameters import PlantParameters
 from pyracast.plants.transfer import transfer_model
@@ -46,14 +45,6 @@ def issue_forecast_days(plant: Plant, days: ForecastDays, actor: User) -> None:
         recorded_at=now,
         actor=actor,
         reason="Use the declared plant capacity",
-    )
-    PublishedSeries.objects.create(
-        plant=plant,
-        series=series,
-        first_day=days.today,
-        recorded_at=now,
-        actor=actor,
-        reason="Publish the issued forecasts",
     )
     model = transfer_model(configuration, None)
     for day in (days.today, days.target):

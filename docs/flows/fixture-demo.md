@@ -82,6 +82,8 @@ sequenceDiagram
 
 - Every operation commits on its own: no command transaction and no cleanup. A rerun finds the workspace by the user's identity and its admin membership, then the region, plant, binding and job of an earlier run, completes what is missing and prints the same path. Another workspace with the same name is never joined, because the lookup requires the actor's admin membership, and concurrent runs for one operator serialize on the user row.
 - `approve_region` sets `target_date` to tomorrow in the region zone, so the printed path reads tomorrow.
+- The printed Forecast path returns 200 with `freshness: missing`, `result: null` and `issue: null`
+  because the fixture collects synthetic snapshots and does not create method issues.
 - The job's `scheduled_for` is the approval time. `claim` accepts it because `available_at` is not in the future and no schedule row exists, so no later slot supersedes it unless a default collection time passes between approval and collection.
 - The result is an ordinary approved region: `enqueue_due` (flow `forecast-collection-scheduling`) schedules it and `adapter_for` returns `FixtureProvider`, so a running dispatcher keeps producing fixture forecast and nightly `estimated_actuals` jobs, spending the account's quota of 10 per UTC day.
 

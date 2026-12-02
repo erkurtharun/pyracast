@@ -46,7 +46,6 @@ def test_today_uses_the_latest_successful_update_and_past_days_use_pre_cutoff_va
     CollectionSchedule.objects.create(
         region=read.system.region, times=["08:50", "09:50"], effective_from=approved_at
     )
-    read.publish(0, at=early - 2 * DAY)
     prior_early = read.issue(0, issued_at=early - DAY)
     prior_late = read.issue(0, issued_at=late - DAY)
     recorded_access(monkeypatch, settings)

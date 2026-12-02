@@ -73,7 +73,6 @@ def test_the_comparison_keeps_its_access_rules_and_date_range(
 @pytest.mark.parametrize("days", [10, 90])
 def test_comparison_has_a_fixed_query_budget(series_reads: SeriesReads, days: int) -> None:
     read = series_reads
-    read.publish(-days)
     for offset in range(-10, 0):
         read.meter(offset)
         read.issue(offset)
@@ -84,14 +83,13 @@ def test_comparison_has_a_fixed_query_budget(series_reads: SeriesReads, days: in
     statements = [query["sql"] for query in queries]
     assert not any("plants_publishedseries" in sql for sql in statements)
     assert sum('FROM "plants_methodissue"' in sql for sql in statements) == 2
-    assert len(queries) <= 8
+    assert len(queries) <= 6
     assert answer["requested_days"] == days
     assert answer["matched_days"] == 10
 
 
 def test_comparison_includes_zero_measured_production(series_reads: SeriesReads) -> None:
     read = series_reads
-    read.publish(-1)
     read.issue(-1)
     read.meter(-1, energy_mwh=0)
     answer = production_comparison(read.plant, start_date=local_day(-1), end_date=local_day(-1))
@@ -106,7 +104,6 @@ def test_daily_accuracy_uses_only_matched_days_with_signed_errors(
     series_reads: SeriesReads,
 ) -> None:
     read = series_reads
-    read.publish(-3)
     read.issue(-3, power_mw=4)
     read.issue(-1, power_mw=4)
     for offset, energy in ((-3, 10), (-2, 1000), (-1, 100)):
@@ -131,7 +128,6 @@ def test_daily_accuracy_uses_only_matched_days_with_signed_errors(
 
 def test_daily_accuracy_stays_finite_for_two_large_measured_days(series_reads: SeriesReads) -> None:
     read = series_reads
-    read.publish(-2)
     for offset in (-2, -1):
         read.issue(offset, power_mw=4)
         read.meter(offset, energy_mwh=0, by_hour={12: 1e308})

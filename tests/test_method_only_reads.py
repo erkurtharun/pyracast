@@ -242,12 +242,14 @@ def test_legacy_forecasts_alone_leave_customer_figures_empty(
 ) -> None:
     system, plant = make_plant(monkeypatch)
     _store_legacy_forecasts(system, plant)
+    configuration_id = plant.current_configuration_id
+    assert configuration_id is not None
     for offset in range(-3, 0):
         start, _ = local_day_bounds(local_day(offset), system.binding.timezone)
         ProductionObservation.objects.bulk_create(
             ProductionObservation(
                 plant=plant,
-                configuration_id=plant.current_configuration_id,
+                configuration_id=configuration_id,
                 starts_at=start + timedelta(hours=hour),
                 ends_at=start + timedelta(hours=hour + 1),
                 energy_mwh=20,
@@ -299,13 +301,13 @@ def _legacy_forecast(read: SeriesReads) -> int:
     return snapshot.pk
 
 
-@pytest.mark.parametrize("published", [False, True], ids=["no-series", "published-series"])
+@pytest.mark.parametrize("recorded", [False, True], ids=["no-series", "legacy-series"])
 def test_a_saved_forecast_supplies_no_customer_figures(
-    series_reads: SeriesReads, published: bool
+    series_reads: SeriesReads, recorded: bool
 ) -> None:
     forecast_id = _legacy_forecast(series_reads)
-    if published:
-        series_reads.publish(-1)
+    if recorded:
+        _record_series(series_reads.system, series_reads.plant, ForecastSeries.SOLCAST, NOW)
 
     outlooks = [
         series_reads.forecast(-1, resolution, **choice)
@@ -333,10 +335,8 @@ def test_a_saved_forecast_supplies_no_customer_figures(
 @pytest.mark.parametrize("endpoint", ["forecast", "days", "performance"])
 def test_a_day_has_figures_only_with_an_issue(series_reads: SeriesReads, endpoint: str) -> None:
     _legacy_forecast(series_reads)
-    series_reads.publish(-3)
     series_reads.issue(-3)
     series_reads.meter(-3)
-    series_reads.publish(-2, ForecastSeries.SOLCAST)
     if endpoint == "forecast":
         for offset in (-3, -2, -1):
             outlook = series_reads.forecast(offset)
@@ -377,7 +377,6 @@ def _assert_result_keys(result: dict[str, Any]) -> None:
 def test_forecast_projects_the_public_figure_and_outage(
     series_reads: SeriesReads, offset: int, resolution: int
 ) -> None:
-    series_reads.publish(-1)
     issue = series_reads.issue(offset, frozen=offset == -1)
     if offset == 0:
         series_reads.outage(50)

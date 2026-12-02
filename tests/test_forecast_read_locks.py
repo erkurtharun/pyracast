@@ -40,7 +40,6 @@ def test_forecast_reads_do_not_wait_for_row_locks_held_elsewhere(
     series_reads: SeriesReads, model: type[Model]
 ) -> None:
     system, plant = series_reads.system, series_reads.plant
-    series_reads.publish(1)
     series_reads.issue(1)
     pk = {Region: system.region.pk, Plant: plant.pk, ProviderAccount: system.account.pk}[model]
     client = Client()
@@ -55,7 +54,6 @@ def test_forecast_reads_do_not_wait_for_row_locks_held_elsewhere(
 def test_forecast_reads_run_on_one_read_only_snapshot_without_row_locks(
     series_reads: SeriesReads, offset: int
 ) -> None:
-    series_reads.publish(-3)
     series_reads.issue(offset)
     with CaptureQueriesContext(connection) as queries:
         response = series_reads.client.get(
@@ -137,7 +135,6 @@ def test_open_forecast_read_lets_writers_commit_and_keeps_its_snapshot(
 ) -> None:
     system, plant = series_reads.system, series_reads.plant
     scope = (system.member, system.tenant.pk, system.region.pk, plant.pk)
-    series_reads.publish(1)
     original = series_reads.issue(1)
     original_configuration = plant.current_configuration_id
     reached, resume = Event(), Event()

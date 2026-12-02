@@ -740,11 +740,9 @@ const rowsOf = (check, figured) => (rows) =>
     ordered(rows);
 
 const FORECAST_DAY = {
-    source_kind: isText,
     freshness: isText,
     stale_reason: orNull(isText),
     unavailable_reason: orNull(isText),
-    collected_at: orNull(isInstant),
     rule: (value) => value == null || isText(value),
     issue: (value) =>
         value === undefined ||
@@ -769,9 +767,6 @@ const FORECAST_DAY = {
                 end: isBoundary,
                 mwh: isEnergy,
                 affected_mwh: isEnergy,
-                sources: orNull(
-                    (sources) => isList(sources) && sources.every(isText),
-                ),
             }),
         (row) => row.mwh !== null || row.affected_mwh !== null,
     ),
@@ -798,18 +793,17 @@ const PRODUCTION_DAY = {
 };
 
 function forecastFits(day) {
-    if (day.source_kind !== "forecast") return false;
+    if ("source_kind" in day && day.source_kind !== "forecast") return false;
     if (day.unavailable_reason === null)
         return (
             day.issue != null &&
-            day.rows.every((row) => row.sources === null) &&
+            day.rows.every((row) => row.sources == null) &&
             (day.affected !== null ||
                 day.rows.every((row) => row.affected_mwh === null))
         );
     return (
         day.freshness === "missing" &&
         day.stale_reason === null &&
-        day.collected_at === null &&
         day.issue == null &&
         day.total_mwh === null &&
         day.partial === false &&

@@ -6096,19 +6096,11 @@
                             }
                         ]
                     },
-                    "source_kind": {
-                        "$ref": "#/components/schemas/ForecastSourceKindEnum"
-                    },
                     "daylight_windows": {
                         "type": "array",
                         "items": {
                             "$ref": "#/components/schemas/DaylightWindowOutput"
                         },
-                        "nullable": true
-                    },
-                    "collected_at": {
-                        "type": "string",
-                        "format": "date-time",
                         "nullable": true
                     },
                     "issue": {
@@ -6156,13 +6148,11 @@
                 },
                 "required": [
                     "affected",
-                    "collected_at",
                     "date",
                     "freshness",
                     "partial",
                     "rows",
                     "rule",
-                    "source_kind",
                     "stale_reason",
                     "timezone",
                     "total_mwh",
@@ -6190,16 +6180,9 @@
                         "type": "number",
                         "format": "double",
                         "nullable": true
-                    },
-                    "sources": {
-                        "type": "array",
-                        "items": {
-                            "type": "string"
-                        },
-                        "nullable": true
                     }
                 },
-                "required": ["affected_mwh", "end", "mwh", "sources", "start"]
+                "required": ["affected_mwh", "end", "mwh", "start"]
             },
             "ForecastOptionOutput": {
                 "type": "object",
@@ -6249,11 +6232,6 @@
                     }
                 },
                 "required": ["forecast_id", "mode", "options", "rule"]
-            },
-            "ForecastSourceKindEnum": {
-                "enum": ["forecast"],
-                "type": "string",
-                "description": "* `forecast` - forecast"
             },
             "FreshnessEnum": {
                 "enum": ["fresh", "stale", "missing", "archived"],

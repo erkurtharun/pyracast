@@ -1,9 +1,9 @@
-# Shadow forecasts at plant update times
+# Issue forecasts at plant update times
 
 Enrolled plants use their forecast update schedule to compute forecasts for the slot's own
 local day and the next two local days. The worker records one immutable result or failure per
-version, slot and target day. Generation, saved days and Comparison use only the method issues in the series published
-for each date. Forecast emails read the newest eligible live method issue for each day.
+version, slot and target day. Forecast, saved days and Comparison select from eligible live issues for
+every plant. Forecast emails read the newest eligible live issue for each day.
 
 ## Entry points
 
@@ -16,8 +16,6 @@ for each date. Forecast emails read the newest eligible live method issue for ea
 - `pyracast forecast_method_status --username USER --plant-id ID [--slots N]` prints the latest
   revision and recent jobs. It lists three live issues per version for a completed slot with
   their origin, status, members, runs, energy and compute time.
-  It also prints the effective series for the next three local dates starting today and the
-  publication history, newest record first.
   `--export-inputs SLOT_ISO` exports one entry per recorded computation call, ordered by the
   first target day. Each entry contains the target days, canonical input JSON and whether its
   digests match the recorded issues. The export also reports whether every call matches.
@@ -61,14 +59,11 @@ application database role. Scheduling requires an enrolled plant with an active 
 at its current revision and updates enabled. The worker locks the tenant, region, plant and job
 before claiming or writing an issue.
 
-## Publication
+## Customer reads
 
-- `published_series` and `published_series_by_day` resolve each plant's series from the newest
-  applicable record by recording time and then id. A record applies on and after its first
-  local date. Dates without a record use `solcast`. The range accessor uses one query.
-- Customer reads use existing publication rows. The application has no publication command.
-- `plants.issue_choice.chosen_days` resolves the published method days and reads paid live options
-  through `issue_options` for exactly those days, in one statement. Issues must be known at read
+- `plants_publishedseries` retains its historical rows without an application reader.
+- `plants.issue_choice.chosen_days` reads paid live options for every requested day through
+  `issue_options` in one statement. Issues must be known at read
   time and, for a past day, issued strictly before its stored cutoff. Options are newest slot
   first. The chosen issues are loaded together after selection. A day with no eligible method issue carries an empty result. The forecast for today and later days is stale when more than one
   day and fifteen minutes have elapsed since issuance.
@@ -77,7 +72,7 @@ before claiming or writing an issue.
 - Generation, the days response and Comparison use the shared selector. The days response
   supplies the saved offline figures. Generation, its CSV filename and the saved page use
   the issue's update time. Stored `ForecastIssuance` rows have no customer forecast reader.
-- The forecast email uses `issued_days` to select both days without looking up publication rows.
+- The forecast email uses `issued_days` to select both days.
   It bounds the update by the send slot and the issue time by the preparation deadline and
   uses the issue's saved 60-minute figures. The bounded wait includes the same-day calculation
   while the job holds its lease. If today's update fails, the email uses the newest earlier

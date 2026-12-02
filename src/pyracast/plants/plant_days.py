@@ -36,7 +36,6 @@ class ForecastRow:
     end: datetime
     mwh: float | None
     affected_mwh: float | None
-    sources: tuple[str, ...] | None
 
 
 @dataclass(frozen=True)
@@ -57,11 +56,9 @@ class ForecastDay:
     date: date
     timezone: str
     daylight_windows: tuple[DaylightWindow, ...] | None
-    source_kind: str
     freshness: str
     stale_reason: str | None
     unavailable_reason: str | None
-    collected_at: datetime | None
     total_mwh: float | None
     partial: bool
     affected: Affected | None
@@ -119,21 +116,18 @@ def plant_days(actor: User, tenant_id: int, region_id: int, plant_id: int) -> Pl
             today=today,
             timezone=region.timezone,
             forecast=tuple(
-                _forecast_day(plant, first + timedelta(days=offset), now, selections)
-                for offset in range((last - first).days + 1)
+                _forecast_day(plant, day, now, chosen) for day, chosen in selections.items()
             ),
             production=production,
         )
 
 
-def _forecast_day(
-    plant: Plant, day: date, now: datetime, selections: dict[date, Chosen]
-) -> ForecastDay:
+def _forecast_day(plant: Plant, day: date, now: datetime, chosen: Chosen) -> ForecastDay:
     try:
         with stored_data("plant", plant.pk, day, "days"):
             outlook = cast(
                 dict[str, Any],
-                day_outlook(plant, day, RESOLUTION_MINUTES, now, method_selections=selections),
+                day_outlook(plant, day, RESOLUTION_MINUTES, now, chosen=chosen),
             )
     except DomainError as refusal:
         if refusal.code != ErrorCode.CALCULATION_OUT_OF_RANGE:
@@ -152,11 +146,9 @@ def _projected(day: date, outlook: dict[str, Any]) -> ForecastDay:
         date=day,
         timezone=outlook["timezone"],
         daylight_windows=_forecast_windows(result),
-        source_kind="forecast",
         freshness=outlook["freshness"],
         stale_reason=outlook["stale_reason"],
         unavailable_reason=outlook["unavailable_reason"],
-        collected_at=issue.issued_at if issue is not None else None,
         total_mwh=total,
         partial=partial,
         affected=_affected(scenario),
@@ -171,11 +163,9 @@ def _refused_day(plant: Plant, day: date) -> ForecastDay:
         date=day,
         timezone=plant.region.timezone,
         daylight_windows=None,
-        source_kind="forecast",
         freshness="missing",
         stale_reason=None,
         unavailable_reason=ErrorCode.CALCULATION_OUT_OF_RANGE,
-        collected_at=None,
         total_mwh=None,
         partial=False,
         affected=None,
@@ -244,7 +234,6 @@ def _forecast_rows(
             end=_instant(row["end"]),
             mwh=stored_figure(row.get("energy_mwh")),
             affected_mwh=affected.get(row["start"]),
-            sources=None,
         )
         for row in result["intervals"]
     )

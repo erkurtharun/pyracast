@@ -56,11 +56,9 @@ FORECAST_DAY = {
     "date",
     "timezone",
     "daylight_windows",
-    "source_kind",
     "freshness",
     "stale_reason",
     "unavailable_reason",
-    "collected_at",
     "issue",
     "rule",
     "total_mwh",
@@ -68,7 +66,7 @@ FORECAST_DAY = {
     "affected",
     "rows",
 }
-FORECAST_ROW = {"start", "end", "mwh", "affected_mwh", "sources"}
+FORECAST_ROW = {"start", "end", "mwh", "affected_mwh"}
 PRODUCTION_DAY = {"date", "timezone", "daylight_windows", "total_mwh", "complete", "rows"}
 PRODUCTION_ROW = {"start", "end", "mwh", "quality", "source", "provisional"}
 
@@ -136,7 +134,6 @@ def reduced_forecast(read: dict[str, Any]) -> dict[str, Any]:
             "end": row["end"],
             "mwh": row["energy_mwh"],
             "affected_mwh": affected_rows.get(row["start"]),
-            "sources": None,
         }
         for row in (result or {}).get("intervals", [])
     ]
@@ -148,11 +145,9 @@ def reduced_forecast(read: dict[str, Any]) -> dict[str, Any]:
         ]
         if windows is not None
         else None,
-        "source_kind": "forecast",
         "freshness": read["freshness"],
         "stale_reason": read["stale_reason"],
         "unavailable_reason": read["unavailable_reason"],
-        "collected_at": issue["issued_at"] if issue is not None else None,
         "issue": issue,
         "rule": read["selection"]["rule"] if issue is not None else None,
         "total_mwh": total,
@@ -173,7 +168,6 @@ def same_instants(answer: dict[str, Any]) -> dict[str, Any]:
     return {
         **answer,
         "daylight_windows": window_instants(answer["daylight_windows"]),
-        "collected_at": _instant(answer["collected_at"]),
         "rows": [
             {**row, "start": _instant(row["start"]), "end": _instant(row["end"])}
             for row in answer["rows"]
@@ -290,7 +284,7 @@ def clock_passing_midnight_at_the_first_forecast_query(
     moment = [before]
 
     def advance(execute: Callable[..., Any], sql: str, *args: Any) -> Any:
-        if "plants_publishedseries" in sql:
+        if 'FROM "plants_methodissue"' in sql:
             moment[0] = after
         return execute(sql, *args)
 
@@ -303,7 +297,6 @@ def test_a_read_during_which_local_midnight_passes_answers_every_day_as_at_its_s
     series_reads: SeriesReads,
 ) -> None:
     system, plant = series_reads.system, series_reads.plant
-    series_reads.publish(0)
     series_reads.issue(0)
     for offset in range(1, 31):
         metered(system, plant, TODAY - timedelta(days=offset))
@@ -336,7 +329,6 @@ def test_a_daylight_saving_day_has_one_row_per_local_hour(
     start, end = local_day_bounds(day, "Europe/Berlin")
     monkeypatch.setattr(timezone, "now", lambda: end + timedelta(hours=12))
     offset = (day - local_day(0)).days
-    series_reads.publish(offset)
     series_reads.issue(offset)
     metered(system, plant, day)
     body = days_of(system, plant)
@@ -376,12 +368,10 @@ def test_each_forecast_day_is_the_reduced_automatic_forecast_read(
     series_reads: SeriesReads,
 ) -> None:
     system, plant = series_reads.system, series_reads.plant
-    series_reads.publish(-7)
     for offset in range(-7, 3):
         series_reads.issue(offset)
     body = days_of(system, plant)
     each_forecast_day_is_its_read(client_for(system.member), system, plant, body)
-    assert {day["source_kind"] for day in body["forecast"]} == {"forecast"}
     assert all(day["rows"] and day["total_mwh"] is not None for day in body["forecast"])
     assert all(len(day["rows"]) == 24 for day in body["forecast"])
     assert all(day["affected"] is None for day in body["forecast"])
@@ -414,7 +404,6 @@ def test_an_outage_day_carries_its_affected_figures(
 ) -> None:
     system, plant = series_reads.system, series_reads.plant
     start, _ = local_day_bounds(TODAY, system.binding.timezone)
-    series_reads.publish(-2)
     series_reads.issue(0)
     series_reads.issue(-2)
     incident(system, plant, start + timedelta(hours=9, minutes=15), None, **caps)
@@ -439,7 +428,6 @@ def test_a_refused_or_empty_day_carries_its_reason_without_rows(
     series_reads: SeriesReads,
 ) -> None:
     system, plant = series_reads.system, series_reads.plant
-    series_reads.publish(0)
     series_reads.issue(0, damage=True)
     client = client_for(system.member)
     refusal = client.get(
@@ -453,12 +441,10 @@ def test_a_refused_or_empty_day_carries_its_reason_without_rows(
     assert days[TODAY] == {
         "date": TODAY.isoformat(),
         "timezone": "Europe/Istanbul",
-        "source_kind": "forecast",
         "freshness": "missing",
         "stale_reason": None,
         "unavailable_reason": "calculation_out_of_range",
         "daylight_windows": None,
-        "collected_at": None,
         "issue": None,
         "rule": None,
         "total_mwh": None,
@@ -482,7 +468,6 @@ def test_a_refused_or_empty_day_carries_its_reason_without_rows(
 def test_a_day_keeps_its_figures_without_usable_daylight_windows(
     series_reads: SeriesReads, stamp: str | None
 ) -> None:
-    series_reads.publish(0)
     issue = series_reads.issue(0)
     before = by_date(series_reads.read("days")["forecast"])[TODAY]
     assert before["daylight_windows"]
@@ -504,7 +489,6 @@ def test_a_day_keeps_its_figures_without_usable_daylight_windows(
 def test_an_unknown_outage_over_all_daylight_has_no_affected_total(
     series_reads: SeriesReads,
 ) -> None:
-    series_reads.publish(0)
     series_reads.issue(0)
     series_reads.outage(None)
 
@@ -516,7 +500,6 @@ def test_an_unknown_outage_over_all_daylight_has_no_affected_total(
 
 
 def test_a_day_without_interval_energy_has_no_rows(series_reads: SeriesReads) -> None:
-    series_reads.publish(-1)
     issue = series_reads.issue(-1)
     assert issue.payloads is not None
     for interval in issue.payloads["60"]["intervals"]:
@@ -842,7 +825,6 @@ def test_members_get_one_answer_without_configuration_calibration_or_snapshot_id
     series_reads: SeriesReads,
 ) -> None:
     system, plant = series_reads.system, series_reads.plant
-    series_reads.publish(0)
     series_reads.issue(0)
     metered(system, plant, TODAY - timedelta(days=1))
     start, _ = local_day_bounds(TODAY, system.binding.timezone)
@@ -1080,7 +1062,6 @@ def test_the_queries_do_not_grow_with_production_days_resolution_or_history(
     read = series_reads
     system, plant, client = read.system, read.plant, read.client
     offsets = range(-7, 3)
-    read.publish(min(offsets))
     for offset in offsets:
         read.issue(offset)
     add_method_history(read, offsets, range(1))
@@ -1114,7 +1095,6 @@ def test_the_days_read_issues_no_more_queries_than_its_days_read_one_by_one(
     series_reads: SeriesReads, outage: bool
 ) -> None:
     system, plant = series_reads.system, series_reads.plant
-    series_reads.publish(-7)
     for offset in range(-7, 3):
         series_reads.issue(offset)
     for offset in range(1, 31):
@@ -1149,7 +1129,6 @@ def test_the_days_read_takes_at_most_25_single_day_forecast_reads(
     read = series_reads
     system, plant, client = read.system, read.plant, read.client
     offsets = range(-7, 3)
-    read.publish(min(offsets))
     for offset in offsets:
         read.issue(offset)
     add_method_history(read, offsets, range(copies))

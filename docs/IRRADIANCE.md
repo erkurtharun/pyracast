@@ -354,8 +354,9 @@ their mean and original bounds and flag `uniform_mean_proration`; every contribu
 and the same pieces feed the normal and outage scenarios. Estimated actuals compose the same way
 under `native-estimated-actuals-coverage-v1`; nulls and gaps inside newer coverage never recover
 older values, and native, capacity-scaled and imported products are kept separate. Estimated actuals
-serve the reference and calibration archive. The [Forecast screen](flows/forecast-view.md) displays
-issued generation forecasts.
+serve the reference and calibration archive. The [Forecast screen](flows/forecast-view.md), saved
+days and Comparison display issued generation forecasts. Today and later forecast views apply
+current reported outage limits to the issued steps when applicable.
 
 The outage scenario (`reported-operating-limits-v2`) splits native intervals at reported
 boundaries, scales the uncapped transfer by remaining DC over nameplate DC (at most 1), applies the

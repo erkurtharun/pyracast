@@ -32,7 +32,7 @@ POLLED = {
     "api/tenants/<int:tenant_id>/change-requests/": ("scope=pending&plant_id={plant}", 19),
     f"{REGION}collection-schedule/": ("", 12),
     f"{REGION}plants/": ("", 19),
-    f"{PLANT}forecast/": (f"date={DAY}&resolution_minutes=60", 29),
+    f"{PLANT}forecast/": (f"date={DAY}&resolution_minutes=60", 19),
     f"{PLANT}production/": (f"start_date={DAY}&end_date={DAY}&native_intervals=true", 31),
 }
 NOT_POLLED = frozenset(

@@ -130,7 +130,6 @@ def test_live_selection_excludes_otherwise_eligible_retrospective_issues(
     older = datetime.combine(local_day(-3), time(8), ZoneInfo(zone))
     first_start, last_start = local_day_bounds(first, zone)
     live = series_reads.issue(-2, issued_at=older)
-    series_reads.publish(-2)
 
     with transaction.atomic():
         with connection.cursor() as cursor:
@@ -242,20 +241,15 @@ def test_status_lists_no_retrospective_issue_under_a_live_job(series_reads: Seri
     assert slots[0]["issues"] == []
 
 
-@pytest.mark.parametrize("published", [False, True], ids=["unpublished", "published"])
 def test_retrospective_issues_leave_past_customer_answers_unchanged(
-    series_reads: SeriesReads, published: bool
+    series_reads: SeriesReads,
 ) -> None:
     series_reads.seed_readings()
     for offset in range(-2, 3):
         series_reads.issue(offset)
-    if published:
-        series_reads.publish(-3)
-        day = local_day(-3)
-        selection = chosen_days(series_reads.plant, day, day, now=NOW, production=lambda _: None)[
-            day
-        ]
-        assert selection.issue is None
+    day = local_day(-3)
+    selection = chosen_days(series_reads.plant, day, day, now=NOW, production=lambda _: None)[day]
+    assert selection.issue is None
     before = answers(series_reads)
     for offset in range(-10, 0):
         for clock in (EARLY, LATE):

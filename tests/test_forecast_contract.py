@@ -9,7 +9,6 @@ from tests.support.series_reads import series_reads_fixture as series_reads_fixt
 
 @pytest.mark.django_db(transaction=True)
 def test_comparison_issued_and_unavailable_days_match_the_schema(series_reads: SeriesReads) -> None:
-    series_reads.publish(-2)
     series_reads.issue(-1)
     series_reads.meter(-2)
     series_reads.meter(-1)

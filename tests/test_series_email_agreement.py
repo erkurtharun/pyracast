@@ -99,7 +99,7 @@ def test_both_morning_emails_and_customer_reads_agree_on_the_issued_day(
         assert hourly(second["normal"]["intervals"]) == next_hours
 
         with monkeypatch.context() as clock_at_send:
-            clock_at_send.setattr(timezone, "now", lambda: send)
+            clock_at_send.setattr(timezone, "now", lambda moment=send: moment)
             series_reads.client.force_login(actor)
             forecast = series_reads.forecast(offset)
             assert forecast["issue"] is not None, forecast

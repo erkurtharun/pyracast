@@ -21,7 +21,6 @@ from pyracast.plants.models import (
     MethodIssueOrigin,
     Plant,
     PlantMethodFacts,
-    PublishedSeries,
 )
 from pyracast.plants.operations import create_plant
 from pyracast.plants.parameters import PlantParameters
@@ -67,24 +66,6 @@ def enroll_reminder(
         PlantParameters(name=name, dc_capacity_mw=130, export_limit_mw=100),
     )
     return enroll(system, plant, monkeypatch)
-
-
-def publish(
-    system: System,
-    plant: Plant,
-    first: date,
-    series: ForecastSeries = METHOD,
-    *,
-    at: datetime = SLOT,
-) -> None:
-    PublishedSeries.objects.create(
-        plant=plant,
-        series=series,
-        first_day=first,
-        recorded_at=at,
-        actor=system.admin,
-        reason="Publish this series",
-    )
 
 
 def issue(

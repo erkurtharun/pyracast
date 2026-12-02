@@ -12,7 +12,6 @@ pytestmark = pytest.mark.django_db(transaction=True)
 def test_saved_day_uses_the_hourly_issue_and_its_issue_time(series_reads: SeriesReads) -> None:
     series_reads.snapshot(1)
     series_reads.issue(1)
-    series_reads.publish(1)
 
     day = days_by_date(series_reads)[local_day(1).isoformat()]
     shown = series_reads.forecast(1)
@@ -31,7 +30,6 @@ def test_saved_day_uses_the_hourly_issue_and_its_issue_time(series_reads: Series
 def test_saved_forecasts_fetch_issued_options_and_picks_once_per_range(
     series_reads: SeriesReads,
 ) -> None:
-    series_reads.publish(-7)
     for offset in range(-7, 3):
         series_reads.issue(offset)
 
@@ -54,6 +52,7 @@ def test_saved_forecasts_fetch_issued_options_and_picks_once_per_range(
         )
     ]
     assert sum('FROM "plants_methodissue"' in sql for sql in statements) == 2
+    assert len(statements) <= 39
 
 
 @pytest.mark.parametrize("damaged_input", ["payload", "steps"])
@@ -63,7 +62,6 @@ def test_damaged_issue_refuses_only_its_day_and_logs_the_record(
     series_reads.snapshot(1)
     issue = series_reads.issue(1, damage=damaged_input == "payload")
     series_reads.issue(2)
-    series_reads.publish(1)
     if damaged_input == "steps":
         assert issue.steps is not None
         issue.steps[0]["power_mw"] = -1

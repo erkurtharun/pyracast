@@ -25,7 +25,6 @@ def _costs(read: SeriesReads, offsets: range) -> dict[int, tuple[int, int]]:
 def test_forecast_reads_cost_the_same_at_ten_times_the_history(series_reads: SeriesReads) -> None:
     read = series_reads
     offsets = range(-3, 3)
-    read.publish(min(offsets))
     for offset in offsets:
         read.issue(offset)
     add_method_history(read, offsets, range(1))

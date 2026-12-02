@@ -1,6 +1,6 @@
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import date, datetime, time, tzinfo
+from datetime import date, datetime, time, timedelta, tzinfo
 from zoneinfo import ZoneInfo
 
 from django.core.exceptions import ValidationError
@@ -18,8 +18,8 @@ from pyracast.forecasts.selection import (
     manual_selection,
     timed_selection,
 )
-from pyracast.plants.issued_forecasts import issue_options, issues_by_id, published_series_by_day
-from pyracast.plants.models import ForecastSeries, MethodIssue, Plant
+from pyracast.plants.issued_forecasts import issue_options, issues_by_id
+from pyracast.plants.models import MethodIssue, Plant
 from pyracast.plants.production import plant_today
 
 
@@ -68,18 +68,14 @@ def chosen_days(
     forecast_id: int | None = None,
     at: time | None = None,
 ) -> dict[date, Chosen]:
-    method_days = [
-        day
-        for day, series in published_series_by_day(plant.pk, first, last).items()
-        if series is ForecastSeries.OPEN_BLEND_V2
-    ]
-    if not method_days:
+    days = [first + timedelta(days=offset) for offset in range((last - first).days + 1)]
+    if not days:
         return {}
     today = plant_today(plant, now)
     zone = ZoneInfo(plant.region.timezone)
-    available = issue_options(plant.pk, method_days, known_by=now, today=today)
+    available = issue_options(plant.pk, days, known_by=now, today=today)
     selected = {}
-    for target in method_days:
+    for target in days:
         options = available.get(target, ())
         if options or forecast_id is not None:
             day = day_of(target, today)
@@ -102,7 +98,7 @@ def chosen_days(
             if selection.forecast_id is not None
         },
     )
-    return dict.fromkeys(method_days, Chosen(None, None)) | {
+    return dict.fromkeys(days, Chosen(None, None)) | {
         target: Chosen(
             issues[selection.forecast_id] if selection.forecast_id is not None else None,
             selection,
