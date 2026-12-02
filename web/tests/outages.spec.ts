@@ -3,6 +3,7 @@ import { accessibilityViolations } from "./support/accessibility";
 import {
     accountWith,
     answer,
+    missingPerformanceDay,
     mockApi,
     paged,
     sessionIdentity,
@@ -96,8 +97,12 @@ async function workspace(
         else if (path.endsWith("/performance/"))
             data = answer("PerformanceOutput", {
                 data_source: "forecast",
-                days: [],
+                start_date: "2026-01-01",
+                end_date: "2026-01-01",
+                days: [missingPerformanceDay("2026-01-01")],
                 matched_days: 0,
+                matched_hours: 0,
+                hourly_mae_mwh: null,
                 requested_days: 1,
             });
         else if (path.endsWith("/outages/") && method === "GET") {

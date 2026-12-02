@@ -1,6 +1,21 @@
 import type { components } from "../../src/lib/schema";
 import type { Page } from "@playwright/test";
-import { answer, mockApi, region, sessionIdentity } from "./workspace";
+import {
+    answer,
+    mockApi,
+    paged,
+    region,
+    sessionIdentity,
+    tenantRow,
+    type Mock,
+} from "./workspace";
+
+type Schemas = components["schemas"];
+type HourlyAnswer = Omit<Mock<Schemas["PerformanceOutput"]>, "days"> & {
+    days: (Omit<Mock<Schemas["PerformanceDay"]>, "hours"> & {
+        hours: Schemas["PerformanceHour"][];
+    })[];
+};
 
 export const forecastIssue = {
     version: "open-blend-v2",
@@ -69,11 +84,14 @@ export async function mockPublishedForecast(page: Page, language: "en" | "tr") {
 export function methodComparison() {
     return answer("PerformanceOutput", {
         data_source: "forecast",
+        timezone: region.timezone,
         forecast_time: null,
         forecast_times: ["09:50", "08:50"],
         start_date: "2026-11-10",
         end_date: methodDate,
         matched_days: 2,
+        matched_hours: 0,
+        hourly_mae_mwh: null,
         requested_days: 2,
         relative_error: 0.1,
         daily_mae_mwh: 1,
@@ -90,6 +108,7 @@ export function methodComparison() {
                 issue: null,
                 rule: "closest_to_production",
                 provisional_production: false,
+                hours: [],
             },
             {
                 date: methodDate,
@@ -102,7 +121,108 @@ export function methodComparison() {
                 issue: forecastIssue,
                 rule: "closest_to_production",
                 provisional_production: false,
+                hours: [],
             },
         ],
     });
+}
+
+function hour(
+    day: string,
+    start: number,
+    forecast: number,
+    actual: number | null,
+    provisional = false,
+) {
+    const timestamp = (clock: number) =>
+        `${day}T${String(clock).padStart(2, "0")}:00:00+03:00`;
+    return {
+        start: timestamp(start),
+        end: timestamp(start + 1),
+        measured_energy_mwh: actual,
+        predicted_energy_mwh: forecast,
+        error_mwh: actual === null ? null : forecast - actual,
+        provisional_production: provisional,
+    };
+}
+
+export function hourlyComparison(): HourlyAnswer {
+    const base = methodComparison();
+    const [saved, issued] = base.days ?? [];
+    const earlier = "2026-11-10";
+    const hours = [
+        [1, null],
+        [6, 7],
+        [12, 12],
+        [18, 15],
+        [22, 0],
+        [24, 25],
+        [22, 21],
+        [16, 17],
+        [8, 10],
+        [2, 2.5],
+    ] as const;
+    return {
+        ...base,
+        timezone: "Europe/Istanbul",
+        start_date: "2026-11-09",
+        end_date: methodDate,
+        requested_days: 3,
+        matched_days: 3,
+        matched_hours: 12,
+        hourly_mae_mwh: 3.5,
+        days: [
+            { ...saved, date: "2026-11-09", hours: [] },
+            {
+                ...issued,
+                date: earlier,
+                issue: { ...forecastIssue, slot_at: "2026-11-09T06:00:00Z" },
+                hours: [
+                    hour(earlier, 11, 20, 16.5),
+                    hour(earlier, 12, 22, 25.5),
+                    hour(earlier, 13, 18, 14.5),
+                ],
+            },
+            {
+                ...issued,
+                date: methodDate,
+                provisional_production: true,
+                hours: hours.map(([forecast, actual], index) =>
+                    hour(methodDate, index + 7, forecast, actual, index === 9),
+                ),
+            },
+        ],
+    };
+}
+
+export async function mockHourlyComparison(
+    page: Page,
+    language: "en" | "tr",
+    role: "admin" | "viewer",
+    respond: (query: URLSearchParams) => HourlyAnswer = hourlyComparison,
+) {
+    await page.clock.setFixedTime(new Date("2026-11-12T12:00:00Z"));
+    const account = await mockApi(page);
+    await page.route("**/api/session/", (route) =>
+        route.fulfill({
+            json: { ...sessionIdentity(account.current), language },
+        }),
+    );
+    await page.route("**/api/tenants/", (route) =>
+        route.fulfill({
+            json: paged([tenantRow({ id: 1, name: "Sunfield Energy", role })]),
+        }),
+    );
+    const requests: URLSearchParams[] = [];
+    await page.route("**/plants/21/performance/**", (route) => {
+        const query = new URL(route.request().url()).searchParams;
+        requests.push(query);
+        return route.fulfill({
+            json: {
+                ...respond(query),
+                forecast_time: query.get("forecast_time"),
+            },
+        });
+    });
+    return requests;
 }

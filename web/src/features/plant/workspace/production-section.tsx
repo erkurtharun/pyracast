@@ -91,6 +91,7 @@ export function ProductionSection({
                         show={show}
                         replaceCurrent={replaceCurrent}
                         navigationPending={navigationPending}
+                        keep={keep}
                     />
                 ) : (
                     <ProductionHistory

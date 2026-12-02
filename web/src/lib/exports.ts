@@ -166,23 +166,35 @@ type Day = Pick<
     | "provisional_production"
 >;
 
+type ComparisonRange = Pick<
+    Schemas["PerformanceOutput"],
+    "start_date" | "end_date"
+>;
+type ComparisonMode = { mode?: string; time?: string };
+
+function comparisonFilename(
+    plant: PlantRef,
+    range: ComparisonRange,
+    file: string,
+    { mode, time }: ComparisonMode,
+) {
+    return plantFilename(
+        plant.name,
+        file,
+        range.start_date,
+        range.end_date,
+        time ? `T${time.replace(":", "")}` : mode ? asciiSlug(mode) : "",
+    );
+}
+
 export function performanceExport(
     plant: PlantRef,
-    performance: Pick<
-        Schemas["PerformanceOutput"],
-        "start_date" | "end_date"
-    > & { days: readonly Day[] },
+    performance: ComparisonRange & { days: readonly Day[] },
     file: string,
-    { mode, time }: { mode?: string; time?: string } = {},
+    mode: ComparisonMode = {},
 ): CsvExport {
     return table<Day>(
-        plantFilename(
-            plant.name,
-            file,
-            performance.start_date,
-            performance.end_date,
-            time ? `T${time.replace(":", "")}` : mode ? asciiSlug(mode) : "",
-        ),
+        comparisonFilename(plant, performance, file, mode),
         [
             plantColumn(plant),
             ["date", (day) => day.date],
@@ -213,6 +225,47 @@ export function performanceExport(
             ["realtime", (day) => day.provisional_production],
         ],
         performance.days,
+    );
+}
+
+export function hourlyPerformanceExport(
+    plant: PlantRef,
+    performance: ComparisonRange & {
+        timezone: string;
+        days: readonly Pick<Schemas["PerformanceDay"], "hours" | "issue">[];
+    },
+    file: string,
+    mode: ComparisonMode,
+): CsvExport {
+    const rows = performance.days.flatMap((day) =>
+        day.hours.map((hour) => ({ hour, slot: day.issue?.slot_at })),
+    );
+    type Row = (typeof rows)[number];
+    return table<Row>(
+        comparisonFilename(plant, performance, file, mode),
+        [
+            plantColumn(plant),
+            ...timeColumns<Row>(
+                { ...plant, timezone: performance.timezone },
+                ({ hour }) => hour.start,
+                ({ hour }) => hour.end,
+            ),
+            ["actual_mwh", ({ hour }) => hour.measured_energy_mwh],
+            ["forecast_mwh", ({ hour }) => hour.predicted_energy_mwh],
+            ["forecast_difference_mwh", ({ hour }) => hour.error_mwh],
+            [
+                "forecast_time",
+                ({ slot }) => plantTimestamp(slot, performance.timezone),
+            ],
+            [
+                "realtime",
+                ({ hour }) =>
+                    hour.measured_energy_mwh === null
+                        ? null
+                        : hour.provisional_production,
+            ],
+        ],
+        rows,
     );
 }
 

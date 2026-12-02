@@ -21296,6 +21296,8 @@
    "relative_error":0.19166666666666668,
    "daily_mae_mwh":92.0,
    "daily_bias_mwh":92.0,
+   "matched_hours":0,
+   "hourly_mae_mwh":null,
    "days":[
     {
      "date":"2026-10-30",
@@ -21307,7 +21309,8 @@
      "measured_energy_mwh":null,
      "predicted_energy_mwh":null,
      "error_mwh":null,
-     "provisional_production":false
+     "provisional_production":false,
+     "hours":[]
     },
     {
      "date":"2026-10-31",
@@ -21319,7 +21322,8 @@
      "measured_energy_mwh":null,
      "predicted_energy_mwh":null,
      "error_mwh":null,
-     "provisional_production":false
+     "provisional_production":false,
+     "hours":[]
     },
     {
      "date":"2026-11-01",
@@ -21331,7 +21335,8 @@
      "measured_energy_mwh":624.0,
      "predicted_energy_mwh":null,
      "error_mwh":null,
-     "provisional_production":true
+     "provisional_production":true,
+     "hours":[]
     },
     {
      "date":"2026-11-02",
@@ -21343,7 +21348,8 @@
      "measured_energy_mwh":null,
      "predicted_energy_mwh":null,
      "error_mwh":null,
-     "provisional_production":false
+     "provisional_production":false,
+     "hours":[]
     },
     {
      "date":"2026-11-03",
@@ -21355,7 +21361,8 @@
      "measured_energy_mwh":null,
      "predicted_energy_mwh":null,
      "error_mwh":null,
-     "provisional_production":false
+     "provisional_production":false,
+     "hours":[]
     },
     {
      "date":"2026-11-04",
@@ -21367,7 +21374,8 @@
      "measured_energy_mwh":null,
      "predicted_energy_mwh":null,
      "error_mwh":null,
-     "provisional_production":false
+     "provisional_production":false,
+     "hours":[]
     },
     {
      "date":"2026-11-05",
@@ -21379,7 +21387,8 @@
      "measured_energy_mwh":480.0,
      "predicted_energy_mwh":null,
      "error_mwh":null,
-     "provisional_production":false
+     "provisional_production":false,
+     "hours":[]
     },
     {
      "date":"2026-11-06",
@@ -21391,7 +21400,8 @@
      "measured_energy_mwh":480.0,
      "predicted_energy_mwh":null,
      "error_mwh":null,
-     "provisional_production":false
+     "provisional_production":false,
+     "hours":[]
     },
     {
      "date":"2026-11-07",
@@ -21403,7 +21413,8 @@
      "measured_energy_mwh":480.0,
      "predicted_energy_mwh":572.0,
      "error_mwh":92.0,
-     "provisional_production":false
+     "provisional_production":false,
+     "hours":[]
     },
     {
      "date":"2026-11-08",
@@ -21415,7 +21426,8 @@
      "measured_energy_mwh":480.0,
      "predicted_energy_mwh":572.0,
      "error_mwh":92.0,
-     "provisional_production":false
+     "provisional_production":false,
+     "hours":[]
     }
    ]
   },
@@ -21434,6 +21446,8 @@
    "relative_error":0.4041666666666667,
    "daily_mae_mwh":194.0,
    "daily_bias_mwh":-194.0,
+   "matched_hours":0,
+   "hourly_mae_mwh":null,
    "days":[
     {
      "date":"2026-10-30",
@@ -21445,7 +21459,8 @@
      "measured_energy_mwh":null,
      "predicted_energy_mwh":null,
      "error_mwh":null,
-     "provisional_production":false
+     "provisional_production":false,
+     "hours":[]
     },
     {
      "date":"2026-10-31",
@@ -21457,7 +21472,8 @@
      "measured_energy_mwh":null,
      "predicted_energy_mwh":null,
      "error_mwh":null,
-     "provisional_production":false
+     "provisional_production":false,
+     "hours":[]
     },
     {
      "date":"2026-11-01",
@@ -21469,7 +21485,8 @@
      "measured_energy_mwh":624.0,
      "predicted_energy_mwh":null,
      "error_mwh":null,
-     "provisional_production":true
+     "provisional_production":true,
+     "hours":[]
     },
     {
      "date":"2026-11-02",
@@ -21481,7 +21498,8 @@
      "measured_energy_mwh":null,
      "predicted_energy_mwh":null,
      "error_mwh":null,
-     "provisional_production":false
+     "provisional_production":false,
+     "hours":[]
     },
     {
      "date":"2026-11-03",
@@ -21493,7 +21511,8 @@
      "measured_energy_mwh":null,
      "predicted_energy_mwh":null,
      "error_mwh":null,
-     "provisional_production":false
+     "provisional_production":false,
+     "hours":[]
     },
     {
      "date":"2026-11-04",
@@ -21505,7 +21524,8 @@
      "measured_energy_mwh":null,
      "predicted_energy_mwh":null,
      "error_mwh":null,
-     "provisional_production":false
+     "provisional_production":false,
+     "hours":[]
     },
     {
      "date":"2026-11-05",
@@ -21517,7 +21537,8 @@
      "measured_energy_mwh":480.0,
      "predicted_energy_mwh":null,
      "error_mwh":null,
-     "provisional_production":false
+     "provisional_production":false,
+     "hours":[]
     },
     {
      "date":"2026-11-06",
@@ -21529,7 +21550,8 @@
      "measured_energy_mwh":480.0,
      "predicted_energy_mwh":null,
      "error_mwh":null,
-     "provisional_production":false
+     "provisional_production":false,
+     "hours":[]
     },
     {
      "date":"2026-11-07",
@@ -21541,7 +21563,8 @@
      "measured_energy_mwh":480.0,
      "predicted_energy_mwh":null,
      "error_mwh":null,
-     "provisional_production":false
+     "provisional_production":false,
+     "hours":[]
     },
     {
      "date":"2026-11-08",
@@ -21553,7 +21576,8 @@
      "measured_energy_mwh":480.0,
      "predicted_energy_mwh":286.0,
      "error_mwh":-194.0,
-     "provisional_production":false
+     "provisional_production":false,
+     "hours":[]
     }
    ]
   }

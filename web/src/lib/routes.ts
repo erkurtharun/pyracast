@@ -20,6 +20,7 @@ export type PlantAddress = {
     start?: string;
     end?: string;
     time?: string;
+    day?: string;
 };
 const datedSections: readonly PlantSection[] = ["forecast", "production"];
 
@@ -46,7 +47,7 @@ export const routes = {
         tenant: number,
         site: number,
         section: PlantSection = "forecast",
-        { date, view, forecast, start, end, time }: PlantAddress = {},
+        { date, view, forecast, start, end, time, day }: PlantAddress = {},
     ) {
         const query = new URLSearchParams();
         const comparison = section === "production" && view === "comparison";
@@ -69,6 +70,7 @@ export const routes = {
             query.set("end", end);
             if (time !== undefined) query.set("time", time);
         }
+        if (comparison && day && isDay(day)) query.set("day", day);
         const search = query.toString();
         return `${workspace(tenant)}plants/${site}/${section}/${search ? `?${search}` : ""}`;
     },
@@ -125,11 +127,16 @@ export function plantAddress(
     if (section === "production" && view === "comparison") {
         const start = params.get("start");
         const end = params.get("end");
-        if (!start || !end || !isDay(start) || !isDay(end) || start > end)
-            return { ...date, view };
-        return {
+        const day = params.get("day");
+        const comparison = {
             ...date,
             view,
+            ...(day && isDay(day) ? { day } : {}),
+        };
+        if (!start || !end || !isDay(start) || !isDay(end) || start > end)
+            return comparison;
+        return {
+            ...comparison,
             start,
             end,
             time: params.get("time") ?? undefined,

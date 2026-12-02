@@ -402,6 +402,9 @@ main#main {
     justify-content: space-between;
     margin-bottom: var(--space-4);
 }
+details + .toolbar {
+    margin-top: var(--space-4);
+}
 .button-group > .field {
     margin: 0;
 }
@@ -1301,19 +1304,19 @@ details details {
 }
 .comparison-values {
     min-width: 0;
-    table-layout: fixed;
 }
 .comparison-values th,
 .comparison-values td {
-    padding-inline: var(--space-2-5);
+    padding-inline: var(--space-2);
     white-space: normal;
-    overflow-wrap: anywhere;
     text-align: right;
 }
 .comparison-values th:first-child,
 .comparison-values td:first-child {
-    width: 31%;
     text-align: left;
+}
+.comparison-values time {
+    white-space: nowrap;
 }
 .production-table th,
 .production-table td {

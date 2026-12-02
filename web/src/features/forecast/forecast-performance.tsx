@@ -24,9 +24,11 @@ import { CsvDownload } from "@/ui/csv-download";
 import { DailyAccuracyChart } from "./daily-accuracy-chart";
 import { useShownDays } from "@/features/plant/shown-days";
 import { useExportPlant } from "@/ui/export-plant";
-import { performanceExport } from "@/lib/exports";
+import { hourlyPerformanceExport, performanceExport } from "@/lib/exports";
+import { ComparisonDate } from "./comparison-date";
 import { ForecastTimeControl } from "./forecast-time";
 import { shiftDay } from "./date-bounds";
+import { HourlyComparison } from "./hourly-comparison";
 
 type Performance = components["schemas"]["PerformanceOutput"];
 
@@ -37,6 +39,7 @@ export function ForecastPerformance({
     show,
     replaceCurrent,
     navigationPending,
+    keep,
 }: {
     scope: PlantScope;
     timezone: string;
@@ -44,6 +47,7 @@ export function ForecastPerformance({
     show: (next: PlantAddress) => void;
     replaceCurrent: (next: PlantAddress) => boolean;
     navigationPending: boolean;
+    keep: (next: PlantAddress) => void;
 }) {
     const t = useTranslations("ForecastPerformance");
     const choice = useTranslations("DataSource");
@@ -97,6 +101,7 @@ export function ForecastPerformance({
                 start: undefined,
                 end: undefined,
                 time: undefined,
+                day: undefined,
             });
         else if (timeRefused && time !== undefined)
             replaceCurrent({ time: undefined });
@@ -111,7 +116,7 @@ export function ForecastPerformance({
         matched.every((day) => day.rule === "closest_to_production");
     function load(event: SubmitEvent) {
         event.preventDefault();
-        show({ start, end });
+        show({ start, end, day: undefined });
     }
     function chooseTime(next: string) {
         if (
@@ -189,7 +194,12 @@ export function ForecastPerformance({
                     />
                 </div>
             )}
-            <PerformanceResults resource={resource} matched={matched} />
+            <PerformanceResults
+                resource={resource}
+                matched={matched}
+                selectedDay={address.day}
+                onChooseDay={(day) => keep({ day })}
+            />
         </section>
     );
 }
@@ -197,35 +207,33 @@ export function ForecastPerformance({
 function PerformanceResults({
     resource,
     matched,
+    selectedDay,
+    onChooseDay,
 }: {
     resource: Loaded<Performance>;
     matched: Performance["days"];
+    selectedDay?: string;
+    onChooseDay: (day: string) => void;
 }) {
     const t = useTranslations("ForecastPerformance");
     const choice = useTranslations("DataSource");
     const plant = useExportPlant();
     const format = useFormat();
+    const exportMode = {
+        mode: choice("automatic"),
+        time: resource.data?.forecast_time ?? undefined,
+    };
     const energy = (value: number | null | undefined) =>
         format.rounded(value, "MWh");
     const reasonLabel = useCodeLabel("ForecastPerformance.reasons");
-    const realtime = matched.some((day) => day.provisional_production);
+    const provisional = matched.some((day) => day.provisional_production);
+    const hourlyDays = matched
+        .filter((day) => day.hours.length > 0)
+        .toReversed();
     const notCompared =
         (resource.data?.requested_days ?? 0) -
         (resource.data?.matched_days ?? 0);
     const unavailableDates = t("unavailable_dates", { count: notCompared });
-    const shown = resource.data;
-    const download = shown && (
-        <div className="toolbar">
-            <CsvDownload
-                build={() =>
-                    performanceExport(plant, shown, t("file"), {
-                        mode: choice("automatic"),
-                        time: shown.forecast_time ?? undefined,
-                    })
-                }
-            />
-        </div>
-    );
     const missingReasons = new Map<string, string[]>();
     for (const day of resource.data?.days ?? []) {
         if (day.status === "matched") continue;
@@ -243,7 +251,7 @@ function PerformanceResults({
             <Resource resource={resource} loading={t("loading_performance")}>
                 {(data) => (
                     <>
-                        {realtime && (
+                        {provisional && (
                             <p className="fine">
                                 {t(
                                     "_includes_provisional_reported_production_meter_boundary",
@@ -285,15 +293,77 @@ function PerformanceResults({
                                 </div>
                             </>
                         )}
-                        {data.matched_days > 0 ? (
-                            download
-                        ) : (
+                        {hourlyDays.length > 0 && (
+                            <div className="stats">
+                                <Stat
+                                    label={t("hourly_error")}
+                                    value={energy(data.hourly_mae_mwh)}
+                                    unit="MWh"
+                                />
+                                <Stat
+                                    label={t("matched_hours")}
+                                    value={data.matched_hours}
+                                />
+                            </div>
+                        )}
+                        {data.matched_days === 0 && (
                             <Notice>
                                 {t(
                                     "no_complete_production_and_reference_pairs_are",
                                 )}
                             </Notice>
                         )}
+                        {missingReasons.size > 0 && (
+                            <details open={data.matched_days === 0}>
+                                <summary>{unavailableDates}</summary>
+                                <ul>
+                                    {[...missingReasons].map(
+                                        ([reason, dates]) => (
+                                            <li key={reason}>
+                                                {t("reason_dates", {
+                                                    reason,
+                                                    dates: dates.join(", "),
+                                                })}
+                                            </li>
+                                        ),
+                                    )}
+                                </ul>
+                            </details>
+                        )}
+                        <div className="toolbar">
+                            <div className="button-group">
+                                <CsvDownload
+                                    label={t("download_daily")}
+                                    build={() =>
+                                        performanceExport(
+                                            plant,
+                                            data,
+                                            t("file"),
+                                            exportMode,
+                                        )
+                                    }
+                                />
+                                {hourlyDays.length > 0 && (
+                                    <CsvDownload
+                                        label={t("download_hourly")}
+                                        build={() =>
+                                            hourlyPerformanceExport(
+                                                plant,
+                                                data,
+                                                t("hourly_file"),
+                                                exportMode,
+                                            )
+                                        }
+                                    />
+                                )}
+                            </div>
+                        </div>
+                        <HourlyComparison
+                            days={hourlyDays}
+                            timezone={data.timezone}
+                            selected={selectedDay}
+                            onChoose={onChooseDay}
+                        />
                         {matched.length > 0 && (
                             <details open>
                                 <summary>
@@ -330,23 +400,12 @@ function PerformanceResults({
                                             {matched.map((day) => (
                                                 <tr key={day.date}>
                                                     <td>
-                                                        {format.day(day.date)}
-                                                        {day.provisional_production && (
-                                                            <div className="fine">
-                                                                {t(
-                                                                    "provisional_production",
-                                                                )}
-                                                            </div>
-                                                        )}
-                                                        {day.issue && (
-                                                            <div className="fine">
-                                                                {format.time(
-                                                                    day.issue
-                                                                        .slot_at,
-                                                                    plant.timezone,
-                                                                )}
-                                                            </div>
-                                                        )}
+                                                        <ComparisonDate
+                                                            day={day}
+                                                            timezone={
+                                                                data.timezone
+                                                            }
+                                                        />
                                                     </td>
                                                     <td>
                                                         {energy(
@@ -359,7 +418,10 @@ function PerformanceResults({
                                                         )}
                                                     </td>
                                                     <td>
-                                                        {energy(day.error_mwh)}
+                                                        {format.signed(
+                                                            day.error_mwh,
+                                                            2,
+                                                        )}
                                                     </td>
                                                 </tr>
                                             ))}
@@ -368,27 +430,6 @@ function PerformanceResults({
                                 </ScrollRegion>
                             </details>
                         )}
-                        {data.requested_days > 0 &&
-                            (missingReasons.size > 0 ? (
-                                <details open={data.matched_days === 0}>
-                                    <summary>{unavailableDates}</summary>
-                                    <ul>
-                                        {[...missingReasons].map(
-                                            ([reason, dates]) => (
-                                                <li key={reason}>
-                                                    {t("reason_dates", {
-                                                        reason,
-                                                        dates: dates.join(", "),
-                                                    })}
-                                                </li>
-                                            ),
-                                        )}
-                                    </ul>
-                                </details>
-                            ) : (
-                                <p>{unavailableDates}</p>
-                            ))}
-                        {data.matched_days === 0 && download}
                     </>
                 )}
             </Resource>

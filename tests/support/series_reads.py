@@ -1,3 +1,4 @@
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 from itertools import product
@@ -140,7 +141,9 @@ class SeriesReads:
             "actor_id": {self.system.member.pk: "member"},
         }
 
-    def meter(self, offset: int, energy_mwh: float = 20) -> None:
+    def meter(
+        self, offset: int, energy_mwh: float = 20, *, by_hour: Mapping[int, float] | None = None
+    ) -> None:
         start, _ = local_day_bounds(local_day(offset), self.system.binding.timezone)
         configuration_id = self.plant.current_configuration_id
         assert configuration_id is not None
@@ -150,7 +153,7 @@ class SeriesReads:
                 configuration_id=configuration_id,
                 starts_at=start + hour * HOUR,
                 ends_at=start + (hour + 1) * HOUR,
-                energy_mwh=energy_mwh,
+                energy_mwh=by_hour.get(hour, energy_mwh) if by_hour is not None else energy_mwh,
                 recorded_by=self.system.member,
                 source="meter",
             )
@@ -169,6 +172,9 @@ class SeriesReads:
         mode: str = "paid",
         status: MethodIssueStatus = MethodIssueStatus.ISSUED,
         damage: bool = False,
+        missing_interval_start: bool = False,
+        repeated_hour: int | None = None,
+        missing_hour_energy: int | None = None,
         partial: bool = False,
         frozen: bool = False,
     ) -> MethodIssue:
@@ -191,6 +197,16 @@ class SeriesReads:
             if status is MethodIssueStatus.ISSUED
             else (None, None, None)
         )
+        if missing_interval_start:
+            assert payloads is not None
+            del payloads["60"]["intervals"][0]["start"]
+        if repeated_hour is not None:
+            assert payloads is not None
+            intervals = payloads["60"]["intervals"]
+            intervals.append(intervals[repeated_hour].copy())
+        if missing_hour_energy is not None:
+            assert payloads is not None
+            payloads["60"]["intervals"][missing_hour_energy]["energy_mwh"] = None
         return MethodIssue.objects.create(
             pk=pk,
             plant=self.plant,

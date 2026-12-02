@@ -1,3 +1,4 @@
+import logging
 from datetime import UTC, datetime, time, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -105,17 +106,202 @@ def test_comparison_fetches_publications_and_issues_once_per_range(
 
     if chosen is None:
         with comparison_queries:
-            production_comparison(
+            result = production_comparison(
                 series_reads.plant, start_date=local_day(-period), end_date=local_day(-1)
             )
         queries = comparison_queries
     else:
         monkeypatch.setattr(performance, "production_comparison", measure)
         with CaptureQueriesContext(connection) as queries:
-            _comparison(series_reads, first=-period, forecast_time=chosen)
+            result = _comparison(series_reads, first=-period, forecast_time=chosen)
     assert sum('FROM "plants_publishedseries"' in query["sql"] for query in queries) == 1
     assert sum('FROM "plants_methodissue"' in query["sql"] for query in queries) == 2
     assert len(comparison_queries) <= 8
+    assert result["matched_hours"] > 0
+
+
+def _daylight_intervals(
+    read: SeriesReads, offset: int, intervals: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    binding = read.system.binding
+    windows = daylight_window(
+        local_day(offset), binding.timezone, binding.latitude, binding.longitude
+    ).windows
+    return [
+        row
+        for row in intervals
+        if any(
+            begin < datetime.fromisoformat(row["end"])
+            and finish > datetime.fromisoformat(row["start"])
+            for begin, finish in windows
+        )
+    ]
+
+
+@pytest.mark.parametrize("outage", [False, True], ids=["unadjusted", "with-outage"])
+def test_comparison_returns_daylight_errors_for_the_scored_forecast(
+    series_reads: SeriesReads, outage: bool
+) -> None:
+    read = series_reads
+    read.publish(-1)
+    power_mw = 40 if outage else 5
+    if outage:
+        read.outage(export_mw=35)
+    read.issue(-1, power_mw=power_mw, frozen=outage)
+    read.meter(-1, 4, by_hour={12: 0.0})
+    forecast = read.forecast(-1)
+    intervals = _daylight_intervals(read, -1, forecast["result"]["intervals"])
+    if outage:
+        scenario = _daylight_intervals(read, -1, forecast["outage_scenario"]["result"]["intervals"])
+        assert [row["energy_mwh"] for row in scenario] == [35] * len(intervals)
+    answer = _comparison(read, first=-1)
+    [day] = answer["days"]
+    assert day["status"] == "matched"
+    rows = day["hours"]
+    assert len(rows) == len(intervals)
+    for row, interval in zip(rows, intervals, strict=True):
+        start = datetime.fromisoformat(row["start"])
+        assert start == datetime.fromisoformat(interval["start"])
+        assert datetime.fromisoformat(row["end"]) == datetime.fromisoformat(interval["end"])
+        assert row["predicted_energy_mwh"] == interval["energy_mwh"] == pytest.approx(power_mw)
+        actual = 0 if start.astimezone(ZONE).hour == 12 else 4
+        assert row["measured_energy_mwh"] == actual
+        assert row["error_mwh"] == pytest.approx(power_mw - actual)
+    assert answer["matched_hours"] == len(intervals)
+    assert answer["hourly_mae_mwh"] == pytest.approx(power_mw - 4 + 4 / len(intervals))
+
+
+def test_comparison_omits_hours_for_a_stored_forecast_without_an_interval_start(
+    series_reads: SeriesReads,
+) -> None:
+    read = series_reads
+    read.publish(-2)
+    read.issue(-2, power_mw=5, missing_interval_start=True)
+    read.issue(-1, power_mw=6)
+    for offset in (-2, -1):
+        read.meter(offset, 4)
+    affected, intact = read.compare(-2, -1)
+    assert affected["status"] == "missing"
+    assert affected["reason"] == "invalid_forecast_data"
+    assert intact["status"] == "matched"
+    assert affected["hours"] == []
+    expected = _daylight_intervals(read, -1, read.forecast(-1)["result"]["intervals"])
+    assert [datetime.fromisoformat(row["start"]) for row in intact["hours"]] == [
+        datetime.fromisoformat(row["start"]) for row in expected
+    ]
+
+
+def test_comparison_keeps_daily_scores_when_issued_hours_overlap(
+    series_reads: SeriesReads, caplog: pytest.LogCaptureFixture
+) -> None:
+    read = series_reads
+    read.publish(-2)
+    issue = read.issue(-2, power_mw=5, repeated_hour=12)
+    read.issue(-1, power_mw=6)
+    read.meter(-2, 4)
+    read.meter(-1, 4)
+
+    logger = "pyracast.forecasts.faults"
+    with caplog.at_level(logging.WARNING, logger=logger):
+        answer = _comparison(read)
+    assert [
+        (level, message)
+        for name, level, message in caplog.record_tuples
+        if name == logger and message.startswith("forecast_read_fault ")
+    ] == [
+        (
+            logging.WARNING,
+            f"forecast_read_fault plant {read.plant.pk} day={local_day(-2)} "
+            "step=performance record=None error=ValueError",
+        )
+    ]
+    affected, intact = answer["days"]
+    assert answer["matched_days"] == 2
+    assert affected["status"] == intact["status"] == "matched"
+    assert issue.payloads is not None
+    assert affected["predicted_energy_mwh"] == issue.payloads["60"]["daylight"]["energy_mwh"]
+    assert affected["measured_energy_mwh"] > 0
+    assert affected["error_mwh"] == pytest.approx(
+        affected["predicted_energy_mwh"] - affected["measured_energy_mwh"]
+    )
+    assert affected["hours"] == []
+    expected = _daylight_intervals(read, -1, read.forecast(-1)["result"]["intervals"])
+    assert [datetime.fromisoformat(row["start"]) for row in intact["hours"]] == [
+        datetime.fromisoformat(row["start"]) for row in expected
+    ]
+    assert answer["matched_hours"] == len(expected) > 0
+    assert answer["hourly_mae_mwh"] == pytest.approx(2)
+
+
+def test_comparison_weights_each_compared_hour_equally(series_reads: SeriesReads) -> None:
+    read = series_reads
+    read.publish(-2)
+    read.issue(-2, power_mw=5, missing_hour_energy=12)
+    read.issue(-1, power_mw=8)
+    read.meter(-2, 4)
+    read.meter(-1, 4, by_hour={12: 0})
+    first_count = len(_daylight_intervals(read, -2, read.forecast(-2)["result"]["intervals"])) - 1
+    last_count = len(_daylight_intervals(read, -1, read.forecast(-1)["result"]["intervals"]))
+
+    answer = _comparison(read)
+    assert answer["matched_days"] == 2
+    assert first_count != last_count
+    assert [
+        sum(hour["error_mwh"] is not None for hour in day["hours"]) for day in answer["days"]
+    ] == [first_count, last_count]
+    last_error = 4 * (last_count - 1) + 8
+    assert answer["matched_hours"] == first_count + last_count
+    assert answer["hourly_mae_mwh"] == pytest.approx(
+        (first_count + last_error) / (first_count + last_count)
+    )
+    assert answer["hourly_mae_mwh"] != pytest.approx((1 + last_error / last_count) / 2)
+
+
+def test_comparison_uses_the_hours_of_each_selected_update(
+    series_reads: SeriesReads, offered_issues: tuple[MethodIssue, MethodIssue, MethodIssue]
+) -> None:
+    earlier, latest, tomorrow = offered_issues
+    for clock, issues in ((None, (latest, tomorrow)), ("08:50", (earlier, None))):
+        answer = (
+            _comparison(series_reads)
+            if clock is None
+            else _comparison(series_reads, forecast_time=clock)
+        )
+        for day, issue in zip(answer["days"], issues, strict=True):
+            if issue is None:
+                assert day["reason"] == "no_forecast_at_time"
+                assert day["hours"] == []
+                continue
+            assert datetime.fromisoformat(day["issue"]["slot_at"]) == issue.slot_at
+            assert issue.payloads is not None
+            offset = (issue.target_date - local_day(0)).days
+            expected = _daylight_intervals(series_reads, offset, issue.payloads["60"]["intervals"])
+            assert [
+                (datetime.fromisoformat(row["start"]), row["predicted_energy_mwh"])
+                for row in day["hours"]
+            ] == [(datetime.fromisoformat(row["start"]), row["energy_mwh"]) for row in expected]
+
+
+def test_comparison_omits_hours_for_unmatched_days(series_reads: SeriesReads) -> None:
+    read = series_reads
+    read.publish(-2)
+    read.meter(-2)
+    read.issue(-2, damage=True)
+    read.issue(-1)
+    damaged, missing = read.compare(-2, -1)
+    assert damaged["reason"] == "invalid_forecast_data"
+    assert missing["reason"] == "incomplete_or_invalid_day"
+    assert [day["hours"] for day in (damaged, missing)] == [[], []]
+
+
+def test_satellite_comparison_omits_hours(series_reads: SeriesReads) -> None:
+    read = series_reads
+    read.seed_readings()
+    answer = _comparison(read, data_source="satellite")
+    assert answer["matched_days"] > 0
+    assert all(day["hours"] == [] for day in answer["days"])
+    assert answer["matched_hours"] == 0
+    assert answer["hourly_mae_mwh"] is None
 
 
 def test_automatic_comparison_scores_the_same_forecasts_as_the_forecast_read(

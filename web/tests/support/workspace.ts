@@ -20,6 +20,23 @@ export const answer = <K extends keyof Schemas>(
     value: Mock<Schemas[K]>,
 ) => value;
 
+export function missingPerformanceDay(date: string): Schemas["PerformanceDay"] {
+    return {
+        date,
+        status: "missing",
+        reason: "incomplete_or_invalid_day",
+        forecast_id: null,
+        calibration_id: null,
+        issue: null,
+        rule: null,
+        measured_energy_mwh: null,
+        predicted_energy_mwh: null,
+        error_mwh: null,
+        provisional_production: false,
+        hours: [],
+    };
+}
+
 export const tenantRow = (
     tenant: Pick<TenantRow, "id" | "name" | "role">,
     counts: Partial<Omit<TenantRow, "id" | "name" | "role">> = {},
@@ -327,8 +344,10 @@ export async function mockApi(
                 start_date: "2026-01-01",
                 end_date: "2026-01-01",
                 matched_days: 0,
+                matched_hours: 0,
+                hourly_mae_mwh: null,
                 requested_days: 1,
-                days: [],
+                days: [missingPerformanceDay("2026-01-01")],
             });
         else if (path.endsWith("/forecast/"))
             data = path.includes("/plants/")

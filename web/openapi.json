@@ -8279,6 +8279,12 @@
                     },
                     "provisional_production": {
                         "type": "boolean"
+                    },
+                    "hours": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/PerformanceHour"
+                        }
                     }
                 },
                 "required": [
@@ -8286,6 +8292,7 @@
                     "date",
                     "error_mwh",
                     "forecast_id",
+                    "hours",
                     "measured_energy_mwh",
                     "predicted_energy_mwh",
                     "provisional_production",
@@ -8309,6 +8316,45 @@
                 "enum": ["matched", "missing"],
                 "type": "string",
                 "description": "* `matched` - matched\n* `missing` - missing"
+            },
+            "PerformanceHour": {
+                "type": "object",
+                "properties": {
+                    "start": {
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    "end": {
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    "measured_energy_mwh": {
+                        "type": "number",
+                        "format": "double",
+                        "nullable": true
+                    },
+                    "predicted_energy_mwh": {
+                        "type": "number",
+                        "format": "double",
+                        "nullable": true
+                    },
+                    "error_mwh": {
+                        "type": "number",
+                        "format": "double",
+                        "nullable": true
+                    },
+                    "provisional_production": {
+                        "type": "boolean"
+                    }
+                },
+                "required": [
+                    "end",
+                    "error_mwh",
+                    "measured_energy_mwh",
+                    "predicted_energy_mwh",
+                    "provisional_production",
+                    "start"
+                ]
             },
             "PerformanceOutput": {
                 "type": "object",
@@ -8372,6 +8418,15 @@
                         "format": "double",
                         "nullable": true
                     },
+                    "matched_hours": {
+                        "type": "integer"
+                    },
+                    "hourly_mae_mwh": {
+                        "type": "number",
+                        "format": "double",
+                        "nullable": true,
+                        "description": "Mean absolute error over compared daylight hours."
+                    },
                     "days": {
                         "type": "array",
                         "items": {
@@ -8389,7 +8444,9 @@
                     "evaluated_at",
                     "forecast_time",
                     "forecast_times",
+                    "hourly_mae_mwh",
                     "matched_days",
+                    "matched_hours",
                     "plant_id",
                     "relative_error",
                     "requested_days",
