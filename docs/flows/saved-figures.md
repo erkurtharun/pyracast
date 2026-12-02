@@ -77,15 +77,17 @@ The saved forecast is the Automatic pick. The optional `rule` adds "Closest to a
 beside the data time when it is `closest_to_production`.
 
 A past day shows figures only with `archived` freshness. The days write stores the response's plant-local
-`today` as `readOn` with its region `timezone` in the same transaction. The worker accepts both together
-and uses that zone for the day boundary and the update time. It uses the saved day's zone when the pair is absent
-or invalid. A past unavailable day shows its reason when that read checked the ended day.
+`today` as `readOn` with its region `timezone` in the same transaction. The worker shows forecast days from
+`readOn` − 7 through `readOn` + 2 in the list, direct lookups and previous/next navigation. Without a valid
+read date it uses plant-local today, using the saved forecast's zone when the plant zone is unavailable.
+A past unavailable day shows its reason when that read checked the ended day. Both empty forecast reasons
+use “No forecast data for this day.”
 An unconfirmed past day or an address with Best or a positive forecast ID shows "Connect to
 the internet to check this day's forecast." The offline Production page shows saved production for a
 Comparison address. Rejected days are omitted from the saved list while their neighbours stay available.
 
-The updated worker applies these rules on its first offline response. A device that stays offline keeps its
-previous copy until it goes online once, and a downloaded CSV or a delivered email cannot be recalled.
+The updated worker applies these rules to stored days on its first offline response. The next refresh replaces
+the plant's saved days.
 
 An open plant page keeps its current view when the browser reports that the device went offline.
 It shows a status message until the browser reports a connection again. Failed reads and unconfirmed
@@ -152,9 +154,10 @@ interval table and is omitted from the chart. The display range never changes a 
 
 ## Cost of the days read
 
-Measured in K70: about 8 queries per forecast day without a calibration, 13 with one usable calibration and 15 with a
-usable calibration that carries provider evidence; no query per production day. The read stays under 25 single-day
-forecast reads, also at ten times the forecast history (about 14 to 15 on a development machine).
+The query count stays constant as production days, their resolution and issued forecast history grow. The days read
+stays within the time of 25 single-day forecast reads at ordinary and tenfold method history. `tests/test_plant_days.py`
+checks both invariants. `tests/test_forecast_read_cost.py` checks that single-day query counts stay constant at tenfold
+method history and that their payloads stay within budget.
 
 ## Tests
 

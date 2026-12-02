@@ -367,9 +367,7 @@ for (const section of ["Forecast", "Settings"] as const) {
             ),
         ).toBeVisible();
         await expect(
-            page.getByRole("heading", {
-                name: "No forecast data for this day.",
-            }),
+            page.getByText("No forecast data for this day.", { exact: true }),
         ).toHaveCount(0);
         if (section === "Settings") {
             await page

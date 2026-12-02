@@ -87,8 +87,8 @@ sequenceDiagram
 
 ## Tests
 
-- `tests/test_fixture_demo.py`: the debug gate and staff superuser requirement, the printed path, one complete `ForecastResult`, the plant's `ForecastIssuance`, reruns and interrupted runs resuming one workspace, refused steps reported as `CommandError`.
+- `tests/test_fixture_demo.py`: the debug gate and staff superuser requirement, the printed forecast path returning 200 with an empty answer, one complete `ForecastResult`, the plant's `ForecastIssuance`, reruns and interrupted runs resuming one workspace, refused steps reported as `CommandError`.
 - `tests/test_fixture_demo_concurrency.py`: concurrent workspace creation reuses one workspace.
 - `tests/test_fixture_provider_gate.py`: the gate on account creation and on `adapter_for`; `tests/test_deployment_checks.py` and `tests/test_host_contract.py`: `accounts.E006` and the compose pins.
 - `test_fixture_workflow_and_freshness` in `tests/test_api.py` pins the equivalent API route with `FixtureProvider`.
-- Gaps: no viewer-membership or disabled-account case; nothing asserts the audit events, the approval mail intent or that the path returns 200. No Playwright test.
+- Gaps: viewer membership, disabled accounts, audit events, the approval mail intent and a browser scenario.

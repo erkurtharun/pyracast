@@ -1,5 +1,5 @@
 from datetime import datetime
-from typing import Any, cast
+from typing import cast
 
 from pyracast.forecasts.composition import (
     ForecastComposition,
@@ -8,7 +8,6 @@ from pyracast.forecasts.composition import (
 )
 from pyracast.forecasts.models import ForecastSnapshot
 from pyracast.forecasts.sources import snapshot_rows
-from pyracast.plants.models import PlantConfiguration
 
 
 def compose_snapshots(
@@ -27,24 +26,3 @@ def compose_snapshots(
         start,
         end,
     )
-
-
-def replay_composition(
-    provenance: dict[str, Any], configuration: PlantConfiguration, start: datetime, end: datetime
-) -> tuple[ForecastComposition, list[ForecastSnapshot]] | None:
-    identifiers = provenance.get("source_snapshot_ids")
-    if identifiers is None:
-        return None
-    if provenance.get("selection_policy") in (
-        "estimated-actuals-then-forecast-v1",
-        "native-estimated-actuals-coverage-v1",
-    ):
-        from pyracast.forecasts.intraday import replay_intraday_composition
-
-        return replay_intraday_composition(provenance, configuration.binding_id)
-    snapshots = ForecastSnapshot.objects.filter(
-        pk__in=identifiers, job__binding_id=configuration.binding_id, source_kind="forecast"
-    ).defer("raw_payload")
-    indexed = {snapshot.pk: snapshot for snapshot in snapshots}
-    ordered = [indexed[identifier] for identifier in identifiers]
-    return compose_snapshots(ordered, start, end), ordered

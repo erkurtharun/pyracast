@@ -7,7 +7,6 @@
         "outage_impact_is_unknown_for_some_intervals": "Kesintinin üretime etkisi bilinmiyor.",
         "enter_capacity_in_the_outage_record": "Kesinti kaydına devrede kalan gücü girin.",
         "update_remaining_capacity_in_outages_after_this": "Teknik bilgiler değişti. Kesinti kaydındaki gücü kontrol edin.",
-        "estimated_using_settings_recorded_after_this_date": "Bu tarihten sonra kaydedilen teknik bilgilerle hesaplandı.",
         "no_daylight_on_this_date": "Bu tarihte gün ışığı yok.",
         "some_forecast_data_is_missing": "Bazı saatlerin verisi eksik.",
         "estimated_energy": "Günlük toplam",

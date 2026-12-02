@@ -2,13 +2,11 @@ from collections.abc import Iterable, Mapping
 from dataclasses import asdict, dataclass
 from datetime import date, datetime
 from typing import Any, cast
-from zoneinfo import ZoneInfo
 
 from pyracast.forecasts.models import ForecastSnapshot
 from pyracast.forecasts.sources import snapshot_rows
 from pyracast.incidents.evidence import IncidentEvidence, select_incidents
 from pyracast.irradiance import local_day_bounds
-from pyracast.plants.forecast_sources import replay_composition
 from pyracast.plants.forecasting import (
     forecast_daylight,
     power_intervals,
@@ -94,7 +92,6 @@ def _limited_forecast(
     daylight: Daylight,
     *,
     energy_windows: TimeWindows | None = None,
-    composed: bool = False,
     method: bool = False,
 ) -> dict[str, Any]:
     result: dict[str, Any] = forecast(
@@ -120,14 +117,6 @@ def _limited_forecast(
     )
     if method:
         result["quality_flags"].remove("unvalidated_plant_proxy")
-    if composed:
-        source_ids = {row["start"]: row["source_snapshot_ids"] for row in normal["intervals"]}
-        for row in result["intervals"]:
-            row["source_snapshot_ids"] = source_ids[row["start"]]
-        source_kinds = {row["start"]: row.get("source_kinds") for row in normal["intervals"]}
-        for row in result["intervals"]:
-            if source_kinds[row["start"]] is not None:
-                row["source_kinds"] = source_kinds[row["start"]]
     return result
 
 
@@ -165,9 +154,7 @@ def incident_scenario(
     evidence_changed: bool | None = None,
     method_day: MethodDayPower | None = None,
 ) -> ScenarioResult:
-    normal: dict[str, Any] | None = outlook.get("result")
-    if normal is None:
-        return ScenarioResult(None, False)
+    normal: dict[str, Any] = outlook["result"]
     configurations = PlantConfiguration.objects.filter(
         pk=outlook["configuration_id"], plant_id=outlook["plant_id"]
     )
@@ -197,20 +184,11 @@ def incident_scenario(
         snapshot = ForecastSnapshot.objects.defer("raw_payload").get(
             pk=normal["provenance"]["snapshot_id"], job__binding_id=configuration.binding_id
         )
-        selected_sources = replay_composition(normal["provenance"], configuration, start, end)
-        source_intervals = selected_sources[0].intervals if selected_sources is not None else None
         holds = declared_capacity_holds(incidents, configuration)
         daylight, energy_windows = forecast_daylight(
-            configuration,
-            start.astimezone(ZoneInfo(configuration.binding.timezone)).date(),
-            snapshot_rows(snapshot) if source_intervals is None else source_intervals,
+            configuration, target_date, snapshot_rows(snapshot)
         )
-        intervals = power_intervals(
-            snapshot,
-            configuration,
-            source_intervals=source_intervals,
-            model_version=normal["model_version"],
-        )
+        intervals = power_intervals(snapshot, configuration, model_version=normal["model_version"])
         result = _limited_forecast(
             normal,
             configuration,
@@ -220,7 +198,6 @@ def incident_scenario(
             resolution_minutes,
             daylight,
             energy_windows=energy_windows,
-            composed=source_intervals is not None,
         )
         changed = not all(holds.values())
     else:

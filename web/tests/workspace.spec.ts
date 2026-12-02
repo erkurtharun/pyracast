@@ -37,7 +37,7 @@ test("mock contract: signs in with CSRF, selects region, and signs out", async (
         .getByRole("button", { name: /East array|Antalya solar park/ })
         .click();
     await expect(
-        page.getByRole("heading", { name: "No forecast data for this day." }),
+        page.getByText("No forecast data for this day.", { exact: true }),
     ).toBeVisible();
     await page.getByRole("button", { name: "Sign out" }).click();
     await expect(
@@ -251,9 +251,7 @@ test("a day without plant configuration shows the empty forecast", async ({
         .getByRole("button", { name: /East array|Antalya solar park/ })
         .click();
     await expect(
-        page.getByRole("heading", {
-            name: "No forecast data for this day.",
-        }),
+        page.getByText("No forecast data for this day.", { exact: true }),
     ).toBeVisible();
     await expect(
         page.getByText("Choose a later date.", { exact: true }),
@@ -448,7 +446,7 @@ test("an open plant forecast refreshes after new data arrives", async ({
     );
     await page.goto("/app/w/1/plants/11/forecast/");
     await expect(
-        page.getByRole("heading", { name: "No forecast data for this day." }),
+        page.getByText("No forecast data for this day.", { exact: true }),
     ).toBeVisible();
     available = true;
     await page.clock.fastForward(30_000);
@@ -823,7 +821,15 @@ test("a forecast recovers from a read failure through an empty day", async ({
     answer = "empty";
     await panel.getByRole("button", { name: "Try again" }).click();
     await expect(
-        panel.getByRole("heading", { name: "No forecast data for this day." }),
+        panel.getByRole("heading", { name: "Generation forecast", level: 2 }),
+    ).toBeVisible();
+    await expect(panel.locator(".section-heading")).toContainText(
+        "27 Mar 2026",
+    );
+    await expect(
+        panel
+            .locator("p")
+            .getByText("No forecast data for this day.", { exact: true }),
     ).toBeVisible();
     answer = "forecast";
     await page.clock.fastForward(30_000);

@@ -7,7 +7,6 @@
         "outage_impact_is_unknown_for_some_intervals": "Outage impact is unknown.",
         "enter_capacity_in_the_outage_record": "Enter the capacity still in service in the outage record.",
         "update_remaining_capacity_in_outages_after_this": "Technical details changed. Check the capacity in the outage record.",
-        "estimated_using_settings_recorded_after_this_date": "Calculated with technical details saved after this date.",
         "no_daylight_on_this_date": "No daylight on this date.",
         "some_forecast_data_is_missing": "Data is missing for some hours.",
         "estimated_energy": "Daily total",

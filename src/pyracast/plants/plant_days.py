@@ -1,6 +1,5 @@
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
-from math import isfinite
 from typing import Any, Literal, cast
 from zoneinfo import ZoneInfo
 
@@ -12,6 +11,7 @@ from pyracast.db import read_snapshot
 from pyracast.errors import DomainError, ErrorCode
 from pyracast.forecasts.faults import DamagedStoredDataError, log_fault, stored_data
 from pyracast.forecasts.selection import ForecastSelection, SelectionRule
+from pyracast.plants.forecasting import stored_figure
 from pyracast.plants.history import day_outlook
 from pyracast.plants.issue_choice import Chosen, chosen_days
 from pyracast.plants.method_outlook import Issue
@@ -185,7 +185,7 @@ def _refused_day(plant: Plant, day: date) -> ForecastDay:
 
 def _forecast_windows(result: dict[str, Any] | None) -> tuple[DaylightWindow, ...] | None:
     windows = ((result or {}).get("daylight") or {}).get("windows")
-    if not isinstance(windows, list):
+    if windows is None:
         return None
 
     def boundary(stamp: str) -> datetime:
@@ -198,7 +198,7 @@ def _forecast_windows(result: dict[str, Any] | None) -> tuple[DaylightWindow, ..
         return tuple(
             DaylightWindow(boundary(row["start"]), boundary(row["end"])) for row in windows
         )
-    except KeyError, TypeError, ValueError, OverflowError:
+    except ValueError, OverflowError:
         return None
 
 
@@ -211,23 +211,11 @@ def _energy(result: dict[str, Any] | None) -> tuple[float | None, bool]:
     partial = summary.get("complete") is not True and not no_daylight
     if partial and summary.get("coverage_fraction") == 0:
         return None, partial
-    return _figure(summary.get("partial_energy_mwh" if partial else "energy_mwh")), partial
-
-
-def _figure(value: object) -> float | None:
-    if value is None:
-        return None
-    if isinstance(value, bool) or not isinstance(value, int | float):
-        raise TypeError(type(value).__name__)
-    figure = float(value)
-    if not isfinite(figure):
-        raise ValueError(figure)
-    return figure
+    return stored_figure(summary.get("partial_energy_mwh" if partial else "energy_mwh")), partial
 
 
 def _instant(stamp: str) -> datetime:
-    parsed = datetime.fromisoformat(stamp)
-    return parsed.astimezone(UTC) if parsed.tzinfo is not None else parsed.replace(tzinfo=UTC)
+    return datetime.fromisoformat(stamp).astimezone(UTC)
 
 
 def _affected(scenario: dict[str, Any] | None) -> Affected | None:
@@ -243,7 +231,10 @@ def _forecast_rows(
     if result is None:
         return ()
     affected = (
-        {row["start"]: _figure(row.get("energy_mwh")) for row in scenario["result"]["intervals"]}
+        {
+            row["start"]: stored_figure(row.get("energy_mwh"))
+            for row in scenario["result"]["intervals"]
+        }
         if scenario is not None
         else {}
     )
@@ -251,7 +242,7 @@ def _forecast_rows(
         ForecastRow(
             start=_instant(row["start"]),
             end=_instant(row["end"]),
-            mwh=_figure(row.get("energy_mwh")),
+            mwh=stored_figure(row.get("energy_mwh")),
             affected_mwh=affected.get(row["start"]),
             sources=None,
         )

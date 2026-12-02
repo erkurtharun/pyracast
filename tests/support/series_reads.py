@@ -1,4 +1,4 @@
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 from itertools import product
@@ -36,6 +36,23 @@ TODAY = NOW.date()
 HOUR = timedelta(hours=1)
 METHOD = ForecastSeries.OPEN_BLEND_V2
 MEMBERS = [member.value for member in Member]
+
+
+def add_method_history(read: SeriesReads, offsets: Sequence[int], copies: range) -> None:
+    first = min(offsets)
+    for copy in copies:
+        read.publish(first - copy - 1, at=NOW - timedelta(days=copy + 1))
+        for offset in offsets:
+            start, _ = local_day_bounds(local_day(offset), read.system.binding.timezone)
+            latest = min(NOW - HOUR, start - HOUR)
+            older = latest - timedelta(minutes=copy + 1)
+            read.issue(offset, slot_at=older, issued_at=older)
+            skipped = older - HOUR
+            read.issue(
+                offset, slot_at=skipped, issued_at=skipped, status=MethodIssueStatus.MISSING_HOURS
+            )
+            if offset < 0:
+                read.retrospective(offset, time(1, copy))
 
 
 def local_day(offset: int) -> date:

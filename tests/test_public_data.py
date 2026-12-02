@@ -8,7 +8,7 @@ import pytest
 from rest_framework.request import Request
 from rest_framework.test import APIRequestFactory
 
-from pyracast.api.public import public_source_data
+from pyracast.api.public import projected, public_source_data
 from pyracast.api.renderers import CustomerJSONRenderer
 from pyracast.connections.models import ProviderAccount
 from pyracast.connections.secrets import encrypt_secret
@@ -19,6 +19,13 @@ from pyracast.notifications.scheduler import enqueue_due
 from tests.support.domain import NOW
 from tests.support.method_email import TOMORROW, enroll_reminder, issue
 from tests.support.notifications import SLOT, attached_sheet, configured
+
+
+def test_projection_applies_the_allowlist_to_each_tuple_item() -> None:
+    assert projected(({"value": 1, "private": "hidden"}, {"value": 2}), {"value": None}) == [
+        {"value": 1},
+        {"value": 2},
+    ]
 
 
 def test_public_projection_preserves_customer_text_and_production_attribution() -> None:

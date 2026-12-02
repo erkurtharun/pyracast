@@ -1,15 +1,13 @@
 from datetime import UTC, date, datetime, timedelta
-from typing import Any
 
 import pytest
 
 from pyracast.forecasts.faults import DamagedStoredDataError
 from pyracast.forecasts.intraday import completed_actual_intervals, native_actual_snapshots
 from pyracast.irradiance import local_day_bounds
-from pyracast.plants.forecast_sources import replay_composition
 from tests.support.invariants import stored_again
 from tests.support.performance_history import estimated_actuals
-from tests.support.plant_operations import make_plant, publish_snapshot, snapshot_for
+from tests.support.plant_operations import make_plant
 
 pytestmark = pytest.mark.django_db(transaction=True)
 DAY = date(2026, 11, 9)
@@ -81,65 +79,3 @@ def test_completed_actuals_refuse_damaged_native_bounds(bounds: dict[str, str]) 
         completed_actual_intervals([row], datetime(2026, 11, 9, 1, tzinfo=UTC))
     assert failure.value.identity == 7
     assert failure.value.fault == "ValueError"
-
-
-@pytest.mark.parametrize(
-    ("damage", "clipped"),
-    [(None, False), (None, True), ("missing_snapshot", True), ("missing_native_interval", True)],
-)
-def test_pinned_intraday_replay_uses_the_saved_native_interval(
-    monkeypatch: pytest.MonkeyPatch, damage: str | None, clipped: bool
-) -> None:
-    system, plant = make_plant(monkeypatch)
-    start, end = local_day_bounds(DAY, system.binding.timezone)
-    actual = estimated_actuals(system, DAY, 0.4, start + timedelta(hours=12))
-    configuration = plant.current_configuration
-    assert configuration is not None
-    native = actual.normalized_intervals[0]
-    chosen_end = start + timedelta(minutes=15 if clipped else 30)
-    provenance: dict[str, Any] = {
-        "selection_policy": "native-estimated-actuals-coverage-v1",
-        "source_snapshot_ids": [actual.pk],
-        "source_segments": [],
-        "source_intervals": [
-            {
-                "snapshot_id": actual.pk,
-                "start": native["start"],
-                "end": chosen_end.isoformat(),
-                "original_start": native["start"],
-                "original_end": native["end"],
-            }
-        ],
-    }
-    if damage == "missing_snapshot":
-        provenance["source_snapshot_ids"].append(99999999)
-    elif damage == "missing_native_interval":
-        stored_again(actual, normalized_intervals=[])
-    if damage is not None:
-        with pytest.raises(ValueError, match="unavailable"):
-            replay_composition(provenance, configuration, start, end)
-        return
-    replay = replay_composition(provenance, configuration, start, end)
-    assert replay is not None
-    composition, sources = replay
-    assert sources == [actual]
-    assert composition.prorated is clipped
-    if clipped:
-        assert composition.intervals[0]["original_end"] == native["end"]
-    assert composition.intervals[0]["end"] == chosen_end.isoformat()
-
-
-def test_pinned_forecast_replay_composes_the_named_snapshots(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    system, plant = make_plant(monkeypatch)
-    configuration = plant.current_configuration
-    assert configuration is not None
-    snapshot = publish_snapshot(snapshot_for(system, DAY))
-    start, end = local_day_bounds(DAY, system.binding.timezone)
-    replay = replay_composition({"source_snapshot_ids": [snapshot.pk]}, configuration, start, end)
-    assert replay is not None
-    composition, sources = replay
-    assert sources == [snapshot]
-    assert composition.snapshot_ids == (snapshot.pk,)
-    assert len(composition.intervals) == 48

@@ -142,24 +142,6 @@ def test_the_two_versions_give_tracking_plants_different_numbers(
     assert payloads[MODEL_V2]["model_version"] == MODEL_V2
 
 
-def test_a_stored_v1_issuance_and_its_outage_scenario_replay_unchanged_under_the_v2_default(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    system, plant, _ = _tracking_plant(monkeypatch)
-    _default(monkeypatch, MODEL_V1)
-    incident(system, plant, NOW - timedelta(hours=1), None)
-    saved = publish_snapshot(snapshot_for(system, DAY, collected_at=NOW))
-    stored = ForecastIssuance.objects.get(plant=plant, snapshot=saved)
-    normal = stored.payloads["60"]
-    scenario = stored.outage_scenarios["60"]["result"]
-    assert normal["model_version"] == scenario["model_version"] == MODEL_V1
-    _default(monkeypatch, MODEL_V2)
-    current = ForecastIssuance.objects.get(plant=plant, snapshot=saved)
-    assert current.payloads == stored.payloads
-    assert current.outage_scenarios == stored.outage_scenarios
-    assert ForecastIssuance.objects.get().model_version == MODEL_V1
-
-
 def test_an_outage_scenario_replays_the_version_recorded_in_its_forecast(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

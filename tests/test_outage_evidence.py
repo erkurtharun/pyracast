@@ -23,7 +23,6 @@ from tests.support.concurrency import row_locked_elsewhere, short_lock_timeout
 from tests.support.domain import NOW, System
 from tests.support.incident_calibration import incident
 from tests.support.plant_operations import make_plant, publish_snapshot, ready_run, snapshot_for
-from tests.support.plant_training import actual_snapshot_for
 from tests.support.trash_operations import sibling_plant
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -40,18 +39,25 @@ def admin(system: System) -> Client:
     return client
 
 
-def test_resolved_total_outage_keeps_zero_power_after_rename_and_tilt_edit(
+def _prepared_outage(system: System, day: date) -> dict[str, Any]:
+    snapshot = snapshot_for(system, day, collected_at=timezone.now() + timedelta(minutes=1))
+    [prepared] = prepare_forecast_issuances(snapshot)
+    assert prepared.target_date == day
+    scenario = prepared.outage_scenarios["60"]
+    assert scenario is not None
+    return scenario
+
+
+def test_outage_keeps_zero_power_after_rename_and_tilt_edit(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     system, plant = make_plant(monkeypatch)
-    day = date(2026, 11, 9)
+    day = date(2026, 11, 10)
     start, _ = local_day_bounds(day, system.binding.timezone)
-    publish_snapshot(snapshot_for(system, day))
+    monkeypatch.setattr(timezone, "now", lambda: start + timedelta(hours=2))
     scope = (system.member, system.tenant.pk, system.region.pk, plant.pk)
     declared = plant.current_configuration_id
-    incident(
-        system, plant, start + timedelta(hours=9), start + timedelta(hours=10), available_dc_mw=0
-    )
+    incident(system, plant, start + timedelta(hours=1), None, available_dc_mw=0)
     edited = revise_plant(
         *scope,
         PlantParameters(
@@ -64,33 +70,77 @@ def test_resolved_total_outage_keeps_zero_power_after_rename_and_tilt_edit(
         ),
     )
     assert edited.current_configuration_id != declared
-    monkeypatch.setattr(timezone, "now", lambda: NOW + timedelta(days=1))
-    snapshot = actual_snapshot_for(system, day)
-    configuration = edited.current_configuration
-    assert configuration is not None
-    normal = forecast_payload(
-        configuration, snapshot, None, day, 60, model_version=transfer_model(configuration, None)
-    )
-    scenario = cast(
-        dict[str, Any],
-        incident_scenario(
-            {
-                "plant_id": plant.pk,
-                "configuration_id": configuration.pk,
-                "calibration_id": None,
-                "result": normal,
-            },
-            day,
-            60,
-            timezone.now(),
-        ).scenario,
-    )
+    scenario = _prepared_outage(system, day)
     assert scenario["status"] == "estimated"
     assert scenario["result"]["intervals"][9]["mean_power_mw"] == 0
-    assert scenario["result"]["intervals"][10]["mean_power_mw"] > 0
+    assert scenario["result"]["intervals"][0]["mean_power_mw"] > 0
     assert "unknown_outage_impact" not in scenario["result"]["quality_flags"]
     assert "outage_configuration_changed" not in scenario["result"]["quality_flags"]
     assert scenario["result"]["provenance"]["scenario_policy"] == "reported-operating-limits-v2"
+
+
+@pytest.mark.parametrize("capacity_changed", [False, True])
+def test_unknown_or_changed_configuration_never_invents_affected_power(
+    monkeypatch: pytest.MonkeyPatch, capacity_changed: bool
+) -> None:
+    system, plant = make_plant(monkeypatch)
+    incident(
+        system,
+        plant,
+        NOW - timedelta(hours=1),
+        None,
+        available_dc_mw=0 if capacity_changed else None,
+    )
+    if capacity_changed:
+        revise_plant(
+            system.member,
+            system.tenant.pk,
+            system.region.pk,
+            plant.pk,
+            PlantParameters(name="Rebuilt", dc_capacity_mw=100, export_limit_mw=80),
+        )
+
+    scenario = _prepared_outage(system, date(2026, 11, 10))
+
+    assert scenario["status"] == "unknown_impact"
+    assert scenario["result"]["energy_mwh"] is None
+    assert {row["mean_power_mw"] for row in scenario["result"]["intervals"]} == {None}
+    assert (
+        "outage_configuration_changed" in scenario["result"]["quality_flags"]
+    ) is capacity_changed
+
+
+def test_export_constraint_does_not_reduce_ac_generation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, plant = make_plant(monkeypatch)
+    revised = revise_plant(
+        system.member,
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        PlantParameters(
+            name=plant.name,
+            dc_capacity_mw=130,
+            inverter_capacity_mw=90,
+            export_limit_mw=100,
+            measurement_basis="ac_generation",
+        ),
+    )
+    incident(
+        system,
+        revised,
+        NOW - timedelta(hours=1),
+        None,
+        available_dc_mw=None,
+        available_export_mw=0,
+    )
+
+    scenario = _prepared_outage(system, date(2026, 11, 10))
+
+    assert scenario["status"] == "estimated"
+    assert scenario["result"]["energy_mwh"] > 0
+    assert "export_constraint_not_applied_to_ac_generation" in scenario["result"]["quality_flags"]
 
 
 def test_reopening_a_resolved_outage_declares_and_validates_the_current_configuration(

@@ -3,9 +3,11 @@ from datetime import datetime, timedelta
 from typing import Any
 
 import pytest
+from django.db import connection, transaction
 from django.utils import timezone
+from psycopg import sql
 
-from pyracast.plants.models import Plant
+from pyracast.plants.models import MethodIssue, Plant
 from tests.support.domain import NOW
 from tests.support.invariants import stored_again
 from tests.support.series_reads import SeriesReads, local_day
@@ -108,19 +110,21 @@ def test_an_open_outage_uses_the_issued_figures_without_private_metadata(
     assert forecast["outage_scenario"]["result"]["energy_mwh"] == 50 * 24
 
 
-def test_an_issue_without_a_daylight_summary_keeps_its_full_day_figures(
+def test_an_issue_without_optional_bounds_or_daylight_keeps_its_full_day_figures(
     series_reads: SeriesReads,
 ) -> None:
     issue = series_reads.issue(-1)
     series_reads.publish(-1)
     assert issue.payloads is not None
-    del issue.payloads["60"]["daylight"]
+    for key in ("start", "end", "daylight"):
+        del issue.payloads["60"][key]
     stored_again(issue)
 
     result = series_reads.forecast(-1)["result"]
 
     assert result["energy_mwh"] == 76 * 24
     assert "daylight" not in result
+    assert result.keys().isdisjoint({"start", "end"})
 
 
 def test_past_forecast_keeps_its_saved_scenario_and_today_uses_the_open_outage(
@@ -183,6 +187,23 @@ def test_an_issue_retains_the_configuration_it_was_published_with(
     assert "previous_configuration" in answer["result"]["quality_flags"]
 
 
+def _store_overflowing_energy(issue: MethodIssue) -> None:
+    table = sql.Identifier(MethodIssue._meta.db_table)
+    with transaction.atomic(), connection.cursor() as cursor:
+        cursor.execute(
+            sql.SQL(
+                "CREATE TEMP TABLE damaged ON COMMIT DROP AS SELECT * FROM {} WHERE id = %s"
+            ).format(table),
+            [issue.pk],
+        )
+        cursor.execute(
+            "UPDATE damaged SET payloads = jsonb_set(payloads, %s, %s::jsonb)",
+            [["60", "intervals", "0", "energy_mwh"], "1e400"],
+        )
+        cursor.execute(sql.SQL("DELETE FROM {} WHERE id = %s").format(table), [issue.pk])
+        cursor.execute(sql.SQL("INSERT INTO {} SELECT * FROM damaged").format(table))
+
+
 @pytest.mark.parametrize(
     ("damage", "fault"),
     [
@@ -201,20 +222,57 @@ def test_an_issue_retains_the_configuration_it_was_published_with(
         ("missing:configuration", "KeyError"),
         ("invalid:configuration", "TypeError"),
         ("frozen_scenario", "ValueError"),
+        ("flags_not_a_list", "TypeError"),
+        ("object_flag", "TypeError"),
+        ("interval_flag", "TypeError"),
+        ("frozen_flag", "TypeError"),
+        ("intervals_not_a_list", "TypeError"),
+        ("interval_not_an_object", "TypeError"),
+        ("daylight_not_an_object", "TypeError"),
+        ("naive_interval", "ValueError"),
+        ("non_text_interval", "TypeError"),
+        ("text_figure", "TypeError"),
+        ("boolean_figure", "TypeError"),
+        ("overflowing_figure", "OverflowError"),
+        ("scenario_not_an_object", "TypeError"),
+        ("nested_result_field", "TypeError"),
+        ("nested_daylight_field", "TypeError"),
+        ("nested_window_field", "TypeError"),
+        ("nested_interval_field", "TypeError"),
+        ("nested_configuration_field", "TypeError"),
+        ("nested_incident_field", "TypeError"),
+        ("nested_revision_id", "TypeError"),
     ],
 )
 def test_a_damaged_method_record_is_refused_without_exposing_its_body(
     series_reads: SeriesReads, damage: str, fault: str, caplog: pytest.LogCaptureFixture
 ) -> None:
-    frozen = damage == "frozen_scenario"
+    frozen = damage in {
+        "frozen_scenario",
+        "frozen_flag",
+        "scenario_not_an_object",
+        "nested_incident_field",
+        "nested_revision_id",
+    }
     offset = -1 if frozen else 1
-    resolution = "30" if damage == "invalid:configuration" else "60"
+    resolution = (
+        "30"
+        if damage
+        in {
+            "invalid:configuration",
+            "daylight_not_an_object",
+            "nested_result_field",
+            "nested_daylight_field",
+        }
+        else "60"
+    )
     issue = series_reads.issue(offset, frozen=frozen)
     series_reads.publish(-3 if frozen else offset)
     assert issue.payloads is not None
     assert issue.steps is not None
     result = issue.payloads[resolution]
     steps = issue.steps
+    private = {"version": "open-blend-v2"}
     operation, _, field = damage.partition(":")
     match operation:
         case "steps":
@@ -246,17 +304,64 @@ def test_a_damaged_method_record_is_refused_without_exposing_its_body(
         case "frozen_scenario":
             assert issue.outage_scenarios is not None
             issue.outage_scenarios[resolution]["status"] = "broken"
+        case "flags_not_a_list":
+            result["quality_flags"] = private
+        case "object_flag":
+            result["quality_flags"] = [private]
+        case "interval_flag":
+            result["intervals"][0]["quality_flags"] = [private]
+        case "frozen_flag":
+            assert issue.outage_scenarios is not None
+            issue.outage_scenarios[resolution]["result"]["quality_flags"] = [private]
+        case "intervals_not_a_list":
+            result["intervals"] = private
+        case "interval_not_an_object":
+            result["intervals"][0] = "broken"
+        case "daylight_not_an_object":
+            result["daylight"] = []
+        case "naive_interval":
+            result["intervals"][0]["start"] = "2026-11-10T00:00:00"
+        case "non_text_interval":
+            result["intervals"][0]["start"] = 0
+        case "text_figure":
+            result["partial_energy_mwh"] = "12"
+        case "boolean_figure":
+            result["intervals"][0]["energy_mwh"] = True
+        case "scenario_not_an_object":
+            assert issue.outage_scenarios is not None
+            issue.outage_scenarios[resolution] = []
+        case "nested_result_field":
+            result["complete"] = private
+        case "nested_daylight_field":
+            result["daylight"]["status"] = private
+        case "nested_window_field":
+            result["daylight"]["windows"][0]["start"] = private
+        case "nested_interval_field":
+            result["intervals"][0]["complete"] = private
+        case "nested_configuration_field":
+            result["configuration"]["measurement_basis"] = private
+        case "nested_incident_field":
+            assert issue.outage_scenarios is not None
+            issue.outage_scenarios[resolution]["incidents"] = [{"title": private}]
+        case "nested_revision_id":
+            assert issue.outage_scenarios is not None
+            issue.outage_scenarios[resolution]["incident_revision_ids"] = [private]
     if not frozen:
         series_reads.outage()
-    stored_again(issue)
+    if damage == "overflowing_figure":
+        _store_overflowing_energy(issue)
+    else:
+        stored_again(issue)
 
     series_reads.client.raise_request_exception = False
     response = series_reads.client.get(
         series_reads.path("forecast"),
         {"date": local_day(offset).isoformat(), "resolution_minutes": resolution},
     )
+    assert b"open-blend-v2" not in response.content
     assert response.status_code == 400
     assert response.json()["code"] == "calculation_out_of_range"
+    assert set(response.json()) == {"code", "message"}
     assert [
         record.getMessage().split("record=")[-1]
         for record in caplog.records
@@ -264,6 +369,12 @@ def test_a_damaged_method_record_is_refused_without_exposing_its_body(
     ] == [
         f"method_issue:{issue.pk} error={fault}",
     ]
+    if damage == "object_flag":
+        series_reads.issue(2)
+        days = {day["date"]: day for day in series_reads.read("days")["forecast"]}
+        assert days[local_day(1).isoformat()]["unavailable_reason"] == "calculation_out_of_range"
+        assert days[local_day(1).isoformat()]["rows"] == []
+        assert days[local_day(2).isoformat()]["issue"] is not None
     if frozen:
         series_reads.meter(-2)
         series_reads.meter(-1)
@@ -278,3 +389,28 @@ def test_a_damaged_method_record_is_refused_without_exposing_its_body(
         assert neighbour["status"] == "matched"
         assert damaged["reason"] == "invalid_forecast_data"
         assert damaged["predicted_energy_mwh"] is None
+
+
+def test_the_forecast_refuses_a_damaged_outage_overlapping_today(
+    series_reads: SeriesReads, caplog: pytest.LogCaptureFixture
+) -> None:
+    series_reads.issue(0)
+    series_reads.publish(0)
+    revision = series_reads.outage().revisions.get()
+    assert series_reads.forecast(0)["outage_scenario"] is not None
+    snapshot = dict(revision.snapshot)
+    del snapshot["starts_at"]
+    stored_again(revision, snapshot=snapshot)
+
+    response = series_reads.client.get(
+        series_reads.path("forecast"), {"date": local_day(0).isoformat()}
+    )
+
+    assert response.status_code == 400
+    assert set(response.json()) == {"code", "message"}
+    assert response.json()["code"] == "calculation_out_of_range"
+    assert [
+        record.getMessage().split("record=")[-1]
+        for record in caplog.records
+        if "forecast_read_fault" in record.getMessage()
+    ] == [f"incident_revision:{revision.pk} error=KeyError"]

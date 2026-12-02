@@ -5,7 +5,7 @@ A platform administrator runs a CLI command after a plant's provider binding cha
 ## Entry points
 
 - Command `normalize_reference_capacity` (`uv run --locked pyracast normalize_reference_capacity`), `pyracast.forecasts.management.commands.normalize_reference_capacity.Command`. Options `--username`, `--tenant-id`, `--region-id`, `--source-binding-id`, `--reference` (required), `--target-binding-id` (defaults to the approved binding) and `--dry-run`. It is the only caller in `src` of `pyracast.forecasts.capacity_normalization.normalize_reference_capacity`, which returns a `NormalizationOutcome`; the trust gates are `pyracast.forecasts.trust.normalization_problems`.
-- The command records its outcome in the operator audit. Stored copy results and daily payloads keep `reference_capacity_normalization`. Calibration and electrical transfer keep their `capacity_normalization` provenance. The customer forecast reads use issued generation forecasts.
+- The command records its outcome in the operator audit, shown on `/admin/` by `recent_activity_context`. Stored copy results and daily payloads keep `reference_capacity_normalization`. Calibration and electrical transfer keep their `capacity_normalization` provenance. Customers receive none of the normalization provenance.
 
 ## Sequence
 

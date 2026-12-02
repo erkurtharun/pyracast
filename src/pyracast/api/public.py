@@ -84,7 +84,7 @@ def _public_string(value: str, field: str) -> str | None:
 
 
 def projected(value: Any, allowlist: Allowlist) -> Any:
-    if isinstance(value, list):
+    if isinstance(value, list | tuple):
         return [projected(item, allowlist) for item in value]
     if not isinstance(value, Mapping):
         return value

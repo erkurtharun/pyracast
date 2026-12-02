@@ -13,7 +13,12 @@ from pyracast.db import read_snapshot
 from pyracast.errors import UNKNOWN_FORECAST_TIME
 from pyracast.forecasts.faults import CALCULATION_FAULTS, log_fault, stored_data
 from pyracast.forecasts.selection import ForecastSelection, SelectionRule, day_total, update_times
-from pyracast.plants.compared_hours import ComparedHour, compared_hours, hourly_accuracy
+from pyracast.plants.compared_hours import (
+    ComparedHour,
+    compared_hours,
+    finite_mean,
+    hourly_accuracy,
+)
 from pyracast.plants.day_reason import DayReason
 from pyracast.plants.issue_choice import Chosen, chosen_days
 from pyracast.plants.method_outlook import Issue, past_method_issue
@@ -182,12 +187,13 @@ def _day(plant_id: int, production: NativeProductionDay, figure: Figure) -> dict
 
 
 def _accuracy(matched: list[dict[str, Any]]) -> dict[str, Any]:
-    errors = [day["error_mwh"] for day in matched]
-    measured = sum(day["measured_energy_mwh"] for day in matched)
+    errors: list[float] = [day["error_mwh"] for day in matched]
+    measured = finite_mean([day["measured_energy_mwh"] for day in matched])
+    mae = finite_mean([abs(error) for error in errors])
     return {
         "matched_days": len(matched),
-        "relative_error": sum(abs(error) for error in errors) / measured if measured else None,
-        "daily_mae_mwh": sum(abs(error) for error in errors) / len(errors) if errors else None,
-        "daily_bias_mwh": sum(errors) / len(errors) if errors else None,
+        "relative_error": mae / measured if mae is not None and measured else None,
+        "daily_mae_mwh": mae,
+        "daily_bias_mwh": finite_mean(errors),
         **hourly_accuracy(hour for day in matched for hour in day["hours"]),
     }

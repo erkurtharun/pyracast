@@ -1,5 +1,6 @@
 "use client";
 import { useTranslations } from "next-intl";
+import type { ReactNode } from "react";
 import type { Forecast } from "@/lib/api";
 import { forecastExport } from "@/lib/exports";
 import { CsvDownload } from "@/ui/csv-download";
@@ -15,6 +16,29 @@ import {
     type ForecastResult,
     type OutageScenario,
 } from "./model";
+
+export function ForecastHeading({
+    date,
+    children,
+    actions,
+}: {
+    date: string;
+    children?: ReactNode;
+    actions?: ReactNode;
+}) {
+    const t = useTranslations("Forecast");
+    const format = useFormat();
+    return (
+        <div className="section-heading">
+            <div>
+                <h2>{t("electrical_generation")}</h2>
+                <p className="fine">{date && format.day(date)}</p>
+                {children}
+            </div>
+            {actions}
+        </div>
+    );
+}
 
 export function ForecastSummary({
     forecast,
@@ -54,56 +78,46 @@ export function ForecastSummary({
             : undefined;
     return (
         <>
-            <div className="section-heading">
-                <div>
-                    <h2>{t("electrical_generation")}</h2>
+            <ForecastHeading
+                date={forecast.date}
+                actions={
+                    <div className="button-group">
+                        <CsvDownload
+                            label={t("download_csv")}
+                            build={() =>
+                                forecastExport(plant, forecast, rows, {
+                                    scenario: Boolean(scenario),
+                                    fetchedAt: collected,
+                                    file: t("generation_file"),
+                                    tag,
+                                })
+                            }
+                        />
+                    </div>
+                }
+            >
+                {forecast.freshness === "stale" && (
                     <p className="fine">
-                        {forecast.date && format.day(forecast.date)}
+                        {t("stale_reason.collection_overdue")}
                     </p>
-                    {forecast.freshness === "stale" && (
+                )}
+                {collected && (
+                    <div className="button-group">
                         <p className="fine">
-                            {t("stale_reason.collection_overdue")}
+                            {t("collected_at", {
+                                time: format.time(collected, plant.timezone),
+                            })}
                         </p>
-                    )}
-                    {collected && (
-                        <div className="button-group">
-                            <p className="fine">
-                                {t("collected_at", {
-                                    time: format.time(
-                                        collected,
-                                        plant.timezone,
-                                    ),
-                                })}
-                            </p>
-                            {tag && <Tag phrase>{tag}</Tag>}
-                        </div>
-                    )}
-                </div>
-                <div className="button-group">
-                    <CsvDownload
-                        label={t("download_csv")}
-                        build={() =>
-                            forecastExport(plant, forecast, rows, {
-                                scenario: Boolean(scenario),
-                                fetchedAt: shownForecastTime(forecast),
-                                file: t("generation_file"),
-                                tag,
-                            })
-                        }
-                    />
-                </div>
-            </div>
+                        {tag && <Tag phrase>{tag}</Tag>}
+                    </div>
+                )}
+            </ForecastHeading>
             {scenario && (
                 <OutageNotice
                     scenario={scenario}
                     affectedRows={affectedRows}
                     canManage={canManage}
                 />
-            )}
-            {hasFlag(result, "historical_configuration_assumed") && (
-                <Notice>
-                    {t("estimated_using_settings_recorded_after_this_date")}
-                </Notice>
             )}
             {noDaylight ? (
                 <p className="fine">{t("no_daylight_on_this_date")}</p>

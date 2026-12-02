@@ -1,4 +1,5 @@
 from datetime import date, timedelta
+from math import isfinite
 
 import pytest
 from django.contrib.auth.models import User
@@ -96,3 +97,56 @@ def test_comparison_includes_zero_measured_production(series_reads: SeriesReads)
     assert day["measured_energy_mwh"] == 0
     assert day["error_mwh"] == day["predicted_energy_mwh"]
     assert answer["relative_error"] is None
+
+
+def test_daily_accuracy_uses_only_matched_days_with_signed_errors(
+    series_reads: SeriesReads,
+) -> None:
+    read = series_reads
+    read.publish(-3)
+    read.issue(-3, power_mw=4)
+    read.issue(-1, power_mw=4)
+    for offset, energy in ((-3, 10), (-2, 1000), (-1, 100)):
+        read.meter(offset, energy_mwh=0, by_hour={12: energy})
+
+    answer = read.read(
+        "performance", start_date=local_day(-3).isoformat(), end_date=local_day(-1).isoformat()
+    )
+
+    first, unmatched, last = answer["days"]
+    assert unmatched["reason"] == "forecast_not_available"
+    assert first["error_mwh"] > 0 > last["error_mwh"]
+    assert first["measured_energy_mwh"] < last["measured_energy_mwh"]
+    assert answer["matched_days"] == 2
+    assert answer["daily_mae_mwh"] == pytest.approx((first["error_mwh"] - last["error_mwh"]) / 2)
+    assert answer["daily_bias_mwh"] == pytest.approx((first["error_mwh"] + last["error_mwh"]) / 2)
+    assert answer["relative_error"] == pytest.approx(
+        (first["error_mwh"] - last["error_mwh"])
+        / (first["measured_energy_mwh"] + last["measured_energy_mwh"])
+    )
+
+
+def test_daily_accuracy_stays_finite_for_two_large_measured_days(series_reads: SeriesReads) -> None:
+    read = series_reads
+    read.publish(-2)
+    for offset in (-2, -1):
+        read.issue(offset, power_mw=4)
+        read.meter(offset, energy_mwh=0, by_hour={12: 1e308})
+    read.client.raise_request_exception = False
+
+    response = read.client.get(
+        read.path("performance"),
+        {"start_date": local_day(-2).isoformat(), "end_date": local_day(-1).isoformat()},
+    )
+
+    assert response.status_code == 200, response.content[:200]
+    answer = response.json()
+    assert answer["matched_days"] == 2
+    assert [day["measured_energy_mwh"] for day in answer["days"]] == [1e308, 1e308]
+    for key, expected in (
+        ("daily_mae_mwh", 1e308),
+        ("daily_bias_mwh", -1e308),
+        ("relative_error", 1),
+    ):
+        assert isfinite(answer[key])
+        assert answer[key] == pytest.approx(expected)

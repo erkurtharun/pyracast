@@ -132,7 +132,6 @@ FUNCTION_IMPORTS: dict[tuple[str, str], str] = {
     ): "an import prepares calibrations of its plants",
     ("metering.jobs", "plants.preparation"): "breaks an import cycle",
     ("metering.operations", "metering.scheduler"): "breaks an import cycle",
-    ("plants.forecast_sources", "forecasts.intraday"): "breaks an import cycle",
     ("plants.forecasting", "plants.forecast_archive"): "breaks an import cycle",
     ("plants.operations", "metering.models"): "plant configuration schedules metering",
     ("plants.operations", "metering.scheduler"): "plant configuration schedules metering",

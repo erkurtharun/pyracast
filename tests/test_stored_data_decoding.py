@@ -7,8 +7,7 @@ import pytest
 
 from pyracast.forecasts.faults import DamagedStoredDataError, decoding, finite_numbers
 from pyracast.incidents.evidence import _capacity, _moment, _recorded, _text
-from pyracast.plants.forecasting import _source_row
-from pyracast.plants.plant_days import _figure
+from pyracast.plants.forecasting import _source_row, stored_figure
 
 
 @pytest.mark.parametrize(
@@ -73,7 +72,7 @@ def test_a_source_interval_without_text_bounds_is_refused(row: dict[str, object]
 @pytest.mark.parametrize("value", [True, "5", [5]])
 def test_a_stored_figure_that_is_not_a_number_is_refused(value: object) -> None:
     with pytest.raises(TypeError):
-        _figure(value)
+        stored_figure(value)
 
 
 @pytest.mark.parametrize("value", [float("inf"), {"a": [1, float("inf")]}, [{"b": float("nan")}]])
@@ -84,8 +83,8 @@ def test_a_stored_document_with_an_infinite_number_is_refused(value: object) -> 
 
 @pytest.mark.parametrize("value", [float("inf"), float("nan")])
 def test_a_stored_figure_that_is_not_finite_is_refused(value: float) -> None:
-    with pytest.raises(ValueError, match=str(value)):
-        _figure(value)
+    with pytest.raises(ValueError, match="not finite"):
+        stored_figure(value)
 
 
 def test_a_damage_traceback_does_not_quote_the_stored_value() -> None:
@@ -94,6 +93,3 @@ def test_a_damage_traceback_does_not_quote_the_stored_value() -> None:
     formatted = "".join(traceback.format_exception(damage.value))
     assert "incident_revision" in formatted
     assert "09.11.2026" not in formatted
-
-
-GOOD: dict[str, Any] = {"quality_flags": [], "intervals": [], "provenance": {}}

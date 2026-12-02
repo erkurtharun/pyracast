@@ -167,22 +167,11 @@ test("generation gives no total for missing daylight hours", async ({
     await expect(stat(page, /^Partial estimate/)).toHaveCount(0);
 });
 
-test("a past forecast names the later technical details used to calculate it", async ({
-    page,
-}) => {
+test("a past issued forecast shows its daylight total", async ({ page }) => {
     await page.clock.setFixedTime(new Date("2026-11-20T12:00:00Z"));
-    await openForecast(
-        page,
-        {
-            ...forecastResult(),
-            quality_flags: ["historical_configuration_assumed"],
-        },
-        { freshness: "archived" },
-    );
+    await openForecast(page, forecastResult(), { freshness: "archived" });
     await page.getByLabel("Forecast date").fill("2026-11-14");
-    await expect(page.getByRole("status")).toHaveText(
-        "Calculated with technical details saved after this date.",
-    );
+    await expect(page.getByRole("status")).toHaveCount(0);
     await expect(stat(page, /^Daily total/)).toContainText("30.00 MWh");
 });
 

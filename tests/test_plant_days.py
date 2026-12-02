@@ -34,19 +34,16 @@ from pyracast.plants.models import (
 from pyracast.plants.operations import create_plant
 from pyracast.plants.parameters import PlantParameters
 from pyracast.plants.plant_days import plant_days
-from pyracast.plants.tracking import MODEL_V1
 from pyracast.regions.models import Region
 from pyracast.regions.operations import submit_region
 from tests.support.domain import NOW, System
-from tests.support.forecast_history import usable_calibration
 from tests.support.incident_calibration import incident
 from tests.support.invariants import stored_again
-from tests.support.performance_history import activated_calibration, estimated_actuals
 from tests.support.plant_operations import make_plant, publish_snapshot, snapshot_for
 from tests.support.production_changes import provider
 from tests.support.provisional_measurements import DAY as PROVISIONAL_DAY
 from tests.support.provisional_measurements import acquisition
-from tests.support.series_reads import SeriesReads, local_day
+from tests.support.series_reads import SeriesReads, add_method_history, local_day
 from tests.support.series_reads import series_reads_fixture as series_reads_fixture
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -477,6 +474,59 @@ def test_a_refused_or_empty_day_carries_its_reason_without_rows(
         assert day == same_instants(
             reduced_forecast(forecast_read(client, system, plant, date.fromisoformat(day["date"])))
         )
+
+
+@pytest.mark.parametrize(
+    "stamp", [None, "malformed", "2026-11-09T06:00:00", "0001-01-01T00:00:00+23:59"]
+)
+def test_a_day_keeps_its_figures_without_usable_daylight_windows(
+    series_reads: SeriesReads, stamp: str | None
+) -> None:
+    series_reads.publish(0)
+    issue = series_reads.issue(0)
+    before = by_date(series_reads.read("days")["forecast"])[TODAY]
+    assert before["daylight_windows"]
+    assert before["total_mwh"] > 0
+    assert before["rows"]
+    assert issue.payloads is not None
+    daylight = issue.payloads["60"]["daylight"]
+    if stamp is None:
+        del daylight["windows"]
+    else:
+        daylight["windows"][0]["start"] = stamp
+    stored_again(issue)
+
+    after = by_date(series_reads.read("days")["forecast"])[TODAY]
+
+    assert after == before | {"daylight_windows": None}
+
+
+def test_an_unknown_outage_over_all_daylight_has_no_affected_total(
+    series_reads: SeriesReads,
+) -> None:
+    series_reads.publish(0)
+    series_reads.issue(0)
+    series_reads.outage(None)
+
+    day = by_date(series_reads.read("days")["forecast"])[TODAY]
+
+    assert day["total_mwh"] > 0
+    assert day["affected"] == {"status": "unknown_impact", "total_mwh": None, "partial": True}
+    assert {row["affected_mwh"] for row in day["rows"]} == {None}
+
+
+def test_a_day_without_interval_energy_has_no_rows(series_reads: SeriesReads) -> None:
+    series_reads.publish(-1)
+    issue = series_reads.issue(-1)
+    assert issue.payloads is not None
+    for interval in issue.payloads["60"]["intervals"]:
+        interval["energy_mwh"] = None
+    stored_again(issue)
+
+    day = by_date(series_reads.read("days")["forecast"])[local_day(-1)]
+
+    assert day["issue"] is not None
+    assert day["rows"] == []
 
 
 def failing_on(monkeypatch: pytest.MonkeyPatch, day: date, error: Exception) -> None:
@@ -1017,34 +1067,6 @@ def test_the_days_scope_admits_120_reads_an_hour() -> None:
     assert rates["forecast"] == "60/min"
 
 
-def older_sources(system: System, plant: Plant, copies: range) -> None:
-    """Older acquisitions behind every forecast day of the window and newer calibration
-    activations fitted with a different transfer model; none is selected by a read."""
-    configuration = plant.current_configuration
-    assert configuration is not None
-    for copy in copies:
-        for offset in range(-7, 0):
-            day = TODAY + timedelta(days=offset)
-            saved_before_sunrise(system, day, power_kw=0.3 + copy / 100, minutes=1 + copy)
-        for offset in range(15):
-            publish_snapshot(
-                snapshot_for(
-                    system,
-                    TODAY + timedelta(days=offset),
-                    power_kw=0.4 + copy / 100,
-                    collected_at=NOW - timedelta(hours=1, minutes=copy),
-                )
-            )
-        activated_calibration(
-            system,
-            configuration,
-            0.7,
-            date(2026, 10, 25),
-            NOW - timedelta(days=2, minutes=copy),
-            transfer_model=MODEL_V1,
-        )
-
-
 def queries_of(client: Client, system: System, plant: Plant) -> int:
     with CaptureQueriesContext(connection) as queries:
         response = client.get(plant_path(system, plant))
@@ -1053,21 +1075,23 @@ def queries_of(client: Client, system: System, plant: Plant) -> int:
 
 
 def test_the_queries_do_not_grow_with_production_days_resolution_or_history(
-    monkeypatch: pytest.MonkeyPatch,
+    series_reads: SeriesReads,
 ) -> None:
-    system, plant = make_plant(monkeypatch)
-    usable_calibration(system, plant)
-    forecast_window(system)
-    older_sources(system, plant, range(1))
-    client = client_for(system.member)
-    client.get(plant_path(system, plant))
+    read = series_reads
+    system, plant, client = read.system, read.plant, read.client
+    offsets = range(-7, 3)
+    read.publish(min(offsets))
+    for offset in offsets:
+        read.issue(offset)
+    add_method_history(read, offsets, range(1))
+    assert all(day["issue"] is not None for day in read.read("days")["forecast"])
     counts: dict[str, int] = {}
     for days, minutes in ((1, 60), (30, 60), (30, 30)):
         ProductionObservation.objects.all().delete()
         for offset in range(1, days + 1):
             metered(system, plant, TODAY - timedelta(days=offset), minutes=minutes)
         counts[f"{days} days at {minutes} min"] = queries_of(client, system, plant)
-    older_sources(system, plant, range(1, 10))
+    add_method_history(read, offsets, range(1, 10))
     counts["ten times the history"] = queries_of(client, system, plant)
     assert len(set(counts.values())) == 1, counts
 
@@ -1114,48 +1138,27 @@ def best_of_five_alternately(*reads: Callable[[], HttpResponseBase]) -> list[flo
     return [min(measured) for measured in durations]
 
 
-def history_behind_every_day_but_today(system: System, copies: range) -> None:
-    for copy in copies:
-        for offset in range(-7, 0):
-            day = TODAY + timedelta(days=offset)
-            _, end = local_day_bounds(day, system.binding.timezone)
-            later = end + timedelta(hours=2, minutes=copy)
-            estimated_actuals(system, day, 0.3 + copy / 100, later, hours=(0, 10))
-        for offset in range(1, 15):
-            publish_snapshot(
-                snapshot_for(
-                    system,
-                    TODAY + timedelta(days=offset),
-                    power_kw=0.4 + copy / 100,
-                    collected_at=NOW - timedelta(hours=2, minutes=copy),
-                )
-            )
-
-
 @pytest.mark.parametrize(
-    ("copies", "per_stressed_day"),
-    [(range(0), 2), (range(1, 19), 20)],
+    "copies",
+    [1, 10],
     ids=["ordinary", "tenfold-history"],
 )
 def test_the_days_read_takes_at_most_25_single_day_forecast_reads(
-    monkeypatch: pytest.MonkeyPatch, copies: range, per_stressed_day: int
+    series_reads: SeriesReads, copies: int
 ) -> None:
-    system, plant = make_plant(monkeypatch)
-    usable_calibration(system, plant)
-    forecast_window(system)
-    older_sources(system, plant, range(1))
-    history_behind_every_day_but_today(system, copies)
-    acquisitions = Counter(
-        ForecastSnapshot.objects.filter(
-            job__target_date__range=(TODAY - timedelta(days=7), TODAY + timedelta(days=14))
-        ).values_list("job__target_date", flat=True)
-    )
-    assert acquisitions.pop(TODAY) == 2
-    assert acquisitions == dict.fromkeys(acquisitions, per_stressed_day)
-    assert len(acquisitions) == 21
+    read = series_reads
+    system, plant, client = read.system, read.plant, read.client
+    offsets = range(-7, 3)
+    read.publish(min(offsets))
+    for offset in offsets:
+        read.issue(offset)
+    add_method_history(read, offsets, range(copies))
+    issues = Counter(plant.methodissue_set.values_list("target_date", flat=True))
+    assert issues == {
+        local_day(offset): 1 + copies * (3 if offset < 0 else 2) for offset in offsets
+    }
     for offset in range(1, 31):
         metered(system, plant, TODAY - timedelta(days=offset))
-    client = client_for(system.member)
     parameters = {"date": TODAY.isoformat(), "resolution_minutes": "60"}
     days, single = best_of_five_alternately(
         lambda: client.get(plant_path(system, plant)),

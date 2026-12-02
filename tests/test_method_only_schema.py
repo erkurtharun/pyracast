@@ -78,10 +78,12 @@ def test_customer_forecast_schema_exposes_only_issued_figures(
 def test_comparison_days_expose_the_issue_time_instead_of_a_saved_forecast_id(
     customer_schema: dict[str, Any],
 ) -> None:
-    assert (
-        "forecast_id"
-        not in customer_schema["components"]["schemas"]["PerformanceDay"]["properties"]
-    )
+    schemas = customer_schema["components"]["schemas"]
+    properties = schemas["PerformanceDay"]["properties"]
+    assert "forecast_id" not in properties
+    [reference] = properties["issue"]["allOf"]
+    issue = schemas[reference["$ref"].removeprefix("#/components/schemas/")]
+    assert issue["properties"].keys() == {"slot_at", "issued_at"}
 
 
 @pytest.mark.django_db(transaction=True)

@@ -1,3 +1,6 @@
+import json
+from pathlib import Path
+
 import pytest
 from django.contrib.auth.models import User
 from django.test import Client
@@ -79,3 +82,24 @@ def test_each_forecast_state_matches_its_schema(
         series_reads.outage()
 
     assert validate("PlantForecastOutput", series_reads.forecast(offset, resolution)) == []
+
+
+def test_the_performance_read_sends_exactly_its_documented_envelope(
+    series_reads: SeriesReads,
+) -> None:
+    series_reads.publish(-2)
+    for offset in (-2, -1):
+        series_reads.issue(offset)
+        series_reads.meter(offset)
+    answer = series_reads.read(
+        "performance", start_date=local_day(-2).isoformat(), end_date=local_day(-1).isoformat()
+    )
+    schemas = json.loads(
+        (Path(__file__).resolve().parents[1] / "web" / "openapi.json").read_text(encoding="utf-8")
+    )["components"]["schemas"]
+    output, day_output = schemas["PerformanceOutput"], schemas["PerformanceDay"]
+
+    assert answer.keys() == output["properties"].keys() == set(output["required"])
+    assert answer["matched_days"] == len(answer["days"]) == 2
+    for day in answer["days"]:
+        assert set(day_output["required"]) <= day.keys() <= day_output["properties"].keys()

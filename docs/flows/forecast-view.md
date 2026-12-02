@@ -10,17 +10,44 @@ A workspace administrator or viewer opens a plant's Forecast tab to see its issu
 - `GET /api/tenants/{t}/regions/{r}/plants/{p}/forecast/` accepts `date`, `resolution_minutes` (30 or 60, default 30), `forecast_id` and `selection_mode` (`auto` or `best`). `PlantForecastView` checks the route and arguments, then calls `plants.history.plant_outlook`.
 - `GET /api/tenants/{t}/regions/{r}/plants/{p}/days/` reads Automatic at 60 minutes for each plant-local date from today − 7 through today + 2, with production days from today − 30 through yesterday. The reads share one application clock value. The response is the source of the installed app's saved figures.
 
-## Selection and figures
+## Sequence
 
-- `plants.issue_choice.chosen_days` reads each day through its `PublishedSeries` row. If it selects no issued forecast, the answer has `freshness: missing` and null `result`, `issue` and `selection`. The screen shows “No forecast data for this day.”
+```mermaid
+sequenceDiagram
+    participant UI as Forecast or saved figures refresh
+    participant API as Plant forecast or days view
+    participant Read as Issued forecast read
+    participant DB as PostgreSQL
+    UI->>API: Request a day or the saved window
+    API->>Read: Validate access and query in one snapshot
+    Read->>DB: Resolve publication, offered issues and selected payloads
+    Read->>DB: Read outage revisions for today and later
+    Read-->>API: Normal result and applicable outage result
+    API-->>UI: Project public fields or reduce to saved day figures
+```
+
+## Tables touched
+
+| Tables | Use |
+| --- | --- |
+| `accounts_membership`, `regions_region`, `plants_plant`, `plants_plantconfiguration`, `connections_sitebinding` | Authorize and identify the plant, its zone and its issued configuration. |
+| `plants_publishedseries`, `plants_methodissue` | Select the publication, eligible updates and chosen payloads. |
+| `incidents_plantincident`, `incidents_incidentrevision` | Find applicable revisions for current forecasts and production. |
+| `plants_productionobservation`, `metering_epiassnapshot` | Read measured figures for past-day selection and the saved production window. |
+
+## Rules and invariants
+
+- `plants.issue_choice.chosen_days` reads each day through its `PublishedSeries` row. If it selects no issued forecast, the answer has `freshness: missing` and null `result`, `issue` and `selection`. The normal forecast panel shows the selected day and “No forecast data for this day.”
 - A past day's offered updates are live issues made strictly before the day's cutoff. Automatic chooses the day-ahead issue closest to measured production, then falls back to the latest day-ahead issue or newest offered update. Best forecast compares every offered issue. Today and later use the newest slot. Issues are ordered by slot, issue time and ID, newest first. A manual read chooses an offered ID for the day. The options carry `forecast_id`, `fetched_at` and `slot_at`. The selection names the mode, rule and shown ID. An update-time label comes from the selected issue and the tag appears when the chosen rule is closest to measured production.
 - A result and its issue are delivered together. `issue` gives `slot_at` and `issued_at`. The result gives the time bounds, resolution, operating limit, energy and coverage summaries, quality flags, daylight, intervals and the declared plant configuration. Each interval contains its time bounds, mean power, energy, coverage and flags. A daylight input coverage figure is null when the issued result has no separate input coverage figure.
 - The past read uses the issue's frozen outage scenario. Today and later calculate any current outage scenario from the issue steps and reported limits available to the plant. The serializer projects the public result fields in both figures after the calculation. A scenario gives its evaluation time, status, incident revision IDs, incidents and result.
 - A days entry contains the hour rows only if at least one row has a figure. It keeps `source_kind: forecast`, null row `sources`, `collected_at` from the issue time or null, and the Automatic rule. A day with an applicable outage has the affected daily total and hourly figures. Invalid stored forecast data isolates the affected day.
 
-## Authorization and failures
+## Authorization
 
 Both workspace roles read the same forecast. The route policy admits a signed-in member and the view joins the plant to an active location in the tenant. The application checks membership again inside its snapshot. Unauthenticated calls receive 401, nonmembers 403 and unknown or foreign locations or plants 404. The region-level forecast path returns 404.
+
+## Failure paths
 
 | Condition | Result |
 | --- | --- |
@@ -28,12 +55,15 @@ Both workspace roles read the same forecast. The route policy admits a signed-in
 | `forecast_id` is outside the day's offered options | 400 `invalid_request` in `forecast_id` |
 | `selection_mode` accompanies `forecast_id`, or Best is requested for today or later | 400 `invalid_request` in `selection_mode` |
 | Date outside today − 366 through today + 2 | 400 `date_out_of_range` |
-| Stored issue or applicable outage cannot be decoded | `calculation_out_of_range` and one `forecast_read_fault` warning. Forecast answers 400. Days returns the affected entry as missing and answers the rest. |
+| A candidate's summary cannot be decoded by `issued_forecasts.issue_options` | Log `forecast_read_fault` and omit the candidate from the offered options. |
+| The chosen issue or applicable outage cannot be decoded | Forecast answers 400 `calculation_out_of_range` and logs one `forecast_read_fault`. Days marks the affected entry with that reason and returns the rest. |
 | Bad production record in the days range | Re-read production by day and omit the figures on the damaged days. |
 | Read budget spent | 429 `throttled`. Forecast and Comparison share 60 requests per minute per user. Days allows 120 per hour and one read at a time per process. |
 
-## Verification
+## Tests
 
 - `tests/test_method_only_reads.py` and `test_method_only_schema.py` cover source isolation, exact public figures, both outage paths, date bounds and the retired request forms on PostgreSQL.
 - `tests/test_issue_choice.py`, `test_issued_forecast_read.py` and `test_issued_days_read.py` preserve offered updates, Automatic and Best, publication dates, cutoff, staleness and damaged data.
+- `tests/test_plant_days.py` and `test_forecast_read_cost.py` cover saved figures and the fixed query count as issue history grows.
 - `web/tests/forecast-coverage.spec.ts`, `forecast-time.spec.ts` and `saved-pages.spec.ts` cover the data line, update controls and saved forecast figures.
+- `web/tests/workspace.spec.ts` and `responsive.spec.ts` cover the dated empty panel and its accessibility in both languages.

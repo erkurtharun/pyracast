@@ -35,7 +35,7 @@ sequenceDiagram
 
 | Table | R/W | What |
 | --- | --- | --- |
-| None | - | Pure in-memory transformation of the response payload. It reads and writes no table, queue or external service. It projects JSON columns that other flows store (such as `ForecastResult.payload`) and leaves them untouched. |
+| None | - | Pure in-memory transformation of the response payload. It reads and writes no table, queue or external service. It projects JSON columns that other flows store, such as `MethodIssue.payloads`. |
 
 ## Authorization
 

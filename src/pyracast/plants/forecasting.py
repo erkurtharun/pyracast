@@ -1,3 +1,4 @@
+from collections.abc import Iterator
 from datetime import UTC, date, datetime
 from math import isfinite
 from typing import Any
@@ -6,10 +7,7 @@ from django.core.exceptions import ValidationError
 
 from pyracast.errors import UNEXPECTED
 from pyracast.forecasts.capacity_normalization import normalization_provenance
-from pyracast.forecasts.faults import (
-    snapshot_row,
-)
-from pyracast.forecasts.history import HISTORY_SELECTION_POLICY
+from pyracast.forecasts.faults import snapshot_row
 from pyracast.forecasts.models import ForecastSnapshot
 from pyracast.forecasts.sources import snapshot_rows
 from pyracast.irradiance import local_day_bounds
@@ -28,7 +26,6 @@ from pyracast.plants.transfer import (
 )
 from pyracast.solar import Daylight, TimeWindows, daylight_energy_windows, daylight_window
 
-RETROSPECTIVE_ACTIVATIONS = 60
 SCENARIO_STATUSES = ("estimated", "unknown_impact")
 SUMMARY_FIGURES = ("energy_mwh", "partial_energy_mwh", "coverage_fraction")
 
@@ -156,12 +153,9 @@ def forecast_payload(
     resolution_minutes: int,
     *,
     model_version: str,
-    source_intervals: tuple[dict[str, Any], ...] | None = None,
 ) -> dict[str, object]:
-    """`model_version` is the transfer the result is computed under and records: a new result
-    takes `transfer_model(configuration, calibration)`, a recomputation the stored version."""
     start, end = local_day_bounds(target_date, configuration.binding.timezone)
-    selected = snapshot_rows(snapshot) if source_intervals is None else source_intervals
+    selected = snapshot_rows(snapshot)
     intervals = power_intervals(
         snapshot, configuration, model_version=model_version, source_intervals=selected
     )
@@ -188,16 +182,6 @@ def forecast_payload(
             else "geometry_not_modeled",
         )
     )
-    if snapshot.source_kind == "estimated_actuals":
-        flags.append("estimated_actuals_not_metered")
-        if configuration.created_at > start and any(
-            row.get("source_kind", snapshot.source_kind) == "estimated_actuals"
-            and datetime.fromisoformat(row.get("original_start", row["start"]))
-            < min(configuration.created_at, end)
-            and datetime.fromisoformat(row.get("original_end", row["end"])) > start
-            for row in selected
-        ):
-            flags.append("historical_configuration_assumed")
     if calibration is None:
         flags.append("uncalibrated")
     elif calibration.result.get("provisional_production"):
@@ -207,9 +191,7 @@ def forecast_payload(
     result["quality_flags"] = flags
     result["configuration"] = configuration_payload(configuration)
     result["provenance"] = {
-        "selection_policy": HISTORY_SELECTION_POLICY
-        if snapshot.source_kind == "estimated_actuals"
-        else "single-snapshot-forecast-projection-v1",
+        "selection_policy": "single-snapshot-forecast-projection-v1",
         "snapshot_id": snapshot.pk,
         "binding_id": configuration.binding_id,
         "capacity_normalization": normalization_provenance(snapshot),
@@ -231,32 +213,100 @@ def require_resolution(resolution_minutes: int) -> None:
 
 
 def stored_scenario(scenario: object) -> None:
-    if not isinstance(scenario, dict):
-        raise TypeError("A stored outage scenario is not an object.")
+    scenario = _stored_object(scenario)
     if scenario["status"] not in SCENARIO_STATUSES:
         raise ValueError("A stored outage scenario has no known status.")
+    _stored_instant(scenario["evaluated_at"])
+    revisions = scenario["incident_revision_ids"]
+    if not isinstance(revisions, list) or any(type(revision) is not int for revision in revisions):
+        raise TypeError("Stored outage revision IDs are not an array of integers.")
+    for incident in _stored_rows(scenario["incidents"]):
+        _stored_fields(
+            incident,
+            (int,),
+            "id",
+            "incident_id",
+            "revision_id",
+            "revision",
+            "declared_configuration_id",
+        )
+        _stored_fields(incident, (str,), "kind", "title", "notes", "recorded_at", "starts_at")
+        _stored_fields(incident, (str, type(None)), "ends_at", "cancelled_at")
+        _stored_figures(incident, "available_dc_mw", "available_inverter_mw", "available_export_mw")
     stored_result(scenario["result"])
 
 
 def stored_result(result: object) -> dict[str, Any]:
-    if not isinstance(result, dict) or not isinstance(result["quality_flags"], list):
-        raise TypeError("A stored result is not an object with quality flags.")
-    intervals = result["intervals"]
-    daylight = result.get("daylight")
-    if not isinstance(intervals, list):
-        raise TypeError("A stored result has no interval array.")
-    if daylight is not None and not isinstance(daylight, dict):
-        raise TypeError("A stored daylight summary is not an object.")
-    for summary in (result, daylight or {}):
-        for key in SUMMARY_FIGURES:
-            stored_figure(summary.get(key))
-    for row in intervals:
-        if not isinstance(row, dict):
-            raise TypeError("A stored interval is not an object.")
+    result = _stored_object(result)
+    _stored_flags(result["quality_flags"])
+    _stored_fields(result, (bool,), "complete")
+    _stored_fields(result, (int,), "resolution_minutes")
+    _stored_figures(result, *SUMMARY_FIGURES, "limit_mw")
+    for key in ("start", "end"):
+        if key in result:
+            _stored_instant(result[key])
+    if "daylight" in result:
+        _stored_daylight(result["daylight"])
+    if "configuration" in result:
+        configuration = _stored_object(result["configuration"])
+        _stored_fields(configuration, (int,), "id", "revision")
+        _stored_fields(configuration, (str,), "measurement_basis")
+        _stored_figures(configuration, "dc_capacity_mw", "inverter_capacity_mw", "export_limit_mw")
+    for row in _stored_rows(result["intervals"]):
         _stored_instant(row["start"])
         _stored_instant(row["end"])
-        stored_figure(row.get("energy_mwh"))
+        _stored_fields(row, (bool,), "complete")
+        _stored_figures(row, *SUMMARY_FIGURES, "mean_power_mw")
+        if "quality_flags" in row:
+            _stored_flags(row["quality_flags"])
     return result
+
+
+def _stored_daylight(value: object) -> None:
+    daylight = _stored_object(value)
+    _stored_fields(daylight, (str,), "status")
+    _stored_fields(daylight, (str, type(None)), "sunrise", "sunset")
+    _stored_fields(daylight, (bool,), "complete")
+    _stored_figures(
+        daylight,
+        *SUMMARY_FIGURES,
+        "duration_seconds",
+        "coverage_seconds",
+        "valid_coverage_seconds",
+        "input_coverage_seconds",
+        "input_coverage_fraction",
+    )
+    if "windows" in daylight:
+        for row in _stored_rows(daylight["windows"]):
+            if not isinstance(row["start"], str) or not isinstance(row["end"], str):
+                raise TypeError("Stored daylight window bounds are not text.")
+
+
+def _stored_object(value: object) -> dict[str, Any]:
+    if not isinstance(value, dict):
+        raise TypeError("A stored record is not an object.")
+    return value
+
+
+def _stored_rows(value: object) -> Iterator[dict[str, Any]]:
+    if not isinstance(value, list):
+        raise TypeError("Stored rows are not an array.")
+    return (_stored_object(row) for row in value)
+
+
+def _stored_flags(value: object) -> None:
+    if not isinstance(value, list) or any(not isinstance(flag, str) for flag in value):
+        raise TypeError("Stored quality flags are not an array of strings.")
+
+
+def _stored_fields(row: dict[str, Any], allowed: tuple[type, ...], *keys: str) -> None:
+    if any(key in row and type(row[key]) not in allowed for key in keys):
+        raise TypeError("A stored field has an invalid type.")
+
+
+def _stored_figures(row: dict[str, Any], *keys: str) -> None:
+    for key in keys:
+        stored_figure(row.get(key))
 
 
 def stored_figure(value: object) -> float | None:

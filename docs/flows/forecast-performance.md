@@ -14,7 +14,31 @@ A workspace member opens Production > Comparison on a plant and chooses a date r
 - Both tables wrap headings between words and show all four columns together at phone widths of 390 px and above in English and Turkish.
 - `GET /api/tenants/{t}/regions/{r}/plants/{p}/performance/` -> `pyracast.plants.api.PerformanceView.get` -> `pyracast.plants.performance.plant_production_comparison`. The view validates `PerformanceQuery` (`start_date`, `end_date`, `forecast_time`) before calling the application function. Workspace administrators and viewers use this read.
 
-## Selection and scores
+## Sequence
+
+```mermaid
+sequenceDiagram
+    participant UI as Comparison
+    participant API as Performance view
+    participant Read as Production comparison
+    participant DB as PostgreSQL
+    UI->>API: Request a past range and optional update time
+    API->>Read: Validate access and query in one snapshot
+    Read->>DB: Read native production and published issue choices
+    Read->>DB: Load the selected issues
+    Read-->>API: Daily matches, hourly matches and accuracy figures
+    API-->>UI: Comparison envelope
+```
+
+## Tables touched
+
+| Tables | Use |
+| --- | --- |
+| `accounts_membership`, `regions_region`, `plants_plant`, `plants_plantconfiguration`, `connections_sitebinding` | Authorize and resolve the plant and local dates. |
+| `plants_productionobservation`, `metering_epiassnapshot`, `incidents_incidentrevision` | Read effective production and its outage evidence. |
+| `plants_publishedseries`, `plants_methodissue` | Resolve the published series, eligible update times and frozen issues. |
+
+## Rules and invariants
 
 - The read uses one read-only snapshot and one clock. Date bounds use the plant's zone. Supply both dates or omit both for the 30 days ending yesterday. The range accepts 1 to 90 days from today − 366 through yesterday.
 - `production.native_production_days` selects actual meter figures. The configured daylight must be covered for a complete measured daily total. A valid zero is a value. A complete measured day and complete forecast day are required for a daily score.
@@ -23,11 +47,22 @@ A workspace member opens Production > Comparison on a plant and chooses a date r
 - Scores use the normal forecast before outage adjustments. An offered hour overlaps daylight. Actual native slots must tile the hour without invalid values. A missing actual or predicted figure has no error. Provisional hours are marked, and a missing or unmatched day has no hourly figures.
 - The response gives matched day and hour counts, daily MAE, daily signed bias, sum of absolute daily errors divided by matched measured generation, and hourly MAE across matched hours. Metrics without sufficient values are null.
 
-## Authorization and failures
+## Authorization
 
-A signed-in workspace administrator or viewer may read a plant through its tenant and active location. Membership is checked again inside the read snapshot. Unknown query keys such as `data_source`, an invalid date range, or a time the range does not offer receive 400 `invalid_request`. Missing authentication receives 401, missing membership 403, and an unknown or foreign location or plant 404. The read shares the per-user forecast budget of 60 reads per minute and returns 429 when spent.
+A signed-in workspace administrator or viewer may read a plant through its tenant and active location. Membership is checked again inside the read snapshot. Missing authentication receives 401, missing membership 403, and an unknown or foreign location or plant 404.
 
-## Verification
+## Failure paths
+
+| Condition | Result |
+| --- | --- |
+| Unknown query key, invalid date range or a time the range does not offer | 400 `invalid_request` |
+| A candidate's summary cannot be decoded by `issued_forecasts.issue_options` | Log `forecast_read_fault` and omit the candidate from the offered options. |
+| The chosen issue or its frozen outage cannot be decoded | Log `forecast_read_fault` and mark the day `invalid_forecast_data`. The single-day Forecast read for that chosen issue answers 400 `calculation_out_of_range`. |
+| Production input for the range cannot be decoded | 400 `calculation_out_of_range` |
+| The shared 60-per-minute forecast budget is spent | 429 `throttled` |
+
+## Tests
 
 - `tests/test_method_only_reads.py`, `test_method_only_schema.py` and `test_issued_comparison.py` exercise the forecast source, date and time choices, both workspace roles, score reasons, hourly differences and query ceilings on PostgreSQL.
+- `tests/test_production_comparison.py` covers matched-day accuracy, signed errors and finite figures for large measured totals. `tests/test_forecast_read_contract.py` pins the response envelope to the published schema.
 - `web/tests/production-comparison.spec.ts`, `forecast-time.spec.ts` and `exports.spec.ts` cover the form, labels, scores and downloads.

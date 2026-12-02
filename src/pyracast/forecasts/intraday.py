@@ -6,9 +6,6 @@ from typing import Any
 from django.db.models import Q, QuerySet
 
 from pyracast.connections.models import SiteBinding
-from pyracast.forecasts.composition import (
-    ForecastComposition,
-)
 from pyracast.forecasts.faults import decoding
 from pyracast.forecasts.models import (
     CollectionEndpoint,
@@ -16,7 +13,7 @@ from pyracast.forecasts.models import (
     ForecastSnapshot,
     SnapshotSourceKind,
 )
-from pyracast.forecasts.sources import covering_snapshots, snapshot_rows, with_normalization
+from pyracast.forecasts.sources import covering_snapshots, with_normalization
 from pyracast.solar import Daylight, daylight_energy_windows
 
 
@@ -129,54 +126,4 @@ def native_actual_snapshots(
 def _actuals_available_by(cutoff: datetime) -> Q:
     return Q(collected_at__lte=cutoff, available_at__lte=cutoff) & (
         Q(issued_at__isnull=True) | Q(issued_at__lte=cutoff)
-    )
-
-
-def replay_intraday_composition(
-    provenance: dict[str, Any], binding_id: int
-) -> tuple[ForecastComposition, list[ForecastSnapshot]]:
-    identifiers = provenance["source_snapshot_ids"]
-    indexed = {
-        snapshot.pk: snapshot
-        for snapshot in ForecastSnapshot.objects.filter(
-            pk__in=identifiers,
-            binding_id=binding_id,
-            source_kind__in=("forecast", "estimated_actuals"),
-        ).defer("raw_payload")
-    }
-    if set(indexed) != set(identifiers):
-        raise ValueError("Pinned intraday sources are unavailable")
-    intervals = []
-    for selected in provenance["source_intervals"]:
-        snapshot = indexed[selected["snapshot_id"]]
-        original_start = datetime.fromisoformat(selected["original_start"])
-        original_end = datetime.fromisoformat(selected["original_end"])
-        native = next(
-            (
-                row
-                for row in snapshot_rows(snapshot)
-                if datetime.fromisoformat(row.get("original_start", row["start"])) == original_start
-                and datetime.fromisoformat(row.get("original_end", row["end"])) == original_end
-            ),
-            None,
-        )
-        if native is None:
-            raise ValueError("Pinned native intraday interval is unavailable")
-        row = {**native, "source_snapshot_id": snapshot.pk, "source_kind": snapshot.source_kind}
-        if selected["start"] != native["start"] or selected["end"] != native["end"]:
-            row.update(
-                start=selected["start"],
-                end=selected["end"],
-                original_start=selected["original_start"],
-                original_end=selected["original_end"],
-            )
-        intervals.append(row)
-    return (
-        ForecastComposition(
-            tuple(intervals),
-            provenance["source_segments"],
-            tuple(identifiers),
-            any("original_start" in row for row in intervals),
-        ),
-        [indexed[identifier] for identifier in identifiers],
     )
