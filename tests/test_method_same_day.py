@@ -421,6 +421,127 @@ def test_redelivery_completes_only_the_missing_day(
         assert today.inputs["provider_outcomes"] == {"access": "paid_mode_required"}
 
 
+@pytest.mark.parametrize(
+    ("original_zone", "new_zone"), [("UTC", "Europe/Berlin"), ("Europe/Berlin", "UTC")]
+)
+@pytest.mark.parametrize("attempts", [0, 4], ids=["reclaimed", "exhausted"])
+def test_redelivery_uses_the_original_site_and_dates_after_a_location_change(
+    monkeypatch: pytest.MonkeyPatch,
+    settings: LazySettings,
+    original_zone: str,
+    new_zone: str,
+    attempts: int,
+) -> None:
+    system, plant = neutral_plant(monkeypatch)
+    enroll(system, plant, monkeypatch)
+    recorded_access(monkeypatch, settings)
+    weather_transport(monkeypatch)
+    system.region.timezone = system.binding.timezone = original_zone
+    system.region.save(update_fields=("timezone",))
+    system.binding.save(update_fields=("timezone",))
+    slot = datetime.combine(TODAY, time(23, 50), UTC)
+    day = slot.astimezone(ZoneInfo(original_zone)).date()
+    monkeypatch.setattr(timezone, "now", lambda: slot)
+    job = pending_slot(plant, slot)
+    job.attempts = attempts
+    job.save(update_fields=("attempts",))
+
+    def interrupt_same_day() -> None:
+        if calls[-1].target_days == (day,):
+            raise SystemExit
+
+    calls = fake_version(monkeypatch, before_return=interrupt_same_day)
+    with pytest.raises(SystemExit):
+        runtime.deliver_method_issue(job.pk)
+    day_ahead = target_rows(job)
+    assert [row.target_date for row in day_ahead] == [day + DAY, day + 2 * DAY]
+    committed_site = {"latitude": 39.0, "longitude": 35.0, "timezone": original_zone}
+    assert [row.inputs["site"] for row in day_ahead] == [committed_site, committed_site]
+
+    system.region.timezone = new_zone
+    system.region.latitude = 40.0
+    system.region.longitude = 36.0
+    system.region.save(update_fields=("timezone", "latitude", "longitude"))
+    calls = fake_version(monkeypatch)
+    monkeypatch.setattr(timezone, "now", lambda: slot + LEASE + timedelta(seconds=1))
+    runtime.deliver_method_issue(job.pk)
+
+    rows = target_rows(job)
+    assert [(row.version, row.origin, row.target_date) for row in rows] == [
+        (day_ahead[0].version, "live", day + offset * DAY) for offset in range(3)
+    ]
+    today = rows[0]
+    assert [saved_columns(row) for row in rows[1:]] == [saved_columns(row) for row in day_ahead]
+    assert today.inputs["site"] == committed_site
+    assert today.inputs["target_days"] == [day.isoformat()]
+    assert today.status == ("attempts_exhausted" if attempts else "issued")
+    assert [received.target_days for received in calls] == ([] if attempts else [(day,)])
+    job.refresh_from_db()
+    assert (job.status, job.attempts) == ("succeeded", min(attempts + 2, 5))
+
+
+@pytest.mark.parametrize("attempts", [0, 4], ids=["reclaimed", "exhausted"])
+def test_redelivery_keeps_the_day_ahead_provider_refusal_and_held_fallback(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings, attempts: int
+) -> None:
+    system, plant = neutral_plant(monkeypatch)
+    enroll(system, plant, monkeypatch)
+    recorded_access(monkeypatch, settings)
+    monkeypatch.setattr(timezone, "now", lambda: SLOT)
+    job = pending_slot(plant)
+    job.attempts = attempts
+    job.save(update_fields=("attempts",))
+    gate = aifs_gate(SLOT)
+    fallback = aifs_fallback(SLOT)
+    refusal = f"{Member.AIFS025.value}/{gate.isoformat()}"
+
+    def refuse_gate(request: httpx.Request) -> httpx.Response:
+        query = request.url.params
+        run = datetime.fromisoformat(query["run"]).replace(tzinfo=UTC)
+        if query["models"] == Member.AIFS025.value and run == gate:
+            return httpx.Response(400, json={"error": True, "reason": "Run unavailable"})
+        return recorded_history(request)
+
+    def interrupt_same_day() -> None:
+        if calls[-1].target_days == (TODAY,):
+            raise SystemExit
+
+    def unexpected_request(request: httpx.Request) -> httpx.Response:
+        pytest.fail(
+            f"Redelivery requested {request.url.params['models']} at {request.url.params['run']}"
+        )
+
+    weather_transport(monkeypatch, refuse_gate)
+    calls = fake_version(monkeypatch, before_return=interrupt_same_day)
+    with pytest.raises(SystemExit):
+        runtime.deliver_method_issue(job.pk)
+    tomorrow, after = target_rows(job)
+    assert (tomorrow.target_date, after.target_date) == (TODAY + DAY, TODAY + 2 * DAY)
+    assert tomorrow.inputs["provider_outcomes"][refusal] == "provider_refused"
+    assert tomorrow.inputs["target_runs"][Member.AIFS025.value]["initialised_at"] == (
+        fallback.isoformat()
+    )
+
+    requests = weather_transport(monkeypatch, unexpected_request)
+    calls = fake_version(monkeypatch)
+    monkeypatch.setattr(timezone, "now", lambda: SLOT + LEASE + timedelta(seconds=1))
+    runtime.deliver_method_issue(job.pk)
+
+    today, *_ = target_rows(job)
+    assert (today.target_date, today.status) == (
+        TODAY,
+        "attempts_exhausted" if attempts else "issued",
+    )
+    assert today.inputs["provider_outcomes"] == tomorrow.inputs["provider_outcomes"]
+    if not attempts:
+        assert today.inputs["target_runs"][Member.AIFS025.value]["initialised_at"] == (
+            fallback.isoformat()
+        )
+    assert requests == []
+    job.refresh_from_db()
+    assert (job.status, job.attempts) == ("succeeded", min(attempts + 2, 5))
+
+
 def test_a_slot_with_its_same_day_issue_already_saved_only_finishes_the_job(
     monkeypatch: pytest.MonkeyPatch, settings: LazySettings
 ) -> None:

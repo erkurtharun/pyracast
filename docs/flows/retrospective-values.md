@@ -111,8 +111,8 @@ When a refresh fails, the last results stay visible with a link to reload the pa
 
 - The plant needs a current tracking configuration, collection eligibility and at least one
   scheduled update time. The period starts on the later of 2026-04-04 and 60 days after the
-  recorded history start. It ends by yesterday, before the first day with a live issue made
-  strictly before its cutoff.
+  recorded history start. It ends by yesterday, before the first day with a live issued forecast
+  made strictly before its cutoff.
   Every scheduled slot for an eligible day must be strictly before the first live method job,
   or before the latest facts revision if no job exists.
 - Requests store update times in ascending order and allow up to 1,000 day and time

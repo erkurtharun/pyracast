@@ -90,7 +90,10 @@ def test_the_email_waits_for_the_running_update_and_keeps_its_tomorrow_figure(
     system, plant, original, facts = method_email
     send = morning_sends(system, original)[edition]
     slot = send.scheduled_for - UPDATE_LEAD
-    previous = issue(facts, TODAY, slot - (HOUR if edition else DAY), 55)
+    start, _ = local_day_bounds(TODAY, system.binding.timezone)
+    previous = issue(
+        facts, TODAY, slot - (HOUR if edition else DAY), 55, cutoff_at=start + 7 * HOUR
+    )
     system.region.latitude = system.binding.latitude = 39.0
     system.region.longitude = system.binding.longitude = 35.0
     system.region.save(update_fields=("latitude", "longitude"))

@@ -2,7 +2,6 @@ import logging
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, replace
-from datetime import date
 from functools import partial
 from typing import cast
 from uuid import UUID
@@ -34,9 +33,10 @@ from pyracast.provider_retry import next_retry_at
 from pyracast.regions.models import Region
 
 from . import issue
-from .assemble import horizons, slot_day
+from .assemble import slot_day
 from .fetching import FetchBudgetError, Fetches
-from .inputs import WeatherSite, dated_facts, prepare
+from .gate import DAY
+from .inputs import WeatherSite, dated_facts, plant_facts_from_recorded_site, prepare
 from .models import MethodSlotJob, SlotStatus
 from .scheduler import WAITING
 
@@ -192,11 +192,13 @@ def _fail(
     )
 
 
-def _held_days(job: MethodSlotJob) -> frozenset[date]:
-    return frozenset(
+def _held_issues(job: MethodSlotJob) -> list[MethodIssue]:
+    return list(
         MethodIssue.objects.filter(
             plant_id=job.plant_id, slot_at=job.slot_at, origin=MethodIssueOrigin.LIVE
-        ).values_list("target_date", flat=True)
+        )
+        .only("target_date", "inputs")
+        .order_by("target_date", "version")
     )
 
 
@@ -279,16 +281,21 @@ def _day_ahead(lease: Lease, elapsed: Callable[[], float]) -> Fetches | None:
 
 
 def _same_day(
-    lease: Lease, fetches: Fetches | None, elapsed: Callable[[], float]
+    lease: Lease, previous: Fetches | MethodIssue, elapsed: Callable[[], float]
 ) -> list[MethodIssue]:
-    facts, slot = lease.facts, lease.job.slot_at
-    site = (
-        WeatherSite(plant_facts(lease.job.plant.region, facts), facts, slot, Mode.PAID)
-        if fetches is None
-        else fetches.site
-    )
-    today = slot_day(slot, site.plant.timezone)
-    outcomes = {} if fetches is None else fetches.outcomes.copy()
+    facts = lease.facts
+    outcomes: dict[str, str]
+    if isinstance(previous, MethodIssue):
+        plant = plant_facts_from_recorded_site(previous.inputs["site"], facts)
+        site = WeatherSite(plant, facts, lease.job.slot_at, Mode.PAID)
+        today = previous.target_date - DAY
+        outcomes = previous.inputs["provider_outcomes"].copy()
+        fetches = None
+    else:
+        site = previous.site
+        today = slot_day(site.slot, site.plant.timezone)
+        outcomes = previous.outcomes.copy()
+        fetches = previous
     status = MethodIssueStatus.ATTEMPTS_EXHAUSTED
     try:
         if fetches is None:
@@ -315,22 +322,21 @@ def _same_day(
     except Exception as error:
         log_failure(logger, "method_same_day_failed", error, plant_id=facts.plant_id)
         status = MethodIssueStatus.METHOD_ERROR
-    return issue.failure_rows(site, lease.configuration, status, outcomes, days=(today,))
+    rows = issue.failure_rows(site, lease.configuration, status, outcomes, days=(today,))
+    if isinstance(previous, MethodIssue):
+        for row in rows:
+            row.inputs.update(site=previous.inputs["site"], target_days=[today.isoformat()])
+    return rows
 
 
 def _deliver(lease: Lease, elapsed: Callable[[], float]) -> None:
-    slot, zone = lease.job.slot_at, lease.job.plant.region.timezone
-    today = slot_day(slot, zone)
-    days = _held_days(lease.job)
-    if today in days:
+    held_issues = _held_issues(lease.job)
+    if len({row.target_date for row in held_issues}) == 3:
         _finish(lease, SlotStatus.SUCCEEDED)
         return
-    fetches = None
-    if horizons(slot, zone)[0] not in days:
-        fetches = _day_ahead(lease, elapsed)
-        if fetches is None:
-            return
-    _finish(lease, SlotStatus.SUCCEEDED, rows=_same_day(lease, fetches, elapsed))
+    previous = held_issues[0] if held_issues else _day_ahead(lease, elapsed)
+    if previous is not None:
+        _finish(lease, SlotStatus.SUCCEEDED, rows=_same_day(lease, previous, elapsed))
 
 
 def deliver_method_issue(job_id: int, *, monotonic: Callable[[], float] = time.monotonic) -> None:

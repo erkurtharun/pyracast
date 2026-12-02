@@ -105,10 +105,11 @@ worker locks the tenant, region, plant and job before claiming or writing an iss
 | Other provider error during day-ahead fetching | Retry with provider backoff. The fifth attempt computes from held inputs with recorded error codes. |
 | Request or compute budget reached during day-ahead work | Defer and reuse stored runs. On the fifth attempt all three days record `attempts_exhausted`. |
 | Day-ahead input preparation raises a validation error | All three days record `method_error`. |
+| Every version fails the day-ahead call | All three days record `method_error` and no same-day call runs. |
 | Same-day provider error or budget exhausted | The slot's own day records `attempts_exhausted`. The job succeeds with its saved day-ahead rows. |
 | Same-day input or calculation error | The slot's own day records `method_error`. The job succeeds with its saved day-ahead rows. |
 | Insufficient inputs or a method calculation error | Keep `too_few_members`, `short_meter_history`, `short_analog_history`, `missing_hours` or `method_error` without figures. Other versions can still issue. |
-| Lost lease | The worker can no longer write. A new claim with saved day-ahead issues completes only the missing same-day work, or records `attempts_exhausted` for that day at the attempt limit. |
+| Lost lease | Redelivery completes the missing day with the slot's committed site and provider outcomes, or records `attempts_exhausted` for that day at the attempt limit. |
 
 ## Rules and invariants
 

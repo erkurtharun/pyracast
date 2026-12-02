@@ -7,7 +7,6 @@ from zoneinfo import ZoneInfo
 from django.core.management.base import CommandError
 from django.utils import timezone
 
-from pyracast.forecast_method.contract import PlantFacts, Site
 from pyracast.openmeteo.access import Mode
 from pyracast.plants.models import (
     MethodIssue,
@@ -18,7 +17,7 @@ from pyracast.plants.models import (
 )
 from pyracast.plants.published_series import published_series_by_day
 
-from .inputs import WeatherSite, dated_facts, prepare
+from .inputs import WeatherSite, plant_facts_from_recorded_site, prepare
 from .models import MethodSlotJob, RetrospectiveUnit, UnitStatus
 from .retrospective import Slot, issue_keys, latest_facts
 from .retrospective_runtime import compute_retrospective
@@ -98,12 +97,7 @@ def export_inputs(
 def _replay(rows: Sequence[MethodIssue]) -> dict[str, object]:
     row = rows[0]
     stored = row.inputs
-    site = stored["site"]
-    facts = PlantFacts(
-        Site(site["latitude"], site["longitude"], row.facts.altitude_m),
-        site["timezone"],
-        dated_facts(row.facts),
-    )
+    facts = plant_facts_from_recorded_site(stored["site"], row.facts)
     replay = prepare(
         WeatherSite(facts, row.facts, row.slot_at, Mode(row.mode)),
         datetime.fromisoformat(stored["as_of"]),
