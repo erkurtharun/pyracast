@@ -3481,9 +3481,6 @@ msgstr "Yenile"
 msgid "Sign in"
 msgstr "Giriş yap"
 
-msgid "Attempts failed"
-msgstr "Denemeler başarısız"
-
 msgid "Weather data key refused"
 msgstr "Hava verisi anahtarı reddedildi"
 
