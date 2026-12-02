@@ -70,7 +70,7 @@ export function PlantSite({
                 <ReadFailed resource={sites} />
             ) : !site ? (
                 <Notice>{t("siteUnavailable")}</Notice>
-            ) : site.edit_blocked_reason ? (
+            ) : canManage && site.edit_blocked_reason ? (
                 <Notice>
                     {label("PlantEditBlock", site.edit_blocked_reason)}
                 </Notice>

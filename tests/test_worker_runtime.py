@@ -237,7 +237,7 @@ def reminder_round(broker: RabbitmqBroker, monkeypatch: pytest.MonkeyPatch) -> C
     monkeypatch.setattr(
         "pyracast.notifications.runtime.publish_outbound_mail", MagicMock(return_value=0)
     )
-    return partial(dispatch_notifications, actor, MagicMock())
+    return partial(dispatch_notifications, actor, MagicMock(), NOW)
 
 
 def mail_tick(broker: RabbitmqBroker, monkeypatch: pytest.MonkeyPatch) -> Callable[[], object]:

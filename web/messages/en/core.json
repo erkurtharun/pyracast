@@ -483,6 +483,7 @@
         },
         "CollectionInactiveReason": {
             "not_approved": "Forecasts start once Pyracast approves the plant.",
+            "not_started": "Pyracast has not started forecasts for this plant yet.",
             "schedule_disabled": "Automatic forecast updates are turned off for this plant."
         },
         "SiteAttention": {

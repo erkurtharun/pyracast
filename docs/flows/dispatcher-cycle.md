@@ -23,8 +23,9 @@ flowchart TD
     Broker --> Loop{"shutdown requested?"}
     Loop -->|yes| Close["finally: broker.close"]
     Loop -->|no| HB["heartbeat file touched when a queue-depth read answers"]
-    HB --> S["method: capture cutoff, schedule enrolled plants and publish ready jobs"]
-    S --> N["notifications: enqueue_due per schedule, publish pending reminder ids, then outbound mail"]
+    HB --> Cutoff["run: capture the cycle cutoff and build the phases"]
+    Cutoff --> S["method: schedule enrolled plants and publish ready jobs at the cutoff"]
+    S --> N["notifications: schedule and publish ready reminders at the cutoff, then publish outbound mail"]
     N --> C["collection: use cycle cutoff, publish ready jobs and provider revalidations"]
     C --> K["calibration: due checks and requested preparations, publish pending run ids"]
     K --> R["retention: purge_expired, warn_before_purge, then each sweep of retention.RETENTION"]
@@ -63,7 +64,7 @@ flowchart TD
 | Table | R/W | What |
 | --- | --- | --- |
 | `forecasts_dispatcherstatus` | W | One row per phase, upserted after the phase: `attempted_at`, `succeeded_at` only on success, `last_error` = failure code or empty, `duration_ms`, `published` (ids sent; null for retention or a raising phase) |
-| `notifications_reminderschedule`, `connections_sitebinding`, `connections_provideraccount`, `accounts_membership`, `account_emailaddress` | R | Enabled schedules, binding eligibility and effective recipients |
+| `notifications_reminderschedule`, `connections_sitebinding`, `accounts_membership`, `account_emailaddress` | R | Enabled schedules, binding eligibility and effective recipients |
 | `accounts_tenant`, `notifications_notificationsettings`, `regions_region` | lock | Per slot: tenant, recipient-limit row (pk 1, created if missing), region |
 | `notifications_notificationdelivery`, `notifications_deliveryrecipient` | R/W | One delivery per schedule slot created with its frozen recipients (`skipped` with the refusal code when recipients are invalid, missing or over the limit, or `missed_schedule` when over 2 h late); ready ids selected |
 | `notifications_outboundmail` | R/W | Expired mail ended as `skipped`/`expired`; due mail selected and stamped `published_at` (again only after a minute); retention deletes ended mail 7 days after `finished_at`, and the mail of the closed invitations it deletes |
@@ -113,8 +114,8 @@ flowchart TD
 
 ## Rules and invariants
 
-- The method and collection phases schedule and select jobs at the same cycle cutoff. The method phase creates the rows that reminders may wait for and collection must check for same-slot jobs. Reminders are published before collection so its work cannot delay them within that cycle. Worker claims and phase status still use fresh timestamps. Outbound mail is also published every 2 s between cycles. A failure there is logged (`mail_publication_failed`) and the wait goes on.
-- A slow cycle still delays the next cycle's reminders. Publishing is not a state change: every cycle re-sends up to 100 oldest ready ids per queue, whether or not they are already queued, except mail, which is stamped `published_at` and re-sent after a minute, and provider revalidation, which sends every due account once with its lease. Past-day publication uses a database reservation and skips the broker depth check. Delivery is at-least-once; workers deduplicate through `claim` leases. A queue at 1,000 messages receives nothing until it drains. The writes in the publishing steps are the metering expiry, the mail expiry and stamp, the revalidation lease and the past-day reservation.
+- The method, notifications and collection phases schedule and select jobs at the same cycle cutoff. The method phase creates the rows that reminders may wait for and collection checks for same-slot jobs. Reminders publish before collection. A slow cycle still delays the next cycle's reminders. Claims, leases, deadlines, outbound mail and phase status use fresh timestamps. Outbound mail is also published every 2 s between cycles. A failure there is logged (`mail_publication_failed`) and the wait goes on.
+- Publishing is not a state change: every cycle re-sends up to 100 oldest ready ids per queue, whether or not they are already queued, except mail, which is stamped `published_at` and re-sent after a minute, and provider revalidation, which sends every due account once with its lease. Past-day publication uses a database reservation and skips the broker depth check. Delivery is at-least-once; workers deduplicate through `claim` leases. A queue at 1,000 messages receives nothing until it drains. The writes in the publishing steps are the metering expiry, the mail expiry and stamp, the revalidation lease and the past-day reservation.
 - Ready means due (`available_at`) and waiting (`pending` or `retry`), or running or sending with an expired lease; collection also includes throttled retries whose provider cooldown was cleared. EPIAS jobs have no `retry` status.
 - The scheduler re-arms a stale forecast job of the latest slot unless its `last_error` is `quota_exhausted` (the binding's day bound) or `schedule_disabled`; those end the slot.
 - Concurrent dispatchers coordinate through row locks (`select_for_update` on tenant, region, plant, connection) and unique keys `collectionjob_binding_endpoint_scheduled_for_uniq`, `notificationdelivery_schedule_scheduled_for_uniq`, `calibrationrun_plant_uniq` (one pending or running run per plant) and `epiascollectionjob_slot_uniq`. The settlement lookup happens before the connection lock and `settlement_checked_at` is stamped only afterwards under it, so concurrent dispatchers can each call EPIAS for the same connection in the same cycle.

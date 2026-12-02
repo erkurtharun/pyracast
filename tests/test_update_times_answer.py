@@ -177,7 +177,7 @@ def test_update_times_answer_is_identical_with_and_without_collection_activity(
         ("suspended", "paused", "not_approved", None),
         ("previous-revision", "paused", "not_approved", None),
         ("disabled", "paused", "schedule_disabled", None),
-        ("unenrolled", "paused", "not_approved", None),
+        ("unenrolled", "paused", "not_started", None),
         ("enabled", "collecting", None, LATE_UPDATE),
     ],
 )

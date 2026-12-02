@@ -904,10 +904,12 @@ export interface components {
             | "scaled_estimated_actuals";
         /**
          * @description * `not_approved` - Not approved
+         *     * `not_started` - Not started
          *     * `schedule_disabled` - Schedule disabled
          * @enum {string}
          */
-        CollectionInactiveReasonEnum: "not_approved" | "schedule_disabled";
+        CollectionInactiveReasonEnum:
+            "not_approved" | "not_started" | "schedule_disabled";
         /**
          * @description * `history_window_closed` - History window closed
          *     * `attempts_exhausted` - Attempts exhausted

@@ -483,6 +483,7 @@
         },
         "CollectionInactiveReason": {
             "not_approved": "Pyracast santrali onayladığında tahminler başlar.",
+            "not_started": "Pyracast bu santral için tahminleri henüz başlatmadı.",
             "schedule_disabled": "Bu santral için tahminlerin otomatik güncellenmesi kapalı."
         },
         "SiteAttention": {

@@ -24,30 +24,27 @@ def deliver_outbound_mail(mail_id: int) -> None:
     send_outbound_mail(mail_id, datetime.now(UTC))
 
 
-def publish_outbound_mail(actor: Actor[[int], None], now: datetime | None = None) -> int:
-    timestamp = now or datetime.now(UTC)
-    end_expired_mail(timestamp)
+def publish_outbound_mail(actor: Actor[[int], None]) -> int:
+    now = datetime.now(UTC)
+    end_expired_mail(now)
     if queue_full(actor, logger):
         return 0
-    return publish_due_mail(actor.send, timestamp)
+    return publish_due_mail(actor.send, now)
 
 
 def dispatch_notifications(
-    actor: Actor[[int], None], mail_actor: Actor[[int], None], now: datetime | None = None
+    actor: Actor[[int], None], mail_actor: Actor[[int], None], now: datetime
 ) -> int:
-    # Like the retention steps, item failures of the reminders do not skip the mail: they are
-    # summed and raised after both steps ran; a step failing as a whole ends the phase.
-    timestamp = now or datetime.now(UTC)
     steps: tuple[Callable[[], int], ...] = (
         partial(
             publish_after,
-            partial(enqueue_due, timestamp),
-            partial(pending_notification_ids, timestamp),
+            partial(enqueue_due, now),
+            partial(pending_notification_ids, now),
             actor,
             logger=logger,
             phase="notification",
         ),
-        partial(publish_outbound_mail, mail_actor, timestamp),
+        partial(publish_outbound_mail, mail_actor),
     )
     published: list[int | None] = []
     failed = 0

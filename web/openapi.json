@@ -5543,9 +5543,9 @@
                 "description": "* `forecasts` - Forecasts\n* `estimated_actuals` - Estimated actuals\n* `historical_import` - Historical import\n* `scaled_forecasts` - Scaled forecasts\n* `scaled_estimated_actuals` - Scaled estimated actuals"
             },
             "CollectionInactiveReasonEnum": {
-                "enum": ["not_approved", "schedule_disabled"],
+                "enum": ["not_approved", "not_started", "schedule_disabled"],
                 "type": "string",
-                "description": "* `not_approved` - Not approved\n* `schedule_disabled` - Schedule disabled"
+                "description": "* `not_approved` - Not approved\n* `not_started` - Not started\n* `schedule_disabled` - Schedule disabled"
             },
             "CollectionJobErrorEnum": {
                 "enum": [

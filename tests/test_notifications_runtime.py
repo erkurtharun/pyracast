@@ -1,5 +1,6 @@
 import os
 import uuid
+from datetime import timedelta
 from threading import Thread
 from types import SimpleNamespace
 from unittest.mock import MagicMock
@@ -47,8 +48,9 @@ def test_dispatch_recovers_pending_and_uses_injected_clock(monkeypatch: pytest.M
     actor = REMINDER.make_actor(broker)
     mail_actor = OUTBOUND_MAIL.make_actor(broker)
     try:
+        assert runtime.dispatch_notifications(actor, mail_actor, SLOT - timedelta(seconds=1)) == 0
         assert runtime.dispatch_notifications(actor, mail_actor, SLOT) == 1
-        assert runtime.dispatch_notifications(actor, mail_actor) == 1
+        assert runtime.dispatch_notifications(actor, mail_actor, SLOT) == 1
         assert broker.queues[actor.queue_name].qsize() == 2
         assert NotificationDelivery.objects.get().pk == delivery.pk
     finally:

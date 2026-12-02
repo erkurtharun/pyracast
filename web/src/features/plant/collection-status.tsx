@@ -20,18 +20,17 @@ export function CollectionStatus({
     const label = useLabel();
     const moment = (value: string | null, missing: string) =>
         value ? format.time(value, data.timezone) : missing;
-    const switchedOff =
-        region.status === "approved" &&
-        data.inactive_reason === "schedule_disabled";
+    const inactiveReason =
+        region.status === "approved" ? data.inactive_reason : null;
     return (
         <section className="panel" aria-labelledby="collection-status-title">
             <h3 id="collection-status-title">{t("collectionStatus")}</h3>
             <p>
                 <strong>{label("CollectionState", data.state)}</strong>
             </p>
-            {switchedOff && (
+            {inactiveReason && (
                 <Notice>
-                    {label("CollectionInactiveReason", "schedule_disabled")}
+                    {label("CollectionInactiveReason", inactiveReason)}
                 </Notice>
             )}
             <div className="stats">

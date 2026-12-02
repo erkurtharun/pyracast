@@ -105,9 +105,9 @@ def test_a_cycle_that_crosses_an_update_time_keeps_its_original_cutoff(
     monkeypatch.setattr(timezone, "now", lambda: after)
     phases["collection"]()
 
-    due_jobs = CollectionJob.objects.filter(binding=system.binding, scheduled_for=SLOT)
+    due_jobs = CollectionJob.objects.filter(binding=system.binding, scheduled_for__gt=cutoff)
     assert not due_jobs.exists()
-    assert not MethodSlotJob.objects.filter(plant=plant, slot_at=SLOT).exists()
+    assert not MethodSlotJob.objects.filter(plant=plant, slot_at__gt=cutoff).exists()
 
 
 def test_forecast_and_email_phases_precede_provider_collection(

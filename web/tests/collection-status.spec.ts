@@ -7,6 +7,7 @@ import {
     plant,
     region,
     sessionIdentity,
+    tenantRow,
 } from "./support/workspace";
 import type { components } from "../src/lib/schema";
 import schema from "../openapi.json";
@@ -48,8 +49,17 @@ async function openCollection(
     language: Language,
     data: Schedule,
     status: Region["status"] = "approved",
+    role: "admin" | "viewer" = "admin",
 ) {
     const account = await mockApi(page);
+    if (role === "viewer")
+        await page.route("**/api/tenants/", (route) =>
+            route.fulfill({
+                json: paged([
+                    tenantRow({ id: 1, name: "Sunfield Energy", role }),
+                ]),
+            }),
+        );
     await page.route(
         (url) => url.pathname === "/api/tenants/1/sites/",
         (route) =>
@@ -275,6 +285,51 @@ for (const item of inactive)
         await expect(next.locator("..")).toContainText(item.next);
     });
 
+const notStarted = {
+    en: {
+        state: "Not updating",
+        next: "Not planned",
+        sentence: "Pyracast has not started forecasts for this plant yet.",
+    },
+    tr: {
+        state: "Güncellenmiyor",
+        next: "Planlanmadı",
+        sentence: "Pyracast bu santral için tahminleri henüz başlatmadı.",
+    },
+};
+
+for (const language of ["en", "tr"] as const)
+    for (const role of ["admin", "viewer"] as const)
+        test(`an approved plant explains that forecasts have yet to start (${language}, ${role})`, async ({
+            page,
+        }) => {
+            await page.setViewportSize({ width: 390, height: 844 });
+            const status = await openCollection(
+                page,
+                language,
+                schedule({
+                    state: "paused",
+                    inactive_reason: "not_started",
+                    next_collection_at: null,
+                }),
+                "approved",
+                role,
+            );
+            const labels = notStarted[language];
+            await expect(
+                status.getByText(labels.state, { exact: true }),
+            ).toBeVisible();
+            await expect(
+                status.getByText(labels.next, { exact: true }),
+            ).toBeVisible();
+            await expect(status.getByRole("status")).toHaveText(
+                labels.sentence,
+            );
+            expect(
+                await page.evaluate(() => document.documentElement.scrollWidth),
+            ).toBe(390);
+        });
+
 const plantStates = [
     {
         status: "pending",
@@ -306,7 +361,7 @@ const plantStates = [
         state: "paused",
         reason: "not_approved",
         label: "Not updating",
-        sentence: null,
+        sentence: "Forecasts start once Pyracast approves the plant.",
         resubmit: false,
     },
     {

@@ -1,5 +1,6 @@
 import logging
 from datetime import datetime, timedelta
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import MagicMock
 
@@ -244,14 +245,19 @@ def test_a_failing_schedule_leaves_the_mail_publication_and_code_erasure_of_its_
         return original(schedule, now)
 
     monkeypatch.setattr(notification_scheduler, "_enqueue_schedule", enqueue)
-    for recipient_address, asked in (("due@example.com", 5), ("expired@example.com", 20)):
+    now = SLOT + timedelta(minutes=1)
+    monkeypatch.setattr(runtime, "datetime", SimpleNamespace(now=lambda _: now))
+    for recipient_address, created_at in (
+        ("due@example.com", now),
+        ("expired@example.com", now - timedelta(minutes=10)),
+    ):
         enqueue_mail(
             OutboundMailKind.PASSWORD_RESET_CODE,
             recipient_address,
             language="en",
             code="ABCD-EFGH",
-            expires_at=SLOT - timedelta(minutes=asked - 10),
-            now=SLOT - timedelta(minutes=asked),
+            expires_at=created_at + timedelta(minutes=10),
+            now=created_at,
         )
     due, expired = OutboundMail.objects.order_by("pk")
     actor, mail_actor = MagicMock(), MagicMock()

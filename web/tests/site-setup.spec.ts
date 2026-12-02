@@ -63,9 +63,13 @@ const roleWords = {
     },
 } as const;
 
-async function asMember(page: Page, language: Language) {
+async function asMember(
+    page: Page,
+    language: Language,
+    role: "administrator" | "viewer" = "viewer",
+) {
     const account = await mockApi(page);
-    await asViewer(page);
+    if (role === "viewer") await asViewer(page);
     if (language === "en") return;
     account.current = accountWith({ language_preference: "tr" });
     await page.route("**/api/session/", (route) =>
@@ -958,23 +962,42 @@ const blockedSettings = {
 
 for (const language of ["en", "tr"] as const)
     for (const role of ["administrator", "viewer"] as const)
+        test(`an approved location without a plant shows the role's setup notice (${language}, ${role})`, async ({
+            page,
+        }) => {
+            await page.setViewportSize({ width: 390, height: 844 });
+            await asMember(page, language, role);
+            await sites(page, [
+                {
+                    ...location,
+                    status: "approved",
+                    edit_blocked_reason: "connection_unavailable",
+                },
+            ]);
+            await page.goto("/app/w/1/plants/13/forecast/");
+
+            const editBlock = page.getByText(blockedSettings[language].notice, {
+                exact: true,
+            });
+            if (role === "administrator") await expect(editBlock).toBeVisible();
+            else {
+                await expect(page.locator(".notice")).toHaveText(
+                    roleWords[language].unfinished,
+                );
+                await expect(editBlock).toHaveCount(0);
+            }
+            expect(
+                await page.evaluate(() => document.documentElement.scrollWidth),
+            ).toBe(390);
+        });
+
+for (const language of ["en", "tr"] as const)
+    for (const role of ["administrator", "viewer"] as const)
         test(`a technical edit restriction is shown only to an administrator (${language}, ${role})`, async ({
             page,
         }) => {
             await page.setViewportSize({ width: 390, height: 844 });
-            const account = await mockApi(page);
-            if (role === "viewer") await asViewer(page);
-            if (language === "tr") {
-                account.current = accountWith({ language_preference: "tr" });
-                await page.route("**/api/session/", (route) =>
-                    route.fulfill({
-                        json: answer("SessionOutput", {
-                            ...sessionIdentity(account.current),
-                            language: "tr",
-                        }),
-                    }),
-                );
-            }
+            await asMember(page, language, role);
             await sites(page, [
                 {
                     ...site,
@@ -1370,7 +1393,7 @@ test("a failed restore in the wizard returns focus to the restore button", async
     await expect(restore).toBeFocused();
 });
 
-test("a viewer opening a blocked location without a plant sees why it cannot be set up", async ({
+test("a viewer opening a suspended location without a plant sees who finishes setup", async ({
     page,
 }) => {
     await mockApi(page);
@@ -1386,13 +1409,12 @@ test("a viewer opening a blocked location without a plant sees why it cannot be 
     await page.goto("/app/");
     await page.getByRole("button", { name: /North location/ }).click();
     await expect(
-        page.getByText(
-            "The plant is suspended, so its technical details cannot be changed. Write to Pyracast: info@pyracast.app",
-        ),
+        page.getByText(roleWords.en.unfinished, { exact: true }),
     ).toBeVisible();
     await expect(
         page.getByText(
-            "The workspace administrator needs to finish adding this plant.",
+            "The plant is suspended, so its technical details cannot be changed. Write to Pyracast: info@pyracast.app",
+            { exact: true },
         ),
     ).toHaveCount(0);
 });

@@ -43,7 +43,7 @@ def update_times(schedule: CollectionSchedule, now: datetime) -> UpdateTimes:
         inactive_reason = UpdateInactiveReason.SCHEDULE_DISABLED
     elif plant_id is not None and not enrolled:
         state = CollectionState.PAUSED
-        inactive_reason = UpdateInactiveReason.NOT_APPROVED
+        inactive_reason = UpdateInactiveReason.NOT_STARTED
     else:
         state = CollectionState.COLLECTING
         next_collection_at = next_forecast_slot(

@@ -71,6 +71,7 @@ class CollectionInactiveReason(models.TextChoices):
 
 class UpdateInactiveReason(models.TextChoices):
     NOT_APPROVED = "not_approved", "Not approved"
+    NOT_STARTED = "not_started", "Not started"
     SCHEDULE_DISABLED = "schedule_disabled", "Schedule disabled"
 
 

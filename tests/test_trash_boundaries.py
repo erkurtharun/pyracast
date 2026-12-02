@@ -109,7 +109,9 @@ def test_dispatch_runs_method_notifications_collection_calibration_retention_met
         "dispatch_notifications",
         "dispatch_epias",
     ):
-        monkeypatch.setattr(dispatcher, name, lambda *actors, name=name: calls.append(name))
+        monkeypatch.setattr(
+            dispatcher, name, lambda *_actors, name=name, **_kwargs: calls.append(name)
+        )
 
     def collection(_actor: object, **_kwargs: object) -> PhaseOutcome:
         calls.append("dispatch")
@@ -121,7 +123,7 @@ def test_dispatch_runs_method_notifications_collection_calibration_retention_met
 
     monkeypatch.setattr(dispatcher, "dispatch_method_issues", method)
 
-    def failing_notifications(*_actors: object) -> None:
+    def failing_notifications(*_actors: object, **_kwargs: object) -> None:
         calls.append("dispatch_notifications")
         raise RuntimeError("notification phase failed")
 

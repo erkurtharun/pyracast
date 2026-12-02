@@ -37,12 +37,12 @@ sequenceDiagram
         S->>W: "plant and region from the list row"
         U->>W: "choose tab, push /plants/id/tab/"
         W->>A: "requests of the open tab (other flows)"
-    else no plant and edit_blocked_reason
+    else no plant and administrator with edit_blocked_reason
         S-->>U: "notice with the block's reason"
     else no plant and administrator
         S-->>U: "setup wizard"
     else no plant and viewer
-        S-->>U: "notice plantUnavailable"
+        S-->>U: "review notice if rejected, otherwise plantUnavailable"
     else id not in the list
         S-->>U: "notice siteUnavailable"
     end
@@ -81,8 +81,8 @@ sequenceDiagram
 | Sites read fails (HTTP error, or a `next` link outside `/api/` or repeated), nothing loaded yet | The error and Retry (`ReadFailed`) instead of cards, also on the open plant (`plant-site.tsx`) |
 | Sites read fails with data on screen | Alert `refreshFailed` beside the cards or the open plant; a 403 or 404 drops the data until a later read is answered, through later failures and language changes |
 | Id of the plant address not in the list (unknown, foreign, trashed) | Notice `siteUnavailable` and an "All plants" button |
-| Site without plant, member | "The workspace administrator needs to finish adding this plant." (`plantUnavailable`); a refused one shows the refusal and its reason without the correction sentence and without an action; with `edit_blocked_reason`, that reason as for an administrator |
-| Region not approved | Tag and review notice in the shell (`ReviewNotice`); tabs stay usable. Pending: "Waiting for approval by Pyracast." (an administrator also reads that the technical details and the location can still change), no next-steps list. Refused: the refusal and its reason; only an administrator gets "Correct the details and send the plant for approval again." and "Send for approval again". An approved plant whose connection is not current repeats the card's attention sentence there |
+| Site without plant, member | "The workspace administrator needs to finish adding this plant." (`plantUnavailable`); a refused one shows the refusal and its reason without the correction sentence and without an action |
+| Region not approved | Tag and review notice in the shell (`ReviewNotice`); tabs stay usable. Pending: "Waiting for approval by Pyracast." (an administrator also reads that the technical details and the location can still change), no next-steps list. Refused: the refusal and its reason; only an administrator gets "Correct the details and send the plant for approval again." and "Send for approval again" |
 | Code of an on-demand section cannot load, or another render failure under the plant routes | Plant route error (`web/src/app/app/w/[tenantId]/plants/error.tsx`, `RouteError`) beside "Reload page": "Try again" reloads the page for a section that could not load, since a failed chunk stays failed for the document (`recovery`), and renders again otherwise |
 | Any other render failure under `/app/`, outside the plant routes | `web/src/app/app/error.tsx` (`RouteError` with "Try again", "Reload page" and a link "Go to the start screen" to `/app/`); an unknown `/app/` address shows `web/src/app/app/not-found.tsx` with a link to `/app/` |
 

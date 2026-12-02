@@ -107,7 +107,12 @@ def phases(actors: Mapping[str, Actor[[int], None]], now: datetime) -> tuple[Pha
         (
             "notifications",
             _published(
-                partial(dispatch_notifications, actors[REMINDER.actor], actors[OUTBOUND_MAIL.actor])
+                partial(
+                    dispatch_notifications,
+                    actors[REMINDER.actor],
+                    actors[OUTBOUND_MAIL.actor],
+                    now=now,
+                )
             ),
         ),
         (

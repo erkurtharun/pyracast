@@ -55,10 +55,10 @@ The nine fields are `enabled`, `times`, `timezone`, `effective_from`, `state`, `
 | Pending approval | `waiting_for_approval` | `not_approved` | null |
 | Otherwise, approval is absent or applies to an earlier region revision | `paused` | `not_approved` | null |
 | Approved at the current revision and saved schedule off | `paused` | `schedule_disabled` | null |
-| Approved at the current revision, updates on and the plant has no method facts | `paused` | `not_approved` | null |
+| Approved at the current revision, updates on and the plant has no method facts | `paused` | `not_started` | null |
 | Approved at the current revision and updates on, with method facts or no plant row | `collecting` | null | Next scheduled local time after now and at or after `effective_from` |
 
-An approved plant without method facts shows "Not updating" and "Not planned".
+For approved plants, all workspace members see the inactive reason in the status panel. An approved plant without method facts shows "Not updating", "Not planned" and "Pyracast has not started forecasts for this plant yet." Starting forecasts is a platform operator action.
 
 "Last update" is the latest `issued_at` at or before the read across the plant's live, paid, issued forecasts. It is null before the first eligible issue. The update schedule and its response are independent of provider jobs, quotas and account state. `max_forecast_times` is always nine.
 

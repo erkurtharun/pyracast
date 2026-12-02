@@ -150,7 +150,7 @@ def test_dispatch_command_modes(monkeypatch: pytest.MonkeyPatch) -> None:
     send.assert_called_once_with(actor, now=moment, held_back=awaiting_method_issue)
     send_revalidations.assert_called_once_with(revalidation_actor)
     send_calibrations.assert_called_once_with(calibration_actor)
-    send_notifications.assert_called_once_with(notification_actor, mail_actor)
+    send_notifications.assert_called_once_with(notification_actor, mail_actor, now=moment)
     send_epias.assert_called_once_with(epias_actor)
     send_method_issues.assert_called_once_with(method_actor, now=moment)
     send_retrospective.assert_called_once_with(retrospective_actor)

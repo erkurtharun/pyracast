@@ -28,7 +28,7 @@ def test_dispatch_reconnects_after_its_postgresql_session_is_terminated(
         monkeypatch.setattr(command, operation, MagicMock())
     sessions: list[int] = []
 
-    def interrupt_notifications(*_: object) -> None:
+    def interrupt_notifications(*_: object, **_kwargs: object) -> None:
         with connection.cursor() as cursor:
             cursor.execute("SELECT pg_backend_pid()")
             sessions.append(cursor.fetchone()[0])

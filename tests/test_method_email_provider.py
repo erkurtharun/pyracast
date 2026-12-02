@@ -94,6 +94,56 @@ def queued_reminder(broker: StubBroker, slot: datetime, now: datetime) -> Notifi
     return NotificationDelivery.objects.get(pk=delivery_id)
 
 
+def test_a_reminder_waits_for_the_next_cycle_when_its_update_time_crosses_the_cutoff(
+    morning_plant: Plant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    plant = morning_plant
+    CollectionSchedule.objects.filter(region=plant.region).update(times=["08:50", "09:59"])
+    send = SLOT + SEND_LAG
+    update = send - timedelta(minutes=1)
+    cutoff = update - timedelta(seconds=1)
+    after = send + timedelta(seconds=1)
+    published: list[str] = []
+
+    class RecordingBroker(StubBroker):
+        def enqueue[Result](
+            self, message: Message[Result], *, delay: int | None = None
+        ) -> Message[Result]:
+            published.append(message.actor_name)
+            return super().enqueue(message, delay=delay)
+
+    broker = RecordingBroker()
+    actors = register_actors(broker)
+    early_send = EARLY + SEND_LAG
+    cycle(actors, monkeypatch, early_send)
+    run_next_slot(broker)
+    assert queued_reminder(broker, early_send, early_send).status == "sent"
+    published.clear()
+
+    now = cutoff
+    monkeypatch.setattr(timezone, "now", lambda: now)
+    monkeypatch.setattr(reminders, "datetime", SimpleNamespace(now=lambda _: now))
+    for name, dispatch in phases(actors, cutoff):
+        dispatch()
+        if name == "method":
+            now = after
+
+    assert not NotificationDelivery.objects.filter(scheduled_for=send).exists()
+    assert not MethodSlotJob.objects.filter(plant=plant, slot_at=update).exists()
+    assert REMINDER.actor not in published
+
+    cycle(actors, monkeypatch, after)
+    job = MethodSlotJob.objects.get(plant=plant, slot_at=update)
+    assert Message.decode(broker.queues[METHOD_ISSUE.queue].get_nowait()).args == (job.pk,)
+    assert published.index(METHOD_ISSUE.actor) < published.index(REMINDER.actor)
+    delivery = queued_reminder(broker, send, after)
+    assert (delivery.status, delivery.attempts, delivery.method_issue_id) == ("pending", 0, None)
+    assert delivery.available_at == after + timedelta(seconds=30)
+    assert delivery.forecast_kind == ""
+    assert len(mail.outbox) == 1
+    assert SAVED_FORECAST_LINE not in mail.outbox[0].body
+
+
 @pytest.mark.parametrize("fault", ["disabled", "quota-one"])
 def test_both_morning_emails_send_the_current_forecast_during_provider_faults(
     morning_plant: Plant, monkeypatch: pytest.MonkeyPatch, fault: str
