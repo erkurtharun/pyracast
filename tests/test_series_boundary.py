@@ -59,17 +59,17 @@ def test_range_matches_single_day_publication_for_overlapping_edits(
     }
 
 
-def test_issue_selection_for_twenty_two_days_uses_three_queries(
+def test_issue_selection_for_the_saved_range_uses_two_queries(
     series_reads: SeriesReads, django_assert_num_queries: DjangoAssertNumQueries
 ) -> None:
     older = series_reads.issue(1)
     series_reads.issue(1, issued_at=NOW + timedelta(seconds=1))
     series_reads.issue(2, mode="free")
-    series_reads.publish(1)
-    with django_assert_num_queries(3):
+    series_reads.publish(-7)
+    with django_assert_num_queries(2):
         selections = chosen_days(
-            series_reads.plant, local_day(-7), local_day(14), now=NOW, production=lambda _: None
+            series_reads.plant, local_day(-7), local_day(2), now=NOW, production=lambda _: None
         )
     assert selections[local_day(1)].issue == older
     assert selections[local_day(2)].issue is None
-    assert local_day(0) not in selections
+    assert selections[local_day(0)].issue is None

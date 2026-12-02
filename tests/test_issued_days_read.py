@@ -1,4 +1,6 @@
 import pytest
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 
 from tests.support.invariants import stored_again
 from tests.support.series_reads import SeriesReads, days_by_date, local_day
@@ -16,12 +18,42 @@ def test_saved_day_uses_the_hourly_issue_and_its_issue_time(series_reads: Series
     shown = series_reads.forecast(1)
     assert day.get("issue") is not None
     assert day["issue"] == shown["issue"]
-    assert day["collected_at"] == shown["issue"]["issued_at"]
+    assert day["issue"]["issued_at"] == shown["issue"]["issued_at"]
+    assert not {"source_kind", "collected_at"} & day.keys()
+    assert all("sources" not in row for row in day["rows"])
     assert day["total_mwh"] == shown["result"]["daylight"]["energy_mwh"]
     assert [row["mwh"] for row in day["rows"]] == [
         row["energy_mwh"] for row in shown["result"]["intervals"]
     ]
     assert day["rule"] == "latest"
+
+
+def test_saved_forecasts_fetch_issued_options_and_picks_once_per_range(
+    series_reads: SeriesReads,
+) -> None:
+    series_reads.publish(-7)
+    for offset in range(-7, 3):
+        series_reads.issue(offset)
+
+    with CaptureQueriesContext(connection) as queries:
+        days = series_reads.read("days")["forecast"]
+
+    assert len(days) == 10
+    assert all(day["issue"] is not None for day in days)
+    statements = [query["sql"] for query in queries]
+    assert not [
+        sql
+        for sql in statements
+        if any(
+            table in sql
+            for table in (
+                "plants_publishedseries",
+                "plants_forecastissuance",
+                "forecasts_forecastsnapshot",
+            )
+        )
+    ]
+    assert sum('FROM "plants_methodissue"' in sql for sql in statements) == 2
 
 
 @pytest.mark.parametrize("damaged_input", ["payload", "steps"])

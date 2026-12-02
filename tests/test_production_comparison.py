@@ -81,6 +81,9 @@ def test_comparison_has_a_fixed_query_budget(series_reads: SeriesReads, days: in
         answer = production_comparison(
             read.plant, start_date=local_day(-days), end_date=local_day(-1)
         )
+    statements = [query["sql"] for query in queries]
+    assert not any("plants_publishedseries" in sql for sql in statements)
+    assert sum('FROM "plants_methodissue"' in sql for sql in statements) == 2
     assert len(queries) <= 8
     assert answer["requested_days"] == days
     assert answer["matched_days"] == 10

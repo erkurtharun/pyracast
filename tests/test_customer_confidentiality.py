@@ -273,7 +273,6 @@ CUSTOMER_FIELDS = {
     "source",
     "source_age_seconds",
     "source_kind",
-    "sources",
     "stale",
     "stale_reason",
     "start",

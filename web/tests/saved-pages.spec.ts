@@ -327,6 +327,49 @@ for (const readOn of ["2026-11-11", null]) {
     });
 }
 
+test("an issued forecast without provider metadata shows its total, bars and data time", async () => {
+    const date = "2026-11-11";
+    const legacy = forecastDay(date);
+    const issued: Row = {
+        ...legacy,
+        rows: legacy.rows.map(({ start, end, mwh, affected_mwh }) => ({
+            start,
+            end,
+            mwh,
+            affected_mwh,
+        })),
+    };
+    delete issued.source_kind;
+    delete issued.collected_at;
+    const address = plantAddress("forecast", date);
+    const saved = await savedPage(address, copy({ days: [issued] }));
+    expect(saved).toContain("Forecast data: Nov 10, 2026, 06:00");
+    expect(saved).toContain('class="totals"');
+    expect(saved).toContain('<svg role="img"');
+    expect(saved).toEqual(await savedPage(address, copy({ days: [legacy] })));
+});
+
+test("a saved missing forecast without provider metadata shows only the empty state", async () => {
+    const date = "2026-11-11";
+    const missing: Row = forecastDay(date, {
+        freshness: "missing",
+        unavailable_reason: "forecast_unavailable",
+        issue: null,
+        total_mwh: null,
+        rows: [],
+    });
+    delete missing.source_kind;
+    delete missing.collected_at;
+    const saved = await savedPage(
+        plantAddress("forecast", date),
+        copy({ days: [missing] }),
+    );
+    expect(saved.match(/<p class="mark">[^<]+<\/p>/g)).toEqual([
+        '<p class="mark">No forecast data for this day.</p>',
+    ]);
+    expect(saved).not.toMatch(/class="totals"|<svg role="img"|Forecast data:/);
+});
+
 test("a past day shows only a forecast checked after the plant's midnight", async () => {
     const date = "2026-11-10";
     const beforeMidnight = Date.parse(`${date}T20:59:59Z`);

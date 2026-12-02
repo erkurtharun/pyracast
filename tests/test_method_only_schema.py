@@ -1,6 +1,7 @@
 import json
 from collections.abc import Iterator
 from io import StringIO
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -73,6 +74,17 @@ def test_customer_forecast_schema_exposes_only_issued_figures(
     visible = set(_properties_and_values(operation, customer_schema, set()))
 
     assert not visible & (PRIVATE_FIELDS | REMOVED_VALUES)
+
+
+def test_client_schema_describes_only_current_forecast_fields() -> None:
+    schema_path = Path(__file__).resolve().parents[1] / "web" / "openapi.json"
+    schema = json.loads(schema_path.read_text(encoding="utf-8"))
+    schemas = schema["components"]["schemas"]
+    assert "ForecastSourceKindEnum" not in schemas
+    for endpoint in ("forecast", "days", "performance"):
+        operation = schema["paths"][f"{PLANT}/{endpoint}/"]["get"]
+        values = set(_properties_and_values(operation, schema, set()))
+        assert not {"connection_inactive", "estimated_actuals_unavailable"} & values
 
 
 def test_comparison_days_expose_the_issue_time_instead_of_a_saved_forecast_id(

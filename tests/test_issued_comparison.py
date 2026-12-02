@@ -88,7 +88,7 @@ def test_comparison_uses_the_series_of_each_past_day(series_reads: SeriesReads) 
 
 @pytest.mark.parametrize("period", [10, 90])
 @pytest.mark.parametrize("chosen", [None, "09:50"], ids=["automatic", "update-time"])
-def test_comparison_fetches_publications_and_issues_once_per_range(
+def test_comparison_fetches_issued_options_and_picks_once_per_range(
     series_reads: SeriesReads, period: int, chosen: str | None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     series_reads.snapshot(-5)
@@ -114,7 +114,18 @@ def test_comparison_fetches_publications_and_issues_once_per_range(
         monkeypatch.setattr(performance, "production_comparison", measure)
         with CaptureQueriesContext(connection) as queries:
             result = _comparison(series_reads, first=-period, forecast_time=chosen)
-    assert sum('FROM "plants_publishedseries"' in query["sql"] for query in queries) == 1
+    assert not [
+        query["sql"]
+        for query in queries
+        if any(
+            table in query["sql"]
+            for table in (
+                "plants_publishedseries",
+                "plants_forecastissuance",
+                "forecasts_forecastsnapshot",
+            )
+        )
+    ]
     assert sum('FROM "plants_methodissue"' in query["sql"] for query in queries) == 2
     assert len(comparison_queries) <= 8
     assert result["matched_hours"] > 0

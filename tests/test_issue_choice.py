@@ -1,14 +1,17 @@
 from dataclasses import replace
-from datetime import UTC, datetime, time
+from datetime import UTC, datetime, time, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
 import pytest
+from django.contrib.auth.models import User
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
 
+from pyracast.accounts.models import Membership, WorkspaceRole
 from pyracast.forecasts.faults import DamagedStoredDataError
 from pyracast.plants.models import ForecastSeries, MethodIssue, MethodIssueStatus
+from tests.support.domain import NOW
 from tests.support.invariants import stored_again
 from tests.support.method_issues import enroll
 from tests.support.series_reads import SeriesReads, days_by_date, local_day
@@ -53,6 +56,54 @@ def assert_refused(read: SeriesReads, offset: int, forecast_id: int) -> None:
     refusal = forecast_query(read, offset, forecast_id=forecast_id)
     assert refusal.status_code == 400, refusal.json()
     assert set(refusal.json()["fields"]) == {"forecast_id"}
+
+
+@pytest.mark.parametrize("role", [WorkspaceRole.ADMIN, WorkspaceRole.VIEWER])
+@pytest.mark.parametrize(
+    "series",
+    [None, ForecastSeries.OPEN_BLEND_V2, ForecastSeries.SOLCAST],
+    ids=["no-record", "method-record", "later-legacy-record"],
+)
+def test_forecast_choices_follow_issued_options_for_every_plant(
+    series_reads: SeriesReads, role: WorkspaceRole, series: ForecastSeries | None
+) -> None:
+    read = series_reads
+    if series is not None:
+        read.publish(-1)
+    if series == ForecastSeries.SOLCAST:
+        read.publish(-1, series, at=NOW + timedelta(seconds=1))
+    if role == WorkspaceRole.VIEWER:
+        viewer = User.objects.create_user("viewer")
+        Membership.objects.create(user=viewer, tenant=read.system.tenant, role=role)
+        read.client.force_login(viewer)
+    read.meter(-1, 8)
+    early = read.issue(-1, issued_at=local_time(-3, 8, 50), power_mw=20)
+    older = read.issue(-1, issued_at=local_time(-2, 8, 50), power_mw=21)
+    newer = read.issue(-1, issued_at=local_time(-2, 9, 50), power_mw=40)
+    first_today = read.issue(0, issued_at=local_time(0, 8, 50))
+    newest_today = read.issue(0, issued_at=local_time(0, 9, 50))
+    options = (newer, older, early)
+
+    automatic = read.forecast(-1)
+    selection(automatic, "auto", "closest_to_production", older, *options)
+    selection(
+        read.forecast(-1, selection_mode="best"), "best", "closest_to_production", early, *options
+    )
+    manual = read.forecast(-1, forecast_id=newer.pk)
+    selection(manual, "manual", None, newer, *options)
+    selection(read.forecast(0), "auto", "latest", newest_today, newest_today, first_today)
+    saved = days_by_date(read)[local_day(-1).isoformat()]
+    assert saved["issue"] == automatic["issue"]
+    assert saved["rule"] == automatic["selection"]["rule"]
+
+    day = local_day(-1).isoformat()
+    default = read.read("performance", start_date=day, end_date=day)
+    timed = read.read("performance", start_date=day, end_date=day, forecast_time="09:50")
+    assert default["forecast_times"] == timed["forecast_times"] == ["09:50", "08:50"]
+    assert default["days"][0]["issue"] == automatic["issue"]
+    assert default["days"][0]["rule"] == saved["rule"]
+    assert timed["days"][0]["issue"] == manual["issue"]
+    assert timed["forecast_time"] == "09:50"
 
 
 def test_past_options_observe_the_stored_cutoff(series_reads: SeriesReads) -> None:
