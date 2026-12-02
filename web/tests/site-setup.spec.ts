@@ -1393,7 +1393,7 @@ test("a failed restore in the wizard returns focus to the restore button", async
     await expect(restore).toBeFocused();
 });
 
-test("a viewer opening a suspended location without a plant sees who finishes setup", async ({
+test("a viewer opening a suspended location without a plant sees that its forecasts are stopped", async ({
     page,
 }) => {
     await mockApi(page);
@@ -1409,8 +1409,14 @@ test("a viewer opening a suspended location without a plant sees who finishes se
     await page.goto("/app/");
     await page.getByRole("button", { name: /North location/ }).click();
     await expect(
-        page.getByText(roleWords.en.unfinished, { exact: true }),
+        page.getByText(
+            "Forecasts for this plant are stopped. Write to Pyracast: info@pyracast.app",
+            { exact: true },
+        ),
     ).toBeVisible();
+    await expect(
+        page.getByText(roleWords.en.unfinished, { exact: true }),
+    ).toHaveCount(0);
     await expect(
         page.getByText(
             "The plant is suspended, so its technical details cannot be changed. Write to Pyracast: info@pyracast.app",
