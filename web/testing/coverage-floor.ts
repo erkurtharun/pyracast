@@ -13,7 +13,8 @@ export const frontendSourcePrefix = "web/src/";
 
 export function lcovUnder(lcov: string, prefix: string): string {
     const records = lcov.split(/^end_of_record(?:\r?\n|$)/m);
-    records.pop();
+    if (records.pop()?.trim())
+        throw new Error("LCOV report ends inside a record");
     return records
         .filter((record) => /^SF:(.+)$/m.exec(record)?.[1]?.startsWith(prefix))
         .map((record) => `${record}end_of_record\n`)

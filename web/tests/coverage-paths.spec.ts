@@ -1156,6 +1156,19 @@ test("a console script reports hits under its repository path", async () => {
     });
 });
 
+test("a console script with an inline source map reports hits for its repository file", async () => {
+    const source = `${sampleText}${inlineReference(flatMap("mapped-console.js", sampleText))}\n`;
+    await mixedReport({ [`../${sampleKey}`]: source }, async () => {
+        await addBrowserCoverage([consoleObservation(sampleUrl, source)]);
+        await quietly(() => new CoverageReporter().onEnd());
+        const lcov = readFileSync("coverage/lcov.info", "utf8");
+        expect(lcovRecords(lcov).get(sampleKey)).toMatch(
+            /^DA:1,1\nLF:1\nLH:1$/m,
+        );
+        expect(lcov).not.toMatch(/^SF:.*mapped-console\.js$/m);
+    });
+});
+
 test("console hits from different ports share one record when the file starts with a byte order mark", async () => {
     await mixedReport(
         { [`../${sampleKey}`]: `\u{FEFF}${sampleText}` },
@@ -1384,10 +1397,22 @@ test("a report whose only browser execution came from a script that is not the b
 
 const lateScript = `${coverageOrigin}/_next/static/chunks/late.js`;
 const refusedScript = `${coverageOrigin}/_next/static/chunks/refused.js`;
-const lateFunctions = wholeScript("late();\n");
+const lateSource = "late();\n";
+const lateFunctions = wholeScript(lateSource);
 
-function inspectedPage(refusing: string[] = []) {
-    const parsed: ((event: { scriptId: string; url: string }) => void)[] = [];
+type ScriptLocation = {
+    startLine?: number;
+    startColumn?: number;
+    hasSourceURL?: boolean;
+};
+
+function inspectedPage(refusing: string[] = [], scriptSource = lateSource) {
+    const parsed: ((
+        event: {
+            scriptId: string;
+            url: string;
+        } & ScriptLocation,
+    ) => void)[] = [];
     const sent: string[] = [];
     const profile = Promise.withResolvers<{ result: object[] }>();
     const source = Promise.withResolvers<void>();
@@ -1414,7 +1439,7 @@ function inspectedPage(refusing: string[] = []) {
             return Promise.race([
                 source.promise.then(() => {
                     if (params!.scriptId === "2") throw new Error("No script");
-                    return { scriptSource: "late();\n" };
+                    return { scriptSource };
                 }),
                 closed.promise,
             ]);
@@ -1424,16 +1449,20 @@ function inspectedPage(refusing: string[] = []) {
         session: session as unknown as CDPSession,
         sent,
         source,
-        parse: (scripts: Record<string, string>) => {
+        parse: (
+            scripts: Record<string, string>,
+            locations: Record<string, ScriptLocation> = {},
+        ) => {
             for (const [scriptId, url] of Object.entries(scripts))
-                for (const listener of parsed) listener({ scriptId, url });
+                for (const listener of parsed)
+                    listener({ scriptId, url, ...locations[scriptId] });
         },
         answer: (scripts: Record<string, string>) =>
             profile.resolve({
                 result: Object.entries(scripts).map(([scriptId, url]) => ({
                     scriptId,
                     url,
-                    functions: lateFunctions,
+                    functions: wholeScript(scriptSource),
                 })),
             }),
     };
@@ -1455,6 +1484,45 @@ test("browser capture fetches a known console script and ignores another local f
         expect(await stop()).toEqual([
             { url: sampleUrl, source: "late();\n", functions: lateFunctions },
         ]);
+    });
+});
+
+test("executed foreign text with a console source URL fails the report", async () => {
+    const source = `other();\n//# sourceURL=${sampleUrl}\n`;
+    await mixedReport({ [`../${sampleKey}`]: sampleText }, async () => {
+        const page = inspectedPage([], source);
+        const stop = await startBrowserCoverage(page.session);
+        const scripts = { 1: sampleUrl };
+        page.parse(scripts, { 1: { hasSourceURL: true } });
+        page.answer(scripts);
+        page.source.resolve();
+        const entries = await stop();
+        await addBrowserCoverage(entries);
+        await expect(
+            quietly(() => new CoverageReporter().onEnd()),
+        ).rejects.toThrow(
+            `Code that is not the repository's console script ran in the browser: ${sampleUrl}`,
+        );
+        expect(page.sent).toContain("Debugger.getScriptSource 1");
+        expect(entries).toEqual([consoleObservation(sampleUrl, source)]);
+    });
+});
+
+test("matching console text at nonzero script offsets reports hits for its repository file", async () => {
+    await mixedReport({ [`../${sampleKey}`]: sampleText }, async () => {
+        const page = inspectedPage([], sampleText);
+        const stop = await startBrowserCoverage(page.session);
+        const scripts = { 1: sampleUrl };
+        page.parse(scripts, { 1: { startLine: 4, startColumn: 7 } });
+        page.answer(scripts);
+        page.source.resolve();
+        const entries = await stop();
+        expect(page.sent).toContain("Debugger.getScriptSource 1");
+        expect(entries).toEqual([consoleObservation(sampleUrl)]);
+        await addBrowserCoverage(entries);
+        await quietly(() => new CoverageReporter().onEnd());
+        const lcov = readFileSync("coverage/lcov.info", "utf8");
+        expect(lcovRecords(lcov).get(sampleKey)).toMatch(/^DA:1,1$/m);
     });
 });
 

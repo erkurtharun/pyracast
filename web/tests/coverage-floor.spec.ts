@@ -34,6 +34,33 @@ test("the totals read an LCOV report with Windows line endings", () => {
     });
 });
 
+test("the floor rejects an LCOV report that ends inside a record", () => {
+    const covered = record([10, 10], [10, 10]);
+    const uncovered = record([10, 0], [10, 0])
+        .replace("example.ts", "uncovered.ts")
+        .slice(0, -"end_of_record".length);
+    for (const newline of ["\n", "\r\n"]) {
+        const report = [covered, uncovered]
+            .join("\n")
+            .replaceAll("\n", newline);
+        expect(() =>
+            coverageShortfalls(report, {
+                lines: 95.9,
+                branches: 0,
+                functions: 0,
+            }),
+        ).toThrow("LCOV report ends inside a record");
+    }
+});
+
+test("the floor accepts an empty report and a terminator at the end of the report", () => {
+    const floor = { lines: 95.9, branches: 0, functions: 0 };
+    expect(coverageShortfalls("", floor)).toEqual([
+        "lines 0% is below the floor of 95.9%",
+    ]);
+    expect(coverageShortfalls(record([10, 10], [10, 10]), floor)).toEqual([]);
+});
+
 test("coverage at the floor passes and coverage below it names each metric", () => {
     const floor = { lines: 95, branches: 90, functions: 75 };
     const report = `${record([10, 8], [4, 3])}\n${record([30, 30], [6, 6])}\n`;

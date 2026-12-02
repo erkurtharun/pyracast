@@ -448,25 +448,16 @@ export async function addBrowserCoverage<T extends Observation>(
 
 export async function startBrowserCoverage(session: CDPSession) {
     const sources = new Map<string, Promise<string | undefined>>();
-    session.on(
-        "Debugger.scriptParsed",
-        ({ scriptId, url, startLine, startColumn, hasSourceURL }) => {
-            if (
-                browserEntry(url) ||
-                (!startLine &&
-                    !startColumn &&
-                    !hasSourceURL &&
-                    consoleCandidate(url))
-            )
-                sources.set(
-                    scriptId,
-                    session.send("Debugger.getScriptSource", { scriptId }).then(
-                        ({ scriptSource }) => scriptSource,
-                        () => undefined,
-                    ),
-                );
-        },
-    );
+    session.on("Debugger.scriptParsed", ({ scriptId, url }) => {
+        if (browserEntry(url) || consoleCandidate(url))
+            sources.set(
+                scriptId,
+                session.send("Debugger.getScriptSource", { scriptId }).then(
+                    ({ scriptSource }) => scriptSource,
+                    () => undefined,
+                ),
+            );
+    });
     await session.send("Profiler.enable");
     await session.send("Profiler.startPreciseCoverage", {
         callCount: true,
