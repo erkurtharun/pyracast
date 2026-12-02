@@ -8,14 +8,13 @@ import { Resource } from "@/ui/resource";
 export type ForecastQuery = {
     scope: PlantScope;
     date: string;
-    resolution: 30 | 60;
     forecastId?: number;
     best?: boolean;
     poll: number | false;
 };
 
 export function useForecastRead(
-    { scope, date, resolution, forecastId, best, poll }: ForecastQuery,
+    { scope, date, forecastId, best, poll }: ForecastQuery,
     enabled = true,
 ): Loaded<Forecast> {
     return useApiQuery(
@@ -24,7 +23,7 @@ export function useForecastRead(
             path: scope,
             query: {
                 date,
-                resolution_minutes: resolution,
+                resolution_minutes: 60,
                 forecast_id: forecastId,
                 selection_mode: best ? "best" : undefined,
             },

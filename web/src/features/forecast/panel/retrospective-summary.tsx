@@ -24,8 +24,9 @@ export function RetrospectiveSummary({
         <>
             <div className="section-heading">
                 <div>
-                    <h2>{t("calculated_afterwards")}</h2>
+                    <h2>{t("model_forecast")}</h2>
                     <p className="fine">{format.day(date)}</p>
+                    <p className="fine">{t("model_forecast_basis")}</p>
                 </div>
                 <div className="button-group">
                     <CsvDownload
@@ -35,7 +36,7 @@ export function RetrospectiveSummary({
                                 plant,
                                 date,
                                 rows,
-                                t("calculated_afterwards_file"),
+                                t("model_forecast_file"),
                             )
                         }
                     />

@@ -9,7 +9,7 @@ import { clampDate, dateBounds } from "@/features/forecast/date-bounds";
 import { ForecastTimeControl } from "@/features/forecast/forecast-time";
 import { plantDay } from "@/lib/format/time";
 import { useFormat } from "@/lib/format/use-format";
-import { ControlField, Select } from "@/ui/form";
+import { ControlField } from "@/ui/form";
 import { Notice } from "@/ui/ui";
 import {
     PlantForecast,
@@ -17,7 +17,6 @@ import {
     type ForecastQuery,
 } from "./forecast-reading";
 
-type ForecastResolution = "30" | "60";
 type ChosenUpdate = { date: string; id: number; at: string };
 
 function optionTime(option: components["schemas"]["ForecastOptionOutput"]) {
@@ -29,8 +28,6 @@ export function ForecastSection({
     timezone,
     configurationId,
     date,
-    resolution,
-    onResolution,
     forecast,
     show,
     replaceCurrent,
@@ -40,8 +37,6 @@ export function ForecastSection({
     timezone: string;
     configurationId: number | undefined;
     date: string;
-    resolution: ForecastResolution;
-    onResolution: (resolution: ForecastResolution) => void;
     forecast: PlantAddress["forecast"];
     show: (next: PlantAddress) => void;
     replaceCurrent: (next: PlantAddress) => boolean;
@@ -57,7 +52,6 @@ export function ForecastSection({
     const read: ForecastQuery = {
         scope,
         date,
-        resolution: resolution === "30" ? 30 : 60,
         poll: date >= plantDay(timezone, -1) ? cadence.live : false,
     };
     const forecastId = typeof forecast === "number" ? forecast : undefined;
@@ -170,16 +164,6 @@ export function ForecastSection({
                         }}
                     />
                 </ControlField>
-                <Select
-                    label={t("resolution")}
-                    value={resolution}
-                    onChange={(event) =>
-                        onResolution(event.target.value === "30" ? "30" : "60")
-                    }
-                >
-                    <option value="30">{t("minutes30")}</option>
-                    <option value="60">{t("minutes60")}</option>
-                </Select>
                 {times.length >= 2 && (
                     <ForecastTimeControl
                         choices={choices}
@@ -201,7 +185,7 @@ export function ForecastSection({
                 </Notice>
             ) : (
                 <PlantForecast
-                    key={`${date}-${resolution}-${forecastId}-${best}-${configurationId}`}
+                    key={`${date}-${forecastId}-${best}-${configurationId}`}
                     resource={
                         refused && navigationPending
                             ? { ...shown, data: undefined }

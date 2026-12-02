@@ -16,7 +16,6 @@ const labels = {
         interval: "Interval",
         time: "Forecast time",
         hourly: "Hourly values",
-        halfHourly: "Half-hourly values",
     },
     tr: {
         day: "11 Kasım 2026",
@@ -26,7 +25,6 @@ const labels = {
         interval: "Aralık",
         time: "Tahmin saati",
         hourly: "Saatlik değerler",
-        halfHourly: "Yarım saatlik değerler",
     },
 };
 
@@ -39,28 +37,24 @@ async function openForecast(page: Page, language: "en" | "tr") {
 for (const language of ["en", "tr"] as const) {
     const words = labels[language];
 
-    test(`a forecast with one update shows figures at both resolutions without a time select in ${language}`, async ({
+    test(`a forecast with one update shows hourly figures without an interval or time select in ${language}`, async ({
         page,
     }) => {
         await page.setViewportSize({ width: 390, height: 844 });
         const panel = await openForecast(page, language);
-        for (const [resolution, table, count] of [
-            ["60", words.hourly, 2],
-            ["30", words.halfHourly, 3],
-        ] as const) {
-            await page
-                .getByLabel(words.interval, { exact: true })
-                .selectOption(resolution);
-            await expect(
-                panel.getByRole("img", { name: words.chart }),
-            ).toBeVisible();
-            await expect(panel.locator(".stat strong")).toHaveText(words.total);
-            const times = page.getByLabel(words.time, { exact: true });
-            await expect(times).toHaveCount(0);
-            await expect(
-                panel.getByRole("table", { name: table }).getByRole("row"),
-            ).toHaveCount(count);
-        }
+        await expect(
+            panel.getByRole("img", { name: words.chart }),
+        ).toBeVisible();
+        await expect(panel.locator(".stat strong")).toHaveText(words.total);
+        await expect(
+            page.getByLabel(words.interval, { exact: true }),
+        ).toHaveCount(0);
+        await expect(page.getByLabel(words.time, { exact: true })).toHaveCount(
+            0,
+        );
+        await expect(
+            panel.getByRole("table", { name: words.hourly }).getByRole("row"),
+        ).toHaveCount(2);
         const violations = await accessibilityViolations(page);
         expect(
             violations.filter(

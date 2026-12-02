@@ -2,8 +2,9 @@
     "Forecast": {
         "no_forecast_for_this_day_yet": "No forecast data for this day.",
         "electrical_generation": "Generation forecast",
-        "calculated_afterwards": "Generation estimate calculated afterwards",
-        "calculated_afterwards_file": "estimate-calculated-afterwards",
+        "model_forecast": "Model forecast",
+        "model_forecast_basis": "Calculated from the data known the day before.",
+        "model_forecast_file": "model-forecast",
         "download_csv": "Download CSV",
         "generation_file": "generation",
         "outage_impact_is_unknown_for_some_intervals": "Outage impact is unknown.",
@@ -16,7 +17,6 @@
         "power_across_the_day": "Average power (MW)",
         "normal_capacity": "Without outage",
         "hourly_values": "Hourly values",
-        "half_hourly_values": "Half-hourly values",
         "with_outages_title": "With outage",
         "scenario_tooltip": "{time} · Without outage: {normal} {unit} · With outage: {affected} {unit}",
         "interval_tooltip": "{time}: {value} {unit}",
@@ -27,7 +27,7 @@
         }
     },
     "ForecastIntervals": {
-        "calculated_afterwards": "Estimate calculated afterwards",
+        "model_forecast": "Model forecast",
         "data_unavailable": "No value.",
         "_average_power_unavailable": " Average power: no value.",
         "time_interval": "Time",

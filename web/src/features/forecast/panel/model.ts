@@ -55,17 +55,6 @@ export function shownForecastTime(
     );
 }
 
-export function hourly(
-    result: Pick<RetrospectiveValue, "resolution_minutes">,
-    rows: Interval[],
-): boolean {
-    if (result.resolution_minutes) return result.resolution_minutes >= 60;
-    const steps = rows.map(
-        (row) => Date.parse(row.end) - Date.parse(row.start),
-    );
-    return Math.min(...steps) >= 3_600_000;
-}
-
 export function fullDayIntervals(
     rows: Interval[],
     start: unknown,

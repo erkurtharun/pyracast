@@ -412,7 +412,7 @@ test("a stored past estimate without an issue shows the offline empty state", as
             `<p class="mark">${line}</p>`,
         ]);
         expect(saved).not.toMatch(
-            /calculated afterwards|sonradan hesaplanan|class="totals"|<svg role="img"/i,
+            /calculated afterwards|sonradan hesaplanan|model forecast|model tahmini|class="totals"|<svg role="img"/i,
         );
     }
 });

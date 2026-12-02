@@ -238,11 +238,10 @@ test("an issued forecast uses its update time in the CSV filename", async ({
         "Time",
         "Forecast (MWh)",
     ]);
-    await page.getByLabel("Interval", { exact: true }).selectOption("30");
     await expect(
-        page.getByRole("table", { name: "Half-hourly values" }),
+        page.getByRole("table", { name: "Hourly values" }),
     ).toBeVisible();
-    await expect(table.getByRole("row")).toHaveCount(5);
+    await expect(table.getByRole("row")).toHaveCount(3);
     const download = page.waitForEvent("download");
     await page
         .getByRole("button", { name: "Download CSV", exact: true })
@@ -263,10 +262,8 @@ test("an issued forecast uses its update time in the CSV filename", async ({
         "Average power (MW)",
     ]);
     expect(records.data.map((row) => row["Forecast (MWh)"])).toEqual([
-        "1",
-        "1",
-        "1",
-        "1",
+        "2",
+        "2",
     ]);
     await page.screenshot({
         path: testInfo.outputPath("forecast-intervals.png"),
@@ -278,9 +275,7 @@ test("generation intervals show energy without redundant visible power columns",
     page,
 }) => {
     await openForecast(page);
-    await expect(page.getByLabel("Interval", { exact: true })).toHaveValue(
-        "60",
-    );
+    await expect(page.getByLabel("Interval", { exact: true })).toHaveCount(0);
     await expect(page.getByText(/CSV includes all/)).toHaveCount(0);
     await expect(
         page.getByRole("checkbox", { name: "Show full day", exact: true }),
@@ -304,17 +299,6 @@ test("generation intervals show energy without redundant visible power columns",
     await expect(
         page.getByRole("img", { name: "Average power (MW)", exact: true }),
     ).toBeVisible();
-    await page.getByLabel("Interval", { exact: true }).selectOption("30");
-    const halfHourly = page.getByRole("table", { name: "Half-hourly values" });
-    await expect(halfHourly.locator(".interval-value")).toHaveText([
-        "1",
-        "1",
-        "1",
-        "1",
-    ]);
-    await expect(
-        halfHourly.getByRole("cell").filter({ hasText: "12:00–12:30" }),
-    ).toBeVisible();
     const download = page.waitForEvent("download");
     await page
         .getByRole("button", { name: "Download CSV", exact: true })
@@ -323,12 +307,12 @@ test("generation intervals show energy without redundant visible power columns",
         await readFile(await (await download).path(), "utf8"),
         { header: true, skipEmptyLines: true },
     );
-    expect(records.data).toHaveLength(4);
+    expect(records.data).toHaveLength(2);
     expect(records.data[0]).toMatchObject({
         Start: "2026-11-14T12:00:00+03:00",
-        End: "2026-11-14T12:30:00+03:00",
+        End: "2026-11-14T13:00:00+03:00",
         "Average power (MW)": "2",
-        "Forecast (MWh)": "1",
+        "Forecast (MWh)": "2",
     });
 });
 

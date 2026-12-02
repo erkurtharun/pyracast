@@ -340,7 +340,7 @@ export function retrospectiveExport(
                 (row) => row.start,
                 (row) => row.end,
             ),
-            ["calculated_afterwards_mwh", (row) => row.energy_mwh ?? null],
+            ["model_forecast_mwh", (row) => row.energy_mwh ?? null],
             ["power_mw", (row) => row.mean_power_mw ?? null],
         ],
         rows,
