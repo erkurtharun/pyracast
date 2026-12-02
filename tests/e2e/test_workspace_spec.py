@@ -64,6 +64,7 @@ def issue_forecast_days(plant: Plant, days: ForecastDays, actor: User) -> None:
             configuration=configuration,
             version=series,
             slot_at=now,
+            reference_at=now,
             issued_at=now,
             target_date=day,
             cutoff_at=forecast_cutoff(day, configuration.binding),

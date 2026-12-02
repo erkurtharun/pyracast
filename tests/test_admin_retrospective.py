@@ -850,6 +850,7 @@ def test_default_time_uses_missing_work_and_keeps_the_latest_refused_fallback(
         facts=facts,
         version=VERSION,
         slot_at=held,
+        reference_at=held,
         target_date=FIRST,
         cutoff_at=held + timedelta(days=1),
         issued_at=NOW,

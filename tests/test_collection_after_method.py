@@ -27,6 +27,11 @@ from tests.support.trash_operations import sibling, sibling_plant
 pytestmark = pytest.mark.django_db(transaction=True)
 
 AFTER_SLOT = SLOT + timedelta(seconds=5)
+MORNING = SLOT.replace(hour=5, minute=40)
+WINDOW_SLOT = SLOT.replace(hour=5)
+AFTER_WINDOW_SLOT = WINDOW_SLOT + timedelta(seconds=5)
+LAST_CHECK = MORNING + timedelta(minutes=15)
+FIRST_CATCH_UP = MORNING + timedelta(minutes=45)
 
 
 @pytest.fixture
@@ -44,51 +49,88 @@ def collection_messages(broker: StubBroker) -> set[int]:
 
 
 @pytest.mark.parametrize(
-    ("status", "lease_minutes"),
-    [("succeeded", None), ("failed", None), ("retry", None), ("stale", None), ("running", -1)],
-    ids=["succeeded", "failed", "retry", "stale", "expired"],
+    ("status", "phase", "available_late", "lease_minutes", "held"),
+    [
+        ("pending", "window", False, None, True),
+        ("running", "window", False, 5, True),
+        ("retry", "window", False, None, True),
+        ("retry", "window", True, None, False),
+        ("pending", "catch_up", False, None, False),
+        ("succeeded", "window", False, None, False),
+        ("failed", "window", False, None, False),
+        ("stale", "window", False, None, False),
+        ("running", "window", False, -1, False),
+    ],
+    ids=[
+        "pending",
+        "leased",
+        "retry-due",
+        "retry-late",
+        "catch-up",
+        "succeeded",
+        "failed",
+        "stale",
+        "expired",
+    ],
 )
-def test_collection_waits_only_while_the_same_slot_method_job_is_pending_or_leased(
+def test_collection_waits_only_while_the_morning_job_can_finish_in_the_window(
     scheduled_plant: tuple[System, Plant, CollectionSchedule],
     monkeypatch: pytest.MonkeyPatch,
     status: str,
+    phase: str,
+    available_late: bool,
     lease_minutes: int | None,
+    held: bool,
 ) -> None:
     system, plant, _ = scheduled_plant
     enroll(system, plant, monkeypatch)
-    monkeypatch.setattr(timezone, "now", lambda: AFTER_SLOT)
+    monkeypatch.setattr(timezone, "now", lambda: AFTER_WINDOW_SLOT)
     broker = StubBroker()
     actors = register_actors(broker)
-    phases = dict(dispatcher.phases(actors, AFTER_SLOT))
+    phases = dict(dispatcher.phases(actors, AFTER_WINDOW_SLOT))
     for operation in phases.values():
         operation()
-    provider_jobs = CollectionJob.objects.filter(binding=system.binding, scheduled_for=SLOT)
+    provider_jobs = CollectionJob.objects.filter(binding=system.binding, scheduled_for=WINDOW_SLOT)
     assert set(provider_jobs.values_list("endpoint", flat=True)) == {
         "forecasts",
         "estimated_actuals",
     }
     provider_ids = set(provider_jobs.values_list("pk", flat=True))
     assert collection_messages(broker).isdisjoint(provider_ids)
-    job = MethodSlotJob.objects.get(plant=plant, slot_at=SLOT)
+    job = MethodSlotJob.objects.get(plant=plant, slot_at=MORNING)
     assert Message.decode(broker.queues[METHOD_ISSUE.queue].get_nowait()).args == (job.pk,)
 
     phases["collection"]()
     assert collection_messages(broker).isdisjoint(provider_ids)
-    job.status = "running"
-    job.lease_token = uuid4()
-    job.lease_expires_at = AFTER_SLOT + timedelta(minutes=5)
-    job.save(update_fields=("status", "lease_token", "lease_expires_at"))
-    phases["collection"]()
-    assert collection_messages(broker).isdisjoint(provider_ids)
-
-    job.status = status
-    job.lease_token = None if lease_minutes is None else uuid4()
-    job.lease_expires_at = (
-        None if lease_minutes is None else AFTER_SLOT + timedelta(minutes=lease_minutes)
+    updated = {
+        "status": status,
+        "available_at": LAST_CHECK + timedelta(seconds=int(available_late))
+        if status == "retry"
+        else MORNING,
+        "lease_token": None if lease_minutes is None else uuid4(),
+        "lease_expires_at": (
+            None if lease_minutes is None else AFTER_WINDOW_SLOT + timedelta(minutes=lease_minutes)
+        ),
+    }
+    MethodSlotJob.objects.filter(pk=job.pk).update(**updated, phase=phase)
+    later_job = CollectionJob.objects.create(
+        binding=system.binding,
+        endpoint="forecasts",
+        scheduled_for=SLOT,
+        available_at=SLOT,
+        target_date=SLOT.date() + timedelta(days=1),
     )
-    job.save(update_fields=("status", "lease_token", "lease_expires_at"))
+    held_ids = set(
+        CollectionJob.objects.filter(
+            awaiting_method_issue(AFTER_WINDOW_SLOT), pk__in=provider_ids | {later_job.pk}
+        ).values_list("pk", flat=True)
+    )
+    assert held_ids == (provider_ids if held else set())
     phases["collection"]()
-    assert provider_ids <= collection_messages(broker)
+    assert collection_messages(broker) & provider_ids == (set() if held else provider_ids)
+    assert provider_ids <= set(
+        pending_job_ids(FIRST_CATCH_UP, held_back=awaiting_method_issue(FIRST_CATCH_UP))
+    )
 
 
 def test_a_cycle_that_crosses_an_update_time_keeps_its_original_cutoff(
@@ -161,17 +203,27 @@ def test_dispatcher_orders_the_forecast_and_email_phases_before_provider_collect
 
 
 @pytest.mark.parametrize(
-    "guard", ["unenrolled", "earlier-slot", "other-region", "moved", "off", "trashed"]
+    "guard",
+    [
+        "eligible",
+        "unenrolled",
+        "earlier-slot",
+        "other-region",
+        "moved",
+        "off",
+        "unqualified",
+        "trashed",
+    ],
 )
-def test_only_an_eligible_method_job_of_the_same_region_and_slot_holds_collection(
+def test_only_an_eligible_method_job_of_the_same_region_and_morning_holds_collection(
     scheduled_plant: tuple[System, Plant, CollectionSchedule],
     monkeypatch: pytest.MonkeyPatch,
     guard: str,
 ) -> None:
     system, plant, schedule = scheduled_plant
-    enqueue_due(AFTER_SLOT)
+    enqueue_due(AFTER_WINDOW_SLOT)
     provider_jobs = set(
-        CollectionJob.objects.filter(binding=system.binding, scheduled_for=SLOT).values_list(
+        CollectionJob.objects.filter(binding=system.binding, scheduled_for=WINDOW_SLOT).values_list(
             "pk", flat=True
         )
     )
@@ -180,21 +232,26 @@ def test_only_an_eligible_method_job_of_the_same_region_and_slot_holds_collectio
         plant = sibling_plant(system)
     if guard != "unenrolled":
         enroll(system, plant, monkeypatch)
-        pending_slot(plant, SLOT - timedelta(hours=1) if guard == "earlier-slot" else SLOT)
+        pending_slot(plant, MORNING - timedelta(days=1) if guard == "earlier-slot" else MORNING)
     if guard == "moved":
         type(system.region).objects.filter(pk=system.region.pk).update(revision=F("revision") + 1)
     elif guard == "off":
         CollectionSchedule.objects.filter(pk=schedule.pk).update(enabled=False)
+    elif guard == "unqualified":
+        type(system.region).objects.filter(pk=system.region.pk).update(timezone="Europe/Berlin")
     elif guard == "trashed":
         trash_region(system.member, system.tenant.pk, system.region.pk)
-    assert not CollectionJob.objects.filter(
-        awaiting_method_issue(AFTER_SLOT), pk__in=provider_jobs
-    ).exists()
-    monkeypatch.setattr(timezone, "now", lambda: AFTER_SLOT)
+    held = set(
+        CollectionJob.objects.filter(
+            awaiting_method_issue(AFTER_WINDOW_SLOT), pk__in=provider_jobs
+        ).values_list("pk", flat=True)
+    )
+    assert held == (provider_jobs if guard in {"eligible", "off"} else set())
+    monkeypatch.setattr(timezone, "now", lambda: AFTER_WINDOW_SLOT)
     broker = StubBroker()
-    dict(dispatcher.phases(register_actors(broker), AFTER_SLOT))["collection"]()
+    dict(dispatcher.phases(register_actors(broker), AFTER_WINDOW_SLOT))["collection"]()
     assert collection_messages(broker) & provider_jobs == (
-        set() if guard == "trashed" else provider_jobs
+        set() if guard in {"trashed", "eligible", "off"} else provider_jobs
     )
 
 
@@ -227,7 +284,7 @@ def test_nightly_history_can_publish_while_the_method_job_is_pending(
     )
     sent = collection_messages(broker)
     assert nightly.pk in sent
-    assert sent.isdisjoint(jobs.values_list("pk", flat=True))
+    assert set(jobs.values_list("pk", flat=True)) <= sent
 
 
 @pytest.mark.parametrize("count", [1, 3])

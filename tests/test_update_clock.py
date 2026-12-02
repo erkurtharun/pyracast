@@ -1,0 +1,48 @@
+from datetime import UTC, date, datetime, time, timedelta
+from importlib import import_module
+
+from pyracast.forecast_method.contract import Member
+from pyracast.method_forecasts.gate import AVAILABLE_AFTER, gate_run, history_candidates
+
+
+def test_morning_clock_keeps_the_gate_and_history_set() -> None:
+    clock = import_module("pyracast.update_clock")
+    assert time(5, 40, tzinfo=UTC) == clock.MORNING_UTC
+    assert tuple(time(5, m, tzinfo=UTC) for m in (40, 45, 50, 55)) == clock.WINDOW_CHECKS_UTC
+    assert (
+        tuple(time(h, m, tzinfo=UTC) for h in (6, 7, 8) for m in (25, 55))
+        == clock.CATCH_UP_CHECKS_UTC
+    )
+    assert {"Europe/Istanbul"} == clock.QUALIFIED_ZONES
+    assert clock.qualified_zone("Europe/Istanbul")
+    for zone in ("Europe/Berlin", "Asia/Dubai", "Asia/Kolkata", "UTC"):
+        assert not clock.qualified_zone(zone)
+
+    day = timedelta(days=1)
+    for offset in range(365):
+        target = date(2026, 12, 1) + offset * day
+        slot = datetime.combine(target, time(5, 40), UTC)
+        previous_slot = slot.replace(minute=50)
+        midnight = slot.replace(hour=0, minute=0)
+        previous_evening = midnight - timedelta(hours=6)
+        expected = {
+            Member.ICON_GLOBAL: midnight,
+            Member.GFS: midnight,
+            Member.IFS025: previous_evening,
+            Member.AIFS025: previous_evening,
+        }
+        assert clock.is_morning(slot)
+        assert not clock.is_morning(previous_slot)
+        assert clock.morning_of(slot - timedelta(seconds=1)) == slot - day
+        assert clock.morning_of(previous_slot) == slot
+        assert clock.window_checks(slot)[0] >= slot
+        assert clock.window_checks(slot)[-1] < clock.catch_up_checks(slot)[0]
+        assert clock.morning_clock(target, "Europe/Istanbul") == "08:40"
+        for member, run in expected.items():
+            assert gate_run(member, slot) == gate_run(member, previous_slot) == run
+            assert history_candidates(member, slot, target - day, target + day) == (
+                history_candidates(member, previous_slot, target - day, target + day)
+            )
+        assert slot - midnight - AVAILABLE_AFTER[Member.ICON_GLOBAL] == timedelta(minutes=40)
+        assert slot - midnight - AVAILABLE_AFTER[Member.GFS] == timedelta(minutes=10)
+        assert midnight + AVAILABLE_AFTER[Member.AIFS025] - slot == timedelta(minutes=50)

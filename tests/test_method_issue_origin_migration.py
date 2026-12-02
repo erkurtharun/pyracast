@@ -55,3 +55,35 @@ def test_the_upgrade_preserves_existing_issued_and_failed_rows_as_live(
     assert {"methodissue_origin_chk", "methodissue_retrospective_chk"} <= checks(
         "plants_methodissue"
     )
+
+
+def test_the_upgrade_backfills_the_reference_and_keeps_issue_rows_immutable(
+    series_reads: SeriesReads,
+) -> None:
+    from django.db import IntegrityError, transaction
+
+    previous = ("plants", "0013_method_issue_origin")
+    migrate(previous)
+    try:
+        apps = MigrationExecutor(connection).loader.project_state([previous]).apps
+        old = apps.get_model("plants", "MethodIssue")._default_manager.create(
+            plant_id=series_reads.plant.pk,
+            facts_id=series_reads.facts.pk,
+            configuration_id=series_reads.plant.current_configuration_id,
+            version=METHOD,
+            slot_at=NOW,
+            target_date=local_day(1),
+            cutoff_at=NOW + timedelta(days=1),
+            issued_at=NOW,
+            mode="paid",
+            inputs={"digest": "stored"},
+            status="too_few_members",
+        )
+    finally:
+        forward()
+    row = MethodIssue.objects.filter(pk=old.pk)
+    assert row.values_list("reference_at", flat=True).get() == NOW
+    with pytest.raises(IntegrityError, match="immutable"), transaction.atomic():
+        row.update(status="method_error")
+    assert row.values_list("status", flat=True).get() == "too_few_members"
+    assert "methodissue_reference_chk" in checks("plants_methodissue")
