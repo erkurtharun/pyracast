@@ -18,18 +18,11 @@ for each date. Forecast emails read the newest eligible live method issue for ea
   their origin, status, members, runs, energy and compute time.
   It also prints the effective series for the next three local dates starting today and the
   publication history, newest record first.
-<<<<<<< HEAD
-  `--export-inputs SLOT_ISO` exports canonical input JSON and reports whether its digests match
-  the recorded live issue. Write these exports to the private analysis directory.
-- See [Past-day forecast calculations](retrospective-values.md) for the console and command.
-=======
   `--export-inputs SLOT_ISO` exports one entry per recorded computation call, ordered by the
   first target day. Each entry contains the target days, canonical input JSON and whether its
   digests match the recorded issues. The export also reports whether every call matches.
   Write these exports to the private analysis directory.
-  `--retrospective trial|stored --from YYYY-MM-DD --to YYYY-MM-DD` inspects
-  [retrospective values](retrospective-values.md) without writing to the database.
->>>>>>> a517d258 (Issue today's forecast at each plant update)
+- See [Past-day forecast calculations](retrospective-values.md) for the console and command.
 
 ## Sequence
 
@@ -77,15 +70,10 @@ worker locks the tenant, region, plant and job before claiming or writing an iss
   through `issue_options` for exactly those days, in one statement. Issues must be known at read
   time and, for a past day, issued strictly before its stored cutoff. Options are newest slot
   first. The chosen issues are loaded together after selection. A method day with no eligible issue
-<<<<<<< HEAD
-  carries an empty result. An issue is stale when its age exceeds 24 hours at the earlier of the read
-  time and the cutoff.
-=======
   carries an empty result. The forecast for today and later days is stale when more than one
   day and fifteen minutes have elapsed since issuance.
 - `retrospective_days` returns the paid retrospective issue with the latest update time for each
   past local day in the requested range. It has no caller yet.
->>>>>>> a517d258 (Issue today's forecast at each plant update)
 - Generation, the days response and Comparison use the shared selector. The days response
   supplies the saved offline figures. Generation, its CSV filename and the saved page use
   the issue's update time.

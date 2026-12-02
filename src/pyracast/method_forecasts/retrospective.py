@@ -7,11 +7,7 @@ from zoneinfo import ZoneInfo
 from django.contrib.auth.models import User
 from django.core.paginator import Page, Paginator
 from django.db import IntegrityError, transaction
-<<<<<<< HEAD
-from django.db.models import Case, Count, Q, QuerySet, When
-=======
-from django.db.models import Count, F, Q, QuerySet
->>>>>>> a517d258 (Issue today's forecast at each plant update)
+from django.db.models import Case, Count, F, Q, QuerySet, When
 
 from pyracast.accounts.authorization import require_platform_admin
 from pyracast.db import violated_constraint
