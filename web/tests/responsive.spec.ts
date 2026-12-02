@@ -32,12 +32,7 @@ async function setup(page: Page) {
                 next_collection_at: null,
                 state: "collecting",
                 inactive_reason: null,
-                requests_today: 0,
                 max_forecast_times: 9,
-                history_local_time: "03:00",
-                history_retry_until_local: "09:00",
-                history_retry_minutes: 30,
-                recent_jobs: [],
             },
         }),
     );

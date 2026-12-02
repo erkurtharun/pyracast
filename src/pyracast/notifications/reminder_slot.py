@@ -56,7 +56,7 @@ def edition(delivery: NotificationDelivery) -> str | None:
     slots.add(delivery.scheduled_for.astimezone(UTC))
     slots.update(
         slot
-        for clock in schedule.times[: delivery.binding.provider_account.daily_quota]
+        for clock in schedule.times
         if (slot := local_slot(local.date(), clock, zone)) is not None
         and slot >= schedule.effective_from
     )

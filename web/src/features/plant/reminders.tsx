@@ -17,8 +17,6 @@ import { useFormat } from "@/lib/format/use-format";
 import { useApiQuery, useRefresh } from "@/lib/api/query";
 import { ActionForm } from "@/ui/form";
 import { Resource } from "@/ui/resource";
-import { contactEmail } from "@/lib/public-metadata";
-import { Notice } from "@/ui/ui";
 import { StatusTag, useLabel } from "@/ui/vocabulary";
 import { useCanManageWorkspace } from "@/ui/workspace-access";
 import { sectionUnavailable } from "@/lib/on-demand";
@@ -171,24 +169,18 @@ function DeliveryHistory({
                                             group="NotificationDeliveryStatus"
                                             value={row.status}
                                         />
-                                        {row.forecast_status && (
-                                            <div className="fine">
-                                                {label(
-                                                    "PreparedMessageKind",
-                                                    row.forecast_status,
-                                                )}
-                                            </div>
-                                        )}
+                                        {row.forecast_status &&
+                                            row.forecast_status !==
+                                                "current" && (
+                                                <div className="fine">
+                                                    {label(
+                                                        "PreparedMessageKind",
+                                                        row.forecast_status,
+                                                    )}
+                                                </div>
+                                            )}
                                     </td>
-                                    <td>
-                                        {time(row.collected_at)}
-                                        {row.stale && (
-                                            <StatusTag
-                                                group="Freshness"
-                                                value="stale"
-                                            />
-                                        )}
-                                    </td>
+                                    <td>{time(row.collected_at)}</td>
                                     <td>{time(row.sent_at)}</td>
                                     <td>
                                         {row.last_error
@@ -393,14 +385,6 @@ function ReminderPanel({
                     t("noEmailYet")
                 )}
             </p>
-            {answer.state === "provider_attention" && (
-                <Notice>
-                    <p>
-                        <strong>{t("emailPaused")}</strong>
-                    </p>
-                    <p>{t("noNewForecastData", { contact: contactEmail })}</p>
-                </Notice>
-            )}
             {addresses ? (
                 <ReminderEditor
                     answer={answer}

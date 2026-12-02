@@ -23,7 +23,7 @@ from pyracast.api.workspaces import (
     WorkspaceMembersView,
     WorkspaceMemberView,
 )
-from pyracast.forecasts.views import CollectionScheduleView
+from pyracast.plants.schedule_views import CollectionScheduleView
 from pyracast.plants.site_api import SitesView
 from pyracast.platform_admin.site import site
 

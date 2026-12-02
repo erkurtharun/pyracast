@@ -14,6 +14,8 @@ from pyracast.forecasts.models import ForecastSnapshot
 from pyracast.plants.models import MethodIssue
 from pyracast.regions.models import Region
 
+MAX_REMINDER_TIMES = 10
+
 # The recipients a mail server must accept for one message (RFC 5321, section 4.5.3.1.8).
 MAX_RECIPIENT_LIMIT = 100
 
@@ -349,7 +351,6 @@ class ReminderState(models.TextChoices):
     SENDING = "sending", "Sending"
     PAUSED_BY_USER = "paused_by_user", "Paused"
     WAITING_FOR_APPROVAL = "waiting_for_approval", "Waiting for approval"
-    PROVIDER_ATTENTION = "provider_attention", "Provider account needs attention"
     NO_RECIPIENTS = "no_recipients", "No recipients"
     INVALID_RECIPIENT = "invalid_recipient", "Invalid recipient"
     OVER_RECIPIENT_LIMIT = "over_recipient_limit", "Over the recipient limit"

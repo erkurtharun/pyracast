@@ -136,7 +136,6 @@ const ERROR_CODES: Record<ErrorCode, true> = {
     reminder_schedule_changed: true,
     reminder_disclosure_changed: true,
     plant_not_approved: true,
-    provider_account_unavailable: true,
     configuration_changed: true,
     production_source_changed: true,
     outage_history_changed: true,

@@ -4,7 +4,7 @@ from typing import Any
 
 import pytest
 from django.db import connection
-from django.db.models import QuerySet
+from django.db.models import F, QuerySet
 
 from pyracast.connections.models import ProviderAccount, SiteBinding
 from pyracast.forecasts.models import (
@@ -337,9 +337,9 @@ def test_account_issue_filters_show_every_affected_region_and_exclude_inactive_a
         collection_disabled.pk,
     }
     assert delivery_health(NOW, LAG).counts[issue] == 1
-    candidates = {system.region.pk, shared.pk, collection_disabled.pk, healthy.pk}
+    candidates = {system.region.pk, shared.pk, collection_disabled.pk, healthy.pk, disabled.pk}
     assert set(TABLES["plants"]().values_list("pk", flat=True)) == candidates
-    assert {suspended.pk, disabled.pk, deleted.pk}.isdisjoint(candidates)
+    assert {suspended.pk, deleted.pk}.isdisjoint(candidates)
 
 
 def test_unvalidated_region_filter_matches_revision_and_collection_scope() -> None:
@@ -421,7 +421,7 @@ def test_stale_region_filter_uses_successful_published_current_binding_forecast_
 
 
 @pytest.mark.parametrize("recipients", [["invalid"], ["recipient@example.com", "invalid"]])
-def test_invalid_recipient_filter_matches_validation_and_current_enabled_region_scope(
+def test_invalid_recipient_filter_requires_current_approval_and_an_enabled_schedule(
     recipients: list[str],
 ) -> None:
     system = make_system(approved=True)
@@ -451,4 +451,10 @@ def test_invalid_recipient_filter_matches_validation_and_current_enabled_region_
     store(target, [])
     system.account.enabled = False
     system.account.save(update_fields=["enabled"])
+    assert set(listed_for("invalid_reminder_recipients").values_list("pk", flat=True)) == {
+        disabled_collection.pk
+    }
+    assert delivery_health(NOW, LAG).counts["invalid_reminder_recipients"] == 1
+
+    Region.objects.filter(pk=disabled_collection.pk).update(revision=F("revision") + 1)
     assert not listed_for("invalid_reminder_recipients").exists()

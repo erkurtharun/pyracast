@@ -105,10 +105,10 @@ def _day(day: ReportDay, word: str, unit: str) -> dict[str, object]:
     }
 
 
-def _data_line(report: ForecastReport) -> str:
-    if report.collected_at is None:
+def _data_line(slot_at: datetime | None, timezone: str) -> str:
+    if slot_at is None:
         return ""
-    local = report.collected_at.astimezone(ZoneInfo(report.timezone))
+    local = slot_at.astimezone(ZoneInfo(timezone))
     return _("Forecast data: %(time)s (%(offset)s)") % {
         "time": moment_text(local),
         "offset": utc_offset(local),
@@ -146,7 +146,14 @@ def render_forecast(
         rendered = render_no_forecast(report.plant_name, tomorrow.day, mail)
         return {"format": PreparedMessageFormat.XLSX, **rendered}
     subject = _subject(report, figure(tomorrow), mail.edition)
-    days = [_day(tomorrow, _("Tomorrow"), report.unit), _day(today, _("Today"), report.unit)]
+    shared_slot = report.shared_slot_at
+    days = [
+        {
+            **_day(day, label, report.unit),
+            "data_line": _data_line(day.slot_at, report.timezone) if shared_slot is None else "",
+        }
+        for day, label in ((tomorrow, _("Tomorrow")), (today, _("Today")))
+    ]
     template_context = {
         "subject": subject,
         "heading": text_heading(report.plant_name),
@@ -155,7 +162,7 @@ def render_forecast(
         "days": days,
         "unit": report.unit,
         "stale": _("Newer forecast data was not available.") if report.stale else "",
-        "data_line": _data_line(report),
+        "data_line": _data_line(shared_slot, report.timezone),
         "attachment_line": _("Hourly values are in the attached Excel file."),
         "action_label": _("Open forecast in Pyracast"),
         "url": forecast_day_url(mail.plant_url, tomorrow.day),

@@ -16,6 +16,7 @@ class ReportInterval:
 @dataclass(frozen=True)
 class ReportDay:
     day: date
+    slot_at: datetime | None
     total: float | None
     partial: float
     coverage: float | None
@@ -31,11 +32,15 @@ class ReportDay:
 class ForecastReport:
     plant_name: str
     timezone: str
-    collected_at: datetime | None
     prepared_at: datetime
     days: tuple[ReportDay, ...]
     unit: str
     stale: bool
+
+    @property
+    def shared_slot_at(self) -> datetime | None:
+        slots = {day.slot_at for day in self.days if day.slot_at is not None}
+        return next(iter(slots)) if len(slots) == 1 else None
 
 
 @dataclass(frozen=True)
@@ -127,11 +132,13 @@ def _day(
     normal: dict[str, object] | None,
     outage: dict[str, object] | None,
     *,
+    slot_at: str | None,
     outage_status: str | None,
 ) -> ReportDay:
     summary, alternative = report_summary(normal), report_summary(outage)
     return ReportDay(
         day=day,
+        slot_at=datetime.fromisoformat(slot_at) if slot_at else None,
         total=cast(float | None, summary.get("energy_mwh")),
         partial=cast(float, summary.get("partial_energy_mwh", 0)),
         coverage=cast(float | None, summary.get("coverage_fraction")),
@@ -155,16 +162,14 @@ def present_report(
             date.fromisoformat(cast(str, row["date"])),
             cast(dict[str, object] | None, row["normal"]),
             cast(dict[str, object] | None, row["outage"]),
+            slot_at=cast(str | None, row["slot_at"]),
             outage_status=cast(str | None, row.get("outage_status")),
         )
         for row in cast(list[dict[str, object]], context["days"])
     ]
-    collected = context["collected_at"]
-    collected_at = datetime.fromisoformat(cast(str, collected)) if collected else None
     return ForecastReport(
         plant_name=cast(str, context["plant_name"]),
         timezone=cast(str, context["timezone"]),
-        collected_at=collected_at,
         prepared_at=prepared_at,
         days=tuple(days),
         unit="MWh",

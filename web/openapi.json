@@ -5543,16 +5543,9 @@
                 "description": "* `forecasts` - Forecasts\n* `estimated_actuals` - Estimated actuals\n* `historical_import` - Historical import\n* `scaled_forecasts` - Scaled forecasts\n* `scaled_estimated_actuals` - Scaled estimated actuals"
             },
             "CollectionInactiveReasonEnum": {
-                "enum": [
-                    "not_approved",
-                    "not_validated",
-                    "binding_not_current",
-                    "schedule_disabled",
-                    "quota_too_low",
-                    "provider_unavailable"
-                ],
+                "enum": ["not_approved", "schedule_disabled"],
                 "type": "string",
-                "description": "* `not_approved` - Not approved\n* `not_validated` - Not validated\n* `binding_not_current` - Binding not current\n* `schedule_disabled` - Schedule disabled\n* `quota_too_low` - Quota too low for forecasts\n* `provider_unavailable` - Provider unavailable"
+                "description": "* `not_approved` - Not approved\n* `schedule_disabled` - Schedule disabled"
             },
             "CollectionJobErrorEnum": {
                 "enum": [
@@ -5587,56 +5580,6 @@
                 "type": "string",
                 "description": "* `history_window_closed` - History window closed\n* `attempts_exhausted` - Attempts exhausted\n* `forecast_superseded` - Forecast superseded\n* `binding_not_current` - Binding not current\n* `schedule_disabled` - Schedule disabled\n* `slot_not_configured` - Slot not configured\n* `schedule_changed` - Schedule changed\n* `history_incomplete` - History incomplete\n* `history_already_archived` - History already archived\n* `provider_authentication_failed` - Provider authentication failed\n* `provider_allowance_exhausted` - Provider allowance exhausted\n* `provider_access_denied` - Provider access denied\n* `provider_site_not_found` - Provider site not found\n* `provider_throttled` - Provider throttled\n* `provider_server_error` - Provider server error\n* `provider_unreachable` - Provider unreachable\n* `provider_invalid_response` - Provider invalid response\n* `provider_configuration_invalid` - Provider configuration invalid\n* `account_unavailable` - Account unavailable\n* `history_budget_reserved` - History budget reserved\n* `quota_exhausted` - Quota exhausted\n* `provider_failure` - Provider failure\n* `provider_unexpected_failure` - Provider unexpected failure\n* `invalid_source_kind` - Invalid source kind\n* `calculation_failure` - Calculation failure\n* `lock_contention` - Lock contention\n* `publication_failure` - Publication failure"
             },
-            "CollectionJobOutput": {
-                "type": "object",
-                "properties": {
-                    "id": {
-                        "type": "integer"
-                    },
-                    "endpoint": {
-                        "$ref": "#/components/schemas/CollectionEndpointEnum"
-                    },
-                    "status": {
-                        "$ref": "#/components/schemas/CollectionJobStatusEnum"
-                    },
-                    "scheduled_for": {
-                        "type": "string",
-                        "format": "date-time"
-                    },
-                    "available_at": {
-                        "type": "string",
-                        "format": "date-time"
-                    },
-                    "retry_until": {
-                        "type": "string",
-                        "format": "date-time",
-                        "nullable": true
-                    },
-                    "attempts": {
-                        "type": "integer"
-                    },
-                    "last_error": {
-                        "oneOf": [
-                            {
-                                "$ref": "#/components/schemas/CollectionJobErrorEnum"
-                            },
-                            {
-                                "$ref": "#/components/schemas/BlankEnum"
-                            }
-                        ]
-                    }
-                },
-                "required": [
-                    "attempts",
-                    "available_at",
-                    "endpoint",
-                    "id",
-                    "last_error",
-                    "retry_until",
-                    "scheduled_for",
-                    "status"
-                ]
-            },
             "CollectionJobStatusEnum": {
                 "enum": [
                     "pending",
@@ -5661,7 +5604,7 @@
                             "type": "string",
                             "maxLength": 5
                         },
-                        "maxItems": 10
+                        "maxItems": 9
                     }
                 },
                 "required": ["enabled", "times"]
@@ -5678,7 +5621,7 @@
                             "type": "string",
                             "maxLength": 5
                         },
-                        "maxItems": 10
+                        "maxItems": 9
                     },
                     "timezone": {
                         "type": "string"
@@ -5701,9 +5644,6 @@
                             }
                         ]
                     },
-                    "requests_today": {
-                        "type": "integer"
-                    },
                     "last_success_at": {
                         "type": "string",
                         "format": "date-time",
@@ -5714,24 +5654,6 @@
                         "format": "date-time",
                         "nullable": true
                     },
-                    "recent_jobs": {
-                        "type": "array",
-                        "items": {
-                            "$ref": "#/components/schemas/CollectionJobOutput"
-                        }
-                    },
-                    "history_requests_reserved_per_day": {
-                        "type": "integer"
-                    },
-                    "history_local_time": {
-                        "type": "string"
-                    },
-                    "history_retry_until_local": {
-                        "type": "string"
-                    },
-                    "history_retry_minutes": {
-                        "type": "integer"
-                    },
                     "max_forecast_times": {
                         "type": "integer"
                     }
@@ -5739,30 +5661,19 @@
                 "required": [
                     "effective_from",
                     "enabled",
-                    "history_local_time",
-                    "history_requests_reserved_per_day",
-                    "history_retry_minutes",
-                    "history_retry_until_local",
                     "inactive_reason",
                     "last_success_at",
                     "max_forecast_times",
                     "next_collection_at",
-                    "recent_jobs",
-                    "requests_today",
                     "state",
                     "times",
                     "timezone"
                 ]
             },
             "CollectionStateEnum": {
-                "enum": [
-                    "collecting",
-                    "waiting_for_approval",
-                    "paused",
-                    "provider_attention"
-                ],
+                "enum": ["collecting", "waiting_for_approval", "paused"],
                 "type": "string",
-                "description": "* `collecting` - Collecting\n* `waiting_for_approval` - Waiting for approval\n* `paused` - Paused\n* `provider_attention` - Waiting for the provider"
+                "description": "* `collecting` - Collecting\n* `waiting_for_approval` - Waiting for approval\n* `paused` - Paused"
             },
             "ConfigurationOutput": {
                 "type": "object",
@@ -6352,7 +6263,6 @@
                     "reminder_schedule_changed",
                     "reminder_disclosure_changed",
                     "plant_not_approved",
-                    "provider_account_unavailable",
                     "configuration_changed",
                     "production_source_changed",
                     "outage_history_changed",
@@ -6363,7 +6273,7 @@
                     "plant_edit_blocked"
                 ],
                 "type": "string",
-                "description": "* `invalid_request` - Invalid Request\n* `bad_request` - Bad Request\n* `session_ended` - Session Ended\n* `session_changed` - Session Changed\n* `not_authenticated` - Not Authenticated\n* `csrf_failed` - Csrf Failed\n* `permission_denied` - Permission Denied\n* `invalid_proxy_headers` - Invalid Proxy Headers\n* `membership_required` - Membership Required\n* `workspace_admin_required` - Workspace Admin Required\n* `admin_edits_directly` - Admin Edits Directly\n* `platform_admin_required` - Platform Admin Required\n* `invitation_email_unverified` - Invitation Email Unverified\n* `not_found` - Not Found\n* `method_not_allowed` - Method Not Allowed\n* `not_acceptable` - Not Acceptable\n* `unsupported_media_type` - Unsupported Media Type\n* `conflict` - Conflict\n* `throttled` - Throttled\n* `session_busy` - Session Busy\n* `invitation_rate_limited` - Invitation Rate Limited\n* `provider_throttled` - Provider Throttled\n* `quota_exhausted` - Quota Exhausted\n* `server_error` - Server Error\n* `provider_unavailable` - Provider Unavailable\n* `busy` - Busy\n* `database_conflict` - Database Conflict\n* `request_timeout` - Request Timeout\n* `provider_authentication_failed` - Provider Authentication Failed\n* `maintenance` - Maintenance\n* `request_too_large` - Request Too Large\n* `forecast_sources_changed` - Forecast Sources Changed\n* `configuration_unavailable` - Configuration Unavailable\n* `location_already_has_plant` - Location Already Has Plant\n* `plant_submission_required` - Plant Submission Required\n* `estimated_actuals_unavailable` - Estimated Actuals Unavailable\n* `location_unchanged` - Location Unchanged\n* `location_already_exists` - Location Already Exists\n* `calculation_out_of_range` - Calculation Out Of Range\n* `trash_retention_expired` - Trash Retention Expired\n* `date_out_of_range` - Date Out Of Range\n* `completed_day_required` - Completed Day Required\n* `invalid_epias_plant` - Invalid Epias Plant\n* `epias_plant_identity_mismatch` - Epias Plant Identity Mismatch\n* `incident_closed` - Incident Closed\n* `incident_overlap` - Incident Overlap\n* `incident_starts_in_future` - Incident Starts In Future\n* `incident_ends_before_start` - Incident Ends Before Start\n* `incident_ends_in_future` - Incident Ends In Future\n* `incident_capacity_exceeded` - Incident Capacity Exceeded\n* `production_implausible` - Production Implausible\n* `invitation_unavailable` - Invitation Unavailable\n* `invitation_member_exists` - Invitation Member Exists\n* `workspace_admin_not_removable` - Workspace Admin Not Removable\n* `member_unavailable` - Member Unavailable\n* `region_revision_changed` - Region Revision Changed\n* `location_change_already_pending` - Location Change Already Pending\n* `location_change_already_reviewed` - Location Change Already Reviewed\n* `incident_revision_changed` - Incident Revision Changed\n* `idempotency_key_reused` - Idempotency Key Reused\n* `pending_request_limit` - Pending Request Limit\n* `production_revision_changed` - Production Revision Changed\n* `request_already_closed` - Request Already Closed\n* `request_conflict` - Request Conflict\n* `review_context_changed` - Review Context Changed\n* `workspace_admin_changed` - Workspace Admin Changed\n* `reminder_time_required` - Reminder Time Required\n* `duplicate_reminder_times` - Duplicate Reminder Times\n* `too_many_reminder_times` - Too Many Reminder Times\n* `recipient_required` - Recipient Required\n* `duplicate_recipients` - Duplicate Recipients\n* `recipient_limit_exceeded` - Recipient Limit Exceeded\n* `reminder_schedule_changed` - Reminder Schedule Changed\n* `reminder_disclosure_changed` - Reminder Disclosure Changed\n* `plant_not_approved` - Plant Not Approved\n* `provider_account_unavailable` - Provider Account Unavailable\n* `configuration_changed` - Configuration Changed\n* `production_source_changed` - Production Source Changed\n* `outage_history_changed` - Outage History Changed\n* `incumbent_changed` - Incumbent Changed\n* `calibration_not_activatable` - Calibration Not Activatable\n* `review_reason_required` - Review Reason Required\n* `plant_parameters_changed` - Plant Parameters Changed\n* `plant_edit_blocked` - Plant Edit Blocked"
+                "description": "* `invalid_request` - Invalid Request\n* `bad_request` - Bad Request\n* `session_ended` - Session Ended\n* `session_changed` - Session Changed\n* `not_authenticated` - Not Authenticated\n* `csrf_failed` - Csrf Failed\n* `permission_denied` - Permission Denied\n* `invalid_proxy_headers` - Invalid Proxy Headers\n* `membership_required` - Membership Required\n* `workspace_admin_required` - Workspace Admin Required\n* `admin_edits_directly` - Admin Edits Directly\n* `platform_admin_required` - Platform Admin Required\n* `invitation_email_unverified` - Invitation Email Unverified\n* `not_found` - Not Found\n* `method_not_allowed` - Method Not Allowed\n* `not_acceptable` - Not Acceptable\n* `unsupported_media_type` - Unsupported Media Type\n* `conflict` - Conflict\n* `throttled` - Throttled\n* `session_busy` - Session Busy\n* `invitation_rate_limited` - Invitation Rate Limited\n* `provider_throttled` - Provider Throttled\n* `quota_exhausted` - Quota Exhausted\n* `server_error` - Server Error\n* `provider_unavailable` - Provider Unavailable\n* `busy` - Busy\n* `database_conflict` - Database Conflict\n* `request_timeout` - Request Timeout\n* `provider_authentication_failed` - Provider Authentication Failed\n* `maintenance` - Maintenance\n* `request_too_large` - Request Too Large\n* `forecast_sources_changed` - Forecast Sources Changed\n* `configuration_unavailable` - Configuration Unavailable\n* `location_already_has_plant` - Location Already Has Plant\n* `plant_submission_required` - Plant Submission Required\n* `estimated_actuals_unavailable` - Estimated Actuals Unavailable\n* `location_unchanged` - Location Unchanged\n* `location_already_exists` - Location Already Exists\n* `calculation_out_of_range` - Calculation Out Of Range\n* `trash_retention_expired` - Trash Retention Expired\n* `date_out_of_range` - Date Out Of Range\n* `completed_day_required` - Completed Day Required\n* `invalid_epias_plant` - Invalid Epias Plant\n* `epias_plant_identity_mismatch` - Epias Plant Identity Mismatch\n* `incident_closed` - Incident Closed\n* `incident_overlap` - Incident Overlap\n* `incident_starts_in_future` - Incident Starts In Future\n* `incident_ends_before_start` - Incident Ends Before Start\n* `incident_ends_in_future` - Incident Ends In Future\n* `incident_capacity_exceeded` - Incident Capacity Exceeded\n* `production_implausible` - Production Implausible\n* `invitation_unavailable` - Invitation Unavailable\n* `invitation_member_exists` - Invitation Member Exists\n* `workspace_admin_not_removable` - Workspace Admin Not Removable\n* `member_unavailable` - Member Unavailable\n* `region_revision_changed` - Region Revision Changed\n* `location_change_already_pending` - Location Change Already Pending\n* `location_change_already_reviewed` - Location Change Already Reviewed\n* `incident_revision_changed` - Incident Revision Changed\n* `idempotency_key_reused` - Idempotency Key Reused\n* `pending_request_limit` - Pending Request Limit\n* `production_revision_changed` - Production Revision Changed\n* `request_already_closed` - Request Already Closed\n* `request_conflict` - Request Conflict\n* `review_context_changed` - Review Context Changed\n* `workspace_admin_changed` - Workspace Admin Changed\n* `reminder_time_required` - Reminder Time Required\n* `duplicate_reminder_times` - Duplicate Reminder Times\n* `too_many_reminder_times` - Too Many Reminder Times\n* `recipient_required` - Recipient Required\n* `duplicate_recipients` - Duplicate Recipients\n* `recipient_limit_exceeded` - Recipient Limit Exceeded\n* `reminder_schedule_changed` - Reminder Schedule Changed\n* `reminder_disclosure_changed` - Reminder Disclosure Changed\n* `plant_not_approved` - Plant Not Approved\n* `configuration_changed` - Configuration Changed\n* `production_source_changed` - Production Source Changed\n* `outage_history_changed` - Outage History Changed\n* `incumbent_changed` - Incumbent Changed\n* `calibration_not_activatable` - Calibration Not Activatable\n* `review_reason_required` - Review Reason Required\n* `plant_parameters_changed` - Plant Parameters Changed\n* `plant_edit_blocked` - Plant Edit Blocked"
             },
             "EvidenceStateEnum": {
                 "enum": ["current", "stale"],
@@ -10155,8 +10065,7 @@
                         "type": "boolean"
                     },
                     "daily_reminder_limit": {
-                        "type": "integer",
-                        "nullable": true
+                        "type": "integer"
                     },
                     "addresses": {
                         "allOf": [
@@ -10235,8 +10144,7 @@
                         "type": "boolean"
                     },
                     "daily_reminder_limit": {
-                        "type": "integer",
-                        "nullable": true
+                        "type": "integer"
                     },
                     "addresses": {
                         "allOf": [
@@ -10281,13 +10189,12 @@
                     "sending",
                     "paused_by_user",
                     "waiting_for_approval",
-                    "provider_attention",
                     "no_recipients",
                     "invalid_recipient",
                     "over_recipient_limit"
                 ],
                 "type": "string",
-                "description": "* `sending` - Sending\n* `paused_by_user` - Paused\n* `waiting_for_approval` - Waiting for approval\n* `provider_attention` - Provider account needs attention\n* `no_recipients` - No recipients\n* `invalid_recipient` - Invalid recipient\n* `over_recipient_limit` - Over the recipient limit"
+                "description": "* `sending` - Sending\n* `paused_by_user` - Paused\n* `waiting_for_approval` - Waiting for approval\n* `no_recipients` - No recipients\n* `invalid_recipient` - Invalid recipient\n* `over_recipient_limit` - Over the recipient limit"
             },
             "ReminderSummaryOutput": {
                 "type": "object",

@@ -416,7 +416,7 @@ export type ReminderOptions = {
     limit?: number;
     enabled?: boolean;
     deliveries?: DeliveryFixture[];
-    dailyLimit?: number;
+    times?: string[];
     members?: (string | ReminderPerson)[];
     includeMembers?: boolean;
     viewer?: (method: string) => boolean;
@@ -682,13 +682,11 @@ function reminderAnswer(
     persons: ReminderPerson[],
     {
         limit,
-        dailyLimit,
         deliveries,
         administrator,
         requested,
     }: {
         limit: number;
-        dailyLimit: number;
         deliveries: DeliveryFixture[];
         administrator: boolean;
         requested: Schemas["LanguageEnum"];
@@ -745,7 +743,7 @@ function reminderAnswer(
         recipient_count: sent.length,
         workspace_member_count: found.members.length,
         recipient_limit_exceeded: sent.length > limit,
-        daily_reminder_limit: dailyLimit,
+        daily_reminder_limit: 10,
         deliveries: deliveries.map((delivery, index) => {
             const row: Delivery = {
                 ...BASE_DELIVERY,
@@ -803,7 +801,7 @@ function storeOf(
         saved: true,
         enabled: options.enabled ?? false,
         rows,
-        times: ["08:00"],
+        times: options.times ?? ["08:00"],
         language: "en",
         include: options.includeMembers ?? false,
         hide: options.hidden ?? options.hiddenByDeparture ?? true,
@@ -821,7 +819,6 @@ function defaultReminders() {
     const persons = people([user.email]);
     return reminderAnswer(storeOf({}, persons), persons, {
         limit: 5,
-        dailyLimit: 10,
         deliveries: [],
         administrator: true,
         requested: "en",
@@ -926,11 +923,7 @@ function refused(
     body: unknown,
     store: ReminderStore,
     persons: ReminderPerson[],
-    {
-        limit,
-        dailyLimit,
-        administrator,
-    }: { limit: number; dailyLimit: number; administrator: boolean },
+    { limit, administrator }: { limit: number; administrator: boolean },
 ): Refusal | null {
     if (!administrator)
         return { status: 403, code: "workspace_admin_required" };
@@ -1013,16 +1006,6 @@ function refused(
             status: 400,
             code: "reminder_time_required",
             fields: ["times"],
-        };
-    if (
-        submitted.times.length > dailyLimit &&
-        submitted.times.length > store.times.length
-    )
-        return {
-            status: 400,
-            code: "too_many_reminder_times",
-            fields: ["times"],
-            message: `This plant allows at most ${dailyLimit} delivery times a day.`,
         };
     const found = read(persons);
     if (
@@ -1168,7 +1151,6 @@ type Failure = { method: Method } & (
 export async function reminderApi(page: Page, options: ReminderOptions = {}) {
     const account = await mockApi(page);
     const limit = options.limit ?? 5;
-    const dailyLimit = options.dailyLimit ?? 10;
     const persons = people(options.members ?? [user.email]);
     let store = storeOf(options, persons);
     const deliveries = options.deliveries ?? (options.unsaved ? [] : [{}]);
@@ -1178,7 +1160,6 @@ export async function reminderApi(page: Page, options: ReminderOptions = {}) {
     const answer = (value: ReminderStore, route: Route) => {
         const found = reminderAnswer(value, persons, {
             limit,
-            dailyLimit,
             deliveries,
             administrator: !viewer(route.request().method()),
             requested: requestLanguage(route),
@@ -1191,7 +1172,6 @@ export async function reminderApi(page: Page, options: ReminderOptions = {}) {
         const body: unknown = route.request().postDataJSON();
         const refusal = refused(body, store, persons, {
             limit,
-            dailyLimit,
             administrator: !viewer(route.request().method()),
         });
         if (refusal) {

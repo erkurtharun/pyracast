@@ -95,6 +95,15 @@ def active_region(path: str = "") -> models.Q:
     return models.Q(**{f"{path}deleted_at__isnull": True})
 
 
+def approved_at_current_revision(path: str = "") -> models.Q:
+    return models.Q(
+        **{
+            f"{path}status": RegionStatus.APPROVED,
+            f"{path}revision": models.F(f"{path}approved_binding__region_revision"),
+        }
+    )
+
+
 class RegionQuerySet[M: Region = Region, Row = M](models.QuerySet[M, Row]):
     def active(self) -> Self:
         return self.filter(active_region())

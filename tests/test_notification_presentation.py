@@ -60,7 +60,13 @@ def day_row(
     outage: dict[str, object] | None = None,
     status: str | None = None,
 ) -> dict[str, object]:
-    return {"date": day, "normal": normal, "outage": outage, "outage_status": status}
+    return {
+        "date": day,
+        "slot_at": START.isoformat() if normal is not None else None,
+        "normal": normal,
+        "outage": outage,
+        "outage_status": status,
+    }
 
 
 def context(
@@ -74,7 +80,6 @@ def context(
         "plant_id": 1,
         "plant_name": "Example solar plant",
         "timezone": "Europe/Istanbul",
-        "collected_at": START.isoformat(),
         "days": [
             day_row("2026-11-15", today if today is not None else payload(total=1.25)),
             day_row("2026-11-16", normal, outage, status if outage else None),
@@ -124,9 +129,8 @@ def test_electricity_report_distinguishes_known_zero_and_missing_outage() -> Non
 
 def test_a_missing_day_has_no_figures() -> None:
     source = context(None)
-    source["collected_at"] = None
     report = present_report(source, prepared_at=START, stale=False)
-    assert report.collected_at is None
+    assert report.days[1].slot_at is None
     assert not report.stale
     assert report.days[1].total is None
     assert report.days[1].coverage is None
@@ -143,7 +147,7 @@ def test_partial_interval_preserves_covered_energy_without_claiming_completeness
 
 
 @pytest.mark.parametrize("language", ["en", "tr"])
-def test_the_data_time_is_tomorrows_forecast_collection_not_todays_sources(
+def test_the_data_time_uses_the_shared_forecast_update(
     language: str,
 ) -> None:
     today = payload()
@@ -395,7 +399,6 @@ def test_without_any_data_the_mail_has_no_figure_and_no_file(
     language: str, sentence: str, label: str
 ) -> None:
     source = context(empty(), today=empty())
-    source["collected_at"] = None
     message = rendered(source, language)
     assert "attachment_base64" not in message
     assert "attachment_name" not in message

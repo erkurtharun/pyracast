@@ -467,7 +467,6 @@
             "sending": "On",
             "paused_by_user": "Off",
             "waiting_for_approval": "Waiting for approval by Pyracast",
-            "provider_attention": "Paused",
             "no_recipients": "No recipients",
             "invalid_recipient": "Invalid address",
             "over_recipient_limit": "Too many recipients"
@@ -480,16 +479,11 @@
         "CollectionState": {
             "collecting": "Updating automatically",
             "waiting_for_approval": "Waiting for approval by Pyracast",
-            "paused": "Not updating",
-            "provider_attention": "Not updating"
+            "paused": "Not updating"
         },
         "CollectionInactiveReason": {
             "not_approved": "Forecasts start once Pyracast approves the plant.",
-            "not_validated": "No new forecast data is arriving for this plant. Write to Pyracast: {contact}",
-            "binding_not_current": "No new forecast data is arriving for this plant. Write to Pyracast: {contact}",
-            "schedule_disabled": "Automatic forecast updates are turned off for this plant.",
-            "quota_too_low": "No new forecast data is arriving for this plant. Write to Pyracast: {contact}",
-            "provider_unavailable": "Forecasts are not being updated right now."
+            "schedule_disabled": "Automatic forecast updates are turned off for this plant."
         },
         "SiteAttention": {
             "setup_incomplete": "Adding this plant is not finished.",

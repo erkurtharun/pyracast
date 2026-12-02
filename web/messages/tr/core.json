@@ -467,7 +467,6 @@
             "sending": "Açık",
             "paused_by_user": "Kapalı",
             "waiting_for_approval": "Pyracast onayı bekleniyor",
-            "provider_attention": "Duraklatıldı",
             "no_recipients": "Alıcı yok",
             "invalid_recipient": "Geçersiz adres",
             "over_recipient_limit": "Alıcı sınırı aşıldı"
@@ -480,16 +479,11 @@
         "CollectionState": {
             "collecting": "Otomatik güncelleniyor",
             "waiting_for_approval": "Pyracast onayı bekleniyor",
-            "paused": "Güncellenmiyor",
-            "provider_attention": "Güncellenmiyor"
+            "paused": "Güncellenmiyor"
         },
         "CollectionInactiveReason": {
             "not_approved": "Pyracast santrali onayladığında tahminler başlar.",
-            "not_validated": "Bu santral için yeni tahmin verisi gelmiyor. Pyracast'e yazın: {contact}",
-            "binding_not_current": "Bu santral için yeni tahmin verisi gelmiyor. Pyracast'e yazın: {contact}",
-            "schedule_disabled": "Bu santral için tahminlerin otomatik güncellenmesi kapalı.",
-            "quota_too_low": "Bu santral için yeni tahmin verisi gelmiyor. Pyracast'e yazın: {contact}",
-            "provider_unavailable": "Tahminler şu anda güncellenmiyor."
+            "schedule_disabled": "Bu santral için tahminlerin otomatik güncellenmesi kapalı."
         },
         "SiteAttention": {
             "setup_incomplete": "Santralin eklenmesi tamamlanmadı.",

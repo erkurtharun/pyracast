@@ -173,7 +173,7 @@ def test_configuration_authority_and_defaults() -> None:
         system.member, system.tenant.pk, system.region.pk, NOW
     )
     assert (empty.enabled, administrator) == (False, True)
-    assert reminder_schedule_payload(empty, NOW)["daily_reminder_limit"] is None
+    assert reminder_schedule_payload(empty, NOW)["daily_reminder_limit"] == 10
     other = Tenant.objects.create(name="Other")
     with pytest.raises(PermissionDenied):
         get_reminder_schedule(system.member, other.pk, system.region.pk, NOW)
@@ -304,7 +304,7 @@ def test_worker_checks_resource_policy_independently_of_configurer(change: str) 
             daily_quota=1
         )
     delivered = process_notification(delivery.pk, SLOT)
-    assert delivered is (change in {"inactive", "membership", "schedule"})
+    assert delivered is (change in {"inactive", "membership", "schedule", "quota"})
     delivery.refresh_from_db()
     assert delivery.status == ("sent" if delivered else "skipped")
     if change == "recipient":
@@ -490,7 +490,7 @@ def test_missing_snapshot_delivery_response_is_shared_and_read_only() -> None:
     assert ReminderSchedule.objects.count() == before
 
 
-def test_disabling_shared_schedule_and_lowering_plan_cap() -> None:
+def test_a_paused_schedule_stops_and_a_low_provider_quota_does_not() -> None:
     system, _ = configured()
     schedule = configure_reminders(
         system.member,
@@ -515,7 +515,8 @@ def test_disabling_shared_schedule_and_lowering_plan_cap() -> None:
         now=SLOT,
     )
     ProviderAccount.objects.filter(pk=system.account.pk).update(daily_quota=1)
-    assert not enqueue_due(SLOT)
+    (delivery_id,) = enqueue_due(SLOT)
+    assert NotificationDelivery.objects.get(pk=delivery_id).scheduled_for == SLOT
 
 
 def test_concurrent_schedulers_and_workers_are_idempotent() -> None:

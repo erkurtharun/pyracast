@@ -126,7 +126,7 @@ def test_a_mail_without_figures_names_its_clock_when_the_day_has_two(
 
 
 @pytest.mark.parametrize("times", [("10:00",), ("10:00", "12:00")])
-def test_only_clocks_the_provider_quota_allows_make_a_second_edition(
+def test_the_edition_uses_configured_clocks_at_a_quota_of_one(
     times: tuple[str, ...],
 ) -> None:
     reminder = delivery("en", times)
@@ -134,7 +134,8 @@ def test_only_clocks_the_provider_quota_allows_make_a_second_edition(
 
     message = sent(reminder)
 
-    assert message.subject == "Kayseri solar park: no forecast for Wed 11 Nov"
+    edition = " (10:00 edition)" if len(times) > 1 else ""
+    assert message.subject == f"Kayseri solar park: no forecast for Wed 11 Nov{edition}"
 
 
 @pytest.mark.parametrize("kind", ["forecast", "unavailable"])

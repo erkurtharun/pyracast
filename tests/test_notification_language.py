@@ -136,7 +136,7 @@ def test_an_old_forecast_shows_its_localized_time_under_the_unavailable_sentence
 ) -> None:
     system, _ = configured()
     facts = enroll_reminder(system, monkeypatch)
-    selected = issue(facts, TOMORROW, NOW - timedelta(days=days), 50)
+    selected = issue(facts, TOMORROW, NOW - timedelta(days=days), 50, delay=timedelta(minutes=2))
     (delivery_id,) = enqueue_due(SLOT)
     delivery = NotificationDelivery.objects.get(pk=delivery_id)
     delivery.language = "tr"
@@ -147,5 +147,5 @@ def test_an_old_forecast_shows_its_localized_time_under_the_unavailable_sentence
         f"Tahmin verisi: {9 - days} Kas\u0131m 2026, 16:00 (UTC+3)\n"
     ) in message.body
     assert attached_sheet(message)["A4"].value == (
-        selected.issued_at.astimezone(ZoneInfo(system.region.timezone)).replace(tzinfo=None)
+        selected.slot_at.astimezone(ZoneInfo(system.region.timezone)).replace(tzinfo=None)
     )

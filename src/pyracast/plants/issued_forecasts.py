@@ -66,6 +66,16 @@ def issued_days(
     return {issue.target_date: Issued(issue) for issue in issues}
 
 
+def last_issued_at(plant_id: int, now: datetime) -> datetime | None:
+    return (
+        _eligible_issues(plant_id, now)
+        .filter(version=ForecastSeries.OPEN_BLEND_V2)
+        .order_by("-issued_at")
+        .values_list("issued_at", flat=True)
+        .first()
+    )
+
+
 def issue_options(
     plant_id: int, target_dates: Collection[date], *, known_by: datetime, today: date
 ) -> dict[date, tuple[ForecastOption, ...]]:

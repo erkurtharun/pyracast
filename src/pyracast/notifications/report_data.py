@@ -14,6 +14,7 @@ from pyracast.solar import Daylight
 
 class ReportDay(TypedDict):
     date: str
+    slot_at: str | None
     normal: dict[str, object] | None
     outage: dict[str, object] | None
     outage_status: str | None
@@ -25,7 +26,6 @@ class ReportContext(TypedDict):
     plant_id: int | None
     plant_name: str
     timezone: str
-    collected_at: str | None
     days: list[ReportDay]
 
 
@@ -40,6 +40,7 @@ def _issued_day(day: date, issued: Issued | None, known_at: datetime) -> ReportD
     issue = issued.issue if issued is not None else None
     row = ReportDay(
         date=day.isoformat(),
+        slot_at=issue.slot_at.isoformat() if issue is not None else None,
         normal=None,
         outage=None,
         outage_status=None,
@@ -99,12 +100,10 @@ def report_context(
     slot = delivery.scheduled_for
     today = slot.astimezone(ZoneInfo(timezone)).date()
     tomorrow = today + timedelta(days=1)
-    tomorrow_issued = days.get(tomorrow)
     context = ReportContext(
         plant_id=plant.pk if plant is not None else None,
         plant_name=plant.name if plant is not None else delivery.schedule.region.name,
         timezone=timezone,
-        collected_at=tomorrow_issued.issue.issued_at.isoformat() if tomorrow_issued else None,
         days=[_issued_day(day, days.get(day), slot) for day in (today, tomorrow)],
     )
     return cast(dict[str, object], context)

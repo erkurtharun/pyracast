@@ -125,7 +125,24 @@ def _notes(report: ForecastReport, figures: list[Figure], outage: bool) -> list[
     return notes
 
 
-def _top(sheet: Worksheet, report: ForecastReport, widths: Sequence[int], day_format: str) -> None:
+def _data_cell(
+    local: datetime, columns: int, day_format: str, *, offset: bool
+) -> tuple[Value, int, str]:
+    suffix = _quoted(f" ({utc_offset(local)})") if offset else ""
+    return (
+        local.replace(tzinfo=None),
+        columns,
+        _quoted(f"{_('Forecast data')}: ") + f"{day_format} hh:mm" + suffix,
+    )
+
+
+def _top(
+    sheet: Worksheet,
+    report: ForecastReport,
+    widths: Sequence[int],
+    day_format: str,
+    shared_slot: datetime | None,
+) -> None:
     full = len(widths)
     title = _row(sheet, 1, widths, _WHITE, [(report.plant_name, full, "")])
     title.font = Font(size=14, bold=True, color=_INK)
@@ -135,18 +152,11 @@ def _top(sheet: Worksheet, report: ForecastReport, widths: Sequence[int], day_fo
     )
     _row(sheet, 2, widths, _WHITE, [(_("Generation forecast · Pyracast"), full, "")])
     zone = ZoneInfo(report.timezone)
-    collected = report.collected_at.astimezone(zone) if report.collected_at else None
-    reference = collected or datetime.combine(report.days[-1].day, datetime.min.time(), zone)
-    data_time: tuple[Value, int, str] = (
-        (
-            collected.replace(tzinfo=None),
-            full,
-            _quoted(f"{_('Forecast data')}: ") + f"{day_format} hh:mm",
-        )
-        if collected
-        else (_("Forecast data"), full, "")
-    )
-    _row(sheet, 4, widths, _WHITE, [data_time])
+    if shared_slot is not None:
+        reference = shared_slot.astimezone(zone)
+        _row(sheet, 4, widths, _WHITE, [_data_cell(reference, full, day_format, offset=False)])
+    else:
+        reference = datetime.combine(report.days[-1].day, datetime.min.time(), zone)
     zone_text = f"{_('Time zone')}: {report.timezone} ({utc_offset(reference)})"
     _row(sheet, 5, widths, _WHITE, [(zone_text, full, "")])
     _row(sheet, 6, widths, _WHITE, [(f"{_('Unit')}: {report.unit}", full, "")])
@@ -201,6 +211,7 @@ def _days(
     after: int,
     outage: bool,
     day_format: str,
+    individual_slots: bool,
 ) -> int:
     zone = ZoneInfo(report.timezone)
     titles: list[tuple[Value, int, str]] = [
@@ -218,6 +229,12 @@ def _days(
         fill = _TINT if position % 2 else _WHITE
         row += 2
         _row(sheet, row, widths, _INK, [(day.day, len(widths), day_format)])
+        if individual_slots and day.slot_at is not None:
+            row += 1
+            local = day.slot_at.astimezone(zone)
+            _row(
+                sheet, row, widths, fill, [_data_cell(local, len(widths), day_format, offset=True)]
+            )
         row += 1
         _row(sheet, row, widths, _INK, titles)
         for item in day.intervals:
@@ -246,9 +263,19 @@ def build_workbook(report: ForecastReport) -> bytes:
     sheet.title = pgettext("workbook sheet", "Forecast")
     for column, width in enumerate(widths, 1):
         sheet.column_dimensions[get_column_letter(column)].width = width
-    _top(sheet, report, widths, day_format)
+    shared_slot = report.shared_slot_at
+    _top(sheet, report, widths, day_format, shared_slot)
     last = _daily(sheet, report, figures, widths, outage=outage, day_format=day_format)
-    last = _days(sheet, report, figures, widths, after=last, outage=outage, day_format=day_format)
+    last = _days(
+        sheet,
+        report,
+        figures,
+        widths,
+        after=last,
+        outage=outage,
+        day_format=day_format,
+        individual_slots=shared_slot is None,
+    )
     sheet.sheet_view.showGridLines = False
     sheet.sheet_view.showRowColHeaders = False
     sheet.sheet_view.zoomScale = 100

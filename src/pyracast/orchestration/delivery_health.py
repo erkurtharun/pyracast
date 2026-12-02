@@ -98,7 +98,7 @@ def _plants() -> QuerySet[Region]:
     )
     return (
         Region.objects.active()
-        .filter(status=RegionStatus.APPROVED, approved_binding__provider_account__enabled=True)
+        .filter(status=RegionStatus.APPROVED)
         .annotate(latest_forecast=Subquery(forecasts), forecast_open=Exists(open_forecast))
     )
 
@@ -114,6 +114,7 @@ TABLES: Mapping[Scope, Callable[[], QuerySet[Any]]] = {
     "calibrations": lambda: CalibrationRun.objects.filter(active_plant("plant__")),
 }
 ACCOUNT = "approved_binding__provider_account__"
+ACCOUNT_ENABLED = Q(**{f"{ACCOUNT}enabled": True})
 
 
 def _collecting() -> Q:
@@ -122,9 +123,13 @@ def _collecting() -> Q:
 
 def _stale(window: Window) -> Q:
     # A plant whose first forecast is still being collected is watched by the job checks.
-    return _collecting() & (
-        Q(latest_forecast__lt=window.now - STALE_FORECAST_AFTER)
-        | Q(latest_forecast__isnull=True, forecast_open=False)
+    return (
+        ACCOUNT_ENABLED
+        & _collecting()
+        & (
+            Q(latest_forecast__lt=window.now - STALE_FORECAST_AFTER)
+            | Q(latest_forecast__isnull=True, forecast_open=False)
+        )
     )
 
 
@@ -157,15 +162,17 @@ CHECKS: tuple[Check, ...] = (
         "unvalidated_provider_credentials",
         "plants",
         lambda _: (
-            _collecting()
+            ACCOUNT_ENABLED
+            & _collecting()
             & ~Q(approved_binding__validated_credential_revision=F(f"{ACCOUNT}credential_revision"))
         ),
     ),
     Check(
         "blocked_provider_credentials",
         "plants",
-        lambda _: Q(
-            **{f"{ACCOUNT}authentication_failed_revision": F(f"{ACCOUNT}credential_revision")}
+        lambda _: (
+            ACCOUNT_ENABLED
+            & Q(**{f"{ACCOUNT}authentication_failed_revision": F(f"{ACCOUNT}credential_revision")})
         ),
         per_account=True,
     ),
@@ -173,7 +180,7 @@ CHECKS: tuple[Check, ...] = (
     Check(
         "provider_cooldowns",
         "plants",
-        lambda window: Q(**{f"{ACCOUNT}request_blocked_until__gt": window.now}),
+        lambda window: ACCOUNT_ENABLED & Q(**{f"{ACCOUNT}request_blocked_until__gt": window.now}),
         per_account=True,
     ),
     Check(

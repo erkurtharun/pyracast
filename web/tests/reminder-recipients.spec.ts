@@ -865,17 +865,20 @@ test("native send time controls require a schedule only when enabled", async ({
 test("send time controls show and stop at the current daily limit", async ({
     page,
 }) => {
-    await reminderApi(page, { recipients: [], dailyLimit: 2 });
+    await reminderApi(page, {
+        recipients: [],
+        times: Array.from({ length: 9 }, (_, index) => `0${index}:00`),
+    });
     await openReminders(page);
     await expect(
-        page.getByText("At most 2 a day.", { exact: true }),
+        page.getByText("At most 10 a day.", { exact: true }),
     ).toBeVisible();
     await page.getByRole("button", { name: "Add time", exact: true }).click();
     await expect(
         page.getByRole("button", { name: "Add time", exact: true }),
     ).toBeDisabled();
     await page
-        .getByRole("button", { name: "Remove send time 2", exact: true })
+        .getByRole("button", { name: "Remove send time 10", exact: true })
         .click();
     await expect(
         page.getByRole("button", { name: "Add time", exact: true }),

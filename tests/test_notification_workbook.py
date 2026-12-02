@@ -41,6 +41,7 @@ def _day(
 ) -> ReportDay:
     return ReportDay(
         day=day,
+        slot_at=datetime(2026, 10, 26, 13, 2, tzinfo=UTC),
         total=total,
         partial=0.0,
         coverage=coverage,
@@ -61,7 +62,6 @@ def _report(*days: ReportDay, stale: bool = False) -> ForecastReport:
     return ForecastReport(
         plant_name="=unsafe\x01",
         timezone="Europe/Berlin",
-        collected_at=datetime(2026, 10, 26, 13, 2, tzinfo=UTC),
         prepared_at=datetime(2026, 10, 26, 13, 5, tzinfo=UTC),
         days=days
         or (_day(TODAY, intervals=(_interval(10, 0.0), _interval(11, None))), _day(TOMORROW)),

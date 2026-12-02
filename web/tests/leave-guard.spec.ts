@@ -822,14 +822,8 @@ const schedule = {
     next_collection_at: "2026-11-11T06:00:00Z",
     state: "collecting",
     inactive_reason: null,
-    requests_today: 0,
-    history_requests_reserved_per_day: 1,
-    history_local_time: "03:00",
-    history_retry_until_local: "09:00",
-    history_retry_minutes: 30,
     max_forecast_times: 9,
     effective_from: "2026-11-01T00:00:00Z",
-    recent_jobs: [],
 };
 
 test("a removed collection time asks until the schedule is saved, without typing first", async ({

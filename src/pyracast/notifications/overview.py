@@ -7,8 +7,10 @@ from pyracast.notifications.addressing import explicit_role
 from pyracast.notifications.eligibility import notifiable_regions
 from pyracast.notifications.jobs import list_refusal
 from pyracast.notifications.models import (
+    MAX_REMINDER_TIMES,
     NotificationDelivery,
     NotificationDeliveryError,
+    PreparedMessageKind,
     RecipientRole,
     ReminderSchedule,
     ReminderState,
@@ -31,7 +33,7 @@ from pyracast.notifications.recipients import (
     stored_choices,
     workspace,
 )
-from pyracast.regions.models import Region, RegionStatus
+from pyracast.regions.models import Region
 
 STATE_OF_PAUSE: dict[str, ReminderState] = {
     NotificationDeliveryError.NO_RECIPIENTS: ReminderState.NO_RECIPIENTS,
@@ -111,7 +113,7 @@ class ReminderOverview:
     recipient_count: int
     workspace_member_count: int
     recipient_limit_exceeded: bool
-    daily_reminder_limit: int | None
+    daily_reminder_limit: int
     addresses: ReminderAddresses | None
     deliveries: list[ReminderDelivery]
     disclosure: str | None = None
@@ -140,15 +142,9 @@ class Assessment:
 
 def reminder_state(schedule: ReminderSchedule, *, notifiable: bool, refusal: str) -> ReminderState:
     """The scheduler's own predicates, in its order, applied to the stored schedule."""
-    region, binding = schedule.region, schedule.region.approved_binding
     if not schedule.enabled:
         return ReminderState.PAUSED_BY_USER
-    if region.status != RegionStatus.APPROVED or binding is None:
-        return ReminderState.WAITING_FOR_APPROVAL
     if not notifiable:
-        account = binding.provider_account
-        if not account.enabled or account.authorized_at is None:
-            return ReminderState.PROVIDER_ATTENTION
         return ReminderState.WAITING_FOR_APPROVAL
     return STATE_OF_PAUSE.get(refusal, ReminderState.SENDING)
 
@@ -188,11 +184,12 @@ def _source_age(
 def _delivery(
     delivery: NotificationDelivery, now: datetime, *, administrator: bool
 ) -> ReminderDelivery:
+    issue = delivery.method_issue
     collected_at = (
-        delivery.method_issue.issued_at
-        if delivery.method_issue is not None
-        else delivery.snapshot.collected_at
-        if delivery.snapshot is not None
+        issue.slot_at
+        if issue is not None
+        and delivery.forecast_kind
+        in (PreparedMessageKind.CURRENT, PreparedMessageKind.SAVED_COMPLETE)
         else None
     )
     age = _source_age(delivery, collected_at, now)
@@ -210,7 +207,9 @@ def _delivery(
         if delivery.sent_at
         else None,
         source_age_seconds=age,
-        stale=age > timedelta(hours=24).total_seconds() if age is not None else None,
+        stale=delivery.forecast_kind == PreparedMessageKind.SAVED_COMPLETE
+        if delivery.snapshot_id is None and delivery.forecast_kind
+        else None,
         sent_at=delivery.sent_at,
         recipient_count=len(addresses),
         recipients=addresses if administrator else None,
@@ -270,13 +269,12 @@ def reminder_overview(
     limit = recipient_limit()
     members = workspace(schedule.region.tenant_id)
     (assessment,) = assess([schedule], members, limit)
-    binding = schedule.region.approved_binding
     addresses, disclosure = (
         _addresses(schedule, assessment, members) if administrator else (None, None)
     )
     deliveries = (
         NotificationDelivery.objects.filter(schedule__region_id=schedule.region_id)
-        .select_related("snapshot", "method_issue")
+        .select_related("method_issue")
         .only(
             "scheduled_for",
             "status",
@@ -284,10 +282,10 @@ def reminder_overview(
             "forecast_kind",
             "forecast_complete",
             "prepared_at",
-            "transmit_started_at",
             "sent_at",
-            "snapshot__collected_at",
-            "method_issue__issued_at",
+            "transmit_started_at",
+            "snapshot_id",
+            "method_issue__slot_at",
         )
         .prefetch_related("recipient_rows")
         .order_by("-scheduled_for", "-pk")[:20]
@@ -305,7 +303,7 @@ def reminder_overview(
         recipient_count=len(assessment.recipients),
         workspace_member_count=len(members.addresses),
         recipient_limit_exceeded=len(assessment.recipients) > limit,
-        daily_reminder_limit=binding.provider_account.daily_quota if binding else None,
+        daily_reminder_limit=MAX_REMINDER_TIMES,
         addresses=addresses,
         deliveries=[
             _delivery(delivery, now, administrator=administrator) for delivery in deliveries
@@ -317,9 +315,7 @@ def reminder_overview(
 def reminder_summaries(tenant_id: int, region_ids: Sequence[int]) -> dict[int, ReminderSummary]:
     """Each saved schedule's state and latest delivery outcome, keyed by region."""
     schedules = list(
-        ReminderSchedule.objects.filter(
-            region_id__in=region_ids, region__tenant_id=tenant_id
-        ).select_related("region__approved_binding__provider_account")
+        ReminderSchedule.objects.filter(region_id__in=region_ids, region__tenant_id=tenant_id)
     )
     if not schedules:
         return {}
@@ -348,7 +344,7 @@ def plants_at_recipient_limit(tenant_id: int) -> int:
             region__in=Region.objects.active().filter(tenant_id=tenant_id),
             enabled=True,
             include_workspace_members=True,
-        ).select_related("region__approved_binding__provider_account")
+        )
     )
     if not schedules:
         return 0

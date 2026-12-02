@@ -221,31 +221,7 @@ def test_reminder_refusals_name_their_code_and_field(
     assert (response.json()["code"], list(response.json()["fields"])) == (code, [field])
 
 
-@pytest.mark.parametrize(
-    ("accept", "text"),
-    [
-        ("en", "This plant allows at most 2 delivery times a day."),
-        ("tr", "Bu santral günde en fazla 2 gönderim saatine izin verir."),
-    ],
-)
-def test_more_times_than_the_provider_quota_name_the_limit(accept: str, text: str) -> None:
-    system = approved()
-    ProviderAccount.objects.filter(pk=system.account.pk).update(daily_quota=2)
-
-    response = client_for(system.member).put(
-        url(system),
-        submission(times=["07:00", "12:00", "17:00"]),
-        content_type="application/json",
-        headers={"Accept-Language": accept},
-    )
-
-    assert (response.status_code, response.json()) == (
-        400,
-        {"code": "too_many_reminder_times", "message": text, "fields": {"times": text}},
-    )
-
-
-def test_turning_reminders_on_needs_an_approved_plant_and_an_enabled_provider() -> None:
+def test_turning_reminders_on_needs_an_approved_plant() -> None:
     system = approved()
     pending = submit_region(
         system.member,
@@ -258,19 +234,17 @@ def test_turning_reminders_on_needs_an_approved_plant_and_an_enabled_provider() 
     pending_url = f"/api/tenants/{system.tenant.pk}/regions/{pending.pk}/reminders/"
     ProviderAccount.objects.filter(pk=system.account.pk).update(enabled=False)
 
-    refusals = [
-        client_for(system.member).put(pending_url, submission(), content_type="application/json"),
-        put(system),
-    ]
+    refused = client_for(system.member).put(
+        pending_url, submission(), content_type="application/json"
+    )
+    allowed = put(system)
 
-    assert [(answer.status_code, answer.json()["code"]) for answer in refusals] == [
-        (400, "plant_not_approved"),
-        (400, "provider_account_unavailable"),
-    ]
-    assert [list(answer.json()["fields"]) for answer in refusals] == [["enabled"], ["enabled"]]
+    assert (refused.status_code, refused.json()["code"]) == (400, "plant_not_approved")
+    assert list(refused.json()["fields"]) == ["enabled"]
+    assert (allowed.status_code, allowed.json()["state"]) == (200, "sending")
 
 
-def test_an_enabled_schedule_stays_enabled_while_its_provider_needs_attention() -> None:
+def test_an_enabled_schedule_remains_sending_when_its_provider_is_disabled() -> None:
     system = approved()
     save(system)
     ProviderAccount.objects.filter(pk=system.account.pk).update(enabled=False)
@@ -278,7 +252,7 @@ def test_an_enabled_schedule_stays_enabled_while_its_provider_needs_attention() 
     response = put(system, recipients=["ops@example.com", "plant@example.com"])
 
     assert response.status_code == 200
-    assert (response.json()["enabled"], response.json()["state"]) == (True, "provider_attention")
+    assert (response.json()["enabled"], response.json()["state"]) == (True, "sending")
 
 
 def test_a_trashed_plant_is_not_found_before_its_input_is_checked() -> None:
@@ -349,12 +323,12 @@ def test_the_members_warning_counts_only_plants_a_new_member_would_pause() -> No
     already_over = client_for(system.member).get(members).json()
     NotificationSettings.objects.filter(pk=1).update(max_recipients=3)
     ProviderAccount.objects.filter(pk=system.account.pk).update(enabled=False)
-    held_otherwise = client_for(system.member).get(members).json()
+    account_disabled = client_for(system.member).get(members).json()
 
     assert (
         already_over["plants_at_recipient_limit"],
-        held_otherwise["plants_at_recipient_limit"],
-    ) == (0, 0)
+        account_disabled["plants_at_recipient_limit"],
+    ) == (0, 1)
 
 
 def test_the_members_warning_reads_one_statement_when_no_plant_includes_the_members() -> None:
@@ -392,17 +366,6 @@ def test_concurrent_first_saves_of_one_plant_keep_one_schedule() -> None:
     stored = client_for(system.member).get(url(system)).json()["addresses"]["recipients"]
     assert stored in [[f"ops-{index}@example.com"] for index in range(4)]
     assert schedule.region_id == system.region.pk
-
-
-def test_a_save_after_a_quota_reduction_keeps_the_stored_times() -> None:
-    system = approved()
-    save(system, times=["07:00", "12:00", "17:00"])
-    ProviderAccount.objects.filter(pk=system.account.pk).update(daily_quota=2)
-
-    response = put(system, times=["07:00", "12:00", "17:00"], recipients=["new@example.com"])
-
-    assert response.status_code == 200
-    assert response.json()["times"] == ["07:00", "12:00", "17:00"]
 
 
 def test_turning_reminders_on_needs_the_plant_revision_it_was_approved_at() -> None:

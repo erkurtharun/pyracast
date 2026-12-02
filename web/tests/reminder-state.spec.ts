@@ -1,10 +1,14 @@
 import { expect, test } from "./support/test";
 import type { Page } from "@playwright/test";
+import schema from "../openapi.json";
+import type { components } from "../src/lib/schema";
 import {
+    accountWith,
     mockApi,
     paged,
     plant,
     region,
+    sessionIdentity,
     tenantRow,
     user,
 } from "./support/workspace";
@@ -18,7 +22,6 @@ const STATES = [
         "Forecast email: Waiting for approval by Pyracast",
         "pending",
     ],
-    ["provider_attention", "Paused", "Forecast email: Paused", "approved"],
     [
         "no_recipients",
         "No recipients",
@@ -45,6 +48,8 @@ const LAST = {
     last_error: "mail_rejected",
 } as const;
 
+type Delivery = components["schemas"]["ReminderDeliveryOutput"];
+
 async function plantList(
     page: Page,
     reminder: unknown,
@@ -67,7 +72,27 @@ async function openEmail(page: Page) {
     return page.getByRole("region", { name: "Forecast email" });
 }
 
-async function reminders(page: Page, state: string) {
+async function reminders(
+    page: Page,
+    state: string,
+    administrator = true,
+    deliveries: Delivery[] = [
+        {
+            id: 1,
+            ...LAST,
+            recipient_count: 1,
+            recipients: [user.email],
+            recipient_roles: null,
+            collected_at: null,
+            source_age_seconds: null,
+            stale: false,
+            sent_at: null,
+            late: null,
+            forecast_status: null,
+            forecast_complete: null,
+        },
+    ],
+) {
     await page.route("**/reminders/", (route) =>
         route.fulfill({
             json: {
@@ -77,43 +102,165 @@ async function reminders(page: Page, state: string) {
                 language: "en",
                 include_workspace_members: false,
                 hide_recipients: true,
-                addresses: {
-                    recipients: [user.email],
-                    workspace_recipients: [],
-                    members: [],
-                    added: [
-                        {
-                            address: user.email,
-                            role: null,
-                            eligible: true,
-                            memberships: [],
-                        },
-                    ],
-                },
+                addresses: administrator
+                    ? {
+                          recipients: [user.email],
+                          workspace_recipients: [],
+                          members: [],
+                          added: [
+                              {
+                                  address: user.email,
+                                  role: null,
+                                  eligible: true,
+                                  memberships: [],
+                              },
+                          ],
+                      }
+                    : null,
                 recipient_limit: 5,
                 recipient_count: 1,
                 workspace_member_count: 0,
                 recipient_limit_exceeded: false,
                 times: ["08:00"],
                 daily_reminder_limit: 10,
-                deliveries: [
-                    {
-                        id: 1,
-                        ...LAST,
-                        recipient_count: 1,
-                        recipients: [user.email],
-                        collected_at: null,
-                        source_age_seconds: null,
-                        stale: false,
-                        sent_at: null,
-                        late: null,
-                        forecast_status: null,
-                        forecast_complete: null,
-                    },
-                ],
+                deliveries,
             },
         }),
     );
+}
+
+for (const role of ["admin", "viewer"] as const) {
+    for (const language of ["en", "tr"] as const) {
+        test(`history explains a saved forecast once and shows only the outcome for a current forecast (${role}, ${language})`, async ({
+            page,
+        }) => {
+            await page.setViewportSize({ width: 390, height: 844 });
+            const account = await mockApi(page);
+            account.current = accountWith({ language_preference: language });
+            await page.route("**/api/session/", (route) =>
+                route.fulfill({
+                    json: { ...sessionIdentity(account.current), language },
+                }),
+            );
+            await page.route("**/api/tenants/", (route) =>
+                route.fulfill({
+                    json: paged([
+                        tenantRow({ id: 1, name: "Sunfield Energy", role }),
+                    ]),
+                }),
+            );
+            await plantList(page, null);
+            const saved: Delivery = {
+                id: 1,
+                scheduled_for: "2026-01-01T05:00:00Z",
+                status: "sent",
+                last_error: "",
+                recipient_count: 1,
+                recipients: role === "admin" ? [user.email] : null,
+                recipient_roles: null,
+                collected_at: "2026-01-01T04:50:00Z",
+                source_age_seconds: 600,
+                stale: true,
+                sent_at: "2026-01-01T05:00:00Z",
+                late: false,
+                forecast_status: "saved_complete",
+                forecast_complete: true,
+            };
+            await reminders(page, "sending", role === "admin", [
+                saved,
+                { ...saved, id: 2, forecast_status: "current", stale: false },
+            ]);
+            await page.goto(
+                `/app/w/1/plants/${region.id}/settings/?view=reminders`,
+            );
+            const history =
+                language === "en"
+                    ? "Forecast email history"
+                    : "Tahmin e-postası geçmişi";
+            await page
+                .getByText(history, { exact: true })
+                .filter({ visible: true })
+                .click();
+            const rows = page
+                .getByRole("table", { name: history })
+                .getByRole("row");
+            const savedRow = rows.nth(1);
+            const sentence =
+                language === "en"
+                    ? "Newer forecast data was not available."
+                    : "Daha yeni tahmin verisi alınamadı.";
+
+            await expect(
+                savedRow.getByText(sentence, { exact: true }),
+            ).toHaveCount(1);
+            await expect(savedRow.getByRole("cell").nth(2)).toContainText(
+                sentence,
+            );
+            await expect(savedRow.getByRole("cell").nth(3)).toHaveText(
+                language === "en" ? "1 Jan 2026, 07:50" : "1 Ocak 2026, 07:50",
+            );
+            await expect(rows.nth(2).getByRole("cell").nth(2)).toHaveText(
+                language === "en" ? "Sent" : "Gönderildi",
+            );
+        });
+    }
+}
+
+for (const state of schema.components.schemas.ReminderStateEnum.enum) {
+    for (const role of ["admin", "viewer"] as const) {
+        for (const language of ["en", "tr"] as const) {
+            test(`the ${state} email settings show plant information at phone width (${role}, ${language})`, async ({
+                page,
+            }) => {
+                await page.setViewportSize({ width: 390, height: 844 });
+                const account = await mockApi(page);
+                account.current = accountWith({
+                    language_preference: language,
+                });
+                await page.route("**/api/session/", (route) =>
+                    route.fulfill({
+                        json: { ...sessionIdentity(account.current), language },
+                    }),
+                );
+                await page.route("**/api/tenants/", (route) =>
+                    route.fulfill({
+                        json: paged([
+                            tenantRow({ id: 1, name: "Sunfield Energy", role }),
+                        ]),
+                    }),
+                );
+                await plantList(
+                    page,
+                    { state, last_delivery: LAST },
+                    state === "waiting_for_approval" ? "pending" : "approved",
+                );
+                await reminders(page, state, role === "admin");
+                await page.goto(
+                    `/app/w/1/plants/${region.id}/settings/?view=reminders`,
+                );
+                const panel = page.getByRole("region", {
+                    name:
+                        language === "en"
+                            ? "Forecast email"
+                            : "Tahmin e-postası",
+                });
+
+                await expect(
+                    panel.getByRole("status").filter({
+                        hasText: /The email was rejected|E-posta reddedildi/,
+                    }),
+                ).toBeVisible();
+                await expect(
+                    panel.getByText(
+                        /Forecast email paused|Tahmin e-postası duraklatıldı/i,
+                    ),
+                ).toHaveCount(0);
+                await expect(
+                    panel.getByText(/Write to Pyracast|Pyracast'e yazın/i),
+                ).toHaveCount(0);
+            });
+        }
+    }
 }
 
 for (const [state, label, line, status] of STATES) {
@@ -246,30 +393,6 @@ for (const [status, attention, reason] of [
             "5 MWp",
             `Needs action: ${reason}`,
         ]);
-    });
-
-for (const state of ["provider_attention", "sending"] as const)
-    test(`the forecast email settings say the email is paused only while no forecast data arrives: ${state}`, async ({
-        page,
-    }) => {
-        await mockApi(page);
-        await plantList(page, { state, last_delivery: LAST });
-        await reminders(page, state);
-        const panel = await openEmail(page);
-        const paused = panel.getByRole("status").filter({
-            hasText: "Forecast email paused",
-        });
-        await expect(paused).toHaveCount(state === "sending" ? 0 : 1);
-        if (state === "sending") return;
-        await expect(
-            paused.getByText("Forecast email paused", { exact: true }),
-        ).toBeVisible();
-        await expect(
-            paused.getByText(
-                "No new forecast data is arriving for this plant. Write to Pyracast: info@pyracast.app",
-                { exact: true },
-            ),
-        ).toBeVisible();
     });
 
 test("a member of a plant waiting for approval reads when the forecast email can be turned on, not that they can do it", async ({

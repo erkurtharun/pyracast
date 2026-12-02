@@ -8,7 +8,7 @@ import pytest
 from django.contrib.auth.models import User
 from django.core.exceptions import ValidationError
 from django.db import connection
-from django.db.models import QuerySet
+from django.db.models import F, QuerySet
 from rest_framework.test import APIClient
 
 from pyracast.accounts.models import Membership, Tenant, WorkspaceRole
@@ -171,9 +171,9 @@ def test_invalid_recipient_health_count_only_includes_current_approved_schedules
     assert len(invalid_recipient_region_ids()) == 1
     Membership.objects.create(user=system.member, tenant=system.tenant, role=WorkspaceRole.ADMIN)
     ProviderAccount.objects.filter(pk=system.account.pk).update(enabled=False)
-    assert len(invalid_recipient_region_ids()) == 0
-    ProviderAccount.objects.filter(pk=system.account.pk).update(enabled=True)
     assert len(invalid_recipient_region_ids()) == 1
+    Region.objects.filter(pk=system.region.pk).update(revision=F("revision") + 1)
+    assert len(invalid_recipient_region_ids()) == 0
 
 
 def test_a_terminated_connection_is_recovered_before_processing_another_tenant(

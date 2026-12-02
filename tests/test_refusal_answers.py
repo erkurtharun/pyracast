@@ -341,15 +341,14 @@ def test_a_wrong_unit_and_a_wrong_count_get_different_sentences(
     [
         (["07:00", "07:00"], "en", "Use each update time once."),
         (["07:00", "07:00"], "tr", "Her güncelleme saatini bir kez kullan\u0131n."),
-        (["06:00", "07:00", "08:00", "09:00"], "en", "Choose at most 3 update times."),
-        (["06:00", "07:00", "08:00", "09:00"], "tr", "En fazla 3 güncelleme saati seçin."),
+        ([f"{hour:02d}:00" for hour in range(10)], "en", "Choose at most 9 update times."),
+        ([f"{hour:02d}:00" for hour in range(10)], "tr", "En fazla 9 güncelleme saati seçin."),
     ],
 )
 def test_duplicate_and_too_many_update_times_get_different_sentences(
     times: list[str], accept: str, text: str
 ) -> None:
     system = make_system(approved=True)
-    ProviderAccount.objects.filter(pk=system.account.pk).update(daily_quota=4)
 
     def configure() -> object:
         return configure_schedule(

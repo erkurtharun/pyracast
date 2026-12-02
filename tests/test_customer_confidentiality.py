@@ -38,7 +38,6 @@ CUSTOMER_FIELDS = {
     "applied_revision_id",
     "archived_days",
     "as_of",
-    "attempts",
     "attention",
     "automatic",
     "available_at",
@@ -123,7 +122,6 @@ CUSTOMER_FIELDS = {
     "enabled",
     "end",
     "end_date",
-    "endpoint",
     "ends_at",
     "energy",
     "energy_kwh_m2",
@@ -158,10 +156,6 @@ CUSTOMER_FIELDS = {
     "health",
     "hidden_by_departure",
     "hide_recipients",
-    "history_local_time",
-    "history_requests_reserved_per_day",
-    "history_retry_minutes",
-    "history_retry_until_local",
     "hours",
     "hourly_mae_mwh",
     "id",
@@ -275,7 +269,6 @@ CUSTOMER_FIELDS = {
     "quality",
     "quality_flags",
     "reason",
-    "recent_jobs",
     "recipient_count",
     "recipient_limit",
     "recipient_limit_exceeded",
@@ -291,12 +284,10 @@ CUSTOMER_FIELDS = {
     "reminder",
     "request_id",
     "requested_days",
-    "requests_today",
     "resolution_minutes",
     "result",
     "results",
     "retry_after",
-    "retry_until",
     "review_fingerprint",
     "review_reason",
     "reviewed_at",
@@ -597,27 +588,26 @@ def test_production_history_returns_customer_source_text_unchanged(
 
 
 @pytest.mark.django_db(transaction=True)
-def test_collection_schedule_reports_only_the_plants_own_collection() -> None:
+def test_update_times_and_reminder_settings_ignore_the_request_ledger(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     system = make_system(approved=True)
     client = Client()
     client.force_login(system.member)
-    path = f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}/collection-schedule/"
-    before = client.get(path).json()
+    prefix = f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}"
+    paths = [f"{prefix}/collection-schedule/", f"{prefix}/reminders/"]
     now = timezone.now()
+    monkeypatch.setattr(timezone, "now", lambda: now)
+    before = [client.get(path) for path in paths]
     RequestAttempt.objects.create(
         provider_account=system.account,
+        binding=system.binding,
         utc_day=now.astimezone(UTC).date(),
         created_at=now,
         purpose="forecast",
         outcome="succeeded",
     )
-    after = client.get(path).json()
-    assert {**after, "effective_from": None} == {**before, "effective_from": None}
-    assert not {
-        "daily_request_limit",
-        "used_today",
-        "remaining_today",
-        "quota_utc_day",
-        "requests_by_outcome",
-    } & set(after)
-    assert set(after) >= {"recent_jobs", "last_success_at", "next_collection_at"}
+    after = [client.get(path) for path in paths]
+
+    assert [response.status_code for response in (*before, *after)] == [200] * 4
+    assert [response.content for response in after] == [response.content for response in before]

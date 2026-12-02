@@ -1,12 +1,15 @@
 from datetime import timedelta
 
 import pytest
+from django.contrib.auth.models import User
 from django.core import mail
 from django.core.mail import EmailMessage, EmailMultiAlternatives
 from django.db import IntegrityError, connection, transaction
 from django.db.models import ProtectedError
+from django.test import Client
 from django.test.utils import CaptureQueriesContext
 
+from pyracast.accounts.models import Membership, WorkspaceRole
 from pyracast.mail.errors import NotSentError
 from pyracast.notifications.jobs import process_notification
 from pyracast.notifications.models import NotificationDelivery
@@ -30,7 +33,7 @@ def test_delivery_records_and_protects_its_tomorrow_issue(
 ) -> None:
     system, plant, delivery, facts = method_email
     publish(system, plant, TOMORROW)
-    issued = issue(facts, TOMORROW, SLOT - timedelta(hours=2), 70)
+    issued = issue(facts, TOMORROW, SLOT - timedelta(hours=2), 70, delay=timedelta(minutes=2))
     assert prepare_delivery(delivery, SLOT)
     delivery.refresh_from_db()
     assert delivery.method_issue_id == issued.pk
@@ -51,10 +54,10 @@ def test_delivery_records_and_protects_its_tomorrow_issue(
 
     with CaptureQueriesContext(connection) as queries:
         (history,) = reminder_overview(delivery.schedule, SLOT, administrator=True).deliveries
-    assert history.collected_at == issued.issued_at
+    assert history.collected_at == issued.slot_at
     assert history.source_age_seconds == 7200
     assert history.forecast_complete is True
-    assert any('"plants_methodissue"."issued_at"' in query["sql"] for query in queries)
+    assert any('"plants_methodissue"."slot_at"' in query["sql"] for query in queries)
     assert not any(
         column in query["sql"]
         for query in queries
@@ -120,9 +123,11 @@ def test_first_render_failure_sends_an_unavailable_notice_without_a_forecast_sou
     assert not notice.attachments
 
 
-def test_render_failure_on_retry_keeps_the_frozen_method_issue(
+@pytest.mark.parametrize("role", [WorkspaceRole.ADMIN, WorkspaceRole.VIEWER])
+def test_retry_that_sends_an_unavailable_notice_keeps_the_issue_and_omits_its_time(
     method_email: tuple[System, Plant, NotificationDelivery, PlantMethodFacts],
     monkeypatch: pytest.MonkeyPatch,
+    role: WorkspaceRole,
 ) -> None:
     system, plant, delivery, facts = method_email
     publish(system, plant, TOMORROW)
@@ -147,3 +152,16 @@ def test_render_failure_on_retry_keeps_the_frozen_method_issue(
     (notice,) = mail.outbox
     assert "This email contains no figures." in notice.body
     assert not notice.attachments
+
+    actor = system.member
+    if role == WorkspaceRole.VIEWER:
+        actor = User.objects.create(username="viewer")
+        Membership.objects.create(tenant=system.tenant, user=actor, role=role)
+    client = Client()
+    client.force_login(actor)
+    response = client.get(f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}/reminders/")
+    assert response.status_code == 200, response.content
+    (row,) = response.json()["deliveries"]
+    assert row["id"] == delivery.pk
+    assert row["forecast_status"] == "unavailable"
+    assert (row["collected_at"], row["source_age_seconds"], row["stale"]) == (None, None, False)

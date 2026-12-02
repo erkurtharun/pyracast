@@ -6,9 +6,9 @@ from rest_framework import serializers
 
 from pyracast.accounts.models import Language
 from pyracast.api.serializers import InputSerializer
-from pyracast.connections.models import MAX_DAILY_QUOTA
 from pyracast.notifications.models import (
     MAX_RECIPIENT_LIMIT,
+    MAX_REMINDER_TIMES,
     NotificationDeliveryError,
     NotificationDeliveryStatus,
     PreparedMessageKind,
@@ -81,7 +81,7 @@ class ReminderInput(InputSerializer):
     )
     times = serializers.ListField(
         child=serializers.RegexField(r"^(?:[01][0-9]|2[0-3]):[0-5][0-9]$"),
-        max_length=MAX_DAILY_QUOTA,
+        max_length=MAX_REMINDER_TIMES,
     )
     expected_revision = serializers.IntegerField(min_value=0)
     hide_recipients = serializers.BooleanField(required=False)
@@ -194,7 +194,7 @@ class ReminderOutput(serializers.Serializer[ReminderOverview]):
     recipient_count = serializers.IntegerField()
     workspace_member_count = serializers.IntegerField()
     recipient_limit_exceeded = serializers.BooleanField()
-    daily_reminder_limit = serializers.IntegerField(allow_null=True)
+    daily_reminder_limit = serializers.IntegerField()
     addresses = ReminderAddressesOutput(allow_null=True)
     deliveries = ReminderDeliveryOutput(many=True)
 

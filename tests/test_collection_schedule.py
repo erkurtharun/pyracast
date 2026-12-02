@@ -13,7 +13,7 @@ from rest_framework.test import APIClient
 
 from pyracast.accounts.models import Membership, Tenant
 from pyracast.connections.contracts import ProviderData, ProviderError
-from pyracast.connections.models import MAX_DAILY_QUOTA, ProviderAccount, SiteBinding
+from pyracast.connections.models import ProviderAccount, SiteBinding
 from pyracast.forecasts.jobs.claim import Failure, claim, retry
 from pyracast.forecasts.jobs.collect import persist_snapshot
 from pyracast.forecasts.models import (
@@ -24,7 +24,7 @@ from pyracast.forecasts.models import (
     ForecastSnapshot,
     RequestAttempt,
 )
-from pyracast.forecasts.schedule import configure_schedule, get_schedule, schedule_payload
+from pyracast.forecasts.schedule import configure_schedule, get_schedule
 from pyracast.forecasts.scheduler import enqueue_due
 from pyracast.forecasts.validation import validate_binding
 from pyracast.irradiance import local_day_bounds
@@ -206,16 +206,11 @@ def test_solcast_actuals_requests_only_required_bounded_lookback(days: int, hour
     assert data.issued_at is None
 
 
-def test_schedule_configuration_quota_and_effective_boundary() -> None:
+def test_schedule_configuration_and_effective_boundary() -> None:
     system = make_system(approved=True)
     default = get_schedule(system.tenant.pk, system.region.pk, NOW)
     assert not CollectionSchedule.objects.exists()
     assert default.times == ["16:00"]
-    payload = schedule_payload(default, NOW)
-    assert payload["max_forecast_times"] == 9
-    assert payload["history_local_time"] == "00:00"
-    assert payload["history_retry_until_local"] == "09:00"
-    assert payload["history_retry_minutes"] == 30
     configured = configure_schedule(
         system.member,
         system.tenant.pk,
@@ -386,9 +381,6 @@ def test_schedule_keeps_intent_before_approval_and_requires_membership_and_aware
     Membership.objects.create(user=system.member, tenant=other)
     with pytest.raises(Region.DoesNotExist):
         get_schedule(other.pk, system.region.pk, NOW)
-    default = get_schedule(system.tenant.pk, system.region.pk, NOW)
-    assert schedule_payload(default, NOW)["recent_jobs"] == []
-    assert schedule_payload(default, NOW)["next_collection_at"] is None
     assert (
         configure_schedule(
             system.member, system.tenant.pk, system.region.pk, enabled=False, times=[], now=NOW
@@ -420,7 +412,7 @@ def test_collection_intent_saved_before_approval_collects_after_it(
     }
 
 
-def test_disabling_keeps_clocks_beyond_a_lowered_quota() -> None:
+def test_pausing_and_resuming_keep_times_independent_of_quota() -> None:
     system = make_system(approved=True)
     times = ["09:00", "16:00"]
     configure_schedule(
@@ -431,10 +423,10 @@ def test_disabling_keeps_clocks_beyond_a_lowered_quota() -> None:
         system.member, system.tenant.pk, system.region.pk, enabled=False, times=times, now=NOW
     )
     assert (paused.enabled, paused.times) == (False, times)
-    with pytest.raises(ValidationError):
-        configure_schedule(
-            system.member, system.tenant.pk, system.region.pk, enabled=True, times=times, now=NOW
-        )
+    resumed = configure_schedule(
+        system.member, system.tenant.pk, system.region.pk, enabled=True, times=times, now=NOW
+    )
+    assert (resumed.enabled, resumed.times) == (True, times)
 
 
 def test_disabled_or_removed_collection_time_cancels_unstarted_job() -> None:
@@ -523,7 +515,7 @@ def test_schedule_api_reads_updates_and_scopes_tenant() -> None:
     assert response.json()["times"] == ["16:00"]
     response = client.put(url, {"enabled": True, "times": ["09:00", "16:00"]}, format="json")
     assert response.status_code == 200
-    assert response.json()["history_requests_reserved_per_day"] == 1
+    assert response.json()["max_forecast_times"] == 9
     assert client.put(url, {"enabled": True, "times": ["25:00"]}, format="json").status_code == 400
     outsider = User.objects.create(username="outsider")
     client.force_authenticate(outsider)
@@ -619,7 +611,7 @@ def test_reconfigured_first_slot_reschedules_cancelled_unacquired_history() -> N
     assert RequestAttempt.objects.filter(job=history).count() == 1
 
 
-def test_collection_api_rejects_unknown_fields_and_accepts_account_bound_schedule() -> None:
+def test_collection_api_rejects_unknown_fields_and_accepts_nine_times() -> None:
     system = make_system(approved=True)
     client = APIClient()
     client.force_authenticate(system.member)
@@ -629,16 +621,15 @@ def test_collection_api_rejects_unknown_fields_and_accepts_account_bound_schedul
     )
     assert response.status_code == 400
     assert not CollectionSchedule.objects.exists()
-    ProviderAccount.objects.filter(pk=system.account.pk).update(daily_quota=MAX_DAILY_QUOTA)
-    times = [f"{hour:02}:00" for hour in range(MAX_DAILY_QUOTA - 1)]
+    times = [f"{hour:02}:00" for hour in range(9)]
     response = client.put(url, {"enabled": True, "times": times}, format="json")
     assert response.status_code == 200
     assert response.json()["times"] == times
-    assert response.json()["max_forecast_times"] == MAX_DAILY_QUOTA - 1
+    assert response.json()["max_forecast_times"] == 9
     assert (
         client.put(
             url,
-            {"enabled": True, "times": [f"{hour:02}:00" for hour in range(MAX_DAILY_QUOTA)]},
+            {"enabled": True, "times": [f"{hour:02}:00" for hour in range(10)]},
             format="json",
         ).status_code
         == 400

@@ -904,20 +904,10 @@ export interface components {
             | "scaled_estimated_actuals";
         /**
          * @description * `not_approved` - Not approved
-         *     * `not_validated` - Not validated
-         *     * `binding_not_current` - Binding not current
          *     * `schedule_disabled` - Schedule disabled
-         *     * `quota_too_low` - Quota too low for forecasts
-         *     * `provider_unavailable` - Provider unavailable
          * @enum {string}
          */
-        CollectionInactiveReasonEnum:
-            | "not_approved"
-            | "not_validated"
-            | "binding_not_current"
-            | "schedule_disabled"
-            | "quota_too_low"
-            | "provider_unavailable";
+        CollectionInactiveReasonEnum: "not_approved" | "schedule_disabled";
         /**
          * @description * `history_window_closed` - History window closed
          *     * `attempts_exhausted` - Attempts exhausted
@@ -976,21 +966,6 @@ export interface components {
             | "calculation_failure"
             | "lock_contention"
             | "publication_failure";
-        CollectionJobOutput: {
-            id: number;
-            endpoint: components["schemas"]["CollectionEndpointEnum"];
-            status: components["schemas"]["CollectionJobStatusEnum"];
-            /** Format: date-time */
-            scheduled_for: string;
-            /** Format: date-time */
-            available_at: string;
-            /** Format: date-time */
-            retry_until: string | null;
-            attempts: number;
-            last_error:
-                | components["schemas"]["CollectionJobErrorEnum"]
-                | components["schemas"]["BlankEnum"];
-        };
         /**
          * @description * `pending` - Pending
          *     * `running` - Running
@@ -1019,30 +994,19 @@ export interface components {
                       | components["schemas"]["NullEnum"]
                   )
                 | null;
-            requests_today: number;
             /** Format: date-time */
             last_success_at: string | null;
             /** Format: date-time */
             next_collection_at: string | null;
-            recent_jobs: components["schemas"]["CollectionJobOutput"][];
-            history_requests_reserved_per_day: number;
-            history_local_time: string;
-            history_retry_until_local: string;
-            history_retry_minutes: number;
             max_forecast_times: number;
         };
         /**
          * @description * `collecting` - Collecting
          *     * `waiting_for_approval` - Waiting for approval
          *     * `paused` - Paused
-         *     * `provider_attention` - Waiting for the provider
          * @enum {string}
          */
-        CollectionStateEnum:
-            | "collecting"
-            | "waiting_for_approval"
-            | "paused"
-            | "provider_attention";
+        CollectionStateEnum: "collecting" | "waiting_for_approval" | "paused";
         ConfigurationOutput: {
             readonly id: number;
             /** Technical details revision */
@@ -1383,7 +1347,6 @@ export interface components {
          *     * `reminder_schedule_changed` - Reminder Schedule Changed
          *     * `reminder_disclosure_changed` - Reminder Disclosure Changed
          *     * `plant_not_approved` - Plant Not Approved
-         *     * `provider_account_unavailable` - Provider Account Unavailable
          *     * `configuration_changed` - Configuration Changed
          *     * `production_source_changed` - Production Source Changed
          *     * `outage_history_changed` - Outage History Changed
@@ -1470,7 +1433,6 @@ export interface components {
             | "reminder_schedule_changed"
             | "reminder_disclosure_changed"
             | "plant_not_approved"
-            | "provider_account_unavailable"
             | "configuration_changed"
             | "production_source_changed"
             | "outage_history_changed"
@@ -2881,7 +2843,7 @@ export interface components {
             recipient_count: number;
             workspace_member_count: number;
             recipient_limit_exceeded: boolean;
-            daily_reminder_limit: number | null;
+            daily_reminder_limit: number;
             addresses: components["schemas"]["ReminderAddressesOutput"] | null;
             deliveries: components["schemas"]["ReminderDeliveryOutput"][];
         };
@@ -2898,7 +2860,7 @@ export interface components {
             recipient_count: number;
             workspace_member_count: number;
             recipient_limit_exceeded: boolean;
-            daily_reminder_limit: number | null;
+            daily_reminder_limit: number;
             addresses: components["schemas"]["ReminderAddressesOutput"] | null;
             deliveries: components["schemas"]["ReminderDeliveryOutput"][];
             disclosure: string;
@@ -2907,7 +2869,6 @@ export interface components {
          * @description * `sending` - Sending
          *     * `paused_by_user` - Paused
          *     * `waiting_for_approval` - Waiting for approval
-         *     * `provider_attention` - Provider account needs attention
          *     * `no_recipients` - No recipients
          *     * `invalid_recipient` - Invalid recipient
          *     * `over_recipient_limit` - Over the recipient limit
@@ -2917,7 +2878,6 @@ export interface components {
             | "sending"
             | "paused_by_user"
             | "waiting_for_approval"
-            | "provider_attention"
             | "no_recipients"
             | "invalid_recipient"
             | "over_recipient_limit";
