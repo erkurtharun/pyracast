@@ -7,6 +7,45 @@ Workspace members can read a plant's forecast update schedule in Settings. Works
 - `GET|PUT /api/tenants/{t}/regions/{r}/collection-schedule/` uses `plants.schedule_views.CollectionScheduleView`. GET reads the saved schedule or the virtual default. PUT saves through `forecasts.schedule.configure_schedule`. Both serialize `plants.update_times.update_times`.
 - The "Forecast update times" panel (`?view=collection`) polls every 30 seconds. It shows the state, "Last update" and "Next planned update". The form is read-only for workspace members who do not administer the workspace. Saving times while the automatic update switch is disabled preserves its saved setting.
 
+## Sequence
+
+```mermaid
+sequenceDiagram
+    participant U as Forecast update times
+    participant V as Route policy and view
+    participant S as Schedule
+    participant D as PostgreSQL
+    U->>V: "GET on mount and every 30 s"
+    V->>V: "Check session and workspace membership (401 or 403)"
+    V->>S: "get_schedule"
+    S->>D: "Read active tenant region, approved binding and saved schedule"
+    alt "Region missing, trashed or in another tenant"
+        V-->>U: "404"
+    else "Active region found"
+        V->>D: "update_times reads plant and last issued forecast"
+        V-->>U: "200 with saved schedule or virtual default if no row exists"
+    end
+    U->>V: "PUT on Save"
+    V->>V: "Check session (401), workspace administrator and CSRF (403)"
+    V->>V: "Validate input shape and field limits (400 invalid_request)"
+    V->>S: "configure_schedule"
+    S->>D: "Begin transaction, lock tenant, recheck administrator, then lock active region and read approved binding"
+    alt "Administrator access lost or active tenant region missing"
+        S->>D: "Roll back"
+        V-->>U: "403 or 404"
+    else "Duplicate times, more than nine, invalid HH:MM or enabled without times"
+        S->>D: "Roll back"
+        V-->>U: "400 invalid_request"
+    else "Valid schedule"
+        opt "Enabled flag or sorted times changed, or no saved row"
+            S->>D: "Upsert schedule, mark non-matching unclaimed jobs stale and record collection_schedule_updated"
+        end
+        S->>D: "Commit, with no writes if unchanged"
+        V->>D: "update_times uses the region read under lock and reads plant and last issued forecast"
+        V-->>U: "200 with update status"
+    end
+```
+
 ## Response
 
 The nine fields are `enabled`, `times`, `timezone`, `effective_from`, `state`, `inactive_reason`, `last_success_at`, `next_collection_at` and `max_forecast_times`.
