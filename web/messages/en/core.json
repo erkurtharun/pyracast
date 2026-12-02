@@ -446,6 +446,12 @@
             "mail_preparation_failed": "Pyracast could not send the email.",
             "mail_outcome_uncertain": "Ask a recipient whether it arrived."
         },
+        "PreparedMessageKind": {
+            "current": "Forecast",
+            "saved_complete": "Newer forecast data was not available.",
+            "saved_partial": "Data is missing for some hours.",
+            "unavailable": "No forecast data."
+        },
         "WorkspaceRole": {
             "admin": "Workspace administrator",
             "viewer": "Member"

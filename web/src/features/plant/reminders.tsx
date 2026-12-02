@@ -135,11 +135,6 @@ function DeliveryHistory({
     const label = useLabel();
     const time = (value: string | null | undefined) =>
         format.time(value, timezone);
-    const forecastNotes = {
-        saved_complete: t("newerForecastUnavailable"),
-        saved_partial: t("forecastHoursMissing"),
-        unavailable: t("forecastDataUnavailable"),
-    };
     return (
         <details className="panel">
             <summary>{t("recentDeliveries")}</summary>
@@ -178,11 +173,10 @@ function DeliveryHistory({
                                             row.forecast_status !==
                                                 "current" && (
                                                 <div className="fine">
-                                                    {
-                                                        forecastNotes[
-                                                            row.forecast_status
-                                                        ]
-                                                    }
+                                                    {label(
+                                                        "PreparedMessageKind",
+                                                        row.forecast_status,
+                                                    )}
                                                 </div>
                                             )}
                                     </td>

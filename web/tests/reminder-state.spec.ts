@@ -190,19 +190,15 @@ for (const role of ["admin", "viewer"] as const) {
                     ? "Newer forecast data was not available."
                     : "Daha yeni tahmin verisi alınamadı.";
 
-            await expect
-                .soft(savedRow.getByText(sentence, { exact: true }))
-                .toHaveCount(1);
+            await expect(
+                savedRow.getByText(sentence, { exact: true }),
+            ).toHaveCount(1);
             await expect(savedRow.getByRole("cell").nth(2)).toContainText(
                 sentence,
             );
-            await expect
-                .soft(savedRow.getByRole("cell").nth(3))
-                .toHaveText(
-                    language === "en"
-                        ? "1 Jan 2026, 07:50"
-                        : "1 Ocak 2026, 07:50",
-                );
+            await expect(savedRow.getByRole("cell").nth(3)).toHaveText(
+                language === "en" ? "1 Jan 2026, 07:50" : "1 Ocak 2026, 07:50",
+            );
             await expect(rows.nth(2).getByRole("cell").nth(2)).toHaveText(
                 language === "en" ? "Sent" : "Gönderildi",
             );
