@@ -291,6 +291,7 @@ for (const returnToRefused of [false, true]) {
             const newerNavigation = Promise.withResolvers<void>();
             const releaseNavigation = Promise.withResolvers<void>();
             const unexpected: string[] = [];
+            let refusalShown = false;
             const message = "Choose one of this range's forecast times.";
             await page.route(
                 (url) =>
@@ -302,7 +303,7 @@ for (const returnToRefused of [false, true]) {
                         newerNavigation.resolve();
                         await releaseNavigation.promise;
                     } else if (
-                        !returnToRefused &&
+                        !(returnToRefused && refusalShown) &&
                         !url.searchParams.has("time")
                     ) {
                         unexpected.push(url.search);
@@ -351,6 +352,7 @@ for (const returnToRefused of [false, true]) {
                     page.getByRole("alert").filter({ hasText: message }),
                 ).toBeVisible();
                 if (returnToRefused) {
+                    refusalShown = true;
                     await expect(page).toHaveURL(/time=09%3A50$/);
                     await time.selectOption("09:50");
                 }

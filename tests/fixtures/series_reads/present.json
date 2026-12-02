@@ -110,7 +110,8 @@
     "options":[
      {
       "forecast_id":"forecast--1",
-      "fetched_at":"2026-11-07T09:00:00Z"
+      "fetched_at":"2026-11-07T09:00:00Z",
+      "slot_at":null
      }
     ]
    },
@@ -645,7 +646,8 @@
     "options":[
      {
       "forecast_id":"forecast--1",
-      "fetched_at":"2026-11-07T09:00:00Z"
+      "fetched_at":"2026-11-07T09:00:00Z",
+      "slot_at":null
      }
     ]
    },
@@ -1180,7 +1182,8 @@
     "options":[
      {
       "forecast_id":"forecast--1",
-      "fetched_at":"2026-11-07T09:00:00Z"
+      "fetched_at":"2026-11-07T09:00:00Z",
+      "slot_at":null
      }
     ]
    },
@@ -1499,7 +1502,8 @@
     "options":[
      {
       "forecast_id":"forecast--1",
-      "fetched_at":"2026-11-07T09:00:00Z"
+      "fetched_at":"2026-11-07T09:00:00Z",
+      "slot_at":null
      }
     ]
    },
@@ -1818,7 +1822,8 @@
     "options":[
      {
       "forecast_id":"forecast-0",
-      "fetched_at":"2026-11-08T09:00:00Z"
+      "fetched_at":"2026-11-08T09:00:00Z",
+      "slot_at":null
      }
     ]
    },
@@ -4871,7 +4876,8 @@
     "options":[
      {
       "forecast_id":"forecast-0",
-      "fetched_at":"2026-11-08T09:00:00Z"
+      "fetched_at":"2026-11-08T09:00:00Z",
+      "slot_at":null
      }
     ]
    },
@@ -7348,7 +7354,8 @@
     "options":[
      {
       "forecast_id":"forecast-1",
-      "fetched_at":"2026-11-09T01:00:00Z"
+      "fetched_at":"2026-11-09T01:00:00Z",
+      "slot_at":null
      }
     ]
    },
@@ -10401,7 +10408,8 @@
     "options":[
      {
       "forecast_id":"forecast-1",
-      "fetched_at":"2026-11-09T01:00:00Z"
+      "fetched_at":"2026-11-09T01:00:00Z",
+      "slot_at":null
      }
     ]
    },
@@ -12878,7 +12886,8 @@
     "options":[
      {
       "forecast_id":"forecast-2",
-      "fetched_at":"2026-11-09T01:00:00Z"
+      "fetched_at":"2026-11-09T01:00:00Z",
+      "slot_at":null
      }
     ]
    },
@@ -15931,7 +15940,8 @@
     "options":[
      {
       "forecast_id":"forecast-2",
-      "fetched_at":"2026-11-09T01:00:00Z"
+      "fetched_at":"2026-11-09T01:00:00Z",
+      "slot_at":null
      }
     ]
    },
@@ -18408,7 +18418,8 @@
     "options":[
      {
       "forecast_id":"forecast-1",
-      "fetched_at":"2026-11-09T01:00:00Z"
+      "fetched_at":"2026-11-09T01:00:00Z",
+      "slot_at":null
      }
     ]
    },
@@ -18718,6 +18729,7 @@
   "plant_id":"plant",
   "name":"Plant",
   "today":"2026-11-09",
+  "timezone":"Europe/Istanbul",
   "forecast":[
    {
     "date":"2026-11-02",
@@ -21277,6 +21289,8 @@
    "end_date":"2026-11-08",
    "evaluated_at":"2026-11-09T13:00:00Z",
    "data_source":"forecast",
+   "forecast_times":[],
+   "forecast_time":null,
    "requested_days":10,
    "matched_days":2,
    "relative_error":0.19166666666666668,
@@ -21289,6 +21303,7 @@
      "reason":"incomplete_or_invalid_day",
      "forecast_id":null,
      "calibration_id":null,
+     "rule":null,
      "measured_energy_mwh":null,
      "predicted_energy_mwh":null,
      "error_mwh":null,
@@ -21300,6 +21315,7 @@
      "reason":"incomplete_or_invalid_day",
      "forecast_id":null,
      "calibration_id":null,
+     "rule":null,
      "measured_energy_mwh":null,
      "predicted_energy_mwh":null,
      "error_mwh":null,
@@ -21311,6 +21327,7 @@
      "reason":"forecast_not_available",
      "forecast_id":null,
      "calibration_id":null,
+     "rule":null,
      "measured_energy_mwh":624.0,
      "predicted_energy_mwh":null,
      "error_mwh":null,
@@ -21322,6 +21339,7 @@
      "reason":"incomplete_or_invalid_day",
      "forecast_id":null,
      "calibration_id":null,
+     "rule":null,
      "measured_energy_mwh":null,
      "predicted_energy_mwh":null,
      "error_mwh":null,
@@ -21333,6 +21351,7 @@
      "reason":"incomplete_or_invalid_day",
      "forecast_id":null,
      "calibration_id":null,
+     "rule":null,
      "measured_energy_mwh":null,
      "predicted_energy_mwh":null,
      "error_mwh":null,
@@ -21344,6 +21363,7 @@
      "reason":"incomplete_or_invalid_day",
      "forecast_id":null,
      "calibration_id":null,
+     "rule":null,
      "measured_energy_mwh":null,
      "predicted_energy_mwh":null,
      "error_mwh":null,
@@ -21355,6 +21375,7 @@
      "reason":"forecast_not_available",
      "forecast_id":null,
      "calibration_id":null,
+     "rule":null,
      "measured_energy_mwh":480.0,
      "predicted_energy_mwh":null,
      "error_mwh":null,
@@ -21366,6 +21387,7 @@
      "reason":"forecast_not_available",
      "forecast_id":null,
      "calibration_id":null,
+     "rule":null,
      "measured_energy_mwh":480.0,
      "predicted_energy_mwh":null,
      "error_mwh":null,
@@ -21377,6 +21399,7 @@
      "reason":null,
      "forecast_id":"forecast--2",
      "calibration_id":null,
+     "rule":"closest_to_production",
      "measured_energy_mwh":480.0,
      "predicted_energy_mwh":572.0,
      "error_mwh":92.0,
@@ -21388,6 +21411,7 @@
      "reason":null,
      "forecast_id":"forecast--1",
      "calibration_id":null,
+     "rule":"closest_to_production",
      "measured_energy_mwh":480.0,
      "predicted_energy_mwh":572.0,
      "error_mwh":92.0,
@@ -21403,6 +21427,8 @@
    "end_date":"2026-11-08",
    "evaluated_at":"2026-11-09T13:00:00Z",
    "data_source":"satellite",
+   "forecast_times":[],
+   "forecast_time":null,
    "requested_days":10,
    "matched_days":1,
    "relative_error":0.4041666666666667,
@@ -21415,6 +21441,7 @@
      "reason":"incomplete_or_invalid_day",
      "forecast_id":null,
      "calibration_id":null,
+     "rule":null,
      "measured_energy_mwh":null,
      "predicted_energy_mwh":null,
      "error_mwh":null,
@@ -21426,6 +21453,7 @@
      "reason":"incomplete_or_invalid_day",
      "forecast_id":null,
      "calibration_id":null,
+     "rule":null,
      "measured_energy_mwh":null,
      "predicted_energy_mwh":null,
      "error_mwh":null,
@@ -21437,6 +21465,7 @@
      "reason":"estimated_actuals_not_available",
      "forecast_id":null,
      "calibration_id":null,
+     "rule":null,
      "measured_energy_mwh":624.0,
      "predicted_energy_mwh":null,
      "error_mwh":null,
@@ -21448,6 +21477,7 @@
      "reason":"incomplete_or_invalid_day",
      "forecast_id":null,
      "calibration_id":null,
+     "rule":null,
      "measured_energy_mwh":null,
      "predicted_energy_mwh":null,
      "error_mwh":null,
@@ -21459,6 +21489,7 @@
      "reason":"incomplete_or_invalid_day",
      "forecast_id":null,
      "calibration_id":null,
+     "rule":null,
      "measured_energy_mwh":null,
      "predicted_energy_mwh":null,
      "error_mwh":null,
@@ -21470,6 +21501,7 @@
      "reason":"incomplete_or_invalid_day",
      "forecast_id":null,
      "calibration_id":null,
+     "rule":null,
      "measured_energy_mwh":null,
      "predicted_energy_mwh":null,
      "error_mwh":null,
@@ -21481,6 +21513,7 @@
      "reason":"estimated_actuals_not_available",
      "forecast_id":null,
      "calibration_id":null,
+     "rule":null,
      "measured_energy_mwh":480.0,
      "predicted_energy_mwh":null,
      "error_mwh":null,
@@ -21492,6 +21525,7 @@
      "reason":"estimated_actuals_not_available",
      "forecast_id":null,
      "calibration_id":null,
+     "rule":null,
      "measured_energy_mwh":480.0,
      "predicted_energy_mwh":null,
      "error_mwh":null,
@@ -21503,6 +21537,7 @@
      "reason":"estimated_actuals_not_available",
      "forecast_id":null,
      "calibration_id":null,
+     "rule":null,
      "measured_energy_mwh":480.0,
      "predicted_energy_mwh":null,
      "error_mwh":null,
@@ -21514,6 +21549,7 @@
      "reason":null,
      "forecast_id":null,
      "calibration_id":"calibration",
+     "rule":null,
      "measured_energy_mwh":480.0,
      "predicted_energy_mwh":286.0,
      "error_mwh":-194.0,

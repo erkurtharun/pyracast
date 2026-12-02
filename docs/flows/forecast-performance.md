@@ -107,7 +107,7 @@ sequenceDiagram
 - A figure source is a saved forecast with its calibration ID, an issue, or a satellite figure with its calibration ID. A method figure carries `issue` and null `forecast_id` and `calibration_id`.
 - `production_comparison` uses up to six queries for forecasts on Solcast and up to eight for a range on the method. Publication, eligible issue summaries and picked issues each take at most one query for the range. Satellite takes up to ten queries. The calibration identity evidence is scoped to its pinned IDs, configuration, source kinds and the plant's EPİAŞ connection.
 - The heading shows "Closest to actual of recent forecasts" when every compared day was picked by `closest_to_production`. The table and CSV use the scored issue's update slot.
-- The frontend derives the request from the address and caches results per request. While navigation still targets the refused address, a refused time clears that choice and a refused range clears both dates and the time. Loading retains the last offered times and shows a status line. Download uses the shown answer.
+- The frontend derives the request from the address and caches results per request. Once navigation settles on the refused address, a refused time clears that choice and a refused range clears both dates and the time. Loading retains the last offered times and shows a status line. Download uses the shown answer.
 
 ## Tests
 
