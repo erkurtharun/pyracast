@@ -116,6 +116,31 @@ const collecting = {
     },
 };
 
+test("changing a time while approval is pending keeps automatic updates enabled", async ({
+    page,
+}) => {
+    const data = schedule({
+        state: "waiting_for_approval",
+        inactive_reason: "not_approved",
+        next_collection_at: null,
+    });
+    await openCollection(page, "en", data, "pending");
+    await expect(
+        page.getByRole("checkbox", { name: "Update forecasts automatically" }),
+    ).toBeChecked();
+    const submitted = page.waitForRequest(
+        (request) =>
+            request.url().endsWith("/collection-schedule/") &&
+            request.method() === "PUT",
+    );
+    await page.getByLabel("Update time 1", { exact: true }).fill("08:50");
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    expect((await submitted).postDataJSON()).toEqual({
+        enabled: true,
+        times: ["08:50"],
+    });
+});
+
 for (const language of ["en", "tr"] as const)
     test(`a collecting plant shows its state and next planned update without request counts, job log or daily satellite line (${language})`, async ({
         page,
@@ -133,36 +158,6 @@ for (const language of ["en", "tr"] as const)
         for (const text of names.absent)
             await expect(page.getByText(text)).toHaveCount(0);
     });
-
-test("saving an update time for a plant awaiting approval keeps automatic updates on", async ({
-    page,
-}) => {
-    await openCollection(
-        page,
-        "en",
-        schedule({
-            state: "waiting_for_approval",
-            inactive_reason: "not_approved",
-            next_collection_at: null,
-        }),
-        "pending",
-    );
-
-    const enabled = page.getByLabel("Update forecasts automatically");
-    await expect(enabled).toBeDisabled();
-    await expect(enabled).toBeChecked();
-    await page.getByLabel("Update time 1", { exact: true }).fill("17:30");
-    const outgoing = page.waitForRequest(
-        (request) =>
-            request.method() === "PUT" &&
-            request.url().endsWith("/collection-schedule/"),
-    );
-    await page.getByRole("button", { name: "Save", exact: true }).click();
-    expect((await outgoing).postDataJSON()).toEqual({
-        enabled: true,
-        times: ["17:30"],
-    });
-});
 
 const lastUpdate = {
     en: {

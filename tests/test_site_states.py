@@ -54,12 +54,12 @@ def test_an_approved_plant_with_a_current_connection_needs_no_attention(
     assert _states(system, system.region) == (None, None)
 
 
-def test_an_approved_plant_whose_connection_stopped_is_marked_and_read_only(
+def test_an_approved_plant_can_be_read_only_without_needing_attention(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     system, plant = make_plant(monkeypatch)
-    system.account.credential_revision += 1
-    system.account.save(update_fields=("credential_revision",))
+    system.account.enabled = False
+    system.account.save(update_fields=("enabled",))
     with raises_code("plant_edit_blocked"):
         revise_plant(
             system.member,
@@ -69,7 +69,7 @@ def test_an_approved_plant_whose_connection_stopped_is_marked_and_read_only(
             PlantParameters(name="Plant", dc_capacity_mw=140, export_limit_mw=100),
         )
     assert _states(system, system.region) == (
-        "connection_unavailable",
+        None,
         "connection_unavailable",
     )
 
@@ -183,9 +183,10 @@ def test_the_site_list_reads_a_fixed_number_of_statements_at_one_and_ten_times_t
     rows = client.get(url).json()["results"]
     assert len(rows) == 41
     attention = [row["attention"] for row in rows]
-    assert attention.count(None) == 1
-    for reason in ("connection_unavailable", "suspended", "review_rejected", "setup_incomplete"):
-        assert attention.count(reason) == 10
+    assert attention.count(None) == 11
+    assert attention.count("suspended") == 10
+    assert attention.count("review_rejected") == 10
+    assert attention.count("setup_incomplete") == 10
 
 
 def test_a_location_already_in_the_portfolio_names_the_plant_that_holds_it() -> None:
@@ -233,15 +234,15 @@ def _region_in(system: System, state: str, *, with_plant: bool) -> Region:
         ("pending", False, ("setup_incomplete", None)),
         ("approved", True, (None, None)),
         ("approved", False, ("setup_incomplete", None)),
-        ("connection_stopped", True, ("connection_unavailable", "connection_unavailable")),
-        ("connection_stopped", False, ("connection_unavailable", "connection_unavailable")),
+        ("connection_stopped", True, (None, "connection_unavailable")),
+        ("connection_stopped", False, ("setup_incomplete", "connection_unavailable")),
         ("suspended", True, ("suspended", "suspended")),
         ("suspended", False, ("suspended", "suspended")),
         ("rejected", True, ("review_rejected", None)),
         ("rejected", False, ("setup_incomplete", None)),
     ],
 )
-def test_a_block_is_named_before_an_incomplete_setup_and_that_before_a_rejection(
+def test_attention_follows_suspension_setup_and_review_status(
     state: str, with_plant: bool, expected: tuple[str | None, str | None]
 ) -> None:
     system = make_system(approved=state in {"approved", "connection_stopped", "suspended"})

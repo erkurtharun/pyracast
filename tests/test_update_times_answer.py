@@ -29,6 +29,7 @@ from pyracast.regions.review import set_review_status
 from tests.support.domain import NOW, FakeAdapter, System, make_system
 from tests.support.method_email import TODAY, TOMORROW, enroll_reminder, issue
 from tests.support.method_email import method_email as method_email
+from tests.support.plant_operations import make_plant
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -176,6 +177,7 @@ def test_update_times_answer_is_identical_with_and_without_collection_activity(
         ("suspended", "paused", "not_approved", None),
         ("previous-revision", "paused", "not_approved", None),
         ("disabled", "paused", "schedule_disabled", None),
+        ("unenrolled", "paused", "not_approved", None),
         ("enabled", "collecting", None, LATE_UPDATE),
     ],
 )
@@ -186,7 +188,11 @@ def test_update_state_and_next_time_follow_the_plant_and_schedule(
     reason: str | None,
     next_update: datetime | None,
 ) -> None:
-    system = make_system(approved=arrangement != "pending")
+    if arrangement == "unenrolled":
+        system, plant = make_plant(monkeypatch)
+        assert not PlantMethodFacts.objects.filter(plant=plant).exists()
+    else:
+        system = make_system(approved=arrangement != "pending")
     schedule = schedule_for(system)
     region = Region.objects.filter(pk=system.region.pk)
     if arrangement == "suspended":
@@ -196,6 +202,8 @@ def test_update_state_and_next_time_follow_the_plant_and_schedule(
     elif arrangement == "disabled":
         schedule.enabled = False
         schedule.save(update_fields=("enabled",))
+    elif arrangement == "enabled":
+        enroll_reminder(system, monkeypatch)
 
     client = client_for(system.member)
     _, payload = read(system, client, AFTER_FIRST, monkeypatch)

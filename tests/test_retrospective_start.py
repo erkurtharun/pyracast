@@ -40,6 +40,21 @@ pytestmark = pytest.mark.django_db(transaction=True)
 type SqlValue = int | str | date | datetime | UUID | None
 
 
+@pytest.mark.parametrize("fault", ["disabled", "quota-one"])
+def test_past_forecasts_keep_both_update_times_during_provider_faults(
+    monkeypatch: pytest.MonkeyPatch, fault: str
+) -> None:
+    from pyracast.method_forecasts.retrospective import computable_period
+
+    system, plant, _ = retrospective_plant(monkeypatch)
+    changes = {"enabled": False} if fault == "disabled" else {"daily_quota": 1}
+    type(system.account).objects.filter(pk=system.account.pk).update(**changes)
+
+    period = computable_period(plant, NOW)
+    assert period is not None
+    assert period.times == TIMES
+
+
 @pytest.mark.parametrize(
     "boundary",
     ["today", "facts", "job", "live", "same_day", "before_first_light", "retrospective", "history"],

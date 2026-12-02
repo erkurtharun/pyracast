@@ -941,28 +941,69 @@ test("a location request without a browser zone list asks for the zone as text",
     );
 });
 
-test("an approved plant whose connection stopped says so where the portfolio opens it", async ({
-    page,
-}) => {
-    await mockApi(page);
-    await sites(page, [
-        {
-            ...site,
-            attention: "connection_unavailable",
-            edit_blocked_reason: "connection_unavailable",
-        },
-    ]);
-    await page.goto("/app/");
-    const marker =
-        "Needs action: No new forecast data is arriving for this plant. Write to Pyracast: info@pyracast.app";
-    const card = page.getByRole("button", { name: /East array/ });
-    await expect(card).toContainText(marker);
-    await card.click();
-    await expect(page).toHaveURL("/app/w/1/plants/11/forecast/");
-    await expect(
-        page.getByRole("status").filter({ hasText: marker }),
-    ).toBeVisible();
-});
+const blockedSettings = {
+    en: {
+        attention: "Needs action",
+        heading: "Technical details",
+        notice: "The plant's technical details cannot be changed now. Write to Pyracast: info@pyracast.app",
+        anyBlock: /technical details cannot be changed/,
+    },
+    tr: {
+        attention: "İşlem gerekiyor",
+        heading: "Teknik bilgiler",
+        notice: "Santralin teknik bilgileri şu anda değiştirilemez. Pyracast'e yazın: info@pyracast.app",
+        anyBlock: /teknik bilgileri.*değiştirilemez/i,
+    },
+};
+
+for (const language of ["en", "tr"] as const)
+    for (const role of ["administrator", "viewer"] as const)
+        test(`a technical edit restriction is shown only to an administrator (${language}, ${role})`, async ({
+            page,
+        }) => {
+            await page.setViewportSize({ width: 390, height: 844 });
+            const account = await mockApi(page);
+            if (role === "viewer") await asViewer(page);
+            if (language === "tr") {
+                account.current = accountWith({ language_preference: "tr" });
+                await page.route("**/api/session/", (route) =>
+                    route.fulfill({
+                        json: answer("SessionOutput", {
+                            ...sessionIdentity(account.current),
+                            language: "tr",
+                        }),
+                    }),
+                );
+            }
+            await sites(page, [
+                {
+                    ...site,
+                    attention: null,
+                    edit_blocked_reason: "connection_unavailable",
+                },
+            ]);
+            const labels = blockedSettings[language];
+            await page.goto("/app/");
+            const card = page.getByRole("button", { name: /East array/ });
+            await expect(card).toBeVisible();
+            await expect(card).not.toContainText(labels.attention);
+
+            await page.goto("/app/w/1/plants/11/settings/");
+            await expect(
+                page.getByRole("heading", {
+                    name: labels.heading,
+                    exact: true,
+                }),
+            ).toBeVisible();
+            if (role === "administrator")
+                await expect(
+                    page.getByText(labels.notice, { exact: true }),
+                ).toBeVisible();
+            else await expect(page.getByText(labels.anyBlock)).toHaveCount(0);
+            expect(
+                await page.evaluate(() => document.documentElement.scrollWidth),
+            ).toBe(390);
+        });
 
 type Entry = "typed" | "pasted";
 
