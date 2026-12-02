@@ -254,6 +254,14 @@ def test_storage_refuses_a_series_from_a_different_request(
         ("ghi = array_fill(0.0::double precision, ARRAY[72], ARRAY[0])", "ghi"),
         ("""request = '{"params":[["apikey","sentinel"]]}'""", "request"),
         ("sha256 = 'short'", "sha256"),
+        ("version = 0", "version"),
+        (
+            "first_hour = first_hour + interval '1 day', kind = 'fixed_24h', "
+            "run_time = NULL, version = 2, hour_count = 24, ghi = ghi[1:24], "
+            "dni = dni[1:24], dhi = dhi[1:24], temperature_2m = temperature_2m[1:24], "
+            "wind_speed_10m = wind_speed_10m[1:24]",
+            "version",
+        ),
     ],
 )
 def test_postgresql_rejects_invalid_inserted_rows(
@@ -319,13 +327,59 @@ def test_stored_runs_cannot_be_updated_or_deleted(
 
 
 @pytest.mark.django_db(transaction=True)
-def test_concurrent_inserts_report_one_stored_and_one_held(
+def test_named_run_versions_are_stored_as_distinct_immutable_rows(
     single_run: tuple[HistoryItem, ModelSeries],
 ) -> None:
     from pyracast.hosted_weather.models import HostedRun
     from pyracast.hosted_weather.store import store_series
 
+    item, series = single_run
+    assert store_series(item, series, POINT) == "stored"
+    first = HostedRun.objects.get()
+    original = (first.pk, first.sha256, first.fetched_at)
+    acquired = first.fetched_at + timedelta(hours=1)
+    (request,) = series.requests
+    refreshed = replace(series, requests=(replace(request, fetched_at=acquired),))
+
+    assert store_series(item, refreshed, POINT, version=2) == "stored"
+
+    first, second = HostedRun.objects.order_by("version")
+    assert (first.version, second.version) == (1, 2)
+    assert (first.pk, first.sha256, first.fetched_at) == original
+    assert second.pk != first.pk
+    assert second.sha256 == first.sha256
+    assert second.fetched_at == acquired
+
+
+@pytest.mark.django_db
+def test_the_same_run_version_cannot_be_inserted_twice(
+    single_run: tuple[HistoryItem, ModelSeries],
+) -> None:
+    from pyracast.hosted_weather.models import RUN_UNIQUE, HostedRun
+    from pyracast.hosted_weather.store import store_series
+
+    assert store_series(*single_run, POINT) == "stored"
+    original = HostedRun.objects.get()
+    values = {
+        field.attname: getattr(original, field.attname)
+        for field in HostedRun._meta.concrete_fields
+        if not field.primary_key
+    }
+    with pytest.raises(IntegrityError, match=RUN_UNIQUE), transaction.atomic():
+        HostedRun.objects.create(**values)
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("version", [1, 2])
+def test_concurrent_inserts_report_one_stored_and_one_held(
+    single_run: tuple[HistoryItem, ModelSeries], version: int
+) -> None:
+    from pyracast.hosted_weather.models import HostedRun
+    from pyracast.hosted_weather.store import store_series
+
     barrier = Barrier(2, timeout=10)
+    if version == 2:
+        assert store_series(*single_run, POINT) == "stored"
 
     def insert() -> tuple[int, str]:
         try:
@@ -333,7 +387,9 @@ def test_concurrent_inserts_report_one_stored_and_one_held(
                 cursor.execute("SELECT pg_backend_pid()")
                 pid: Any = cursor.fetchone()[0]
             barrier.wait()
-            return pid, store_series(*single_run, POINT)
+            if version == 1:
+                return pid, store_series(*single_run, POINT)
+            return pid, store_series(*single_run, POINT, version=version)
         finally:
             connections.close_all()
 
@@ -341,7 +397,7 @@ def test_concurrent_inserts_report_one_stored_and_one_held(
         results = tuple(executor.map(lambda _: insert(), range(2)))
     assert len({pid for pid, _ in results}) == 2
     assert sorted(state for _, state in results) == ["held", "stored"]
-    assert HostedRun.objects.count() == 1
+    assert HostedRun.objects.count() == version
 
 
 @pytest.mark.django_db

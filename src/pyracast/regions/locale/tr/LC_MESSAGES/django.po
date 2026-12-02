@@ -3480,3 +3480,12 @@ msgstr "Yenile"
 
 msgid "Sign in"
 msgstr "Giriş yap"
+
+msgid "Weather data key refused"
+msgstr "Hava verisi anahtarı reddedildi"
+
+msgid "Forecast updates continue from the weather data already stored. Ask the deployment operator to replace the weather data key."
+msgstr "Tahmin güncellemeleri kayıtlı hava verisiyle sürüyor. Hava verisi anahtarını sistem sorumlusu değiştirmelidir."
+
+msgid "The weather data key was refused at the latest update."
+msgstr "Hava verisi anahtarı son güncellemede reddedildi."

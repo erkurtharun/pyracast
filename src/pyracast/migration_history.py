@@ -27,6 +27,7 @@ HISTORY: tuple[tuple[str, str], ...] = (
     ("forecasts", "0008_shadow_forecast_dispatch_phase"),
     ("forecasts", "0009_retrospective_dispatch_phase"),
     ("hosted_weather", "0001_initial"),
+    ("hosted_weather", "0002_hostedrun_version"),
     ("incidents", "0001_initial"),
     ("incidents", "0002_incident_kind_choices"),
     ("incidents", "0003_schema_naming_convention"),

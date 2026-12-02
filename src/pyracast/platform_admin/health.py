@@ -70,6 +70,15 @@ PRESENTATION: Mapping[str, Presentation] = {
         CONNECTIONS,
         "action",
     ),
+    "weather_key_refused": Presentation(
+        gettext_lazy("Weather data key refused"),
+        gettext_lazy(
+            "Forecast updates continue from the weather data already stored. "
+            "Ask the deployment operator to replace the weather data key."
+        ),
+        PLANTS,
+        "action",
+    ),
     "regions_without_recent_forecasts": Presentation(
         gettext_lazy("Plants without recent forecasts"),
         gettext_lazy("Review the forecast update times and collection settings."),

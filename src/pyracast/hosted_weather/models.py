@@ -10,7 +10,7 @@ from pyracast.openmeteo.series import Model
 
 from .plan import KINDS, LEAD_DAYS
 
-RUN_UNIQUE = "hostedrun_point_model_kind_hour_mode_uniq"
+RUN_UNIQUE = "hostedrun_point_model_kind_hour_mode_version_uniq"
 VALUE_ARRAYS = ("ghi", "dni", "dhi", "temperature_2m", "wind_speed_10m")
 
 
@@ -102,12 +102,20 @@ class HostedRun(models.Model):
     sha256 = models.CharField(
         max_length=64, db_comment="Hex SHA-256 of the canonical weather values and series key."
     )
+    version = models.PositiveSmallIntegerField(
+        default=1, db_comment="Acquisition version in order of storage, starting at one."
+    )
 
     class Meta:
         constraints: ClassVar[list[models.BaseConstraint]] = [
             models.UniqueConstraint(
-                fields=("latitude", "longitude", "model", "kind", "first_hour", "mode"),
+                fields=("latitude", "longitude", "model", "kind", "first_hour", "mode", "version"),
                 name=RUN_UNIQUE,
+            ),
+            models.CheckConstraint(
+                condition=models.Q(version__gte=1)
+                & (models.Q(kind="single_run") | models.Q(version=1)),
+                name="%(class)s_version_chk",
             ),
             models.CheckConstraint(
                 condition=models.Q(model__in=[model.value for model in Model]),

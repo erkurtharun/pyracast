@@ -179,3 +179,62 @@ def test_canonical_json_rejects_unsupported_values() -> None:
 
     with pytest.raises(TypeError, match="object"):
         canonical_json({"unexpected": object()})
+
+
+@pytest.mark.django_db(transaction=True)
+def test_prepare_selects_the_newest_version_at_the_cutoff_or_the_recorded_row(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import httpx
+
+    from pyracast.hosted_weather.models import HostedRun
+    from pyracast.hosted_weather.plan import HistoryItem
+    from pyracast.hosted_weather.store import store_series
+    from pyracast.method_forecasts.inputs import WeatherSite, prepare
+    from pyracast.method_forecasts.runtime import plant_facts
+    from pyracast.openmeteo.access import Mode, access_for
+    from pyracast.openmeteo.fetch import fetch_run
+    from pyracast.openmeteo.series import HourWindow, Model
+    from tests.support.hosted_weather import POINT, recorded_history
+    from tests.support.method_issues import enroll, neutral_plant
+
+    system, plant = neutral_plant(monkeypatch)
+    facts = enroll(system, plant, monkeypatch)
+    site = WeatherSite(plant_facts(system.region, facts), facts, SLOT, Mode.FREE)
+    model = Model.ICON_GLOBAL
+    run = SLOT.replace(hour=0, minute=0)
+    hour = timedelta(hours=1)
+    window = HourWindow(run, run + 72 * hour)
+    item = HistoryItem(model, "single_run", run, window)
+    for version, fetched in enumerate((SLOT - hour, SLOT), 1):
+
+        def acquired_at(at: datetime = fetched) -> datetime:
+            return at
+
+        series = fetch_run(
+            access_for("", production=False),
+            model,
+            POINT,
+            run,
+            window,
+            now=acquired_at,
+            transport=httpx.MockTransport(recorded_history),
+        )
+        if version == 1:
+            assert store_series(item, series, POINT) == "stored"
+        else:
+            assert store_series(item, series, POINT, version=version) == "stored"
+    first, second = HostedRun.objects.order_by("version")
+
+    def selected(as_of: datetime, ids: list[int] | None = None) -> int:
+        prepared = prepare(site, as_of, {}, weather_ids=ids)
+        ids_read = prepared.manifest["weather_ids"]
+        assert isinstance(ids_read, list)
+        (pk,) = ids_read
+        assert isinstance(pk, int)
+        assert prepared.target_runs[TOMORROW.isoformat()][model.value]["id"] == pk
+        return pk
+
+    assert selected(run + 6 * hour) == first.pk
+    assert selected(run + 7 * hour) == second.pk
+    assert selected(run + 7 * hour, [first.pk]) == first.pk

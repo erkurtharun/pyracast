@@ -22,10 +22,11 @@ from pyracast.orchestration.delivery_health import delivery_health
 from pyracast.orchestration.dispatcher import record_dispatch_phase
 from pyracast.regions.models import Region
 from tests.support.command_output import process_streams
-from tests.support.delivery_health import NOW, answering_broker, recent_forecast
+from tests.support.delivery_health import NOW, answering_broker, recent_forecast, weather_issue
 from tests.support.domain import FakeAdapter, System, make_system
 from tests.support.invariants import stored_again
 from tests.support.metering import connected
+from tests.support.method_issues import enroll, neutral_plant
 from tests.support.notifications import store
 from tests.support.providers import replace_key
 
@@ -60,6 +61,39 @@ def test_health_report_keeps_a_bounded_query_budget(delivery_count: int) -> None
     assert report.healthy is True
     assert report.counts["saved_forecast_notifications"] == delivery_count
     assert len(queries) <= 10
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize(
+    "case", ["refused", "cleared", "past-window", "after-report-time", "trashed", "pending"]
+)
+def test_weather_key_alarm_counts_only_plants_refused_at_the_latest_live_slot(
+    monkeypatch: pytest.MonkeyPatch, case: str
+) -> None:
+    system, plant = neutral_plant(monkeypatch)
+    facts = enroll(system, plant, monkeypatch, at=NOW - timedelta(days=4))
+    recent_forecast(system)
+    for phase in DispatcherPhase.values:
+        record_dispatch_phase(phase, NOW)
+    at = NOW - (timedelta(days=1, seconds=1) if case == "past-window" else timedelta(hours=2))
+    for offset in range(3):
+        weather_issue(plant, facts, at, refused=True, offset=offset)
+    weather_issue(plant, facts, NOW, refused=False, retrospective=True)
+    if case == "cleared":
+        weather_issue(plant, facts, NOW - timedelta(hours=1), refused=False)
+    if case == "after-report-time":
+        weather_issue(plant, facts, NOW + timedelta(seconds=1), refused=True)
+    if case == "trashed":
+        Region.objects.filter(pk=system.region.pk).update(deleted_at=NOW)
+    if case == "pending":
+        Region.objects.filter(pk=system.region.pk).update(status="pending")
+
+    report = delivery_health(NOW, timedelta(minutes=5))
+
+    alarm = case in ("refused", "after-report-time")
+    assert report.counts["weather_key_refused"] == int(alarm)
+    assert ("weather_key_refused" in report.alarms) is alarm
+    assert report.healthy is not alarm
 
 
 @pytest.mark.django_db

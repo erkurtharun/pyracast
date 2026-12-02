@@ -587,7 +587,10 @@ def test_operator_reports_storage_failure_without_database_details(
     from pyracast.hosted_weather.plan import HistoryItem
     from pyracast.openmeteo.series import ModelSeries, Point
 
-    def fail_insert(_item: HistoryItem, _series: ModelSeries, _point: Point) -> str:
+    def fail_insert(
+        _item: HistoryItem, _series: ModelSeries, _point: Point, *, version: int = 1
+    ) -> str:
+        assert version == 1
         raise IntegrityError("Failing row contains the point 39.0, 35.0")
 
     monkeypatch.setattr(history, "store_series", fail_insert)
@@ -662,3 +665,146 @@ def test_history_refuses_to_make_requests_inside_a_transaction(weather_plant: Pl
             max_calls=16,
             dry_run=False,
         )
+
+
+@pytest.mark.parametrize(
+    ("case", "pending", "status"),
+    [
+        ("partial", 1, 200),
+        ("partial", 1, 503),
+        ("known-gap", 0, 200),
+        ("settled", 0, 200),
+        ("fixed-lead", 0, 200),
+    ],
+)
+def test_history_only_reloads_a_named_run_awaiting_daylight_values(
+    weather_plant: Plant, case: str, pending: int, status: int
+) -> None:
+    from pyracast.hosted_weather.history import load_history
+    from pyracast.hosted_weather.models import HostedRun
+
+    until = datetime(
+        2026, 6 if case == "known-gap" else 4, 20 if case == "known-gap" else 4, tzinfo=UTC
+    )
+    mode = access_for("", production=False)
+    fixed = case == "fixed-lead"
+    model = Model.ECMWF_AIFS025_SINGLE if case == "known-gap" else Model.ICON_GLOBAL
+    fetched = until + timedelta(hours=24 if case == "settled" else 6)
+    run_param = until.replace(tzinfo=None).isoformat(timespec="minutes")
+    first_stamp = (until + timedelta(hours=1)).replace(tzinfo=None).isoformat(timespec="minutes")
+
+    def partial_response(request: httpx.Request) -> httpx.Response:
+        response = recorded_history(request)
+        params = request.url.params
+        matches = (
+            params.get("run") == run_param
+            if not fixed
+            else params.get("start_hour") == first_stamp
+            and params["hourly"].split(",")[0].endswith("1")
+        )
+        if case == "known-gap" or params["models"] != model or not matches:
+            return response
+        payload = response.json()
+        if fixed:
+            payload["hourly"]["direct_normal_irradiance_previous_day1"][12] = None
+        else:
+            payload["hourly"]["direct_normal_irradiance"][13] = None
+        return httpx.Response(200, json=payload)
+
+    load = partial(
+        load_history,
+        weather_plant,
+        until.date(),
+        until,
+        access=mode,
+        sleep=refuse_socket,
+        max_calls=30,
+    )
+    initial = load(
+        now=lambda: fetched, transport=httpx.MockTransport(partial_response), dry_run=False
+    )
+    assert initial.stopped is None
+    assert initial.stored == initial.planned > 0
+    rows = HostedRun.objects.filter(
+        model=model, kind="fixed_24h" if fixed else "single_run", first_hour=until
+    )
+    first = rows.get()
+    assert first.dni[12 if case != "known-gap" else 2] is None
+    later = fetched + timedelta(hours=1)
+    dry = load(now=lambda: later, transport=httpx.MockTransport(refuse_socket), dry_run=True)
+    requests: list[httpx.Request] = []
+    transport = recorder(
+        requests, recorded_history if status == 200 else lambda _: httpx.Response(status)
+    )
+    result = load(now=lambda: later, transport=transport, dry_run=False)
+
+    assert len(requests) == pending
+    assert dry.planned == result.planned == pending
+    assert result.calls == pending
+    assert result.stored == (pending if status == 200 else 0)
+    assert result.stopped == ("provider_request_failed" if status == 503 else None)
+    if pending and status == 200:
+        assert requests[0].url.params["run"] == run_param
+        second = rows.get(version=2)
+        assert second.fetched_at == later
+        assert second.dni[12] is not None
+        assert rows.get(version=1).pk == first.pk
+    else:
+        assert rows.get().pk == first.pk
+
+
+@pytest.mark.parametrize(
+    ("dry_run", "run_offset", "first_day", "planned"),
+    [
+        pytest.param(True, timedelta(days=3), FIRST_DAY, 16, id="dry-run"),
+        pytest.param(False, timedelta(days=3), FIRST_DAY, 16, id="load"),
+        pytest.param(True, timedelta(hours=6), FIRST_DAY, 16, id="unplanned-cycle"),
+        pytest.param(True, timedelta(days=3), FIRST_DAY + timedelta(days=3), 0, id="empty-plan"),
+    ],
+)
+def test_history_ignores_partial_runs_outside_the_plan(
+    weather_plant: Plant, dry_run: bool, run_offset: timedelta, first_day: date, planned: int
+) -> None:
+    from pyracast.hosted_weather.history import load_history
+    from pyracast.hosted_weather.plan import HistoryItem
+    from pyracast.hosted_weather.store import store_series
+
+    run = UNTIL - run_offset
+    window = HourWindow(run, run + timedelta(days=3))
+    access = access_for("", production=False)
+    model = Model.ICON_GLOBAL
+
+    def partial_outside_plan(request: httpx.Request) -> httpx.Response:
+        payload = recorded_history(request).json()
+        payload["elevation"] = 45000
+        payload["hourly"]["direct_normal_irradiance"][13] = None
+        return httpx.Response(200, json=payload)
+
+    series = fetch.fetch_run(
+        access,
+        model,
+        POINT,
+        run,
+        window,
+        now=lambda: run + timedelta(hours=6),
+        transport=httpx.MockTransport(partial_outside_plan),
+    )
+    assert store_series(HistoryItem(model, "single_run", run, window), series, POINT) == "stored"
+    requests: list[httpx.Request] = []
+
+    report = load_history(
+        weather_plant,
+        first_day,
+        UNTIL,
+        access=access,
+        now=lambda: UNTIL + timedelta(days=1),
+        sleep=refuse_socket,
+        transport=recorder(requests, recorded_history),
+        max_calls=30,
+        dry_run=dry_run,
+    )
+
+    assert report.planned == planned
+    assert report.held == 0
+    assert report.stopped is None
+    assert report.calls == report.stored == len(requests) == (0 if dry_run else report.planned)

@@ -13,6 +13,7 @@ COUNTERS = [
     ("invalid_reminder_recipients", "action", "plants"),
     ("unvalidated_provider_credentials", "action", "plants"),
     ("blocked_provider_credentials", "action", "plants"),
+    ("weather_key_refused", "action", "plants"),
     ("regions_without_recent_forecasts", "action", "plants"),
     ("provider_cooldowns", "delay", "plants"),
     ("overdue_collections", "action", "collections"),

@@ -20,6 +20,7 @@ COUNTERS = (
     "regions_without_recent_forecasts",
     "provider_cooldowns",
     "blocked_provider_credentials",
+    "weather_key_refused",
     "overdue_collections",
     "interrupted_collections",
     "failed_collections",

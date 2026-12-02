@@ -11,7 +11,7 @@ from django.utils import timezone
 
 from pyracast.accounts.models import Tenant
 from pyracast.background.claims import claim_unless_contended
-from pyracast.background.deadlines import LEASE, TIME_LIMIT
+from pyracast.background.deadlines import LEASE
 from pyracast.background.failures import log_failure
 from pyracast.background.lease import held, owns, release, take
 from pyracast.background.retry_policy import METHOD_ISSUE
@@ -34,14 +34,13 @@ from pyracast.regions.models import Region
 
 from . import issue
 from .assemble import slot_day
-from .fetching import FetchBudgetError, Fetches
+from .fetching import COMPUTE_START_LIMIT, FetchBudgetError, Fetches
 from .gate import DAY
 from .inputs import WeatherSite, dated_facts, plant_facts_from_recorded_site, prepare
 from .models import MethodSlotJob, SlotStatus
 from .scheduler import WAITING
 
 logger = logging.getLogger(__name__)
-COMPUTE_RESERVE = 120.0
 
 
 def lock_plant(
@@ -226,7 +225,7 @@ def _store(lease: Lease, rows: list[MethodIssue]) -> bool:
 
 def _compute_start(elapsed: Callable[[], float]) -> float:
     started = elapsed()
-    if started >= TIME_LIMIT.total_seconds() - COMPUTE_RESERVE:
+    if started >= COMPUTE_START_LIMIT:
         raise FetchBudgetError
     return started
 
