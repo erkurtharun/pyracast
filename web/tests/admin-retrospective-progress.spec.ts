@@ -13,12 +13,19 @@ type State = "idle" | "open" | "finished";
 type ProgressAnswer =
     "open" | "finished" | "403" | "redirect" | "missing" | "network";
 
+const htmlEntities: Record<string, string> = {
+    "&": "&amp;",
+    "<": "&lt;",
+    ">": "&gt;",
+    '"': "&quot;",
+    "'": "&#39;",
+};
+
 function escapeHtmlAttribute(value: string): string {
-    return value
-        .replaceAll("&", "&amp;")
-        .replaceAll("<", "&lt;")
-        .replaceAll(">", "&gt;")
-        .replaceAll('"', "&quot;");
+    return value.replace(
+        /[&<>"']/g,
+        (character) => htmlEntities[character] ?? character,
+    );
 }
 
 function fragment(state: State, summary: string, query: string, poll = 0) {
