@@ -14,6 +14,7 @@ from pyracast.errors import UNKNOWN_FORECAST_TIME
 from pyracast.forecasts.faults import CALCULATION_FAULTS, log_fault, stored_data
 from pyracast.forecasts.outlook import Source
 from pyracast.forecasts.selection import SelectionRule, day_total, update_times
+from pyracast.plants.compared_hours import compared_hours, hourly_accuracy
 from pyracast.plants.day_reason import DayReason
 from pyracast.plants.forecast_choice import (
     DayForecasts,
@@ -60,6 +61,7 @@ class Figure:
     reason: DayReason | None = None
     source: FigureSource | None = None
     rule: SelectionRule | None = None
+    intervals: tuple[dict[str, Any], ...] = ()
 
 
 def plant_production_comparison(
@@ -199,6 +201,7 @@ def _method_figure(plant: Plant, day: date, selected: Chosen) -> Figure:
         DayReason.INVALID_FORECAST_DATA if total is None else None,
         IssuedForecast(provenance),
         rule,
+        intervals=tuple(result["intervals"]),
     )
 
 
@@ -245,6 +248,7 @@ def _day(production: NativeProductionDay, figure: Figure) -> dict[str, Any]:
     measured, predicted = production.total_mwh, figure.energy_mwh
     error = predicted - measured if measured is not None and predicted is not None else None
     source = figure.source
+    issue = source.issue if isinstance(source, IssuedForecast) else None
     return {
         "date": production.date,
         "status": "missing" if error is None else "matched",
@@ -253,7 +257,7 @@ def _day(production: NativeProductionDay, figure: Figure) -> dict[str, Any]:
         "calibration_id": source.calibration_id
         if isinstance(source, SavedForecast | SatelliteFigure)
         else None,
-        "issue": source.issue if isinstance(source, IssuedForecast) else None,
+        "issue": issue,
         "rule": figure.rule,
         "measured_energy_mwh": measured,
         "predicted_energy_mwh": predicted,
@@ -262,6 +266,9 @@ def _day(production: NativeProductionDay, figure: Figure) -> dict[str, Any]:
             slot.effective is not None and slot.effective["provisional"]
             for slot in production.slots
         ),
+        "hours": compared_hours(figure.intervals, production)
+        if error is not None and issue is not None
+        else (),
     }
 
 
@@ -273,4 +280,5 @@ def _accuracy(matched: list[dict[str, Any]]) -> dict[str, Any]:
         "relative_error": sum(abs(error) for error in errors) / measured if measured else None,
         "daily_mae_mwh": sum(abs(error) for error in errors) / len(errors) if errors else None,
         "daily_bias_mwh": sum(errors) / len(errors) if errors else None,
+        **hourly_accuracy(hour for day in matched for hour in day["hours"]),
     }

@@ -327,6 +327,8 @@ export async function mockApi(
                 start_date: "2026-01-01",
                 end_date: "2026-01-01",
                 matched_days: 0,
+                matched_hours: 0,
+                hourly_mae_mwh: null,
                 requested_days: 1,
                 days: [],
             });

@@ -1172,6 +1172,8 @@ test("performance hides stale CSV while a selected range is loading", async ({
                 end_date: selected ? "2026-11-02" : "2026-10-02",
                 data_source: "forecast",
                 matched_days: 0,
+                matched_hours: 0,
+                hourly_mae_mwh: null,
                 requested_days: 2,
                 relative_error: null,
                 daily_mae_mwh: null,
@@ -1193,7 +1195,7 @@ test("performance hides stale CSV while a selected range is loading", async ({
         }),
     });
     const csv = performance.getByRole("button", {
-        name: "Download CSV",
+        name: "Download daily CSV",
         exact: true,
     });
     await expect(csv).toBeVisible();
@@ -1227,7 +1229,7 @@ test("performance hides stale CSV while a selected range is loading", async ({
         "Forecast (MWh)",
         "Forecast time",
         "Forecast − actual (MWh)",
-        "Real-time (EPİAŞ)",
+        "Provisional production",
     ]);
     expect(parsed.data).toEqual([]);
 });
@@ -1246,6 +1248,8 @@ test("the forecast comparison shows its metrics, days not compared and the selec
                 start_date: "2026-11-01",
                 end_date: "2026-11-02",
                 matched_days: 1,
+                matched_hours: 0,
+                hourly_mae_mwh: null,
                 requested_days: 2,
                 daily_mae_mwh: 1.5,
                 daily_bias_mwh: -1.5,
@@ -1258,6 +1262,7 @@ test("the forecast comparison shows its metrics, days not compared and the selec
                         predicted_energy_mwh: 8.5,
                         error_mwh: -1.5,
                         provisional_production: false,
+                        hours: [],
                     },
                     {
                         date: "2026-11-02",
@@ -1267,6 +1272,7 @@ test("the forecast comparison shows its metrics, days not compared and the selec
                         predicted_energy_mwh: null,
                         error_mwh: null,
                         provisional_production: false,
+                        hours: [],
                     },
                 ],
             }),
@@ -1288,9 +1294,9 @@ test("the forecast comparison shows its metrics, days not compared and the selec
     ).toBeVisible();
     await expect(
         page.locator(".stat").filter({
-            hasText: "Mean absolute daily error",
+            hasText: "Average daily error",
         }),
-    ).toHaveText("Mean absolute daily error1.50 MWh");
+    ).toHaveText("Average daily error1.50 MWh");
     await expect(
         page
             .locator("section")
@@ -1320,8 +1326,7 @@ test("the forecast comparison shows its metrics, days not compared and the selec
     ).toBeVisible();
     const download = page.waitForEvent("download");
     await page
-        .getByRole("button", { name: "Download CSV", exact: true })
-        .last()
+        .getByRole("button", { name: "Download daily CSV", exact: true })
         .click();
     const exported = Papa.parse<Record<string, string>>(
         await readFile(await (await download).path(), "utf8"),
@@ -1762,6 +1767,8 @@ test("the plant header names the offset of the day on screen and the present off
                 start_date: "2026-10-11",
                 end_date: "2026-11-09",
                 matched_days: 0,
+                matched_hours: 0,
+                hourly_mae_mwh: null,
                 requested_days: 30,
                 days: [],
             }),

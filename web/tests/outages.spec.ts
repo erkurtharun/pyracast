@@ -98,6 +98,8 @@ async function workspace(
                 data_source: "forecast",
                 days: [],
                 matched_days: 0,
+                matched_hours: 0,
+                hourly_mae_mwh: null,
                 requested_days: 1,
             });
         else if (path.endsWith("/outages/") && method === "GET") {

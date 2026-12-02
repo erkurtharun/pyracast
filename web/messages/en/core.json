@@ -307,7 +307,7 @@
             "date": "Date",
             "reason": "Reason",
             "forecast_difference_mwh": "Forecast − actual (MWh)",
-            "realtime": "Real-time (EPİAŞ)"
+            "realtime": "Provisional production"
         },
         "words": {
             "yes": "Yes",

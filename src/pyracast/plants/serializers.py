@@ -27,6 +27,7 @@ from pyracast.errors import ENTER_A_VALUE, UNEXPECTED, UNKNOWN_FORECAST_TIME, Er
 from pyracast.forecasts.outlook import SOURCES
 from pyracast.forecasts.selection import REQUESTED_MODES, SELECTION_RULES
 from pyracast.local_time import CLOCK_PATTERN
+from pyracast.plants.compared_hours import ComparedHour
 from pyracast.plants.day_reason import DayReason
 from pyracast.plants.models import (
     ForecastSeries,
@@ -349,6 +350,15 @@ class IssueOutput(serializers.Serializer[Any]):
     issued_at = serializers.DateTimeField()
 
 
+class PerformanceHour(serializers.Serializer[ComparedHour]):
+    start = serializers.DateTimeField()
+    end = serializers.DateTimeField()
+    measured_energy_mwh = serializers.FloatField(allow_null=True)
+    predicted_energy_mwh = serializers.FloatField(allow_null=True)
+    error_mwh = serializers.FloatField(allow_null=True)
+    provisional_production = serializers.BooleanField()
+
+
 class PerformanceDay(serializers.Serializer[dict[str, Any]]):
     date = serializers.DateField()
     status = serializers.ChoiceField(choices=("matched", "missing"))
@@ -361,6 +371,7 @@ class PerformanceDay(serializers.Serializer[dict[str, Any]]):
     predicted_energy_mwh = serializers.FloatField(allow_null=True)
     error_mwh = serializers.FloatField(allow_null=True)
     provisional_production = serializers.BooleanField()
+    hours = PerformanceHour(many=True)
 
 
 class PerformanceOutput(serializers.Serializer[dict[str, Any]]):
@@ -380,6 +391,10 @@ class PerformanceOutput(serializers.Serializer[dict[str, Any]]):
     )
     daily_mae_mwh = serializers.FloatField(allow_null=True)
     daily_bias_mwh = serializers.FloatField(allow_null=True)
+    matched_hours = serializers.IntegerField()
+    hourly_mae_mwh = serializers.FloatField(
+        allow_null=True, help_text="Mean absolute error over compared daylight hours."
+    )
     days = PerformanceDay(many=True)
 
 

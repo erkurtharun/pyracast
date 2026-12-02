@@ -547,6 +547,14 @@ difference, the forecast and calibration used, reasons for days not compared, me
 mean signed daily difference, and absolute difference over actual production. Nothing is trained
 or activated, and no confidence intervals are produced.
 
+Matched issue days list one-hour intervals overlapping the plant's daylight windows.
+An hour's forecast is its energy before outage adjustments. Its actual is the sum of effective
+native meter slots when they tile the entire hour and none is invalid. A zero is a value.
+An actual backed by a provisional slot marks the hour as provisional. Hours with missing energy
+on either side have no difference. `matched_hours` counts hours with both values, including outage
+and provisional readings. `hourly_mae_mwh` is their mean absolute difference in MWh over the range,
+or null when no hour has both values. Saved forecasts, satellite figures and unmatched days have no hours.
+
 ## Measured production
 
 EPİAŞ `realtime-generation` is archived as provider-reported hourly production (`total` in MWh,

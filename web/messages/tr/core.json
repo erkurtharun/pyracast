@@ -307,7 +307,7 @@
             "date": "Tarih",
             "reason": "Neden",
             "forecast_difference_mwh": "Tahmin − gerçekleşen (MWh)",
-            "realtime": "Gerçek zamanlı (EPİAŞ)"
+            "realtime": "Geçici üretim"
         },
         "words": {
             "yes": "Evet",

@@ -20,6 +20,7 @@ const labels = {
         time: "Forecast time",
         data: "Forecast data:",
         download: "Download CSV",
+        comparisonDownload: "Download daily CSV",
         forecastFile: "-closest-to-actual-of-recent-forecasts-generation.csv",
         bestFile: "-closest-to-actual-of-all-forecasts-generation.csv",
         comparisonFile: "-automatic-comparison.csv",
@@ -31,6 +32,7 @@ const labels = {
         time: "Tahmin saati",
         data: "Tahmin verisi:",
         download: "CSV indir",
+        comparisonDownload: "Günlük CSV indir",
         forecastFile: "-son-tahminlerden-gercege-en-yakin-uretim.csv",
         bestFile: "-tum-tahminlerden-gercege-en-yakin-uretim.csv",
         comparisonFile: "-otomatik-karsilastirma.csv",
@@ -203,7 +205,7 @@ for (const language of ["en", "tr"] as const) {
                 } else await expect(tag).toHaveCount(0);
                 const file = page.waitForEvent("download");
                 await panel
-                    .getByRole("button", { name: words.download })
+                    .getByRole("button", { name: words.comparisonDownload })
                     .click();
                 expect((await file).suggestedFilename()).toMatch(
                     new RegExp(`${words.comparisonFile}$`),

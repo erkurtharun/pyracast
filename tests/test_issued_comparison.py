@@ -195,8 +195,12 @@ def test_comparison_uses_the_hours_of_each_selected_update(
 ) -> None:
     earlier, latest, tomorrow = offered_issues
     for clock, issues in ((None, (latest, tomorrow)), ("08:50", (earlier, None))):
-        query = {"forecast_time": clock} if clock is not None else {}
-        for day, issue in zip(_comparison(series_reads, **query)["days"], issues, strict=True):
+        answer = (
+            _comparison(series_reads)
+            if clock is None
+            else _comparison(series_reads, forecast_time=clock)
+        )
+        for day, issue in zip(answer["days"], issues, strict=True):
             if issue is None:
                 assert day["reason"] == "no_forecast_at_time"
                 assert day["hours"] == []

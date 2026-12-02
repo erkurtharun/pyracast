@@ -141,6 +141,45 @@ test("Comparison keeps a time only with an ordered pair of valid dates", () => {
     }
 });
 
+test("only Comparison keeps a valid hourly day in its address", () => {
+    const day = "2026-11-18";
+    const start = "2026-11-16";
+    const end = "2026-11-20";
+    const time = "08:50";
+    const address = { view: "comparison", start, end, time, day };
+    const href = routes.plant(5, 11, "production", address);
+    expect(href).toBe(
+        "/app/w/5/plants/11/production/?view=comparison&start=2026-11-16&end=2026-11-20&time=08%3A50&day=2026-11-18",
+    );
+    expect(
+        plantAddress(
+            "production",
+            new URL(href, "https://example.test").searchParams,
+        ),
+    ).toEqual(address);
+    expect(
+        plantAddress(
+            "production",
+            new URLSearchParams("view=comparison&day=2026-02-30"),
+        ),
+    ).toEqual({ view: "comparison" });
+    expect(
+        plantAddress(
+            "production",
+            new URLSearchParams(`view=comparison&day=${day}`),
+        ),
+    ).toEqual({ view: "comparison", day });
+    expect(
+        plantAddress(
+            "production",
+            new URLSearchParams(`view=actuals&day=${day}`),
+        ),
+    ).toEqual({ view: "actuals" });
+    expect(routes.plant(5, 11, "forecast", { day })).toBe(
+        "/app/w/5/plants/11/forecast/",
+    );
+});
+
 test("a plant view falls back to the first view of its section", () => {
     expect(plantView("production", { view: "comparison" })).toBe("comparison");
     expect(plantView("settings", {})).toBe("configuration");

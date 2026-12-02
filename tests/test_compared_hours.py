@@ -1,8 +1,7 @@
 from datetime import UTC, date, datetime, time, timedelta
+from itertools import pairwise
 from typing import Any
 from zoneinfo import ZoneInfo
-
-import pytest
 
 from pyracast.plants.production import NativeProductionDay, NativeSlot
 
@@ -72,6 +71,7 @@ def test_hourly_comparison_preserves_missing_values_and_requires_exact_meter_cov
         _interval(_at(index), value)
         for index, value in enumerate((3, 3, 3, 3, None, float("nan"), "3", 3, 3), start=7)
     ]
+    intervals.append({"start": _at(15.5).isoformat(), "end": _at(16).isoformat(), "energy_mwh": 3})
     slots = (
         _slot(7.5, 8.5, 40, provisional=True),
         _slot(8.5, 9, 40),
@@ -124,7 +124,7 @@ def test_hourly_comparison_matches_meter_rows_by_instant_across_a_clock_change()
     zone = ZoneInfo("Europe/Berlin")
     start = datetime.combine(day, time.min, zone).astimezone(UTC)
     instants = [start + hour * HOUR for hour in range(24)]
-    boundaries = list(zip(instants[:-1], instants[1:], strict=True))
+    boundaries = list(pairwise(instants))
     slots = tuple(
         NativeSlot(
             begin.astimezone(zone),
@@ -146,3 +146,13 @@ def test_hourly_comparison_matches_meter_rows_by_instant_across_a_clock_change()
     assert len(hours) == 23
     assert [hour.start for hour in hours] == instants[:-1]
     assert all(hour.error_mwh == 0 for hour in hours)
+
+
+def test_hourly_average_stays_finite_when_the_total_error_is_out_of_range() -> None:
+    from pyracast.plants.compared_hours import compared_hours, hourly_accuracy
+
+    slots = (_slot(7, 8, 1e308), _slot(8, 9, 0), _slot(9, 10, 0))
+    production = NativeProductionDay(DAY, ((_at(7), _at(10)),), 1e308, False, slots)
+    intervals = [_interval(_at(7), 0), _interval(_at(8), 1e308), _interval(_at(9), 0)]
+    hours = compared_hours(intervals, production)
+    assert hourly_accuracy(hours) == {"matched_hours": 3, "hourly_mae_mwh": 1e308 * (2 / 3)}

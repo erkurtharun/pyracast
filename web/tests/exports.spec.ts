@@ -10,6 +10,7 @@ import {
 } from "../src/lib/csv";
 import {
     forecastExport,
+    hourlyPerformanceExport,
     type ForecastRow,
     outagesExport,
     performanceExport,
@@ -839,16 +840,47 @@ test("the comparison file names each day's status and the reason a day was not c
     expect
         .soft(lines(file))
         .toEqual([
-            '"Plant","Date","Status","Reason","Actual (MWh)","Forecast (MWh)","Forecast time","Forecast − actual (MWh)","Real-time (EPİAŞ)"',
+            '"Plant","Date","Status","Reason","Actual (MWh)","Forecast (MWh)","Forecast time","Forecast − actual (MWh)","Provisional production"',
             '"Doğu: array","2026-11-01","Compared",,10,11,"2026-10-31T09:00:00+03:00",1,"Yes"',
             '"Doğu: array","2026-11-02","Not compared","No forecast to compare for this day",10,,,,"No"',
             '"Doğu: array","2026-11-03","Not compared","Data is missing for this day",,4,,,"No"',
             "",
         ]);
     expect(lines(comparisonFile("karsilastirma"), "tr").slice(0, 2)).toEqual([
-        '"Santral","Tarih","Durum","Neden","Gerçekleşen (MWh)","Tahmin (MWh)","Tahmin saati","Tahmin − gerçekleşen (MWh)","Gerçek zamanlı (EPİAŞ)"',
+        '"Santral","Tarih","Durum","Neden","Gerçekleşen (MWh)","Tahmin (MWh)","Tahmin saati","Tahmin − gerçekleşen (MWh)","Geçici üretim"',
         '"Doğu: array","2026-11-01","Karşılaştırıldı",,10,11,"2026-10-31T09:00:00+03:00",1,"Evet"',
     ]);
+});
+
+test("the hourly file shows production intervals and the scored update on their clocks", () => {
+    const file = hourlyPerformanceExport(
+        plant,
+        {
+            start_date: "2026-11-01",
+            end_date: "2026-11-01",
+            timezone: "Europe/Berlin",
+            days: [
+                {
+                    issue: comparisonDay.issue,
+                    hours: [
+                        {
+                            start: "2026-11-01T08:00:00Z",
+                            end: "2026-11-01T09:00:00Z",
+                            measured_energy_mwh: 0,
+                            predicted_energy_mwh: 2,
+                            error_mwh: 2,
+                            provisional_production: false,
+                        },
+                    ],
+                },
+            ],
+        },
+        "hourly-comparison",
+        { mode: "Automatic" },
+    );
+    expect(lines(file)[1]).toBe(
+        '"Doğu: array","2026-11-01T09:00:00+01:00","2026-11-01T10:00:00+01:00",0,2,2,"2026-10-31T09:00:00+03:00","No"',
+    );
 });
 
 test("every plant file keeps its dates and kind when the plant name is long or has no ASCII letter", () => {

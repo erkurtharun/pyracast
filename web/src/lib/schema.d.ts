@@ -2257,6 +2257,7 @@ export interface components {
             /** Format: double */
             error_mwh: number | null;
             provisional_production: boolean;
+            hours: components["schemas"]["PerformanceHour"][];
         };
         /**
          * @description * `forecast_not_available` - Forecast Not Available
@@ -2278,6 +2279,19 @@ export interface components {
          * @enum {string}
          */
         PerformanceDayStatusEnum: "matched" | "missing";
+        PerformanceHour: {
+            /** Format: date-time */
+            start: string;
+            /** Format: date-time */
+            end: string;
+            /** Format: double */
+            measured_energy_mwh: number | null;
+            /** Format: double */
+            predicted_energy_mwh: number | null;
+            /** Format: double */
+            error_mwh: number | null;
+            provisional_production: boolean;
+        };
         PerformanceOutput: {
             plant_id: number;
             configuration_id: number | null;
@@ -2302,6 +2316,12 @@ export interface components {
             daily_mae_mwh: number | null;
             /** Format: double */
             daily_bias_mwh: number | null;
+            matched_hours: number;
+            /**
+             * Format: double
+             * @description Mean absolute error over compared daylight hours.
+             */
+            hourly_mae_mwh: number | null;
             days: components["schemas"]["PerformanceDay"][];
         };
         PlantConflict: {

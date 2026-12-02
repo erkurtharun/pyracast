@@ -36,13 +36,13 @@ const labels = {
         show: "Göster",
         missing: "Değer yok.",
         note: "— değer olmadığını gösterir.",
-        unavailable: "9 Kas 2026 için saatlik veri yok.",
+        unavailable: "9 Kasım 2026 için saatlik veri yok.",
         daily: "Günlük CSV indir",
         download: "Saatlik CSV indir",
         notCompared: "Karşılaştırılamayan günler",
         compared: "Karşılaştırılan günler",
-        first: "11 Kas 2026",
-        second: "10 Kas 2026",
+        first: "11 Kasım 2026",
+        second: "10 Kasım 2026",
     },
 };
 

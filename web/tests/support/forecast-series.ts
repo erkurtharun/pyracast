@@ -7,7 +7,15 @@ import {
     region,
     sessionIdentity,
     tenantRow,
+    type Mock,
 } from "./workspace";
+
+type Schemas = components["schemas"];
+type HourlyAnswer = Omit<Mock<Schemas["PerformanceOutput"]>, "days"> & {
+    days: (Omit<Mock<Schemas["PerformanceDay"]>, "hours"> & {
+        hours: Schemas["PerformanceHour"][];
+    })[];
+};
 
 export const forecastIssue = {
     version: "open-blend-v2",
@@ -76,11 +84,14 @@ export async function mockPublishedForecast(page: Page, language: "en" | "tr") {
 export function methodComparison() {
     return answer("PerformanceOutput", {
         data_source: "forecast",
+        timezone: region.timezone,
         forecast_time: null,
         forecast_times: ["09:50", "08:50"],
         start_date: "2026-11-10",
         end_date: methodDate,
         matched_days: 2,
+        matched_hours: 0,
+        hourly_mae_mwh: null,
         requested_days: 2,
         relative_error: 0.1,
         daily_mae_mwh: 1,
@@ -97,6 +108,7 @@ export function methodComparison() {
                 issue: null,
                 rule: "closest_to_production",
                 provisional_production: false,
+                hours: [],
             },
             {
                 date: methodDate,
@@ -109,6 +121,7 @@ export function methodComparison() {
                 issue: forecastIssue,
                 rule: "closest_to_production",
                 provisional_production: false,
+                hours: [],
             },
         ],
     });
@@ -133,7 +146,7 @@ function hour(
     };
 }
 
-export function hourlyComparison() {
+export function hourlyComparison(): HourlyAnswer {
     const base = methodComparison();
     const [saved, issued] = base.days ?? [];
     const earlier = "2026-11-10";
@@ -186,7 +199,7 @@ export async function mockHourlyComparison(
     page: Page,
     language: "en" | "tr",
     role: "admin" | "viewer",
-    respond = (_query: URLSearchParams) => hourlyComparison(),
+    respond: (query: URLSearchParams) => HourlyAnswer = hourlyComparison,
 ) {
     await page.clock.setFixedTime(new Date("2026-11-12T12:00:00Z"));
     const account = await mockApi(page);
