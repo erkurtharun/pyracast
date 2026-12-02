@@ -15,6 +15,7 @@ from pyracast.api.serializers import FiniteFloat
 from pyracast.connections.models import SiteBinding
 from pyracast.forecasts.models import CollectionJob, ForecastSnapshot
 from pyracast.plants.models import (
+    ForecastIssuance,
     Plant,
     PlantConfiguration,
     ProductionObservation,
@@ -112,11 +113,9 @@ def test_new_plant_forecast_reports_unavailable_history_without_rejecting_capaci
     today = client.get(detail, {"date": "2026-11-10", "resolution_minutes": "30"})
     assert today.status_code == 200, today.content
     assert today.json()["freshness"] == "missing"
-    assert today.json()["unavailable_reason"] == "forecast_unavailable"
-    assert today.json()["configuration_id"] == configuration["id"]
-    assert today.json()["calibration_id"] is None
+    assert today.json()["unavailable_reason"] == "configuration_unavailable"
+    assert today.json()["configuration_id"] is None
     assert today.json()["result"] is None
-    assert today.json()["regional_irradiance"] is None
     assert today.json()["timezone"] == "Europe/Istanbul"
     assert datetime.fromisoformat(today.json()["as_of"]) == now
     tomorrow = client.get(detail, {"date": "2026-11-11", "resolution_minutes": "60"})
@@ -240,7 +239,7 @@ def test_forecast_query_validation_and_plant_edit_csrf() -> None:
     )
 
 
-def test_forecast_resolution_caps_native_intervals() -> None:
+def test_provider_archive_keeps_the_clipped_figures_at_each_resolution() -> None:
     client, base, plant = setup_plant()
     detail = f"{base}{plant['id']}/"
     response = client.put(
@@ -282,13 +281,16 @@ def test_forecast_resolution_caps_native_intervals() -> None:
         ],
     )
     publish_snapshot(snapshot)
+    stored = ForecastIssuance.objects.get(snapshot=snapshot)
+    assert stored.payloads["30"]["intervals"][0]["energy_mwh"] == 0.25
+    assert stored.payloads["60"]["intervals"][0]["energy_mwh"] == pytest.approx(0.35)
     query = f"{detail}forecast/?date={target.isoformat()}"
     half = client.get(query + "&resolution_minutes=30")
     hour = client.get(query + "&resolution_minutes=60")
     assert half.status_code == 200
     assert hour.status_code == 200
-    assert half.json()["result"]["intervals"][0]["energy_mwh"] == 0.25
-    assert hour.json()["result"]["intervals"][0]["energy_mwh"] == pytest.approx(0.35)
+    assert half.json()["result"] is half.json()["issue"] is None
+    assert hour.json()["result"] is hour.json()["issue"] is None
 
 
 def test_numeric_and_datetime_fields_reject_invalid_values() -> None:
@@ -300,13 +302,13 @@ def test_numeric_and_datetime_fields_reject_invalid_values() -> None:
             AwareDateTime().run_validation(timestamp)
 
 
-def test_openapi_has_distinct_region_and_plant_forecast_components() -> None:
+def test_openapi_exposes_only_the_plant_forecast_component() -> None:
     output = StringIO()
     call_command(
         "spectacular", format="openapi-json", validate=True, fail_on_warn=True, stdout=output
     )
     schema = json.loads(output.getvalue())
     components = schema["components"]["schemas"]
-    assert "regional_irradiance" in components["PlantForecastOutput"]["properties"]
-    assert "binding_id" in components["ForecastOutput"]["properties"]
+    assert "ForecastOutput" not in components
+    assert "regional_irradiance" not in components["PlantForecastOutput"]["properties"]
     assert "binding_id" not in components["PlantForecastOutput"]["properties"]

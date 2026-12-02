@@ -105,7 +105,6 @@ test("the published issue gives its update time when no forecast time is offered
     expect(
         shownForecastTime({
             issue: {
-                version: "open-blend-v2",
                 slot_at: "2026-11-20T06:00:00.000Z",
                 issued_at: "2026-11-20T06:05:00.000Z",
             },

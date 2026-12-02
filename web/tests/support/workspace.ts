@@ -25,8 +25,6 @@ export function missingPerformanceDay(date: string): Schemas["PerformanceDay"] {
         date,
         status: "missing",
         reason: "incomplete_or_invalid_day",
-        forecast_id: null,
-        calibration_id: null,
         issue: null,
         rule: null,
         measured_energy_mwh: null,
@@ -349,24 +347,15 @@ export async function mockApi(
                 requested_days: 1,
                 days: [missingPerformanceDay("2026-01-01")],
             });
-        else if (path.endsWith("/forecast/"))
-            data = path.includes("/plants/")
-                ? answer("PlantForecastOutput", {
-                      date: "2026-01-01",
-                      timezone: region.timezone,
-                      freshness: "missing",
-                      result: null,
-                      configuration_id: 31,
-                      unavailable_reason: "forecast_unavailable",
-                  })
-                : answer("ForecastOutput", {
-                      date: "2026-01-01",
-                      timezone: region.timezone,
-                      freshness: "missing",
-                      result: null,
-                      collected_at: null,
-                      issued_at: null,
-                  });
+        else if (path.includes("/plants/") && path.endsWith("/forecast/"))
+            data = answer("PlantForecastOutput", {
+                date: "2026-01-01",
+                timezone: region.timezone,
+                freshness: "missing",
+                result: null,
+                configuration_id: 31,
+                unavailable_reason: "forecast_unavailable",
+            });
         else if (path.endsWith("/trash/regions/"))
             data = answer("PaginatedTrashedRegionOutputList", paged([]));
         else if (path === "/api/invitations/preview/") data = invitationPreview;

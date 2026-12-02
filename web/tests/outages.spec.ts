@@ -96,7 +96,6 @@ async function workspace(
             ]);
         else if (path.endsWith("/performance/"))
             data = answer("PerformanceOutput", {
-                data_source: "forecast",
                 start_date: "2026-01-01",
                 end_date: "2026-01-01",
                 days: [missingPerformanceDay("2026-01-01")],

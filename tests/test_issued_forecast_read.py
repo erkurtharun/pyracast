@@ -1,3 +1,4 @@
+from copy import deepcopy
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -7,7 +8,7 @@ from django.utils import timezone
 from pyracast.plants.models import Plant
 from tests.support.domain import NOW
 from tests.support.invariants import stored_again
-from tests.support.series_reads import METHOD, SeriesReads, local_day
+from tests.support.series_reads import SeriesReads, local_day
 from tests.support.series_reads import series_reads_fixture as series_reads_fixture
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -23,19 +24,14 @@ def test_forecast_uses_the_published_issue_at_each_resolution(
 
     answer = series_reads.forecast(1, resolution)
     assert answer["issue"] == {
-        "version": METHOD.value,
         "issued_at": "2026-11-09T12:00:00Z",
         "slot_at": "2026-11-09T12:00:00Z",
     }
-    assert answer["snapshot_id"] is answer["issuance_id"] is answer["calibration_id"] is None
-    assert answer["regional_irradiance"] is answer["production_diagnostic"] is None
     assert issue.payloads is not None
-    payload = issue.payloads[str(resolution)]
-    del payload["provenance"]["members"]
+    payload = public_result(issue.payloads[str(resolution)])
     assert answer["result"] == payload
     assert answer["result"]["energy_mwh"] == 24 * 76
     assert len(answer["result"]["intervals"]) == 1440 // resolution
-    assert set(answer["result"]["provenance"]) == {"series", "slot_at", "issued_at"}
     assert not {"inputs", "diagnostics", "steps", "mode", "facts"} & keys(
         {key: value for key, value in answer.items() if key != "selection"}
     )
@@ -51,6 +47,19 @@ def test_forecast_uses_the_published_issue_at_each_resolution(
             }
         ],
     }
+
+
+def public_result(stored: dict[str, Any]) -> dict[str, Any]:
+    expected = deepcopy(stored)
+    for key in ("factor", "model_version", "provenance"):
+        del expected[key]
+    del expected["daylight"]["policy"]
+    del expected["daylight"]["energy_scope"]
+    expected["daylight"].setdefault("input_coverage_seconds", None)
+    expected["daylight"].setdefault("input_coverage_fraction", None)
+    for interval in expected["intervals"]:
+        interval.setdefault("quality_flags", [])
+    return expected
 
 
 def keys(value: Any) -> set[str]:
@@ -82,6 +91,38 @@ def test_an_open_outage_updates_the_shown_issue(
         }
 
 
+def test_an_open_outage_uses_the_issued_figures_without_private_metadata(
+    series_reads: SeriesReads,
+) -> None:
+    issue = series_reads.issue(1)
+    series_reads.publish(1)
+    series_reads.outage(50)
+    assert issue.payloads is not None
+    for key in ("provenance", "factor", "model_version"):
+        del issue.payloads["60"][key]
+    stored_again(issue)
+
+    forecast = series_reads.forecast(1)
+
+    assert forecast["result"]["energy_mwh"] == 76 * 24
+    assert forecast["outage_scenario"]["result"]["energy_mwh"] == 50 * 24
+
+
+def test_an_issue_without_a_daylight_summary_keeps_its_full_day_figures(
+    series_reads: SeriesReads,
+) -> None:
+    issue = series_reads.issue(-1)
+    series_reads.publish(-1)
+    assert issue.payloads is not None
+    del issue.payloads["60"]["daylight"]
+    stored_again(issue)
+
+    result = series_reads.forecast(-1)["result"]
+
+    assert result["energy_mwh"] == 76 * 24
+    assert "daylight" not in result
+
+
 def test_past_forecast_keeps_its_saved_scenario_and_today_uses_the_open_outage(
     series_reads: SeriesReads,
 ) -> None:
@@ -96,8 +137,8 @@ def test_past_forecast_keeps_its_saved_scenario_and_today_uses_the_open_outage(
     assert datetime.fromisoformat(past["as_of"]) == issue.cutoff_at
     assert "archived_forecast" in past["result"]["quality_flags"]
     assert issue.outage_scenarios is not None
-    frozen = issue.outage_scenarios["60"]
-    del frozen["result"]["provenance"]["members"]
+    frozen = deepcopy(issue.outage_scenarios["60"])
+    frozen["result"] = public_result(frozen["result"])
     assert past["outage_scenario"] == frozen
     today = series_reads.forecast(0)
     assert datetime.fromisoformat(today["issue"]["issued_at"]).date() == local_day(-1)
@@ -119,12 +160,15 @@ def test_issue_becomes_stale_strictly_after_one_day_and_fifteen_minutes(
     assert stale["stale_reason"] == "collection_overdue"
 
 
-def test_days_beyond_the_issue_horizon_show_no_forecast(series_reads: SeriesReads) -> None:
+@pytest.mark.parametrize("mode", ["auto", "best"])
+def test_days_beyond_the_issue_horizon_are_refused(series_reads: SeriesReads, mode: str) -> None:
     series_reads.snapshot(3)
     series_reads.publish(1)
-    day = series_reads.forecast(3)
-    assert day["freshness"] == "missing"
-    assert day["result"] is day["issue"] is None
+    response = series_reads.client.get(
+        series_reads.path("forecast"), {"date": local_day(3).isoformat(), "selection_mode": mode}
+    )
+    assert response.status_code == 400
+    assert response.json()["code"] == "date_out_of_range"
 
 
 def test_an_issue_retains_the_configuration_it_was_published_with(
@@ -154,11 +198,6 @@ def test_an_issue_retains_the_configuration_it_was_published_with(
         ("missing:limit_mw", "KeyError"),
         ("invalid:limit_mw", "TypeError"),
         ("zero_limit", "ValueError"),
-        ("missing:factor", "KeyError"),
-        ("invalid:factor", "TypeError"),
-        ("null_factor", "TypeError"),
-        ("missing:model_version", "KeyError"),
-        ("invalid:model_version", "TypeError"),
         ("missing:configuration", "KeyError"),
         ("invalid:configuration", "TypeError"),
         ("frozen_scenario", "ValueError"),
@@ -204,8 +243,6 @@ def test_a_damaged_method_record_is_refused_without_exposing_its_body(
             result[field] = []
         case "zero_limit":
             result["limit_mw"] = 0
-        case "null_factor":
-            result["factor"] = None
         case "frozen_scenario":
             assert issue.outage_scenarios is not None
             issue.outage_scenarios[resolution]["status"] = "broken"

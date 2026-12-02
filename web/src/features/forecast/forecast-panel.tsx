@@ -4,13 +4,13 @@ import { useFormat } from "@/lib/format/use-format";
 import { useState } from "react";
 import type { Forecast } from "@/lib/api";
 import { CheckboxField } from "@/ui/form";
+import { Empty } from "@/ui/ui";
 import {
     ForecastIntervals,
     type ForecastInterval as Interval,
 } from "./forecast-intervals";
 import { ForecastChart } from "./panel/forecast-chart";
 import { ForecastSummary } from "./panel/forecast-summary";
-import { ForecastUnavailable } from "./panel/forecast-unavailable";
 import {
     chartIntervals,
     hourly,
@@ -22,9 +22,9 @@ export function ForecastPanel({ forecast }: { forecast: Forecast }) {
     const t = useTranslations("Forecast");
     const format = useFormat();
     const [showFullDay, setShowFullDay] = useState(false);
-    if (!forecast.result) return <ForecastUnavailable forecast={forecast} />;
+    if (!forecast.result)
+        return <Empty title={t("no_forecast_for_this_day_yet")} />;
     const scenario = forecast.outage_scenario ?? null;
-    const diagnostic = forecast.production_diagnostic;
     const result: ForecastResult = forecast.result;
     const affectedRows: Interval[] = scenario?.result.intervals ?? [];
     const intervals: Interval[] = result.intervals ?? [];
@@ -41,7 +41,6 @@ export function ForecastPanel({ forecast }: { forecast: Forecast }) {
                 forecast={forecast}
                 result={result}
                 scenario={scenario}
-                diagnostic={diagnostic}
                 affectedRows={affectedRows}
                 rows={allRows}
             />

@@ -6,10 +6,7 @@ from typing import Any, cast
 
 from django.db.models import Case, IntegerField, Q, QuerySet, Value, When
 
-from pyracast.calculation import calculate
-from pyracast.connections.contracts import ProviderData
 from pyracast.connections.models import SiteBinding
-from pyracast.forecasts.capacity_normalization import normalization_provenance
 from pyracast.forecasts.composition import (
     ForecastComposition,
     ForecastVintage,
@@ -17,11 +14,8 @@ from pyracast.forecasts.composition import (
 )
 from pyracast.forecasts.coverage import history_day_complete
 from pyracast.forecasts.intraday import (
-    PreparedIntradaySource,
     actual_coverage_complete,
-    apply_intraday_source,
     completed_actual_intervals,
-    native_actual_queryset,
     native_actual_snapshots,
 )
 from pyracast.forecasts.models import (
@@ -31,9 +25,7 @@ from pyracast.forecasts.models import (
     SnapshotSourceKind,
 )
 from pyracast.forecasts.sources import (
-    covering_ids,
     snapshot_rows,
-    stored_intervals,
     with_normalization,
 )
 from pyracast.irradiance import local_day_bounds
@@ -141,75 +133,6 @@ def select_archived_actual_source(
         select_actual_snapshot(binding, target_date, cutoff),
         native_actual_snapshots(binding, start, end, cutoff),
     )
-
-
-@dataclass(frozen=True)
-class ActualCandidates:
-    """Every estimated-actual acquisition a range of days can select, read once; `select` makes
-    the per-day choice of `select_archived_actual_source` from them."""
-
-    binding: SiteBinding
-    cutoff: datetime
-    single_snapshots: tuple[ForecastSnapshot, ...]
-    native: tuple[ForecastSnapshot, ...]
-
-    def select(self, target_date: date) -> ArchivedActualSource | None:
-        start, end = local_day_bounds(target_date, self.binding.timezone)
-        single_snapshot = first_complete_actuals(
-            (
-                row
-                for row in self.single_snapshots
-                if _overlaps(row, start, end) and row.collected_at >= end
-            ),
-            target_date,
-            self.binding.timezone,
-        )
-        overlapping = [row for row in self.native if _overlaps(row, start, end)]
-        covering = set(
-            covering_ids(
-                ((row.pk, row.coverage_start, row.coverage_end) for row in overlapping),
-                start,
-                end,
-            )
-        )
-        return _archived_actual_source(
-            self.binding,
-            target_date,
-            self.cutoff,
-            single_snapshot,
-            [row for row in overlapping if row.pk in covering],
-        )
-
-
-def _overlaps(snapshot: ForecastSnapshot, start: datetime, end: datetime) -> bool:
-    return (
-        cast(datetime, snapshot.coverage_start) < end
-        and cast(datetime, snapshot.coverage_end) > start
-    )
-
-
-def actual_candidates(
-    bindings: Collection[SiteBinding], first: date, last: date, cutoff: datetime
-) -> dict[int, ActualCandidates]:
-    """By binding: the candidates of the days from `first` to `last`, one read for all."""
-    firsts = [local_day_bounds(first, binding.timezone) for binding in bindings]
-    start, first_end = min(bounds[0] for bounds in firsts), min(bounds[1] for bounds in firsts)
-    end = max(local_day_bounds(last, binding.timezone)[1] for binding in bindings)
-    single = list(
-        single_snapshot_actual_queryset(
-            bindings, start, end, collected_from=first_end, as_of=cutoff
-        )
-    )
-    native = list(native_actual_queryset(bindings, start, end, cutoff))
-    return {
-        binding.pk: ActualCandidates(
-            binding,
-            cutoff,
-            tuple(row for row in single if row.binding_id == binding.pk),
-            tuple(row for row in native if row.binding_id == binding.pk),
-        )
-        for binding in bindings
-    }
 
 
 def _archived_actual_source(
@@ -340,55 +263,3 @@ def replay_archived_actual_source(
     if expected != received:
         raise ValueError("Pinned archived actual selection does not match its immutable sources")
     return source
-
-
-def apply_archived_actual_source(result: dict[str, Any], source: ArchivedActualSource) -> None:
-    if source.composition is None:
-        return
-    apply_intraday_source(
-        result,
-        PreparedIntradaySource(
-            source.snapshot,
-            source.snapshots,
-            source.composition,
-            "estimated_actuals",
-            source.cutoff,
-            source.cutoff,
-        ),
-    )
-    result["provenance"]["selection_policy"] = ACTUAL_COMPOSITION_POLICY
-
-
-def archived_actual_irradiance(
-    binding: SiteBinding, target_date: date, source: ArchivedActualSource
-) -> dict[str, object]:
-    result = calculate(
-        binding,
-        target_date,
-        ProviderData(
-            source.snapshot.raw_payload,
-            stored_intervals(source.snapshot, source.intervals),
-            source.snapshot.issued_at,
-            source.snapshot.collected_at,
-            source_kind="estimated_actuals",
-        ),
-    )
-    result["reference_capacity_normalization"] = normalization_provenance(source.snapshot)
-    if source.composition is not None:
-        result["provenance"] = {
-            "snapshot_id": source.snapshot.pk,
-            "binding_id": binding.pk,
-            "source_kind": "estimated_actuals",
-        }
-        apply_archived_actual_source(result, source)
-        start, end = local_day_bounds(target_date, binding.timezone)
-        cast(dict[str, object], result["provenance"])["input_day_complete"] = (
-            sum(
-                (
-                    datetime.fromisoformat(row["end"]) - datetime.fromisoformat(row["start"])
-                ).total_seconds()
-                for row in source.intervals
-            )
-            == (end - start).total_seconds()
-        )
-    return result

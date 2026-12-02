@@ -102,7 +102,6 @@ const ERROR_CODES: Record<ErrorCode, true> = {
     calculation_out_of_range: true,
     trash_retention_expired: true,
     date_out_of_range: true,
-    completed_day_required: true,
     invalid_epias_plant: true,
     epias_plant_identity_mismatch: true,
     incident_closed: true,

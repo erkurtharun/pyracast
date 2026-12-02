@@ -2,7 +2,7 @@
 
 Enrolled plants use their forecast update schedule to compute forecasts for the slot's own
 local day and the next two local days. The worker records one immutable result or failure per
-version, slot and target day. Generation, saved days and Comparison use the series published
+version, slot and target day. Generation, saved days and Comparison use only the method issues in the series published
 for each date. Forecast emails read the newest eligible live method issue for each day.
 
 ## Entry points
@@ -70,14 +70,13 @@ before claiming or writing an issue.
 - `plants.issue_choice.chosen_days` resolves the published method days and reads paid live options
   through `issue_options` for exactly those days, in one statement. Issues must be known at read
   time and, for a past day, issued strictly before its stored cutoff. Options are newest slot
-  first. The chosen issues are loaded together after selection. A method day with no eligible issue
-  carries an empty result. The forecast for today and later days is stale when more than one
+  first. The chosen issues are loaded together after selection. A day with no eligible method issue carries an empty result. The forecast for today and later days is stale when more than one
   day and fifteen minutes have elapsed since issuance.
 - `retrospective_days` returns the paid retrospective issue with the latest update time for each
   past local day in the requested range. It has no caller yet.
 - Generation, the days response and Comparison use the shared selector. The days response
   supplies the saved offline figures. Generation, its CSV filename and the saved page use
-  the issue's update time.
+  the issue's update time. Stored `ForecastIssuance` rows have no customer forecast reader.
 - The forecast email uses `issued_days` to select both days without looking up publication rows.
   It bounds the update by the send slot and the issue time by the preparation deadline and
   uses the issue's saved 60-minute figures. The bounded wait includes the same-day calculation

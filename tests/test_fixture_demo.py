@@ -4,6 +4,7 @@ from django.contrib.auth.models import User
 from django.core.exceptions import ValidationError
 from django.core.management import call_command
 from django.core.management.base import CommandError
+from django.test import Client
 
 from pyracast.accounts.models import Membership, Tenant, WorkspaceRole
 from pyracast.connections.models import SiteBinding
@@ -39,12 +40,20 @@ def demo_user(settings: LazySettings) -> User:
     return User.objects.create_user(username="demo", is_superuser=True, is_staff=True)
 
 
-def test_fixture_demo_ends_on_a_plant_forecast(demo_user: User) -> None:
+@pytest.mark.django_db(transaction=True)
+def test_fixture_demo_prints_a_plant_forecast_path(demo_user: User) -> None:
     path = call_command("fixture_demo", "--username", "demo")
 
     plant = Plant.objects.get()
     assert f"/plants/{plant.pk}/forecast/?date=" in path
     assert ForecastIssuance.objects.filter(plant=plant).exists()
+    client = Client()
+    client.force_login(demo_user)
+    answer = client.get(path)
+    assert answer.status_code == 200
+    payload = answer.json()
+    assert payload["freshness"] == "missing"
+    assert payload["result"] is payload["issue"] is None
 
 
 def test_fixture_demo_reruns_and_reports_the_existing_demo(demo_user: User) -> None:

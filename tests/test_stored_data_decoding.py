@@ -7,7 +7,7 @@ import pytest
 
 from pyracast.forecasts.faults import DamagedStoredDataError, decoding, finite_numbers
 from pyracast.incidents.evidence import _capacity, _moment, _recorded, _text
-from pyracast.plants.forecasting import _source_row, decoded_issuance
+from pyracast.plants.forecasting import _source_row
 from pyracast.plants.plant_days import _figure
 
 
@@ -96,55 +96,4 @@ def test_a_damage_traceback_does_not_quote_the_stored_value() -> None:
     assert "09.11.2026" not in formatted
 
 
-def _issuance(payloads: Any, scenarios: Any) -> Any:
-    return SimpleNamespace(pk=7, payloads=payloads, outage_scenarios=scenarios)
-
-
 GOOD: dict[str, Any] = {"quality_flags": [], "intervals": [], "provenance": {}}
-
-
-def test_a_stored_issuance_shaped_as_written_is_answered() -> None:
-    scenario = {"status": "estimated", "result": GOOD}
-    assert decoded_issuance(_issuance({"60": GOOD}, {"60": scenario}), "60") == (GOOD, scenario)
-
-
-@pytest.mark.parametrize(
-    ("payloads", "scenarios"),
-    [
-        ([], {}),
-        ({"60": GOOD}, []),
-        ({"60": []}, {}),
-        ({"60": GOOD | {"quality_flags": "x"}}, {}),
-        ({"60": GOOD | {"intervals": "x"}}, {}),
-        ({"60": GOOD | {"intervals": [{"start": 1}]}}, {}),
-        ({"60": GOOD | {"provenance": None}}, {}),
-        ({"60": GOOD | {"energy_mwh": True}}, {}),
-        ({"60": GOOD | {"daylight": []}}, {}),
-        ({"60": GOOD | {"provenance": {"collected_at": "2026-11-09T09:15:00"}}}, {}),
-        ({"60": GOOD}, {"60": []}),
-        ({"60": GOOD}, {"60": {"status": "estimated", "result": []}}),
-        ({"60": GOOD}, {"60": {"status": "guessed", "result": GOOD}}),
-        ({"60": GOOD}, {"60": {"result": GOOD}}),
-    ],
-    ids=[
-        "payloads-not-an-object",
-        "scenarios-not-an-object",
-        "result-not-an-object",
-        "flags-not-a-list",
-        "intervals-not-an-array",
-        "interval-start-not-text",
-        "provenance-not-an-object",
-        "energy-boolean",
-        "daylight-not-an-object",
-        "collected-at-naive",
-        "scenario-not-an-object",
-        "scenario-result-not-an-object",
-        "scenario-status-unknown",
-        "scenario-without-status",
-    ],
-)
-def test_a_stored_issuance_that_is_not_shaped_as_written_is_refused(
-    payloads: Any, scenarios: Any
-) -> None:
-    with pytest.raises(DamagedStoredDataError):
-        decoded_issuance(_issuance(payloads, scenarios), "60")

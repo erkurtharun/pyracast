@@ -129,7 +129,6 @@ def test_operator_provenance_reaches_customers_as_an_allowlist() -> None:
             "source_binding_id": 5,
             "raw_payload_capacity_kw": 1.0,
         },
-        "reference_capacity_normalization": None,
         "reference_import": {
             "id": 1,
             "source_name": "private.json",
@@ -142,7 +141,6 @@ def test_operator_provenance_reaches_customers_as_an_allowlist() -> None:
     }
     assert public_source_data(stored) == {
         "capacity_normalization": {"policy": "capacity-ratio-v1", "factor": 2.0},
-        "reference_capacity_normalization": None,
         "reference_import": {
             "id": 1,
             "source_settings": {"unit": "kW", "upload_provenance": {"warnings": []}},

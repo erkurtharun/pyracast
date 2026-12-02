@@ -511,12 +511,6 @@ CASES: dict[str, Case] = {
         "Seçilen veri bu tarih için yok. Başka bir tarih seçin.",
         domain("DomainError", "date_out_of_range"),
     ),
-    "completed_day_required": Case(
-        400,
-        "Choose today or an earlier day.",
-        "Bugünü veya daha önceki bir günü seçin.",
-        domain("DomainError", "completed_day_required"),
-    ),
     "invalid_epias_plant": Case(
         400,
         "Enter a positive EPİAŞ plant ID and the plant's EIC.",

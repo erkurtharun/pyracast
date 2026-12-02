@@ -13,14 +13,13 @@ from pyracast.plants.forecasting import (
 )
 from pyracast.plants.incident_forecasts import MethodDayPower, incident_scenario
 from pyracast.plants.issued_forecasts import issue_is_stale
-from pyracast.plants.models import ForecastSeries, MethodIssue, Plant, PlantConfiguration
+from pyracast.plants.models import MethodIssue, Plant, PlantConfiguration
 from pyracast.plants.numerics import PowerInterval
 from pyracast.solar import daylight_window
 
 
 @dataclass(frozen=True, slots=True)
 class Issue:
-    version: ForecastSeries
     slot_at: datetime
     issued_at: datetime
 
@@ -30,8 +29,8 @@ def past_method_issue(
 ) -> tuple[dict[str, Any], Issue, dict[str, Any] | None]:
     resolution = str(resolution_minutes)
     with decoding("method_issue", issue.pk):
-        result, provenance = _issue_result(issue, resolution)
-        return result, provenance, _frozen_scenario(issue.outage_scenarios, resolution)
+        result, public_issue = _issue_result(issue, resolution)
+        return result, public_issue, _frozen_scenario(issue.outage_scenarios, resolution)
 
 
 def _issue_result(issue: MethodIssue, resolution: str) -> tuple[dict[str, Any], Issue]:
@@ -41,13 +40,9 @@ def _issue_result(issue: MethodIssue, resolution: str) -> tuple[dict[str, Any], 
     limit = stored_figure(result["limit_mw"])
     if limit is not None and limit <= 0:
         raise ValueError("Stored issue limit must be positive.")
-    if stored_figure(result["factor"]) is None:
-        raise TypeError("Stored issue factor must be a number.")
-    if not isinstance(result["model_version"], str) or not isinstance(
-        result["configuration"], dict
-    ):
-        raise TypeError("Stored issue has an invalid model version or configuration.")
-    return result, Issue(ForecastSeries(issue.version), issue.slot_at, issue.issued_at)
+    if not isinstance(result["configuration"], dict):
+        raise TypeError("Stored issue has an invalid configuration.")
+    return result, Issue(issue.slot_at, issue.issued_at)
 
 
 def method_outlook(
@@ -61,7 +56,7 @@ def method_outlook(
     selection: ForecastSelection | None,
 ) -> dict[str, Any]:
     if issue is None:
-        return missing_forecast(plant, target_date, now) | {"selection": None, "issue": None}
+        return missing_forecast(plant, target_date, now)
     if past:
         stored, public_issue, scenario = past_method_issue(issue, resolution_minutes)
         steps = None
@@ -71,11 +66,6 @@ def method_outlook(
             steps = _issue_steps(issue.steps)
         scenario = None
     result = deepcopy(stored)
-    result["provenance"] = {
-        "series": public_issue.version.value,
-        "slot_at": public_issue.slot_at.isoformat(),
-        "issued_at": public_issue.issued_at.isoformat(),
-    }
     configuration = cast(PlantConfiguration, issue.configuration)
     binding = configuration.binding
     if past:
@@ -89,15 +79,10 @@ def method_outlook(
         "timezone": binding.timezone,
         "as_of": (min(now, issue.cutoff_at) if past else now).astimezone(UTC).isoformat(),
         "configuration_id": configuration.pk,
-        "snapshot_id": None,
-        "issuance_id": None,
-        "calibration_id": None,
-        "source_kind": "forecast",
         "freshness": "archived" if past else "stale" if stale else "fresh",
         "stale_reason": "collection_overdue" if stale else None,
         "unavailable_reason": None,
         "result": result,
-        "regional_irradiance": None,
         "selection": selection,
         "issue": public_issue,
         "outage_scenario": scenario,
@@ -119,9 +104,7 @@ def _frozen_scenario(scenarios: Any, resolution: str) -> dict[str, Any] | None:
         return None
     stored_scenario(scenario)
     finite_numbers(scenario)
-    frozen = deepcopy(cast(dict[str, Any], scenario))
-    frozen["result"]["provenance"].pop("members", None)
-    return frozen
+    return cast(dict[str, Any], scenario)
 
 
 def _issue_steps(stored: object) -> tuple[PowerInterval, ...]:

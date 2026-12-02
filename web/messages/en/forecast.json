@@ -1,7 +1,5 @@
 {
     "Forecast": {
-        "no_configuration_for_this_day": "No technical details for this day.",
-        "no_configuration_existed_before_the_selected_day": "Choose a later date.",
         "no_forecast_for_this_day_yet": "No forecast data for this day.",
         "electrical_generation": "Generation forecast",
         "download_csv": "Download CSV",
@@ -19,15 +17,12 @@
         "hourly_values": "Hourly values",
         "half_hourly_values": "Half-hourly values",
         "with_outages_title": "With outage",
-        "production_below_model": "Production was {percent} below expected during the hours compared on {date}.",
-        "earlier_below_model": "Production was below expected on several recent days.",
         "scenario_tooltip": "{time} · Without outage: {normal} {unit} · With outage: {affected} {unit}",
         "interval_tooltip": "{time}: {value} {unit}",
         "local_time": "Plant time",
         "collected_at": "Forecast data: {time}",
         "stale_reason": {
-            "collection_overdue": "Newer forecast data was not available.",
-            "connection_inactive": "No new forecast data is arriving for this plant. Write to Pyracast: {contact}"
+            "collection_overdue": "Newer forecast data was not available."
         }
     },
     "ForecastIntervals": {

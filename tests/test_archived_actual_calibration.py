@@ -10,11 +10,9 @@ from pyracast.irradiance import local_day_bounds
 from pyracast.plants.activation import activate_calibration
 from pyracast.plants.availability import reference_intervals
 from pyracast.plants.calibration_data import build_calibration_dataset, current_source_validation
-from pyracast.plants.history import plant_outlook
 from pyracast.plants.measurements import select_measurements, selection_fingerprint
 from pyracast.plants.models import CalibrationRun, Plant
 from pyracast.plants.numerics import POLICY_VERSION
-from pyracast.plants.performance import production_comparison
 from pyracast.plants.preparation import prepare_calibration
 from pyracast.plants.production_changes import ObservationInput, import_observations
 from pyracast.plants.training import run_calibration
@@ -168,34 +166,6 @@ def test_full_native_and_composite_representations_share_effective_day_fingerpri
     run.refresh_from_db()
     assert run.reference_snapshot_ids == pins
     assert CalibrationRun.objects.count() == 1
-
-
-def test_the_satellite_comparison_shows_the_composed_figure_of_the_forecast_read(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    system, plant = make_plant(monkeypatch)
-    morning = actual_piece(system, DAY, 0, 12)
-    afternoon = actual_piece(system, DAY, 12, 24)
-    import_day(system, plant, DAY, first_hour=0, end_hour=24)
-
-    shown = plant_outlook(
-        system.member,
-        system.tenant.pk,
-        system.region.pk,
-        plant.pk,
-        target_date=DAY,
-        resolution_minutes=60,
-        source="satellite",
-    )
-    result = production_comparison(plant, start_date=DAY, end_date=DAY, data_source="satellite")
-
-    provenance = cast(dict[str, Any], shown["result"])["provenance"]
-    assert provenance["selection_policy"] == ACTUAL_COMPOSITION_POLICY
-    assert provenance["source_snapshot_ids"] == [afternoon.pk, morning.pk]
-    assert result["matched_days"] == 1
-    daylight = cast(dict[str, Any], shown["result"])["daylight"]
-    assert result["days"][0]["predicted_energy_mwh"] == daylight["energy_mwh"]
-    assert result["days"][0]["measured_energy_mwh"] == pytest.approx(24 * 26)
 
 
 def test_seven_composite_native_days_fit_without_synthetic_provider_snapshots(

@@ -113,8 +113,11 @@ def _limited_forecast(
         daylight=daylight,
         energy_windows=energy_windows,
     )
-    for key in ("factor", "limit_mw", "model_version", "configuration"):
-        result[key] = normal[key]
+    result.update(
+        (key, normal[key])
+        for key in ("factor", "limit_mw", "model_version", "configuration")
+        if key in normal
+    )
     if method:
         result["quality_flags"].remove("unvalidated_plant_proxy")
     if composed:
@@ -238,8 +241,9 @@ def incident_scenario(
         and row.available_export_mw is None
         for row in incidents
     )
+    provenance = normal.get("provenance")
     result["provenance"] = {
-        **normal["provenance"],
+        **(provenance if isinstance(provenance, dict) else {}),
         "scenario_policy": SCENARIO_POLICY,
         "evaluated_at": known_at.isoformat(),
         "incident_revision_ids": [row.revision_id for row in incidents],

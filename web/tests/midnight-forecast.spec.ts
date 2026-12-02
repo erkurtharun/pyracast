@@ -33,6 +33,7 @@ const plantTime = (value: string) => PLANT_TIMES.get(value) ?? value;
 
 async function openToday(page: Page, start = "2026-11-14T20:59:40Z") {
     await page.clock.install({ time: new Date(start) });
+    await page.clock.setFixedTime(start);
     await mockApi(page);
     const day = { ended: false, methodPublished: false };
     await page.route("**/plants/21/forecast/**", async (route) => {
@@ -53,20 +54,20 @@ async function openToday(page: Page, start = "2026-11-14T20:59:40Z") {
                 },
             });
         const energy = past ? 230 : 237.773;
-        const latestAt = day.methodPublished ? methodAt : laterAt;
+        const shownAt = past
+            ? savedAt
+            : day.methodPublished
+              ? methodAt
+              : laterAt;
         await route.fulfill({
             json: {
                 date,
                 timezone: region.timezone,
                 freshness: past ? "archived" : "fresh",
-                source_kind: "forecast",
-                issue: day.methodPublished
-                    ? {
-                          version: "open-blend-v2",
-                          slot_at: methodAt,
-                          issued_at: laterAt,
-                      }
-                    : null,
+                issue: {
+                    slot_at: shownAt,
+                    issued_at: past ? savedAt : laterAt,
+                },
                 selection: {
                     mode: chosen ? "manual" : "auto",
                     rule: chosen ? null : "latest",
@@ -89,7 +90,6 @@ async function openToday(page: Page, start = "2026-11-14T20:59:40Z") {
                     energy_mwh: energy,
                     coverage_fraction: 1,
                     quality_flags: [],
-                    provenance: { collected_at: past ? savedAt : latestAt },
                     intervals: [
                         {
                             start: "2026-11-14T09:00:00Z",
@@ -98,10 +98,6 @@ async function openToday(page: Page, start = "2026-11-14T20:59:40Z") {
                             energy_mwh: energy,
                         },
                     ],
-                },
-                production_diagnostic: {
-                    evidence_state: "stale",
-                    days: [],
                 },
             },
         });
@@ -124,13 +120,10 @@ async function openToday(page: Page, start = "2026-11-14T20:59:40Z") {
     };
 }
 
-// The query layer hands an answer to the screen on a zero-delay timer, which a paused clock holds;
-// flowing time releases it but cannot reach the next 30 s poll before the assertion times out.
 async function endTheDay(page: Page, day: { ended: boolean }) {
-    await page.clock.pauseAt(new Date("2026-11-14T20:59:50Z"));
+    await page.clock.setFixedTime("2026-11-14T21:00:00Z");
     day.ended = true;
     await pollOnce(page);
-    await page.clock.resume();
 }
 
 test("after midnight the day keeps a forecast saved before its sunrise", async ({
@@ -203,13 +196,11 @@ test("a publication that reuses the chosen id at another time returns to Automat
         return observed;
     }, methodDataLine);
 
-    await page.clock.pauseAt(new Date("2026-11-14T19:00:10Z"));
     day.methodPublished = true;
     const automatic = forecastRead(page, null);
     const polled = await pollOnce(page);
     expect(new URL(polled.url()).searchParams.get("forecast_id")).toBe("2");
     expect(polled.status()).toBe(200);
-    await page.clock.resume();
 
     await expect(times).toHaveValue("");
     await expect(times.locator("option:checked")).toHaveText("Automatic");

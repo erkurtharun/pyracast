@@ -690,8 +690,6 @@ if (workerState === "figures")
 
             for (const [field, issue] of Object.entries({
                 structure: [],
-                version: { ...forecastIssue, version: "" },
-                "version type": { ...forecastIssue, version: 1 },
                 slot: { ...forecastIssue, slot_at: "soon" },
                 update: { ...forecastIssue, issued_at: null },
             })) {

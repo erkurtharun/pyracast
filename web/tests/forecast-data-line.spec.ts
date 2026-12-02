@@ -8,7 +8,7 @@ async function openForecast(
     page: Page,
     state: {
         freshness: "fresh" | "stale";
-        stale_reason?: "collection_overdue" | "connection_inactive" | null;
+        stale_reason?: "collection_overdue" | null;
     },
 ) {
     await mockApi(page);
@@ -17,14 +17,13 @@ async function openForecast(
             json: {
                 date: "2026-11-14",
                 timezone: region.timezone,
-                source_kind: "forecast",
                 freshness: state.freshness,
                 stale_reason: state.stale_reason ?? null,
+                issue: { slot_at: collected, issued_at: collected },
                 result: {
                     complete: true,
                     energy_mwh: 8,
                     intervals: [],
-                    provenance: { collected_at: collected },
                 },
             },
         }),
@@ -57,18 +56,4 @@ test("a forecast whose newer data did not come says so above its data line", asy
         `Forecast data: ${shown}`,
     ]);
     await expect(page.locator("section.panel .tag")).toHaveCount(0);
-});
-
-test("a plant whose forecast data stopped arriving names whom to write to", async ({
-    page,
-}) => {
-    const lines = await openForecast(page, {
-        freshness: "stale",
-        stale_reason: "connection_inactive",
-    });
-    await expect(lines).toHaveText([
-        "14 Nov 2026",
-        "No new forecast data is arriving for this plant. Write to Pyracast: info@pyracast.app",
-        `Forecast data: ${shown}`,
-    ]);
 });

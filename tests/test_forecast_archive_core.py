@@ -17,7 +17,6 @@ from pyracast.plants.forecast_archive import (
     forecast_cutoff,
     prepare_forecast_issuances,
     save_forecast_issuances,
-    select_forecast_issuance,
 )
 from pyracast.plants.models import (
     CalibrationActivation,
@@ -44,7 +43,7 @@ def freeze(snapshot: ForecastSnapshot, plant: Plant) -> ForecastIssuance:
     return ForecastIssuance.objects.get(plant=plant, snapshot=snapshot, target_date=DAY)
 
 
-def test_latest_pre_daylight_acquisition_wins_without_actuals_or_job_target(
+def test_pre_daylight_acquisitions_are_stored_without_actuals_or_job_target(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     system, plant = make_plant(monkeypatch)
@@ -55,9 +54,6 @@ def test_latest_pre_daylight_acquisition_wins_without_actuals_or_job_target(
     ]
     for source in sources:
         freeze(source, plant)
-    selected = select_forecast_issuance(plant, DAY)
-    assert selected is not None
-    assert selected.snapshot_id == sources[-1].pk
     before_sunrise = snapshot_for(system, DAY, collected_at=start + timedelta(hours=3))
     before_sunrise.job.target_date = DAY + timedelta(days=1)
     before_sunrise.job.save(update_fields=("target_date",))
@@ -65,19 +61,18 @@ def test_latest_pre_daylight_acquisition_wins_without_actuals_or_job_target(
     before_sunrise.normalized_intervals[0]["power_kw"] = None
     stored_again(before_sunrise)
     latest = freeze(before_sunrise, plant)
-    assert select_forecast_issuance(plant, DAY) == latest
+    assert set(
+        ForecastIssuance.objects.filter(plant=plant, target_date=DAY).values_list(
+            "snapshot_id", flat=True
+        )
+    ) == {*(source.pk for source in sources), latest.snapshot_id}
     assert latest.payloads["60"]["complete"] is False
-    selected = select_forecast_issuance(plant, DAY, as_of=sources[-1].collected_at)
-    assert selected is not None
-    assert selected.snapshot_id == sources[-1].pk
-    assert select_forecast_issuance(plant, DAY, binding_id=system.binding.pk) == latest
-    assert select_forecast_issuance(plant, DAY, binding_id=system.binding.pk + 1) is None
-    assert select_forecast_issuance(plant, DAY + timedelta(days=1)) is None
     intraday = snapshot_for(system, DAY, collected_at=start + timedelta(hours=10))
     actual = snapshot_for(system, DAY, source_kind="estimated_actuals")
     assert prepare_forecast_issuances(intraday) == ()
     assert prepare_forecast_issuances(actual) == ()
-    assert select_forecast_issuance(plant, DAY) == latest
+    assert latest.target_date == DAY
+    assert latest.configuration.binding_id == system.binding.pk
 
 
 def test_calibration_and_clipping_are_frozen_at_acquisition(
@@ -100,8 +95,7 @@ def test_calibration_and_clipping_are_frozen_at_acquisition(
     CalibrationActivation.objects.create(plant=plant, configuration=run.configuration)
     with transaction.atomic():
         save_forecast_issuances(prepared, source, NOW, plant=plant)
-    issuance = select_forecast_issuance(plant, DAY)
-    assert issuance is not None
+    issuance = ForecastIssuance.objects.get(plant=plant, target_date=DAY, snapshot=source)
     assert issuance.calibration_id == run.pk
     assert issuance.factor == 0.5
     assert issuance.payloads["60"]["intervals"][0]["energy_mwh"] == 50
@@ -154,10 +148,8 @@ def test_new_acquisition_uses_identity_known_then_and_preserves_older_issuance(
     assert updated.factor == 1.0
     assert updated.calibration_id is None
     assert "uncalibrated" in updated.payloads["30"]["quality_flags"]
-    replay = select_forecast_issuance(plant, DAY, as_of=NOW)
-    assert replay is not None
-    assert replay.pk == frozen.pk
-    assert replay.payloads == original
+    frozen.refresh_from_db()
+    assert frozen.payloads == original
     assert prepare_forecast_issuances(source)[0].calibration_id == run.pk
 
 
@@ -184,8 +176,7 @@ def test_covered_days_keep_native_boundaries_without_using_job_target(
     assert [item.target_date for item in prepared] == [DAY, DAY + timedelta(days=1)]
     with transaction.atomic():
         save_forecast_issuances(prepared, source, source.collected_at, plant=plant)
-    issuance = select_forecast_issuance(plant, DAY)
-    assert issuance is not None
+    issuance = ForecastIssuance.objects.get(plant=plant, target_date=DAY, snapshot=source)
     assert issuance.payloads["30"]["partial_energy_mwh"] == 13
 
 
@@ -258,11 +249,9 @@ def test_acquisition_issue_and_publication_must_precede_daylight(
     assert not ForecastIssuance.objects.exists()
     with transaction.atomic():
         save_forecast_issuances(prepared, source, source.collected_at, plant=plant)
-    assert select_forecast_issuance(plant, DAY) is not None
+    assert ForecastIssuance.objects.filter(plant=plant, target_date=DAY, snapshot=source).exists()
     with pytest.raises(ValueError, match="timezone-aware"):
         save_forecast_issuances(prepared, source, NOW.replace(tzinfo=None), plant=plant)
-    with pytest.raises(ValueError, match="timezone-aware"):
-        select_forecast_issuance(plant, DAY, as_of=NOW.replace(tzinfo=None))
 
 
 def test_preparation_excludes_missing_or_later_configuration_and_mixed_sources(

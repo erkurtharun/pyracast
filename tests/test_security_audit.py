@@ -233,15 +233,18 @@ def test_a_refusal_before_routing_is_recorded_with_its_route(
 def test_a_refusal_is_attributed_to_its_route_pattern_and_never_to_its_path(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    request = RequestFactory().get("/api/tenants/7341/regions/9257/forecast/")
+    request = RequestFactory().get("/api/tenants/7341/regions/9257/plants/3255/forecast/")
     request.user = User(pk=990_001, username="route-pattern")
 
     assert error_pages.permission_denied(request, PermissionDenied()).status_code == 403
 
     [line] = security_lines(caplog)
-    assert line["view"] == "api/tenants/<int:tenant_id>/regions/<int:region_id>/forecast/"
+    assert line["view"] == (
+        "api/tenants/<int:tenant_id>/regions/<int:region_id>/plants/<int:plant_id>/forecast/"
+    )
     assert "7341" not in caplog.text
     assert "9257" not in caplog.text
+    assert "3255" not in caplog.text
 
 
 @pytest.mark.parametrize(

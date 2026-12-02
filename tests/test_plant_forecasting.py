@@ -1,12 +1,11 @@
-from datetime import UTC, date, datetime, timedelta
+from datetime import date, timedelta
 from typing import Any, cast
 
 import pytest
 from django.contrib.auth.models import User
 from django.core.exceptions import PermissionDenied, ValidationError
-from django.test import Client
 
-from pyracast.forecasts.faults import DamagedStoredDataError
+from pyracast.forecasts.faults import CalculationOutOfRangeError, DamagedStoredDataError
 from pyracast.plants import forecasting
 from pyracast.plants.activation import activate_calibration
 from pyracast.plants.forecasting import power_intervals, power_limit
@@ -37,84 +36,21 @@ def test_native_clipping_zero_missingness_and_immutable_issuance(
     source.normalized_intervals[1]["power_kw"] = 80 / 130
     stored_again(source)
     publish_snapshot(source)
-    result = plant_outlook(
-        system.member,
-        system.tenant.pk,
-        system.region.pk,
-        plant.pk,
-        target_date=DAY,
-        resolution_minutes=60,
-    )
-    numerical = cast(dict[str, Any], result["result"])
+    issuance = ForecastIssuance.objects.get(plant=plant, snapshot=source)
+    numerical = issuance.payloads["60"]
     assert numerical["energy_mwh"] == pytest.approx(90)
     assert numerical["intervals"][0]["energy_mwh"] == pytest.approx(90)
     assert numerical["intervals"][1]["energy_mwh"] == 0
     assert numerical["complete"]
-    assert cast(dict[str, Any], result["regional_irradiance"])["complete"] is False
     assert "geometry_not_modeled" in numerical["quality_flags"]
-    second = plant_outlook(
-        system.member,
-        system.tenant.pk,
-        system.region.pk,
-        plant.pk,
-        target_date=DAY,
-        resolution_minutes=60,
-        forecast_id=source.pk,
-    )
-    assert second["result"] == numerical
     assert ForecastIssuance.objects.count() == 1
     source.normalized_intervals[1]["power_kw"] = None
     stored_again(source)
-    partial = plant_outlook(
-        system.member,
-        system.tenant.pk,
-        system.region.pk,
-        plant.pk,
-        target_date=DAY,
-        resolution_minutes=30,
-    )
-    missing = cast(dict[str, Any], partial["result"])
+    issuance.refresh_from_db()
+    assert issuance.payloads["60"] == numerical
+    missing = issuance.payloads["30"]
     assert missing["energy_mwh"] == pytest.approx(90)
     assert missing["intervals"][1]["energy_mwh"] == pytest.approx(40)
-
-
-def test_snapshot_selection_excludes_future_issue_collection_and_actuals(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    system, plant = make_plant(monkeypatch)
-    first = publish_snapshot(snapshot_for(system, DAY))
-    latest = publish_snapshot(
-        snapshot_for(system, DAY, power_kw=0.3, collected_at=first.collected_at)
-    )
-    publish_snapshot(
-        snapshot_for(
-            system,
-            DAY,
-            power_kw=0.9,
-            collected_at=first.collected_at + timedelta(minutes=1),
-            issued_at=NOW,
-        )
-    )
-    publish_snapshot(snapshot_for(system, DAY, power_kw=0.9, collected_at=NOW))
-    publish_snapshot(
-        snapshot_for(
-            system,
-            DAY,
-            power_kw=0.9,
-            collected_at=first.collected_at + timedelta(minutes=2),
-            source_kind="estimated_actuals",
-        )
-    )
-    result = plant_outlook(
-        system.member,
-        system.tenant.pk,
-        system.region.pk,
-        plant.pk,
-        target_date=DAY,
-        resolution_minutes=60,
-    )
-    assert cast(dict[str, Any], result["result"])["provenance"]["snapshot_id"] == latest.pk
-    assert result["unavailable_reason"] is None
 
 
 def test_absent_configuration_and_source_are_explicit(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -142,7 +78,6 @@ def test_absent_configuration_and_source_are_explicit(monkeypatch: pytest.Monkey
     assert result["freshness"] == "missing"
     assert result["unavailable_reason"] == "configuration_unavailable"
     assert result["configuration_id"] is None
-    assert result["calibration_id"] is None
     assert result["result"] is None
 
 
@@ -196,14 +131,11 @@ def test_active_calibration_is_available_at_issuance(
     if future_field is not None:
         CalibrationRun.objects.filter(pk=run.pk).update(**{future_field: NOW})
     publish_snapshot(source)
-    result = plant_outlook(
-        system.member,
-        system.tenant.pk,
-        system.region.pk,
-        plant.pk,
-        target_date=DAY,
-        resolution_minutes=60,
-    )
+    issuance = ForecastIssuance.objects.get(plant=plant, target_date=DAY)
+    result: dict[str, Any] = {
+        "calibration_id": issuance.calibration_id,
+        "result": issuance.payloads["60"],
+    }
     assert result["calibration_id"] == (run.pk if future_field is None else None)
     assert cast(dict[str, Any], result["result"])["factor"] == (0.5 if future_field is None else 1)
 
@@ -212,66 +144,22 @@ def test_historical_issuance_survives_revision_at_both_resolutions(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     system, plant = make_plant(monkeypatch)
-    publish_snapshot(snapshot_for(system, DAY))
-    original = plant_outlook(
-        system.member,
-        system.tenant.pk,
-        system.region.pk,
-        plant.pk,
-        target_date=DAY,
-        resolution_minutes=60,
-    )
-    revise_plant(
+    snapshot = publish_snapshot(snapshot_for(system, DAY))
+    stored = ForecastIssuance.objects.get(plant=plant, snapshot=snapshot)
+    original = stored.payloads
+    configuration_id = stored.configuration_id
+    revised = revise_plant(
         system.member,
         system.tenant.pk,
         system.region.pk,
         plant.pk,
         PlantParameters(name="New", dc_capacity_mw=140),
     )
-    historical = plant_outlook(
-        system.member,
-        system.tenant.pk,
-        system.region.pk,
-        plant.pk,
-        target_date=DAY,
-        resolution_minutes=60,
-    )
-    expected = cast(dict[str, Any], original["result"])
-    expected["quality_flags"].append("previous_configuration")
-    assert historical["result"] == expected
-    assert historical["freshness"] == "archived"
-    half_hourly = plant_outlook(
-        system.member,
-        system.tenant.pk,
-        system.region.pk,
-        plant.pk,
-        target_date=DAY,
-        resolution_minutes=30,
-    )
-    assert half_hourly["configuration_id"] == original["configuration_id"]
-    assert cast(dict[str, Any], half_hourly["result"])["energy_mwh"] == expected["energy_mwh"]
-
-
-def test_archive_reader_never_recalculates_a_published_output(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    system, plant = make_plant(monkeypatch)
-    source = publish_snapshot(snapshot_for(system, DAY))
-    frozen = ForecastIssuance.objects.get(snapshot=source).payloads["60"]
-
-    def unavailable(*args: Any, **kwargs: Any) -> dict[str, object]:
-        raise AssertionError("An archive must not execute the current transfer model.")
-
-    monkeypatch.setattr(forecasting, "forecast", unavailable)
-    result = plant_outlook(
-        system.member,
-        system.tenant.pk,
-        system.region.pk,
-        plant.pk,
-        target_date=DAY,
-        resolution_minutes=60,
-    )
-    assert cast(dict[str, Any], result["result"])["energy_mwh"] == frozen["energy_mwh"]
+    stored.refresh_from_db()
+    assert stored.configuration_id == configuration_id
+    assert stored.configuration_id != revised.current_configuration_id
+    assert stored.payloads == original
+    assert stored.payloads["30"]["energy_mwh"] == stored.payloads["60"]["energy_mwh"]
 
 
 def test_measurement_basis_determines_limits(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -285,16 +173,9 @@ def test_measurement_basis_determines_limits(monkeypatch: pytest.MonkeyPatch) ->
     configuration.inverter_capacity_mw = None
     assert power_limit(configuration) is None
     configuration.save()
-    publish_snapshot(snapshot_for(system, DAY))
-    result = plant_outlook(
-        system.member,
-        system.tenant.pk,
-        system.region.pk,
-        plant.pk,
-        target_date=DAY,
-        resolution_minutes=60,
-    )
-    assert "output_limit_unknown" in cast(dict[str, Any], result["result"])["quality_flags"]
+    snapshot = publish_snapshot(snapshot_for(system, DAY))
+    stored = ForecastIssuance.objects.get(plant=plant, snapshot=snapshot)
+    assert "output_limit_unknown" in stored.payloads["60"]["quality_flags"]
 
 
 @pytest.mark.parametrize("value", [True, -1, float("inf"), "bad"])
@@ -340,92 +221,32 @@ def test_corrupt_source_metadata_and_changed_timezone(monkeypatch: pytest.Monkey
     assert replay["unavailable_reason"] == "forecast_unavailable"
 
 
-def test_latest_day_ahead_source_replaces_previous_forecasts(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    system, plant = make_plant(monkeypatch)
-    acquired = datetime(2026, 11, 7, 13, 1, tzinfo=UTC)
-    old = publish_snapshot(snapshot_for(system, DAY, collected_at=acquired - timedelta(days=1)))
-    first = publish_snapshot(snapshot_for(system, DAY, collected_at=acquired))
-    first.job.scheduled_for = acquired - timedelta(minutes=1)
-    first.job.save()
-    newest = publish_snapshot(
-        snapshot_for(system, DAY, power_kw=0.9, collected_at=datetime(2026, 11, 7, 20, tzinfo=UTC))
-    )
-    unavailable = plant_outlook(
-        system.member,
-        system.tenant.pk,
-        system.region.pk,
-        plant.pk,
-        target_date=DAY,
-        resolution_minutes=60,
-        forecast_id=old.pk,
-    )
-    assert unavailable["snapshot_id"] == old.pk
-    available = plant_outlook(
-        system.member,
-        system.tenant.pk,
-        system.region.pk,
-        plant.pk,
-        target_date=DAY,
-        resolution_minutes=60,
-        forecast_id=first.pk,
-    )
-    later = plant_outlook(
-        system.member,
-        system.tenant.pk,
-        system.region.pk,
-        plant.pk,
-        target_date=DAY,
-        resolution_minutes=60,
-    )
-    provenance = cast(dict[str, Any], later["result"])["provenance"]
-    assert available["snapshot_id"] == first.pk
-    assert available["result"] != later["result"]
-    assert provenance["snapshot_id"] == newest.pk
-    assert provenance["snapshot_id"] != old.pk
-    assert provenance["selection_policy"] == "latest-published-pre-daylight-issuance-v1"
-    assert provenance.keys().isdisjoint({"late", "scheduled_slot"})
-    assert provenance["lead_hours"] == pytest.approx(1)
-
-
 @pytest.mark.parametrize("power_kw", [0.4, 2.0])
-@pytest.mark.parametrize("chosen", [False, True])
-def test_finite_capacity_overflow_returns_validation_without_saving_forecast(
-    monkeypatch: pytest.MonkeyPatch,
-    power_kw: float,
-    chosen: bool,
+def test_an_extreme_configuration_cannot_compute_a_new_reference_figure(
+    monkeypatch: pytest.MonkeyPatch, power_kw: float
 ) -> None:
     system, plant = make_plant(monkeypatch)
-    target = NOW.date() + timedelta(days=1)
-    source = publish_snapshot(snapshot_for(system, target, power_kw=power_kw, collected_at=NOW))
-    frozen = ForecastIssuance.objects.get(snapshot=source).payloads["60"]
-    plant = revise_plant(
+    day = NOW.date() + timedelta(days=1)
+    source = publish_snapshot(snapshot_for(system, day, power_kw=power_kw, collected_at=NOW))
+    stored = ForecastIssuance.objects.get(plant=plant, snapshot=source)
+    frozen = stored.payloads
+    revised = revise_plant(
         system.member,
         system.tenant.pk,
         system.region.pk,
         plant.pk,
         PlantParameters(name="Large finite capacity", dc_capacity_mw=1e308),
     )
-    client = Client()
-    client.force_login(system.member)
-    query = {"date": target.isoformat(), "resolution_minutes": "60"}
-    if chosen:
-        query["forecast_id"] = str(source.pk)
-    response = client.get(
-        f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}/plants/{plant.pk}/forecast/",
-        query,
-    )
-    if chosen:
-        assert response.status_code == 200
-        assert response.json()["result"]["energy_mwh"] == frozen["energy_mwh"]
-        assert response.json()["configuration_id"] != plant.current_configuration_id
-        return
-    assert response.status_code == 400
-    assert response.json() == {
-        "code": "calculation_out_of_range",
-        "message": "The forecast for this day could not be calculated.",
-    }
+    configuration = revised.current_configuration
+    assert configuration is not None
+    with pytest.raises(CalculationOutOfRangeError, match="must be finite"):
+        forecasting.forecast_payload(
+            configuration, source, None, day, 60, model_version=MODEL_VERSION
+        )
+    stored.refresh_from_db()
+    assert stored.payloads == frozen
+    assert stored.configuration_id != configuration.pk
+    assert ForecastIssuance.objects.count() == 1
 
 
 def test_pure_projection_claims_archive_selection_only_after_publication(

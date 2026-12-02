@@ -13,12 +13,11 @@ from typing import Any, cast
 import pytest
 from django.conf import settings
 from django.contrib.auth.models import User
-from django.db import connection, transaction
+from django.db import connection
 from django.http import HttpResponseBase
 from django.test import Client, override_settings
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
-from psycopg import sql
 
 from pyracast.accounts.audit import logger as security_logger
 from pyracast.accounts.models import Membership, Tenant, WorkspaceRole
@@ -26,22 +25,18 @@ from pyracast.connections.models import SiteBinding
 from pyracast.errors import DomainError, ErrorCode
 from pyracast.forecasts.models import ForecastSnapshot
 from pyracast.irradiance import local_day_bounds
-from pyracast.plants.history import automatic_outlook
+from pyracast.plants.history import day_outlook
 from pyracast.plants.models import (
-    CalibrationRun,
-    ForecastIssuance,
     Plant,
     PlantConfiguration,
     ProductionObservation,
 )
 from pyracast.plants.operations import create_plant
 from pyracast.plants.parameters import PlantParameters
-from pyracast.plants.plant_days import _projected, plant_days
+from pyracast.plants.plant_days import plant_days
 from pyracast.plants.tracking import MODEL_V1
 from pyracast.regions.models import Region
 from pyracast.regions.operations import submit_region
-from tests.support.automatic_forecast_selection import DAY as REFERENCE_DAY
-from tests.support.automatic_forecast_selection import reference_transition
 from tests.support.domain import NOW, System
 from tests.support.forecast_history import usable_calibration
 from tests.support.incident_calibration import incident
@@ -51,6 +46,8 @@ from tests.support.plant_operations import make_plant, publish_snapshot, snapsho
 from tests.support.production_changes import provider
 from tests.support.provisional_measurements import DAY as PROVISIONAL_DAY
 from tests.support.provisional_measurements import acquisition
+from tests.support.series_reads import SeriesReads, local_day
+from tests.support.series_reads import series_reads_fixture as series_reads_fixture
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -110,7 +107,7 @@ def by_date(days: list[dict[str, Any]]) -> dict[date, dict[str, Any]]:
 def forecast_read(client: Client, system: System, plant: Plant, day: date) -> dict[str, Any]:
     response = client.get(
         plant_path(system, plant, "forecast"),
-        {"date": day.isoformat(), "data_source": "forecast", "resolution_minutes": "60"},
+        {"date": day.isoformat(), "resolution_minutes": "60"},
     )
     assert response.status_code == 200, response.content
     return cast(dict[str, Any], response.json())
@@ -136,14 +133,13 @@ def reduced_forecast(read: dict[str, Any]) -> dict[str, Any]:
         row["start"]: row["energy_mwh"]
         for row in (scenario or {}).get("result", {}).get("intervals", [])
     }
-    mixed = read["source_kind"] == "mixed"
     rows = [
         {
             "start": row["start"],
             "end": row["end"],
             "mwh": row["energy_mwh"],
             "affected_mwh": affected_rows.get(row["start"]),
-            "sources": row["source_kinds"] if mixed else None,
+            "sources": None,
         }
         for row in (result or {}).get("intervals", [])
     ]
@@ -155,13 +151,11 @@ def reduced_forecast(read: dict[str, Any]) -> dict[str, Any]:
         ]
         if windows is not None
         else None,
-        "source_kind": read["source_kind"],
+        "source_kind": "forecast",
         "freshness": read["freshness"],
         "stale_reason": read["stale_reason"],
         "unavailable_reason": read["unavailable_reason"],
-        "collected_at": issue["issued_at"]
-        if issue
-        else (result["provenance"]["collected_at"] if result else None),
+        "collected_at": issue["issued_at"] if issue is not None else None,
         "issue": issue,
         "rule": read["selection"]["rule"] if issue is not None else None,
         "total_mwh": total,
@@ -283,7 +277,7 @@ def test_the_window_is_counted_in_plant_days_across_midnight(
     assert body["today"] == today.isoformat()
     assert body["timezone"] == "Europe/Istanbul"
     assert [day["date"] for day in body["forecast"]] == [
-        (today + timedelta(days=offset)).isoformat() for offset in range(-7, 15)
+        (today + timedelta(days=offset)).isoformat() for offset in range(-7, 3)
     ]
     assert [day["date"] for day in body["production"]] == [
         (today - timedelta(days=offset)).isoformat() for offset in range(30, 0, -1)
@@ -299,7 +293,7 @@ def clock_passing_midnight_at_the_first_forecast_query(
     moment = [before]
 
     def advance(execute: Callable[..., Any], sql: str, *args: Any) -> Any:
-        if "forecasts_" in sql:
+        if "plants_publishedseries" in sql:
             moment[0] = after
         return execute(sql, *args)
 
@@ -309,12 +303,11 @@ def clock_passing_midnight_at_the_first_forecast_query(
 
 def test_a_read_during_which_local_midnight_passes_answers_every_day_as_at_its_start(
     monkeypatch: pytest.MonkeyPatch,
+    series_reads: SeriesReads,
 ) -> None:
-    system, plant = make_plant(monkeypatch)
-    forecast_window(system)
-    estimated_actuals(system, TODAY, 0.35, NOW - timedelta(minutes=30), hours=(0, 10))
-    start, _ = local_day_bounds(TODAY, system.binding.timezone)
-    incident(system, plant, start + timedelta(hours=9), None)
+    system, plant = series_reads.system, series_reads.plant
+    series_reads.publish(0)
+    series_reads.issue(0)
     for offset in range(1, 31):
         metered(system, plant, TODAY - timedelta(days=offset))
     before = datetime(2026, 11, 9, 20, 59, 59, tzinfo=UTC)
@@ -327,24 +320,27 @@ def test_a_read_during_which_local_midnight_passes_answers_every_day_as_at_its_s
         during = days_of(system, plant)
     assert moment == [before + timedelta(seconds=2)]
     assert during["today"] == TODAY.isoformat()
-    assert by_date(during["forecast"])[TODAY]["source_kind"] == "mixed"
+    assert by_date(during["forecast"])[TODAY]["issue"] is not None
     assert during == at_start
 
 
 @pytest.mark.parametrize(("day", "hours"), [(date(2026, 3, 29), 23), (date(2026, 10, 25), 25)])
 def test_a_daylight_saving_day_has_one_row_per_local_hour(
-    monkeypatch: pytest.MonkeyPatch, day: date, hours: int
+    monkeypatch: pytest.MonkeyPatch, series_reads: SeriesReads, day: date, hours: int
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = series_reads.system, series_reads.plant
     Region.objects.filter(pk=system.region.pk).update(timezone="Europe/Berlin")
     SiteBinding.objects.filter(pk=system.binding.pk).update(timezone="Europe/Berlin")
     system.binding.timezone = "Europe/Berlin"
     PlantConfiguration.objects.filter(plant=plant).update(
         created_at=datetime(2025, 6, 1, tzinfo=UTC)
     )
+    plant.refresh_from_db()
     start, end = local_day_bounds(day, "Europe/Berlin")
     monkeypatch.setattr(timezone, "now", lambda: end + timedelta(hours=12))
-    saved_before_sunrise(system, day)
+    offset = (day - local_day(0)).days
+    series_reads.publish(offset)
+    series_reads.issue(offset)
     metered(system, plant, day)
     body = days_of(system, plant)
     assert body["today"] == (day + timedelta(days=1)).isoformat()
@@ -380,10 +376,12 @@ def each_forecast_day_is_its_read(
 
 
 def test_each_forecast_day_is_the_reduced_automatic_forecast_read(
-    monkeypatch: pytest.MonkeyPatch,
+    series_reads: SeriesReads,
 ) -> None:
-    system, plant = make_plant(monkeypatch)
-    forecast_window(system)
+    system, plant = series_reads.system, series_reads.plant
+    series_reads.publish(-7)
+    for offset in range(-7, 3):
+        series_reads.issue(offset)
     body = days_of(system, plant)
     each_forecast_day_is_its_read(client_for(system.member), system, plant, body)
     assert {day["source_kind"] for day in body["forecast"]} == {"forecast"}
@@ -392,63 +390,13 @@ def test_each_forecast_day_is_the_reduced_automatic_forecast_read(
     assert all(day["affected"] is None for day in body["forecast"])
 
 
-def test_superseded_partial_and_newly_calibrated_days_are_the_reduced_forecast_read(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    system, plant = make_plant(monkeypatch)
-    configuration = plant.current_configuration
-    assert configuration is not None
-    for offset in range(-7, 0):
-        saved_before_sunrise(system, TODAY + timedelta(days=offset))
-    for offset in range(14):
-        day = TODAY + timedelta(days=offset)
-        publish_snapshot(snapshot_for(system, day, collected_at=NOW - timedelta(hours=2)))
-    superseded = TODAY + timedelta(days=3)
-    publish_snapshot(
-        snapshot_for(system, superseded, power_kw=0.2, collected_at=NOW - timedelta(hours=1))
-    )
-    partial = snapshot_for(system, TODAY + timedelta(days=14), collected_at=NOW)
-    partial.normalized_intervals = partial.normalized_intervals[:20]
-    publish_snapshot(partial)
-    run = activated_calibration(
-        system, configuration, 0.8, TODAY - timedelta(days=4), NOW - timedelta(hours=1)
-    )
-    body = days_of(system, plant)
-    client = client_for(system.member)
-    each_forecast_day_is_its_read(client, system, plant, body)
-    assert [
-        forecast_read(client, system, plant, TODAY + timedelta(days=offset))["calibration_id"]
-        for offset in range(-7, 1)
-    ] == [None] * 7 + [run.pk]
-    days = by_date(body["forecast"])
-    assert days[superseded]["total_mwh"] < days[superseded + timedelta(days=1)]["total_mwh"]
-    last = days[TODAY + timedelta(days=14)]
-    assert last["partial"] is True
-    assert last["total_mwh"] is not None
-    assert [row["mwh"] is None for row in last["rows"]] == [False] * 10 + [True] * 14
-
-
-def test_a_day_whose_forecast_covers_only_the_night_has_no_total(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    system, plant = make_plant(monkeypatch)
-    night = TODAY + timedelta(days=2)
-    snapshot = snapshot_for(system, night, collected_at=NOW)
-    snapshot.normalized_intervals = snapshot.normalized_intervals[:5]
-    publish_snapshot(snapshot)
-    day = by_date(days_of(system, plant)["forecast"])[night]
-    assert day["partial"] is True
-    assert day["total_mwh"] is None
-    read = forecast_read(client_for(system.member), system, plant, night)
-    assert same_instants(day) == same_instants(reduced_forecast(read))
-
-
 def test_a_plant_without_a_configuration_answers_each_day_as_its_reads(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     system, plant = make_plant(monkeypatch)
     forecast_window(system)
     Plant.objects.filter(pk=plant.pk).update(current_configuration=None)
+    PlantConfiguration.objects.filter(plant=plant).update(created_at=NOW + timedelta(days=3))
     body = days_of(system, plant)
     client = client_for(system.member)
     each_forecast_day_is_its_read(client, system, plant, body)
@@ -459,52 +407,19 @@ def test_a_plant_without_a_configuration_answers_each_day_as_its_reads(
     assert all(day["rows"] == [] for day in body["forecast"][7:] + body["production"])
 
 
-def test_the_reference_capacity_fallback_day_is_the_reduced_forecast_read(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    system, plant, old_id = reference_transition(monkeypatch)
-    body = days_of(system, plant)
-    read = forecast_read(client_for(system.member), system, plant, REFERENCE_DAY)
-    assert read["result"]["provenance"]["snapshot_id"] == old_id
-    assert "reference_transition_fallback" in read["result"]["quality_flags"]
-    assert same_instants(by_date(body["forecast"])[REFERENCE_DAY]) == same_instants(
-        reduced_forecast(read)
-    )
-
-
-def test_a_mixed_day_names_the_sources_of_each_row(monkeypatch: pytest.MonkeyPatch) -> None:
-    system, plant = make_plant(monkeypatch)
-    publish_snapshot(snapshot_for(system, TODAY, collected_at=NOW - timedelta(hours=3)))
-    estimated_actuals(system, TODAY, 0.35, NOW - timedelta(minutes=30), hours=(0, 10))
-    publish_snapshot(snapshot_for(system, TODAY + timedelta(days=1), collected_at=NOW))
-    days = by_date(days_of(system, plant)["forecast"])
-    mixed, single = days[TODAY], days[TODAY + timedelta(days=1)]
-    assert mixed["source_kind"] == "mixed"
-    read = forecast_read(client_for(system.member), system, plant, TODAY)
-    assert same_instants(mixed) == same_instants(reduced_forecast(read))
-    assert [row["sources"] for row in mixed["rows"]] == [
-        row["source_kinds"] for row in read["result"]["intervals"]
-    ]
-    assert {tuple(row["sources"]) for row in mixed["rows"]} >= {
-        ("estimated_actuals",),
-        ("forecast",),
-    }
-    assert single["source_kind"] == "forecast"
-    assert {row["sources"] for row in single["rows"]} == {None}
-
-
 @pytest.mark.parametrize(
     ("caps", "status"),
     [({}, "estimated"), ({"available_dc_mw": None}, "unknown_impact")],
     ids=["estimated", "unknown-impact"],
 )
 def test_an_outage_day_carries_its_affected_figures(
-    monkeypatch: pytest.MonkeyPatch, caps: dict[str, Any], status: str
+    series_reads: SeriesReads, caps: dict[str, Any], status: str
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = series_reads.system, series_reads.plant
     start, _ = local_day_bounds(TODAY, system.binding.timezone)
-    publish_snapshot(snapshot_for(system, TODAY))
-    publish_snapshot(snapshot_for(system, TODAY - timedelta(days=2)))
+    series_reads.publish(-2)
+    series_reads.issue(0)
+    series_reads.issue(-2)
     incident(system, plant, start + timedelta(hours=9, minutes=15), None, **caps)
     days = by_date(days_of(system, plant)["forecast"])
     outage = days[TODAY]
@@ -524,18 +439,15 @@ def test_an_outage_day_carries_its_affected_figures(
 
 
 def test_a_refused_or_empty_day_carries_its_reason_without_rows(
-    monkeypatch: pytest.MonkeyPatch,
+    series_reads: SeriesReads,
 ) -> None:
-    system, plant = make_plant(monkeypatch)
-    publish_snapshot(snapshot_for(system, TODAY, collected_at=NOW - timedelta(hours=3)))
-    snapshot = estimated_actuals(system, TODAY, 0.35, NOW - timedelta(minutes=30), hours=(0, 10))
-    rows = [dict(row) for row in snapshot.normalized_intervals]
-    rows[3]["start"] = "09.11.2026 01:30"
-    stored_again(snapshot, normalized_intervals=rows)
+    system, plant = series_reads.system, series_reads.plant
+    series_reads.publish(0)
+    series_reads.issue(0, damage=True)
     client = client_for(system.member)
     refusal = client.get(
         plant_path(system, plant, "forecast"),
-        {"date": TODAY.isoformat(), "data_source": "forecast", "resolution_minutes": "60"},
+        {"date": TODAY.isoformat(), "resolution_minutes": "60"},
     )
     assert refusal.status_code == 400
     assert refusal.json()["code"] == "calculation_out_of_range"
@@ -567,66 +479,6 @@ def test_a_refused_or_empty_day_carries_its_reason_without_rows(
         )
 
 
-@pytest.mark.parametrize(
-    ("damage", "fault"),
-    [("06.11.2026 00:00", "ValueError"), (MISSING, "KeyError"), (None, "TypeError")],
-    ids=["text", "missing", "null"],
-)
-def test_a_damaged_past_day_is_refused_while_every_other_day_is_answered(
-    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, damage: object, fault: str
-) -> None:
-    system, plant = make_plant(monkeypatch)
-    forecast_window(system)
-    for offset in range(1, 31):
-        metered(system, plant, TODAY - timedelta(days=offset))
-    before = days_of(system, plant)
-    damaged = TODAY - timedelta(days=3)
-    issuance = ForecastIssuance.objects.get(target_date=damaged)
-    payloads = deepcopy(issuance.payloads)
-    row = payloads["60"]["intervals"][3]
-    if damage is MISSING:
-        del row["start"]
-    else:
-        row["start"] = damage
-    stored_again(issuance, payloads=payloads)
-    with caplog.at_level(logging.WARNING, logger=FAULTS):
-        after = days_of(system, plant)
-    refused = by_date(after["forecast"])[damaged]
-    assert refused == {
-        "date": damaged.isoformat(),
-        "timezone": "Europe/Istanbul",
-        "source_kind": "forecast",
-        "freshness": "missing",
-        "stale_reason": None,
-        "unavailable_reason": "calculation_out_of_range",
-        "daylight_windows": None,
-        "collected_at": None,
-        "issue": None,
-        "rule": None,
-        "total_mwh": None,
-        "partial": False,
-        "affected": None,
-        "rows": [],
-    }
-    assert [day for day in after["forecast"] if day is not refused] == [
-        day for day in before["forecast"] if day["date"] != damaged.isoformat()
-    ]
-    assert after["production"] == before["production"]
-    assert damage_steps(
-        caplog.records,
-        f"day={damaged.isoformat()}",
-        f"record=forecast_issuance:{issuance.pk}",
-        fault,
-    ) == ["candidates"]
-
-
-def damage_steps(records: list[logging.LogRecord], *parts: str) -> list[str]:
-    """The steps of the damage warnings, each of which names every part."""
-    warnings = [record.getMessage() for record in records if record.name == FAULTS]
-    assert all(part in warning for warning in warnings for part in parts), warnings
-    return [warning.split(" step=")[1].split()[0] for warning in warnings]
-
-
 def failing_on(monkeypatch: pytest.MonkeyPatch, day: date, error: Exception) -> None:
     def failing(
         plant: Plant,
@@ -637,162 +489,9 @@ def failing_on(monkeypatch: pytest.MonkeyPatch, day: date, error: Exception) -> 
     ) -> dict[str, object]:
         if target_date == day:
             raise error
-        return automatic_outlook(plant, target_date, resolution_minutes, now, **options)
+        return day_outlook(plant, target_date, resolution_minutes, now, **options)
 
-    monkeypatch.setattr("pyracast.plants.plant_days.automatic_outlook", failing)
-
-
-@pytest.mark.parametrize(
-    ("field", "damage", "fault"),
-    [
-        ("collected_at", "11.11.2026 08:00", "ValueError"),
-        ("collected_at", 7, "TypeError"),
-        ("start", MISSING, "KeyError"),
-        ("start", "11.11.2026 03:00", "ValueError"),
-        ("collected_at", "0001-01-01T00:00:00+01:00", "OverflowError"),
-        ("energy_mwh", "broken", "TypeError"),
-        ("energy_mwh", 10**400, "OverflowError"),
-    ],
-    ids=[
-        "collected-at-text",
-        "collected-at-number",
-        "interval-without-start",
-        "interval-start-text",
-        "collected-at-before-the-first-utc-instant",
-        "interval-energy-text",
-        "interval-energy-beyond-a-float",
-    ],
-)
-def test_an_archived_field_the_days_read_cannot_project_refuses_only_its_day(
-    monkeypatch: pytest.MonkeyPatch,
-    caplog: pytest.LogCaptureFixture,
-    field: str,
-    damage: object,
-    fault: str,
-) -> None:
-    system, plant, old_id = reference_transition(monkeypatch)
-    publish_snapshot(
-        snapshot_for(system, REFERENCE_DAY + timedelta(days=1), collected_at=timezone.now())
-    )
-    before = days_of(system, plant)
-    read = forecast_read(client_for(system.member), system, plant, REFERENCE_DAY)
-    assert read["result"]["provenance"]["snapshot_id"] == old_id
-    issuance = ForecastIssuance.objects.get(snapshot_id=old_id)
-    payloads = deepcopy(issuance.payloads)
-    result = payloads["60"]
-    stored = result["provenance"] if field == "collected_at" else result["intervals"][3]
-    if damage is MISSING:
-        del stored[field]
-    else:
-        stored[field] = damage
-    stored_again(issuance, payloads=payloads)
-    archive_refused_by_both_reads(system, plant, before, issuance, caplog, fault)
-
-
-def archive_refused_by_both_reads(
-    system: System,
-    plant: Plant,
-    before: dict[str, Any],
-    issuance: ForecastIssuance,
-    caplog: pytest.LogCaptureFixture,
-    fault: str,
-) -> None:
-    with caplog.at_level(logging.WARNING, logger=FAULTS):
-        refusal = client_for(system.member).get(
-            plant_path(system, plant, "forecast"),
-            {"date": REFERENCE_DAY.isoformat(), "resolution_minutes": "60"},
-        )
-    assert refusal.status_code == 400, refusal.content
-    assert refusal.json()["code"] == "calculation_out_of_range"
-    damage = f"record=forecast_issuance:{issuance.pk} error={fault}"
-    assert damage_steps(caplog.records, damage) == ["candidates", "archived_forecast"]
-    caplog.clear()
-    with caplog.at_level(logging.WARNING, logger=FAULTS):
-        after = days_of(system, plant)
-    only_the_reference_day_refused(before, after, caplog.records, fault)
-
-
-@pytest.mark.parametrize(
-    ("damage", "fault"),
-    [
-        (lambda result: result.update(intervals="broken"), "TypeError"),
-        (lambda result: result["intervals"][3].update(energy_mwh=True), "TypeError"),
-        (lambda result: result.update(provenance=None), "TypeError"),
-        (lambda result: result["daylight"].update(energy_mwh="12"), "TypeError"),
-        (lambda result: result["intervals"].__setitem__(3, "row"), "TypeError"),
-    ],
-    ids=[
-        "intervals-not-an-array",
-        "interval-energy-boolean",
-        "provenance-null",
-        "day-energy-text",
-        "interval-not-an-object",
-    ],
-)
-def test_an_archived_result_not_shaped_as_written_is_refused_by_both_reads(
-    monkeypatch: pytest.MonkeyPatch,
-    caplog: pytest.LogCaptureFixture,
-    damage: Callable[[dict[str, Any]], None],
-    fault: str,
-) -> None:
-    system, plant, old_id = reference_transition(monkeypatch)
-    publish_snapshot(
-        snapshot_for(system, REFERENCE_DAY + timedelta(days=1), collected_at=timezone.now())
-    )
-    before = days_of(system, plant)
-    read = forecast_read(client_for(system.member), system, plant, REFERENCE_DAY)
-    assert read["result"]["provenance"]["snapshot_id"] == old_id
-    issuance = ForecastIssuance.objects.get(snapshot_id=old_id)
-    payloads = deepcopy(issuance.payloads)
-    damage(payloads["60"])
-    stored_again(issuance, payloads=payloads)
-    archive_refused_by_both_reads(system, plant, before, issuance, caplog, fault)
-
-
-@pytest.mark.parametrize(
-    "windows",
-    [
-        [{"start": "invalid", "end": "2026-11-09T15:00:00Z"}],
-        [{"start": "2026-11-09T08:00:00", "end": "2026-11-09T15:00:00Z"}],
-    ],
-    ids=["invalid-instant", "missing-offset"],
-)
-def test_unusable_archived_daylight_bounds_keep_the_saved_figures(
-    monkeypatch: pytest.MonkeyPatch, windows: list[dict[str, str]]
-) -> None:
-    system, plant, old_id = reference_transition(monkeypatch)
-    issuance = ForecastIssuance.objects.get(snapshot_id=old_id)
-    before = by_date(days_of(system, plant)["forecast"])[REFERENCE_DAY]
-    assert before["rows"]
-    assert before["daylight_windows"]
-    payloads = deepcopy(issuance.payloads)
-    payloads["60"]["daylight"]["windows"] = windows
-    stored_again(issuance, payloads=payloads)
-    after = by_date(days_of(system, plant)["forecast"])[REFERENCE_DAY]
-    assert after == {**before, "daylight_windows": None}
-
-
-def test_a_programming_error_projecting_an_archived_day_fails_the_read(
-    monkeypatch: pytest.MonkeyPatch, pyracast_logs: pytest.LogCaptureFixture
-) -> None:
-    system, plant, _ = reference_transition(monkeypatch)
-    projected: list[date] = []
-
-    def defect(day: date, outlook: dict[str, Any]) -> object:
-        if outlook.get("issuance_id") is not None:
-            projected.append(day)
-            raise KeyError("status")
-        return _projected(day, outlook)
-
-    monkeypatch.setattr("pyracast.plants.plant_days._projected", defect)
-    client = Client(raise_request_exception=False)
-    client.force_login(system.member)
-    answer = client.get(plant_path(system, plant))
-    assert answer.status_code == 500
-    assert answer.json()["code"] == "server_error"
-    assert [record for record in pyracast_logs.records if record.name == FAULTS] == []
-    assert projected == [REFERENCE_DAY]
-    defect_logged(pyracast_logs, "status")
+    monkeypatch.setattr("pyracast.plants.plant_days.day_outlook", failing)
 
 
 def defect_logged(caplog: pytest.LogCaptureFixture, key: str) -> None:
@@ -804,218 +503,7 @@ def defect_logged(caplog: pytest.LogCaptureFixture, key: str) -> None:
     assert "Traceback" in logging.Formatter().format(logged)
 
 
-def stored_as_json_text(issuance: ForecastIssuance, path: list[str], number: str) -> None:
-    table = sql.Identifier(ForecastIssuance._meta.db_table)
-    with transaction.atomic(), connection.cursor() as cursor:
-        cursor.execute(
-            sql.SQL(
-                "CREATE TEMPORARY TABLE damaged ON COMMIT DROP AS SELECT * FROM {} WHERE id = %s"
-            ).format(table),
-            [issuance.pk],
-        )
-        cursor.execute(
-            "UPDATE damaged SET payloads = jsonb_set(payloads, %s, %s::jsonb)", [path, number]
-        )
-        cursor.execute(sql.SQL("DELETE FROM {} WHERE id = %s").format(table), [issuance.pk])
-        cursor.execute(sql.SQL("INSERT INTO {} SELECT * FROM damaged").format(table))
-
-
-def stored_number(issuance: ForecastIssuance, path: list[str]) -> tuple[str, str]:
-    table = sql.Identifier(ForecastIssuance._meta.db_table)
-    with connection.cursor() as cursor:
-        cursor.execute(
-            sql.SQL(
-                "SELECT jsonb_typeof(payloads #> %s), payloads #>> %s FROM {} WHERE id = %s"
-            ).format(table),
-            [path, path, issuance.pk],
-        )
-        return cast(tuple[str, str], cursor.fetchone())
-
-
-@pytest.mark.parametrize(
-    ("path", "number", "fraction", "fault"),
-    [
-        (["60", "intervals", "3", "energy_mwh"], f"1{'0' * 400}.1", True, "ValueError"),
-        (["60", "daylight", "energy_mwh"], f"-1{'0' * 400}.1", True, "ValueError"),
-        (["60", "intervals", "3", "energy_mwh"], "1e400", False, "OverflowError"),
-    ],
-    ids=[
-        "interval-energy-decimal-beyond-a-float",
-        "day-energy-negative-decimal-beyond-a-float",
-        "interval-energy-exponent-beyond-a-float",
-    ],
-)
-def test_a_stored_number_without_a_finite_float_refuses_only_its_day(
-    monkeypatch: pytest.MonkeyPatch,
-    caplog: pytest.LogCaptureFixture,
-    path: list[str],
-    number: str,
-    fraction: bool,
-    fault: str,
-) -> None:
-    system, plant, old_id = reference_transition(monkeypatch)
-    publish_snapshot(
-        snapshot_for(system, REFERENCE_DAY + timedelta(days=1), collected_at=timezone.now())
-    )
-    before = days_of(system, plant)
-    read = forecast_read(client_for(system.member), system, plant, REFERENCE_DAY)
-    assert read["result"]["provenance"]["snapshot_id"] == old_id
-    issuance = ForecastIssuance.objects.get(snapshot_id=old_id)
-    stored_as_json_text(issuance, path, number)
-    kind, text = stored_number(issuance, path)
-    assert kind == "number"
-    assert text.endswith(".1") is fraction
-    with caplog.at_level(logging.WARNING, logger=FAULTS):
-        after = days_of(system, plant)
-    only_the_reference_day_refused(before, after, caplog.records, fault)
-
-
-def only_the_reference_day_refused(
-    before: dict[str, Any], after: dict[str, Any], records: list[logging.LogRecord], fault: str
-) -> None:
-    refused = by_date(after["forecast"])[REFERENCE_DAY]
-    assert refused == {
-        "date": REFERENCE_DAY.isoformat(),
-        "timezone": "Europe/Istanbul",
-        "source_kind": "forecast",
-        "freshness": "missing",
-        "stale_reason": None,
-        "unavailable_reason": "calculation_out_of_range",
-        "daylight_windows": None,
-        "collected_at": None,
-        "issue": None,
-        "rule": None,
-        "total_mwh": None,
-        "partial": False,
-        "affected": None,
-        "rows": [],
-    }
-    assert [day for day in after["forecast"] if day is not refused] == [
-        day for day in before["forecast"] if day["date"] != REFERENCE_DAY.isoformat()
-    ]
-    assert by_date(after["forecast"])[REFERENCE_DAY + timedelta(days=1)]["rows"]
-    assert after["production"] == before["production"]
-    steps = damage_steps(records, f"day={REFERENCE_DAY.isoformat()}", f"error={fault}")
-    assert steps == ["candidates", "archived_forecast"]
-
-
-def test_the_forecast_read_refuses_a_stored_number_without_a_finite_float(
-    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
-) -> None:
-    system, plant, old_id = reference_transition(monkeypatch)
-    issuance = ForecastIssuance.objects.get(snapshot_id=old_id)
-    stored_as_json_text(issuance, ["60", "intervals", "3", "energy_mwh"], f"1{'0' * 400}.1")
-    with caplog.at_level(logging.WARNING, logger=FAULTS):
-        refusal = client_for(system.member).get(
-            plant_path(system, plant, "forecast"),
-            {"date": REFERENCE_DAY.isoformat(), "resolution_minutes": "60"},
-        )
-    assert refusal.status_code == 400, refusal.content
-    assert refusal.json()["code"] == "calculation_out_of_range"
-    damage = f"record=forecast_issuance:{issuance.pk} error=ValueError"
-    assert damage_steps(caplog.records, damage) == ["candidates", "archived_forecast"]
-
-
-def test_a_live_snapshot_row_that_is_not_an_object_refuses_only_its_day(
-    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
-) -> None:
-    system, plant = make_plant(monkeypatch)
-    forecast_window(system)
-    for offset in range(1, 31):
-        metered(system, plant, TODAY - timedelta(days=offset))
-    before = days_of(system, plant)
-    snapshot = ForecastSnapshot.objects.get(job__target_date=TODAY, source_kind="forecast")
-    rows: list[Any] = [dict(row) for row in snapshot.normalized_intervals]
-    rows[3] = None
-    stored_again(snapshot, normalized_intervals=rows)
-    with caplog.at_level(logging.WARNING, logger=FAULTS):
-        after = days_of(system, plant)
-    refused = by_date(after["forecast"])[TODAY]
-    assert refused == {
-        "date": TODAY.isoformat(),
-        "timezone": "Europe/Istanbul",
-        "source_kind": "forecast",
-        "freshness": "missing",
-        "stale_reason": None,
-        "unavailable_reason": "calculation_out_of_range",
-        "daylight_windows": None,
-        "collected_at": None,
-        "issue": None,
-        "rule": None,
-        "total_mwh": None,
-        "partial": False,
-        "affected": None,
-        "rows": [],
-    }
-    assert [day for day in after["forecast"] if day is not refused] == [
-        day for day in before["forecast"] if day["date"] != TODAY.isoformat()
-    ]
-    assert after["production"] == before["production"]
-    [warning] = [record for record in caplog.records if record.name == FAULTS]
-    assert f"record=forecast_snapshot:{snapshot.pk} error=TypeError" in warning.getMessage()
-    refusal = client_for(system.member).get(
-        plant_path(system, plant, "forecast"),
-        {"date": TODAY.isoformat(), "data_source": "forecast", "resolution_minutes": "60"},
-    )
-    assert refusal.status_code == 400, refusal.content
-    assert refusal.json()["code"] == "calculation_out_of_range"
-
-
 STORED_TEXT = "09.11.2026 09:15"
-
-
-@pytest.mark.parametrize(
-    ("field", "damage", "fault"),
-    [
-        ("starts_at", MISSING, "KeyError"),
-        ("starts_at", STORED_TEXT, "ValueError"),
-        ("ends_at", "2026-11-09T18:00:00", "ValueError"),
-        ("cancelled_at", False, "TypeError"),
-        ("declared_configuration_id", [], "TypeError"),
-        ("available_dc_mw", 10**400, "OverflowError"),
-        ("available_dc_mw", -1, "ValueError"),
-        ("available_inverter_mw", "65", "TypeError"),
-    ],
-    ids=[
-        "without-start",
-        "start-text",
-        "naive-end",
-        "cancelled-false",
-        "configuration-list",
-        "capacity-beyond-a-float",
-        "capacity-negative",
-        "capacity-text",
-    ],
-)
-def test_the_forecast_read_refuses_a_damaged_outage_overlapping_its_day(
-    monkeypatch: pytest.MonkeyPatch,
-    pyracast_logs: pytest.LogCaptureFixture,
-    field: str,
-    damage: object,
-    fault: str,
-) -> None:
-    system, plant = make_plant(monkeypatch)
-    start, _ = local_day_bounds(TODAY, system.binding.timezone)
-    publish_snapshot(snapshot_for(system, TODAY))
-    outage = incident(system, plant, start + timedelta(hours=9, minutes=15), None)
-    assert forecast_read(client_for(system.member), system, plant, TODAY)["outage_scenario"]
-    revision = outage.revisions.get()
-    recorded = dict(revision.snapshot)
-    if damage is MISSING:
-        del recorded[field]
-    else:
-        recorded[field] = damage
-    stored_again(revision, snapshot=recorded)
-    pyracast_logs.clear()
-    refusal = client_for(system.member).get(
-        plant_path(system, plant, "forecast"),
-        {"date": TODAY.isoformat(), "data_source": "forecast", "resolution_minutes": "60"},
-    )
-    assert refusal.status_code == 400, refusal.content
-    assert refusal.json()["code"] == "calculation_out_of_range"
-    [warning] = [record for record in pyracast_logs.records if record.name == FAULTS]
-    assert f"record=incident_revision:{revision.pk} error={fault}" in warning.getMessage()
-    assert STORED_TEXT not in pyracast_logs.text
 
 
 def test_a_meter_value_beyond_a_float_is_a_missing_hour_of_its_day(
@@ -1128,10 +616,7 @@ def test_a_programming_error_inside_a_day_fails_the_read_without_a_damage_warnin
     system, plant = make_plant(monkeypatch)
     forecast_window(system)
 
-    def defect(*args: object, **kwargs: object) -> dict[str, object]:
-        raise KeyError("energy_mwh")
-
-    monkeypatch.setattr("pyracast.plants.current_forecast.forecast_payload", defect)
+    failing_on(monkeypatch, TODAY, KeyError("energy_mwh"))
     client = Client(raise_request_exception=False)
     client.force_login(system.member)
     answer = client.get(plant_path(system, plant))
@@ -1304,10 +789,11 @@ def test_production_days_are_the_reduced_native_production_read(
 
 
 def test_members_get_one_answer_without_configuration_calibration_or_snapshot_ids(
-    monkeypatch: pytest.MonkeyPatch,
+    series_reads: SeriesReads,
 ) -> None:
-    system, plant = make_plant(monkeypatch)
-    forecast_window(system)
+    system, plant = series_reads.system, series_reads.plant
+    series_reads.publish(0)
+    series_reads.issue(0)
     metered(system, plant, TODAY - timedelta(days=1))
     start, _ = local_day_bounds(TODAY, system.binding.timezone)
     incident(system, plant, start + timedelta(hours=9), None)
@@ -1317,6 +803,8 @@ def test_members_get_one_answer_without_configuration_calibration_or_snapshot_id
     assert admin.json() == viewer.json()
     body = admin.json()
     assert keys(body) == ANSWER | FORECAST_DAY | FORECAST_ROW | PRODUCTION_DAY | PRODUCTION_ROW | {
+        "slot_at",
+        "issued_at",
         "status",
         "starts_at",
         "ends_at",
@@ -1584,20 +1072,9 @@ def test_the_queries_do_not_grow_with_production_days_resolution_or_history(
     assert len(set(counts.values())) == 1, counts
 
 
-def provider_backed_calibration(system: System, plant: Plant) -> CalibrationRun:
-    configuration = plant.current_configuration
-    assert configuration is not None
-    run = activated_calibration(
-        system, configuration, 0.9, date(2026, 10, 20), NOW - timedelta(days=12)
-    )
-    evidence = acquisition((configuration, provider(system, plant)))
-    CalibrationRun.objects.filter(pk=run.pk).update(production_snapshot_ids=[evidence.pk])
-    return run
-
-
 def queries_of_each_day_read_alone(client: Client, system: System, plant: Plant) -> int:
     count = 0
-    for offset in range(-7, 15):
+    for offset in range(-7, 3):
         with CaptureQueriesContext(connection) as queries:
             forecast_read(client, system, plant, TODAY + timedelta(days=offset))
         count += len(queries)
@@ -1608,39 +1085,19 @@ def queries_of_each_day_read_alone(client: Client, system: System, plant: Plant)
     return count
 
 
-@pytest.mark.parametrize(
-    "calibration",
-    [None, "usable", "provider-backed", "provider-backed-with-an-open-outage"],
-    ids=[
-        "without-calibration",
-        "one-usable-calibration",
-        "provider-backed-calibration",
-        "provider-backed-calibration-and-an-outage-without-end-from-the-first-day",
-    ],
-)
+@pytest.mark.parametrize("outage", [False, True])
 def test_the_days_read_issues_no_more_queries_than_its_days_read_one_by_one(
-    monkeypatch: pytest.MonkeyPatch, calibration: str | None
+    series_reads: SeriesReads, outage: bool
 ) -> None:
-    system, plant = make_plant(monkeypatch)
-    if calibration == "usable":
-        usable_calibration(system, plant)
-    forecast_window(system)
+    system, plant = series_reads.system, series_reads.plant
+    series_reads.publish(-7)
+    for offset in range(-7, 3):
+        series_reads.issue(offset)
     for offset in range(1, 31):
         metered(system, plant, TODAY - timedelta(days=offset))
-    client = client_for(system.member)
-    if calibration is not None and calibration.startswith("provider-backed"):
-        run = provider_backed_calibration(system, plant)
-        if calibration.endswith("outage"):
-            first, _ = local_day_bounds(TODAY - timedelta(days=7), system.binding.timezone)
-            incident(system, plant, first, None)
-        reads = [
-            forecast_read(client, system, plant, day)
-            for day in (TODAY - timedelta(days=7), TODAY, TODAY + timedelta(days=14))
-        ]
-        assert [read["calibration_id"] for read in reads] == [None, run.pk, run.pk]
-        outage = calibration.endswith("outage")
-        assert [read["outage_scenario"] is not None for read in reads] == [False, outage, outage]
-    client.get(plant_path(system, plant))
+    if outage:
+        series_reads.outage()
+    client = series_reads.client
     days = queries_of(client, system, plant)
     one_by_one = queries_of_each_day_read_alone(client, system, plant)
     assert days <= one_by_one, (days, one_by_one)
@@ -1699,7 +1156,7 @@ def test_the_days_read_takes_at_most_25_single_day_forecast_reads(
     for offset in range(1, 31):
         metered(system, plant, TODAY - timedelta(days=offset))
     client = client_for(system.member)
-    parameters = {"date": TODAY.isoformat(), "data_source": "forecast", "resolution_minutes": "60"}
+    parameters = {"date": TODAY.isoformat(), "resolution_minutes": "60"}
     days, single = best_of_five_alternately(
         lambda: client.get(plant_path(system, plant)),
         lambda: client.get(plant_path(system, plant, "forecast"), parameters),

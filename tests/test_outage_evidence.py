@@ -12,11 +12,12 @@ from pyracast.incidents.operations import save_incident
 from pyracast.irradiance import local_day_bounds
 from pyracast.plants.activation import activate_calibration
 from pyracast.plants.forecast_archive import prepare_forecast_issuances
-from pyracast.plants.history import plant_outlook
+from pyracast.plants.forecasting import forecast_payload
 from pyracast.plants.incident_forecasts import incident_scenario, with_calibration_evidence
 from pyracast.plants.models import CalibrationActivation, Plant
 from pyracast.plants.operations import revise_plant
 from pyracast.plants.parameters import PlantParameters
+from pyracast.plants.transfer import transfer_model
 from pyracast.regions.models import Region
 from tests.support.concurrency import row_locked_elsewhere, short_lock_timeout
 from tests.support.domain import NOW, System
@@ -64,10 +65,26 @@ def test_resolved_total_outage_keeps_zero_power_after_rename_and_tilt_edit(
     )
     assert edited.current_configuration_id != declared
     monkeypatch.setattr(timezone, "now", lambda: NOW + timedelta(days=1))
-    actual_snapshot_for(system, day)
-    outlook = plant_outlook(*scope, target_date=day, resolution_minutes=60, source="satellite")
-    assert outlook["configuration_id"] == edited.current_configuration_id
-    scenario = cast(dict[str, Any], outlook["outage_scenario"])
+    snapshot = actual_snapshot_for(system, day)
+    configuration = edited.current_configuration
+    assert configuration is not None
+    normal = forecast_payload(
+        configuration, snapshot, None, day, 60, model_version=transfer_model(configuration, None)
+    )
+    scenario = cast(
+        dict[str, Any],
+        incident_scenario(
+            {
+                "plant_id": plant.pk,
+                "configuration_id": configuration.pk,
+                "calibration_id": None,
+                "result": normal,
+            },
+            day,
+            60,
+            timezone.now(),
+        ).scenario,
+    )
     assert scenario["status"] == "estimated"
     assert scenario["result"]["intervals"][9]["mean_power_mw"] == 0
     assert scenario["result"]["intervals"][10]["mean_power_mw"] > 0
@@ -184,7 +201,7 @@ def test_outage_write_behind_a_held_lock_answers_busy_and_records_nothing(
     assert not PlantIncident.objects.exists()
 
 
-def test_the_live_outlook_and_outage_scenario_keep_the_calibration_in_use(
+def test_an_outage_scenario_retains_the_calibration_of_its_forecast(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     system, plant = make_plant(monkeypatch)
@@ -192,15 +209,29 @@ def test_the_live_outlook_and_outage_scenario_keep_the_calibration_in_use(
     scope = (system.member, system.tenant.pk, system.region.pk, plant.pk)
     activate_calibration(system.admin, *scope[1:], ready.pk)
     target = date(2026, 11, 10)
-    publish_snapshot(snapshot_for(system, target, collected_at=NOW))
+    snapshot = publish_snapshot(snapshot_for(system, target, collected_at=NOW))
     monkeypatch.setattr(timezone, "now", lambda: NOW + timedelta(days=1))
     history_start, _ = local_day_bounds(date(2026, 11, 4), system.binding.timezone)
     incident(system, plant, history_start + timedelta(hours=9), history_start + timedelta(hours=10))
     day_start, _ = local_day_bounds(target, system.binding.timezone)
     active = incident(system, plant, day_start + timedelta(hours=8), None)
-    outlook = plant_outlook(*scope, target_date=target, resolution_minutes=60)
-    normal = cast(dict[str, Any], outlook["result"])
-    scenario = cast(dict[str, Any], outlook["outage_scenario"])
+    payload = forecast_payload(
+        ready.configuration,
+        snapshot,
+        ready,
+        target,
+        60,
+        model_version=transfer_model(ready.configuration, ready),
+    )
+    outlook = {
+        "plant_id": plant.pk,
+        "configuration_id": ready.configuration_id,
+        "calibration_id": ready.pk,
+        "result": payload,
+    }
+    evaluated = incident_scenario(outlook, target, 60, timezone.now())
+    normal = cast(dict[str, Any], with_calibration_evidence(payload, evaluated.evidence_changed))
+    scenario = cast(dict[str, Any], evaluated.scenario)
     assert normal["factor"] == 0.5
     assert outlook["calibration_id"] == ready.pk
     assert "uncalibrated" not in normal["quality_flags"]
@@ -221,9 +252,22 @@ def test_scenario_of_a_calibrated_outlook_keeps_its_factor_and_flags_changed_evi
     scope = (system.member, system.tenant.pk, system.region.pk, plant.pk)
     activate_calibration(system.admin, *scope[1:], ready.pk)
     target = date(2026, 11, 10)
-    publish_snapshot(snapshot_for(system, target, collected_at=NOW))
+    snapshot = publish_snapshot(snapshot_for(system, target, collected_at=NOW))
     monkeypatch.setattr(timezone, "now", lambda: NOW + timedelta(days=1))
-    outlook = plant_outlook(*scope, target_date=target, resolution_minutes=60)
+    normal = forecast_payload(
+        ready.configuration,
+        snapshot,
+        ready,
+        target,
+        60,
+        model_version=transfer_model(ready.configuration, ready),
+    )
+    outlook = {
+        "plant_id": plant.pk,
+        "configuration_id": ready.configuration_id,
+        "calibration_id": ready.pk,
+        "result": normal,
+    }
     assert outlook["calibration_id"] == ready.pk
     before = deepcopy(outlook)
     history_start, _ = local_day_bounds(date(2026, 11, 4), system.binding.timezone)

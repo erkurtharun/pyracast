@@ -12,7 +12,7 @@ from pyracast.db import read_snapshot
 from pyracast.errors import DomainError, ErrorCode
 from pyracast.forecasts.faults import DamagedStoredDataError, log_fault, stored_data
 from pyracast.forecasts.selection import ForecastSelection, SelectionRule
-from pyracast.plants.history import automatic_outlook
+from pyracast.plants.history import day_outlook
 from pyracast.plants.issue_choice import Chosen, chosen_days
 from pyracast.plants.method_outlook import Issue
 from pyracast.plants.models import Plant
@@ -25,7 +25,7 @@ from pyracast.plants.production import (
 from pyracast.regions.models import Region
 
 FORECAST_DAYS_BEFORE = 7
-FORECAST_DAYS_AFTER = 14
+FORECAST_DAYS_AFTER = 2
 PRODUCTION_DAYS_BEFORE = 30
 RESOLUTION_MINUTES = 60
 
@@ -133,9 +133,7 @@ def _forecast_day(
         with stored_data("plant", plant.pk, day, "days"):
             outlook = cast(
                 dict[str, Any],
-                automatic_outlook(
-                    plant, day, RESOLUTION_MINUTES, now, method_selections=selections
-                ),
+                day_outlook(plant, day, RESOLUTION_MINUTES, now, method_selections=selections),
             )
     except DomainError as refusal:
         if refusal.code != ErrorCode.CALCULATION_OUT_OF_RANGE:
@@ -154,15 +152,15 @@ def _projected(day: date, outlook: dict[str, Any]) -> ForecastDay:
         date=day,
         timezone=outlook["timezone"],
         daylight_windows=_forecast_windows(result),
-        source_kind=outlook["source_kind"],
+        source_kind="forecast",
         freshness=outlook["freshness"],
         stale_reason=outlook["stale_reason"],
         unavailable_reason=outlook["unavailable_reason"],
-        collected_at=issue.issued_at if issue is not None else _collected_at(result),
+        collected_at=issue.issued_at if issue is not None else None,
         total_mwh=total,
         partial=partial,
         affected=_affected(scenario),
-        rows=_forecast_rows(result, scenario, mixed=outlook["source_kind"] == "mixed"),
+        rows=_forecast_rows(result, scenario),
         issue=issue,
         rule=selection.rule if selection is not None else None,
     )
@@ -232,11 +230,6 @@ def _instant(stamp: str) -> datetime:
     return parsed.astimezone(UTC) if parsed.tzinfo is not None else parsed.replace(tzinfo=UTC)
 
 
-def _collected_at(result: dict[str, Any] | None) -> datetime | None:
-    stamp = (result or {}).get("provenance", {}).get("collected_at")
-    return _instant(stamp) if stamp is not None else None
-
-
 def _affected(scenario: dict[str, Any] | None) -> Affected | None:
     if scenario is None:
         return None
@@ -245,7 +238,7 @@ def _affected(scenario: dict[str, Any] | None) -> Affected | None:
 
 
 def _forecast_rows(
-    result: dict[str, Any] | None, scenario: dict[str, Any] | None, *, mixed: bool
+    result: dict[str, Any] | None, scenario: dict[str, Any] | None
 ) -> tuple[ForecastRow, ...]:
     if result is None:
         return ()
@@ -260,16 +253,11 @@ def _forecast_rows(
             end=_instant(row["end"]),
             mwh=_figure(row.get("energy_mwh")),
             affected_mwh=affected.get(row["start"]),
-            sources=_sources(row) if mixed else None,
+            sources=None,
         )
         for row in result["intervals"]
     )
     return rows if any(row.mwh is not None or row.affected_mwh is not None for row in rows) else ()
-
-
-def _sources(row: dict[str, Any]) -> tuple[str, ...] | None:
-    kinds: list[str] | None = row.get("source_kinds")
-    return tuple(kinds) if kinds is not None else None
 
 
 def _production_days(plant: Plant, today: date, now: datetime) -> tuple[ProductionDay, ...]:

@@ -4,12 +4,10 @@ from django.core.validators import ProhibitNullCharactersValidator
 from django.db import models
 from django.http import QueryDict
 from django.utils.translation import gettext_lazy
-from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
 from pyracast.accounts.models import Tenant, WorkspaceRole
-from pyracast.errors import ENTER_A_VALUE, UNEXPECTED, UNKNOWN_FORECAST
-from pyracast.forecasts.outlook import SOURCES
+from pyracast.errors import ENTER_A_VALUE, UNEXPECTED
 from pyracast.forecasts.selection import SELECTION_MODES, SELECTION_RULES
 from pyracast.regions.models import (
     NAME_INVISIBLE_CHARACTER,
@@ -154,27 +152,8 @@ class SingleChoice(SingleQueryValue, serializers.ChoiceField):
     pass
 
 
-class ForecastQuery(InputSerializer):
-    date = serializers.DateField()
-    data_source = SingleChoice(choices=SOURCES, default="forecast")
-    forecast_id = serializers.IntegerField(min_value=1, required=False)
-
-    def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:
-        if attrs["data_source"] == "satellite" and "forecast_id" in attrs:
-            raise serializers.ValidationError({"forecast_id": [UNKNOWN_FORECAST]})
-        return attrs
-
-
 def _optional_number() -> serializers.FloatField:
     return serializers.FloatField(allow_null=True, required=False)
-
-
-def _flags() -> serializers.ListField:
-    return serializers.ListField(child=serializers.CharField(), required=False)
-
-
-def _snapshot_ids() -> serializers.ListField:
-    return serializers.ListField(child=serializers.IntegerField(), required=False)
 
 
 class TimeWindowOutput(serializers.Serializer[dict[str, Any]]):
@@ -183,8 +162,6 @@ class TimeWindowOutput(serializers.Serializer[dict[str, Any]]):
 
 
 class DaylightOutput(serializers.Serializer[dict[str, Any]]):
-    policy = serializers.CharField(required=False)
-    energy_scope = serializers.CharField(required=False)
     status = serializers.ChoiceField(choices=("normal", "polar_day", "polar_night"))
     sunrise = serializers.DateTimeField(allow_null=True, required=False)
     sunset = serializers.DateTimeField(allow_null=True, required=False)
@@ -198,91 +175,6 @@ class DaylightOutput(serializers.Serializer[dict[str, Any]]):
     complete = serializers.BooleanField(required=False)
     energy_mwh = _optional_number()
     partial_energy_mwh = _optional_number()
-    energy_kwh_m2 = _optional_number()
-    partial_energy_kwh_m2 = _optional_number()
-
-
-class SourceSnapshotOutput(serializers.Serializer[dict[str, Any]]):
-    snapshot_id = serializers.IntegerField()
-    collected_at = serializers.DateTimeField()
-    source_kind = serializers.CharField(required=False)
-
-
-class ForecastProvenanceOutput(serializers.Serializer[dict[str, Any]]):
-    selection_policy = serializers.CharField(required=False)
-    snapshot_id = serializers.IntegerField(allow_null=True, required=False)
-    source_kind = serializers.CharField(required=False)
-    collected_at = serializers.DateTimeField(allow_null=True, required=False)
-    published_at = serializers.DateTimeField(allow_null=True, required=False)
-    selection_cutoff = serializers.DateTimeField(allow_null=True, required=False)
-    source_snapshot_ids = _snapshot_ids()
-    source_snapshots = SourceSnapshotOutput(many=True, required=False)
-
-
-class IrradianceIntervalOutput(serializers.Serializer[dict[str, Any]]):
-    start = serializers.DateTimeField()
-    end = serializers.DateTimeField()
-    ghi_wm2 = _optional_number()
-    quality_flags = _flags()
-    source_snapshot_ids = _snapshot_ids()
-    source_kinds = _flags()
-
-
-class IrradianceSummaryOutput(serializers.Serializer[dict[str, Any]]):
-    """Global horizontal irradiation in kWh/m2 for the local day."""
-
-    energy_kwh_m2 = _optional_number()
-    partial_energy_kwh_m2 = _optional_number()
-    complete = serializers.BooleanField(required=False)
-    quality_flags = _flags()
-
-
-class VintageOutput(serializers.Serializer[dict[str, Any]]):
-    provider = serializers.CharField(required=False)
-    source_kind = serializers.CharField(required=False)
-    scope = serializers.CharField(required=False)
-    collected_at = serializers.DateTimeField(required=False)
-    issued_at = serializers.DateTimeField(allow_null=True, required=False)
-    binding_revision = serializers.CharField(allow_null=True, required=False)
-
-
-class IrradianceConfigurationOutput(serializers.Serializer[dict[str, Any]]):
-    capacity_kw = _optional_number()
-    dc_capacity_kw = _optional_number()
-    power_basis = serializers.CharField(required=False)
-    capacity_basis = serializers.CharField(required=False)
-    capacity_semantics_verified = serializers.BooleanField(required=False)
-    tilt_degrees = _optional_number()
-    azimuth_degrees = _optional_number()
-    efficiency_factor_percent = _optional_number()
-
-
-class IrradianceResultOutput(IrradianceSummaryOutput):
-    region_id = serializers.IntegerField(required=False)
-    local_date = serializers.DateField(required=False)
-    timezone = serializers.CharField(required=False)
-    surface = serializers.CharField(required=False)
-    start = serializers.DateTimeField(required=False)
-    end = serializers.DateTimeField(required=False)
-    energy_mj_m2 = _optional_number()
-    partial_energy_mj_m2 = _optional_number()
-    coverage_seconds = _optional_number()
-    valid_coverage_seconds = _optional_number()
-    coverage_fraction = _optional_number()
-    model_version = serializers.CharField(required=False)
-    daylight = DaylightOutput(required=False)
-    intervals = IrradianceIntervalOutput(many=True, required=False)
-    vintage = VintageOutput(required=False)
-    configuration = IrradianceConfigurationOutput(required=False)
-    provenance = ForecastProvenanceOutput(required=False)
-    reference_capacity_normalization = serializers.DictField(allow_null=True, required=False)
-
-
-# Stored results are frozen JSON from earlier code versions: the typed components document
-# the contract while the payload passes through unchanged, keeping every provenance key.
-@extend_schema_field(IrradianceResultOutput(allow_null=True))
-class IrradianceResultField(serializers.JSONField):
-    pass
 
 
 class Freshness(models.TextChoices):
@@ -294,7 +186,6 @@ class Freshness(models.TextChoices):
 
 class StaleReason(models.TextChoices):
     COLLECTION_OVERDUE = "collection_overdue"
-    CONNECTION_INACTIVE = "connection_inactive"
 
 
 class ForecastOptionOutput(serializers.Serializer[Any]):
@@ -315,14 +206,12 @@ class ForecastSelectionOutput(serializers.Serializer[Any]):
 class ForecastEnvelope(serializers.Serializer[dict[str, Any]]):
     date = serializers.DateField()
     timezone = serializers.CharField()
-    source_kind = serializers.ChoiceField(choices=("forecast", "estimated_actuals", "mixed"))
     freshness = serializers.ChoiceField(choices=Freshness.choices)
     stale_reason = serializers.ChoiceField(choices=StaleReason.choices, allow_null=True)
     unavailable_reason = serializers.ChoiceField(
         choices=(
             "configuration_unavailable",
             "forecast_unavailable",
-            "estimated_actuals_unavailable",
         ),
         allow_null=True,
     )
@@ -330,10 +219,3 @@ class ForecastEnvelope(serializers.Serializer[dict[str, Any]]):
 
 class SelectedForecastEnvelope(ForecastEnvelope):
     selection = ForecastSelectionOutput(allow_null=True)
-
-
-class ForecastOutput(SelectedForecastEnvelope):
-    result = IrradianceResultField(allow_null=True)
-    collected_at = serializers.DateTimeField(allow_null=True)
-    issued_at = serializers.DateTimeField(allow_null=True)
-    binding_id = serializers.IntegerField(allow_null=True)

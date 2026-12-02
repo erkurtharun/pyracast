@@ -334,7 +334,6 @@ PRIVATE_KEYS = {
     "source_reference",
 }
 QUERIES = {
-    "api/tenants/<int:tenant_id>/regions/<int:region_id>/forecast/": "?date={day}",
     "api/tenants/<int:tenant_id>/regions/<int:region_id>/plants/<int:plant_id>/forecast/": (
         "?date={day}"
     ),
@@ -492,7 +491,7 @@ def test_every_customer_get_keeps_provider_internals_private(
     client = Client()
     client.force_login(system.member)
     routes = sorted(_get_routes(get_resolver().url_patterns))
-    assert len(routes) == 19
+    assert len(routes) == 18
     for route in routes:
         path = "/" + route
         for name, value in values.items():

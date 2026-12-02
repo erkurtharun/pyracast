@@ -52,28 +52,9 @@ def is_day_ahead(fetched_at: datetime, previous_sunrise: datetime, *, by_approva
     return not by_approval and fetched_at >= previous_sunrise
 
 
-def offers_later_fetches(day: Day) -> bool:
-    """Only today offers fetches made after the day's sunrise; for a past day they stay live
-    data and never become a forecast of that day."""
-    return day == "today"
-
-
-def day_options(
-    saved: Iterable[ForecastOption], later: Iterable[ForecastOption]
-) -> tuple[ForecastOption, ...]:
-    return tuple(
-        sorted(
-            (*saved, *later),
-            key=lambda option: (option.fetched_at, option.forecast_id),
-            reverse=True,
-        )
-    )
-
-
 def automatic_selection(
     options: tuple[ForecastOption, ...], production_mwh: float | None
 ) -> ForecastSelection:
-    """A past day's choice; `options` come newest first, as `day_options` returns them."""
     eligible = tuple(option for option in options if option.day_ahead)
     closest = _closest(eligible, production_mwh)
     if closest is not None:

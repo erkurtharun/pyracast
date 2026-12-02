@@ -6,7 +6,6 @@ import type { ForecastInterval as Interval } from "../forecast-intervals";
 type Schemas = components["schemas"];
 
 export type OutageScenario = Schemas["OutageScenarioOutput"];
-export type ProductionDiagnostic = Schemas["ProductionDiagnosticOutput"];
 export type ForecastResult = Schemas["PlantForecastResultOutput"];
 
 export function dayEnergy(summary: { energy_mwh?: number | null } | undefined) {
@@ -15,26 +14,6 @@ export function dayEnergy(summary: { energy_mwh?: number | null } | undefined) {
 
 export function hasFlag(result: ForecastResult, flag: string) {
     return result.quality_flags?.includes(flag) ?? false;
-}
-
-function collectedAt(result: ForecastResult): string | undefined {
-    const provenance = result.provenance;
-    const times = [
-        provenance?.collected_at,
-        ...(provenance?.source_snapshots ?? []).map(
-            (source) => source.collected_at,
-        ),
-    ].filter(
-        (time): time is string =>
-            typeof time === "string" && Number.isFinite(Date.parse(time)),
-    );
-    return times.reduce<string | undefined>(
-        (latest, time) =>
-            latest === undefined || Date.parse(time) > Date.parse(latest)
-                ? time
-                : latest,
-        undefined,
-    );
 }
 
 export function shownForecastTime(
@@ -50,13 +29,6 @@ export function shownForecastTime(
         option?.fetched_at ??
         forecast.issue?.issued_at
     );
-}
-
-export function forecastFetchedAt(
-    forecast: Pick<Forecast, "issue" | "selection">,
-    result: ForecastResult,
-): string | undefined {
-    return shownForecastTime(forecast) ?? collectedAt(result);
 }
 
 export function hourly(result: ForecastResult, rows: Interval[]): boolean {

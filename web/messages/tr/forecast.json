@@ -1,7 +1,5 @@
 {
     "Forecast": {
-        "no_configuration_for_this_day": "Bu gün için teknik bilgi yok.",
-        "no_configuration_existed_before_the_selected_day": "Daha sonraki bir tarih seçin.",
         "no_forecast_for_this_day_yet": "Bu gün için tahmin verisi yok.",
         "electrical_generation": "Üretim tahmini",
         "download_csv": "CSV indir",
@@ -19,15 +17,12 @@
         "hourly_values": "Saatlik değerler",
         "half_hourly_values": "Yarım saatlik değerler",
         "with_outages_title": "Kesinti dahil",
-        "production_below_model": "{date} günü karşılaştırılan saatlerde üretim beklenenin {percent} altında kaldı.",
-        "earlier_below_model": "Son günlerde karşılaştırılan saatlerde üretim beklenenin altında kaldı.",
         "scenario_tooltip": "{time} · Kesinti olmadan: {normal} {unit} · Kesinti dahil: {affected} {unit}",
         "interval_tooltip": "{time}: {value} {unit}",
         "local_time": "Santral saati",
         "collected_at": "Tahmin verisi: {time}",
         "stale_reason": {
-            "collection_overdue": "Daha yeni tahmin verisi alınamadı.",
-            "connection_inactive": "Bu santral için yeni tahmin verisi gelmiyor. Pyracast'e yazın: {contact}"
+            "collection_overdue": "Daha yeni tahmin verisi alınamadı."
         }
     },
     "ForecastIntervals": {

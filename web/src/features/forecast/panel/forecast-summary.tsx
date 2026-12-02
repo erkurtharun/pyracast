@@ -2,7 +2,6 @@
 import { useTranslations } from "next-intl";
 import type { Forecast } from "@/lib/api";
 import { forecastExport } from "@/lib/exports";
-import { contactEmail } from "@/lib/public-metadata";
 import { CsvDownload } from "@/ui/csv-download";
 import { useExportPlant } from "@/ui/export-plant";
 import { Notice, Tag } from "@/ui/ui";
@@ -11,26 +10,22 @@ import type { ForecastInterval as Interval } from "../forecast-intervals";
 import { useFormat } from "@/lib/format/use-format";
 import {
     dayEnergy,
-    forecastFetchedAt,
     hasFlag,
     shownForecastTime,
     type ForecastResult,
     type OutageScenario,
-    type ProductionDiagnostic,
 } from "./model";
 
 export function ForecastSummary({
     forecast,
     result,
     scenario,
-    diagnostic,
     affectedRows,
     rows,
 }: {
     forecast: Forecast;
     result: ForecastResult;
     scenario: OutageScenario | null;
-    diagnostic: ProductionDiagnostic | null | undefined;
     affectedRows: Interval[];
     rows: Interval[];
 }) {
@@ -48,8 +43,7 @@ export function ForecastSummary({
     const affectedPartial =
         affectedSummary?.complete !== true &&
         affectedDaylight?.status !== "polar_night";
-    const latestShortfall = diagnostic?.latest_day_status === "shortfall";
-    const collected = forecastFetchedAt(forecast, result);
+    const collected = shownForecastTime(forecast);
     const tag =
         forecast.selection?.rule === "closest_to_production"
             ? choice(
@@ -68,11 +62,7 @@ export function ForecastSummary({
                     </p>
                     {forecast.freshness === "stale" && (
                         <p className="fine">
-                            {forecast.stale_reason === "connection_inactive"
-                                ? t("stale_reason.connection_inactive", {
-                                      contact: contactEmail,
-                                  })
-                                : t("stale_reason.collection_overdue")}
+                            {t("stale_reason.collection_overdue")}
                         </p>
                     )}
                     {collected && (
@@ -103,21 +93,6 @@ export function ForecastSummary({
                     />
                 </div>
             </div>
-            {diagnostic?.evidence_state === "stale" ? null : diagnostic &&
-              (latestShortfall || diagnostic.status === "suspected") ? (
-                <Notice>
-                    {latestShortfall &&
-                    diagnostic.latest_performance_index !== null &&
-                    diagnostic.latest_matched_day
-                        ? t("production_below_model", {
-                              percent: format.percent(
-                                  1 - diagnostic.latest_performance_index,
-                              ),
-                              date: format.day(diagnostic.latest_matched_day),
-                          })
-                        : t("earlier_below_model")}
-                </Notice>
-            ) : null}
             {scenario && (
                 <OutageNotice
                     scenario={scenario}

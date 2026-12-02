@@ -308,22 +308,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/tenants/{tenant_id}/regions/{region_id}/forecast/": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get: operations["tenants_regions_forecast_retrieve"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/tenants/{tenant_id}/regions/{region_id}/location-change-requests/": {
         parameters: {
             query?: never;
@@ -1050,26 +1034,16 @@ export interface components {
             message: string;
         };
         /**
-         * @description * `forecast` - forecast
-         *     * `satellite` - satellite
-         * @enum {string}
-         */
-        DataSourceEnum: "forecast" | "satellite";
-        /**
          * @description * `configuration_unavailable` - Configuration Unavailable
          *     * `forecast_unavailable` - Forecast Unavailable
-         *     * `estimated_actuals_unavailable` - Estimated Actuals Unavailable
          *     * `calculation_out_of_range` - Calculation Out Of Range
          * @enum {string}
          */
         DayUnavailableReasonEnum:
             | "configuration_unavailable"
             | "forecast_unavailable"
-            | "estimated_actuals_unavailable"
             | "calculation_out_of_range";
         DaylightOutput: {
-            policy?: string;
-            energy_scope?: string;
             status: components["schemas"]["DaylightStatusEnum"];
             /** Format: date-time */
             sunrise?: string | null;
@@ -1093,10 +1067,6 @@ export interface components {
             energy_mwh?: number | null;
             /** Format: double */
             partial_energy_mwh?: number | null;
-            /** Format: double */
-            energy_kwh_m2?: number | null;
-            /** Format: double */
-            partial_energy_kwh_m2?: number | null;
         };
         /**
          * @description * `normal` - normal
@@ -1111,29 +1081,6 @@ export interface components {
             /** Format: date-time */
             ends_at: string;
         };
-        DiagnosticDayOutput: {
-            /** Format: date */
-            day: string;
-            /** Format: double */
-            performance_index: number;
-            /** Format: double */
-            hours: number;
-            status: components["schemas"]["DiagnosticDayStatusEnum"];
-            observed_zero: boolean;
-        };
-        /**
-         * @description * `shortfall` - shortfall
-         *     * `within_threshold` - within_threshold
-         * @enum {string}
-         */
-        DiagnosticDayStatusEnum: "shortfall" | "within_threshold";
-        /**
-         * @description * `suspected` - suspected
-         *     * `normal` - normal
-         *     * `insufficient` - insufficient
-         * @enum {string}
-         */
-        DiagnosticStatusEnum: "suspected" | "normal" | "insufficient";
         /**
          * @description * `collection` - Collection
          *     * `method` - Shadow forecasts
@@ -1315,7 +1262,6 @@ export interface components {
          *     * `calculation_out_of_range` - Calculation Out Of Range
          *     * `trash_retention_expired` - Trash Retention Expired
          *     * `date_out_of_range` - Date Out Of Range
-         *     * `completed_day_required` - Completed Day Required
          *     * `invalid_epias_plant` - Invalid Epias Plant
          *     * `epias_plant_identity_mismatch` - Epias Plant Identity Mismatch
          *     * `incident_closed` - Incident Closed
@@ -1401,7 +1347,6 @@ export interface components {
             | "calculation_out_of_range"
             | "trash_retention_expired"
             | "date_out_of_range"
-            | "completed_day_required"
             | "invalid_epias_plant"
             | "epias_plant_identity_mismatch"
             | "incident_closed"
@@ -1443,17 +1388,10 @@ export interface components {
             | "review_reason_required"
             | "plant_parameters_changed"
             | "plant_edit_blocked";
-        /**
-         * @description * `current` - current
-         *     * `stale` - stale
-         * @enum {string}
-         */
-        EvidenceStateEnum: "current" | "stale";
         ForecastDayOutput: {
             /** Format: date */
             date: string;
             timezone: string;
-            source_kind: components["schemas"]["ForecastSourceKindEnum"];
             freshness: components["schemas"]["FreshnessEnum"];
             stale_reason:
                 | (
@@ -1467,6 +1405,7 @@ export interface components {
                       | components["schemas"]["NullEnum"]
                   )
                 | null;
+            source_kind: components["schemas"]["ForecastSourceKindEnum"];
             daylight_windows?:
                 components["schemas"]["DaylightWindowOutput"][] | null;
             /** Format: date-time */
@@ -1503,45 +1442,6 @@ export interface components {
             /** Format: date-time */
             slot_at: string | null;
         };
-        ForecastOutput: {
-            /** Format: date */
-            date: string;
-            timezone: string;
-            source_kind: components["schemas"]["ForecastSourceKindEnum"];
-            freshness: components["schemas"]["FreshnessEnum"];
-            stale_reason:
-                | (
-                      | components["schemas"]["StaleReasonEnum"]
-                      | components["schemas"]["NullEnum"]
-                  )
-                | null;
-            unavailable_reason:
-                | (
-                      | components["schemas"]["UnavailableReasonEnum"]
-                      | components["schemas"]["NullEnum"]
-                  )
-                | null;
-            selection: components["schemas"]["ForecastSelectionOutput"] | null;
-            result: components["schemas"]["IrradianceResultOutput"] | null;
-            /** Format: date-time */
-            collected_at: string | null;
-            /** Format: date-time */
-            issued_at: string | null;
-            binding_id: number | null;
-        };
-        ForecastProvenanceOutput: {
-            selection_policy?: string;
-            snapshot_id?: number | null;
-            source_kind?: string;
-            /** Format: date-time */
-            collected_at?: string | null;
-            /** Format: date-time */
-            published_at?: string | null;
-            /** Format: date-time */
-            selection_cutoff?: string | null;
-            source_snapshot_ids?: number[];
-            source_snapshots?: components["schemas"]["SourceSnapshotOutput"][];
-        };
         /** @description Which forecast the answer shows: chosen automatically by `rule`, or by the reader. */
         ForecastSelectionOutput: {
             mode: components["schemas"]["SelectionModeEnum"];
@@ -1556,11 +1456,9 @@ export interface components {
         };
         /**
          * @description * `forecast` - forecast
-         *     * `estimated_actuals` - estimated_actuals
-         *     * `mixed` - mixed
          * @enum {string}
          */
-        ForecastSourceKindEnum: "forecast" | "estimated_actuals" | "mixed";
+        ForecastSourceKindEnum: "forecast";
         /**
          * @description * `fresh` - Fresh
          *     * `stale` - Stale
@@ -1798,80 +1696,7 @@ export interface components {
         InvitationTokenInput: {
             token: string;
         };
-        IrradianceConfigurationOutput: {
-            /** Format: double */
-            capacity_kw?: number | null;
-            /** Format: double */
-            dc_capacity_kw?: number | null;
-            power_basis?: string;
-            capacity_basis?: string;
-            capacity_semantics_verified?: boolean;
-            /** Format: double */
-            tilt_degrees?: number | null;
-            /** Format: double */
-            azimuth_degrees?: number | null;
-            /** Format: double */
-            efficiency_factor_percent?: number | null;
-        };
-        IrradianceIntervalOutput: {
-            /** Format: date-time */
-            start: string;
-            /** Format: date-time */
-            end: string;
-            /** Format: double */
-            ghi_wm2?: number | null;
-            quality_flags?: string[];
-            source_snapshot_ids?: number[];
-            source_kinds?: string[];
-        };
-        /** @description Global horizontal irradiation in kWh/m2 for the local day. */
-        IrradianceResultOutput: {
-            /** Format: double */
-            energy_kwh_m2?: number | null;
-            /** Format: double */
-            partial_energy_kwh_m2?: number | null;
-            complete?: boolean;
-            quality_flags?: string[];
-            region_id?: number;
-            /** Format: date */
-            local_date?: string;
-            timezone?: string;
-            surface?: string;
-            /** Format: date-time */
-            start?: string;
-            /** Format: date-time */
-            end?: string;
-            /** Format: double */
-            energy_mj_m2?: number | null;
-            /** Format: double */
-            partial_energy_mj_m2?: number | null;
-            /** Format: double */
-            coverage_seconds?: number | null;
-            /** Format: double */
-            valid_coverage_seconds?: number | null;
-            /** Format: double */
-            coverage_fraction?: number | null;
-            model_version?: string;
-            daylight?: components["schemas"]["DaylightOutput"];
-            intervals?: components["schemas"]["IrradianceIntervalOutput"][];
-            vintage?: components["schemas"]["VintageOutput"];
-            configuration?: components["schemas"]["IrradianceConfigurationOutput"];
-            provenance?: components["schemas"]["ForecastProvenanceOutput"];
-            reference_capacity_normalization?: {
-                [key: string]: unknown;
-            } | null;
-        };
-        /** @description Global horizontal irradiation in kWh/m2 for the local day. */
-        IrradianceSummaryOutput: {
-            /** Format: double */
-            energy_kwh_m2?: number | null;
-            /** Format: double */
-            partial_energy_kwh_m2?: number | null;
-            complete?: boolean;
-            quality_flags?: string[];
-        };
         IssueOutput: {
-            version: components["schemas"]["VersionEnum"];
             /** Format: date-time */
             slot_at: string;
             /** Format: date-time */
@@ -1886,15 +1711,6 @@ export interface components {
         LanguageInput: {
             language: components["schemas"]["LanguageEnum"];
         };
-        /**
-         * @description * `shortfall` - shortfall
-         *     * `within_threshold` - within_threshold
-         *     * `insufficient` - insufficient
-         *     * `unavailable` - unavailable
-         * @enum {string}
-         */
-        LatestDayStatusEnum:
-            "shortfall" | "within_threshold" | "insufficient" | "unavailable";
         LocationChangeInput: {
             expected_revision: number;
             /** Format: double */
@@ -2205,8 +2021,6 @@ export interface components {
                       | components["schemas"]["NullEnum"]
                   )
                 | null;
-            forecast_id: number | null;
-            calibration_id: number | null;
             issue?: components["schemas"]["IssueOutput"] | null;
             rule:
                 | (
@@ -2226,7 +2040,6 @@ export interface components {
         /**
          * @description * `forecast_not_available` - Forecast Not Available
          *     * `no_forecast_at_time` - No Forecast At Time
-         *     * `estimated_actuals_not_available` - Estimated Actuals Not Available
          *     * `invalid_forecast_data` - Invalid Forecast Data
          *     * `incomplete_or_invalid_day` - Incomplete Or Invalid Day
          * @enum {string}
@@ -2234,7 +2047,6 @@ export interface components {
         PerformanceDayReasonEnum:
             | "forecast_not_available"
             | "no_forecast_at_time"
-            | "estimated_actuals_not_available"
             | "invalid_forecast_data"
             | "incomplete_or_invalid_day";
         /**
@@ -2266,7 +2078,6 @@ export interface components {
             end_date: string;
             /** Format: date-time */
             evaluated_at: string;
-            data_source: components["schemas"]["DataSourceEnum"];
             forecast_times: string[];
             forecast_time: string | null;
             requested_days: number;
@@ -2348,7 +2159,6 @@ export interface components {
             /** Format: date */
             date: string;
             timezone: string;
-            source_kind: components["schemas"]["ForecastSourceKindEnum"];
             freshness: components["schemas"]["FreshnessEnum"];
             stale_reason:
                 | (
@@ -2367,17 +2177,10 @@ export interface components {
             /** Format: date-time */
             as_of: string;
             configuration_id: number | null;
-            calibration_id: number | null;
-            issuance_id?: number | null;
-            snapshot_id?: number | null;
             issue?: components["schemas"]["IssueOutput"] | null;
             result: components["schemas"]["PlantForecastResultOutput"] | null;
-            regional_irradiance:
-                components["schemas"]["IrradianceSummaryOutput"] | null;
             outage_scenario?:
                 components["schemas"]["OutageScenarioOutput"] | null;
-            production_diagnostic?:
-                components["schemas"]["ProductionDiagnosticOutput"] | null;
         };
         /** @description Energy in MWh and mean power in MW on the measurement basis of the plant. */
         PlantForecastResultOutput: {
@@ -2389,20 +2192,16 @@ export interface components {
             /** Format: double */
             limit_mw?: number | null;
             /** Format: double */
-            factor?: number;
-            /** Format: double */
             energy_mwh?: number | null;
             /** Format: double */
             partial_energy_mwh?: number | null;
             /** Format: double */
             coverage_fraction?: number | null;
             complete?: boolean;
-            model_version?: string;
             quality_flags?: string[];
             daylight?: components["schemas"]["DaylightOutput"];
             intervals?: components["schemas"]["PowerIntervalOutput"][];
             configuration?: components["schemas"]["PlantResultConfigurationOutput"];
-            provenance?: components["schemas"]["ForecastProvenanceOutput"];
         };
         PlantInput: {
             name: string;
@@ -2499,8 +2298,6 @@ export interface components {
             coverage_fraction?: number | null;
             complete?: boolean;
             quality_flags?: string[];
-            source_snapshot_ids?: number[];
-            source_kinds?: string[];
         };
         /**
          * @description * `xlsx` - Workbook
@@ -2573,23 +2370,6 @@ export interface components {
             quality: string | null;
             source: string | null;
             provisional: boolean | null;
-        };
-        ProductionDiagnosticOutput: {
-            status: components["schemas"]["DiagnosticStatusEnum"];
-            /** Format: double */
-            performance_ratio: number | null;
-            reference_kind: components["schemas"]["ReferenceKindEnum"];
-            /** Format: date */
-            window_start: string | null;
-            /** Format: date */
-            window_end: string | null;
-            days: components["schemas"]["DiagnosticDayOutput"][];
-            /** Format: date */
-            latest_matched_day: string | null;
-            latest_day_status: components["schemas"]["LatestDayStatusEnum"];
-            /** Format: double */
-            latest_performance_index: number | null;
-            evidence_state: components["schemas"]["EvidenceStateEnum"];
         };
         ProductionHistoryOutput: {
             plant_id: number;
@@ -2740,12 +2520,6 @@ export interface components {
          * @enum {string}
          */
         RecipientRoleEnum: "to" | "cc" | "bcc";
-        /**
-         * @description * `active_calibration` - active_calibration
-         *     * `uncalibrated_reference` - uncalibrated_reference
-         * @enum {string}
-         */
-        ReferenceKindEnum: "active_calibration" | "uncalibrated_reference";
         /** @description Reads `regions.review.with_review_outcome` annotations. */
         RegionOutput: {
             readonly id: number;
@@ -3061,18 +2835,11 @@ export interface components {
          * @enum {string}
          */
         SnapshotSourceKindEnum: "forecast" | "estimated_actuals";
-        SourceSnapshotOutput: {
-            snapshot_id: number;
-            /** Format: date-time */
-            collected_at: string;
-            source_kind?: string;
-        };
         /**
          * @description * `collection_overdue` - Collection Overdue
-         *     * `connection_inactive` - Connection Inactive
          * @enum {string}
          */
-        StaleReasonEnum: "collection_overdue" | "connection_inactive";
+        StaleReasonEnum: "collection_overdue";
         TenantOutput: {
             readonly id: number;
             readonly name: string;
@@ -3109,13 +2876,10 @@ export interface components {
         /**
          * @description * `configuration_unavailable` - configuration_unavailable
          *     * `forecast_unavailable` - forecast_unavailable
-         *     * `estimated_actuals_unavailable` - estimated_actuals_unavailable
          * @enum {string}
          */
         UnavailableReasonEnum:
-            | "configuration_unavailable"
-            | "forecast_unavailable"
-            | "estimated_actuals_unavailable";
+            "configuration_unavailable" | "forecast_unavailable";
         /**
          * @description * `MWh` - MWh
          *     * `kWh` - kWh
@@ -3125,21 +2889,6 @@ export interface components {
         UserOutput: {
             id: number;
             name: string;
-        };
-        /**
-         * @description * `open-blend-v2` - open-blend-v2
-         * @enum {string}
-         */
-        VersionEnum: "open-blend-v2";
-        VintageOutput: {
-            provider?: string;
-            source_kind?: string;
-            scope?: string;
-            /** Format: date-time */
-            collected_at?: string;
-            /** Format: date-time */
-            issued_at?: string | null;
-            binding_revision?: string | null;
         };
         WorkspaceInvitationsOutput: {
             invitations: components["schemas"]["InvitationOutput"][];
@@ -4477,90 +4226,6 @@ export interface operations {
             };
         };
     };
-    tenants_regions_forecast_retrieve: {
-        parameters: {
-            query: {
-                /**
-                 * @description * `forecast` - forecast
-                 *     * `satellite` - satellite
-                 */
-                data_source?: "forecast" | "satellite";
-                date: string;
-                forecast_id?: number;
-            };
-            header?: never;
-            path: {
-                region_id: number;
-                tenant_id: number;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ForecastOutput"];
-                };
-            };
-            /** @description The request input was refused. */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Sign-in is required. */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Access was refused. */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description The addressed item or page does not exist. */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Too many requests; Retry-After gives the seconds to wait. */
-            429: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description API failure. */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-        };
-    };
     tenants_regions_location_change_requests_list: {
         parameters: {
             query?: {
@@ -5268,11 +4933,6 @@ export interface operations {
     tenants_regions_plants_forecast_retrieve: {
         parameters: {
             query: {
-                /**
-                 * @description * `forecast` - forecast
-                 *     * `satellite` - satellite
-                 */
-                data_source?: "forecast" | "satellite";
                 date: string;
                 forecast_id?: number;
                 /**
@@ -5784,11 +5444,6 @@ export interface operations {
     tenants_regions_plants_performance_retrieve: {
         parameters: {
             query?: {
-                /**
-                 * @description * `forecast` - forecast
-                 *     * `satellite` - satellite
-                 */
-                data_source?: "forecast" | "satellite";
                 end_date?: string;
                 forecast_time?: string;
                 start_date?: string;

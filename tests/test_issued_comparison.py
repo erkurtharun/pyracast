@@ -75,8 +75,8 @@ def test_comparison_uses_the_series_of_each_past_day(series_reads: SeriesReads) 
     series_reads.publish(-4)
 
     solcast, issued, missing, damaged, partial = series_reads.compare(-5, -1)
-    assert solcast["forecast_id"] is not None
-    assert issued["forecast_id"] is issued["calibration_id"] is None
+    assert solcast["reason"] == "forecast_not_available"
+    assert solcast["predicted_energy_mwh"] is None
     assert solcast["issue"] is None
     automatic = series_reads.forecast(-4)
     assert issued["issue"] == automatic["issue"]
@@ -294,16 +294,6 @@ def test_comparison_omits_hours_for_unmatched_days(series_reads: SeriesReads) ->
     assert [day["hours"] for day in (damaged, missing)] == [[], []]
 
 
-def test_satellite_comparison_omits_hours(series_reads: SeriesReads) -> None:
-    read = series_reads
-    read.seed_readings()
-    answer = _comparison(read, data_source="satellite")
-    assert answer["matched_days"] > 0
-    assert all(day["hours"] == [] for day in answer["days"])
-    assert answer["matched_hours"] == 0
-    assert answer["hourly_mae_mwh"] is None
-
-
 def test_automatic_comparison_scores_the_same_forecasts_as_the_forecast_read(
     series_reads: SeriesReads, offered_issues: tuple[MethodIssue, MethodIssue, MethodIssue]
 ) -> None:
@@ -452,31 +442,18 @@ def test_comparison_at_one_time_keeps_the_pick_when_production_changes(
 
 
 @pytest.mark.parametrize("language", ["en", "tr"])
-@pytest.mark.parametrize(
-    ("value", "source"),
-    [
-        ("07:00", "forecast"),
-        ("8:50", "forecast"),
-        ("08:50:00", "forecast"),
-        ("25:00", "forecast"),
-        ("08:50", "satellite"),
-        ("", "forecast"),
-        (["07:00", "08:50"], "forecast"),
-    ],
-)
+@pytest.mark.parametrize("value", ["07:00", "8:50", "08:50:00", "25:00", "", ["07:00", "08:50"]])
 def test_comparison_refuses_a_time_the_range_cannot_use(
     series_reads: SeriesReads,
     offered_issues: tuple[MethodIssue, MethodIssue, MethodIssue],
     language: str,
     value: str | list[str],
-    source: str,
 ) -> None:
     response = series_reads.client.get(
         series_reads.path("performance"),
         {
             "start_date": local_day(-2).isoformat(),
             "end_date": local_day(-1).isoformat(),
-            "data_source": source,
             "forecast_time": value,
         },
         HTTP_ACCEPT_LANGUAGE=language,

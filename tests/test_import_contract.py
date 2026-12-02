@@ -98,12 +98,6 @@ BACK_EDGES: dict[tuple[str, str], str] = {
         "plants.preparation",
     ): "an import prepares calibrations of its plants",
     (
-        "forecasts.history",
-        "plants.forecast_archive",
-    ): "the saved region day lives in the plant archive",
-    ("forecasts.history", "plants.forecast_sources"): "snapshot replay lives in plants",
-    ("forecasts.intraday", "plants.forecast_sources"): "snapshot replay lives in plants",
-    (
         "forecasts.snapshot_restore",
         "plants.preparation",
     ): "a restore prepares calibrations of its plants",
@@ -132,7 +126,6 @@ FUNCTION_IMPORTS: dict[tuple[str, str], str] = {
         "notifications.recipients",
     ): "member removal and administrator change call notifications explicitly",
     ("forecasts.actuals", "forecasts.history"): "breaks an import cycle",
-    ("forecasts.history", "plants.forecast_archive"): "breaks an import cycle",
     (
         "forecasts.historical_import",
         "plants.preparation",
@@ -141,8 +134,6 @@ FUNCTION_IMPORTS: dict[tuple[str, str], str] = {
     ("metering.operations", "metering.scheduler"): "breaks an import cycle",
     ("plants.forecast_sources", "forecasts.intraday"): "breaks an import cycle",
     ("plants.forecasting", "plants.forecast_archive"): "breaks an import cycle",
-    ("plants.history", "plants.incident_forecasts"): "breaks an import cycle",
-    ("plants.history", "plants.production_diagnostics"): "breaks an import cycle",
     ("plants.operations", "metering.models"): "plant configuration schedules metering",
     ("plants.operations", "metering.scheduler"): "plant configuration schedules metering",
     ("plants.preparation", "plants.automation"): "plant analytics read metering",

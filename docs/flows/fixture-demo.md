@@ -1,6 +1,6 @@
 # Create a synthetic demo plant locally
 
-A developer runs `pyracast fixture_demo --username <administrator>` against a local debug database. The command creates, or resumes, the operator's demo workspace with a location, a plant, a fixture provider account and binding, validates and approves them and runs the first forecast collection in the same process, with no RabbitMQ and no provider request. The outcome is an approved location with one published forecast for tomorrow, the plant's archived forecast and a printed API path to read it.
+A developer runs `pyracast fixture_demo --username <administrator>` against a local debug database. The command creates, or resumes, the operator's demo workspace with a location, a plant, a fixture provider account and binding, validates and approves them and runs the first forecast collection in the same process, with no RabbitMQ and no provider request. The outcome is an approved location with one stored fixture forecast for tomorrow, the plant's archived forecast and a printed plant forecast API path. The path answers with an empty forecast until the plant has an eligible issue.
 
 ## Entry points
 

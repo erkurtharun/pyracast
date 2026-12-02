@@ -1,29 +1,22 @@
-from copy import deepcopy
-from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from math import isfinite
-from typing import Any, cast
+from typing import Any
 
 from django.core.exceptions import ValidationError
 
 from pyracast.errors import UNEXPECTED
 from pyracast.forecasts.capacity_normalization import normalization_provenance
 from pyracast.forecasts.faults import (
-    decoding,
-    finite_numbers,
     snapshot_row,
-    stored_data,
 )
 from pyracast.forecasts.history import HISTORY_SELECTION_POLICY
 from pyracast.forecasts.models import ForecastSnapshot
-from pyracast.forecasts.projections import saved_day_payload
 from pyracast.forecasts.sources import snapshot_rows
 from pyracast.irradiance import local_day_bounds
 from pyracast.plants.models import (
     CalibrationActivation,
     CalibrationRun,
     CalibrationStatus,
-    ForecastIssuance,
     Plant,
     PlantConfiguration,
 )
@@ -122,47 +115,6 @@ def calibration_at(configuration: PlantConfiguration, as_of: datetime) -> Calibr
         return None
     run = activation.calibration
     return run if _fits(run, configuration, as_of) else None
-
-
-def _fitted_start(run: CalibrationRun) -> date | None:
-    days = run.result.get("training_day_dates")
-    if not isinstance(days, list) or not days or not isinstance(days[0], str):
-        return None
-    try:
-        return date.fromisoformat(days[0])
-    except ValueError:
-        return None
-
-
-@dataclass(frozen=True)
-class CalibrationTimeline:
-    """Usable activated runs, newest activation first, up to the newest baseline reset."""
-
-    runs: tuple[tuple[date, CalibrationRun], ...]
-
-    def for_day(self, day: date) -> CalibrationRun | None:
-        """A factor describes its training period onward, not earlier seasons."""
-        return next((run for start, run in self.runs if start <= day), None)
-
-
-def calibration_timeline(configuration: PlantConfiguration, as_of: datetime) -> CalibrationTimeline:
-    activations = (
-        CalibrationActivation.objects.select_related(
-            "calibration__binding", "calibration__configuration"
-        )
-        .defer("calibration__dataset_manifest")
-        .filter(configuration=configuration, created_at__lte=as_of)
-        .order_by("-created_at", "-pk")[:RETROSPECTIVE_ACTIVATIONS]
-    )
-    fitted: list[tuple[date, CalibrationRun]] = []
-    for activation in activations:
-        run = activation.calibration
-        if run is None:
-            break
-        start = _fitted_start(run)
-        if start is not None and _fits(run, configuration, as_of):
-            fitted.append((start, run))
-    return CalibrationTimeline(tuple(fitted))
 
 
 def forecast_daylight(
@@ -278,24 +230,6 @@ def require_resolution(resolution_minutes: int) -> None:
         raise ValidationError(UNEXPECTED)
 
 
-def decoded_issuance(
-    issuance: ForecastIssuance, resolution: str
-) -> tuple[dict[str, Any], dict[str, Any] | None]:
-    """The stored result and outage scenario as the reads answer and project them: objects
-    whose numbers are finite, since the answer is JSON. They are the stored objects, not
-    copies."""
-    with decoding("forecast_issuance", issuance.pk):
-        payloads, scenarios = issuance.payloads, issuance.outage_scenarios
-        if not isinstance(payloads, dict) or not isinstance(scenarios, dict):
-            raise TypeError("Stored issuance payloads are not objects.")
-        result, scenario = stored_result(payloads[resolution]), scenarios.get(resolution)
-        if scenario is not None:
-            stored_scenario(scenario)
-        finite_numbers(result)
-        finite_numbers(scenario)
-    return result, scenario
-
-
 def stored_scenario(scenario: object) -> None:
     if not isinstance(scenario, dict):
         raise TypeError("A stored outage scenario is not an object.")
@@ -307,17 +241,15 @@ def stored_scenario(scenario: object) -> None:
 def stored_result(result: object) -> dict[str, Any]:
     if not isinstance(result, dict) or not isinstance(result["quality_flags"], list):
         raise TypeError("A stored result is not an object with quality flags.")
-    intervals, provenance = result["intervals"], result["provenance"]
+    intervals = result["intervals"]
     daylight = result.get("daylight")
-    if not isinstance(intervals, list) or not isinstance(provenance, dict):
-        raise TypeError("A stored result has no interval array or provenance object.")
+    if not isinstance(intervals, list):
+        raise TypeError("A stored result has no interval array.")
     if daylight is not None and not isinstance(daylight, dict):
         raise TypeError("A stored daylight summary is not an object.")
     for summary in (result, daylight or {}):
         for key in SUMMARY_FIGURES:
             stored_figure(summary.get(key))
-    if provenance.get("collected_at") is not None:
-        _stored_instant(provenance["collected_at"])
     for row in intervals:
         if not isinstance(row, dict):
             raise TypeError("A stored interval is not an object.")
@@ -347,25 +279,7 @@ def _stored_instant(value: object) -> None:
     moment.astimezone(UTC)
 
 
-def issued_forecast(
-    plant: Plant,
-    target_date: date,
-    resolution_minutes: int,
-    now: datetime,
-    *,
-    binding_id: int | None = None,
-) -> dict[str, object]:
-    from pyracast.plants.forecast_archive import select_forecast_issuance
-
-    issuance = select_forecast_issuance(plant, target_date, as_of=now, binding_id=binding_id)
-    if issuance is None:
-        return missing_forecast(plant, target_date, now, binding_id=binding_id)
-    return issuance_outlook(plant, issuance, target_date, resolution_minutes, now)
-
-
-def missing_forecast(
-    plant: Plant, target_date: date, now: datetime, *, binding_id: int | None = None
-) -> dict[str, object]:
+def missing_forecast(plant: Plant, target_date: date, now: datetime) -> dict[str, object]:
     from pyracast.plants.forecast_archive import forecast_cutoff
 
     configuration = next(
@@ -375,7 +289,6 @@ def missing_forecast(
             .filter(plant=plant, created_at__lte=now)
             .order_by("-created_at", "-pk")
             if candidate.created_at < forecast_cutoff(target_date, candidate.binding)
-            and (binding_id is None or candidate.binding_id == binding_id)
         ),
         None,
     )
@@ -385,56 +298,13 @@ def missing_forecast(
         "timezone": plant.region.timezone,
         "as_of": now.astimezone(UTC).isoformat(),
         "configuration_id": configuration.pk if configuration else None,
-        "snapshot_id": None,
-        "issuance_id": None,
-        "calibration_id": None,
-        "source_kind": "forecast",
         "freshness": "missing",
         "stale_reason": None,
         "unavailable_reason": "forecast_unavailable"
         if configuration is not None
         else "configuration_unavailable",
         "result": None,
-        "regional_irradiance": None,
         "outage_scenario": None,
-    }
-
-
-def issuance_outlook(
-    plant: Plant,
-    issuance: ForecastIssuance,
-    target_date: date,
-    resolution_minutes: int,
-    now: datetime,
-) -> dict[str, object]:
-    configuration, snapshot = issuance.configuration, issuance.snapshot
-    with stored_data("plant", plant.pk, target_date, "archived_forecast"):
-        stored, stored_scenario = decoded_issuance(issuance, str(resolution_minutes))
-    result, scenario = deepcopy(stored), deepcopy(stored_scenario)
-    flags = cast(list[str], result["quality_flags"])
-    flags.append("archived_forecast")
-    if configuration.pk != plant.current_configuration_id:
-        flags.append("previous_configuration")
-    regional = saved_day_payload(snapshot, target_date)
-    return {
-        "plant_id": plant.pk,
-        "date": target_date.isoformat(),
-        "timezone": configuration.binding.timezone,
-        "as_of": min(now, issuance.cutoff_at).astimezone(UTC).isoformat(),
-        "configuration_id": configuration.pk,
-        "snapshot_id": snapshot.pk,
-        "issuance_id": issuance.pk,
-        "calibration_id": issuance.calibration_id,
-        "source_kind": "forecast",
-        "freshness": "archived",
-        "stale_reason": None,
-        "unavailable_reason": None,
-        "result": result,
-        "regional_irradiance": {
-            key: regional.get(key)
-            for key in ("energy_kwh_m2", "partial_energy_kwh_m2", "complete", "quality_flags")
-        }
-        if regional is not None
-        else None,
-        "outage_scenario": scenario,
+        "issue": None,
+        "selection": None,
     }

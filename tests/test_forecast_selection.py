@@ -6,16 +6,13 @@ import pytest
 from pyracast.forecasts.selection import (
     ForecastOption,
     automatic_selection,
-    day_options,
     day_total,
     is_day_ahead,
     live_selection,
     manual_selection,
-    offers_later_fetches,
     timed_selection,
     update_times,
 )
-from pyracast.forecasts.sources import supplying_fetches
 
 SUNRISE = datetime(2026, 11, 7, 4, tzinfo=UTC)
 
@@ -42,7 +39,7 @@ def _option(
 
 
 def test_the_total_nearest_to_production_is_chosen_below_and_above() -> None:
-    options = day_options([_option(1, 6, 520), _option(2, 13, 506)], [])
+    options = (_option(2, 13, 506), _option(1, 6, 520))
 
     below = automatic_selection(options, 500)
     above = automatic_selection(options, 530)
@@ -53,21 +50,19 @@ def test_the_total_nearest_to_production_is_chosen_below_and_above() -> None:
 
 
 def test_equal_distances_choose_the_later_fetch() -> None:
-    options = day_options([_option(1, 13, 520), _option(2, 6, 480)], [])
+    options = (_option(1, 13, 520), _option(2, 6, 480))
 
     assert automatic_selection(options, 500).forecast_id == 1
 
 
 def test_distances_equal_at_the_published_precision_choose_the_later_fetch() -> None:
-    options = day_options([_option(1, 6, 0.5), _option(2, 13, 0.3)], [])
+    options = (_option(2, 13, 0.3), _option(1, 6, 0.5))
 
     assert automatic_selection(options, 0.4).forecast_id == 2
 
 
 def test_without_production_the_latest_day_ahead_forecast_is_chosen() -> None:
-    options = day_options(
-        [_option(1, 6, 520), _option(2, 13, 506), _option(3, 20, 300, day_ahead=False)], []
-    )
+    options = (_option(3, 20, 300, day_ahead=False), _option(2, 13, 506), _option(1, 6, 520))
 
     selection = automatic_selection(options, None)
 
@@ -75,16 +70,14 @@ def test_without_production_the_latest_day_ahead_forecast_is_chosen() -> None:
 
 
 def test_forecasts_without_a_day_total_are_not_compared_with_production() -> None:
-    options = day_options([_option(1, 6, 500), _option(2, 13, None)], [])
+    options = (_option(2, 13, None), _option(1, 6, 500))
 
     assert automatic_selection(options, 500).forecast_id == 1
-    assert automatic_selection(day_options([_option(2, 13, None)], []), 500).rule == "latest"
+    assert automatic_selection((_option(2, 13, None),), 500).rule == "latest"
 
 
 def test_without_a_day_ahead_forecast_the_latest_saved_one_is_chosen() -> None:
-    options = day_options(
-        [_option(1, 6, 500, day_ahead=False), _option(2, -3, 400, day_ahead=False)], []
-    )
+    options = (_option(1, 6, 500, day_ahead=False), _option(2, -3, 400, day_ahead=False))
 
     selection = automatic_selection(options, 500)
 
@@ -93,7 +86,7 @@ def test_without_a_day_ahead_forecast_the_latest_saved_one_is_chosen() -> None:
 
 
 def test_a_live_answer_names_the_newest_supplying_fetch_only_when_it_is_an_option() -> None:
-    options = day_options([_option(1, 6, 500)], [_option(2, 30, None)])
+    options = (_option(2, 30, None), _option(1, 6, 500))
 
     shown = live_selection(options, [_option(1, 6, None), _option(2, 30, None)])
     elsewhere = live_selection(options, [_option(3, 40, None), _option(2, 30, None)])
@@ -105,16 +98,8 @@ def test_a_live_answer_names_the_newest_supplying_fetch_only_when_it_is_an_optio
     assert shown.options == options
 
 
-def test_only_today_offers_fetches_made_after_sunrise() -> None:
-    assert [offers_later_fetches(day) for day in ("past", "today", "future")] == [
-        False,
-        True,
-        False,
-    ]
-
-
 def test_a_chosen_forecast_must_be_an_option() -> None:
-    options = day_options([_option(1, 6, 500), _option(2, 13, 400)], [])
+    options = (_option(2, 13, 400), _option(1, 6, 500))
 
     chosen = manual_selection(options, 1)
 
@@ -162,35 +147,3 @@ def test_the_approval_fetch_and_fetches_before_the_previous_sunrise_are_not_day_
     assert is_day_ahead(SUNRISE, SUNRISE, by_approval=False)
     assert not is_day_ahead(SUNRISE - timedelta(seconds=1), SUNRISE, by_approval=False)
     assert not is_day_ahead(SUNRISE + timedelta(hours=6), SUNRISE, by_approval=True)
-
-
-COLLECTED = "2026-11-07T07:00:00+00:00"
-
-
-def test_the_fetches_an_answer_shows_are_read_from_its_provenance() -> None:
-    members = [
-        {"snapshot_id": 1, "collected_at": COLLECTED},
-        {"snapshot_id": 2, "collected_at": COLLECTED, "source_kind": "satellite"},
-    ]
-
-    shown = supplying_fetches({"provenance": {"source_snapshots": members}})
-    single = supplying_fetches({"provenance": members[0]})
-
-    assert [fetch.forecast_id for fetch in shown] == [1]
-    assert [fetch.forecast_id for fetch in single] == [1]
-    assert shown[0].fetched_at == datetime(2026, 11, 7, 7, tzinfo=UTC)
-
-
-@pytest.mark.parametrize(
-    "result",
-    [
-        None,
-        {"provenance": None},
-        {"provenance": {"source_snapshots": [None]}},
-        {"provenance": {"snapshot_id": 1}},
-        {"provenance": {"snapshot_id": "1", "collected_at": COLLECTED}},
-        {"provenance": {"snapshot_id": 1, "collected_at": "not a time"}},
-    ],
-)
-def test_an_answer_whose_provenance_cannot_be_read_shows_no_fetch(result: object) -> None:
-    assert supplying_fetches(result) == ()

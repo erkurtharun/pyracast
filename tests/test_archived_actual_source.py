@@ -1,19 +1,20 @@
 from copy import deepcopy
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any, cast
 
 import pytest
 from django.utils import timezone
 
+from pyracast.calculation import calculate
 from pyracast.connections.models import SiteBinding
 from pyracast.forecasts.actuals import (
-    apply_archived_actual_source,
-    archived_actual_irradiance,
+    ArchivedActualSource,
     replay_archived_actual_source,
     select_archived_actual_source,
 )
 from pyracast.forecasts.models import ForecastSnapshot
+from pyracast.forecasts.sources import snapshot_data
 from pyracast.irradiance import local_day_bounds
 from tests.support.archived_actual_composition_api import DAY, acquired_actuals
 from tests.support.domain import NOW, System, make_system
@@ -37,6 +38,14 @@ def paired_pin(system: System) -> dict[str, Any]:
     return deepcopy(source.pin)
 
 
+def calculated_actuals(
+    binding: SiteBinding, target_date: date, source: ArchivedActualSource
+) -> dict[str, object]:
+    return calculate(
+        binding, target_date, snapshot_data(source.snapshot, intervals=source.intervals)
+    )
+
+
 def test_pinned_actual_composition_replays_original_energy_after_new_correction(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -52,15 +61,13 @@ def test_pinned_actual_composition_replays_original_energy_after_new_correction(
     frozen = replay_archived_actual_source(system.binding, DAY, NOW, pin)
     assert current is not None
     assert frozen is not None
-    current_result = archived_actual_irradiance(system.binding, DAY, current)
-    frozen_result = archived_actual_irradiance(system.binding, DAY, frozen)
+    current_result = calculated_actuals(system.binding, DAY, current)
+    frozen_result = calculated_actuals(system.binding, DAY, frozen)
     assert cast(dict[str, Any], current_result["daylight"])["energy_kwh_m2"] == pytest.approx(8.4)
     assert cast(dict[str, Any], frozen_result["daylight"])["energy_kwh_m2"] == pytest.approx(1.65)
     assert frozen.pin == pin
-    assert (
-        correction.pk
-        not in cast(dict[str, Any], frozen_result["provenance"])["source_snapshot_ids"]
-    )
+    assert frozen.composition is not None
+    assert correction.pk not in frozen.composition.snapshot_ids
 
 
 @pytest.mark.parametrize("correction", ["missing", "null", "zero"])
@@ -79,7 +86,7 @@ def test_newer_actual_coverage_never_fills_corrected_missing_values_from_old_sou
     stored_again(latest)
     source = select_archived_actual_source(system.binding, DAY, NOW)
     assert source is not None
-    result = archived_actual_irradiance(system.binding, DAY, source)
+    result = calculated_actuals(system.binding, DAY, source)
     daylight = cast(dict[str, Any], result["daylight"])
     assert daylight["partial_energy_kwh_m2"] == pytest.approx(1.55)
     assert daylight["energy_kwh_m2"] is None
@@ -94,7 +101,7 @@ def test_newer_actual_coverage_never_fills_corrected_missing_values_from_old_sou
     assert latest.pk in pin["snapshot_ids"]
     replay = replay_archived_actual_source(system.binding, DAY, NOW, pin)
     assert replay is not None
-    assert archived_actual_irradiance(system.binding, DAY, replay)["daylight"] == result["daylight"]
+    assert calculated_actuals(system.binding, DAY, replay)["daylight"] == result["daylight"]
 
 
 def test_complete_native_day_retains_legacy_pin_and_missing_history_stays_missing(
@@ -112,10 +119,7 @@ def test_complete_native_day_retains_legacy_pin_and_missing_history_stays_missin
     replay = replay_archived_actual_source(system.binding, DAY, NOW, source.pin)
     assert replay is not None
     assert replay.snapshot.pk == snapshot.pk
-    result = archived_actual_irradiance(system.binding, DAY, replay)
-    original = deepcopy(result)
-    apply_archived_actual_source(result, replay)
-    assert result == original
+    result = calculated_actuals(system.binding, DAY, replay)
     assert result["energy_kwh_m2"] == pytest.approx(2.4)
 
 
@@ -128,10 +132,10 @@ def test_complete_native_fragments_conserve_full_day_energy_without_legacy_vinta
     source = select_archived_actual_source(system.binding, DAY, NOW)
     assert source is not None
     assert source.composition is not None
-    result = archived_actual_irradiance(system.binding, DAY, source)
+    result = calculated_actuals(system.binding, DAY, source)
     assert result["complete"] is True
     assert result["energy_kwh_m2"] == pytest.approx(3.6)
-    assert cast(dict[str, object], result["provenance"])["input_day_complete"] is True
+    assert result["coverage_seconds"] == 24 * 3600
 
 
 def test_complete_authorized_import_keeps_its_whole_vintage_when_native_actuals_are_partial(
@@ -158,7 +162,7 @@ def test_complete_authorized_import_keeps_its_whole_vintage_when_native_actuals_
     assert source.snapshot.job.reference_import_id == record.pk
     assert source.snapshot.pk != native.pk
     assert source.pin == source.snapshot.pk
-    result = archived_actual_irradiance(system.binding, DAY, source)
+    result = calculated_actuals(system.binding, DAY, source)
     assert result["energy_kwh_m2"] == pytest.approx(7.2)
     assert cast(dict[str, object], result["daylight"])["energy_kwh_m2"] == pytest.approx(3.15)
 

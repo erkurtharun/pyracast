@@ -31,17 +31,14 @@ def test_only_an_offered_issue_id_is_accepted_on_a_method_day(
     assert shown["selection"]["forecast_id"] == issue.pk
 
 
-def test_active_calibration_does_not_change_an_issue_and_satellite_uses_its_own_answer(
+def test_active_calibration_does_not_change_the_issued_figures(
     series_reads: SeriesReads,
 ) -> None:
     series_reads.seed_readings()
     series_reads.issue(-1)
-    satellite = series_reads.forecast(-1, data_source="satellite")
     series_reads.publish(-1)
     forecast = series_reads.forecast(-1)
     assert forecast.get("issue") is not None
-    assert forecast["calibration_id"] is None
-    assert series_reads.forecast(-1, data_source="satellite") == satellite
     comparison = series_reads.compare(-1, -1)
     days = days_by_date(series_reads)
 
@@ -62,7 +59,6 @@ def test_active_calibration_leaves_a_live_issue_and_its_outage_scenario_unchange
     forecast = series_reads.forecast(1)
     assert forecast["issue"] is not None
     assert forecast["outage_scenario"]["status"] == "estimated"
-    assert forecast["calibration_id"] is None
 
     configuration = series_reads.plant.current_configuration
     assert configuration is not None
@@ -70,7 +66,6 @@ def test_active_calibration_leaves_a_live_issue_and_its_outage_scenario_unchange
     updated = series_reads.forecast(1)
     assert updated["result"] == forecast["result"]
     assert updated["outage_scenario"] == forecast["outage_scenario"]
-    assert updated["calibration_id"] is None
 
 
 def test_customer_answers_never_name_the_weather_models(series_reads: SeriesReads) -> None:

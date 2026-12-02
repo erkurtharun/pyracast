@@ -1,11 +1,9 @@
 from copy import deepcopy
-from dataclasses import replace
 from datetime import date, timedelta
 from typing import Any
 
 import pytest
 from django.core.exceptions import PermissionDenied, ValidationError
-from django.test import Client
 
 from pyracast.connections.models import SiteBinding
 from pyracast.forecasts.capacity_normalization import normalize_reference_capacity
@@ -102,86 +100,6 @@ def test_forecast_copy_recalculates_results_and_never_backdates_publication(
     assert original_result.payload == original_payload
     assert original_result.daily_payloads == original_daily_payloads
     assert original_result.published_at == original_published_at
-
-
-def test_regional_forecast_selects_the_normalized_copy_of_the_same_vintage(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    system, target = scaled_system(monkeypatch)
-    publish_snapshot(snapshot_for(system, date(2026, 11, 9), power_kw=0.6))
-    normalize(system, target)
-    client = Client()
-    client.force_login(system.member)
-    response = client.get(
-        f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}/forecast/",
-        {"date": "2026-11-09", "data_source": "forecast"},
-    )
-    assert response.status_code == 200
-    body = response.json()
-    assert body["binding_id"] == target.pk
-    assert body["result"]["reference_capacity_normalization"]["factor"] == 1000
-    members = list(body["result"])
-    assert members[members.index("reference_capacity_normalization") + 1] == "provenance"
-
-
-@pytest.mark.parametrize("normalized_primary", [False, True])
-def test_regional_composition_preserves_primary_normalization_and_each_source_identity(
-    monkeypatch: pytest.MonkeyPatch, normalized_primary: bool
-) -> None:
-    system, target = scaled_system(monkeypatch)
-    day = NOW.date()
-    original = snapshot_for(
-        system,
-        day,
-        power_kw=0.6,
-        collected_at=NOW - timedelta(hours=1) if normalized_primary else None,
-    )
-    if normalized_primary:
-        original.normalized_intervals = original.normalized_intervals[21:]
-    publish_snapshot(original)
-    (copied_id,) = normalize(system, target)
-    native = snapshot_for(
-        replace(system, binding=target),
-        day,
-        power_kw=600,
-        collected_at=None if normalized_primary else NOW - timedelta(hours=1),
-    )
-    if not normalized_primary:
-        native.normalized_intervals = native.normalized_intervals[21:]
-    publish_snapshot(native)
-    client = Client()
-    client.force_login(system.member)
-    response = client.get(
-        f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}/forecast/",
-        {"date": day.isoformat(), "data_source": "forecast"},
-    )
-    assert response.status_code == 200
-    payload = response.json()["result"]
-    primary_id, earlier_id = (
-        (copied_id, native.pk) if normalized_primary else (native.pk, copied_id)
-    )
-    assert payload["complete"] is True
-    assert payload["energy_kwh_m2"] == pytest.approx(14.4)
-    assert payload["provenance"]["snapshot_id"] == primary_id
-    assert payload["provenance"]["source_snapshot_ids"] == [primary_id, earlier_id]
-    assert payload["intervals"][20]["source_snapshot_ids"] == [earlier_id]
-    assert payload["intervals"][21]["source_snapshot_ids"] == [primary_id]
-    normalization = payload["reference_capacity_normalization"]
-    if normalized_primary:
-        stored = ForecastSnapshot.objects.get(pk=copied_id).capacity_normalization
-        assert stored.source_snapshot_id == original.pk
-        assert stored.source_snapshot.job.binding_id == system.binding.pk
-        assert normalization == {
-            "policy": "authorized-reference-capacity-scale-v1",
-            "source_capacity_kw": 1,
-            "target_capacity_kw": 1000,
-            "factor": 1000,
-            "normalized_at": stored.created_at.isoformat(),
-        }
-        assert normalization["target_capacity_kw"] == 1000
-        assert normalization["factor"] == 1000
-    else:
-        assert normalization is None
 
 
 def test_scale_change_copies_only_snapshots_that_were_made_available(

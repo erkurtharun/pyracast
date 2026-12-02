@@ -747,7 +747,6 @@ const FORECAST_DAY = {
         value === undefined ||
         value === null ||
         matches(value, {
-            version: (version) => isText(version) && version.trim() !== "",
             slot_at: isInstant,
             issued_at: isInstant,
         }),

@@ -58,7 +58,7 @@ sequenceDiagram
 | `django_session` | R/W | `SessionLifetime` refreshes `last_activity_at` at most once a minute on any authenticated request, polls included |
 | `usersessions_usersession` | W | The same refresh updates `last_seen_at`, IP and user agent of the device record |
 | Advisory lock | W | One per well-formed session cookie serializes that session's requests (5 s wait) |
-| Tenant, region and plant tables | R | Whatever the polled URL selects, saved rows only; forecast composition reads one read-only snapshot and takes no row lock; the plant poll's initial scope checks precede that snapshot |
+| Tenant, region and plant tables | R | Whatever the polled URL selects, saved rows only; forecast issue selection reads one read-only snapshot and takes no row lock; the plant poll's initial scope checks precede that snapshot |
 
 ## Authorization
 

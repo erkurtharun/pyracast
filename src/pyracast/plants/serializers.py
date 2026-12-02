@@ -9,14 +9,12 @@ from django.utils.translation import gettext
 from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
+from pyracast.api.public import Allowlist, projected
 from pyracast.api.serializers import (
     DaylightOutput,
     FiniteFloat,
     ForecastEnvelope,
-    ForecastProvenanceOutput,
-    ForecastQuery,
     InputSerializer,
-    IrradianceSummaryOutput,
     PlantName,
     SelectedForecastEnvelope,
     SingleChoice,
@@ -24,13 +22,11 @@ from pyracast.api.serializers import (
 )
 from pyracast.change_requests.models import ProductionChangeAction
 from pyracast.errors import ENTER_A_VALUE, UNEXPECTED, UNKNOWN_FORECAST_TIME, ErrorCode
-from pyracast.forecasts.outlook import SOURCES
 from pyracast.forecasts.selection import REQUESTED_MODES, SELECTION_RULES
 from pyracast.local_time import CLOCK_PATTERN
 from pyracast.plants.compared_hours import ComparedHour
 from pyracast.plants.day_reason import DayReason
 from pyracast.plants.models import (
-    ForecastSeries,
     MeasurementBasis,
     MountingType,
     ObservationQuality,
@@ -330,7 +326,6 @@ class ForecastTimeField(SingleQueryValue, serializers.RegexField):
 class PerformanceQuery(InputSerializer):
     start_date = serializers.DateField(required=False)
     end_date = serializers.DateField(required=False)
-    data_source = SingleChoice(choices=SOURCES, default="forecast")
     forecast_time = ForecastTimeField(
         FORECAST_TIME_PATTERN,
         required=False,
@@ -343,9 +338,6 @@ class PerformanceQuery(InputSerializer):
 
 
 class IssueOutput(serializers.Serializer[Any]):
-    version = serializers.ChoiceField(
-        choices=tuple(series for series in ForecastSeries if series is not ForecastSeries.SOLCAST)
-    )
     slot_at = serializers.DateTimeField()
     issued_at = serializers.DateTimeField()
 
@@ -363,8 +355,6 @@ class PerformanceDay(serializers.Serializer[dict[str, Any]]):
     date = serializers.DateField()
     status = serializers.ChoiceField(choices=("matched", "missing"))
     reason = serializers.ChoiceField(choices=DayReason.choices, allow_null=True)
-    forecast_id = serializers.IntegerField(allow_null=True)
-    calibration_id = serializers.IntegerField(allow_null=True)
     issue = IssueOutput(allow_null=True, default=None)
     rule = serializers.ChoiceField(choices=SELECTION_RULES, allow_null=True)
     measured_energy_mwh = serializers.FloatField(allow_null=True)
@@ -381,7 +371,6 @@ class PerformanceOutput(serializers.Serializer[dict[str, Any]]):
     start_date = serializers.DateField()
     end_date = serializers.DateField()
     evaluated_at = serializers.DateTimeField()
-    data_source = serializers.ChoiceField(choices=SOURCES)
     forecast_times = serializers.ListField(child=serializers.RegexField(FORECAST_TIME_PATTERN))
     forecast_time = serializers.RegexField(FORECAST_TIME_PATTERN, allow_null=True)
     requested_days = serializers.IntegerField()
@@ -484,14 +473,16 @@ class EmptyInput(InputSerializer):
     pass
 
 
-class PlantForecastQuery(ForecastQuery):
+class PlantForecastQuery(InputSerializer):
+    date = serializers.DateField()
+    forecast_id = serializers.IntegerField(min_value=1, required=False)
     resolution_minutes = serializers.ChoiceField(choices=(30, 60), default=30)
     selection_mode = SingleChoice(choices=REQUESTED_MODES, required=False)
 
     def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:
         if "forecast_id" in attrs and "selection_mode" in attrs:
             raise serializers.ValidationError({"selection_mode": [UNEXPECTED]})
-        return super().validate(attrs)
+        return attrs
 
 
 class PowerIntervalOutput(serializers.Serializer[dict[str, Any]]):
@@ -503,8 +494,6 @@ class PowerIntervalOutput(serializers.Serializer[dict[str, Any]]):
     coverage_fraction = serializers.FloatField(allow_null=True, required=False)
     complete = serializers.BooleanField(required=False)
     quality_flags = serializers.ListField(child=serializers.CharField(), required=False)
-    source_snapshot_ids = serializers.ListField(child=serializers.IntegerField(), required=False)
-    source_kinds = serializers.ListField(child=serializers.CharField(), required=False)
 
 
 class PlantResultConfigurationOutput(serializers.Serializer[dict[str, Any]]):
@@ -523,17 +512,14 @@ class PlantForecastResultOutput(serializers.Serializer[dict[str, Any]]):
     end = serializers.DateTimeField(required=False)
     resolution_minutes = serializers.IntegerField(required=False)
     limit_mw = serializers.FloatField(allow_null=True, required=False)
-    factor = serializers.FloatField(required=False)
     energy_mwh = serializers.FloatField(allow_null=True, required=False)
     partial_energy_mwh = serializers.FloatField(allow_null=True, required=False)
     coverage_fraction = serializers.FloatField(allow_null=True, required=False)
     complete = serializers.BooleanField(required=False)
-    model_version = serializers.CharField(required=False)
     quality_flags = serializers.ListField(child=serializers.CharField(), required=False)
     daylight = DaylightOutput(required=False)
     intervals = PowerIntervalOutput(many=True, required=False)
     configuration = PlantResultConfigurationOutput(required=False)
-    provenance = ForecastProvenanceOutput(required=False)
 
 
 class OutageScenarioOutput(serializers.Serializer[dict[str, Any]]):
@@ -544,63 +530,117 @@ class OutageScenarioOutput(serializers.Serializer[dict[str, Any]]):
     result = PlantForecastResultOutput()
 
 
-class DiagnosticDayOutput(serializers.Serializer[dict[str, Any]]):
-    day = serializers.DateField()
-    performance_index = serializers.FloatField()
-    hours = serializers.FloatField()
-    status = serializers.ChoiceField(choices=("shortfall", "within_threshold"))
-    observed_zero = serializers.BooleanField()
+RESULT_KEYS: Allowlist = {
+    **dict.fromkeys(
+        (
+            "start",
+            "end",
+            "resolution_minutes",
+            "limit_mw",
+            "energy_mwh",
+            "partial_energy_mwh",
+            "coverage_fraction",
+            "complete",
+            "quality_flags",
+        )
+    ),
+    "daylight": {
+        **dict.fromkeys(
+            (
+                "status",
+                "sunrise",
+                "sunset",
+                "duration_seconds",
+                "coverage_seconds",
+                "valid_coverage_seconds",
+                "coverage_fraction",
+                "input_coverage_seconds",
+                "input_coverage_fraction",
+                "complete",
+                "energy_mwh",
+                "partial_energy_mwh",
+            )
+        ),
+        "windows": dict.fromkeys(("start", "end")),
+    },
+    "intervals": dict.fromkeys(
+        (
+            "start",
+            "end",
+            "mean_power_mw",
+            "energy_mwh",
+            "partial_energy_mwh",
+            "coverage_fraction",
+            "complete",
+            "quality_flags",
+        )
+    ),
+    "configuration": dict.fromkeys(
+        (
+            "id",
+            "revision",
+            "dc_capacity_mw",
+            "inverter_capacity_mw",
+            "export_limit_mw",
+            "measurement_basis",
+        )
+    ),
+}
+SCENARIO_KEYS: Allowlist = {
+    **dict.fromkeys(("evaluated_at", "status", "incident_revision_ids", "result")),
+    "incidents": dict.fromkeys(
+        (
+            "id",
+            "incident_id",
+            "revision_id",
+            "revision",
+            "recorded_at",
+            "kind",
+            "title",
+            "notes",
+            "starts_at",
+            "ends_at",
+            "available_dc_mw",
+            "available_inverter_mw",
+            "available_export_mw",
+            "declared_configuration_id",
+            "cancelled_at",
+        )
+    ),
+}
 
 
-class ProductionDiagnosticOutput(serializers.Serializer[dict[str, Any]]):
-    status = serializers.ChoiceField(choices=("suspected", "normal", "insufficient"))
-    performance_ratio = serializers.FloatField(allow_null=True)
-    reference_kind = serializers.ChoiceField(
-        choices=("active_calibration", "uncalibrated_reference")
-    )
-    window_start = serializers.DateField(allow_null=True)
-    window_end = serializers.DateField(allow_null=True)
-    days = DiagnosticDayOutput(many=True)
-    latest_matched_day = serializers.DateField(allow_null=True)
-    latest_day_status = serializers.ChoiceField(
-        choices=("shortfall", "within_threshold", "insufficient", "unavailable")
-    )
-    latest_performance_index = serializers.FloatField(allow_null=True)
-    evidence_state = serializers.ChoiceField(choices=("current", "stale"))
+def _forecast_result(value: Any) -> dict[str, Any]:
+    result: dict[str, Any] = projected(value, RESULT_KEYS)
+    if (daylight := result.get("daylight")) is not None:
+        daylight.setdefault("input_coverage_seconds", None)
+        daylight.setdefault("input_coverage_fraction", None)
+    for interval in result["intervals"]:
+        interval.setdefault("quality_flags", [])
+    return result
 
 
 @extend_schema_field(PlantForecastResultOutput(allow_null=True))
 class PlantForecastResultField(serializers.JSONField):
-    pass
-
-
-@extend_schema_field(IrradianceSummaryOutput(allow_null=True))
-class IrradianceSummaryField(serializers.JSONField):
-    pass
+    def to_representation(self, value: Any) -> Any:
+        return _forecast_result(super().to_representation(value))
 
 
 @extend_schema_field(OutageScenarioOutput(allow_null=True))
 class OutageScenarioField(serializers.JSONField):
-    pass
-
-
-@extend_schema_field(ProductionDiagnosticOutput(allow_null=True))
-class ProductionDiagnosticField(serializers.JSONField):
-    pass
+    def to_representation(self, value: Any) -> Any:
+        scenario = projected(super().to_representation(value), SCENARIO_KEYS)
+        scenario["result"] = _forecast_result(scenario["result"])
+        return scenario
 
 
 class PlantForecastOutput(SelectedForecastEnvelope):
     plant_id = serializers.IntegerField()
     as_of = serializers.DateTimeField()
     configuration_id = serializers.IntegerField(allow_null=True)
-    calibration_id = serializers.IntegerField(allow_null=True)
-    issuance_id = serializers.IntegerField(allow_null=True, required=False)
-    snapshot_id = serializers.IntegerField(allow_null=True, required=False)
     issue = IssueOutput(allow_null=True, default=None)
     result = PlantForecastResultField(allow_null=True)
-    regional_irradiance = IrradianceSummaryField(allow_null=True)
     outage_scenario = OutageScenarioField(allow_null=True, default=None)
-    production_diagnostic = ProductionDiagnosticField(allow_null=True, default=None)
 
 
 ROWS_PER_DAY_LIMIT = 52
@@ -627,11 +667,11 @@ class AffectedDayOutput(serializers.Serializer[Any]):
 class DayUnavailableReason(models.TextChoices):
     CONFIGURATION_UNAVAILABLE = "configuration_unavailable"
     FORECAST_UNAVAILABLE = "forecast_unavailable"
-    ESTIMATED_ACTUALS_UNAVAILABLE = "estimated_actuals_unavailable"
     CALCULATION_OUT_OF_RANGE = ErrorCode.CALCULATION_OUT_OF_RANGE.value
 
 
 class ForecastDayOutput(ForecastEnvelope):
+    source_kind = serializers.ChoiceField(choices=("forecast",))
     daylight_windows = DaylightWindowOutput(many=True, allow_null=True, required=False)
     unavailable_reason = serializers.ChoiceField(
         choices=DayUnavailableReason.choices, allow_null=True

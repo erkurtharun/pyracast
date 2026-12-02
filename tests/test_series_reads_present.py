@@ -49,7 +49,6 @@ def test_unpublished_issues_leave_the_present_answers_unchanged(series_reads: Se
         *present["forecast"].values(),
         *present["days"]["forecast"],
         *present["comparison"]["forecast"]["days"],
-        *present["comparison"]["satellite"]["days"],
     ):
         assert day.pop("issue") is None
     normalized = normalize(present, names)

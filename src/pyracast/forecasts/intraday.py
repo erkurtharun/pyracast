@@ -1,16 +1,13 @@
 from collections.abc import Collection, Sequence
-from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import datetime
 from math import isfinite
-from typing import Any, Literal, cast
+from typing import Any
 
 from django.db.models import Q, QuerySet
 
 from pyracast.connections.models import SiteBinding
 from pyracast.forecasts.composition import (
     ForecastComposition,
-    ForecastVintage,
-    compose_forecasts,
 )
 from pyracast.forecasts.faults import decoding
 from pyracast.forecasts.models import (
@@ -20,25 +17,7 @@ from pyracast.forecasts.models import (
     SnapshotSourceKind,
 )
 from pyracast.forecasts.sources import covering_snapshots, snapshot_rows, with_normalization
-from pyracast.irradiance import local_day_bounds
-from pyracast.plants.forecast_sources import apply_composition, compose_snapshots
-from pyracast.solar import Daylight, daylight_energy_windows, daylight_window
-
-INTRADAY_POLICY = "estimated-actuals-then-forecast-v1"
-VINTAGE_SCOPE = "primary_source"
-type IntradaySourceKind = Literal["forecast", "estimated_actuals", "mixed"]
-# Estimated actuals in a live outlook: none, those of the elapsed part of today, or only those.
-type ActualsMode = Literal["none", "elapsed", "only"]
-
-
-@dataclass(frozen=True)
-class PreparedIntradaySource:
-    snapshot: ForecastSnapshot
-    snapshots: list[ForecastSnapshot]
-    composition: ForecastComposition
-    source_kind: IntradaySourceKind
-    knowledge_cutoff: datetime
-    elapsed_cutoff: datetime
+from pyracast.solar import Daylight, daylight_energy_windows
 
 
 def completed_actual_intervals(
@@ -88,24 +67,6 @@ def _covers(
         if cursor < right:
             return False
     return bool(windows)
-
-
-def _actual_source(
-    binding: SiteBinding,
-    start: datetime,
-    end: datetime,
-    daylight: Daylight,
-    knowledge_cutoff: datetime,
-    elapsed_cutoff: datetime,
-) -> tuple[list[ForecastSnapshot], tuple[dict[str, Any], ...], bool] | None:
-    snapshots = native_actual_snapshots(binding, start, end, knowledge_cutoff)
-    if not snapshots:
-        return None
-    composition = compose_snapshots(snapshots, start, end)
-    rows = completed_actual_intervals(composition.intervals, elapsed_cutoff)
-    used = {row["source_snapshot_id"] for row in rows}
-    snapshots = [snapshot for snapshot in snapshots if snapshot.pk in used]
-    return (snapshots, rows, actual_coverage_complete(daylight, start, end, rows)) if rows else None
 
 
 def actual_coverage_complete(
@@ -169,114 +130,6 @@ def _actuals_available_by(cutoff: datetime) -> Q:
     return Q(collected_at__lte=cutoff, available_at__lte=cutoff) & (
         Q(issued_at__isnull=True) | Q(issued_at__lte=cutoff)
     )
-
-
-def prepare_intraday_source(
-    binding: SiteBinding,
-    target_date: date,
-    forecast_snapshots: list[ForecastSnapshot],
-    *,
-    knowledge_cutoff: datetime,
-    elapsed_cutoff: datetime,
-    actuals_only: bool = False,
-) -> PreparedIntradaySource | None:
-    if knowledge_cutoff.utcoffset() is None or elapsed_cutoff.utcoffset() is None:
-        raise ValueError("Intraday cutoffs must be timezone-aware")
-    start, end = local_day_bounds(target_date, binding.timezone)
-    daylight = daylight_window(target_date, binding.timezone, binding.latitude, binding.longitude)
-    actual = _actual_source(binding, start, end, daylight, knowledge_cutoff, elapsed_cutoff)
-    forecasts = [] if actuals_only or (actual is not None and actual[2]) else forecast_snapshots
-    if any(row.binding_id != binding.pk or row.source_kind != "forecast" for row in forecasts):
-        raise ValueError("Forecast inputs must belong to the selected binding and product")
-    vintages: list[ForecastVintage] = []
-    snapshots = list(forecasts)
-    if actual is not None:
-        actual_snapshots, rows, _ = actual
-        snapshots = [*actual_snapshots, *snapshots]
-        # Each valid completed native actual interval owns only its own duration.
-        vintages.extend(
-            ForecastVintage(
-                row["source_snapshot_id"],
-                datetime.fromisoformat(row["start"]),
-                datetime.fromisoformat(row["end"]),
-                (row,),
-            )
-            for row in rows
-        )
-    vintages.extend(
-        ForecastVintage(
-            snapshot.pk,
-            cast(datetime, snapshot.coverage_start),
-            cast(datetime, snapshot.coverage_end),
-            snapshot_rows(snapshot),
-        )
-        for snapshot in forecasts
-    )
-    if not vintages:
-        return None
-    combined = compose_forecasts(vintages, start, end)
-    identifiers = tuple(
-        snapshot.pk for snapshot in snapshots if snapshot.pk in combined.snapshot_ids
-    )
-    kinds_by_id = {snapshot.pk: snapshot.source_kind for snapshot in snapshots}
-    composition = ForecastComposition(
-        tuple(
-            {**row, "source_kind": kinds_by_id[row["source_snapshot_id"]]}
-            for row in combined.intervals
-        ),
-        combined.segments,
-        identifiers,
-        combined.prorated,
-    )
-    snapshots = [snapshot for snapshot in snapshots if snapshot.pk in identifiers]
-    kinds = {snapshot.source_kind for snapshot in snapshots}
-    source_kind: IntradaySourceKind = (
-        "mixed" if len(kinds) > 1 else cast(IntradaySourceKind, snapshots[0].source_kind)
-    )
-    return PreparedIntradaySource(
-        snapshots[0],
-        snapshots,
-        composition,
-        source_kind,
-        knowledge_cutoff,
-        elapsed_cutoff,
-    )
-
-
-def apply_intraday_source(result: dict[str, Any], source: PreparedIntradaySource) -> None:
-    apply_composition(result, source.snapshots, source.composition)
-    if all(snapshot.source_kind == "forecast" for snapshot in source.snapshots):
-        return
-    provenance = result["provenance"]
-    provenance.update(
-        selection_policy=INTRADAY_POLICY,
-        source_kind=source.source_kind,
-        actuals_cutoff_at=source.knowledge_cutoff.isoformat(),
-        elapsed_cutoff_at=source.elapsed_cutoff.isoformat(),
-        collected_at=source.snapshot.collected_at.isoformat(),
-    )
-    indexed = {snapshot.pk: snapshot for snapshot in source.snapshots}
-    provenance["source_segments"] = [dict(row) for row in provenance["source_segments"]]
-    for row in provenance["source_snapshots"]:
-        row["source_kind"] = indexed[row["snapshot_id"]].source_kind
-    for row in provenance["source_segments"]:
-        row["source_kind"] = indexed[row["snapshot_id"]].source_kind
-    for row in provenance["source_intervals"]:
-        row["source_kind"] = indexed[row["snapshot_id"]].source_kind
-    for row in result["intervals"]:
-        row["source_kinds"] = sorted(
-            {indexed[identifier].source_kind for identifier in row["source_snapshot_ids"]}
-        )
-    if "vintage" in result:
-        result["vintage"]["source_kind"] = source.source_kind
-        result["vintage"]["scope"] = VINTAGE_SCOPE
-    flags = result["quality_flags"]
-    if "mixed_forecast_vintages" in flags:
-        flags.remove("mixed_forecast_vintages")
-    if source.source_kind == "mixed":
-        flags.append("mixed_estimated_actuals_and_forecast")
-    if sum(snapshot.source_kind == "estimated_actuals" for snapshot in source.snapshots) > 1:
-        flags.append("mixed_estimated_actual_vintages")
 
 
 def replay_intraday_composition(

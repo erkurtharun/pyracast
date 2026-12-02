@@ -16,7 +16,6 @@ from pyracast.accounts.models import Membership
 from pyracast.connections.models import ProviderAccount
 from pyracast.incidents.operations import save_incident
 from pyracast.irradiance import local_day_bounds
-from pyracast.plants.activation import activate_calibration
 from pyracast.plants.history import plant_outlook
 from pyracast.plants.models import Plant
 from pyracast.plants.operations import revise_plant
@@ -24,7 +23,8 @@ from pyracast.plants.parameters import PlantParameters
 from pyracast.regions.models import Region
 from tests.support.concurrency import row_locked_elsewhere, short_lock_timeout
 from tests.support.domain import NOW, System
-from tests.support.plant_operations import make_plant, publish_snapshot, ready_run, snapshot_for
+from tests.support.series_reads import SeriesReads, local_day
+from tests.support.series_reads import series_reads_fixture as series_reads_fixture
 
 pytestmark = pytest.mark.django_db(transaction=True)
 DAY = date(2026, 11, 10)
@@ -35,53 +35,32 @@ def plant_path(system: System, plant: Plant) -> str:
     return f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}/plants/{plant.pk}/forecast/"
 
 
-def region_path(system: System) -> str:
-    return f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}/forecast/"
-
-
 @pytest.mark.parametrize("model", [Region, Plant, ProviderAccount])
 def test_forecast_reads_do_not_wait_for_row_locks_held_elsewhere(
-    monkeypatch: pytest.MonkeyPatch, model: type[Model]
+    series_reads: SeriesReads, model: type[Model]
 ) -> None:
-    system, plant = make_plant(monkeypatch)
-    publish_snapshot(snapshot_for(system, DAY, collected_at=NOW))
+    system, plant = series_reads.system, series_reads.plant
+    series_reads.publish(1)
+    series_reads.issue(1)
     pk = {Region: system.region.pk, Plant: plant.pk, ProviderAccount: system.account.pk}[model]
     client = Client()
     client.force_login(system.member)
     with row_locked_elsewhere(model, pk), short_lock_timeout():
         plant_response = client.get(plant_path(system, plant), {"date": DAY.isoformat()})
-        region_response = client.get(region_path(system), {"date": DAY.isoformat()})
     assert plant_response.status_code == 200
     assert plant_response.json()["result"] is not None
-    assert region_response.status_code == 200
-    assert region_response.json()["result"] is not None
 
 
-@pytest.mark.parametrize(
-    ("scope", "params"),
-    [
-        ("plant", {"date": DAY.isoformat()}),
-        ("plant", {"date": DAY.isoformat(), "data_source": "forecast"}),
-        ("plant", {"date": NOW.date().isoformat(), "data_source": "satellite"}),
-        (
-            "plant",
-            {"date": (DAY - timedelta(days=3)).isoformat(), "data_source": "forecast"},
-        ),
-        ("region", {"date": DAY.isoformat()}),
-        ("region", {"date": DAY.isoformat(), "data_source": "forecast"}),
-        ("region", {"date": (DAY - timedelta(days=3)).isoformat(), "data_source": "forecast"}),
-    ],
-)
+@pytest.mark.parametrize("offset", [-3, 0, 1])
 def test_forecast_reads_run_on_one_read_only_snapshot_without_row_locks(
-    monkeypatch: pytest.MonkeyPatch, scope: str, params: dict[str, str]
+    series_reads: SeriesReads, offset: int
 ) -> None:
-    system, plant = make_plant(monkeypatch)
-    publish_snapshot(snapshot_for(system, DAY, collected_at=NOW))
-    client = Client()
-    client.force_login(system.member)
-    path = plant_path(system, plant) if scope == "plant" else region_path(system)
+    series_reads.publish(-3)
+    series_reads.issue(offset)
     with CaptureQueriesContext(connection) as queries:
-        response = client.get(path, params)
+        response = series_reads.client.get(
+            series_reads.path("forecast"), {"date": local_day(offset).isoformat()}
+        )
     assert response.status_code == 200
     statements = [query["sql"] for query in queries.captured_queries]
     assert not [sql for sql in statements if "FOR UPDATE" in sql or "FOR SHARE" in sql]
@@ -116,13 +95,8 @@ def _revision(system: System, plant: Plant) -> None:
     )
 
 
-def _publication(system: System, _: Plant) -> None:
-    publish_snapshot(snapshot_for(system, DAY, collected_at=NOW + timedelta(seconds=1)))
-
-
 WRITERS: dict[str, Callable[[System, Plant], object]] = {
     "incident": _incident,
-    "publication": _publication,
     "revision": _revision,
     "suspension": lambda system, _: Region.objects.filter(pk=system.region.pk).update(
         status="suspended"
@@ -157,15 +131,14 @@ def _paused_read(system: System, plant: Plant, reached: Event, resume: Event) ->
         connection.close()
 
 
-@pytest.mark.parametrize("writer", sorted(WRITERS))
+@pytest.mark.parametrize("writer", sorted((*WRITERS, "publication")))
 def test_open_forecast_read_lets_writers_commit_and_keeps_its_snapshot(
-    monkeypatch: pytest.MonkeyPatch, writer: str
+    monkeypatch: pytest.MonkeyPatch, series_reads: SeriesReads, writer: str
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = series_reads.system, series_reads.plant
     scope = (system.member, system.tenant.pk, system.region.pk, plant.pk)
-    run = ready_run(system, plant)
-    activate_calibration(system.admin, *scope[1:], run.pk)
-    published = publish_snapshot(snapshot_for(system, DAY, collected_at=NOW))
+    series_reads.publish(1)
+    original = series_reads.issue(1)
     original_configuration = plant.current_configuration_id
     reached, resume = Event(), Event()
     with ThreadPoolExecutor(max_workers=1) as pool:
@@ -175,14 +148,17 @@ def test_open_forecast_read_lets_writers_commit_and_keeps_its_snapshot(
         try:
             assert reached.wait(timeout=10)
             with short_lock_timeout():
-                WRITERS[writer](system, plant)
+                if writer == "publication":
+                    series_reads.issue(1, issued_at=NOW + timedelta(seconds=1), power_mw=60)
+                else:
+                    WRITERS[writer](system, plant)
         finally:
             resume.set()
         during = reader.result(timeout=10)
     during_result = cast(dict[str, Any], during["result"])
     assert during["configuration_id"] == original_configuration
-    assert during_result["factor"] == 0.5
-    assert during_result["provenance"]["snapshot_id"] == published.pk
+    assert original.payloads is not None
+    assert during_result["energy_mwh"] == original.payloads["60"]["energy_mwh"]
     assert during["outage_scenario"] is None
     monkeypatch.setattr(timezone, "now", lambda: NOW + timedelta(seconds=1))
     if writer == "membership":
@@ -193,16 +169,13 @@ def test_open_forecast_read_lets_writers_commit_and_keeps_its_snapshot(
     if writer == "incident":
         normal = cast(dict[str, Any], after["result"])
         scenario = cast(dict[str, Any], after["outage_scenario"])
-        assert normal["factor"] == scenario["result"]["factor"] == 0.5
-        assert after["calibration_id"] == run.pk
-        assert "calibration_evidence_changed" in normal["quality_flags"]
+        assert scenario["result"]["energy_mwh"] < normal["energy_mwh"]
     elif writer == "publication":
         after_result = cast(dict[str, Any], after["result"])
-        assert after_result["provenance"]["snapshot_id"] != published.pk
-        assert after_result["factor"] == 0.5
+        assert after_result["energy_mwh"] == 60 * 24
     elif writer == "revision":
-        plant.refresh_from_db()
-        assert after["configuration_id"] == plant.current_configuration_id
-        assert after["configuration_id"] != original_configuration
+        assert after["configuration_id"] == original_configuration
+        after_result = cast(dict[str, Any], after["result"])
+        assert "previous_configuration" in after_result["quality_flags"]
     else:
-        assert after["unavailable_reason"] == "configuration_unavailable"
+        assert after["result"] == during["result"]

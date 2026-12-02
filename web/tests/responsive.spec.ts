@@ -78,7 +78,6 @@ async function setup(page: Page) {
             json: {
                 date: target,
                 timezone: region.timezone,
-                source_kind: "forecast",
                 freshness: "fresh",
                 selection: {
                     mode: chosen ? "manual" : "auto",
@@ -99,13 +98,7 @@ async function setup(page: Page) {
                         "unvalidated_reference_transfer",
                         "provisional_production_calibration",
                     ],
-                    factor: 1,
-                    model_version: "reference-power-transfer-v1",
                     configuration: { revision: 1 },
-                    provenance: {
-                        snapshot_id: 1,
-                        collected_at: "2026-01-08T10:00:00Z",
-                    },
                     intervals: [
                         {
                             start: `${target}T06:00:00Z`,

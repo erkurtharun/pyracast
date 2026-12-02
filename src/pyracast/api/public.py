@@ -51,7 +51,6 @@ _NORMALIZATION: Allowlist = dict.fromkeys(
 # Stored provenance keeps operator detail; customers receive these fields only.
 _PUBLIC_SUBTREES: Mapping[str, Allowlist] = {
     "capacity_normalization": _NORMALIZATION,
-    "reference_capacity_normalization": _NORMALIZATION,
     "reference_import": {
         "id": None,
         "sha256": None,
@@ -84,11 +83,13 @@ def _public_string(value: str, field: str) -> str | None:
     return None
 
 
-def _allowed(value: Any, allowlist: Allowlist) -> Any:
+def projected(value: Any, allowlist: Allowlist) -> Any:
+    if isinstance(value, list):
+        return [projected(item, allowlist) for item in value]
     if not isinstance(value, Mapping):
         return value
     return {
-        key: item if (nested := allowlist[key]) is None else _allowed(item, nested)
+        key: item if (nested := allowlist[key]) is None else projected(item, nested)
         for key, item in cast(Mapping[str, Any], value).items()
         if key in allowlist
     }
@@ -114,7 +115,7 @@ def public_source_data(value: Any, *, technical: bool = False, field: str = "") 
                 result[public_key] = item
                 continue
             if normalized in _PUBLIC_SUBTREES:
-                item = _allowed(item, _PUBLIC_SUBTREES[normalized])
+                item = projected(item, _PUBLIC_SUBTREES[normalized])
             result[public_key] = public_source_data(
                 item, technical=technical or normalized in _TECHNICAL_FIELDS, field=normalized
             )

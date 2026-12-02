@@ -106,7 +106,7 @@ def test_reminder_limit_translates_parameters_without_changing_english(
     }
 
 
-def test_turkish_forecast_completed_day_validation_preserves_its_code() -> None:
+def test_turkish_forecast_date_validation_preserves_its_code() -> None:
     system = make_system(approved=True)
     plant = create_plant(
         system.member,
@@ -119,11 +119,11 @@ def test_turkish_forecast_completed_day_validation_preserves_its_code() -> None:
     path = f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}/plants/{plant.pk}/forecast/"
     response = client.get(
         path,
-        {"date": "9999-12-31", "data_source": "satellite"},
+        {"date": "9999-12-31"},
         HTTP_ACCEPT_LANGUAGE="tr",
     )
     assert response.status_code == 400
     assert response.json() == {
-        "code": "invalid_request",
-        "message": "Bugünden önce ve son bir y\u0131l içinde kalan bir gün seçin.",
+        "code": "date_out_of_range",
+        "message": "Seçilen veri bu tarih için yok. Başka bir tarih seçin.",
     }

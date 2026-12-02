@@ -87,12 +87,7 @@ def test_customer_schema_only_keeps_calibration_references_in_existing_figures_a
         "AutomationCauseEnum",
     }
     assert not (removed & schemas.keys() | {name for name in schemas if "Calibration" in name})
-    allowed = {
-        ("PlantForecastOutput", "properties", "calibration_id"),
-        ("PlantForecastOutput", "required", "calibration_id"),
-        ("PerformanceDay", "properties", "calibration_id"),
-        ("PerformanceDay", "required", "calibration_id"),
-    }
+    allowed: set[tuple[str, ...]] = set()
     values = {
         "PlantEventActionEnum": {
             "calibration_requested",
@@ -106,7 +101,6 @@ def test_customer_schema_only_keeps_calibration_references_in_existing_figures_a
             "calibration_automatic_skipped",
         },
         "DispatcherPhaseEnum": {"calibration"},
-        "ReferenceKindEnum": {"active_calibration", "uncalibrated_reference"},
         "ErrorCode": {"calibration_not_activatable"},
     }
     for name, enum_values in values.items():

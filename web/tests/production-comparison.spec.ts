@@ -101,7 +101,6 @@ test("available forecast days appear without empty grid rows", async ({
         query = new URL(route.request().url()).search;
         await route.fulfill({
             json: answer("PerformanceOutput", {
-                data_source: "forecast",
                 start_date: "2026-10-12",
                 end_date: "2026-11-10",
                 matched_days: 8,
@@ -232,7 +231,6 @@ test("a completely unavailable comparison stays compact", async ({ page }) => {
     await page.route("**/plants/21/performance/**", async (route) => {
         await route.fulfill({
             json: answer("PerformanceOutput", {
-                data_source: "forecast",
                 start_date: "2026-10-12",
                 end_date: "2026-11-10",
                 matched_days: 0,
@@ -349,7 +347,6 @@ test("a failed refresh on return keeps the comparison until a retry loads it", a
               })
             : route.fulfill({
                   json: answer("PerformanceOutput", {
-                      data_source: "forecast",
                       start_date: "2026-11-09",
                       end_date: "2026-11-10",
                       matched_days: 1,
@@ -432,7 +429,6 @@ test("a fully compared range hides days not compared and marks only a provisiona
     await page.route("**/plants/21/performance/**", (route) =>
         route.fulfill({
             json: answer("PerformanceOutput", {
-                data_source: "forecast",
                 start_date: "2026-11-09",
                 end_date: "2026-11-10",
                 matched_days: 2,
@@ -498,7 +494,6 @@ test("a range with requested days and none compared counts the days not compared
     await page.route("**/plants/21/performance/**", (route) =>
         route.fulfill({
             json: answer("PerformanceOutput", {
-                data_source: "forecast",
                 start_date: "2026-10-12",
                 end_date: "2026-11-10",
                 matched_days: 0,

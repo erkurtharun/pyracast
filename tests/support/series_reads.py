@@ -66,14 +66,11 @@ class SeriesReads:
             "forecast", date=local_day(offset).isoformat(), resolution_minutes=resolution, **query
         )
 
-    def compare(
-        self, first: int, last: int, source: str = "forecast", **query: str | int
-    ) -> list[dict[str, Any]]:
+    def compare(self, first: int, last: int, **query: str | int) -> list[dict[str, Any]]:
         days: list[dict[str, Any]] = self.read(
             "performance",
             start_date=local_day(first).isoformat(),
             end_date=local_day(last).isoformat(),
-            data_source=source,
             **query,
         )["days"]
         return days
@@ -366,12 +363,10 @@ def answers(read: SeriesReads) -> dict[str, Any]:
         "forecast": forecast_answers,
         "days": read.read("days"),
         "comparison": {
-            source: read.read(
+            "forecast": read.read(
                 "performance",
                 start_date=local_day(-10).isoformat(),
                 end_date=local_day(-1).isoformat(),
-                data_source=source,
-            )
-            for source in ("forecast", "satellite")
+            ),
         },
     }

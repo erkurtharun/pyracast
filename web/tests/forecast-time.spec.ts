@@ -59,7 +59,6 @@ function answer(url: URL) {
         json: {
             date,
             timezone: region.timezone,
-            source_kind: "forecast",
             freshness: latest ? "fresh" : "archived",
             selection: {
                 mode: best ? "best" : chosen ? "manual" : "auto",
@@ -79,7 +78,6 @@ function answer(url: URL) {
                 ),
             },
             issue: {
-                version: "open-blend-v2",
                 slot_at: shown.slot_at,
                 issued_at: shown.fetched_at,
             },
@@ -89,7 +87,6 @@ function answer(url: URL) {
                 coverage_fraction: 1,
                 intervals: [],
                 quality_flags: [],
-                provenance: { collected_at: shown.fetched_at },
             },
         },
     };

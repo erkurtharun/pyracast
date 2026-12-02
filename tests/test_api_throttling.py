@@ -18,7 +18,7 @@ from rest_framework.views import APIView
 from pyracast.accounts.audit import logger as security_logger
 from pyracast.accounts.models import Membership, WorkspaceRole
 from pyracast.api import throttling
-from tests.support.domain import make_system
+from tests.support.plant_operations import make_plant
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -54,14 +54,14 @@ def test_a_throttled_read_answers_429_with_retry_after_in_the_error_contract(
     monkeypatch.setattr(security_logger, "handlers", [caplog.handler])
     monkeypatch.setattr(security_logger, "propagate", False)
     caplog.set_level(logging.INFO, logger="pyracast.security")
-    system = make_system()
+    system, plant = make_plant(monkeypatch)
     client = signed_in(system.member)
     base = f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}/"
     params = {"date": timezone.now().date().isoformat()}
     caplog.clear()
     with one_forecast_a_minute():
-        assert client.get(base + "forecast/", params).status_code == 200
-        throttled = client.get(base + "forecast/", params)
+        assert client.get(base + f"plants/{plant.pk}/forecast/", params).status_code == 200
+        throttled = client.get(base + f"plants/{plant.pk}/forecast/", params)
         assert client.get(base + "plants/").status_code == 200
 
     assert throttled.status_code == 429
@@ -83,11 +83,11 @@ def test_a_throttled_read_answers_429_with_retry_after_in_the_error_contract(
     ]
 
 
-def test_each_user_has_a_budget_of_their_own() -> None:
-    system = make_system()
+def test_each_user_has_a_budget_of_their_own(monkeypatch: pytest.MonkeyPatch) -> None:
+    system, plant = make_plant(monkeypatch)
     viewer = User.objects.create_user(username="viewer")
     Membership.objects.create(user=viewer, tenant=system.tenant, role=WorkspaceRole.VIEWER)
-    path = f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}/forecast/"
+    path = f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}/plants/{plant.pk}/forecast/"
     params = {"date": timezone.now().date().isoformat()}
     with one_forecast_a_minute():
         assert signed_in(system.member).get(path, params).status_code == 200
@@ -95,11 +95,11 @@ def test_each_user_has_a_budget_of_their_own() -> None:
         assert signed_in(system.member).get(path, params).status_code == 429
 
 
-def test_refused_requests_spend_no_budget() -> None:
-    system = make_system()
+def test_refused_requests_spend_no_budget(monkeypatch: pytest.MonkeyPatch) -> None:
+    system, plant = make_plant(monkeypatch)
     user = User.objects.create_user(username="outsider")
     client = signed_in(user)
-    path = f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}/forecast/"
+    path = f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}/plants/{plant.pk}/forecast/"
     params = {"date": timezone.now().date().isoformat()}
     with one_forecast_a_minute():
         assert client.get(path, params).status_code == 403
@@ -116,7 +116,7 @@ def test_concurrent_requests_share_one_budget(monkeypatch: pytest.MonkeyPatch) -
     release_write = Event()
     second_started = Event()
     second_finished = Event()
-    path = "/api/tenants/1/regions/1/forecast/"
+    path = "/api/tenants/1/regions/1/plants/1/forecast/"
 
     def delayed_write(key: str, value: Any, *args: Any, **kwargs: Any) -> None:
         if not first_write.is_set():

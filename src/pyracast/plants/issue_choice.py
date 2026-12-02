@@ -3,7 +3,9 @@ from dataclasses import dataclass
 from datetime import date, datetime, time, tzinfo
 from zoneinfo import ZoneInfo
 
-from pyracast.forecasts.outlook import chosen_forecast
+from django.core.exceptions import ValidationError
+
+from pyracast.errors import UNKNOWN_FORECAST
 from pyracast.forecasts.selection import (
     Day,
     ForecastOption,
@@ -13,6 +15,7 @@ from pyracast.forecasts.selection import (
     best_selection,
     day_of,
     live_selection,
+    manual_selection,
     timed_selection,
 )
 from pyracast.plants.issued_forecasts import issue_options, issues_by_id, published_series_by_day
@@ -24,6 +27,13 @@ from pyracast.plants.production import plant_today
 class Chosen:
     issue: MethodIssue | None
     selection: ForecastSelection | None
+
+
+def chosen_forecast(options: tuple[ForecastOption, ...], forecast_id: int) -> ForecastSelection:
+    selection = manual_selection(options, forecast_id)
+    if selection is None:
+        raise ValidationError({"forecast_id": [UNKNOWN_FORECAST]})
+    return selection
 
 
 def choose(

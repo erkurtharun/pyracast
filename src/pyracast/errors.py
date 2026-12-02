@@ -52,7 +52,6 @@ class ErrorCode(models.TextChoices):
     CALCULATION_OUT_OF_RANGE = "calculation_out_of_range"
     TRASH_RETENTION_EXPIRED = "trash_retention_expired"
     DATE_OUT_OF_RANGE = "date_out_of_range"
-    COMPLETED_DAY_REQUIRED = "completed_day_required"
     INVALID_EPIAS_PLANT = "invalid_epias_plant"
     EPIAS_PLANT_IDENTITY_MISMATCH = "epias_plant_identity_mismatch"
     INCIDENT_CLOSED = "incident_closed"
@@ -168,7 +167,6 @@ MESSAGES: Mapping[ErrorCode, StrPromise] = {
     ErrorCode.DATE_OUT_OF_RANGE: _(
         "The selected data is not available for this date. Choose another date."
     ),
-    ErrorCode.COMPLETED_DAY_REQUIRED: _("Choose today or an earlier day."),
     ErrorCode.INVALID_EPIAS_PLANT: _("Enter a positive EPİAŞ plant ID and the plant's EIC."),
     ErrorCode.EPIAS_PLANT_IDENTITY_MISMATCH: _(
         "The EPİAŞ plant ID and EIC did not match. Check both identifiers."
