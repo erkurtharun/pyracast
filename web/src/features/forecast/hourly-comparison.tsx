@@ -111,7 +111,7 @@ function HourlyTable({
                     tabIndex={-1}
                 >
                     <caption>
-                        <ComparisonDate day={day} />
+                        <ComparisonDate day={day} timezone={timezone} />
                     </caption>
                     <thead>
                         <tr>

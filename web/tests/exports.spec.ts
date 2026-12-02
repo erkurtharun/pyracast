@@ -92,10 +92,15 @@ for (const [language, time] of [
                       ],
             );
             expect(rows).toHaveLength(13);
-            expect(rows.slice(0, 3).map((row) => row[1])).toEqual([
+            expect(rows.map((row) => row[1])).toEqual([
                 "2026-11-10T11:00:00+03:00",
                 "2026-11-10T12:00:00+03:00",
                 "2026-11-10T13:00:00+03:00",
+                ...Array.from(
+                    { length: 10 },
+                    (_, index) =>
+                        `2026-11-11T${String(index + 7).padStart(2, "0")}:00:00+03:00`,
+                ),
             ]);
             expect(rows[0]).toEqual([
                 "East array",

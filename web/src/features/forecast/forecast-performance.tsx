@@ -402,6 +402,9 @@ function PerformanceResults({
                                                     <td>
                                                         <ComparisonDate
                                                             day={day}
+                                                            timezone={
+                                                                data.timezone
+                                                            }
                                                         />
                                                     </td>
                                                     <td>

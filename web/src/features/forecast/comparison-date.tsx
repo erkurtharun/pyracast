@@ -1,19 +1,19 @@
 import { useTranslations } from "next-intl";
 import { useFormat } from "@/lib/format/use-format";
 import type { components } from "@/lib/schema";
-import { useExportPlant } from "@/ui/export-plant";
 
 export function ComparisonDate({
     day,
+    timezone,
 }: {
     day: Pick<
         components["schemas"]["PerformanceDay"],
         "date" | "issue" | "provisional_production"
     >;
+    timezone: string;
 }) {
     const t = useTranslations("ForecastPerformance");
     const format = useFormat();
-    const { timezone } = useExportPlant();
     return (
         <>
             {format.day(day.date)}

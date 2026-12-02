@@ -467,3 +467,18 @@ test("comparison downloads stay together at desktop width", async ({
     expect(gap).toBeGreaterThanOrEqual(0);
     expect(gap).toBeLessThanOrEqual(16);
 });
+
+test("the forecast time in the hourly caption uses the clock of the comparison answer", async ({
+    page,
+}) => {
+    await mockHourlyComparison(page, "en", "viewer", () => ({
+        ...hourlyComparison(),
+        timezone: "Europe/Berlin",
+    }));
+    await page.goto(`${address}&day=2026-11-10`);
+    const table = page.getByRole("table").filter({
+        has: page.locator("caption", { hasText: labels.en.second }),
+    });
+    await expect(table.locator("caption")).toContainText("07:00");
+    await expect(table.locator("caption")).not.toContainText("09:00");
+});
