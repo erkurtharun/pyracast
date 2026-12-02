@@ -71,11 +71,7 @@ def _authorize(delivery: NotificationDelivery, limit: int) -> tuple[Resolved | N
     addresses = narrow_recipients(delivery, resolved.addresses)
     if not addresses:
         return None, NotificationDeliveryError.NO_RECIPIENTS
-    if (
-        schedule.region_id != delivery.binding.region_id
-        or clock not in schedule.times[: delivery.binding.provider_account.daily_quota]
-        or not binding_can_notify(delivery.binding)
-    ):
+    if schedule.region_id != delivery.binding.region_id or not binding_can_notify(delivery.binding):
         return None, NotificationDeliveryError.SCHEDULE_OR_AUTHORITY_CHANGED
     return replace(resolved, addresses=addresses), ""
 

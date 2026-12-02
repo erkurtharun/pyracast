@@ -2,14 +2,10 @@ import uuid
 from dataclasses import dataclass
 from datetime import date, datetime
 from enum import StrEnum
-from functools import reduce
-from operator import or_
 from zoneinfo import ZoneInfo
 
 from django.db import transaction
-from django.db.models import Case, DateTimeField, F, Q, Value, When
-from django.db.models.functions import ExtractHour, ExtractMinute, Greatest, TruncDate
-from django.db.models.lookups import Exact
+from django.db.models import Case, DateTimeField, F, Value, When
 
 from pyracast.background.clock import Clock
 from pyracast.background.deadlines import ACTORS
@@ -27,7 +23,6 @@ from pyracast.forecasts.models import (
     CollectionSchedule,
 )
 from pyracast.forecasts.timing import (
-    ForecastTiming,
     forecast_timing,
     latest_forecast_slot,
     on_the_schedule,
@@ -116,42 +111,6 @@ def _stale_reason(
     return None
 
 
-def ended_at_claim(
-    binding: SiteBinding,
-    region_timezone: str,
-    schedule: CollectionSchedule | None,
-    timing: ForecastTiming,
-    now: datetime,
-) -> Q:
-    """Jobs claim ends without collecting while their binding is current and their schedule
-    enabled: _stale_reason's superseded forecast and unconfigured slot, and used-up attempts."""
-    ended = Q(retry_until__isnull=True, attempts__gte=PROVIDER_JOB.max_attempts)
-    latest_slot = latest_forecast_slot(now, binding.timezone, timing.times, timing.effective_from)
-    if latest_slot is not None:
-        ended |= Q(endpoint=CollectionEndpoint.FORECASTS, scheduled_for__lt=latest_slot)
-    if schedule is None:
-        return ended
-    slot_bound = Q(endpoint=CollectionEndpoint.FORECASTS) | Q(
-        endpoint=CollectionEndpoint.ESTIMATED_ACTUALS,
-        target_date=TruncDate("scheduled_for", tzinfo=ZoneInfo(binding.timezone)),
-    )
-    zone = ZoneInfo(region_timezone)
-    configured = [
-        Q(
-            Exact(ExtractHour("scheduled_for", tzinfo=zone), int(clock[:2])),
-            Exact(ExtractMinute("scheduled_for", tzinfo=zone), int(clock[3:])),
-        )
-        for clock in timing.times
-    ]
-    approval_acquisition = Q(
-        endpoint=CollectionEndpoint.FORECASTS,
-        scheduled_for__gte=schedule.effective_from,
-        pk=timing.first_job_id,
-    )
-    unconfigured = ~reduce(or_, configured) if configured else Q()
-    return ended | (slot_bound & unconfigured & ~approval_acquisition)
-
-
 def attempts_used_up(job: CollectionJob) -> bool:
     """Claim ends a job without a window once it was taken as often as it may be."""
     return job.retry_until is None and PROVIDER_JOB.exhausted(job.attempts)
@@ -166,13 +125,6 @@ def claimable_from(now: datetime) -> Case:
     return Case(
         When(cleared_cooldown(), then=Value(now, output_field=DateTimeField())),
         default=F("available_at"),
-    )
-
-
-def open_at_claim(now: datetime) -> Q:
-    """Waiting jobs whose window is still open when they can first be claimed (window_closed)."""
-    return Q(retry_until__isnull=True) | Q(
-        retry_until__gt=Greatest(claimable_from(now), Value(now, output_field=DateTimeField()))
     )
 
 

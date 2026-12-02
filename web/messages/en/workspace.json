@@ -154,8 +154,6 @@
         "removeEmailAddress": "Remove email address {index, number}",
         "scheduled": "Scheduled",
         "approvalRequired": "The forecast email can be turned on after Pyracast approves this plant.",
-        "emailPaused": "Forecast email paused",
-        "noNewForecastData": "No new forecast data is arriving for this plant. Write to Pyracast: {contact}",
         "quotaCount": "{count, number} / {limit, number}",
         "includeWorkspaceMembers": "All members",
         "workspaceMembers": "Members ({count, number})",

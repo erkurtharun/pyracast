@@ -747,13 +747,6 @@ CASES: dict[str, Case] = {
         domain("DomainError", "plant_not_approved", field="enabled"),
         fields=("enabled",),
     ),
-    "provider_account_unavailable": Case(
-        400,
-        "No new forecast data is arriving for this plant. The forecast email cannot be turned on.",
-        "Bu santral için yeni tahmin verisi gelmiyor. Tahmin e-postas\u0131 aç\u0131lam\u0131yor.",
-        domain("DomainError", "provider_account_unavailable", field="enabled"),
-        fields=("enabled",),
-    ),
     "configuration_changed": Case(
         400,
         "The plant's technical details changed. Reload the page and try again.",

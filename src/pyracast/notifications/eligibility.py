@@ -1,18 +1,13 @@
 from collections.abc import Iterable
 
-from django.db.models import F, Q
+from django.db.models import Q
 
 from pyracast.connections.models import SiteBinding
-from pyracast.regions.models import Region, RegionStatus
+from pyracast.regions.models import Region, approved_at_current_revision
 
 
 def _notifiable() -> Q:
-    return Q(
-        status=RegionStatus.APPROVED,
-        revision=F("approved_binding__region_revision"),
-        approved_binding__provider_account__enabled=True,
-        approved_binding__provider_account__authorized_at__isnull=False,
-    )
+    return approved_at_current_revision()
 
 
 def binding_can_notify(binding: SiteBinding) -> bool:

@@ -23,7 +23,7 @@ POLLED = {
     "api/tenants/<int:tenant_id>/sites/": ("", 19),
     "api/tenants/<int:tenant_id>/change-requests/": ("scope=pending&plant_id={plant}", 19),
     f"{REGION}forecast/": (f"date={DAY}&data_source=forecast", 24),
-    f"{REGION}collection-schedule/": ("", 22),
+    f"{REGION}collection-schedule/": ("", 12),
     f"{REGION}plants/": ("", 19),
     f"{PLANT}forecast/": (f"date={DAY}&resolution_minutes=60&data_source=forecast", 29),
     f"{PLANT}production/": (f"start_date={DAY}&end_date={DAY}&native_intervals=true", 31),
@@ -129,6 +129,17 @@ def test_a_saved_collection_schedule_reads_as_many_statements_as_the_default_one
     assert response.status_code == 200, response.content
     assert response.json()["times"] == ["09:00", "15:00"]
     assert len(statements) == default <= ceiling
+    assert not any(
+        column in statement
+        for statement in statements
+        for column in (
+            "connections_provideraccount",
+            "forecasts_collectionjob",
+            "forecasts_forecastsnapshot",
+            "forecasts_requestattempt",
+            "validated_credential_revision",
+        )
+    )
 
 
 def test_site_list_reads_do_not_grow_with_the_number_of_sites(workspace: Workspace) -> None:

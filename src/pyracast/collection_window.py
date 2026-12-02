@@ -28,12 +28,3 @@ def nightly_window(day: date, timezone_name: str) -> tuple[datetime, datetime] |
         if start is not None:
             return start, end
     return None
-
-
-def next_nightly_start(now: datetime, timezone_name: str) -> datetime | None:
-    today = now.astimezone(ZoneInfo(timezone_name)).date()
-    for offset in range(SLOT_SEARCH_DAYS):
-        window = nightly_window(today + timedelta(days=offset), timezone_name)
-        if window is not None and now < window[0]:
-            return window[0]
-    return None

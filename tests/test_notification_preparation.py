@@ -192,7 +192,7 @@ def test_forecast_age_in_history_uses_preparation_time_instead_of_view_time(
 ) -> None:
     system, schedule = configured()
     facts = enroll_reminder(system, monkeypatch)
-    issue(facts, TOMORROW, NOW, 50)
+    issue(facts, TOMORROW, NOW, 50, delay=timedelta(minutes=2))
     delivery_id = enqueue_due(SLOT)[0]
     assert process_notification(delivery_id, SLOT)
     delivery = NotificationDelivery.objects.get(pk=delivery_id)
@@ -210,7 +210,7 @@ def test_forecast_age_in_history_uses_preparation_time_instead_of_view_time(
     assert at_send[0]["stale"] is later[0]["stale"] is False
 
 
-def test_history_without_a_preparation_time_measures_the_source_age_at_sending() -> None:
+def test_history_without_a_method_issue_omits_snapshot_times() -> None:
     system, schedule = configured()
     snapshot = saved(system)
     delivery_id = enqueue_due(SLOT)[0]
@@ -219,8 +219,8 @@ def test_history_without_a_preparation_time_measures_the_source_age_at_sending()
     )
     payload = reminder_schedule_payload(schedule, SLOT + timedelta(days=7))["deliveries"]
     assert isinstance(payload, list)
-    assert payload[0]["source_age_seconds"] == (SLOT - NOW).total_seconds()
-    assert payload[0]["stale"] is False
+    assert payload[0]["source_age_seconds"] is None
+    assert payload[0]["stale"] is None
 
 
 def test_two_clocks_a_day_send_two_editions_each_naming_its_own_clock(

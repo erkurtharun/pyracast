@@ -283,12 +283,6 @@ msgstr "Alıcılar bu arada değişti. Kontrol edip yeniden kaydedin."
 msgid "The forecast email can be turned on once Pyracast approves the plant."
 msgstr "Tahmin e-postası, Pyracast santrali onayladıktan sonra açılabilir."
 
-msgid ""
-"No new forecast data is arriving for this plant. The forecast email "
-"cannot be turned on."
-msgstr ""
-"Bu santral için yeni tahmin verisi gelmiyor. Tahmin e-postası açılamıyor."
-
 msgid "This invitation was already accepted. Reload the list."
 msgstr "Bu davet zaten kabul edildi. Listeyi yenileyin."
 

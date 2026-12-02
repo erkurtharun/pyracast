@@ -154,8 +154,6 @@
         "removeEmailAddress": "E-posta adresini kaldır: {index, number}",
         "scheduled": "Planlanan saat",
         "approvalRequired": "Tahmin e-postası, Pyracast santrali onayladıktan sonra açılabilir.",
-        "emailPaused": "Tahmin e-postası duraklatıldı",
-        "noNewForecastData": "Bu santral için yeni tahmin verisi gelmiyor. Pyracast'e yazın: {contact}",
         "quotaCount": "{count, number} / {limit, number}",
         "includeWorkspaceMembers": "Tüm üyeler",
         "workspaceMembers": "Üyeler ({count, number})",

@@ -141,9 +141,10 @@ def test_the_sent_workbook_lists_the_daylight_hours_of_both_days_under_the_total
     hours: dict[date, list[tuple[datetime, datetime, float]]] = {today: [], tomorrow: []}
     header = ["From", "To", "Forecast (MWh)"]
     day = None
-    for row in cells[heading + 1 :]:
+    for row_number, row in enumerate(cells[heading + 1 :], start=heading + 2):
         start, end, value, *_ = row
-        if empty(row) or row == header:
+        number_format = sheet.cell(row_number, 1).number_format
+        if empty(row) or row == header or '"Forecast data: "' in number_format:
             continue
         if isinstance(start, datetime) and start.time() == time() and empty(row[1:]):
             day = start.date()

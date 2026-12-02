@@ -60,7 +60,6 @@ class CollectionState(models.TextChoices):
     COLLECTING = "collecting", "Collecting"
     WAITING_FOR_APPROVAL = "waiting_for_approval", "Waiting for approval"
     PAUSED = "paused", "Paused"
-    PROVIDER_ATTENTION = "provider_attention", "Waiting for the provider"
 
 
 class CollectionInactiveReason(models.TextChoices):
@@ -68,8 +67,11 @@ class CollectionInactiveReason(models.TextChoices):
     NOT_VALIDATED = "not_validated", "Not validated"
     BINDING_NOT_CURRENT = "binding_not_current", "Binding not current"
     SCHEDULE_DISABLED = "schedule_disabled", "Schedule disabled"
-    QUOTA_TOO_LOW = "quota_too_low", "Quota too low for forecasts"
-    PROVIDER_UNAVAILABLE = "provider_unavailable", "Provider unavailable"
+
+
+class UpdateInactiveReason(models.TextChoices):
+    NOT_APPROVED = "not_approved", "Not approved"
+    SCHEDULE_DISABLED = "schedule_disabled", "Schedule disabled"
 
 
 class CollectionJobError(models.TextChoices):

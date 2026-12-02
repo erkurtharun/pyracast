@@ -36,7 +36,7 @@ def enqueue_due(now: datetime) -> list[int]:
     schedules = list(
         ReminderSchedule.objects.filter(active_region("region__"), enabled=True)
         .exclude(pk__in=_deferrals.active(now))
-        .select_related("region__approved_binding__provider_account")
+        .select_related("region__approved_binding")
         .order_by("pk")
     )
     batches = isolate(
@@ -77,7 +77,7 @@ def _enqueue_schedule(schedule: ReminderSchedule, now: datetime) -> list[int]:
     slots = [
         (clock, slot)
         for day in (today - timedelta(days=1), today)
-        for clock in schedule.times[: binding.provider_account.daily_quota]
+        for clock in schedule.times
         if (slot := local_slot(day, clock, zone)) is not None
         and schedule.effective_from <= slot <= now
     ]
@@ -108,7 +108,7 @@ def _create_slot(
             or not binding_can_notify(binding)
             or not current.enabled
             or current.effective_from > slot
-            or clock not in current.times[: binding.provider_account.daily_quota]
+            or clock not in current.times
         ):
             return None
         existing: int | None = (

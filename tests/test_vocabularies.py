@@ -172,12 +172,12 @@ def test_operator_vocabulary_stays_out_of_the_customer_schema(
     assert all(choices.choices != vocabulary.choices for choices in _exported().values())
 
 
-def test_collection_jobs_are_described_by_their_enumerations() -> None:
-    job = json.loads(OPENAPI.read_text(encoding="utf-8"))["components"]["schemas"][
-        "CollectionJobOutput"
-    ]["properties"]
-    assert job["endpoint"] == {"$ref": "#/components/schemas/CollectionEndpointEnum"}
-    assert job["status"] == {"$ref": "#/components/schemas/CollectionJobStatusEnum"}
+def test_collection_job_enumerations_are_published_for_stored_values() -> None:
+    from pyracast.forecasts.models import CollectionEndpoint, CollectionJobStatus
+
+    schemas = json.loads(OPENAPI.read_text(encoding="utf-8"))["components"]["schemas"]
+    assert schemas["CollectionEndpointEnum"]["enum"] == CollectionEndpoint.values
+    assert schemas["CollectionJobStatusEnum"]["enum"] == CollectionJobStatus.values
 
 
 @pytest.mark.parametrize(("vocabulary", "value"), _stored_values())

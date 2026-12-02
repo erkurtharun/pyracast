@@ -36,15 +36,10 @@ export function CollectionStatus({
                     label={t("lastSuccess")}
                     value={moment(data.last_success_at, t("notYet"))}
                 />
-                {data.state !== "provider_attention" && (
-                    <Stat
-                        label={t("nextCollection")}
-                        value={moment(
-                            data.next_collection_at,
-                            t("notScheduled"),
-                        )}
-                    />
-                )}
+                <Stat
+                    label={t("nextCollection")}
+                    value={moment(data.next_collection_at, t("notScheduled"))}
+                />
             </div>
         </section>
     );

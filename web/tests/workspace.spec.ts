@@ -693,14 +693,8 @@ test("region collection schedule validates and saves distinct local times", asyn
         next_collection_at: "2026-01-01T07:00:00Z",
         state: "collecting",
         inactive_reason: null,
-        requests_today: 0,
-        history_requests_reserved_per_day: 1,
-        history_local_time: "03:00",
-        history_retry_until_local: "09:00",
-        history_retry_minutes: 30,
         max_forecast_times: 9,
         effective_from: "2026-01-01T00:00:00Z",
-        recent_jobs: [],
     };
     await page.route("**/collection-schedule/", async (route) => {
         if (route.request().method() === "PUT") {

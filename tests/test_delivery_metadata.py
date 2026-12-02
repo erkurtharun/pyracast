@@ -67,8 +67,8 @@ def test_monitoring_and_history_read_the_typed_metadata_of_trimmed_deliveries() 
         (row["forecast_status"], row["forecast_complete"], row["source_age_seconds"])
         for row in history
     ] == [
-        ("saved_partial", False, timedelta(hours=2, minutes=10).total_seconds()),
-        ("unavailable", None, timedelta(hours=1, minutes=10).total_seconds()),
+        ("saved_partial", False, None),
+        ("unavailable", None, None),
     ]
     assert [row["forecast_status"] for row in console] == [
         "Partial forecast",
@@ -82,10 +82,15 @@ def test_no_monitoring_or_history_query_reads_the_rendered_mail() -> None:
     with CaptureQueriesContext(connection) as queries:
         delivery_health(NOW, LAG)
         listed_for("partial_forecasts")
-        reminder_schedule_payload(schedule, NOW)
         recent_work_context(now=NOW)
 
     assert [query["sql"] for query in queries if "prepared_message" in query["sql"]] == []
+    with CaptureQueriesContext(connection) as history_queries:
+        reminder_schedule_payload(schedule, NOW)
+    assert all(
+        "prepared_message" not in query["sql"] and "forecasts_forecastsnapshot" not in query["sql"]
+        for query in history_queries
+    )
 
 
 def test_a_prepared_delivery_keeps_its_metadata_in_columns_and_only_the_mail_in_the_message() -> (

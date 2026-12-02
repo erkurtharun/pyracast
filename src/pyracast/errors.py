@@ -86,7 +86,6 @@ class ErrorCode(models.TextChoices):
     REMINDER_SCHEDULE_CHANGED = "reminder_schedule_changed"
     REMINDER_DISCLOSURE_CHANGED = "reminder_disclosure_changed"
     PLANT_NOT_APPROVED = "plant_not_approved"
-    PROVIDER_ACCOUNT_UNAVAILABLE = "provider_account_unavailable"
     CONFIGURATION_CHANGED = "configuration_changed"
     PRODUCTION_SOURCE_CHANGED = "production_source_changed"
     OUTAGE_HISTORY_CHANGED = "outage_history_changed"
@@ -241,9 +240,6 @@ MESSAGES: Mapping[ErrorCode, StrPromise] = {
     ),
     ErrorCode.PLANT_NOT_APPROVED: _(
         "The forecast email can be turned on once Pyracast approves the plant."
-    ),
-    ErrorCode.PROVIDER_ACCOUNT_UNAVAILABLE: _(
-        "No new forecast data is arriving for this plant. The forecast email cannot be turned on."
     ),
     ErrorCode.CONFIGURATION_CHANGED: TECHNICAL_DETAILS_CHANGED,
     ErrorCode.PRODUCTION_SOURCE_CHANGED: _(

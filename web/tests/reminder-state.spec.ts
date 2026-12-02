@@ -21,7 +21,6 @@ const STATES = [
         "Forecast email: Waiting for approval by Pyracast",
         "pending",
     ],
-    ["provider_attention", "Paused", "Forecast email: Paused", "approved"],
     [
         "no_recipients",
         "No recipients",
@@ -308,30 +307,6 @@ for (const [status, attention, reason] of [
             "5 MWp",
             `Needs action: ${reason}`,
         ]);
-    });
-
-for (const state of ["provider_attention", "sending"] as const)
-    test(`the forecast email settings say the email is paused only while no forecast data arrives: ${state}`, async ({
-        page,
-    }) => {
-        await mockApi(page);
-        await plantList(page, { state, last_delivery: LAST });
-        await reminders(page, state);
-        const panel = await openEmail(page);
-        const paused = panel.getByRole("status").filter({
-            hasText: "Forecast email paused",
-        });
-        await expect(paused).toHaveCount(state === "sending" ? 0 : 1);
-        if (state === "sending") return;
-        await expect(
-            paused.getByText("Forecast email paused", { exact: true }),
-        ).toBeVisible();
-        await expect(
-            paused.getByText(
-                "No new forecast data is arriving for this plant. Write to Pyracast: info@pyracast.app",
-                { exact: true },
-            ),
-        ).toBeVisible();
     });
 
 test("a member of a plant waiting for approval reads when the forecast email can be turned on, not that they can do it", async ({

@@ -25,7 +25,7 @@ function DeliveryTimes({
     change,
 }: {
     rows: Row[];
-    limit: number | null;
+    limit: number;
     change: Change["times"];
 }) {
     const t = useTranslations("Reminders");
@@ -78,7 +78,7 @@ function DeliveryTimes({
             <button
                 type="button"
                 className="button secondary"
-                disabled={limit != null && rows.length >= limit}
+                disabled={rows.length >= limit}
                 onClick={() => {
                     const id = Math.max(-1, ...rows.map((row) => row.id)) + 1;
                     focusRow(id);
@@ -87,9 +87,7 @@ function DeliveryTimes({
             >
                 {t("addTime")}
             </button>
-            {limit != null && (
-                <span className="fine"> {t("dailyLimit", { limit })}</span>
-            )}
+            <span className="fine"> {t("dailyLimit", { limit })}</span>
         </fieldset>
     );
 }

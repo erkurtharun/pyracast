@@ -38,29 +38,7 @@ function schedule(overrides: Partial<Schedule>): Schedule {
         next_collection_at: "2026-01-01T21:00:00Z",
         state: "collecting",
         inactive_reason: null,
-        requests_today: 2,
-        recent_jobs: [],
-        history_requests_reserved_per_day: 1,
-        history_local_time: "00:00",
-        history_retry_until_local: "09:00",
-        history_retry_minutes: 30,
         max_forecast_times: 9,
-        ...overrides,
-    };
-}
-
-type Job = Schedule["recent_jobs"][number];
-
-function job(overrides: Partial<Job>): Job {
-    return {
-        id: 1,
-        endpoint: "forecasts",
-        status: "retry",
-        scheduled_for: "2026-01-01T13:00:00Z",
-        available_at: "2026-01-01T15:00:00Z",
-        retry_until: null,
-        attempts: 1,
-        last_error: "provider_throttled",
         ...overrides,
     };
 }
@@ -142,11 +120,7 @@ for (const language of ["en", "tr"] as const)
     test(`a collecting plant shows its state and next planned update without request counts, job log or daily satellite line (${language})`, async ({
         page,
     }) => {
-        const status = await openCollection(
-            page,
-            language,
-            schedule({ recent_jobs: [job({})] }),
-        );
+        const status = await openCollection(page, language, schedule({}));
         const names = collecting[language];
 
         await expect(
@@ -177,7 +151,6 @@ const stateLabels: Record<Schedule["state"], string> = {
     collecting: "Updating automatically",
     waiting_for_approval: "Waiting for approval by Pyracast",
     paused: "Not updating",
-    provider_attention: "Not updating",
 };
 
 for (const value of schema.components.schemas.CollectionStateEnum.enum) {
@@ -212,34 +185,10 @@ for (const language of ["en", "tr"] as const)
     test(`the schedule shows the last update time returned by the server (${language})`, async ({
         page,
     }) => {
-        const job = {
-            status: "succeeded",
-            retry_until: null,
-            attempts: 1,
-            last_error: "",
-        } as const;
         const status = await openCollection(
             page,
             language,
-            schedule({
-                last_success_at: "2026-01-01T09:05:00Z",
-                recent_jobs: [
-                    {
-                        ...job,
-                        id: 2,
-                        endpoint: "estimated_actuals",
-                        scheduled_for: "2026-01-01T09:00:00Z",
-                        available_at: "2026-01-01T09:00:00Z",
-                    },
-                    {
-                        ...job,
-                        id: 1,
-                        endpoint: "forecasts",
-                        scheduled_for: "2026-01-01T06:00:00Z",
-                        available_at: "2026-01-01T06:00:00Z",
-                    },
-                ],
-            }),
+            schedule({ last_success_at: "2026-01-01T09:05:00Z" }),
         );
         const names = lastUpdate[language];
 
@@ -268,48 +217,19 @@ const inactive = [
         sentence: "Bu santral için tahminlerin otomatik güncellenmesi kapalı.",
         next: "Planlanmadı",
     },
-    {
-        language: "tr",
-        state: "provider_attention",
-        reason: "provider_unavailable",
-        label: "Güncellenmiyor",
-        sentence: "Tahminler şu anda güncellenmiyor.",
-        next: null,
-    },
-    {
-        language: "en",
-        state: "paused",
-        reason: "not_validated",
-        label: "Not updating",
-        sentence:
-            "No new forecast data is arriving for this plant. Write to Pyracast: info@pyracast.app",
-        next: "Not planned",
-    },
-    {
-        language: "tr",
-        state: "paused",
-        reason: "binding_not_current",
-        label: "Güncellenmiyor",
-        sentence:
-            "Bu santral için yeni tahmin verisi gelmiyor. Pyracast'e yazın: info@pyracast.app",
-        next: "Planlanmadı",
-    },
 ] as const;
 
 for (const item of inactive)
     test(`an inactive reason is explained: ${item.reason} (${item.language})`, async ({
         page,
     }) => {
-        const quiet =
-            item.next === "Not planned" || item.next === "Planlanmadı";
         const status = await openCollection(
             page,
             item.language,
             schedule({
                 state: item.state,
                 inactive_reason: item.reason,
-                next_collection_at: quiet ? null : "2026-01-01T21:00:00Z",
-                requests_today: 0,
+                next_collection_at: null,
             }),
         );
 
@@ -318,49 +238,7 @@ for (const item of inactive)
         ).toBeVisible();
         await expect(status.getByRole("status")).toHaveText(item.sentence);
         const next = status.getByText(collecting[item.language].next);
-        if (item.next === null) {
-            await expect(next).toHaveCount(0);
-            await expect(
-                status.getByText(collecting[item.language].time),
-            ).toHaveCount(0);
-            return;
-        }
         await expect(next.locator("..")).toContainText(item.next);
-    });
-
-const quota = {
-    en: {
-        time: "Update time 1",
-        sentence:
-            "No new forecast data is arriving for this plant. Write to Pyracast: info@pyracast.app",
-    },
-    tr: {
-        time: "Güncelleme saati 1",
-        sentence:
-            "Bu santral için yeni tahmin verisi gelmiyor. Pyracast'e yazın: info@pyracast.app",
-    },
-};
-
-for (const language of ["en", "tr"] as const)
-    test(`a plant whose quota allows no forecast update keeps its saved times and says no new forecast data is arriving (${language})`, async ({
-        page,
-    }) => {
-        const status = await openCollection(
-            page,
-            language,
-            schedule({
-                inactive_reason: "quota_too_low",
-                times: ["16:00"],
-                max_forecast_times: 0,
-            }),
-        );
-
-        await expect(
-            page.getByLabel(quota[language].time, { exact: true }),
-        ).toHaveValue("16:00");
-        await expect(status.getByRole("status")).toHaveText(
-            quota[language].sentence,
-        );
     });
 
 const plantStates = [
@@ -392,10 +270,9 @@ const plantStates = [
     {
         status: "approved",
         state: "paused",
-        reason: "not_validated",
+        reason: "not_approved",
         label: "Not updating",
-        sentence:
-            "No new forecast data is arriving for this plant. Write to Pyracast: info@pyracast.app",
+        sentence: "Forecasts start once Pyracast approves the plant.",
         resubmit: false,
     },
     {
@@ -434,46 +311,4 @@ for (const item of plantStates)
         await expect(
             notices.getByRole("button", { name: "Send for approval again" }),
         ).toHaveCount(item.resubmit ? 1 : 0);
-    });
-
-for (const [cause, jobs] of [
-    [
-        "a timed pause",
-        [job({ status: "retry", last_error: "provider_allowance_exhausted" })],
-    ],
-    [
-        "a rejected key",
-        [
-            job({
-                status: "failed",
-                last_error: "provider_authentication_failed",
-            }),
-        ],
-    ],
-    [
-        "no failed update of this plant",
-        [job({ status: "succeeded", last_error: "" })],
-    ],
-] as const)
-    test(`a plant whose provider account refuses requests says only that forecasts are not updated and shows no planned update: ${cause}`, async ({
-        page,
-    }) => {
-        const status = await openCollection(
-            page,
-            "en",
-            schedule({
-                state: "provider_attention",
-                inactive_reason: "provider_unavailable",
-                recent_jobs: [...jobs],
-            }),
-        );
-
-        await expect(
-            status.getByText("Not updating", { exact: true }),
-        ).toBeVisible();
-        await expect(status.getByRole("status")).toHaveText(
-            "Forecasts are not being updated right now.",
-        );
-        await expect(status.getByText("Next planned update")).toHaveCount(0);
-        await expect(status.getByText("2 Jan 2026, 00:00")).toHaveCount(0);
     });

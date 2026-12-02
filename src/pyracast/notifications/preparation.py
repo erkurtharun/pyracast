@@ -8,10 +8,8 @@ from pyracast.notifications.models import NotificationDelivery, PreparedMessageK
 from pyracast.notifications.presentation import report_summary
 from pyracast.notifications.reminder_slot import method_waiting, update_slot
 from pyracast.notifications.report_data import report_context, report_plant
-from pyracast.plants.issued_forecasts import issued_days
+from pyracast.plants.issued_forecasts import ISSUE_STALE_AFTER, issued_days
 from pyracast.plants.models import MethodIssue, Plant
-
-STALE_AFTER = timedelta(hours=26)
 
 
 @dataclass(frozen=True, slots=True)
@@ -46,7 +44,7 @@ def compose(
     issue = selection.issue if selection is not None else None
     if issue is None:
         kind = PreparedMessageKind.UNAVAILABLE
-    elif issue.slot_at != update_slot(delivery) or now - issue.issued_at > STALE_AFTER:
+    elif issue.slot_at != update_slot(delivery) or now - issue.issued_at > ISSUE_STALE_AFTER:
         kind = PreparedMessageKind.SAVED_COMPLETE
     else:
         kind = PreparedMessageKind.CURRENT

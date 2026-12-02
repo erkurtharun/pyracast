@@ -13,11 +13,10 @@ from django.utils.translation import gettext
 from pyracast.accounts.addresses import plain_address
 from pyracast.accounts.authorization import require_platform_admin, tenant_membership
 from pyracast.accounts.models import Language, WorkspaceRole
-from pyracast.connections.models import MAX_DAILY_QUOTA
 from pyracast.errors import ConflictError, DomainError, ErrorCode
 from pyracast.local_time import CLOCK_PATTERN
-from pyracast.notifications.eligibility import binding_can_notify
 from pyracast.notifications.models import (
+    MAX_REMINDER_TIMES,
     NotificationSettings,
     RecipientRole,
     ReminderSchedule,
@@ -48,7 +47,7 @@ from pyracast.notifications.recipients import (
     workspaces,
 )
 from pyracast.regions.audit import record_audit
-from pyracast.regions.models import AuditAction, Region, RegionStatus, active_region
+from pyracast.regions.models import AuditAction, Region, active_region, approved_at_current_revision
 
 RECIPIENT_MAX_LENGTH = 254
 
@@ -79,9 +78,8 @@ def invalid_recipient_region_ids() -> set[int]:
     for pk, region_id, include, hide, tenant_id, row, address, membership_id in (
         ReminderSchedule.objects.filter(
             active_region("region__"),
+            approved_at_current_revision("region__"),
             enabled=True,
-            region__status=RegionStatus.APPROVED,
-            region__approved_binding__provider_account__enabled=True,
         )
         .order_by("pk", "recipient_rows__pk")
         .values_list(
@@ -226,32 +224,24 @@ def _check_recipients(submitted: ReminderSettings) -> None:
         raise DomainError(ErrorCode.RECIPIENT_REQUIRED, field="recipients")
 
 
-def _check_times(submitted: ReminderSettings, stored: ReminderSettings, region: Region) -> None:
+def _check_times(submitted: ReminderSettings) -> None:
     if any(CLOCK_PATTERN.fullmatch(clock) is None for clock in submitted.times):
         raise ValidationError(gettext("Reminder times must use HH:MM."))
     if len(set(submitted.times)) != len(submitted.times):
         raise DomainError(ErrorCode.DUPLICATE_REMINDER_TIMES, field="times")
     if submitted.enabled and not submitted.times:
         raise DomainError(ErrorCode.REMINDER_TIME_REQUIRED, field="times")
-    binding = region.approved_binding
-    limit = binding.provider_account.daily_quota if binding is not None else MAX_DAILY_QUOTA
-    # Times kept from before a quota reduction stay saved; only a longer list is refused.
-    if len(submitted.times) > limit and len(submitted.times) > len(stored.times):
+    if len(submitted.times) > MAX_REMINDER_TIMES:
         raise DomainError(
             ErrorCode.TOO_MANY_REMINDER_TIMES,
-            gettext("This plant allows at most %(limit)s delivery times a day.") % {"limit": limit},
+            gettext("This plant allows at most %(limit)s delivery times a day.")
+            % {"limit": MAX_REMINDER_TIMES},
             field="times",
         )
 
 
 def _check_enabling(region: Region) -> None:
-    binding = region.approved_binding
-    if region.status != RegionStatus.APPROVED or binding is None:
-        raise DomainError(ErrorCode.PLANT_NOT_APPROVED, field="enabled")
-    account = binding.provider_account
-    if not account.enabled or account.authorized_at is None:
-        raise DomainError(ErrorCode.PROVIDER_ACCOUNT_UNAVAILABLE, field="enabled")
-    if not binding_can_notify(binding):
+    if not Region.objects.active().filter(approved_at_current_revision(), pk=region.pk).exists():
         raise DomainError(ErrorCode.PLANT_NOT_APPROVED, field="enabled")
 
 
@@ -389,7 +379,7 @@ def configure_reminders(
             schedule.language,
         )
         _check_recipients(submitted)
-        _check_times(submitted, stored, region)
+        _check_times(submitted)
         if enabled and (created or not stored.enabled):
             _check_enabling(region)
         members = workspace(tenant_id)

@@ -30,7 +30,7 @@ def test_delivery_records_and_protects_its_tomorrow_issue(
 ) -> None:
     system, plant, delivery, facts = method_email
     publish(system, plant, TOMORROW)
-    issued = issue(facts, TOMORROW, SLOT - timedelta(hours=2), 70)
+    issued = issue(facts, TOMORROW, SLOT - timedelta(hours=2), 70, delay=timedelta(minutes=2))
     assert prepare_delivery(delivery, SLOT)
     delivery.refresh_from_db()
     assert delivery.method_issue_id == issued.pk
@@ -51,10 +51,10 @@ def test_delivery_records_and_protects_its_tomorrow_issue(
 
     with CaptureQueriesContext(connection) as queries:
         (history,) = reminder_overview(delivery.schedule, SLOT, administrator=True).deliveries
-    assert history.collected_at == issued.issued_at
+    assert history.collected_at == issued.slot_at
     assert history.source_age_seconds == 7200
     assert history.forecast_complete is True
-    assert any('"plants_methodissue"."issued_at"' in query["sql"] for query in queries)
+    assert any('"plants_methodissue"."slot_at"' in query["sql"] for query in queries)
     assert not any(
         column in query["sql"]
         for query in queries

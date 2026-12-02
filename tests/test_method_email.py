@@ -97,7 +97,7 @@ def test_failed_and_free_issues_leave_method_days_missing(
     context = cast(dict[str, Any], delivery.prepared_message["report_context"])
     assert context["days"][1]["issue_id"] is None
     assert context["days"][1]["normal"] is None
-    assert context["collected_at"] is None
+    assert context["days"][1]["slot_at"] is None
     assert "no forecast for" in mail.outbox[0].subject
     if today_available:
         assert "No forecast data for this day." in mail.outbox[0].body
@@ -131,7 +131,7 @@ def test_email_shows_both_days_from_the_latest_update(
     assert "150.00 MWh" in message.body
     assert "110.00 MWh" in message.body
     assert (
-        f"Forecast data: 10 Nov 2026, {('08:52', '09:52')[edition_index]} (UTC+3)" in message.body
+        f"Forecast data: 10 Nov 2026, {('08:50', '09:50')[edition_index]} (UTC+3)" in message.body
     )
     assert "Newer forecast data was not available." not in message.body
     sheet = attached_sheet(message)

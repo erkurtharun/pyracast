@@ -135,6 +135,7 @@ def test_customer_reads_and_forecast_email_use_only_the_shared_forecast_selector
         "issue_options",
         "issues_by_id",
         "issued_days",
+        "last_issued_at",
         "issue_is_stale",
         "retrospective_days",
     }
@@ -158,6 +159,7 @@ def test_customer_reads_and_forecast_email_use_only_the_shared_forecast_selector
             "plants/method_outlook.py": {"issued_forecasts", "issue_is_stale", "MethodIssue"},
             "plants/performance.py": {"issue_choice", "chosen_days"},
             "plants/plant_days.py": {"issue_choice", "chosen_days"},
+            "plants/update_times.py": {"issued_forecasts", "last_issued_at"},
             "plants/issued_forecasts.py": {
                 "MethodIssue",
                 "MethodIssue.objects",
@@ -215,6 +217,7 @@ FORECAST_EMAIL_COMPOSITION = {
     "workbook.py",
     "mail.py",
     "reminder_slot.py",
+    "overview.py",
     "reminder_notice.py",
     "management/commands/preview_forecast_email.py",
 }
@@ -258,6 +261,8 @@ def _forecast_email_import_violations(relative: Path, tree: ast.Module) -> set[s
     }
     issued_module = "plants.issued_forecasts"
     allowed_selectors = {f"{issued_module}.Issued", f"{issued_module}.issued_days"}
+    if relative.as_posix() == "preparation.py":
+        allowed_selectors.add(f"{issued_module}.ISSUE_STALE_AFTER")
     package = ("pyracast", "notifications", *relative.parts[:-1])
     violations = set()
     for node in ast.walk(tree):

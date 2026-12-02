@@ -283,7 +283,7 @@ SPECTACULAR_SETTINGS = {
         "SnapshotSourceKindEnum": "pyracast.forecasts.models.SnapshotSourceKind",
         "CollectionJobErrorEnum": "pyracast.forecasts.models.CollectionJobError",
         "CollectionStateEnum": "pyracast.forecasts.models.CollectionState",
-        "CollectionInactiveReasonEnum": "pyracast.forecasts.models.CollectionInactiveReason",
+        "CollectionInactiveReasonEnum": "pyracast.forecasts.models.UpdateInactiveReason",
         "ForecastSourceKindEnum": ["forecast", "estimated_actuals", "mixed"],
         "EpiasSourceKindEnum": "pyracast.metering.models.EpiasSourceKind",
         "EpiasJobStatusEnum": "pyracast.metering.models.EpiasJobStatus",

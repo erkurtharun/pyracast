@@ -1,5 +1,5 @@
 from concurrent.futures import ThreadPoolExecutor
-from datetime import timedelta
+from datetime import datetime, timedelta
 from threading import Event
 from types import SimpleNamespace
 from unittest.mock import MagicMock, call
@@ -7,18 +7,20 @@ from unittest.mock import MagicMock, call
 import pytest
 from django.contrib.auth.models import User
 from django.db import close_old_connections, connection, connections, transaction
+from django.utils import timezone
 
 from pyracast.accounts.models import Membership, Tenant, WorkspaceRole
 from pyracast.background.failures import PhaseOutcome
 from pyracast.connections.contracts import ProviderError
-from pyracast.forecasts import runtime
+from pyracast.forecasts import runtime, scheduler
 from pyracast.forecasts.models import CollectionJob, RequestAttempt
 from pyracast.forecasts.scheduler import CollectionSchedulingError, enqueue_due
 from pyracast.forecasts.validation import validate_binding
-from pyracast.plants.approval import approve_region
+from pyracast.plants.approval import ReviewDecision, approve_region, decide_review
 from pyracast.providers import normalize_payload
 from pyracast.regions.models import Region
 from pyracast.regions.operations import configure_binding, submit_region
+from pyracast.trash import RETENTION, purge_expired, trash_region
 from tests.support.domain import NOW, FakeAdapter, make_system
 from tests.support.jobs import calculate, collect
 
@@ -38,6 +40,30 @@ def test_existing_pending_collections_are_dispatched_after_scheduler_failure(
     assert actor.send.call_args_list == [call(11), call(19)]
     reconnect.assert_called_once()
     assert "private response" not in caplog.text
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("change", ["suspended", "purged"])
+def test_dispatch_rechecks_regions_that_change_after_selection(
+    change: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    system = make_system(approved=True)
+    original = scheduler._enqueue_region
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+
+    def enqueue(region_id: int, now: datetime) -> list[int]:
+        if change == "suspended":
+            decide_review(system.admin, region_id, ReviewDecision.SUSPEND, reason="Suspended")
+        else:
+            trash_region(system.member, system.tenant.pk, region_id)
+            assert purge_expired(now) == {"regions": 1, "plants": 0}
+        return original(region_id, now)
+
+    monkeypatch.setattr(scheduler, "_enqueue_region", enqueue)
+    now = NOW + RETENTION
+
+    assert enqueue_due(now) == []
+    assert not CollectionJob.objects.filter(scheduled_for=now).exists()
 
 
 @pytest.mark.django_db(transaction=True)
