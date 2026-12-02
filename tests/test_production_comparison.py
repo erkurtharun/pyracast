@@ -313,6 +313,7 @@ def test_comparison_scores_the_automatic_saved_forecast(
     assert compared["forecast_id"] == automatic["selection"]["forecast_id"]
     assert compared["predicted_energy_mwh"] == _figure(automatic)
     assert compared["rule"] == "closest_to_production"
+    assert compared["hours"] == []
 
 
 def test_days_that_cannot_be_compared_name_their_reason(monkeypatch: pytest.MonkeyPatch) -> None:

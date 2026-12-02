@@ -23,6 +23,7 @@ import { test as browserTest } from "./support/test";
 import type { components } from "../src/lib/schema";
 import {
     methodDate,
+    mockHourlyComparison,
     mockPublishedForecast,
     plantPath,
 } from "./support/forecast-series";
@@ -30,6 +31,130 @@ import {
 type Schemas = components["schemas"];
 
 const plant = { id: 21, name: "Doğu: array", timezone: "Europe/Istanbul" };
+
+for (const [language, time] of [
+    ["en", null],
+    ["tr", null],
+    ["en", "08:50"],
+] as const) {
+    browserTest(
+        `the hourly comparison file includes the range in ${language} at ${time ?? "Automatic"}`,
+        async ({ page }) => {
+            const tr = language === "tr";
+            await mockHourlyComparison(page, language, "viewer");
+            await page.goto(
+                `${plantPath}/production/?view=comparison&start=2026-11-09&end=2026-11-11&day=2026-11-10${time ? "&time=08%3A50" : ""}`,
+            );
+            async function download(label: string) {
+                const downloaded = page.waitForEvent("download");
+                await page
+                    .getByRole("button", { name: label, exact: true })
+                    .click();
+                const file = await downloaded;
+                const text = await readFile(await file.path(), "utf8");
+                expect(text).not.toContain("EPİAŞ");
+                return {
+                    name: file.suggestedFilename(),
+                    rows: Papa.parse<string[]>(text, { skipEmptyLines: true })
+                        .data,
+                };
+            }
+            const hourly = await download(
+                tr ? "Saatlik CSV indir" : "Download hourly CSV",
+            );
+            const prefix = `pyracast-east-array-2026-11-09-2026-11-11-${time ? "T0850" : tr ? "otomatik" : "automatic"}`;
+            expect(hourly.name).toBe(
+                `${prefix}-${tr ? "saatlik-karsilastirma" : "hourly-comparison"}.csv`,
+            );
+            const [header, ...rows] = hourly.rows;
+            expect(header).toEqual(
+                tr
+                    ? [
+                          "Santral",
+                          "Başlangıç",
+                          "Bitiş",
+                          "Gerçekleşen (MWh)",
+                          "Tahmin (MWh)",
+                          "Tahmin − gerçekleşen (MWh)",
+                          "Tahmin saati",
+                          "Geçici üretim",
+                      ]
+                    : [
+                          "Plant",
+                          "Start",
+                          "End",
+                          "Actual (MWh)",
+                          "Forecast (MWh)",
+                          "Forecast − actual (MWh)",
+                          "Forecast time",
+                          "Provisional production",
+                      ],
+            );
+            expect(rows).toHaveLength(13);
+            expect(rows.slice(0, 3).map((row) => row[1])).toEqual([
+                "2026-11-10T11:00:00+03:00",
+                "2026-11-10T12:00:00+03:00",
+                "2026-11-10T13:00:00+03:00",
+            ]);
+            expect(rows[0]).toEqual([
+                "East array",
+                "2026-11-10T11:00:00+03:00",
+                "2026-11-10T12:00:00+03:00",
+                "16.5",
+                "20",
+                "3.5",
+                "2026-11-09T09:00:00+03:00",
+                tr ? "Hayır" : "No",
+            ]);
+            expect(rows[3]).toEqual([
+                "East array",
+                "2026-11-11T07:00:00+03:00",
+                "2026-11-11T08:00:00+03:00",
+                "",
+                "1",
+                "",
+                "2026-11-10T09:00:00+03:00",
+                "",
+            ]);
+            expect(
+                rows
+                    .filter((row) => row[7] === (tr ? "Evet" : "Yes"))
+                    .map((row) => row[1]),
+            ).toEqual(["2026-11-11T16:00:00+03:00"]);
+            const daily = await download(
+                tr ? "Günlük CSV indir" : "Download daily CSV",
+            );
+            expect(daily.name).toBe(
+                `${prefix}-${tr ? "karsilastirma" : "comparison"}.csv`,
+            );
+            expect(daily.rows[0]).toEqual(
+                tr
+                    ? [
+                          "Santral",
+                          "Tarih",
+                          "Durum",
+                          "Neden",
+                          "Gerçekleşen (MWh)",
+                          "Tahmin (MWh)",
+                          "Tahmin saati",
+                          "Tahmin − gerçekleşen (MWh)",
+                          "Geçici üretim",
+                      ]
+                    : [
+                          "Plant",
+                          "Date",
+                          "Status",
+                          "Reason",
+                          "Actual (MWh)",
+                          "Forecast (MWh)",
+                          "Forecast time",
+                          "Forecast − actual (MWh)",
+                          "Provisional production",
+                      ],
+            );
+        },
+    );
+}
 
 for (const language of ["en", "tr"] as const) {
     const tr = language === "tr";
