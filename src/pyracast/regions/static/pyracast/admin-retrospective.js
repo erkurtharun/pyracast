@@ -11,9 +11,11 @@
     const previewSelector = "[data-retrospective-selection]";
     const sizeSelector = "[data-retrospective-size]";
     const wholeSelector = "[data-retrospective-whole-period]";
+    const confirmSelector = "[data-console-confirm]";
     const delays = [20_000, 40_000, 80_000];
     const notices = {
         reconnecting: "[data-retrospective-reconnecting]",
+        paused: "[data-retrospective-paused]",
         stopped: "[data-retrospective-stopped]",
         proof: "[data-retrospective-proof]",
         session: "[data-retrospective-session]",
@@ -24,7 +26,7 @@
     const recordAddress = (url) => {
         window.history.replaceState(window.history.state, "", url);
         document.querySelector("[data-console-language-next]").value = path(url);
-        const confirm = document.querySelector("[data-console-confirm]");
+        const confirm = document.querySelector(confirmSelector);
         if (confirm) updateReturn(confirm, url);
     };
 
@@ -64,7 +66,7 @@
         updateWholeLink(form, address);
     }
 
-    function enableStart(form) {
+    function updateStartVisibility(form) {
         const size = form.querySelector(sizeSelector);
         const start = form.querySelector('button[type="submit"]');
         start.hidden = ["saved", "empty"].includes(size.dataset.selectionState);
@@ -82,29 +84,32 @@
         previewRequest = controller;
         const url = new window.URL(form.dataset.previewUrl, window.location.origin);
         copySelection(url.searchParams, new window.FormData(form));
-        const current = form.querySelector(previewSelector);
+        const size = form.querySelector(sizeSelector);
+        const start = form.querySelector('button[type="submit"]');
+        size.textContent = "";
+        size.dataset.selectionState = "";
+        start.disabled = true;
+        let next;
         try {
             const response = await window.fetch(url, { signal: controller.signal });
-            const next = response.status === 200 && !response.redirected
+            next = response.status === 200 && !response.redirected
                 ? parse(await response.text()).querySelector(previewSelector) : null;
-            if (controller.signal.aborted) return;
-            if (next) {
-                replace(current, next);
-                updateWholeLink(form, currentAddress());
-            } else {
-                clearSize(form);
-            }
         } catch {
-            if (!controller.signal.aborted) clearSize(form);
+            next = null;
         }
-        if (!controller.signal.aborted) enableStart(form);
-    }
-
-    function clearSize(form) {
-        const size = form.querySelector(sizeSelector);
-        size.hidden = true;
-        size.dataset.selectionState = "";
-        size.textContent = "";
+        if (controller.signal.aborted) return;
+        const nextSize = next?.querySelector(sizeSelector);
+        if (nextSize) {
+            size.textContent = nextSize.textContent;
+            size.dataset.selectionState = nextSize.dataset.selectionState;
+            form.querySelector(wholeSelector)?.parentElement.remove();
+            const whole = next.querySelector(wholeSelector);
+            if (whole) size.before(whole.parentElement);
+            updateWholeLink(form, currentAddress());
+        }
+        updateStartVisibility(form);
+        start.disabled = false;
+        previewRequest = undefined;
     }
 
     content.addEventListener("change", (event) => {
@@ -121,13 +126,14 @@
     });
     window.addEventListener("pageshow", () => {
         const submit = content.querySelector(formSelector)?.querySelector('button[type="submit"]');
-        if (submit) submit.disabled = false;
+        if (submit && !previewRequest) submit.disabled = false;
     });
     const form = content.querySelector(formSelector);
-    if (form) enableStart(form);
+    if (form) updateStartVisibility(form);
 
     let fragment = content.querySelector(progressSelector);
     if (fragment.dataset.state !== "open") return;
+    let latestSnapshot = fragment;
 
     const address = currentAddress();
     const progressUrl = new window.URL(fragment.dataset.progressUrl, window.location.href);
@@ -140,7 +146,6 @@
     let timer;
     let request;
     let refreshRequested = false;
-    let completing = false;
     let heading = fragment.dataset.runHeading;
     let previousHeading = heading;
     let milestone = reachedMilestones(fragment);
@@ -178,31 +183,39 @@
         button.textContent = paused ? button.dataset.resumeLabel : button.dataset.pauseLabel;
     }
 
-    function showNotice(mode) {
-        const changed = connection !== mode;
-        connection = mode;
+    function displayNotice(mode) {
+        const focused = document.activeElement;
         let message;
+        let action;
         for (const [name, selector] of Object.entries(notices)) {
             const notice = fragment.querySelector(selector);
             notice.hidden = name !== mode;
             if (notice.hidden) continue;
-            if (mode === "reconnecting") {
-                notice.textContent = notice.dataset.message.replace("{time}", fragment.dataset.snapshotTime);
+            if (notice.dataset.message) {
+                notice.textContent = notice.dataset.message.replace("{time}", latestSnapshot.dataset.snapshotTime);
             }
-            const action = notice.querySelector("a, button");
+            action = notice.querySelector("a, button");
             if (action?.matches("a")) updateReturn(action, currentAddress());
             message = notice.firstChild.textContent.trim();
         }
         for (const detail of fragment.querySelectorAll("[data-retrospective-activity], [data-retrospective-estimate]")) {
-            detail.hidden = true;
+            detail.hidden = mode !== "updating";
         }
         pauseButton(fragment);
+        if (fragment.contains(focused) && focused.closest("[hidden]")) action?.focus({ preventScroll: true });
+        return message;
+    }
+
+    function showNotice(mode) {
+        const changed = connection !== mode;
+        connection = mode;
+        const message = displayNotice(mode);
         if (changed) announcement.textContent = message;
     }
 
     function failedRefresh() {
         failures += 1;
-        showNotice(failures <= delays.length && !completing ? "reconnecting" : "stopped");
+        showNotice(failures <= delays.length ? "reconnecting" : "stopped");
     }
 
     function announceSnapshot(next, restored) {
@@ -239,7 +252,21 @@
         announceSnapshot(next, restored);
     }
 
-    function finish(nextContent) {
+    function syncConfirmation(page) {
+        const current = document.querySelector(confirmSelector);
+        const next = page.querySelector(confirmSelector);
+        const heldFocus = document.activeElement === current;
+        if (next) {
+            if (current) current.parentElement.replaceWith(next.parentElement);
+            else announcement.before(next.parentElement);
+            updateReturn(next, currentAddress());
+        } else {
+            current?.parentElement.remove();
+        }
+        if (heldFocus) (next || content.querySelector("#calculation-heading"))?.focus({ preventScroll: true });
+    }
+
+    function finish(page, nextContent) {
         const next = nextContent.querySelector(progressSelector);
         const completion = next.dataset.completionAnnouncement;
         const left = window.scrollX;
@@ -248,8 +275,9 @@
         const href = document.activeElement.closest("a")?.href;
         content.replaceChildren(...nextContent.children);
         fragment = next;
+        syncConfirmation(page);
         const nextForm = content.querySelector(formSelector);
-        if (nextForm) enableStart(nextForm);
+        if (nextForm) updateStartVisibility(nextForm);
         if (heldFocus) {
             const link = Array.from(content.querySelectorAll("a")).find((item) => item.href === href);
             (link || next.querySelector("#calculation-heading"))?.focus({ preventScroll: true });
@@ -296,11 +324,12 @@
         const signal = controller.signal;
         request = controller;
         try {
-            if (!completing) {
+            if (latestSnapshot.dataset.state === "open") {
                 const page = await read(fragment.dataset.progressUrl, signal);
                 if (!page || signal.aborted) return;
                 const next = page.querySelector(progressSelector);
                 if (next?.dataset.state === "open") {
+                    latestSnapshot = next;
                     showSnapshot(next);
                     return;
                 }
@@ -308,12 +337,13 @@
                     failedRefresh();
                     return;
                 }
-                completing = true;
+                latestSnapshot = next;
+                failures = 0;
             }
             const page = await read(window.location.href, signal);
             if (!page || signal.aborted) return;
             const result = page.querySelector("[data-retrospective-content]");
-            if (result?.querySelector(progressSelector)?.dataset.state === "finished") finish(result);
+            if (result?.querySelector(progressSelector)?.dataset.state === "finished") finish(page, result);
             else failedRefresh();
         } catch {
             if (!signal.aborted) failedRefresh();
@@ -343,7 +373,7 @@
     content.addEventListener("click", (event) => {
         if (event.target.closest(pauseSelector)) {
             paused = !paused;
-            pauseButton(fragment);
+            displayNotice(paused ? "paused" : "updating");
             if (paused) suspend();
             else refreshNow();
         } else if (event.target.closest(refreshSelector)) {

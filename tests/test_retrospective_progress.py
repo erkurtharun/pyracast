@@ -2,6 +2,8 @@ from datetime import UTC, date, datetime, timedelta
 from uuid import uuid4
 
 import pytest
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 
 from pyracast.db import read_snapshot
 from pyracast.forecasts.models import CollectionJob, CollectionSchedule
@@ -151,6 +153,82 @@ def test_time_left_uses_recent_finishes_and_reachable_windows(
         finishes.append(finishes[-1] + timedelta(seconds=gap))
     intervals = tuple((NOW + start * MINUTE, NOW + end * MINUTE) for start, end in windows)
     assert time_left(NOW, remaining, tuple(finishes), intervals) == expected
+
+
+@pytest.mark.parametrize(("retry_seconds", "expected"), [(59, 1), (60, None), (600, None)])
+def test_time_left_requires_the_latest_retry_to_precede_the_predicted_finish(
+    retry_seconds: int, expected: int | None
+) -> None:
+    finishes = tuple(NOW - timedelta(seconds=30 * index) for index in range(10, -1, -1))
+    retry_at = NOW + timedelta(seconds=retry_seconds)
+    assert time_left(NOW, 2, finishes, (), latest_retry=retry_at) == expected
+
+
+@pytest.mark.django_db(transaction=True)
+def test_calculating_hides_time_left_when_a_retry_cannot_run_before_the_estimate(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, _, facts = retrospective_plant(monkeypatch)
+    request = start_retrospective(
+        system.admin,
+        system.region.pk,
+        DAY - 12 * DAY_STEP,
+        DAY,
+        TIMES[1:],
+        expected_facts=facts.pk,
+        now=NOW - 10 * MINUTE,
+    )
+    units = list(request.units.order_by("target_date"))
+    for index, unit in enumerate(units[:11]):
+        unit.status = "done"
+        unit.outcome = "computed"
+        unit.finished_at = NOW - timedelta(seconds=(10 - index) * 30)
+    request.units.bulk_update(units[:11], ["status", "outcome", "finished_at"])
+    request.units.filter(pk=units[11].pk).update(
+        status="running", lease_token=uuid4(), lease_expires_at=NOW + MINUTE
+    )
+    request.units.filter(pk=units[12].pk).update(status="retry", available_at=NOW + 10 * MINUTE)
+    with read_snapshot():
+        snapshot = run_snapshot(
+            system.region.pk, request.pk, now=NOW, all_results=False, reason=None, page=1
+        )
+    assert snapshot is not None
+    assert snapshot.state == "calculating"
+    assert snapshot.minutes_left is None
+
+
+@pytest.mark.django_db(transaction=True)
+def test_keys_saved_at_claim_do_not_trigger_the_estimator_finish_read(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, _, facts = retrospective_plant(monkeypatch)
+    request = start_retrospective(
+        system.admin,
+        system.region.pk,
+        DAY - 11 * DAY_STEP,
+        DAY,
+        TIMES[1:],
+        expected_facts=facts.pk,
+        now=NOW - MINUTE,
+    )
+    request.units.exclude(target_date=DAY).update(
+        status="done", outcome="already_there", finished_at=NOW
+    )
+    request.units.filter(target_date=DAY).update(
+        status="running", lease_token=uuid4(), lease_expires_at=NOW + MINUTE
+    )
+    with read_snapshot(), CaptureQueriesContext(connection) as queries:
+        snapshot = run_snapshot(
+            system.region.pk, request.pk, now=NOW, all_results=False, reason=None, page=1
+        )
+    assert snapshot is not None
+    assert snapshot.state == "calculating"
+    assert snapshot.progress.work_done == 11
+    assert snapshot.minutes_left is None
+    assert not any(
+        query["sql"].startswith('SELECT "method_forecasts_retrospectiveunit"."finished_at"')
+        for query in queries.captured_queries
+    )
 
 
 @pytest.mark.parametrize(

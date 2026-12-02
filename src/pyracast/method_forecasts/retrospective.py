@@ -57,6 +57,13 @@ class Period:
 
 
 @dataclass(frozen=True)
+class Selection:
+    plant: Plant
+    facts: PlantMethodFacts
+    period: Period | None
+
+
+@dataclass(frozen=True)
 class Slot:
     target_date: date
     slot_at: datetime
@@ -162,18 +169,16 @@ def issue_keys(plant: Plant) -> QuerySet[MethodIssue]:
     return MethodIssue.objects.filter(plant=plant, version=ForecastSeries.OPEN_BLEND_V2)
 
 
-def _held_keys(plant: Plant, first: date, last: date) -> dict[Slot, str]:
+def _held_keys(plant: Plant, first: date, last: date) -> set[Slot]:
     return {
-        Slot(day, update): origin
-        for day, update, origin in issue_keys(plant)
+        Slot(day, update)
+        for day, update in issue_keys(plant)
         .filter(target_date__range=(first, last))
-        .values_list("target_date", "slot_at", "origin")
+        .values_list("target_date", "slot_at")
     }
 
 
-def _new_unit(
-    request: RetrospectiveRequest, slot: Slot, held: dict[Slot, str]
-) -> RetrospectiveUnit:
+def _new_unit(request: RetrospectiveRequest, slot: Slot, held: set[Slot]) -> RetrospectiveUnit:
     unit = RetrospectiveUnit(
         request=request,
         target_date=slot.target_date,
@@ -292,12 +297,19 @@ class CalculationSummary:
 
 @dataclass(frozen=True)
 class RetrospectivePage:
-    period: Period | None
-    expected_facts: int | None
+    selection: Selection | None
     default_time: str | None
     default_days: tuple[date, date] | None
     open_request_id: int | None
     other_calculations: tuple[CalculationSummary, ...]
+
+    @property
+    def period(self) -> Period | None:
+        return self.selection.period if self.selection is not None else None
+
+    @property
+    def expected_facts(self) -> int | None:
+        return self.selection.facts.pk if self.selection is not None else None
 
 
 def _refused_keys(
@@ -317,8 +329,7 @@ def _default_selection(
     plant: Plant, period: Period, facts: PlantMethodFacts
 ) -> tuple[str, tuple[date, date]] | None:
     held = _held_keys(plant, period.first, period.last)
-    settled = {slot for slot, origin in held.items() if origin == MethodIssueOrigin.RETROSPECTIVE}
-    settled.update(_refused_keys(facts, period.first, period.last, permanent_only=True))
+    permanently_refused = _refused_keys(facts, period.first, period.last, permanent_only=True)
     zone = ZoneInfo(plant.region.timezone)
     days = (period.last - period.first).days + 1
     fallback = None
@@ -334,14 +345,14 @@ def _default_selection(
         last = period.last if days <= MAX_UNITS else max(slot.target_date for slot in missing)
         first = max(period.first, last - (MAX_UNITS - 1) * DAY)
         choice = (clock, (first, last))
-        if slots - settled:
+        if missing - permanently_refused:
             return choice
         if fallback is None:
             fallback = choice
     return fallback
 
 
-def _selection_plant(region_id: int) -> Plant | None:
+def selection_plant(region_id: int) -> Plant | None:
     return (
         Plant.objects.active()
         .filter(region_id=region_id)
@@ -350,11 +361,10 @@ def _selection_plant(region_id: int) -> Plant | None:
     )
 
 
-def selection_period(region_id: int, now: datetime) -> Period | None:
-    plant = _selection_plant(region_id)
+def read_selection(plant: Plant | None, now: datetime) -> Selection | None:
     if plant is None or (facts := latest_facts(plant)) is None:
         return None
-    return _period(plant, now, facts)
+    return Selection(plant, facts, _period(plant, now, facts))
 
 
 @dataclass(frozen=True)
@@ -365,16 +375,15 @@ class SelectionPreview:
 
 
 def selection_preview(
-    region_id: int, first: date, last: date, times: tuple[str, ...], now: datetime
+    selection: Selection, first: date, last: date, times: tuple[str, ...]
 ) -> SelectionPreview:
-    plant = _selection_plant(region_id)
-    if plant is None or (facts := latest_facts(plant)) is None:
-        raise DomainError(ErrorCode.DATE_OUT_OF_RANGE, field="first_day")
-    slots = set(_requested_slots(plant, _period(plant, now, facts), first, last, times))
+    slots = set(_requested_slots(selection.plant, selection.period, first, last, times))
     if not slots:
         return SelectionPreview(0, 0, 0)
-    missing = slots.difference(_held_keys(plant, first, last))
-    refused = _refused_keys(facts, first, last, permanent_only=False) if missing else set()
+    missing = slots - _held_keys(selection.plant, first, last)
+    refused = (
+        _refused_keys(selection.facts, first, last, permanent_only=False) if missing else set()
+    )
     return SelectionPreview(len(missing), len(slots) - len(missing), len(missing & refused))
 
 
@@ -458,24 +467,22 @@ def has_requests(plant: Plant) -> bool:
 def retrospective_page(
     region_id: int, now: datetime, *, shown: int | None = None
 ) -> RetrospectivePage | None:
-    plant = _selection_plant(region_id)
+    plant = selection_plant(region_id)
     if plant is None:
         return None
-    facts = latest_facts(plant)
-    period = _period(plant, now, facts) if facts is not None else None
+    selection = read_selection(plant, now)
     requests = _requests(region_id)
     open_id = requests.filter(status=RequestStatus.OPEN).values_list("pk", flat=True).first()
     other = requests.exclude(pk=shown) if shown is not None else requests
     recent = list(_with_counts(other.filter(pk__in=other.values("pk")[:10])))
     clocks = _clocks([request.pk for request in recent], ZoneInfo(plant.region.timezone))
     default = (
-        _default_selection(plant, period, facts)
-        if facts is not None and period is not None and open_id is None
+        _default_selection(plant, selection.period, selection.facts)
+        if selection is not None and selection.period is not None and open_id is None
         else None
     )
     return RetrospectivePage(
-        period,
-        facts.pk if facts is not None else None,
+        selection,
         default[0] if default is not None else None,
         default[1] if default is not None else None,
         open_id,

@@ -3377,17 +3377,25 @@ msgstr "Arka planda sürer; sayfayı kapatabilirsiniz."
 msgid "Finished %(time)s · took %(duration)s"
 msgstr "Bitti: %(time)s · %(duration)s sürdü"
 
+msgid "Finished %(time)s"
+msgstr "Bitti: %(time)s"
+
 msgid "All results (%(count)s)"
 msgstr "Tüm sonuçlar (%(count)s)"
 
 msgid "Hide list"
 msgstr "Listeyi kapat"
 
-msgid "Show %(count)s more date ranges"
-msgstr "%(count)s tarih aralığı daha göster"
+msgid "Show %(count)s more date range"
+msgid_plural "Show %(count)s more date ranges"
+msgstr[0] "%(count)s tarih aralığı daha göster"
+msgstr[1] "%(count)s tarih aralığı daha göster"
 
 msgid "Other calculations"
 msgstr "Diğer hesaplamalar"
+
+msgid "New calculation"
+msgstr "Yeni hesaplama"
 
 msgid "Open the running calculation"
 msgstr "Süren hesaplamayı aç"
@@ -3471,6 +3479,9 @@ msgstr "Hesaplanamayan %(failed)s"
 msgid "Paused"
 msgstr "Ara verildi"
 
+msgid "Updates paused. Last updated %(time)s."
+msgstr "Güncellemeler durduruldu. Son güncelleme %(time)s."
+
 msgid "Progress is updating again."
 msgstr "İlerleme yeniden güncelleniyor."
 
@@ -3482,6 +3493,3 @@ msgstr "Yenile"
 
 msgid "Sign in"
 msgstr "Giriş yap"
-
-msgid "Started by %(user)s"
-msgstr "Başlatan: %(user)s"

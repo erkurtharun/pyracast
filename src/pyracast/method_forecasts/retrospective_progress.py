@@ -105,6 +105,8 @@ def time_left(
     remaining: int,
     finishes: tuple[datetime, ...],
     windows: tuple[tuple[datetime, datetime], ...],
+    *,
+    latest_retry: datetime | None = None,
 ) -> int | None:
     gaps = [
         gap.total_seconds()
@@ -120,6 +122,8 @@ def time_left(
         if last > now:
             end += last - max(now, first)
     duration = end - now
+    if latest_retry is not None and latest_retry >= end:
+        return None
     return rounded_minutes(duration) if duration <= DAY else None
 
 
@@ -189,19 +193,13 @@ def _run_state(
         if request_id != request.pk:
             return RunState.QUEUED, None
         return RunState.WAITING, Occurrence(day, _clock(slot, zone))
-    if progress.completed < progress.total and not (
-        request.units.exclude(status=UnitStatus.DONE)
-        .exclude(status=UnitStatus.RETRY, available_at__gt=now)
-        .exists()
-    ):
-        return RunState.WAITING_RETRY, None
-    return RunState.WAITING, None
+    return RunState.WAITING_RETRY, None
 
 
 def _estimate(
     request: RetrospectiveRequest, progress: RequestProgress, state: RunState, now: datetime
 ) -> int | None:
-    if progress.completed < MIN_GAPS + 1:
+    if progress.computed + progress.not_computed_count < MIN_GAPS + 1:
         return None
     if state != RunState.CALCULATING and not (
         state == RunState.PAUSED and in_update_window(now) and not live_work_open(now)
@@ -214,7 +212,19 @@ def _estimate(
         .values_list("finished_at", flat=True)[: FINISH_GAPS + 1]
     )
     finishes = cast("tuple[datetime, ...]", tuple(reversed(list(newest))))
-    return time_left(now, progress.total - progress.completed, finishes, update_windows(now, DAY))
+    latest_retry = (
+        request.units.filter(status=UnitStatus.RETRY)
+        .order_by("-available_at")
+        .values_list("available_at", flat=True)
+        .first()
+    )
+    return time_left(
+        now,
+        progress.total - progress.completed,
+        finishes,
+        update_windows(now, DAY),
+        latest_retry=latest_retry,
+    )
 
 
 def _result_state(outcome: str, lease_expires_at: datetime | None, now: datetime) -> str:

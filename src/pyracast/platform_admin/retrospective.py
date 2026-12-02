@@ -18,7 +18,12 @@ from pyracast.background.retry_policy import RETROSPECTIVE_UNIT
 from pyracast.db import read_snapshot
 from pyracast.errors import DomainError, ErrorCode
 from pyracast.method_forecasts import retrospective as selections
-from pyracast.method_forecasts.retrospective import Period, RetrospectivePage, start_retrospective
+from pyracast.method_forecasts.retrospective import (
+    Period,
+    RetrospectivePage,
+    Selection,
+    start_retrospective,
+)
 from pyracast.method_forecasts.retrospective_progress import (
     RunSnapshot,
     RunState,
@@ -250,6 +255,11 @@ def _progress_context(
         return {}
     progress = result.progress
     page = result.pagination
+    list_page = (
+        page.number
+        if page is not None
+        else (max(1, _number(query, "page", 1)) if query.get("all") == "1" else None)
+    )
     reason = query.get("reason")
     url = _page_url(region_id)
     fragment_url = reverse("admin:workspace_retrospective_progress", args=(region_id,))
@@ -260,11 +270,13 @@ def _progress_context(
         "activity": _run_line(result),
         "time_left": _duration(result.minutes_left) if result.minutes_left is not None else "",
         "elapsed": (
-            _duration(int((progress.finished_at - progress.created_at).total_seconds() // 60))
-            if progress.finished_at is not None
+            _duration(
+                max(1, int((progress.finished_at - progress.created_at).total_seconds() // 60))
+            )
+            if progress.finished_at is not None and progress.work_total
             else ""
         ),
-        "progress_url": _run_url(fragment_url, progress.id, reason=reason),
+        "progress_url": _run_url(fragment_url, progress.id, reason=reason, page=list_page),
         "all_results_url": _run_url(
             url, progress.id, reason=reason, page=1 if page is None else None
         ),
@@ -272,7 +284,7 @@ def _progress_context(
             {
                 "group": group,
                 "label": _reason(group.reason),
-                "more_url": _run_url(url, progress.id, reason=group.reason),
+                "more_url": _run_url(url, progress.id, reason=group.reason, page=list_page),
             }
             for group in result.failures
         ],
@@ -296,23 +308,32 @@ def _progress_context(
     }
 
 
-def _form(request: HttpRequest, overview: RetrospectivePage | None) -> RetrospectiveForm | None:
-    if overview is None or overview.period is None:
-        return None
-    period = overview.period
+def _page_form(
+    request: HttpRequest, overview: RetrospectivePage | None
+) -> tuple[RetrospectiveForm | None, dict[str, str]]:
+    if overview is None or (selection := overview.selection) is None or selection.period is None:
+        return None, {}
+    period = selection.period
     if overview.default_time is None or overview.default_days is None:
-        return None
+        return None, {}
     initial = initial_choices(request.GET, period, overview.default_time, overview.default_days)
     initial["expected_facts"] = overview.expected_facts
-    return RetrospectiveForm(form_data(request), period=period, initial=initial)
+    data = form_data(request)
+    form = RetrospectiveForm(data, period=period, initial=initial)
+    if data is None:
+        data = QueryDict(mutable=True)
+        for name in ("first_day", "last_day"):
+            data[name] = str(initial[name])
+        data.setlist("times", cast("list[str]", initial["times"]))
+    return form, _preview_context(RetrospectiveForm(data, period=period, preview=True), selection)
 
 
-def _preview_context(form: RetrospectiveForm, region_id: int, now: datetime) -> dict[str, str]:
+def _preview_context(form: RetrospectiveForm, selection: Selection) -> dict[str, str]:
     if not form.is_valid():
         return {"size_state": "invalid", "size_line": str(next(iter(form.errors.values()))[0])}
     values = form.cleaned_data
     size = selections.selection_preview(
-        region_id, values["first_day"], values["last_day"], form.chosen_times(), now
+        selection, values["first_day"], values["last_day"], form.chosen_times()
     )
     if not size.to_calculate:
         if size.saved:
@@ -330,16 +351,6 @@ def _preview_context(form: RetrospectiveForm, region_id: int, now: datetime) -> 
     duration = _duration(rounded_minutes(timedelta(seconds=30 * size.to_calculate)))
     parts.append(_("about %(duration)s; live work can extend this.") % {"duration": duration})
     return {"size_state": "work", "size_line": " · ".join(parts)}
-
-
-def _initial_preview(form: RetrospectiveForm, region_id: int, now: datetime) -> dict[str, str]:
-    data = QueryDict(mutable=True)
-    for name in ("first_day", "last_day"):
-        data[name] = str(form.initial[name])
-    data.setlist("times", cast("list[str]", form.initial["times"]))
-    return _preview_context(
-        RetrospectiveForm(data, period=form.period, preview=True), region_id, now
-    )
 
 
 def _start(request: HttpRequest, region_id: int, form: RetrospectiveForm) -> HttpResponse:
@@ -403,10 +414,7 @@ def retrospective(request: HttpRequest, region_id: int, *, site: PlatformAdminSi
         result = _result(region_id, request.GET, now, allow_results=True)
         shown = result.progress.id if result is not None else None
         overview = selections.retrospective_page(region_id, now, shown=shown)
-        form = _form(request, overview)
-        preview = (
-            _initial_preview(form, region_id, now) if form is not None and not form.is_bound else {}
-        )
+        form, preview = _page_form(request, overview)
 
     open_id = overview.open_request_id if overview is not None else None
     if request.method == "POST":
@@ -468,13 +476,13 @@ def retrospective_preview(request: HttpRequest, region_id: int) -> HttpResponse:
     now = timezone.now()
     with read_snapshot():
         get_object_or_404(Region.objects.active(), pk=region_id)
-        period = selections.selection_period(region_id, now)
+        selection = selections.read_selection(selections.selection_plant(region_id), now)
         context: dict[str, Any] = {}
-        if period is not None:
+        if selection is not None and (period := selection.period) is not None:
             form = RetrospectiveForm(request.GET, period=period, preview=True)
             whole, show_whole = _whole_period(request.GET, form)
             context = {
-                **_preview_context(form, region_id, now),
+                **_preview_context(form, selection),
                 "period": period,
                 "whole_period_url": _page_url(region_id) + whole,
                 "show_whole_period": show_whole,

@@ -15,10 +15,10 @@ to use live issues.
   units in one transaction. The caller supplies the facts revision it reviewed.
 - `dispatch_retrospective` reserves a due unit during the dispatcher cycle. The
   `compute_retrospective_unit` actor calls `deliver_retrospective_unit` to claim and compute it.
-- `retrospective_page` reads the period, facts revision, default selection and other requests.
+- `retrospective_page` reads the selection, default dates and time, and other requests.
   `run_snapshot` reads a selected run's state, counts, reference times and failure ranges.
-  `selection_preview` counts work and saved keys using the same selection as the start.
-  Each console request reads from one read-only snapshot.
+  The page and preview each read the plant, latest facts and period once in a read-only snapshot.
+  `selection_preview` uses that selection to count work and saved keys by the start's key rules.
 - An active platform administrator can run
   `pyracast forecast_method_status --username USER --plant-id ID --retrospective trial --from YYYY-MM-DD --to YYYY-MM-DD`.
   Use `stored` to replay saved issues and verify input digests, or to read a finished unit's
@@ -76,27 +76,38 @@ when applicable. The page lists up to ten other calculations.
 The card shows one state at the sampled time. A finished request takes precedence, followed by a
 unit with a valid lease, plant approval, live work, another request with a lease or the first due
 unit, and a retry due later. Waiting can show the next due unit. The bar counts work completed
-and excludes keys saved at creation. The card estimates time left from recent finishes when
-the run is calculating or paused in a protected update window without other live work.
+and excludes keys saved at creation. The card estimates time left from recent calculated and
+refused finishes when the run is calculating or paused in a protected update window without other
+live work. A retry of this run scheduled at or after the estimated finish hides the estimate.
+Runs with work show at least one minute of elapsed time. Runs saved in full at creation show the
+finish time alone.
 Displayed reference times come from the stored slots in the plant's current time zone.
 
 Failures appear by reason, with consecutive dates combined at each reference time. The page
 can expand one reason's ranges and open the full results list, 50 newest-first rows per page.
-The refresh fragment contains the card and failures.
+Expanding a reason keeps the list open at its current page. The refresh fragment carries that list
+state in its links and reads only the card and failures.
 
 When there is work left and no run is open, the form selects the whole period at the default
-reference time, or the newest range that fits the cap and ends on a day with work left. The latest
-unsettled reference time is preferred, with the latest time that has work left as a fallback.
-The read-only preview updates the size as dates and times change. It shows work, saved keys and
-previous refusals. The confirmed start revalidates the selection and facts revision. The address
-keeps the selection through language changes, confirmation and a busy response.
+reference time, or the newest range that fits the cap and ends on a day with a missing key. The
+default is the latest time with a key that is neither held nor permanently refused under the same
+facts. If every missing key was permanently refused, the latest time with a missing key is selected.
+Changing a date or time clears the stable size status and disables Start until the preview settles.
+The preview updates that same status element with work, saved keys and previous refusals. If it
+fails, the empty status stays and Start is available. The confirmed start revalidates the selection
+and facts revision, and a refused submission keeps the selection preview. The address keeps the
+selection through language changes, confirmation and a busy response.
 
-The open card refreshes every ten seconds while visible and can pause updates. Announcements
-cover sustained state changes, progress milestones, coalesced failures and update status.
-When a refresh fails, the counts and failures stay visible while the card tries to reconnect.
-After three automatic retries it offers a manual refresh. An expired proof or closed session
-stops updates and links back through the appropriate sign-in step. Completion updates the
-results, form and history in place.
+The open card refreshes every ten seconds while visible. Pausing shows the last update time in
+place of the activity, estimate or reconnecting line. Resuming fetches at once. Announcements cover
+sustained state changes, progress milestones, coalesced failures and update loss and recovery.
+The counts and failures stay visible after a failed refresh. Requests retry after 20, 40 and
+80 seconds, or immediately when the connection or tab visibility returns. After three automatic
+retries the card offers a manual refresh. An expired proof or closed session stops updates and
+links back through the appropriate sign-in step.
+
+A finished fragment starts a fresh retry sequence for the full page. When that read succeeds,
+the console updates the results, form, history and authenticator notice in place.
 
 ## Failure paths
 

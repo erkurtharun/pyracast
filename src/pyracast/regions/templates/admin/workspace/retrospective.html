@@ -32,11 +32,12 @@
           {% include "admin/workspace/work_pager.html" with page=snapshot.pagination links=result_links label=progress_label only %}
         </section>
       {% else %}
-        <p><a class="btn btn--quiet" href="{{ all_results_url }}">{% blocktranslate with count=progress.total %}All results ({{ count }}){% endblocktranslate %}</a></p>
+        <p class="retrospective-results-toggle"><a class="btn btn--quiet" href="{{ all_results_url }}">{% blocktranslate with count=progress.total %}All results ({{ count }}){% endblocktranslate %}</a></p>
       {% endif %}
     {% endif %}
     {% if form %}
-      <section class="panel panel--narrow">
+      <section class="panel panel--narrow"{% if progress %} aria-labelledby="new-calculation"{% endif %}>
+        {% if progress %}<h2 id="new-calculation">{% translate "New calculation" %}</h2>{% endif %}
         <form class="form" method="post" data-retrospective-form data-preview-url="{% url 'admin:workspace_retrospective_preview' region.pk %}" data-max-units="{{ max_units|unlocalize }}">
           {% csrf_token %}
           {% if form.errors %}
@@ -67,15 +68,15 @@
       {% endif %}
     {% endif %}
     {% if other_calculations %}
-      <section class="panel" aria-labelledby="other-calculations">
+      <section class="panel retrospective-history" aria-labelledby="other-calculations">
         <h2 id="other-calculations">{% translate "Other calculations" %}</h2>
         <ul class="rows">
           {% for item in other_calculations %}
             {% with run=item.progress %}
               <li class="row row--block">
-                <a class="btn btn--quiet" href="?request={{ run.id|unlocalize }}">{{ run.first_day|date:"j M Y" }}{% if run.first_day != run.last_day %} – {{ run.last_day|date:"j M Y" }}{% endif %}{% if item.clocks %} · {{ item.clocks|join:", " }}{% endif %} · {{ run.created_at|date:"j M Y H:i T" }}</a>
+                <a class="text-link" href="?request={{ run.id|unlocalize }}">{{ run.first_day|date:"j M Y" }}{% if run.first_day != run.last_day %} – {{ run.last_day|date:"j M Y" }}{% endif %}{% if item.clocks %} · {{ item.clocks|join:", " }}{% endif %}</a>
                 <p class="row-meta">{% if run.status == "open" %}{% translate "In progress" %}{% else %}{% translate "Finished" %}{% endif %} · {% translate "Calculated" context "calculation count" %} {{ run.computed }}{% if run.already_there %} · {% translate "Already saved" context "calculation count" %} {{ run.already_there }}{% endif %}{% if run.not_computed_count %} · {% translate "Not calculated" context "calculation count" %} {{ run.not_computed_count }}{% endif %}</p>
-                <p class="row-meta">{% blocktranslate with user=run.actor_name %}Started by {{ user }}{% endblocktranslate %}</p>
+                <p class="row-meta">{% blocktranslate with user=run.actor_name time=run.created_at|date:"j M Y H:i T" %}Started by {{ user }} · {{ time }}{% endblocktranslate %}</p>
               </li>
             {% endwith %}
           {% endfor %}

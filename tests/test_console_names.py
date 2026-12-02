@@ -616,9 +616,10 @@ CATALOGUE: dict[str | tuple[str, str], str] = {
         "Arka planda sürer; sayfay\u0131 kapatabilirsiniz."
     ),
     "Finished %(time)s · took %(duration)s": "Bitti: %(time)s · %(duration)s sürdü",
+    "Finished %(time)s": "Bitti: %(time)s",
     "All results (%(count)s)": "Tüm sonuçlar (%(count)s)",
     "Hide list": "Listeyi kapat",
-    "Show %(count)s more date ranges": "%(count)s tarih aral\u0131ğ\u0131 daha göster",
+    "Show %(count)s more date range": "%(count)s tarih aral\u0131ğ\u0131 daha göster",
     "Other calculations": "Diğer hesaplamalar",
     "Open the running calculation": "Süren hesaplamay\u0131 aç",
     "Pause updates": "Güncellemeyi durdur",
@@ -660,7 +661,10 @@ CATALOGUE: dict[str | tuple[str, str], str] = {
     "Queued": "S\u0131rada",
     "Refresh": "Yenile",
     "Sign in": "Giriş yap",
-    "Started by %(user)s": "Başlatan: %(user)s",
+    "New calculation": "Yeni hesaplama",
+    "Updates paused. Last updated %(time)s.": (
+        "Güncellemeler durduruldu. Son güncelleme %(time)s."
+    ),
     "Past-day calculation": "Geriye dönük hesap",
     "Whole period (%(first)s \u2013 %(last)s)": "Tüm dönem (%(first)s \u2013 %(last)s)",
     "No days left to calculate.": "Hesaplanacak gün kalmad\u0131.",
@@ -783,3 +787,10 @@ def test_the_console_catalogue_translates_the_calculation_day_limit(days: int) -
             ngettext(singular, "With these times, choose up to %(days)s days.", days)
             == (CATALOGUE[singular])
         )
+
+
+@pytest.mark.parametrize("count", [1, 2])
+def test_the_console_catalogue_translates_the_hidden_range_count(count: int) -> None:
+    singular = "Show %(count)s more date range"
+    with translation.override("tr"):
+        assert ngettext(singular, "Show %(count)s more date ranges", count) == CATALOGUE[singular]
