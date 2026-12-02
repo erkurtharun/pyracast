@@ -52,7 +52,7 @@ def method_email(
     monkeypatch: pytest.MonkeyPatch,
 ) -> tuple[System, Plant, NotificationDelivery, PlantMethodFacts]:
     system, plant, delivery = report_delivery(monkeypatch)
-    return system, plant, delivery, enroll(system, plant, monkeypatch)
+    return system, plant, delivery, enroll(system, plant, monkeypatch, at=NOW)
 
 
 def enroll_reminder(
@@ -96,6 +96,7 @@ def issue(
     mode: str = "paid",
     status: str = "issued",
     continuous_daylight: bool = False,
+    cutoff_at: datetime | None = None,
 ) -> MethodIssue:
     start, end = local_day_bounds(day, "Europe/Istanbul")
     daylight_start = start if continuous_daylight else start + 9 * HOUR
@@ -138,7 +139,7 @@ def issue(
         target_date=day,
         slot_at=slot,
         issued_at=slot + delay,
-        cutoff_at=start + 16 * HOUR,
+        cutoff_at=cutoff_at if cutoff_at is not None else start + 16 * HOUR,
         version=METHOD,
         mode=mode,
         status=status,

@@ -57,8 +57,8 @@ def test_redelivery_while_the_slot_is_running_keeps_one_set_of_issues(
             finish.set()
         first.result(timeout=5)
     job.refresh_from_db()
-    assert (len(inputs), job.attempts, job.status) == (1, 1, "succeeded")
-    assert MethodIssue.objects.filter(plant=plant).count() == 2
+    assert (len(inputs), job.attempts, job.status) == (2, 1, "succeeded")
+    assert MethodIssue.objects.filter(plant=plant).count() == 3
 
 
 def test_a_delivery_that_lost_its_lease_cannot_write_issues(
@@ -172,4 +172,4 @@ def test_an_interrupted_final_attempt_is_closed_without_a_sixth_attempt(
 
     assert (settled.status, settled.attempts, settled.lease_token) == ("failed", 5, None)
     assert not recorded
-    assert list(MethodIssue.objects.values_list("status", flat=True)) == ["attempts_exhausted"] * 2
+    assert list(MethodIssue.objects.values_list("status", flat=True)) == ["attempts_exhausted"] * 3

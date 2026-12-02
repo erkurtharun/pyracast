@@ -7,7 +7,6 @@ from zoneinfo import ZoneInfo
 from django.core.management.base import CommandError
 from django.utils import timezone
 
-from pyracast.forecast_method.contract import PlantFacts, Site
 from pyracast.openmeteo.access import Mode
 from pyracast.plants.models import (
     MethodIssue,
@@ -18,7 +17,7 @@ from pyracast.plants.models import (
 )
 from pyracast.plants.published_series import published_series_by_day
 
-from .inputs import WeatherSite, dated_facts, prepare
+from .inputs import WeatherSite, plant_facts_from_recorded_site, prepare
 from .models import MethodSlotJob, RetrospectiveUnit, UnitStatus
 from .retrospective import Slot, issue_keys, latest_facts
 from .retrospective_runtime import compute_retrospective
@@ -79,27 +78,26 @@ def status(plant: Plant, limit: int) -> dict[str, object]:
 def export_inputs(
     plant: Plant, slot: datetime, *, origin: MethodIssueOrigin = MethodIssueOrigin.LIVE
 ) -> dict[str, object]:
-    rows = list(
+    rows = (
         MethodIssue.objects.filter(
             plant=plant, slot_at=slot, origin=origin, inputs__has_key="as_of"
         )
         .select_related("facts")
-        .order_by("version", "target_date")
+        .order_by("target_date", "version")
     )
-    if not rows:
+    groups: dict[tuple[str, ...], list[MethodIssue]] = {}
+    for row in rows:
+        groups.setdefault(tuple(row.inputs.get("target_days", ())), []).append(row)
+    if not groups:
         raise CommandError("No replayable inputs were recorded for this slot.", returncode=2)
-    return _replay(rows)
+    calls = [_replay(group) for group in groups.values()]
+    return {"digests_equal": all(call["digests_equal"] for call in calls), "calls": calls}
 
 
 def _replay(rows: Sequence[MethodIssue]) -> dict[str, object]:
     row = rows[0]
     stored = row.inputs
-    site = stored["site"]
-    facts = PlantFacts(
-        Site(site["latitude"], site["longitude"], row.facts.altitude_m),
-        site["timezone"],
-        dated_facts(row.facts),
-    )
+    facts = plant_facts_from_recorded_site(stored["site"], row.facts)
     replay = prepare(
         WeatherSite(facts, row.facts, row.slot_at, Mode(row.mode)),
         datetime.fromisoformat(stored["as_of"]),
@@ -116,6 +114,7 @@ def _replay(rows: Sequence[MethodIssue]) -> dict[str, object]:
         ),
     )
     return {
+        "target_days": replay.inputs.target_days,
         "inputs": asdict(replay.inputs),
         "digests_equal": all(
             all(

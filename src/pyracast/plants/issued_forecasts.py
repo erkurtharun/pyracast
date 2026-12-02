@@ -25,6 +25,9 @@ if TYPE_CHECKING:
     from django_stubs_ext import WithAnnotations
 
 
+ISSUE_STALE_AFTER = timedelta(days=1, minutes=15)
+
+
 @dataclass(frozen=True, slots=True)
 class Issued:
     issue: MethodIssue
@@ -159,4 +162,4 @@ def retrospective_days(
 
 
 def issue_is_stale(issue: MethodIssue, now: datetime) -> bool:
-    return min(now, issue.cutoff_at) - issue.issued_at > timedelta(days=1)
+    return now - issue.issued_at > ISSUE_STALE_AFTER

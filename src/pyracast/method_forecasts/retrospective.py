@@ -7,7 +7,7 @@ from zoneinfo import ZoneInfo
 from django.contrib.auth.models import User
 from django.core.paginator import Page, Paginator
 from django.db import IntegrityError, transaction
-from django.db.models import Case, Count, Q, QuerySet, When
+from django.db.models import Case, Count, F, Q, QuerySet, When
 
 from pyracast.accounts.authorization import require_platform_admin
 from pyracast.db import violated_constraint
@@ -89,7 +89,10 @@ def _period(plant: Plant, now: datetime, facts: PlantMethodFacts) -> Period | No
     boundary = facts.recorded_at if first_job is None else first_job
     first_issue = (
         MethodIssue.objects.filter(
-            plant=plant, origin=MethodIssueOrigin.LIVE, status=MethodIssueStatus.ISSUED
+            plant=plant,
+            origin=MethodIssueOrigin.LIVE,
+            status=MethodIssueStatus.ISSUED,
+            issued_at__lt=F("cutoff_at"),
         )
         .order_by("target_date")
         .values_list("target_date", flat=True)

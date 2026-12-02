@@ -2,7 +2,9 @@
 
 The dispatcher's `notifications` phase turns each enabled plant reminder schedule into one durable
 `NotificationDelivery` per local slot, pinning binding, recipients and language, and publishes ready
-rows to the `notifications` queue. The mailer worker waits briefly for the slot's forecast updates,
+rows to the `notifications` queue. The mailer worker waits for the slot's forecast update, including
+its same-day calculation, up to the preparation deadline. If that calculation fails, the mailer
+uses the newest eligible earlier issue for today. It then
 freezes one rendered message, rechecks authority after opening the mail connection and sends one
 message whose To, Cc and Bcc follow the schedule's mode and each recipient's placement, decided at the
 transmit marker; the outcome is shown in the plant's "Forecast email history". The mail lists tomorrow

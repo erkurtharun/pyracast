@@ -1,7 +1,7 @@
 from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import date, datetime
-from typing import Literal, cast
+from typing import Literal, TypedDict, cast
 
 from django.db.models import QuerySet
 
@@ -28,8 +28,9 @@ from .assemble import (
     history_digest,
     horizons,
     meter_digest,
+    slot_day,
 )
-from .gate import DAY, HOUR, cycle_at, history_candidates
+from .gate import HOUR, cycle_at, history_candidates
 
 
 @dataclass(frozen=True)
@@ -59,6 +60,20 @@ def dated_facts(row: PlantMethodFacts) -> tuple[DatedFacts, ...]:
             datetime.fromisoformat(item["first_day"]).date(), item["dc_mw"], item["export_limit_mw"]
         )
         for item in row.facts
+    )
+
+
+class RecordedSite(TypedDict):
+    latitude: float
+    longitude: float
+    timezone: str
+
+
+def plant_facts_from_recorded_site(site: RecordedSite, facts: PlantMethodFacts) -> PlantFacts:
+    return PlantFacts(
+        Site(site["latitude"], site["longitude"], facts.altitude_m),
+        site["timezone"],
+        dated_facts(facts),
     )
 
 
@@ -130,8 +145,7 @@ def prepare(
     plant, slot = site.plant, site.slot
     first = site.facts.history_from
     start, _ = local_day_bounds(first, plant.timezone)
-    slot_day = horizons(slot, plant.timezone)[0] - DAY
-    meter_start, meter_end = local_day_bounds(slot_day, plant.timezone)
+    meter_start, meter_end = local_day_bounds(slot_day(slot, plant.timezone), plant.timezone)
     rows, dropped = select_plant_meter(
         site.facts.plant,
         start,

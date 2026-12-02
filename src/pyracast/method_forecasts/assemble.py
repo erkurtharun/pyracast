@@ -1,8 +1,9 @@
 import hashlib
 import json
-from collections.abc import Iterable, Iterator
-from dataclasses import asdict, dataclass
+from collections.abc import Callable, Iterable, Iterator
+from dataclasses import dataclass
 from datetime import UTC, date, datetime, time
+from functools import cache, partial
 from typing import Literal
 from zoneinfo import ZoneInfo
 
@@ -39,8 +40,12 @@ class StoredWeather:
     elevation_m: float
 
 
+def slot_day(slot: datetime, zone: str) -> date:
+    return slot.astimezone(ZoneInfo(zone)).date()
+
+
 def horizons(slot: datetime, zone: str) -> tuple[date, date]:
-    today = slot.astimezone(ZoneInfo(zone)).date()
+    today = slot_day(slot, zone)
     return today + DAY, today + 2 * DAY
 
 
@@ -58,6 +63,11 @@ def daylight_starts(site: Site, starts: tuple[datetime, ...]) -> frozenset[datet
     return frozenset(
         start for start, sun_up in zip(starts, daylight_hours(site, epochs), strict=True) if sun_up
     )
+
+
+def _daylight_check(site: Site, starts: tuple[datetime, ...]) -> Callable[[datetime], bool]:
+    daytime = cache(partial(daylight_starts, site, starts))
+    return lambda start: start in daytime()
 
 
 def _hours(row: StoredWeather, starts: tuple[datetime, ...]) -> tuple[WeatherHour, ...]:
@@ -93,13 +103,13 @@ class WeatherIndex:
         day: date,
         candidates: Iterable[datetime],
         starts: tuple[datetime, ...],
-        sun_up: frozenset[datetime],
+        is_daylight: Callable[[datetime], bool],
     ) -> tuple[MemberRun, StoredWeather] | None:
         for run in candidates:
             row = self.named.get((member, run))
             if row is not None:
                 hours = _hours(row, starts)
-                if all(_complete(hour) for hour in hours if hour.start in sun_up):
+                if all(not is_daylight(hour.start) for hour in hours if not _complete(hour)):
                     return MemberRun(member, day, run, "single_run", hours), row
         return None
 
@@ -132,7 +142,9 @@ def target_rows(
         starts = hours_on(day, zone)
         sun_up = daylight_starts(site, starts)
         for member in Member:
-            run = index.named_run(member, day, target_candidates(member, slot, day), starts, sun_up)
+            run = index.named_run(
+                member, day, target_candidates(member, slot, day), starts, sun_up.__contains__
+            )
             if run is not None:
                 yield run
 
@@ -144,19 +156,15 @@ def select_targets(
 
 
 def _history(
-    plant: PlantFacts, slot: datetime, first: date, tomorrow: date, index: WeatherIndex
+    plant: PlantFacts, slot: datetime, first: date, end: date, lead_day: date, index: WeatherIndex
 ) -> Iterator[MemberRun]:
-    for offset in range((tomorrow - first).days):
+    for offset in range((end - first).days):
         day = first + offset * DAY
         starts = hours_on(day, plant.timezone)
-        candidates = {member: history_candidates(member, slot, day, tomorrow) for member in Member}
-        sun_up = (
-            daylight_starts(plant.site, starts)
-            if any((member, run) in index.named for member in Member for run in candidates[member])
-            else frozenset()
-        )
+        candidates = {member: history_candidates(member, slot, day, lead_day) for member in Member}
+        is_daylight = _daylight_check(plant.site, starts)
         for member in Member:
-            named = index.named_run(member, day, candidates[member], starts, sun_up)
+            named = index.named_run(member, day, candidates[member], starts, is_daylight)
             run = named[0] if named is not None else index.fixed_run(member, day, starts)
             if run is not None:
                 yield run
@@ -180,7 +188,7 @@ def assemble(
         slot,
         days,
         tuple(run for run, _ in target_rows(plant.site, plant.timezone, slot, days, index)),
-        tuple(_history(plant, slot, first, live_days[0], index)),
+        tuple(_history(plant, slot, first, days[0], live_days[0], index)),
         tuple(sorted(meter, key=lambda hour: hour.start)),
     )
 
@@ -200,8 +208,8 @@ def _digest(value: object) -> str:
 
 
 def history_digest(history: tuple[MemberRun, ...]) -> str:
-    return _digest([asdict(run) for run in history])
+    return _digest([vars(run) | {"hours": [vars(hour) for hour in run.hours]} for run in history])
 
 
 def meter_digest(meter: tuple[MeterHour, ...]) -> str:
-    return _digest([asdict(hour) for hour in meter])
+    return _digest([vars(hour) for hour in meter])

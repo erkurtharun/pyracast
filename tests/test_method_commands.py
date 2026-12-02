@@ -1,5 +1,6 @@
 import json
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import asdict
 from datetime import UTC, date, datetime, time, timedelta
 from io import StringIO
 from threading import Event
@@ -118,12 +119,14 @@ def test_status_replays_the_same_inputs_after_another_run_is_stored(
     monkeypatch: pytest.MonkeyPatch, settings: LazySettings
 ) -> None:
     from pyracast.hosted_weather.models import HostedRun
+    from pyracast.method_forecasts.assemble import canonical_json
     from pyracast.method_forecasts.runtime import deliver_method_issue
+    from pyracast.plants.models import MethodIssue
 
     system, plant = neutral_plant(monkeypatch)
     enroll(system, plant, monkeypatch)
     recorded_access(monkeypatch, settings)
-    fake_version(monkeypatch)
+    received = fake_version(monkeypatch)
     weather_transport(monkeypatch)
     monkeypatch.setattr(timezone, "now", lambda: SLOT)
     job = pending_slot(plant)
@@ -135,9 +138,36 @@ def test_status_replays_the_same_inputs_after_another_run_is_stored(
     report = json.loads(output.getvalue())
     assert report["facts_revision"] == 1
     assert report["slots"][0]["attempts"] == 1
+    assert len(report["slots"][0]["issues"]) == 3
     assert {row["status"] for row in report["slots"][0]["issues"]} == {"issued"}
     assert {row["origin"] for row in report["slots"][0]["issues"]} == {"live"}
 
+    day = SLOT.date()
+    target_days = [[day.isoformat()], [(day + timedelta(days=i)).isoformat() for i in (1, 2)]]
+    method_inputs = {
+        tuple(target.isoformat() for target in inputs.target_days): json.loads(
+            canonical_json(asdict(inputs))
+        )
+        for inputs in received
+    }
+
+    def export(expected_digests: tuple[bool, bool]) -> dict[str, object]:
+        stream = StringIO()
+        call_command(
+            "forecast_method_status", *flags, "--export-inputs", SLOT.isoformat(), stdout=stream
+        )
+        replay = json.loads(stream.getvalue())
+        assert replay["digests_equal"] is all(expected_digests)
+        assert [call["target_days"] for call in replay["calls"]] == target_days
+        for call, expected in zip(replay["calls"], expected_digests, strict=True):
+            assert call["digests_equal"] is expected
+        assert all(call["inputs"]["slot_at"] == SLOT.isoformat() for call in replay["calls"])
+        assert [call["inputs"] for call in replay["calls"]] == [
+            method_inputs[tuple(days)] for days in target_days
+        ]
+        return dict(replay)
+
+    before = export((True, True))
     later = SLOT + timedelta(days=1)
     monkeypatch.setattr(timezone, "now", lambda: later)
     HostedRun.objects.create(
@@ -161,13 +191,13 @@ def test_status_replays_the_same_inputs_after_another_run_is_stored(
         sha256="f" * 64,
     )
     deliver_method_issue(pending_slot(plant, later).pk)
-    output = StringIO()
-    call_command(
-        "forecast_method_status", *flags, "--export-inputs", SLOT.isoformat(), stdout=output
-    )
-    replay = json.loads(output.getvalue())
-    assert replay["digests_equal"] is True
-    assert replay["inputs"]["slot_at"] == SLOT.isoformat()
+    assert export((True, True)) == before
+    same_day = MethodIssue.objects.get(plant=plant, slot_at=SLOT, target_date=day, origin="live")
+    same_day.inputs["history_sha256"] = "0" * 64
+    with transaction.atomic():
+        MethodIssue.objects.filter(pk=same_day.pk).delete()
+        same_day.save(force_insert=True)
+    export((False, True))
 
 
 def test_status_refuses_invalid_arguments_and_has_an_empty_initial_report(

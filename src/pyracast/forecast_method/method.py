@@ -110,8 +110,8 @@ def _validated_inputs(inputs: MethodInput) -> tuple[MethodInput, dict[date, date
     targets = inputs.target_days
     if not targets or any(left >= right for left, right in pairwise(targets)):
         raise ValueError("Target days must be non-empty and strictly increasing")
-    if targets[0] <= local_slot.date():
-        raise ValueError("Target days must follow the local slot date")
+    if targets[0] < local_slot.date():
+        raise ValueError("Target days must not precede the local slot date")
     if any(run.day not in targets for run in inputs.runs):
         raise ValueError("Run must belong to a target day")
     if any(run.day >= targets[0] for run in inputs.history):

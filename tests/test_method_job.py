@@ -57,9 +57,9 @@ def test_each_target_day_keeps_its_capped_intervals_and_input_runs(
     deliver_method_issue(job.pk)
     saved = list(MethodIssue.objects.filter(plant=plant).order_by("target_date"))
     assert ForecastSeries.values == ["solcast", VERSION]
-    assert len(inputs) == 1
-    assert len(saved) == 2
-    for offset, (row, limit) in enumerate(zip(saved, (70, 76), strict=True), start=1):
+    assert len(inputs) == 2
+    assert len(saved) == 3
+    for offset, (row, limit) in enumerate(zip(saved, (70, 70, 76), strict=True)):
         assert row.target_date == SLOT.date() + timedelta(days=offset)
         assert (row.version, row.mode, row.status, row.facts_id) == (
             VERSION,
@@ -78,7 +78,7 @@ def test_each_target_day_keeps_its_capped_intervals_and_input_runs(
             assert set(payload["provenance"]) == {"series", "slot_at", "issued_at", "members"}
         named = row.inputs["target_runs"]
         assert set(named) == {
-            run.member.value for run in inputs[0].runs if run.day == row.target_date
+            run.member.value for call in inputs for run in call.runs if run.day == row.target_date
         }
         assert set(named) == {member.value for member in Member}
         assert named
@@ -91,11 +91,11 @@ def test_each_target_day_keeps_its_capped_intervals_and_input_runs(
     deliver_method_issue(job.pk)
     assert len(sent) == before
     assert list(MethodIssue.objects.filter(plant=plant).order_by("target_date")) == saved
-    assert len(inputs) == 1
+    assert len(inputs) == 2
 
 
 @pytest.mark.parametrize("binding_timezone", ["Europe/Istanbul", "UTC"])
-def test_both_issued_days_and_outage_scenarios_use_the_region_daylight(
+def test_issued_days_and_outage_scenarios_use_the_region_daylight(
     monkeypatch: pytest.MonkeyPatch, binding_timezone: str
 ) -> None:
     from pyracast.method_forecasts.runtime import deliver_method_issue
@@ -129,7 +129,7 @@ def test_both_issued_days_and_outage_scenarios_use_the_region_daylight(
 
     rows = list(MethodIssue.objects.filter(plant=plant).order_by("target_date"))
     assert [(row.target_date, row.status) for row in rows] == [
-        (SLOT.date() + timedelta(days=offset), "issued") for offset in (1, 2)
+        (SLOT.date() + timedelta(days=offset), "issued") for offset in range(3)
     ]
     for row in rows:
         start, end = local_day_bounds(row.target_date, system.region.timezone)
@@ -217,9 +217,11 @@ def test_provider_unavailability_retries_until_the_final_attempt(
     job.save(update_fields=("attempts",))
     monkeypatch.setattr(timezone, "now", lambda: job.available_at)
     deliver_method_issue(job.pk)
-    rows = list(MethodIssue.objects.filter(plant=plant))
-    assert len(rows) == 2
-    for row in rows:
+    today, *day_ahead = MethodIssue.objects.filter(plant=plant).order_by("target_date")
+    assert len(day_ahead) == 2
+    assert (today.target_date, today.status) == (SLOT.date(), "attempts_exhausted")
+    assert today.payloads is today.outage_scenarios is today.steps is None
+    for row in day_ahead:
         assert row.status == "too_few_members"
         assert "provider_request_failed" in str(row.inputs)
         assert row.payloads is row.outage_scenarios is row.steps is None
@@ -247,7 +249,7 @@ def test_an_unissued_day_keeps_its_reason_without_a_payload(
                 "status", "payloads", "outage_scenarios", "steps"
             )
         )
-        == [(status, None, None, None)] * 2
+        == [(status, None, None, None)] * 3
     )
 
 
@@ -284,7 +286,7 @@ def test_a_job_that_has_used_its_budget_defers_and_reuses_runs_it_already_stored
     assert starts.isdisjoint(
         (query.url.params["models"], query.url.params["run"]) for query in sent
     )
-    assert len(calls) == 1
+    assert len(calls) == 2
 
 
 @pytest.mark.parametrize("mode", ["free", "paid"])
@@ -398,7 +400,7 @@ def test_issue_rows_refuse_invalid_status_mode_version_or_missing_payloads(
         "attempts_exhausted",
     ],
 )
-def test_a_slot_failure_saves_the_reason_for_both_target_days(
+def test_a_slot_failure_saves_the_reason_for_every_target_day(
     monkeypatch: pytest.MonkeyPatch, failure: str
 ) -> None:
     from pyracast.method_forecasts.runtime import deliver_method_issue
@@ -431,7 +433,7 @@ def test_a_slot_failure_saves_the_reason_for_both_target_days(
         if failure == "method_error":
             raise ArithmeticError("Private calculation details")
 
-    fake_version(monkeypatch, before_return=break_method)
+    calls = fake_version(monkeypatch, before_return=break_method)
     if failure == "attempts_exhausted":
         for expected_attempt in range(1, 6):
             monkeypatch.setattr(timezone, "now", lambda moment=job.available_at: moment)
@@ -452,7 +454,12 @@ def test_a_slot_failure_saves_the_reason_for_both_target_days(
     rows = MethodIssue.objects.filter(plant=plant).values_list(
         "status", "payloads", "outage_scenarios", "steps"
     )
-    assert list(rows) == [(failure, None, None, None)] * 2
+    assert list(rows) == [(failure, None, None, None)] * 3
+    assert [inputs.target_days for inputs in calls] == (
+        [(SLOT.date() + timedelta(days=1), SLOT.date() + timedelta(days=2))]
+        if failure == "method_error"
+        else []
+    )
 
 
 def test_local_calibration_leaves_the_versioned_forecast_unchanged(
@@ -498,14 +505,14 @@ def test_local_calibration_leaves_the_versioned_forecast_unchanged(
     with transaction.atomic():
         deliver_method_issue(job.pk)
         calibrated = outcome()
-        assert len(calibrated) == 2
+        assert len(calibrated) == 3
         transaction.set_rollback(True)
     from pyracast.plants.models import CalibrationActivation
 
     CalibrationActivation.objects.filter(calibration=calibration).delete()
     deliver_method_issue(job.pk)
     second = outcome()
-    assert inputs[0] == inputs[1]
+    assert inputs[:2] == inputs[2:]
     for first, last in zip(calibrated, second, strict=True):
         first.pop("inputs")
         last.pop("inputs")
@@ -513,7 +520,7 @@ def test_local_calibration_leaves_the_versioned_forecast_unchanged(
 
 
 @pytest.mark.parametrize("kind", ["wrong_version", "partial_hours"])
-def test_an_invalid_method_result_becomes_a_failure_for_both_days(
+def test_an_invalid_method_result_becomes_a_failure_for_every_target_day(
     monkeypatch: pytest.MonkeyPatch, kind: str
 ) -> None:
     from pyracast.method_forecasts import issue
@@ -522,7 +529,7 @@ def test_an_invalid_method_result_becomes_a_failure_for_both_days(
 
     system, plant = neutral_plant(monkeypatch)
     enroll(system, plant, monkeypatch)
-    fake_version(monkeypatch)
+    calls = fake_version(monkeypatch)
     original = issue.forecast
     weather_transport(monkeypatch)
     monkeypatch.setattr(timezone, "now", lambda: SLOT)
@@ -540,7 +547,9 @@ def test_an_invalid_method_result_becomes_a_failure_for_both_days(
     assert list(MethodIssue.objects.values_list("status", "payloads")) == [
         ("method_error", None),
         ("method_error", None),
+        ("method_error", None),
     ]
+    assert len(calls) == 1
 
 
 def test_production_without_provider_access_exhausts_the_slot_without_free_requests(
@@ -570,6 +579,7 @@ def test_production_without_provider_access_exhausts_the_slot_without_free_reque
     assert list(MethodIssue.objects.values_list("status", "mode")) == [
         ("attempts_exhausted", "paid"),
         ("attempts_exhausted", "paid"),
+        ("attempts_exhausted", "paid"),
     ]
 
 
@@ -589,7 +599,7 @@ def test_an_unsupported_utc_offset_records_input_failure_without_a_request(
     monkeypatch.setattr(timezone, "now", lambda: SLOT)
     deliver_method_issue(pending_slot(plant).pk)
     assert not sent
-    assert list(MethodIssue.objects.values_list("status", flat=True)) == ["method_error"] * 2
+    assert list(MethodIssue.objects.values_list("status", flat=True)) == ["method_error"] * 3
 
 
 def test_a_polar_night_failure_uses_local_midnight_as_cutoff(
@@ -613,4 +623,4 @@ def test_a_polar_night_failure_uses_local_midnight_as_cutoff(
     first = datetime(2026, 11, 28, 21, tzinfo=UTC)
     assert list(
         MethodIssue.objects.order_by("target_date").values_list("cutoff_at", flat=True)
-    ) == [first, first + timedelta(days=1)]
+    ) == [first - timedelta(days=1), first, first + timedelta(days=1)]

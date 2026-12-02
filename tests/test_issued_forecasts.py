@@ -278,7 +278,6 @@ def test_issued_days_selects_newest_visible_live_issue_per_day_in_one_query(
     from tests.support.series_reads import SeriesReads
 
     read = SeriesReads(system, plant, facts, Client())
-    from tests.support.series_reads import local_day
 
     retrospective = read.retrospective(
         (second - local_day(0)).days, time(9, 50), calculated_at=late_slot + timedelta(days=1)
@@ -323,16 +322,52 @@ def test_issued_days_selects_newest_visible_live_issue_per_day_in_one_query(
     assert selected(retrospective.issued_at) == expected
 
 
-def test_staleness_stops_at_the_cutoff_and_begins_strictly_after_twenty_four_hours(
-    monkeypatch: pytest.MonkeyPatch,
+@pytest.mark.parametrize("cutoff_offset", [timedelta(hours=-2), timedelta(days=2)])
+def test_an_issue_becomes_stale_after_one_day_and_fifteen_minutes(
+    monkeypatch: pytest.MonkeyPatch, cutoff_offset: timedelta
 ) -> None:
     from pyracast.plants.issued_forecasts import issue_is_stale
 
     _, plant = neutral_plant(monkeypatch)
-    boundary = SLOT + timedelta(days=1)
+    boundary = SLOT + timedelta(days=1, minutes=15)
     after = boundary + timedelta(seconds=1)
-    row = MethodIssue(plant=plant, issued_at=SLOT, cutoff_at=after)
+    row = MethodIssue(plant=plant, issued_at=SLOT, cutoff_at=SLOT + cutoff_offset)
     assert not issue_is_stale(row, boundary)
     assert issue_is_stale(row, after)
-    row.cutoff_at = boundary
-    assert not issue_is_stale(row, after)
+
+
+def test_yesterdays_forecast_stays_fresh_while_todays_only_update_is_running(
+    series_reads: SeriesReads, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from uuid import uuid4
+
+    from django.utils import timezone
+
+    from pyracast.background.deadlines import LEASE
+    from pyracast.forecasts.models import CollectionSchedule
+    from pyracast.method_forecasts.models import MethodSlotJob
+    from tests.support.series_reads import local_day
+
+    read = series_reads
+    zone = ZoneInfo(read.system.region.timezone)
+    slot = datetime.combine(local_day(0), time(9, 50), zone)
+    yesterday = slot - timedelta(days=1)
+    read.publish(0, at=yesterday)
+    previous = read.issue(0, issued_at=yesterday)
+    CollectionSchedule.objects.create(
+        region=read.system.region, times=["09:50"], enabled=True, effective_from=yesterday
+    )
+    now = slot + timedelta(minutes=5)
+    MethodSlotJob.objects.create(
+        plant=read.plant,
+        slot_at=slot,
+        available_at=slot,
+        status="running",
+        attempts=1,
+        lease_token=uuid4(),
+        lease_expires_at=now + LEASE,
+    )
+    monkeypatch.setattr(timezone, "now", lambda: now)
+    shown = read.forecast(0)
+    assert shown["selection"]["forecast_id"] == previous.pk
+    assert shown["freshness"] == "fresh"

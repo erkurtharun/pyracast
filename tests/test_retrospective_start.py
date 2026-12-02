@@ -1,4 +1,4 @@
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
 
@@ -40,7 +40,10 @@ pytestmark = pytest.mark.django_db(transaction=True)
 type SqlValue = int | str | date | datetime | UUID | None
 
 
-@pytest.mark.parametrize("boundary", ["today", "facts", "job", "live", "retrospective", "history"])
+@pytest.mark.parametrize(
+    "boundary",
+    ["today", "facts", "job", "live", "same_day", "before_first_light", "retrospective", "history"],
+)
 def test_the_period_ends_before_live_work_and_starts_after_weather_and_meter_history(
     monkeypatch: pytest.MonkeyPatch, boundary: str
 ) -> None:
@@ -70,8 +73,17 @@ def test_the_period_ends_before_live_work_and_starts_after_weather_and_meter_his
     elif boundary == "facts":
         last = DAY - timedelta(days=1)
     elif boundary == "live":
-        held_issue(facts, origin=MethodIssueOrigin.LIVE)
+        held_issue(facts, origin=MethodIssueOrigin.LIVE, issued_at=SLOT)
         last = DAY - timedelta(days=1)
+    elif boundary in ("same_day", "before_first_light"):
+        start = datetime.combine(DAY, time.min, ZoneInfo(system.region.timezone))
+        cutoff = start + timedelta(hours=7)
+        slot = cutoff + timedelta(hours=2 if boundary == "same_day" else -1)
+        held_issue(
+            facts, origin=MethodIssueOrigin.LIVE, slot=slot, issued_at=slot, cutoff_at=cutoff
+        )
+        if boundary == "before_first_light":
+            last = DAY - timedelta(days=1)
     elif boundary == "retrospective":
         held_issue(facts)
     assert computable_period(plant, NOW) == Period(first, last, TIMES)
@@ -198,7 +210,7 @@ def test_invalid_calculations_store_neither_a_request_nor_units(
     if case == "early":
         first = date(2026, 4, 3)
     elif case == "late":
-        held_issue(facts, origin=MethodIssueOrigin.LIVE)
+        held_issue(facts, origin=MethodIssueOrigin.LIVE, issued_at=SLOT)
     elif case == "today":
         last = NOW.date()
     elif case == "reversed":

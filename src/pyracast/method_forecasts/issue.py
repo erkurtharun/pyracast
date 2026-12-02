@@ -13,7 +13,7 @@ from pyracast.plants.forecast_archive import forecast_cutoff
 from pyracast.plants.models import MethodIssue, MethodIssueStatus, PlantConfiguration
 from pyracast.solar import daylight_window
 
-from .assemble import horizons
+from .assemble import horizons, slot_day
 from .inputs import Prepared, WeatherSite
 from .payloads import day_diagnostics, figures
 
@@ -74,13 +74,16 @@ def failure_rows(
     *,
     versions: tuple[str, ...] | None = None,
     prepared: Prepared | None = None,
+    days: tuple[date, ...] | None = None,
 ) -> list[MethodIssue]:
     now = max(timezone.now(), site.slot)
-    days = (
-        horizons(site.slot, site.plant.timezone)
-        if prepared is None
-        else prepared.inputs.target_days
-    )
+    if days is None:
+        zone = site.plant.timezone
+        days = (
+            (slot_day(site.slot, zone), *horizons(site.slot, zone))
+            if prepared is None
+            else prepared.inputs.target_days
+        )
     return [
         _row(
             site,
