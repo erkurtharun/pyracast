@@ -10,15 +10,21 @@
       <progress value="{{ progress.completed|unlocalize }}" max="{{ progress.total|unlocalize }}" aria-label="{{ progress_label }}"></progress>
       <p>{{ progress.completed }} / {{ progress.total }}</p>
     {% endif %}
-    <p class="row-meta" data-progress-summary>{% translate "Calculated" %} {{ progress.computed }} · {% translate "Already saved" %} {{ progress.already_there }} · {% translate "Not calculated" %} {{ progress.not_computed_count }}</p>
+    <p class="row-meta" data-progress-summary>{% translate "Calculated" context "calculation count" %} {{ progress.computed }} · {% translate "Already saved" context "calculation count" %} {{ progress.already_there }} · {% translate "Not calculated" context "calculation count" %} {{ progress.not_computed_count }}</p>
     <p class="row-meta">{% blocktranslate with user=progress.actor_name time=progress.created_at|date:"j M Y, H:i T" %}Started by {{ user }} · {{ time }}{% endblocktranslate %}</p>
-    {% if progress.not_computed_count %}
-      <a class="btn btn--quiet" href="{{ filter_url }}">{% if failed_only %}{% translate "All results" %}{% else %}{% blocktranslate with count=progress.not_computed_count %}Not calculated ({{ count }}){% endblocktranslate %}{% endif %}</a>
+    {% if failed_only or progress.not_computed_count %}
+      {% blocktranslate with count=progress.not_computed_count asvar failure_count %}Not calculated ({{ count }}){% endblocktranslate %}
+      {% if failed_only %}
+        <p class="row-meta">{{ failure_count }}</p>
+        <a class="btn btn--quiet" href="{{ filter_url }}">{% translate "All results" %}</a>
+      {% else %}
+        <a class="btn btn--quiet" href="{{ filter_url }}">{{ failure_count }}</a>
+      {% endif %}
     {% endif %}
     {% regroup results by day as days %}
     {% for day in days %}
       <h3 aria-label="{% translate "Forecast day" %} {{ day.grouper|date:"Y-m-d" }}">{{ day.grouper|date:"Y-m-d" }}</h3>
-      <ul class="plain-list rows rows--tight">
+      <ul class="rows rows--tight">
         {% for row in day.list %}
           <li class="row row--block">
             <span class="visually-hidden">{% translate "Update time" %}</span>

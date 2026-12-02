@@ -112,7 +112,16 @@ def hold_first_day(facts: PlantMethodFacts, clock: str) -> None:
 
 
 @pytest.mark.parametrize(
-    "role", ["anonymous", "account", "workspace_admin", "staff", "unverified", "inactive"]
+    "role",
+    [
+        "anonymous",
+        "account",
+        "workspace_admin",
+        "workspace_member",
+        "staff",
+        "unverified",
+        "inactive",
+    ],
 )
 def test_only_verified_platform_administrators_can_open_or_start_a_calculation(
     monkeypatch: pytest.MonkeyPatch, role: str
@@ -125,11 +134,13 @@ def test_only_verified_platform_administrators_can_open_or_start_a_calculation(
         client, actor = verified_admin()
         actor.is_active = False
         actor.save(update_fields=("is_active",))
-    elif role in {"account", "workspace_admin"}:
+    elif role in {"account", "workspace_admin", "workspace_member"}:
         actor = verified_account(role, f"{role}@example.com")
         if role == "workspace_admin":
             Membership.objects.filter(tenant=system.tenant, user=system.member).delete()
             Membership.objects.create(tenant=system.tenant, user=actor, role=WorkspaceRole.ADMIN)
+        elif role == "workspace_member":
+            Membership.objects.create(tenant=system.tenant, user=actor, role=WorkspaceRole.VIEWER)
         client.force_login(actor)
     elif role != "anonymous":
         actor = User.objects.create(username=role, is_staff=True, is_superuser=role == "unverified")
@@ -185,11 +196,34 @@ def test_form_offers_the_plant_times_and_defaults_to_one_day(
         assert [field["value"] for field in inputs["times"] if "checked" in field] == [TIMES[1]]
     assert inputs["expected_facts"][0]["value"] == str(facts.pk)
     assert html.count("Calculate and save</button>") == 1
-    assert "Whole period" in html
+    assert f"Whole period ({FIRST} \u2013 {LAST})" in html
+    assert "Update times (plant time, day before)" in html
     assert "Recent calculations" not in html
     assert "Stop" not in html
     assert "0 / 0" not in html
     assert not RetrospectiveRequest.objects.exists()
+
+
+def test_a_removed_update_time_is_refused_and_the_form_offers_the_remaining_time(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, _, facts = retrospective_plant(monkeypatch)
+    url = page_url(system.region.pk)
+    client, _ = verified_admin()
+    schedule = CollectionSchedule.objects.get(region=system.region)
+    schedule.times = [TIMES[0]]
+    schedule.save(update_fields=("times",))
+    response = client.post(url, body(times=TIMES[1:], facts=facts.pk))
+    assert response.status_code == 400
+    assert not RetrospectiveRequest.objects.exists()
+    html = response.content.decode()
+    assert "Choose a valid update time." in html
+    assert f"<dd>{TIMES[0]}</dd>" in html
+    (hidden,) = Controls(html).inputs["times"]
+    assert (hidden["type"], hidden["value"]) == ("hidden", TIMES[0])
+    retried = client.post(url, {**body(facts=facts.pk), "times": hidden["value"]})
+    assert retried.status_code == 302
+    assert RetrospectiveRequest.objects.get().times == [TIMES[0]]
 
 
 @pytest.mark.parametrize(
@@ -259,6 +293,10 @@ def test_default_prefers_the_latest_time_with_results_left_to_calculate(
         assert "No days left to calculate." in html
         assert "first_day" not in inputs
         assert "Calculate and save" not in html
+        response = client.post(url, body(FIRST, FIRST, facts=facts.pk))
+        assert response.status_code == 302
+        assert response["Location"] == url
+        assert not RetrospectiveRequest.objects.exists()
     else:
         assert [field["value"] for field in inputs["times"] if "checked" in field] == [selected]
 
@@ -269,8 +307,44 @@ def test_a_region_without_a_calculation_period_opens_an_idle_page() -> None:
     client, _ = verified_admin()
     response = client.get(url)
     assert response.status_code == 200
-    assert "Nothing can be calculated for this plant yet." in response.content.decode()
+    assert "Nothing can be calculated for this plant." in response.content.decode()
     assert 'data-state="idle"' in client.get(progress_url(system.region.pk)).content.decode()
+
+
+def test_a_closed_calculation_period_keeps_recent_results_available(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, _, facts = retrospective_plant(monkeypatch)
+    url = page_url(system.region.pk)
+    saved = start(system, facts)
+    finish(saved)
+    CollectionSchedule.objects.filter(region=system.region).update(enabled=False)
+    client, _ = verified_admin()
+    response = client.post(url, body(facts=facts.pk))
+    assert response.status_code == 302
+    assert response["Location"] == url
+    assert list(RetrospectiveRequest.objects.values_list("pk", flat=True)) == [saved.pk]
+    page = client.get(response["Location"])
+    assert page.status_code == 200
+    html = page.content.decode()
+    assert "Nothing can be calculated for this plant." in html
+    assert "Recent calculations" in html
+    assert "first_day" not in Controls(html).inputs
+
+
+def test_the_calculation_page_names_the_workspace_plant_and_location(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, plant, _ = retrospective_plant(monkeypatch)
+    plant.name = "East Ridge Solar"
+    plant.save(update_fields=("name",))
+    workspace_url = reverse("admin:workspace_tenant", args=(system.tenant.pk,))
+    client, _ = verified_admin()
+    html = client.get(page_url(system.region.pk)).content.decode()
+    lead = html.split('<p class="lead">', 1)[1].split("</p>", 1)[0]
+    assert f'<a href="{workspace_url}">{system.tenant.name}</a>' in lead
+    assert plant.name in lead
+    assert system.region.name in lead
 
 
 @pytest.mark.parametrize("held", [False, True])
@@ -370,6 +444,31 @@ def test_a_refused_selection_saves_no_request(
         assert [field["value"] for field in inputs["times"] if "checked" in field] == [TIMES[0]]
 
 
+@pytest.mark.parametrize(
+    ("language", "message"),
+    [
+        ("en", "With these times, choose up to 1 day."),
+        ("tr", "Bu saatlerle en çok 1 gün seçebilirsiniz."),
+    ],
+)
+def test_a_one_day_limit_uses_the_singular_message(
+    monkeypatch: pytest.MonkeyPatch, language: str, message: str
+) -> None:
+    from pyracast.platform_admin import retrospective
+
+    system, _, facts = retrospective_plant(monkeypatch)
+    monkeypatch.setattr(retrospective, "MAX_UNITS", 1)
+    client, _ = verified_admin()
+    response = client.post(
+        page_url(system.region.pk),
+        body(DAY - timedelta(days=1), DAY, TIMES[:1], facts=facts.pk),
+        HTTP_ACCEPT_LANGUAGE=language,
+    )
+    assert response.status_code == 400
+    assert message in response.content.decode()
+    assert not RetrospectiveRequest.objects.exists()
+
+
 def test_a_busy_plant_returns_to_the_selection_without_saving(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -418,18 +517,55 @@ def test_start_rechecks_the_plant_when_its_availability_changes_during_submissio
         assert "Choose another date." in response.content.decode()
 
 
-def test_starting_again_opens_the_running_calculation(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("reversed_days", [False, True])
+def test_starting_again_opens_the_running_calculation(
+    monkeypatch: pytest.MonkeyPatch, reversed_days: bool
+) -> None:
     system, _, facts = retrospective_plant(monkeypatch)
     url = page_url(system.region.pk)
     request = start(system, facts)
     client, _ = verified_admin()
-    response = client.post(url, body(facts=facts.pk))
+    last = DAY - timedelta(days=int(reversed_days))
+    response = client.post(f"{url}?request={request.pk}", body(last=last, facts=facts.pk))
     assert response.status_code == 302
-    assert urlsplit(response["Location"]).path == url
+    assert response["Location"] == url
     assert list(RetrospectiveRequest.objects.values_list("pk", flat=True)) == [request.pk]
     html = client.get(response["Location"]).content.decode()
     assert "A calculation is in progress for this plant." in html
     assert f"request={request.pk}" in html
+    assert "first_day" not in Controls(html).inputs
+
+
+def test_a_calculation_started_during_submission_opens_the_running_calculation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pyracast.platform_admin import retrospective
+
+    system, _, facts = retrospective_plant(monkeypatch)
+    url = page_url(system.region.pk)
+
+    def start_after_snapshot(
+        actor: User,
+        region_id: int,
+        first: date,
+        last: date,
+        times: tuple[str, ...],
+        *,
+        expected_facts: int,
+        now: datetime,
+    ) -> RetrospectiveRequest:
+        start(system, facts)
+        return start_retrospective(
+            actor, region_id, first, last, times, expected_facts=expected_facts, now=now
+        )
+
+    monkeypatch.setattr(retrospective, "start_retrospective", start_after_snapshot)
+    client, _ = verified_admin()
+    response = client.post(url, body(facts=facts.pk))
+    assert response.status_code == 302
+    assert response["Location"] == url
+    assert RetrospectiveRequest.objects.get().actor_id == system.admin.pk
+    assert "A calculation is in progress for this plant." in client.get(url).content.decode()
 
 
 def test_calculation_urls_do_not_expose_trashed_plants_or_other_plants_requests(
@@ -500,6 +636,13 @@ def test_a_running_calculation_shows_stored_progress_and_keeps_its_address(
     assert f"Started by {system.admin.username} · " in html
     assert "Calculate and save" not in page
     assert 'name="first_day"' not in page
+    assert (
+        page.index("data-retrospective-announcement")
+        < page.index("data-retrospective-refresh-error")
+        < page.index("data-retrospective-progress")
+    )
+    notice = page[: page.index("data-retrospective-refresh-error")].rsplit("<p", 1)[1]
+    assert "role=" not in notice
     assert f"request={request.pk}" in html
     assert f"request={another.pk}" not in html
     assert client.post(fragment).status_code == 405
@@ -545,10 +688,26 @@ def test_results_are_grouped_by_newest_day_and_latest_update_on_pages_of_twenty(
     assert "Not calculated (3)" in all_results
     assert "All results" in failed
     assert failed.count("Weather data missing") == 3
-    assert "Not calculated (3)" not in failed
+    assert failed.index("Not calculated (3)") < failed.index("All results") < failed.index("</h3>")
+    assert '<ul class="rows rows--tight">' in all_results
     for html in (client.get(url).content.decode(), all_results, failed):
         for marker in ("MWh", " MW", "86243.125", "energy_mwh"):
             assert marker not in html
+
+
+def test_a_failed_only_result_with_no_failures_offers_all_results(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, _, facts = retrospective_plant(monkeypatch)
+    request = start(system, facts)
+    finish(request)
+    url = page_url(system.region.pk)
+    client, _ = verified_admin()
+    response = client.get(url, {"request": request.pk, "failed": 1})
+    assert response.status_code == 200
+    html = response.content.decode()
+    assert "Not calculated (0)" in html
+    assert f'href="{url}?request={request.pk}&amp;page=1">All results</a>' in html
 
 
 @pytest.mark.parametrize("language", ["en", "tr"])
@@ -593,6 +752,9 @@ def test_recent_calculations_show_only_the_ten_newest_and_keep_results_above_the
     )
     assert "Not calculated (" not in html
     recent = html.split("Recent calculations", 1)[1]
+    assert '<ul class="rows">' in recent
+    assert recent.count('aria-current="page"') == 1
+    assert f'href="?request={requests[-1].pk}" aria-current="page"' in recent
     indexes = []
     for request in reversed(requests[1:]):
         index = recent.index(f'?request={request.pk}"')
@@ -646,6 +808,8 @@ def test_the_plant_links_to_past_calculations_when_days_or_results_exist(
     url = reverse("admin:workspace_plant", args=(system.region.pk,))
     html = client.get(url).content.decode()
     assert ("Past-day calculation</a>" in html) == (availability != "neither")
+    if availability != "neither":
+        assert html.index("Historical Solcast data") < html.index("Past-day calculation</a>")
 
 
 def test_the_form_and_day_results_use_turkish_console_wording(
@@ -656,7 +820,14 @@ def test_the_form_and_day_results_use_turkish_console_wording(
     fragment = progress_url(system.region.pk)
     client, _ = verified_admin()
     form = client.get(url, HTTP_ACCEPT_LANGUAGE="tr").content.decode()
-    for text in ("Geriye dönük hesap", "İlk tahmin günü", "Son tahmin günü", "Hesapla ve kaydet"):
+    for text in (
+        "Geriye dönük hesap",
+        "İlk tahmin günü",
+        "Son tahmin günü",
+        "Hesapla ve kaydet",
+        f"Tüm dönem ({FIRST} \u2013 {LAST})",
+        "Güncelleme saatleri (santral saati, önceki gün)",
+    ):
         assert text in form
     held_issue(facts)
     request = start(system, facts, DAY - timedelta(days=1), DAY)
@@ -669,5 +840,8 @@ def test_the_form_and_day_results_use_turkish_console_wording(
         )
     for endpoint in (url, fragment):
         html = client.get(endpoint, HTTP_ACCEPT_LANGUAGE="tr").content.decode()
-        for text in ("Hesapland\u0131", "Zaten kay\u0131tl\u0131", "Bekliyor", "Hava verisi eksik"):
+        assert html.count("Hesaplanan 1 · Zaten kay\u0131tl\u0131 1 · Hesaplanamayan 1") == (
+            2 if endpoint == url else 1
+        )
+        for text in ("Hesapland\u0131", "Hesaplanamad\u0131", "Bekliyor", "Hava verisi eksik"):
             assert text in html

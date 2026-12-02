@@ -70,14 +70,15 @@ requests, and the administrator can see phase and queue health in Operations.
 The date fields start on the last eligible day. The administrator can choose the whole period or
 edit either date and select the plant's update times from the preceding day. The latest unsettled
 time is selected first. If every time is settled, the latest time with a result still to save is
-selected. The form is available when the plant has work left and no request is open. The address
-keeps the selection through confirmation and a busy response. Starting a request stores the
-reviewed facts revision and redirects to its results.
+selected. Submitting while a request is open or when nothing can be calculated returns to the
+page. The address keeps the selection through language changes, confirmation and a busy response.
+Starting a request stores the reviewed facts revision and redirects to its results.
 
 The page opens the requested calculation, then prefers the open or most recent calculation when
 the address names none. Progress uses the stored counts. Results are grouped by forecast day with
 the latest day and update time first, 20 at a time. The failed-results link appears when there
-are refusals. The page links to the ten most recent calculations.
+are refusals. The filtered view shows the refusal count and links back to all results. The page
+links to the ten most recent calculations.
 
 The fragment refreshes every ten seconds while the displayed request is open. Changed counts are
 announced. Completion reloads the same results with the current form and recent calculations.

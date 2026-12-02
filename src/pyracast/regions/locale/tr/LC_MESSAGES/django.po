@@ -3242,11 +3242,11 @@ msgstr "İlk tahmin günü"
 msgid "Last forecast day"
 msgstr "Son tahmin günü"
 
-msgid "Whole period"
-msgstr "Tüm dönem"
+msgid "Whole period (%(first)s – %(last)s)"
+msgstr "Tüm dönem (%(first)s – %(last)s)"
 
-msgid "Update times (day before)"
-msgstr "Güncelleme saatleri (önceki gün)"
+msgid "Update times (plant time, day before)"
+msgstr "Güncelleme saatleri (santral saati, önceki gün)"
 
 msgid "Calculate and save"
 msgstr "Hesapla ve kaydet"
@@ -3265,6 +3265,18 @@ msgstr "Zaten kayıtlı"
 
 msgid "Not calculated"
 msgstr "Hesaplanamadı"
+
+msgctxt "calculation count"
+msgid "Calculated"
+msgstr "Hesaplanan"
+
+msgctxt "calculation count"
+msgid "Already saved"
+msgstr "Zaten kayıtlı"
+
+msgctxt "calculation count"
+msgid "Not calculated"
+msgstr "Hesaplanamayan"
 
 msgid "Waiting"
 msgstr "Bekliyor"
@@ -3308,8 +3320,8 @@ msgstr "Hesaplama sıraya alındı."
 msgid "The selected results are already saved."
 msgstr "Seçilen sonuçlar zaten kayıtlı."
 
-msgid "Nothing can be calculated for this plant yet."
-msgstr "Bu santral için henüz hesaplanacak gün yok."
+msgid "Nothing can be calculated for this plant."
+msgstr "Bu santral için hesaplanacak gün yok."
 
 msgid "Choose at least one update time."
 msgstr "En az bir güncelleme saati seçin."
@@ -3323,7 +3335,7 @@ msgstr "%(first)s ile %(last)s arasındaki günleri seçin."
 msgid "The last forecast day must not be before the first."
 msgstr "Son tahmin günü ilk tahmin gününden önce olamaz."
 
-msgid "With these times, choose up to %(days)s days."
+msgid "With these times, choose up to %(days)s day."
 msgid_plural "With these times, choose up to %(days)s days."
 msgstr[0] "Bu saatlerle en çok %(days)s gün seçebilirsiniz."
 msgstr[1] "Bu saatlerle en çok %(days)s gün seçebilirsiniz."

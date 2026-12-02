@@ -26,6 +26,7 @@ from pyracast.method_forecasts.retrospective import (
     start_retrospective,
 )
 from pyracast.platform_admin.forms import add_refusal, form_data
+from pyracast.platform_admin.plant_names import first_plant_name
 from pyracast.regions.models import Region
 
 if TYPE_CHECKING:
@@ -64,7 +65,7 @@ class RetrospectiveForm(forms.Form):
         input_formats=["%Y-%m-%d"],
     )
     times = forms.MultipleChoiceField(
-        label=gettext_lazy("Update times (day before)"),
+        label=gettext_lazy("Update times (plant time, day before)"),
         widget=forms.CheckboxSelectMultiple,
         error_messages={
             "required": gettext_lazy("Choose at least one update time."),
@@ -107,7 +108,7 @@ class RetrospectiveForm(forms.Form):
                 self.add_error(
                     "last_day",
                     ngettext(
-                        "With these times, choose up to %(days)s days.",
+                        "With these times, choose up to %(days)s day.",
                         "With these times, choose up to %(days)s days.",
                         days,
                     )
@@ -214,13 +215,11 @@ def _form(request: HttpRequest, overview: RetrospectivePage | None) -> Retrospec
         return None
     period = overview.period
     default_time = ticked_time(overview.default_times, overview.not_held)
-    posted = form_data(request)
-    open_request = overview.current is not None and overview.current.status == "open"
-    if posted is None and (default_time is None or open_request):
+    if default_time is None:
         return None
-    initial = initial_choices(request.GET, period, default_time or period.times[-1])
+    initial = initial_choices(request.GET, period, default_time)
     initial["expected_facts"] = overview.expected_facts
-    return RetrospectiveForm(posted, period=period, initial=initial)
+    return RetrospectiveForm(form_data(request), period=period, initial=initial)
 
 
 def _start(request: HttpRequest, region_id: int, form: RetrospectiveForm) -> HttpResponse:
@@ -241,20 +240,33 @@ def _start(request: HttpRequest, region_id: int, form: RetrospectiveForm) -> Htt
     return redirect(f"{_page_url(region_id)}?request={saved.pk}")
 
 
+def _redirect_to_running_calculation(request: HttpRequest, region_id: int) -> HttpResponse:
+    messages.info(request, _("A calculation is in progress for this plant."))
+    return redirect(_page_url(region_id))
+
+
 @require_http_methods(["GET", "POST"])
 def retrospective(request: HttpRequest, region_id: int, *, site: PlatformAdminSite) -> HttpResponse:
     with read_snapshot():
-        region = get_object_or_404(Region.objects.active(), pk=region_id)
+        regions = Region.objects.active().select_related("tenant")
+        region = get_object_or_404(
+            regions.annotate(plant_name=first_plant_name("pk", "name")), pk=region_id
+        )
         overview = retrospective_page(region_id, timezone.now())
+        current = overview.current if overview is not None else None
+        open_request = current is not None and current.status == "open"
+        form = None if open_request else _form(request, overview)
+        if request.method == "POST" and form is None:
+            if open_request:
+                return _redirect_to_running_calculation(request, region_id)
+            return redirect(_page_url(region_id))
         result = _result(region_id, request.GET)
-    form = _form(request, overview)
     if request.method == "POST" and form is not None and form.is_valid():
         try:
             return _start(request, region_id, form)
         except DomainError as refusal:
             if refusal.code == ErrorCode.PENDING_REQUEST_LIMIT:
-                messages.info(request, _("A calculation is in progress for this plant."))
-                return redirect(_page_url(region_id))
+                return _redirect_to_running_calculation(request, region_id)
             if refusal.code == ErrorCode.NOT_FOUND:
                 raise Http404 from refusal
             if refusal.code == ErrorCode.CONFLICT:
@@ -295,7 +307,8 @@ def _whole_period_url(query: QueryDict, form: RetrospectiveForm) -> str:
     linked = query.copy()
     linked["first_day"] = str(form.period.first)
     linked["last_day"] = str(form.period.last)
-    linked.setlist("times", form["times"].value())
+    times = form["times"]
+    linked.setlist("times", form.period.times if times.is_hidden else times.value())
     return f"?{linked.urlencode()}"
 
 

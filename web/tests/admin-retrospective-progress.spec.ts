@@ -7,14 +7,16 @@ const endpoint = "/admin/plants/7/retrospective/";
 const selection = "?request=17&page=2&failed=1";
 const progressUrl = `${endpoint}progress/${selection}`;
 const reloadText = "Reload this page";
+const refreshError = "İlerleme yenilenmiyor.";
 
 type State = "idle" | "open" | "finished";
 type ProgressAnswer =
     "open" | "finished" | "403" | "redirect" | "missing" | "network";
 
-function fragment(state: State, summary: string) {
+function fragment(state: State, summary: string, query: string, poll = 0) {
     return `<section data-retrospective-progress data-state="${state}"
-        data-progress-url="${progressUrl.replaceAll("&", "&amp;")}">
+        data-poll="${poll}"
+        data-progress-url="${endpoint}progress/${query.replaceAll("&", "&amp;")}">
         <p data-progress-summary>${summary}</p>
         <a href="${endpoint}?request=17&amp;page=1&amp;failed=1">Previous</a>
         </section>`;
@@ -25,6 +27,7 @@ async function withCalculationPage(
     state: State,
     answer: ProgressAnswer,
     run: (requests: string[], visits: string[]) => Promise<void>,
+    query = selection,
 ) {
     const script = await readFile(
         path.resolve(
@@ -52,6 +55,8 @@ async function withCalculationPage(
                     fragment(
                         answer === "finished" ? "finished" : "open",
                         answer === "finished" ? "Calculated 3" : "Calculated 2",
+                        url.search,
+                        requests.length,
                     ),
                 );
             }
@@ -59,21 +64,29 @@ async function withCalculationPage(
             visits.push(url.pathname + url.search);
             const current =
                 requests.length && answer === "finished" ? "finished" : state;
+            const progressQuery = query || "?request=17&page=1";
             response.end(`<!doctype html><html lang="en"><title>Past-day calculation</title>
-                ${fragment(current, "Calculated 1")}
-                <p role="status" data-retrospective-announcement></p>
-                <a href="/admin/confirm/" data-console-confirm>Confirm with your authenticator</a>
-                <p hidden data-retrospective-refresh-error>Progress is no longer refreshing.
-                  <a href="" data-retrospective-reload>${reloadText}</a>
+                <form class="language-switcher" action="/admin/language/" method="post" aria-label="Language">
+                  <input type="hidden" name="next" data-console-language-next value="${(url.pathname + url.search).replaceAll("&", "&amp;")}">
+                </form>
+                <a href="/admin/confirm/?next=${encodeURIComponent(url.pathname + url.search)}" data-console-confirm>Confirm with your authenticator</a>
+                <p class="visually-hidden" role="status" data-retrospective-announcement></p>
+                <p class="notice notice--warning" hidden data-retrospective-refresh-error data-announcement="${refreshError}">${refreshError}
+                  <a href="${(url.pathname + url.search).replaceAll("&", "&amp;")}" data-retrospective-reload>${reloadText}</a>
                 </p>
-                <form method="post" data-retrospective-form>
+                ${fragment(current, "Calculated 1", progressQuery)}
+                ${
+                    current === "open"
+                        ? ""
+                        : `<form method="post" data-retrospective-form>
                   <label>First forecast day <input type="date" name="first_day" min="2026-04-04" max="2026-11-30" value="2026-11-30"></label>
                   <label>Last forecast day <input type="date" name="last_day" min="2026-04-04" max="2026-11-30" value="2026-11-30"></label>
-                  <a href="?first_day=2026-04-04&amp;last_day=2026-11-30" data-retrospective-whole-period>Whole period</a>
+                  <a href="?first_day=2026-04-04&amp;last_day=2026-11-30" data-retrospective-whole-period>Whole period (2026-04-04 – 2026-11-30)</a>
                   <label><input type="checkbox" name="times" value="08:50">08:50</label>
                   <label><input type="checkbox" name="times" value="09:50" checked>09:50</label>
                   <button type="submit">Calculate and save</button>
-                </form>
+                </form>`
+                }
                 <script src="/admin-retrospective.js" defer></script></html>`);
         } else {
             response.end("<h1>Sign in</h1>");
@@ -96,9 +109,7 @@ async function withCalculationPage(
                 },
             );
         }
-        await page.goto(
-            `http://127.0.0.1:${address.port}${endpoint}${selection}`,
-        );
+        await page.goto(`http://127.0.0.1:${address.port}${endpoint}${query}`);
         await run(requests, visits);
     } finally {
         await new Promise<void>((resolve, reject) =>
@@ -152,15 +163,101 @@ test("finished progress reloads the same results once", async ({ page }) => {
     );
 });
 
+test("an open calculation pins its request to the bare address and reloads it when finished", async ({
+    page,
+}) => {
+    await withCalculationPage(
+        page,
+        "open",
+        "finished",
+        async (requests, visits) => {
+            const pinned = `${endpoint}?request=17`;
+            await expect(page).toHaveURL(
+                new RegExp(`${endpoint}\\?request=17$`),
+            );
+            await expect(page.locator("[data-retrospective-form]")).toHaveCount(
+                0,
+            );
+            const navigation = page.waitForEvent("framenavigated");
+            await page.clock.runFor(10_000);
+            const reloaded = new URL((await navigation).url());
+            expect(reloaded.pathname + reloaded.search).toBe(pinned);
+            await expect(
+                page.locator("[data-retrospective-progress]"),
+            ).toHaveAttribute("data-state", "finished");
+            expect(requests).toEqual([
+                `${endpoint}progress/?request=17&page=1`,
+            ]);
+            expect(visits).toEqual([endpoint, pinned]);
+        },
+        "",
+    );
+});
+
+test("pinning an open request updates both return addresses", async ({
+    page,
+}) => {
+    await withCalculationPage(
+        page,
+        "open",
+        "open",
+        async () => {
+            const pinned = `${endpoint}?request=17`;
+            await expect(
+                page.locator("[data-console-language-next]"),
+            ).toHaveValue(pinned);
+            const confirmation = page.locator("[data-console-confirm]");
+            await expect(confirmation).toHaveJSProperty(
+                "href",
+                new URL(
+                    `/admin/confirm/?next=${encodeURIComponent(pinned)}`,
+                    page.url(),
+                ).href,
+            );
+        },
+        "",
+    );
+});
+
+test("an unchanged progress summary is announced only once", async ({
+    page,
+}) => {
+    await withCalculationPage(page, "open", "open", async (requests) => {
+        const announcement = page.getByRole("status");
+        await announcement.evaluate((region: HTMLElement) => {
+            let writes = 0;
+            const observer = new MutationObserver((records) => {
+                writes += records.length;
+                region.dataset.writes = String(writes);
+            });
+            observer.observe(region, {
+                childList: true,
+                characterData: true,
+                subtree: true,
+            });
+        });
+        const panel = page.locator("[data-retrospective-progress]");
+        await page.clock.runFor(10_000);
+        await expect(panel).toHaveAttribute("data-poll", "1");
+        await expect(announcement).toHaveText("Calculated 2");
+        await expect(announcement).toHaveAttribute("data-writes", "1");
+        await page.clock.runFor(10_000);
+        await expect(panel).toHaveAttribute("data-poll", "2");
+        expect(await announcement.getAttribute("data-writes")).toBe("1");
+        expect(requests).toEqual([progressUrl, progressUrl]);
+    });
+});
+
 for (const answer of ["403", "redirect", "missing", "network"] as const) {
     test(`an unavailable progress response keeps the last results and offers a reload (${answer})`, async ({
         page,
     }) => {
         await withCalculationPage(page, "open", answer, async (requests) => {
             await page.clock.runFor(10_000);
-            await expect(
-                page.getByText("Progress is no longer refreshing."),
-            ).toBeVisible();
+            const notice = page.locator("[data-retrospective-refresh-error]");
+            await expect(notice).toBeVisible();
+            await expect(notice).toContainText(refreshError);
+            await expect(page.getByRole("status")).toHaveText(refreshError);
             await expect(
                 page.getByRole("link", { name: reloadText }),
             ).toBeVisible();
@@ -191,9 +288,17 @@ test("choosing dates and times updates the address and the whole period link", a
 }) => {
     await withCalculationPage(page, "idle", "open", async () => {
         await page.getByLabel("First forecast day").fill("2026-11-23");
+        const afterDateChange = new URL(page.url());
+        await expect(page.locator("[data-console-language-next]")).toHaveValue(
+            afterDateChange.pathname + afterDateChange.search,
+        );
         await page.getByLabel("Last forecast day").fill("2026-11-29");
         await page.getByLabel("08:50").check();
         await page.getByLabel("09:50").uncheck();
+        const currentAddress = new URL(page.url());
+        await expect(page.locator("[data-console-language-next]")).toHaveValue(
+            currentAddress.pathname + currentAddress.search,
+        );
         const current = new URL(page.url()).searchParams;
         expect([...current.entries()].sort()).toEqual([
             ["failed", "1"],

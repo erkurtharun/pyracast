@@ -3,11 +3,23 @@
 (() => {
     const document = window.document;
     const form = document.querySelector("[data-retrospective-form]");
+    const languageNext = document.querySelector("[data-console-language-next]");
+    const confirm = document.querySelector("[data-console-confirm]");
+
+    const recordAddress = (url) => {
+        window.history.replaceState(window.history.state, "", url);
+        const next = url.pathname + url.search;
+        languageNext.value = next;
+        if (confirm) {
+            const confirmation = new window.URL(confirm.href);
+            confirmation.searchParams.set("next", next);
+            confirm.href = confirmation.href;
+        }
+    };
 
     if (form) {
         const whole = form.querySelector("[data-retrospective-whole-period]");
         const button = form.querySelector('button[type="submit"]');
-        const confirm = document.querySelector("[data-console-confirm]");
 
         const saveSelection = () => {
             const url = new window.URL(window.location.href);
@@ -22,13 +34,8 @@
                 url.searchParams.append("times", time);
                 period.searchParams.append("times", time);
             }
-            window.history.replaceState(window.history.state, "", url);
+            recordAddress(url);
             whole.href = period.href;
-            if (confirm) {
-                const confirmation = new window.URL(confirm.href);
-                confirmation.searchParams.set("next", url.pathname + url.search);
-                confirm.href = confirmation.href;
-            }
         };
 
         form.addEventListener("change", saveSelection);
@@ -51,6 +58,7 @@
         root.querySelector("[data-progress-summary]").textContent.trim();
 
     const showError = () => {
+        announcement.textContent = error.dataset.announcement;
         reload.href = window.location.href;
         error.hidden = false;
     };
@@ -62,7 +70,7 @@
         if (url.searchParams.has("page")) {
             url.searchParams.set("page", progress.searchParams.get("page"));
         }
-        window.history.replaceState(window.history.state, "", url);
+        recordAddress(url);
     };
 
     const refresh = async () => {

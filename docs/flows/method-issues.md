@@ -20,7 +20,7 @@ Forecast emails read the newest eligible live method issue for each day.
   publication history, newest record first.
   `--export-inputs SLOT_ISO` exports canonical input JSON and reports whether its digests match
   the recorded live issue. Write these exports to the private analysis directory.
-- [Past-day forecast calculations](retrospective-values.md) covers the console and command.
+- See [Past-day forecast calculations](retrospective-values.md) for the console and command.
 
 ## Sequence
 
