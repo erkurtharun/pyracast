@@ -134,6 +134,36 @@ for (const language of ["en", "tr"] as const)
             await expect(page.getByText(text)).toHaveCount(0);
     });
 
+test("saving an update time for a plant awaiting approval keeps automatic updates on", async ({
+    page,
+}) => {
+    await openCollection(
+        page,
+        "en",
+        schedule({
+            state: "waiting_for_approval",
+            inactive_reason: "not_approved",
+            next_collection_at: null,
+        }),
+        "pending",
+    );
+
+    const enabled = page.getByLabel("Update forecasts automatically");
+    await expect(enabled).toBeDisabled();
+    await expect(enabled).toBeChecked();
+    await page.getByLabel("Update time 1", { exact: true }).fill("17:30");
+    const outgoing = page.waitForRequest(
+        (request) =>
+            request.method() === "PUT" &&
+            request.url().endsWith("/collection-schedule/"),
+    );
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    expect((await outgoing).postDataJSON()).toEqual({
+        enabled: true,
+        times: ["17:30"],
+    });
+});
+
 const lastUpdate = {
     en: {
         label: "Last update",
@@ -162,7 +192,12 @@ for (const value of schema.components.schemas.CollectionStateEnum.enum) {
         const status = await openCollection(
             page,
             "en",
-            schedule({ state }),
+            schedule({
+                state,
+                last_success_at: "2026-01-01T09:05:00Z",
+                next_collection_at:
+                    state === "collecting" ? "2026-01-01T21:00:00Z" : null,
+            }),
             state === "waiting_for_approval" ? "pending" : "approved",
         );
 
@@ -170,11 +205,15 @@ for (const value of schema.components.schemas.CollectionStateEnum.enum) {
             status.getByText(stateLabels[state], { exact: true }),
         ).toBeVisible();
         await expect(
-            status.getByText("Last update", { exact: true }),
-        ).toBeVisible();
+            status
+                .getByText(lastUpdate.en.label, { exact: true })
+                .locator(".."),
+        ).toContainText(lastUpdate.en.time);
         await expect(
-            status.getByText("Next planned update", { exact: true }),
-        ).toBeVisible();
+            status.getByText(collecting.en.next, { exact: true }).locator(".."),
+        ).toContainText(
+            state === "collecting" ? collecting.en.time : "Not planned",
+        );
         expect(
             await page.evaluate(() => document.documentElement.scrollWidth),
         ).toBe(390);

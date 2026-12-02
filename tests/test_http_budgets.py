@@ -1,5 +1,6 @@
 from collections.abc import Iterator
 from dataclasses import dataclass
+from datetime import timedelta
 
 import pytest
 from django.db import connections
@@ -7,9 +8,16 @@ from django.test import Client
 from django.urls import URLPattern, URLResolver, get_resolver
 
 from pyracast.forecasts.schedule import configure_schedule
+from pyracast.notifications.models import NotificationDelivery, ReminderSchedule
 from pyracast.regions.operations import submit_region
-from tests.support.budgets import assert_scale_invariant, count_queries, query_budget
+from tests.support.budgets import (
+    assert_scale_invariant,
+    captured_statements,
+    count_queries,
+    query_budget,
+)
 from tests.support.domain import NOW, System
+from tests.support.notifications import freeze
 from tests.support.plant_operations import make_plant
 
 pytestmark = pytest.mark.django_db(transaction=True, databases=["default", "auth_cache"])
@@ -161,3 +169,59 @@ def test_site_list_reads_do_not_grow_with_the_number_of_sites(workspace: Workspa
 
     url = workspace.url("api/tenants/<int:tenant_id>/sites/", "")
     assert_scale_invariant(seed, lambda: workspace.client.get(url), small=1, large=4)
+
+
+@pytest.mark.parametrize("times", [["09:00"], ["10:00"]], ids=["unchanged", "changed"])
+def test_schedule_save_reads_the_plant_and_approved_binding_once(
+    workspace: Workspace, times: list[str]
+) -> None:
+    system = workspace.system
+    configure_schedule(
+        system.member, system.tenant.pk, system.region.pk, enabled=True, times=["09:00"], now=NOW
+    )
+    url = workspace.url(f"{REGION}collection-schedule/", "")
+    workspace.client.get(url)
+
+    with captured_statements() as statements:
+        response = workspace.client.put(
+            url, {"enabled": True, "times": times}, content_type="application/json"
+        )
+
+    assert response.status_code == 200, response.content
+    assert response.json()["times"] == times
+    projections = [sql.partition(" FROM ")[0] for sql in statements if sql.startswith("SELECT")]
+    reads = {
+        table: sum(f'"{table}".' in projection for projection in projections)
+        for table in ("regions_region", "connections_sitebinding")
+    }
+    assert reads == {"regions_region": 1, "connections_sitebinding": 1}
+
+
+def test_reminder_settings_reads_do_not_grow_with_delivery_recipients(workspace: Workspace) -> None:
+    system = workspace.system
+    schedule = ReminderSchedule.objects.create(region=system.region, effective_from=NOW)
+    url = workspace.url(f"{REGION}reminders/", "")
+    slots = iter(NOW - timedelta(days=day) for day in range(4))
+    seeded = 0
+
+    def seed(count: int) -> None:
+        nonlocal seeded
+        for _ in range(count):
+            slot = next(slots)
+            delivery = NotificationDelivery.objects.create(
+                schedule=schedule,
+                binding=system.binding,
+                scheduled_for=slot,
+                available_at=slot,
+                preparation_deadline=slot,
+            )
+            freeze(delivery, ["recipient@example.com"])
+        seeded += count
+
+    def read() -> object:
+        response = workspace.client.get(url)
+        assert response.status_code == 200, response.content
+        assert [row["recipient_count"] for row in response.json()["deliveries"]] == [1] * seeded
+        return response
+
+    assert_scale_invariant(seed, read, small=1, large=4)

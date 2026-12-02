@@ -2613,6 +2613,8 @@ test("the forecast email history shows its columns, the data time of a stale lat
             {
                 status: "sent",
                 ...whole,
+                forecast_status: "saved_complete",
+                forecast_complete: true,
                 stale: true,
                 late: true,
                 collected_at: "2026-01-01T06:30:00Z",
@@ -2656,12 +2658,15 @@ test("the forecast email history shows its columns, the data time of a stale lat
         `${ADMIN}${MEMBER}`,
     ]);
     const late = history.locator("tbody tr").first();
-    const data = late.locator("td:nth-child(4)");
-    await expect(data).toContainText("1 Jan 2026, 09:30");
+    await expect(late.locator("td:nth-child(4)")).toHaveText(
+        "1 Jan 2026, 09:30",
+    );
     await expect(
-        data.getByText("Newer forecast data was not available.", {
-            exact: true,
-        }),
+        late
+            .locator("td:nth-child(3)")
+            .getByText("Newer forecast data was not available.", {
+                exact: true,
+            }),
     ).toBeVisible();
     await expect(late.locator("td:nth-child(6)")).toHaveText("—");
     await expect(history).not.toContainText("Late delivery");

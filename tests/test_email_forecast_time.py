@@ -47,6 +47,11 @@ def test_email_and_workbook_name_each_forecast_by_its_update_time(
     (message,) = mail.outbox
     delivery.refresh_from_db()
     assert delivery.prepared_message is not None
+    if updates == "different":
+        assert f"09:50 (UTC+3)\n\n{today_label} (" in message.body
+    else:
+        assert f"\n{today_label} (" in message.body
+        assert f"\n\n{today_label} (" not in message.body
     for body in (message.body, delivery.prepared_message["html"]):
         assert body.count(f"{data_label}:") == (2 if updates == "different" else 1)
         assert "09:52" not in body

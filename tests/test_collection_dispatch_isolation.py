@@ -49,9 +49,11 @@ def test_dispatch_rechecks_regions_that_change_after_selection(
 ) -> None:
     system = make_system(approved=True)
     original = scheduler._enqueue_region
+    calls: list[tuple[int, datetime]] = []
     monkeypatch.setattr(timezone, "now", lambda: NOW)
 
     def enqueue(region_id: int, now: datetime) -> list[int]:
+        calls.append((region_id, now))
         if change == "suspended":
             decide_review(system.admin, region_id, ReviewDecision.SUSPEND, reason="Suspended")
         else:
@@ -63,6 +65,7 @@ def test_dispatch_rechecks_regions_that_change_after_selection(
     now = NOW + RETENTION
 
     assert enqueue_due(now) == []
+    assert calls == [(system.region.pk, now)]
     assert not CollectionJob.objects.filter(scheduled_for=now).exists()
 
 

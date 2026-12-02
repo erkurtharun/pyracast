@@ -77,6 +77,7 @@ def configure_schedule(
         times = sorted(times)
         existing = CollectionSchedule.objects.filter(region=region).first()
         if existing is not None and existing.enabled == enabled and existing.times == times:
+            existing.region = region
             return existing
         schedule, _ = CollectionSchedule.objects.update_or_create(
             region=region,
@@ -112,4 +113,5 @@ def configure_schedule(
             action=AuditAction.COLLECTION_SCHEDULE_UPDATED,
             revision=region.revision,
         )
+        schedule.region = region
         return schedule

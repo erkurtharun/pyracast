@@ -18,7 +18,6 @@ export const vocabulary = {
     CollectionInactiveReason: "CollectionInactiveReasonEnum",
     NotificationDeliveryStatus: "NotificationDeliveryStatusEnum",
     NotificationDeliveryError: "NotificationDeliveryErrorEnum",
-    PreparedMessageKind: "PreparedMessageKindEnum",
     ReminderState: "ReminderStateEnum",
     WorkspaceRole: "WorkspaceRoleEnum",
     InvitationState: "InvitationStateEnum",

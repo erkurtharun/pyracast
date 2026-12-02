@@ -122,6 +122,8 @@ def test_inside_an_open_night_window_a_missing_history_job_is_due_now(moment: da
 
     CollectionJob.objects.filter(pk=history.pk).update(status="succeeded")
     assert created_jobs(moment) == set()
+    history.refresh_from_db()
+    assert history.status == "succeeded"
 
 
 def test_after_the_night_window_a_missing_history_job_is_not_due() -> None:

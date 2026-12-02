@@ -135,6 +135,11 @@ function DeliveryHistory({
     const label = useLabel();
     const time = (value: string | null | undefined) =>
         format.time(value, timezone);
+    const forecastNotes = {
+        saved_complete: t("newerForecastUnavailable"),
+        saved_partial: t("forecastHoursMissing"),
+        unavailable: t("forecastDataUnavailable"),
+    };
     return (
         <details className="panel">
             <summary>{t("recentDeliveries")}</summary>
@@ -169,24 +174,19 @@ function DeliveryHistory({
                                             group="NotificationDeliveryStatus"
                                             value={row.status}
                                         />
-                                        {row.forecast_status && (
-                                            <div className="fine">
-                                                {label(
-                                                    "PreparedMessageKind",
-                                                    row.forecast_status,
-                                                )}
-                                            </div>
-                                        )}
+                                        {row.forecast_status &&
+                                            row.forecast_status !==
+                                                "current" && (
+                                                <div className="fine">
+                                                    {
+                                                        forecastNotes[
+                                                            row.forecast_status
+                                                        ]
+                                                    }
+                                                </div>
+                                            )}
                                     </td>
-                                    <td>
-                                        {time(row.collected_at)}
-                                        {row.stale && (
-                                            <StatusTag
-                                                group="Freshness"
-                                                value="stale"
-                                            />
-                                        )}
-                                    </td>
+                                    <td>{time(row.collected_at)}</td>
                                     <td>{time(row.sent_at)}</td>
                                     <td>
                                         {row.last_error

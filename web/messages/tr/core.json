@@ -446,12 +446,6 @@
             "mail_preparation_failed": "Pyracast e-postayı gönderemedi.",
             "mail_outcome_uncertain": "Ulaşıp ulaşmadığını bir alıcıya sorun."
         },
-        "PreparedMessageKind": {
-            "current": "Tahmin",
-            "saved_complete": "Daha yeni tahmin verisi alınamadı.",
-            "saved_partial": "Bazı saatlerin verisi eksik.",
-            "unavailable": "Tahmin verisi yok."
-        },
         "WorkspaceRole": {
             "admin": "Çalışma alanı yöneticisi",
             "viewer": "Üye"

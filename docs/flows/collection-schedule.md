@@ -5,7 +5,7 @@ Workspace members can read a plant's forecast update schedule in Settings. Works
 ## Entry points
 
 - `GET|PUT /api/tenants/{t}/regions/{r}/collection-schedule/` uses `plants.schedule_views.CollectionScheduleView`. GET reads the saved schedule or the virtual default. PUT saves through `forecasts.schedule.configure_schedule`. Both serialize `plants.update_times.update_times`.
-- The "Forecast update times" panel (`?view=collection`) polls every 30 seconds. It shows the state, "Last update" and "Next planned update". The form is read-only for workspace members who do not administer the workspace.
+- The "Forecast update times" panel (`?view=collection`) polls every 30 seconds. It shows the state, "Last update" and "Next planned update". The form is read-only for workspace members who do not administer the workspace. Saving times while the automatic update switch is disabled preserves its saved setting.
 
 ## Response
 
@@ -14,7 +14,7 @@ The nine fields are `enabled`, `times`, `timezone`, `effective_from`, `state`, `
 | Region and schedule | State | Inactive reason | Next planned update |
 | --- | --- | --- | --- |
 | Pending approval | `waiting_for_approval` | `not_approved` | null |
-| Approval is absent or applies to an earlier region revision | `paused` | `not_approved` | null |
+| Otherwise, approval is absent or applies to an earlier region revision | `paused` | `not_approved` | null |
 | Approved at the current revision and saved schedule off | `paused` | `schedule_disabled` | null |
 | Approved at the current revision and updates on | `collecting` | null | Next scheduled local time after now and at or after `effective_from` |
 
@@ -46,7 +46,7 @@ GET requires workspace membership. PUT requires a workspace administrator and a 
 ## Rules and invariants
 
 - With no saved row, updates are enabled at `PYRACAST_CUTOFF_LOCAL` (16:00 by default). Saving the same enabled flag and sorted times is a no-op. A changed schedule becomes effective at the save time, so earlier slots are not backfilled.
-- The tenant lock precedes the region lock. The collection scheduler and claim serialize with saves through the region lock. Existing running jobs keep their leases.
+- The tenant lock precedes the region lock. The PUT response uses the region and approved binding read under that lock. The collection scheduler and claim serialize with saves through the region lock. Existing running jobs keep their leases.
 - When enabled, an unclaimed job is retained if its local clock is in the saved list or it is a nightly history job. Disabling marks all unclaimed jobs stale. The collection scheduler and claim still apply their own eligibility, cadence and retry rules.
 
 ## Tests

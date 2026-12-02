@@ -184,7 +184,14 @@ def _source_age(
 def _delivery(
     delivery: NotificationDelivery, now: datetime, *, administrator: bool
 ) -> ReminderDelivery:
-    collected_at = delivery.method_issue.slot_at if delivery.method_issue is not None else None
+    issue = delivery.method_issue
+    collected_at = (
+        issue.slot_at
+        if issue is not None
+        and delivery.forecast_kind
+        in (PreparedMessageKind.CURRENT, PreparedMessageKind.SAVED_COMPLETE)
+        else None
+    )
     age = _source_age(delivery, collected_at, now)
     addresses = delivery_addresses(delivery)
     roles = delivery_roles(delivery) if administrator else None
@@ -276,6 +283,7 @@ def reminder_overview(
             "forecast_complete",
             "prepared_at",
             "sent_at",
+            "transmit_started_at",
             "snapshot_id",
             "method_issue__slot_at",
         )
