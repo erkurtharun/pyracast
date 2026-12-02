@@ -10,7 +10,7 @@ from django.db.models import QuerySet
 from django.utils import timezone
 
 from pyracast.forecast_method.contract import Member
-from pyracast.forecasts.models import CollectionSchedule
+from pyracast.forecasts.models import CollectionEndpoint, CollectionJob, CollectionSchedule
 from pyracast.hosted_weather.models import HostedRun
 from pyracast.hosted_weather.plan import HistoryItem
 from pyracast.hosted_weather.store import store_series
@@ -35,6 +35,7 @@ from tests.support.method_issues import (
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
+UPDATE_CLOCK_START = datetime(2026, 6, 1, tzinfo=UTC)
 HOUR = timedelta(hours=1)
 DAY = timedelta(days=1)
 EARLY = SLOT - HOUR
@@ -49,8 +50,11 @@ def scheduled_plant(monkeypatch: pytest.MonkeyPatch) -> tuple[System, Plant]:
     CollectionSchedule.objects.create(
         region=system.region,
         times=["08:50", "09:50"],
-        effective_from=datetime(2026, 6, 1, tzinfo=UTC),
+        effective_from=UPDATE_CLOCK_START,
     )
+    CollectionJob.objects.filter(
+        binding=system.binding, endpoint=CollectionEndpoint.FORECASTS
+    ).update(scheduled_for=UPDATE_CLOCK_START)
     return system, plant
 
 
