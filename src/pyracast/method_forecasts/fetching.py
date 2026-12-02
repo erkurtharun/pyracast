@@ -1,6 +1,6 @@
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import date, datetime
 
 from django.utils import timezone
 
@@ -66,20 +66,32 @@ class Fetches:
             for offset in (1, 2, 3)
             if (day := tomorrow - offset * DAY) >= self.site.facts.history_from
         )
-        for day in (tomorrow, after, *recent):
-            starts = hours_on(day, plant.timezone)
-            sun_up = daylight_starts(plant.site, starts)
-            for member in Member:
-                candidates = (
-                    target_candidates(member, slot, day)
-                    if day >= tomorrow
-                    else history_candidates(member, slot, day, tomorrow)
-                )
-                for run in candidates:
-                    if (member, run) not in self.index.named:
-                        self._fetch(member, run)
-                    if self.index.named_run(member, day, (run,), starts, sun_up) is not None:
-                        break
-                    if (member, run) in self.index.named:
-                        key = f"{member.value}/{run.isoformat()}"
-                        self.outcomes[f"{key}/{day.isoformat()}"] = "incomplete_daylight"
+        for day in (tomorrow, after):
+            self.run_target(day)
+        for day in recent:
+            self._walk_day(day, history_lead=tomorrow)
+
+    def run_target(self, day: date) -> None:
+        self._walk_day(day)
+
+    def _walk_day(self, day: date, *, history_lead: date | None = None) -> None:
+        plant, slot = self.site.plant, self.site.slot
+        starts = hours_on(day, plant.timezone)
+        sun_up = daylight_starts(plant.site, starts)
+        for member in Member:
+            candidates = (
+                target_candidates(member, slot, day)
+                if history_lead is None
+                else history_candidates(member, slot, day, history_lead)
+            )
+            for run in candidates:
+                if (member, run) not in self.index.named:
+                    self._fetch(member, run)
+                if (
+                    self.index.named_run(member, day, (run,), starts, sun_up.__contains__)
+                    is not None
+                ):
+                    break
+                if (member, run) in self.index.named:
+                    key = f"{member.value}/{run.isoformat()}"
+                    self.outcomes[f"{key}/{day.isoformat()}"] = "incomplete_daylight"

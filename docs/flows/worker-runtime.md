@@ -51,7 +51,7 @@ sequenceDiagram
 | --- | --- | --- |
 | `forecasts_collectionjob`, `connections_sitebinding`, `connections_provideraccount` | R | `forecasts.runtime.deliver` loads the job, binding and provider account to pick the adapter before `collect`. |
 | Job tables of the owning flows | R/W | `forecasts.jobs.collect`, `plants.training.run_calibration`, `metering.jobs.run_epias_job`, `notifications.jobs.process_notification`, `notifications.outbox.send_outbound_mail` and `forecasts.revalidation.revalidate_account` claim and update `forecasts_collectionjob`, `plants_calibrationrun`, `metering_epiascollectionjob`, `notifications_notificationdelivery`, `notifications_outboundmail` and the lease `connections_provideraccount.revalidation_due_at`. |
-| `method_forecasts_methodslotjob`, `plants_methodissue` | R/W | The [shadow forecast actor](method-issues.md) claims a slot and writes its issues with the final job status under the same lease. |
+| `method_forecasts_methodslotjob`, `plants_methodissue` | R/W | The [shadow forecast actor](method-issues.md) commits day-ahead issues under the slot lease, then commits the same-day issue with the final job status under that lease. |
 | `method_forecasts_retrospectiveunit`, `method_forecasts_retrospectiverequest`, `plants_methodissue` | R/W | The past-day actor rechecks live priority at claim and clears the reservation. It stores one result or refusal under its lease. |
 | RabbitMQ queues | R/W | Per queue name a durable queue plus `.DQ` (delay) and `.XQ` (dead letter, 7-day TTL), declared lazily when a consumer or publisher first uses it. |
 

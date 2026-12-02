@@ -1,3 +1,5 @@
+import hashlib
+from dataclasses import asdict
 from datetime import UTC, date, datetime, timedelta
 from typing import TYPE_CHECKING, Literal
 
@@ -126,6 +128,50 @@ def test_local_days_follow_clock_changes_and_require_whole_utc_hours() -> None:
     assert len(hours_on(date(2026, 10, 25), "Europe/Berlin")) == 25
     with pytest.raises(ValueError, match="whole-hour UTC offsets"):
         hours_on(TOMORROW, "Asia/Kathmandu")
+
+
+@pytest.mark.parametrize(("missing_hour", "uses_gate"), [(24, True), (36, False)])
+def test_history_keeps_night_gaps_and_uses_earlier_runs_for_daylight_gaps(
+    missing_hour: int, uses_gate: bool
+) -> None:
+    from pyracast.forecast_method.contract import DatedFacts, PlantFacts, Site
+    from pyracast.method_forecasts.assemble import assemble
+
+    midnight = datetime.combine(TODAY, datetime.min.time(), UTC)
+    gate = weather(1, midnight - timedelta(days=1), missing=("ghi", missing_hour))
+    fallback = weather(2, midnight - timedelta(days=2))
+    plant = PlantFacts(Site(39, 35, 1000), "UTC", (DatedFacts(TODAY, 92, 70),))
+
+    (run,) = assemble(plant, SLOT, TODAY, (gate, fallback), (), as_of=SLOT).history
+
+    chosen = gate if uses_gate else fallback
+    start = (midnight - chosen.hours[0].start) // timedelta(hours=1)
+    assert run.initialised_at == chosen.initialised_at
+    assert run.hours == chosen.hours[start : start + 24]
+
+
+def test_input_digests_preserve_the_canonical_weather_and_meter_values() -> None:
+    from pyracast.forecast_method.contract import MemberRun, MeterHour
+    from pyracast.method_forecasts.assemble import canonical_json, history_digest, meter_digest
+
+    named = weather(1, SLOT.replace(minute=0), missing=("ghi", 12))
+    fixed = weather(2, SLOT.replace(minute=0) - timedelta(days=1), kind="fixed_24h")
+    history = tuple(
+        MemberRun(
+            row.member, row.hours[0].start.date(), row.initialised_at, row.kind, row.hours[:24]
+        )
+        for row in (fixed, named)
+    )
+    meter = (MeterHour(fixed.hours[0].start, 0.0), MeterHour(named.hours[0].start, 1.25))
+
+    assert (
+        history_digest(history)
+        == hashlib.sha256(canonical_json([asdict(run) for run in history]).encode()).hexdigest()
+    )
+    assert (
+        meter_digest(meter)
+        == hashlib.sha256(canonical_json([asdict(hour) for hour in meter]).encode()).hexdigest()
+    )
 
 
 def test_canonical_json_rejects_unsupported_values() -> None:

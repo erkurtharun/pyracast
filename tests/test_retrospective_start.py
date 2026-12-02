@@ -210,7 +210,7 @@ def test_invalid_calculations_store_neither_a_request_nor_units(
     if case == "early":
         first = date(2026, 4, 3)
     elif case == "late":
-        held_issue(facts, origin=MethodIssueOrigin.LIVE)
+        held_issue(facts, origin=MethodIssueOrigin.LIVE, issued_at=SLOT)
     elif case == "today":
         last = NOW.date()
     elif case == "reversed":

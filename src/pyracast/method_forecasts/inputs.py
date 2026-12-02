@@ -28,8 +28,9 @@ from .assemble import (
     history_digest,
     horizons,
     meter_digest,
+    slot_day,
 )
-from .gate import DAY, HOUR, cycle_at, history_candidates
+from .gate import HOUR, cycle_at, history_candidates
 
 
 @dataclass(frozen=True)
@@ -130,8 +131,7 @@ def prepare(
     plant, slot = site.plant, site.slot
     first = site.facts.history_from
     start, _ = local_day_bounds(first, plant.timezone)
-    slot_day = horizons(slot, plant.timezone)[0] - DAY
-    meter_start, meter_end = local_day_bounds(slot_day, plant.timezone)
+    meter_start, meter_end = local_day_bounds(slot_day(slot, plant.timezone), plant.timezone)
     rows, dropped = select_plant_meter(
         site.facts.plant,
         start,

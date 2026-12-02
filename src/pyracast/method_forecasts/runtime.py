@@ -1,7 +1,8 @@
 import logging
 import time
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from datetime import date
 from functools import partial
 from typing import cast
 from uuid import UUID
@@ -22,6 +23,7 @@ from pyracast.openmeteo.access import Mode, configured_access
 from pyracast.openmeteo.client import OpenMeteoError
 from pyracast.plants.models import (
     MethodIssue,
+    MethodIssueOrigin,
     MethodIssueStatus,
     MountingType,
     Plant,
@@ -32,6 +34,7 @@ from pyracast.provider_retry import next_retry_at
 from pyracast.regions.models import Region
 
 from . import issue
+from .assemble import horizons, slot_day
 from .fetching import FetchBudgetError, Fetches
 from .inputs import WeatherSite, dated_facts, prepare
 from .models import MethodSlotJob, SlotStatus
@@ -189,7 +192,31 @@ def _fail(
     )
 
 
-def _deliver(lease: Lease, elapsed: Callable[[], float]) -> None:
+def _held_days(job: MethodSlotJob) -> frozenset[date]:
+    return frozenset(
+        MethodIssue.objects.filter(
+            plant_id=job.plant_id, slot_at=job.slot_at, origin=MethodIssueOrigin.LIVE
+        ).values_list("target_date", flat=True)
+    )
+
+
+def _store(lease: Lease, rows: list[MethodIssue]) -> bool:
+    with transaction.atomic():
+        job = lease.scope.lock()
+        if job is None or not owns(job, lease.token, SlotStatus.RUNNING, timezone.now()):
+            return False
+        MethodIssue.objects.bulk_create(rows)
+        return True
+
+
+def _compute_start(elapsed: Callable[[], float]) -> float:
+    started = elapsed()
+    if started >= TIME_LIMIT.total_seconds() - COMPUTE_RESERVE:
+        raise FetchBudgetError
+    return started
+
+
+def _day_ahead(lease: Lease, elapsed: Callable[[], float]) -> Fetches | None:
     region = lease.job.plant.region
     facts = lease.facts
     plant = plant_facts(region, facts)
@@ -202,25 +229,23 @@ def _deliver(lease: Lease, elapsed: Callable[[], float]) -> None:
             _fail(lease, site, MethodIssueStatus.ATTEMPTS_EXHAUSTED, {"access": error.code})
         else:
             _finish(lease, SlotStatus.RETRY, error.code, retry_after=error.retry_after_seconds)
-        return
+        return None
     site = WeatherSite(plant, facts, lease.job.slot_at, access.mode)
     configuration = lease.configuration
     if lease.recovery:
         _fail(lease, site, MethodIssueStatus.ATTEMPTS_EXHAUSTED, {})
-        return
+        return None
     refused = refusal(configuration, facts)
     if refused is not None:
         _fail(lease, site, refused, {})
-        return
+        return None
     configuration = cast(PlantConfiguration, configuration)
 
     fetches = Fetches(access, site, elapsed, final)
     try:
         fetches.run()
         as_of = timezone.now()
-        compute_started = elapsed()
-        if compute_started >= TIME_LIMIT.total_seconds() - COMPUTE_RESERVE:
-            raise FetchBudgetError
+        compute_started = _compute_start(elapsed)
         prepared = prepare(site, as_of, fetches.outcomes)
     except OpenMeteoError as error:
         _finish(lease, SlotStatus.RETRY, error.code, retry_after=error.retry_after_seconds)
@@ -233,13 +258,79 @@ def _deliver(lease: Lease, elapsed: Callable[[], float]) -> None:
         log_failure(logger, "method_inputs_failed", error, plant_id=facts.plant_id)
         _fail(lease, site, MethodIssueStatus.METHOD_ERROR, fetches.outcomes)
     else:
-        _finish(
-            lease,
-            SlotStatus.SUCCEEDED,
-            rows=issue.compute_rows(
-                site, configuration, prepared, lambda: elapsed() - compute_started
-            ),
+        rows = issue.compute_rows(
+            site, configuration, prepared, lambda: elapsed() - compute_started
         )
+        if all(row.status == MethodIssueStatus.METHOD_ERROR for row in rows):
+            today = slot_day(site.slot, plant.timezone)
+            rows.extend(
+                issue.failure_rows(
+                    site,
+                    configuration,
+                    MethodIssueStatus.METHOD_ERROR,
+                    fetches.outcomes,
+                    days=(today,),
+                )
+            )
+            _finish(lease, SlotStatus.SUCCEEDED, rows=rows)
+        elif _store(lease, rows):
+            return fetches
+    return None
+
+
+def _same_day(
+    lease: Lease, fetches: Fetches | None, elapsed: Callable[[], float]
+) -> list[MethodIssue]:
+    facts, slot = lease.facts, lease.job.slot_at
+    site = (
+        WeatherSite(plant_facts(lease.job.plant.region, facts), facts, slot, Mode.PAID)
+        if fetches is None
+        else fetches.site
+    )
+    today = slot_day(slot, site.plant.timezone)
+    outcomes = {} if fetches is None else fetches.outcomes.copy()
+    status = MethodIssueStatus.ATTEMPTS_EXHAUSTED
+    try:
+        if fetches is None:
+            access = configured_access()
+            site = replace(site, mode=access.mode)
+            fetches = Fetches(access, site, elapsed, False, outcomes)
+        else:
+            fetches = replace(fetches, outcomes=outcomes, final_attempt=False)
+        if not lease.recovery:
+            _compute_start(elapsed)
+            fetches.run_target(today)
+            as_of = timezone.now()
+            compute_started = _compute_start(elapsed)
+            prepared = prepare(site, as_of, outcomes, target_days=(today,))
+            return issue.compute_rows(
+                site,
+                cast(PlantConfiguration, lease.configuration),
+                prepared,
+                lambda: elapsed() - compute_started,
+            )
+    except (OpenMeteoError, FetchBudgetError) as error:
+        if isinstance(error, OpenMeteoError) and fetches is None:
+            outcomes["access"] = error.code
+    except Exception as error:
+        log_failure(logger, "method_same_day_failed", error, plant_id=facts.plant_id)
+        status = MethodIssueStatus.METHOD_ERROR
+    return issue.failure_rows(site, lease.configuration, status, outcomes, days=(today,))
+
+
+def _deliver(lease: Lease, elapsed: Callable[[], float]) -> None:
+    slot, zone = lease.job.slot_at, lease.job.plant.region.timezone
+    today = slot_day(slot, zone)
+    days = _held_days(lease.job)
+    if today in days:
+        _finish(lease, SlotStatus.SUCCEEDED)
+        return
+    fetches = None
+    if horizons(slot, zone)[0] not in days:
+        fetches = _day_ahead(lease, elapsed)
+        if fetches is None:
+            return
+    _finish(lease, SlotStatus.SUCCEEDED, rows=_same_day(lease, fetches, elapsed))
 
 
 def deliver_method_issue(job_id: int, *, monotonic: Callable[[], float] = time.monotonic) -> None:

@@ -13,6 +13,7 @@ from dramatiq import Worker
 from dramatiq.brokers.stub import StubBroker
 
 from pyracast.forecasts.models import CollectionSchedule
+from pyracast.method_forecasts.models import MethodSlotJob, SlotStatus
 from pyracast.notifications import runtime
 from pyracast.notifications.models import (
     DeliveryRecipient,
@@ -222,6 +223,14 @@ def test_dispatch_sends_the_update_issue_and_preview_runs_without_waiting(
     system, plant, original, facts = method_email
     original.delete()
     issued = issue(facts, TOMORROW, SLOT - timedelta(hours=1), 65, continuous_daylight=True)
+    MethodSlotJob.objects.create(
+        plant=plant,
+        slot_at=issued.slot_at,
+        available_at=issued.slot_at,
+        status=SlotStatus.SUCCEEDED,
+        attempts=1,
+        finished_at=issued.issued_at,
+    )
     schedule = CollectionSchedule.objects.create(
         region=system.region,
         times=["09:00"],

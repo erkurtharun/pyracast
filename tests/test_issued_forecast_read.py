@@ -7,7 +7,7 @@ from django.utils import timezone
 from pyracast.plants.models import Plant
 from tests.support.domain import NOW
 from tests.support.invariants import stored_again
-from tests.support.series_reads import HOUR, METHOD, SeriesReads, local_day
+from tests.support.series_reads import METHOD, SeriesReads, local_day
 from tests.support.series_reads import series_reads_fixture as series_reads_fixture
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -104,10 +104,10 @@ def test_past_forecast_keeps_its_saved_scenario_and_today_uses_the_open_outage(
     assert today["outage_scenario"]["result"]["energy_mwh"] == 50 * 24
 
 
-def test_issue_becomes_stale_strictly_after_twenty_four_hours(
+def test_issue_becomes_stale_strictly_after_one_day_and_fifteen_minutes(
     series_reads: SeriesReads, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    series_reads.issue(1, issued_at=NOW - 24 * HOUR)
+    series_reads.issue(1, issued_at=NOW - timedelta(days=1, minutes=15))
     series_reads.publish(1)
 
     fresh = series_reads.forecast(1)

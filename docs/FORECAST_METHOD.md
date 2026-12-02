@@ -32,7 +32,7 @@ The entry point raises `ValueError` before calculating solar positions or power 
 
 - The version is unregistered, a timestamp is naive, or the plant timezone is unknown or uses a
   fractional-hour UTC offset in the forecast calendar.
-- Target days are empty, repeated, out of order or on or before the slot's plant-local date.
+- Target days are empty, repeated, out of order or before the slot's plant-local date.
 - A member has two runs for a local day, a target run is outside the requested days, or a
   historical run is on or after the first target day.
 - A run's timestamps fail to match every UTC hour start of its plant-local day in order.
@@ -92,8 +92,9 @@ the day's finite hard-blend values during daylight and is `None` when no dayligh
 ## In the product
 
 The shadow forecast job prepares weather and meter history held at an enrolled plant's update
-slot. The worker invokes each registered version and retains its result for the next two local
-days. Generation, forecast CSV, saved days and Comparison follow the recorded series for each
+slot. The worker runs each registered version for the next two local days and saves those
+results before calculating the slot's own local day in a separate call. Generation, forecast
+CSV, saved days and Comparison follow the recorded series for each
 date. Generation and the saved forecast show its update time. A forecast CSV includes that time
 in its filename. Forecast emails use the latest eligible live method issue for each day. See
 [method issues and publication](flows/method-issues.md).
@@ -111,3 +112,6 @@ four members and two target days. It measures the entire call from weather to bo
 On Windows with an Intel Core i5-1240P, the call took 9.28 seconds and peaked at 23.81 MB of traced
 allocation. The pre-release parity check also compares the method with the reference on plant
 data outside the repository.
+
+Workstation measurements estimate that the extra one-day call adds 4 to 8 seconds per slot.
+Its cost on the production worker has yet to be measured.

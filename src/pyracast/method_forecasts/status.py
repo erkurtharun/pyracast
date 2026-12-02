@@ -79,16 +79,20 @@ def status(plant: Plant, limit: int) -> dict[str, object]:
 def export_inputs(
     plant: Plant, slot: datetime, *, origin: MethodIssueOrigin = MethodIssueOrigin.LIVE
 ) -> dict[str, object]:
-    rows = list(
+    rows = (
         MethodIssue.objects.filter(
             plant=plant, slot_at=slot, origin=origin, inputs__has_key="as_of"
         )
         .select_related("facts")
-        .order_by("version", "target_date")
+        .order_by("target_date", "version")
     )
-    if not rows:
+    groups: dict[tuple[str, ...], list[MethodIssue]] = {}
+    for row in rows:
+        groups.setdefault(tuple(row.inputs.get("target_days", ())), []).append(row)
+    if not groups:
         raise CommandError("No replayable inputs were recorded for this slot.", returncode=2)
-    return _replay(rows)
+    calls = [_replay(group) for group in groups.values()]
+    return {"digests_equal": all(call["digests_equal"] for call in calls), "calls": calls}
 
 
 def _replay(rows: Sequence[MethodIssue]) -> dict[str, object]:
@@ -116,6 +120,7 @@ def _replay(rows: Sequence[MethodIssue]) -> dict[str, object]:
         ),
     )
     return {
+        "target_days": replay.inputs.target_days,
         "inputs": asdict(replay.inputs),
         "digests_equal": all(
             all(
