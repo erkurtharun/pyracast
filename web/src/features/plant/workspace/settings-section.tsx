@@ -166,7 +166,9 @@ function PlantConfiguration({
     return (
         <section className="panel">
             <h2>{t("technicalDetails")}</h2>
-            {blocked && <Notice>{label("PlantEditBlock", blocked)}</Notice>}
+            {canManage && blocked && (
+                <Notice>{label("PlantEditBlock", blocked)}</Notice>
+            )}
             {plant.parameters ? (
                 <TechnicalDetails
                     plant={plant}

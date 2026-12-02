@@ -10,7 +10,6 @@ from dramatiq import Actor, Message
 from dramatiq.brokers.stub import StubBroker
 
 from pyracast.background import clock as job_clock
-from pyracast.forecasts import runtime as collections
 from pyracast.forecasts.models import CollectionJob, CollectionSchedule
 from pyracast.method_forecasts.models import MethodSlotJob
 from pyracast.method_forecasts.runtime import deliver_method_issue
@@ -20,7 +19,7 @@ from pyracast.notifications.models import NotificationDelivery
 from pyracast.notifications.operations import configure_reminders
 from pyracast.orchestration.dispatcher import phases
 from pyracast.orchestration.kinds import METHOD_ISSUE, REMINDER, register_actors
-from pyracast.plants.models import MethodIssue, Plant
+from pyracast.plants.models import Plant
 from tests.support.method_email import issue
 from tests.support.method_email import local_mail as local_mail
 from tests.support.method_issues import (
@@ -43,7 +42,7 @@ SAVED_FORECAST_LINE = "Newer forecast data was not available."
 
 
 @pytest.fixture
-def morning(monkeypatch: pytest.MonkeyPatch, settings: LazySettings) -> tuple[Plant, MethodIssue]:
+def morning_plant(monkeypatch: pytest.MonkeyPatch, settings: LazySettings) -> Plant:
     monkeypatch.setattr(job_clock, "time", SimpleNamespace(monotonic=lambda: 0.0))
     system, plant = neutral_plant(monkeypatch)
     facts = enroll(system, plant, monkeypatch)
@@ -67,8 +66,8 @@ def morning(monkeypatch: pytest.MonkeyPatch, settings: LazySettings) -> tuple[Pl
         times=["09:00", "10:00"],
         now=EARLY - timedelta(minutes=1),
     )
-    old_issue = issue(facts, TOMORROW, SLOT - timedelta(days=1), 50)
-    return plant, old_issue
+    issue(facts, TOMORROW, SLOT - timedelta(days=1), 50)
+    return plant
 
 
 def cycle(
@@ -76,9 +75,8 @@ def cycle(
 ) -> None:
     monkeypatch.setattr(timezone, "now", lambda: now)
     clock = SimpleNamespace(now=lambda _: now)
-    monkeypatch.setattr(collections, "datetime", clock)
     monkeypatch.setattr(reminders, "datetime", clock)
-    for _, dispatch in phases(actors):
+    for _, dispatch in phases(actors, now):
         dispatch()
 
 
@@ -98,9 +96,9 @@ def queued_reminder(broker: StubBroker, slot: datetime, now: datetime) -> Notifi
 
 @pytest.mark.parametrize("fault", ["disabled", "quota-one"])
 def test_both_morning_emails_send_the_current_forecast_during_provider_faults(
-    morning: tuple[Plant, MethodIssue], monkeypatch: pytest.MonkeyPatch, fault: str
+    morning_plant: Plant, monkeypatch: pytest.MonkeyPatch, fault: str
 ) -> None:
-    plant, _ = morning
+    plant = morning_plant
     binding = plant.region.approved_binding
     assert binding is not None
     account = binding.provider_account
@@ -132,9 +130,9 @@ def test_both_morning_emails_send_the_current_forecast_during_provider_faults(
 
 @pytest.mark.parametrize("result", ["succeeded", "failed"])
 def test_late_morning_email_waits_for_its_running_forecast_and_uses_the_outcome(
-    morning: tuple[Plant, MethodIssue], monkeypatch: pytest.MonkeyPatch, result: str
+    morning_plant: Plant, monkeypatch: pytest.MonkeyPatch, result: str
 ) -> None:
-    plant, _ = morning
+    plant = morning_plant
     binding = plant.region.approved_binding
     assert binding is not None
     account = binding.provider_account

@@ -113,6 +113,16 @@ class PlantQuerySet[M: Plant = Plant, Row = M](models.QuerySet[M, Row]):
     def active(self) -> Self:
         return self.filter(active_plant())
 
+    def forecast_enrollment(self, region_id: int) -> tuple[int, bool] | None:
+        enrolled = models.Exists(PlantMethodFacts.objects.filter(plant_id=models.OuterRef("pk")))
+        return (
+            self.active()
+            .filter(region_id=region_id)
+            .annotate(enrolled=enrolled)
+            .values_list("pk", "enrolled")
+            .first()
+        )
+
 
 class Plant(models.Model):
     region = models.ForeignKey("regions.Region", on_delete=models.PROTECT)

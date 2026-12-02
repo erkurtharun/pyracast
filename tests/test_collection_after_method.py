@@ -1,20 +1,20 @@
 from datetime import timedelta
-from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
 from django.core.management import call_command
 from django.db import connection
+from django.db.models import F
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from dramatiq import Message
 from dramatiq.brokers.stub import StubBroker
 
-from pyracast.forecasts import runtime
 from pyracast.forecasts.jobs.ready import pending_job_ids
 from pyracast.forecasts.models import CollectionJob, CollectionSchedule
 from pyracast.forecasts.scheduler import enqueue_due
 from pyracast.method_forecasts.models import MethodSlotJob
+from pyracast.method_forecasts.scheduler import awaiting_method_issue
 from pyracast.orchestration import dispatcher
 from pyracast.orchestration.kinds import COLLECTION, METHOD_ISSUE, register_actors
 from pyracast.plants.models import Plant
@@ -22,7 +22,7 @@ from pyracast.trash import trash_region
 from tests.support.domain import NOW, System
 from tests.support.method_issues import SLOT, enroll, pending_slot
 from tests.support.plant_operations import make_plant
-from tests.support.trash_operations import sibling
+from tests.support.trash_operations import sibling, sibling_plant
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -57,10 +57,9 @@ def test_collection_waits_only_while_the_same_slot_method_job_is_pending_or_leas
     system, plant, _ = scheduled_plant
     enroll(system, plant, monkeypatch)
     monkeypatch.setattr(timezone, "now", lambda: AFTER_SLOT)
-    monkeypatch.setattr(runtime, "datetime", SimpleNamespace(now=lambda _: AFTER_SLOT))
     broker = StubBroker()
     actors = register_actors(broker)
-    phases = dict(dispatcher.phases(actors))
+    phases = dict(dispatcher.phases(actors, AFTER_SLOT))
     for operation in phases.values():
         operation()
     provider_jobs = CollectionJob.objects.filter(binding=system.binding, scheduled_for=SLOT)
@@ -100,11 +99,10 @@ def test_a_cycle_that_crosses_an_update_time_keeps_its_original_cutoff(
     cutoff = SLOT - timedelta(seconds=1)
     monkeypatch.setattr(timezone, "now", lambda: cutoff)
     broker = StubBroker()
-    phases = dict(dispatcher.phases(register_actors(broker)))
+    phases = dict(dispatcher.phases(register_actors(broker), cutoff))
     phases["method"]()
     after = SLOT + timedelta(seconds=1)
     monkeypatch.setattr(timezone, "now", lambda: after)
-    monkeypatch.setattr(runtime, "datetime", SimpleNamespace(now=lambda _: after))
     phases["collection"]()
 
     due_jobs = CollectionJob.objects.filter(binding=system.binding, scheduled_for=SLOT)
@@ -133,11 +131,12 @@ def test_forecast_and_email_phases_precede_provider_collection(
         target_date=SLOT.date(),
     )
     monkeypatch.setattr(timezone, "now", lambda: AFTER_SLOT)
-    monkeypatch.setattr(runtime, "datetime", SimpleNamespace(now=lambda _: AFTER_SLOT))
     sent: list[str] = []
 
     class RecordingBroker(StubBroker):
-        def enqueue(self, message: Message, *, delay: int | None = None) -> Message:
+        def enqueue[Result](
+            self, message: Message[Result], *, delay: int | None = None
+        ) -> Message[Result]:
             sent.append(message.actor_name)
             return super().enqueue(message, delay=delay)
 
@@ -149,7 +148,8 @@ def test_forecast_and_email_phases_precede_provider_collection(
 
 
 def test_dispatcher_orders_the_forecast_and_email_phases_before_provider_collection() -> None:
-    assert tuple(name for name, _ in dispatcher.phases(register_actors(StubBroker()))) == (
+    steps = dispatcher.phases(register_actors(StubBroker()), AFTER_SLOT)
+    assert tuple(name for name, _ in steps) == (
         "method",
         "notifications",
         "collection",
@@ -159,7 +159,9 @@ def test_dispatcher_orders_the_forecast_and_email_phases_before_provider_collect
     )
 
 
-@pytest.mark.parametrize("guard", ["unenrolled", "earlier-slot", "off", "trashed"])
+@pytest.mark.parametrize(
+    "guard", ["unenrolled", "earlier-slot", "other-region", "moved", "off", "trashed"]
+)
 def test_only_an_eligible_method_job_of_the_same_region_and_slot_holds_collection(
     scheduled_plant: tuple[System, Plant, CollectionSchedule],
     monkeypatch: pytest.MonkeyPatch,
@@ -173,17 +175,23 @@ def test_only_an_eligible_method_job_of_the_same_region_and_slot_holds_collectio
         )
     )
     assert len(provider_jobs) == 2
+    if guard == "other-region":
+        plant = sibling_plant(system)
     if guard != "unenrolled":
         enroll(system, plant, monkeypatch)
         pending_slot(plant, SLOT - timedelta(hours=1) if guard == "earlier-slot" else SLOT)
-    if guard == "off":
+    if guard == "moved":
+        type(system.region).objects.filter(pk=system.region.pk).update(revision=F("revision") + 1)
+    elif guard == "off":
         CollectionSchedule.objects.filter(pk=schedule.pk).update(enabled=False)
     elif guard == "trashed":
         trash_region(system.member, system.tenant.pk, system.region.pk)
+    assert not CollectionJob.objects.filter(
+        awaiting_method_issue(AFTER_SLOT), pk__in=provider_jobs
+    ).exists()
     monkeypatch.setattr(timezone, "now", lambda: AFTER_SLOT)
-    monkeypatch.setattr(runtime, "datetime", SimpleNamespace(now=lambda _: AFTER_SLOT))
     broker = StubBroker()
-    dict(dispatcher.phases(register_actors(broker)))["collection"]()
+    dict(dispatcher.phases(register_actors(broker), AFTER_SLOT))["collection"]()
     assert collection_messages(broker) & provider_jobs == (
         set() if guard == "trashed" else provider_jobs
     )
@@ -203,10 +211,9 @@ def test_nightly_history_can_publish_while_the_method_job_is_pending(
     schedule.save(update_fields=("times",))
     now = slot + timedelta(seconds=5)
     monkeypatch.setattr(timezone, "now", lambda: now)
-    monkeypatch.setattr(runtime, "datetime", SimpleNamespace(now=lambda _: now))
     pending_slot(plant, slot)
     broker = StubBroker()
-    dict(dispatcher.phases(register_actors(broker)))["collection"]()
+    dict(dispatcher.phases(register_actors(broker), now))["collection"]()
 
     nightly = CollectionJob.objects.get(
         binding=system.binding, endpoint="estimated_actuals", scheduled_for=midnight
@@ -238,5 +245,7 @@ def test_ready_collection_selection_uses_one_statement(
         )
     enqueue_due(AFTER_SLOT)
     with CaptureQueriesContext(connection) as queries:
-        assert len(pending_job_ids(AFTER_SLOT)) == count * 2
+        assert len(pending_job_ids(AFTER_SLOT, held_back=awaiting_method_issue(AFTER_SLOT))) == (
+            count * 2
+        )
     assert len(queries) == 1

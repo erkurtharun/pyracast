@@ -64,7 +64,7 @@ def test_catch_up_cycle_schedules_method_update_before_publishing_reminder(
     monkeypatch.setattr(runtime, "datetime", SimpleNamespace(now=lambda _: now))
     broker = StubBroker()
     actors = register_actors(broker)
-    for name, operation in phases(actors):
+    for name, operation in phases(actors, now):
         operation()
         if name == "notifications":
             break

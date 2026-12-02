@@ -361,11 +361,6 @@ for (const [status, attention, reason] of [
         "suspended",
         "Forecasts for this plant are stopped. Write to Pyracast: info@pyracast.app",
     ],
-    [
-        "approved",
-        "connection_unavailable",
-        "No new forecast data is arriving for this plant. Write to Pyracast: info@pyracast.app",
-    ],
 ] as const)
     test(`a ${status} plant whose forecast email waits shows only the plant's own reason`, async ({
         page,

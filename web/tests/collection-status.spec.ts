@@ -306,7 +306,7 @@ const plantStates = [
         state: "paused",
         reason: "not_approved",
         label: "Not updating",
-        sentence: "Forecasts start once Pyracast approves the plant.",
+        sentence: null,
         resubmit: false,
     },
     {
@@ -326,13 +326,21 @@ for (const item of plantStates)
         const status = await openCollection(
             page,
             "en",
-            schedule({ state: item.state, inactive_reason: item.reason }),
+            schedule({
+                state: item.state,
+                inactive_reason: item.reason,
+                ...(item.state === "paused" && { next_collection_at: null }),
+            }),
             item.status,
         );
 
         await expect(
             status.getByText(item.label, { exact: true }),
         ).toBeVisible();
+        if (item.state === "paused")
+            await expect(
+                status.getByText("Not planned", { exact: true }),
+            ).toBeVisible();
         const notices = page.locator(".notice");
         if (!item.sentence) {
             await expect(notices).toHaveCount(0);

@@ -10423,14 +10423,9 @@
                 ]
             },
             "SiteAttentionEnum": {
-                "enum": [
-                    "setup_incomplete",
-                    "review_rejected",
-                    "suspended",
-                    "connection_unavailable"
-                ],
+                "enum": ["setup_incomplete", "review_rejected", "suspended"],
                 "type": "string",
-                "description": "* `setup_incomplete` - Setup Incomplete\n* `review_rejected` - Review Rejected\n* `suspended` - Suspended\n* `connection_unavailable` - Connection Unavailable"
+                "description": "* `setup_incomplete` - Setup Incomplete\n* `review_rejected` - Review Rejected\n* `suspended` - Suspended"
             },
             "SiteInput": {
                 "type": "object",
@@ -10570,7 +10565,7 @@
                     "attention": {
                         "readOnly": true,
                         "nullable": true,
-                        "description": "The first thing the plant needs from the customer; none when nothing.\n\n* `setup_incomplete` - Setup Incomplete\n* `review_rejected` - Review Rejected\n* `suspended` - Suspended\n* `connection_unavailable` - Connection Unavailable",
+                        "description": "The first thing the plant needs from the customer; none when nothing.\n\n* `setup_incomplete` - Setup Incomplete\n* `review_rejected` - Review Rejected\n* `suspended` - Suspended",
                         "oneOf": [
                             {
                                 "$ref": "#/components/schemas/SiteAttentionEnum"

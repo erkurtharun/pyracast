@@ -13,7 +13,7 @@ from pyracast.accounts.authorization import require_platform_admin
 from pyracast.db import violated_constraint
 from pyracast.errors import ConflictError, DomainError, ErrorCode
 from pyracast.forecasts.models import CollectionSchedule
-from pyracast.forecasts.scheduler import Collecting, collection_gate
+from pyracast.forecasts.timing import update_timing
 from pyracast.hosted_weather.plan import SINGLE_RUNS_FROM
 from pyracast.local_time import local_slot
 from pyracast.plants.models import (
@@ -74,8 +74,8 @@ def _period(plant: Plant, now: datetime, facts: PlantMethodFacts) -> Period | No
     if configuration is None or configuration.mounting_type != MountingType.TRACKING:
         return None
     region = plant.region
-    gate = collection_gate(region, CollectionSchedule.objects.filter(region=region).first())
-    if not isinstance(gate, Collecting) or not gate.timing.times:
+    timing = update_timing(region, CollectionSchedule.objects.filter(region=region).first())
+    if timing is None or not timing.times:
         return None
 
     zone = ZoneInfo(region.timezone)
@@ -101,7 +101,7 @@ def _period(plant: Plant, now: datetime, facts: PlantMethodFacts) -> Period | No
     last = min(now.astimezone(zone).date() - DAY, boundary.astimezone(zone).date() + DAY)
     if first_issue is not None:
         last = min(last, first_issue - DAY)
-    times = gate.timing.times
+    times = timing.times
     while last >= first:
         if all(slot.slot_at < boundary for slot in _slots_on(last, times, zone)):
             return Period(first, last, times)

@@ -2980,14 +2980,9 @@ export interface components {
          * @description * `setup_incomplete` - Setup Incomplete
          *     * `review_rejected` - Review Rejected
          *     * `suspended` - Suspended
-         *     * `connection_unavailable` - Connection Unavailable
          * @enum {string}
          */
-        SiteAttentionEnum:
-            | "setup_incomplete"
-            | "review_rejected"
-            | "suspended"
-            | "connection_unavailable";
+        SiteAttentionEnum: "setup_incomplete" | "review_rejected" | "suspended";
         SiteInput: {
             name: string;
             /** Format: double */
@@ -3030,7 +3025,6 @@ export interface components {
              *     * `setup_incomplete` - Setup Incomplete
              *     * `review_rejected` - Review Rejected
              *     * `suspended` - Suspended
-             *     * `connection_unavailable` - Connection Unavailable
              */
             readonly attention:
                 | (

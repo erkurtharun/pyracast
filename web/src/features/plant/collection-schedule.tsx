@@ -71,7 +71,6 @@ function ScheduleEditor({
     const [times, setTimes] = useState(data.times);
     const [saved, setSaved] =
         useState<Pick<Schedule, "enabled" | "times">>(data);
-    const canChangeEnabled = region.status === "approved";
     return (
         <>
             <section className="panel">
@@ -80,9 +79,7 @@ function ScheduleEditor({
                     submit={t("saveCollectionSchedule")}
                     unsaved={!sameTimes(times, saved.times)}
                     onSubmit={async (form) => {
-                        const enabled = canChangeEnabled
-                            ? form.get("enabled") === "on"
-                            : saved.enabled;
+                        const enabled = form.get("enabled") === "on";
                         if (
                             times.some(
                                 (time) =>
@@ -121,7 +118,6 @@ function ScheduleEditor({
                         label={t("enableDataCollection")}
                         name="enabled"
                         defaultChecked={data.enabled}
-                        disabled={!canChangeEnabled}
                     />
                     <p>{t("collectionTimes")}</p>
                     {times.map((time, index) => (

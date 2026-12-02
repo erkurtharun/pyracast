@@ -8,6 +8,7 @@ from urllib.parse import parse_qs, urlsplit
 import pytest
 from django.conf import LazySettings
 from django.core.management import CommandError, call_command
+from django.db.models import Q
 from dramatiq import Worker
 from dramatiq.brokers.stub import StubBroker
 
@@ -15,10 +16,11 @@ from pyracast.background import broker as broker_module
 from pyracast.background.failures import PhaseOutcome
 from pyracast.forecasts import runtime
 from pyracast.forecasts.models import CollectionJob, ForecastResult, RequestAttempt
+from pyracast.method_forecasts.scheduler import awaiting_method_issue
 from pyracast.orchestration.kinds import COLLECTION
 from pyracast.retention import SWEEP_BATCH, Retention
 from pyracast.shutdown import ShutdownRequest
-from tests.support.domain import make_system
+from tests.support.domain import NOW, make_system
 from tests.support.kinds import stub_actors
 
 
@@ -62,11 +64,14 @@ def test_dispatch_schedules_before_sending_and_repeats_pending(
     monkeypatch.setattr(runtime, "pending_job_ids", pending)
     broker = StubBroker()
     actor = COLLECTION.make_actor(broker)
-    assert runtime.dispatch_collections(actor) == PhaseOutcome(published=2)
-    assert runtime.dispatch_collections(actor) == PhaseOutcome(published=2)
+    hold = MagicMock(return_value=Q(pk=0))
+    assert runtime.dispatch_collections(actor, NOW, held_back=hold) == PhaseOutcome(published=2)
+    assert runtime.dispatch_collections(actor, NOW, held_back=hold) == PhaseOutcome(published=2)
     assert broker.queues[actor.queue_name].qsize() == 4
     assert scheduled.call_count == 2
     assert pending.call_args.args == scheduled.call_args.args
+    assert pending.call_args.kwargs == {"held_back": hold.return_value}
+    assert hold.call_args.args == (NOW,)
 
 
 def test_rabbitmq_broker_configuration(
@@ -142,12 +147,12 @@ def test_dispatch_command_modes(monkeypatch: pytest.MonkeyPatch) -> None:
     call_command("dispatch")
     purge.assert_called_once_with(moment)
     sweep.assert_called_once_with(moment - timedelta(days=7), SWEEP_BATCH)
-    send.assert_called_once_with(actor)
+    send.assert_called_once_with(actor, now=moment, held_back=awaiting_method_issue)
     send_revalidations.assert_called_once_with(revalidation_actor)
     send_calibrations.assert_called_once_with(calibration_actor)
     send_notifications.assert_called_once_with(notification_actor, mail_actor)
     send_epias.assert_called_once_with(epias_actor)
-    send_method_issues.assert_called_once_with(method_actor)
+    send_method_issues.assert_called_once_with(method_actor, now=moment)
     send_retrospective.assert_called_once_with(retrospective_actor)
     broker.close.assert_called_once()
     with pytest.raises(CommandError, match="positive"):

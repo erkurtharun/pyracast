@@ -53,6 +53,7 @@ ROW_TIME = {
     "tr": "Sat\u0131r 3: tarih veya saat geçerli değil.",
 }
 VALUE = {"en": "Enter a value.", "tr": "Bir değer girin."}
+TEN_UPDATE_TIMES = [f"{hour:02}:00" for hour in range(10)]
 
 
 def language(value: str) -> dict[str, str]:
@@ -341,8 +342,8 @@ def test_a_wrong_unit_and_a_wrong_count_get_different_sentences(
     [
         (["07:00", "07:00"], "en", "Use each update time once."),
         (["07:00", "07:00"], "tr", "Her güncelleme saatini bir kez kullan\u0131n."),
-        ([f"{hour:02d}:00" for hour in range(10)], "en", "Choose at most 9 update times."),
-        ([f"{hour:02d}:00" for hour in range(10)], "tr", "En fazla 9 güncelleme saati seçin."),
+        (TEN_UPDATE_TIMES, "en", "Choose at most 9 update times."),
+        (TEN_UPDATE_TIMES, "tr", "En fazla 9 güncelleme saati seçin."),
     ],
 )
 def test_duplicate_and_too_many_update_times_get_different_sentences(

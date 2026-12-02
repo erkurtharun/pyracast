@@ -22,7 +22,7 @@ from pyracast.forecasts.revalidation import dispatch_revalidations
 from pyracast.forecasts.runtime import dispatch_collections
 from pyracast.metering.runtime import dispatch_epias
 from pyracast.method_forecasts.retrospective_runtime import dispatch_retrospective
-from pyracast.method_forecasts.scheduler import dispatch_method_issues
+from pyracast.method_forecasts.scheduler import awaiting_method_issue, dispatch_method_issues
 from pyracast.notifications.runtime import dispatch_notifications, publish_outbound_mail
 from pyracast.orchestration.kinds import (
     CALIBRATION,
@@ -70,8 +70,10 @@ def _published(operation: Callable[[], int]) -> Callable[[], PhaseOutcome]:
     return lambda: PhaseOutcome(published=operation())
 
 
-def _collection(actor: Actor[[int], None], revalidation_actor: Actor[[int], None]) -> PhaseOutcome:
-    outcome = dispatch_collections(actor)
+def _collection(
+    actor: Actor[[int], None], revalidation_actor: Actor[[int], None], now: datetime
+) -> PhaseOutcome:
+    outcome = dispatch_collections(actor, now=now, held_back=awaiting_method_issue)
     try:
         published = dispatch_revalidations(revalidation_actor)
     except Exception as error:
@@ -99,18 +101,18 @@ def _retention() -> PhaseOutcome:
     return PhaseOutcome()
 
 
-def phases(actors: Mapping[str, Actor[[int], None]]) -> tuple[Phase, ...]:
+def phases(actors: Mapping[str, Actor[[int], None]], now: datetime) -> tuple[Phase, ...]:
     return (
-        (
-            "collection",
-            partial(_collection, actors[COLLECTION.actor], actors[REVALIDATION.actor]),
-        ),
-        ("method", partial(dispatch_method_issues, actors[METHOD_ISSUE.actor])),
+        ("method", partial(dispatch_method_issues, actors[METHOD_ISSUE.actor], now=now)),
         (
             "notifications",
             _published(
                 partial(dispatch_notifications, actors[REMINDER.actor], actors[OUTBOUND_MAIL.actor])
             ),
+        ),
+        (
+            "collection",
+            partial(_collection, actors[COLLECTION.actor], actors[REVALIDATION.actor], now),
         ),
         ("calibration", _published(partial(dispatch_calibrations, actors[CALIBRATION.actor]))),
         ("retention", _retention),
@@ -175,12 +177,12 @@ def run(shutdown: ShutdownRequest, *, loop: bool, interval: float, heartbeat: Pa
     broker = make_broker()
     try:
         actors = register_actors(broker)
-        cycle = phases(actors)
         while not shutdown.requested:
             # Without a broker answer the heartbeat ages, so the container turns unhealthy
             # within BROKER_OUTAGE_RESTART and the watchdog restarts it.
             if heartbeat is not None and broker_answers(actors[COLLECTION.actor], logger):
                 heartbeat.touch()
+            cycle = phases(actors, timezone.now())
             failures = [
                 failure for name, operation in cycle for failure in _run_phase(name, operation)
             ]

@@ -3134,13 +3134,6 @@ msgstr ""
 "Pyracast bu santrali askıya aldı; bu nedenle teknik bilgileri "
 "değiştirilemez."
 
-msgid ""
-"No new forecast data is arriving for this plant. The plant's technical "
-"details cannot be changed yet."
-msgstr ""
-"Bu santral için yeni tahmin verisi gelmiyor. Santralin teknik bilgileri "
-"henüz değiştirilemez."
-
 msgid "Distance of the move"
 msgstr "Taşıma mesafesi"
 

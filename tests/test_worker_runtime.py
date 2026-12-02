@@ -23,6 +23,7 @@ from pyracast.background import broker as broker_module
 from pyracast.background.failures import PhaseOutcome, queue_depth, queue_full
 from pyracast.forecasts import runtime
 from pyracast.metering.runtime import dispatch_epias
+from pyracast.method_forecasts.scheduler import awaiting_method_issue
 from pyracast.notifications.runtime import dispatch_notifications, publish_outbound_mail
 from pyracast.orchestration.kinds import (
     CALIBRATION,
@@ -36,6 +37,7 @@ from pyracast.orchestration.kinds import (
 from pyracast.orchestration.management.commands import worker as command
 from pyracast.plants.runtime import dispatch_calibrations
 from pyracast.shutdown import ShutdownRequest
+from tests.support.domain import NOW
 from tests.support.kinds import stub_actors
 from tests.support.rabbitmq import FakeRabbitmq, install_fake_rabbitmq
 
@@ -139,7 +141,7 @@ def test_a_queue_ten_batches_deep_receives_no_more_collections(
     monkeypatch.setattr(runtime, "enqueue_due", MagicMock())
     monkeypatch.setattr(runtime, "pending_job_ids", MagicMock(return_value=[3, 5]))
 
-    outcome = runtime.dispatch_collections(actor)
+    outcome = runtime.dispatch_collections(actor, NOW, held_back=awaiting_method_issue)
 
     assert outcome == PhaseOutcome(published=0)
     assert broker.queues[actor.queue_name].qsize() == 1000
@@ -203,7 +205,7 @@ def collection_round(
     actor = COLLECTION.make_actor(broker)
     monkeypatch.setattr(runtime, "enqueue_due", MagicMock())
     monkeypatch.setattr(runtime, "pending_job_ids", MagicMock(return_value=[3, 5]))
-    return partial(runtime.dispatch_collections, actor)
+    return partial(runtime.dispatch_collections, actor, NOW, held_back=awaiting_method_issue)
 
 
 def metering_round(broker: RabbitmqBroker, monkeypatch: pytest.MonkeyPatch) -> Callable[[], object]:

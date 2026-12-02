@@ -17,7 +17,6 @@ class SiteAttention(models.TextChoices):
     SETUP_INCOMPLETE = "setup_incomplete"
     REVIEW_REJECTED = "review_rejected"
     SUSPENDED = "suspended"
-    CONNECTION_UNAVAILABLE = "connection_unavailable"
 
 
 @dataclass(frozen=True)
@@ -31,12 +30,8 @@ class Site:
 
     @property
     def attention(self) -> SiteAttention | None:
-        """The one reason a customer acts on first, from stored rows only: a block, which no
-        customer edit lifts, then a missing plant, then a rejection. A rejected location
-        without a plant stays incomplete: it needs its plant before it can be resubmitted."""
-        block = self.edit_blocked_reason
-        if block is not None:
-            return SiteAttention(block.value)
+        if self.region.status == RegionStatus.SUSPENDED:
+            return SiteAttention.SUSPENDED
         if self.plant is None:
             return SiteAttention.SETUP_INCOMPLETE
         if self.region.status == RegionStatus.REJECTED:

@@ -89,7 +89,7 @@ def test_purged_queue_identifiers_are_ignored() -> None:
     assert not process_notification(987654321, NOW)
 
 
-def test_dispatch_runs_collection_method_notifications_calibration_retention_metering_in_order(
+def test_dispatch_runs_method_notifications_collection_calibration_retention_metering_in_order(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     calls: list[str] = []
@@ -111,11 +111,11 @@ def test_dispatch_runs_collection_method_notifications_calibration_retention_met
     ):
         monkeypatch.setattr(dispatcher, name, lambda *actors, name=name: calls.append(name))
 
-    def collection(actor: object) -> PhaseOutcome:
+    def collection(_actor: object, **_kwargs: object) -> PhaseOutcome:
         calls.append("dispatch")
         return PhaseOutcome()
 
-    def method(actor: object) -> PhaseOutcome:
+    def method(_actor: object, **_kwargs: object) -> PhaseOutcome:
         calls.append("dispatch_method_issues")
         return PhaseOutcome()
 
@@ -130,9 +130,9 @@ def test_dispatch_runs_collection_method_notifications_calibration_retention_met
     with pytest.raises(CommandError, match="notifications"):
         dispatch_command.Command().handle(loop=False, poll_seconds=60.0)
     assert calls == [
-        "dispatch",
         "dispatch_method_issues",
         "dispatch_notifications",
+        "dispatch",
         "dispatch_calibrations",
         "purge",
         "sweep",

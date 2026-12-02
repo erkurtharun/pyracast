@@ -11,8 +11,7 @@ from dramatiq import Message
 from dramatiq.brokers.stub import StubBroker
 
 from pyracast.forecasts.models import CollectionJob, CollectionSchedule
-from pyracast.forecasts.scheduler import Collecting, collection_gate
-from pyracast.forecasts.timing import ForecastTiming
+from pyracast.forecasts.timing import update_timing
 from pyracast.method_forecasts.models import MethodSlotJob
 from pyracast.method_forecasts.runtime import Scope, _claim, deliver_method_issue
 from pyracast.method_forecasts.scheduler import dispatch_method_issues
@@ -68,7 +67,7 @@ def test_forecasts_issue_at_both_update_times_during_provider_faults(
     system, plant, _ = scheduled_plant
     enroll(system, plant, monkeypatch)
     account = system.account
-    changes = {
+    changes: dict[str, dict[str, object]] = {
         "disabled": {"enabled": False},
         "unauthorized": {"authorized_at": None},
         "rotated": {"credential_revision": account.credential_revision + 1},
@@ -84,7 +83,7 @@ def test_forecasts_issue_at_both_update_times_during_provider_faults(
     for slot in (EARLY, SLOT):
         now = slot + FIVE_SECONDS
         monkeypatch.setattr(timezone, "now", lambda now=now: now)
-        assert dispatch_method_issues(actor).published == 1, slot
+        assert dispatch_method_issues(actor, now).published == 1, slot
         job = MethodSlotJob.objects.get(plant=plant, slot_at=slot)
         assert Message.decode(broker.queues[actor.queue_name].get_nowait()).args == (job.pk,)
         deliver_method_issue(job.pk)
@@ -135,7 +134,7 @@ def test_method_publication_is_independent_of_same_slot_collection(
         )
     broker = StubBroker()
     actor = register_actors(broker)[METHOD_ISSUE.actor]
-    assert dispatch_method_issues(actor).published == 1
+    assert dispatch_method_issues(actor, SLOT + FIVE_SECONDS).published == 1
     job = MethodSlotJob.objects.get(plant=plant, slot_at=SLOT)
     assert Message.decode(broker.queues[actor.queue_name].get_nowait()).args == (job.pk,)
     assert broker.queues[actor.queue_name].empty()
@@ -160,7 +159,8 @@ def test_only_enrolled_plants_with_current_approval_and_updates_on_get_jobs(
     elif state == "off":
         CollectionSchedule.objects.filter(pk=schedule.pk).update(enabled=False)
     monkeypatch.setattr(timezone, "now", lambda: SLOT + FIVE_SECONDS)
-    assert dispatch_method_issues(register_actors(StubBroker())[METHOD_ISSUE.actor]).published == 0
+    actor = register_actors(StubBroker())[METHOD_ISSUE.actor]
+    assert dispatch_method_issues(actor, SLOT + FIVE_SECONDS).published == 0
     assert not MethodSlotJob.objects.exists()
 
 
@@ -228,11 +228,6 @@ def test_update_timing_follows_active_approval_and_the_schedule(
     assert (update_timing(region, schedule) is not None) == eligible
 
 
-def update_timing(region: Region, schedule: CollectionSchedule | None) -> ForecastTiming | None:
-    gate = collection_gate(region, schedule)
-    return gate.timing if isinstance(gate, Collecting) else None
-
-
 def test_update_timing_uses_the_saved_clocks_without_a_quota_cut(
     scheduled_plant: tuple[System, Plant, CollectionSchedule],
 ) -> None:
@@ -273,8 +268,10 @@ def test_method_scheduling_and_claim_read_only_the_approval_slot_from_collection
         CollectionSchedule.objects.create(
             region=other.region, times=list(TIMES), effective_from=EARLY
         )
+        binding = other.region.approved_binding
+        assert binding is not None
         CollectionJob.objects.create(
-            binding=other.region.approved_binding,
+            binding=binding,
             scheduled_for=NOW,
             available_at=NOW,
             target_date=NOW.date() + timedelta(days=1),
@@ -282,10 +279,10 @@ def test_method_scheduling_and_claim_read_only_the_approval_slot_from_collection
     actor = register_actors(StubBroker())[METHOD_ISSUE.actor]
     monkeypatch.setattr(timezone, "now", lambda: EARLY - timedelta(seconds=1))
     with CaptureQueriesContext(connection) as idle:
-        assert dispatch_method_issues(actor).published == 0
+        assert dispatch_method_issues(actor, EARLY - timedelta(seconds=1)).published == 0
     monkeypatch.setattr(timezone, "now", lambda: SLOT + FIVE_SECONDS)
     with CaptureQueriesContext(connection) as due:
-        assert dispatch_method_issues(actor).published == count
+        assert dispatch_method_issues(actor, SLOT + FIVE_SECONDS).published == count
     job = MethodSlotJob.objects.get(plant=plant, slot_at=SLOT)
     with CaptureQueriesContext(connection) as claim:
         assert _claim(Scope(job.pk, plant.pk, system.region.pk, system.tenant.pk)) is not None

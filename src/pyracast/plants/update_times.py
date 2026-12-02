@@ -25,6 +25,7 @@ class UpdateTimes:
 def update_times(schedule: CollectionSchedule, now: datetime) -> UpdateTimes:
     region = schedule.region
     binding = region.approved_binding
+    plant_id, enrolled = Plant.objects.forecast_enrollment(region.pk) or (None, False)
     inactive_reason = None
     next_collection_at = None
     if region.status == RegionStatus.PENDING:
@@ -40,12 +41,14 @@ def update_times(schedule: CollectionSchedule, now: datetime) -> UpdateTimes:
     elif schedule.pk is not None and not schedule.enabled:
         state = CollectionState.PAUSED
         inactive_reason = UpdateInactiveReason.SCHEDULE_DISABLED
+    elif plant_id is not None and not enrolled:
+        state = CollectionState.PAUSED
+        inactive_reason = UpdateInactiveReason.NOT_APPROVED
     else:
         state = CollectionState.COLLECTING
         next_collection_at = next_forecast_slot(
             now, region.timezone, schedule.times, schedule.effective_from
         )
-    plant_id = Plant.objects.filter(region=region).values_list("pk", flat=True).first()
     return UpdateTimes(
         enabled=schedule.enabled,
         times=schedule.times,

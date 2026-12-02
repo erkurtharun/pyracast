@@ -5,7 +5,7 @@ Workspace members can read a plant's forecast update schedule in Settings. Works
 ## Entry points
 
 - `GET|PUT /api/tenants/{t}/regions/{r}/collection-schedule/` uses `plants.schedule_views.CollectionScheduleView`. GET reads the saved schedule or the virtual default. PUT saves through `forecasts.schedule.configure_schedule`. Both serialize `plants.update_times.update_times`.
-- The "Forecast update times" panel (`?view=collection`) polls every 30 seconds. It shows the state, "Last update" and "Next planned update". The form is read-only for workspace members who do not administer the workspace. Saving times while the automatic update switch is disabled preserves its saved setting.
+- The "Forecast update times" panel (`?view=collection`) polls every 30 seconds. It shows the state, "Last update" and "Next planned update". The form is read-only for workspace members who do not administer the workspace.
 
 ## Sequence
 
@@ -55,7 +55,10 @@ The nine fields are `enabled`, `times`, `timezone`, `effective_from`, `state`, `
 | Pending approval | `waiting_for_approval` | `not_approved` | null |
 | Otherwise, approval is absent or applies to an earlier region revision | `paused` | `not_approved` | null |
 | Approved at the current revision and saved schedule off | `paused` | `schedule_disabled` | null |
-| Approved at the current revision and updates on | `collecting` | null | Next scheduled local time after now and at or after `effective_from` |
+| Approved at the current revision, updates on and the plant has no method facts | `paused` | `not_approved` | null |
+| Approved at the current revision and updates on, with method facts or no plant row | `collecting` | null | Next scheduled local time after now and at or after `effective_from` |
+
+An approved plant without method facts shows "Not updating" and "Not planned".
 
 "Last update" is the latest `issued_at` at or before the read across the plant's live, paid, issued forecasts. It is null before the first eligible issue. The update schedule and its response are independent of provider jobs, quotas and account state. `max_forecast_times` is always nine.
 
@@ -65,9 +68,11 @@ The nine fields are `enabled`, `times`, `timezone`, `effective_from`, `state`, `
 | --- | --- |
 | `regions_region`, `connections_sitebinding` | Tenant, active region, timezone and revision of its approved binding |
 | `forecasts_collectionschedule` | One saved schedule per region, holding `enabled`, sorted `times` and `effective_from` |
-| `plants_plant`, `plants_methodissue` | Plant identity and last issued forecast |
+| `plants_plant`, `plants_plantmethodfacts`, `plants_methodissue` | Active plant, forecast enrollment and last issued forecast |
 | `forecasts_collectionjob` | A changing PUT marks unclaimed jobs that no longer match as stale |
 | `regions_auditevent` | A changing PUT records `collection_schedule_updated` |
+
+`PlantQuerySet.forecast_enrollment` reads the active plant id and its enrollment flag in one statement.
 
 ## Authorization
 
@@ -85,6 +90,7 @@ GET requires workspace membership. PUT requires a workspace administrator and a 
 ## Rules and invariants
 
 - With no saved row, updates are enabled at `PYRACAST_CUTOFF_LOCAL` (16:00 by default). Saving the same enabled flag and sorted times is a no-op. A changed schedule becomes effective at the save time, so earlier slots are not backfilled.
+- The forecast job and email preparation read `update_timing` and use every saved update time. Provider collection applies its quota to its own copy of the clock. An administrator can save times and the automatic-update switch while approval is pending.
 - The tenant lock precedes the region lock. The PUT response uses the region and approved binding read under that lock. The collection scheduler and claim serialize with saves through the region lock. Existing running jobs keep their leases.
 - When enabled, an unclaimed job is retained if its local clock is in the saved list or it is a nightly history job. Disabling marks all unclaimed jobs stale. The collection scheduler and claim still apply their own eligibility, cadence and retry rules.
 

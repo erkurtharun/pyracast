@@ -6,7 +6,6 @@ import { useRefresh } from "@/lib/api/query";
 import { contactEmail } from "@/lib/public-metadata";
 import { AsyncButton } from "@/ui/form";
 import { Notice } from "@/ui/ui";
-import { useLabel } from "@/ui/vocabulary";
 import { useCanManageWorkspace } from "@/ui/workspace-access";
 
 export function ReviewNotice({
@@ -17,18 +16,9 @@ export function ReviewNotice({
     scope: RegionScope;
 }) {
     const t = useTranslations("PlantWorkspace");
-    const dashboard = useTranslations("Dashboard");
-    const label = useLabel();
     const refresh = useRefresh();
     const canManage = useCanManageWorkspace();
-    if (region.status === "approved")
-        return region.attention === "connection_unavailable" ? (
-            <Notice>
-                {dashboard("attentionReason", {
-                    reason: label("SiteAttention", region.attention),
-                })}
-            </Notice>
-        ) : null;
+    if (region.status === "approved") return null;
     if (region.status === "pending")
         return (
             <Notice>

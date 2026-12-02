@@ -21,6 +21,7 @@ from tests.support.method_issues import (
     neutral_plant,
     pending_slot,
     recorded_access,
+    scheduled_neutral_plant,
     weather_transport,
 )
 
@@ -123,7 +124,7 @@ def test_status_replays_the_same_inputs_after_another_run_is_stored(
     from pyracast.method_forecasts.runtime import deliver_method_issue
     from pyracast.plants.models import MethodIssue
 
-    system, plant = neutral_plant(monkeypatch)
+    system, plant = scheduled_neutral_plant(monkeypatch)
     enroll(system, plant, monkeypatch)
     recorded_access(monkeypatch, settings)
     received = fake_version(monkeypatch)

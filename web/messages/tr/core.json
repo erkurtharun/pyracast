@@ -488,12 +488,11 @@
         "SiteAttention": {
             "setup_incomplete": "Santralin eklenmesi tamamlanmadı.",
             "review_rejected": "Pyracast bu santrali onaylamadı.",
-            "suspended": "Bu santralin tahminleri durduruldu. Pyracast'e yazın: {contact}",
-            "connection_unavailable": "Bu santral için yeni tahmin verisi gelmiyor. Pyracast'e yazın: {contact}"
+            "suspended": "Bu santralin tahminleri durduruldu. Pyracast'e yazın: {contact}"
         },
         "PlantEditBlock": {
             "suspended": "Santral askıya alındığı için teknik bilgileri değiştirilemez. Pyracast'e yazın: {contact}",
-            "connection_unavailable": "Bu santral için yeni tahmin verisi gelmediğinden teknik bilgileri değiştirilemez. Pyracast'e yazın: {contact}"
+            "connection_unavailable": "Santralin teknik bilgileri şu anda değiştirilemez. Pyracast'e yazın: {contact}"
         }
     }
 }

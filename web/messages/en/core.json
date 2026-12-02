@@ -488,12 +488,11 @@
         "SiteAttention": {
             "setup_incomplete": "Adding this plant is not finished.",
             "review_rejected": "Pyracast did not approve this plant.",
-            "suspended": "Forecasts for this plant are stopped. Write to Pyracast: {contact}",
-            "connection_unavailable": "No new forecast data is arriving for this plant. Write to Pyracast: {contact}"
+            "suspended": "Forecasts for this plant are stopped. Write to Pyracast: {contact}"
         },
         "PlantEditBlock": {
             "suspended": "The plant is suspended, so its technical details cannot be changed. Write to Pyracast: {contact}",
-            "connection_unavailable": "No new forecast data is arriving for this plant, so its technical details cannot be changed. Write to Pyracast: {contact}"
+            "connection_unavailable": "The plant's technical details cannot be changed now. Write to Pyracast: {contact}"
         }
     }
 }

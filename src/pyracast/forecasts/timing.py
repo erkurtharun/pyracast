@@ -1,5 +1,5 @@
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
@@ -7,6 +7,7 @@ from django.conf import settings
 from django.db.models import OuterRef, QuerySet, Subquery
 
 from pyracast.collection_window import SLOT_SEARCH_DAYS
+from pyracast.connections.currency import region_is_current
 from pyracast.connections.models import ProviderAccount, SiteBinding
 from pyracast.forecasts.models import (
     CollectionEndpoint,
@@ -16,6 +17,7 @@ from pyracast.forecasts.models import (
     CollectionSchedule,
 )
 from pyracast.local_time import local_slot
+from pyracast.regions.models import Region
 
 HISTORY_REQUESTS_PER_DAY = 1
 
@@ -106,9 +108,7 @@ def armed_again_by_validation(
     )
 
 
-def forecast_timing(
-    binding: SiteBinding, schedule: CollectionSchedule | None, *, daily_quota: int | None = None
-) -> ForecastTiming | None:
+def _timing(binding: SiteBinding, schedule: CollectionSchedule | None) -> ForecastTiming | None:
     first = approval_job(binding.pk)
     if first is None or (schedule is not None and not schedule.enabled):
         return None
@@ -117,10 +117,33 @@ def forecast_timing(
     effective_from = (
         max(first_slot, schedule.effective_from) if schedule is not None else first_slot
     )
+    return ForecastTiming(tuple(times), effective_from, first_job_id)
+
+
+def update_timing(region: Region, schedule: CollectionSchedule | None) -> ForecastTiming | None:
+    binding = region.approved_binding
+    if binding is None or not region_is_current(binding, region):
+        return None
+    return _timing(binding, schedule)
+
+
+def on_update_clock(slot: datetime, timing: ForecastTiming, timezone: str) -> bool:
+    return (
+        slot >= timing.effective_from
+        and slot.astimezone(ZoneInfo(timezone)).strftime("%H:%M") in timing.times
+    )
+
+
+def forecast_timing(
+    binding: SiteBinding, schedule: CollectionSchedule | None, *, daily_quota: int | None = None
+) -> ForecastTiming | None:
+    timing = _timing(binding, schedule)
+    if timing is None:
+        return None
     limit = forecast_time_limit(
         binding.provider_account.daily_quota if daily_quota is None else daily_quota
     )
-    return ForecastTiming(tuple(times[:limit]), effective_from, first_job_id)
+    return replace(timing, times=timing.times[:limit])
 
 
 def latest_forecast_slot(
