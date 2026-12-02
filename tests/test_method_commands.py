@@ -215,6 +215,35 @@ def test_status_refuses_invalid_arguments_and_has_an_empty_initial_report(
         "publication_history": [],
     }
 
+    first_day = today + timedelta(days=1)
+    recorded = PublishedSeries.objects.create(
+        plant=plant,
+        first_day=first_day,
+        series="open-blend-v2",
+        recorded_at=SLOT,
+        actor=system.admin,
+        reason="Use the method forecast",
+    )
+    output = StringIO()
+    call_command("forecast_method_status", *scope, stdout=output)
+    report = json.loads(output.getvalue())
+    assert report["published_series"] == {
+        today.isoformat(): "solcast",
+        first_day.isoformat(): "open-blend-v2",
+        (first_day + timedelta(days=1)).isoformat(): "open-blend-v2",
+    }
+    assert report["publication_history"] == [
+        {
+            "id": recorded.pk,
+            "plant_id": plant.pk,
+            "series": "open-blend-v2",
+            "first_day": first_day.isoformat(),
+            "recorded_at": SLOT.astimezone(UTC).isoformat(),
+            "actor_id": system.admin.pk,
+            "reason": "Use the method forecast",
+        }
+    ]
+
 
 def test_enrolment_refuses_invalid_facts_and_a_plant_trashed_after_lookup(
     monkeypatch: pytest.MonkeyPatch,

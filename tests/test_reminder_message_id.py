@@ -4,7 +4,8 @@ from django.test import override_settings
 
 from pyracast.notifications.mail import build_message
 from pyracast.notifications.models import NotificationDelivery
-from tests.support.notifications import ready
+from pyracast.notifications.preparation import prepare_delivery
+from tests.support.notifications import SLOT, ready
 
 pytestmark = pytest.mark.django_db(transaction=True)
 SENDER = "Pyracast <info@pyracast.app>"
@@ -22,6 +23,8 @@ def test_message_id_is_unique_per_delivery_and_stable_across_attempts() -> None:
         snapshot=delivery.snapshot,
     )
 
+    assert prepare_delivery(delivery, SLOT)
+    assert prepare_delivery(other, other.scheduled_for)
     first = build_message(delivery).extra_headers["Message-ID"]
 
     assert first == f"<reminder.{delivery.message_token}@pyracast.app>"

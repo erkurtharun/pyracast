@@ -1,10 +1,10 @@
-from datetime import timedelta
+from datetime import date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
 import pytest
 from pytest_django.fixtures import DjangoAssertNumQueries
 
-from pyracast.plants.models import ForecastSeries, MethodIssue
+from pyracast.plants.models import ForecastSeries, MethodIssue, MethodIssueOrigin
 from tests.support.method_issues import SLOT, VERSION, enroll, neutral_plant
 from tests.support.trash_operations import sibling_plant
 
@@ -17,7 +17,7 @@ def test_only_applicable_paid_issues_visible_before_cutoff_are_selected(
     monkeypatch: pytest.MonkeyPatch,
     django_assert_num_queries: DjangoAssertNumQueries,
 ) -> None:
-    from pyracast.plants.issued_forecasts import day_issue, method_day, method_days
+    from pyracast.plants.issued_forecasts import method_day, method_days
     from pyracast.plants.models import PublishedSeries
 
     system, plant = neutral_plant(monkeypatch)
@@ -151,12 +151,77 @@ def test_only_applicable_paid_issues_visible_before_cutoff_are_selected(
     with django_assert_num_queries(2):
         earlier_days = method_days(plant.pk, today, other_day, good - timedelta(seconds=1))
     assert earlier_days[tomorrow].issue == oldest
-    assert day_issue(plant.pk, METHOD, tomorrow, known_by=now) == latest
-    assert day_issue(plant.pk, METHOD, tomorrow, known_by=good) == latest
-    assert day_issue(plant.pk, METHOD, tomorrow, known_by=good - timedelta(seconds=1)) == oldest
-    assert day_issue(plant.pk, METHOD, tomorrow, known_by=now, slot_until=early) == oldest
-    assert day_issue(plant.pk, METHOD, other_day, known_by=now) == other_latest
-    assert day_issue(plant.pk, METHOD, missing_day, known_by=now) is None
+
+
+def test_issued_days_selects_newest_visible_live_issue_per_day_in_one_query(
+    monkeypatch: pytest.MonkeyPatch, django_assert_num_queries: DjangoAssertNumQueries
+) -> None:
+    from pyracast.plants import issued_forecasts
+    from pyracast.plants.issued_forecasts import issued_days
+    from pyracast.plants.models import PublishedSeries
+    from tests.support.method_email import issue
+
+    system, plant = neutral_plant(monkeypatch)
+    facts = enroll(system, plant, monkeypatch)
+    first = SLOT.astimezone(ZoneInfo(system.region.timezone)).date() + timedelta(days=1)
+    second, missing = (first + timedelta(days=offset) for offset in (1, 2))
+    older_slot = SLOT
+    new_slot = SLOT + timedelta(hours=2)
+    newer_slot = SLOT + timedelta(hours=3)
+    late_slot = SLOT + timedelta(days=2)
+    older = issue(facts, first, older_slot, 20)
+    latest = issue(facts, first, new_slot, 40, delay=timedelta(minutes=7))
+    issue(facts, first, newer_slot, 80, mode="free")
+    issue(facts, first, newer_slot + timedelta(hours=1), 80, status="too_few_members")
+    after_cutoff = issue(facts, first, late_slot, 70)
+    original_second = issue(facts, second, older_slot, 30, delay=timedelta(hours=5))
+    newer_second = issue(facts, second, new_slot, 50)
+    assert original_second.issued_at > newer_second.issued_at
+    from django.test import Client
+
+    from tests.support.series_reads import SeriesReads
+
+    read = SeriesReads(system, plant, facts, Client())
+    from tests.support.series_reads import local_day
+
+    retrospective = read.retrospective(
+        (second - local_day(0)).days, time(9, 50), calculated_at=late_slot + timedelta(days=1)
+    )
+    assert retrospective.origin == MethodIssueOrigin.RETROSPECTIVE
+
+    def selected(known_by: datetime, slot_until: datetime | None = None) -> dict[date, MethodIssue]:
+        with django_assert_num_queries(1):
+            return {
+                day: row.issue
+                for day, row in issued_days(
+                    plant.pk, first, missing, known_by=known_by, slot_until=slot_until
+                ).items()
+            }
+
+    assert after_cutoff.issued_at >= after_cutoff.cutoff_at
+    assert selected(latest.issued_at - timedelta(seconds=1)) == {first: older, second: newer_second}
+    assert selected(latest.issued_at) == {first: latest, second: newer_second}
+    assert selected(late_slot, older_slot) == {first: older, second: original_second}
+    expected = {first: after_cutoff, second: newer_second}
+    assert selected(retrospective.issued_at) == expected
+    PublishedSeries.objects.create(
+        plant=plant,
+        series=METHOD,
+        first_day=first,
+        recorded_at=SLOT,
+        actor=system.admin,
+        reason="Use the method forecast",
+    )
+    assert issued_forecasts.method_days(plant.pk, first, second, late_slot)[first].issue == latest
+    PublishedSeries.objects.create(
+        plant=plant,
+        series=ForecastSeries.SOLCAST,
+        first_day=first,
+        recorded_at=late_slot,
+        actor=system.admin,
+        reason="Use the regional forecast",
+    )
+    assert selected(retrospective.issued_at) == expected
 
 
 def test_staleness_stops_at_the_cutoff_and_begins_strictly_after_twenty_four_hours(

@@ -10,7 +10,6 @@ from pyracast.accounts.models import Tenant
 from pyracast.incidents.models import IncidentRevision, PlantIncident
 from pyracast.incidents.operations import save_incident
 from pyracast.irradiance import local_day_bounds
-from pyracast.notifications.report_data import saved_report_context
 from pyracast.plants.activation import activate_calibration
 from pyracast.plants.forecast_archive import prepare_forecast_issuances
 from pyracast.plants.history import plant_outlook
@@ -22,8 +21,6 @@ from pyracast.regions.models import Region
 from tests.support.concurrency import row_locked_elsewhere, short_lock_timeout
 from tests.support.domain import NOW, System
 from tests.support.incident_calibration import incident
-from tests.support.notification_report_data import report_delivery
-from tests.support.notifications import SLOT
 from tests.support.plant_operations import make_plant, publish_snapshot, ready_run, snapshot_for
 from tests.support.plant_training import actual_snapshot_for
 from tests.support.trash_operations import sibling_plant
@@ -241,29 +238,6 @@ def test_scenario_of_a_calibrated_outlook_keeps_its_factor_and_flags_changed_evi
     assert "calibration_evidence_changed" in cast(list[str], flagged["quality_flags"])
     assert flagged["provenance"] == normal["provenance"]
     assert with_calibration_evidence(flagged, False) == normal
-
-
-def test_the_saved_report_keeps_the_calibration_in_use_for_both_scenarios(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    system, plant, delivery = report_delivery(monkeypatch)
-    run = ready_run(system, plant)
-    assert plant.current_configuration is not None
-    CalibrationActivation.objects.create(
-        plant=plant, configuration=plant.current_configuration, calibration=run
-    )
-    monkeypatch.setattr(timezone, "now", lambda: SLOT - timedelta(minutes=1))
-    window, _ = local_day_bounds(run.window_end, system.binding.timezone)
-    incident(system, plant, window + timedelta(hours=9), window + timedelta(hours=10))
-    outage = incident(system, plant, SLOT - timedelta(hours=2), None)
-    tomorrow = cast(list[dict[str, Any]], saved_report_context(delivery)["days"])[1]
-    assert tomorrow["normal"]["factor"] == 0.5
-    assert tomorrow["normal"]["provenance"]["calibration_id"] == run.pk
-    assert tomorrow["normal"]["energy_mwh"] == pytest.approx(468)
-    assert "calibration_evidence_changed" in tomorrow["normal"]["quality_flags"]
-    assert tomorrow["outage_status"] == "estimated"
-    assert tomorrow["outage"]["energy_mwh"] == pytest.approx(234)
-    assert tomorrow["incident_revision_ids"] == [outage.revisions.get().pk]
 
 
 def test_a_new_issuance_keeps_the_calibration_in_use_for_both_scenarios(

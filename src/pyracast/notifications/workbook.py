@@ -110,10 +110,6 @@ def _row(
     return cast(Cell, sheet.cell(row, 1))
 
 
-def _value_label(report: ForecastReport) -> str:
-    return _("Forecast (MWh)") if report.electrical else _("Irradiance (kWh/m²)")
-
-
 def _notes(report: ForecastReport, figures: list[Figure], outage: bool) -> list[str]:
     notes = [_("Newer forecast data was not available.")] if report.stale else []
     if outage:
@@ -137,12 +133,7 @@ def _top(sheet: Worksheet, report: ForecastReport, widths: Sequence[int], day_fo
         409,
         _lines(cast(str, title.value), _TITLE_CHARACTERS * 4, _quarters) * _TITLE_LINE_POINTS + 4,
     )
-    subtitle = (
-        _("Generation forecast · Pyracast")
-        if report.electrical
-        else _("Solar irradiance forecast (GHI) · Pyracast")
-    )
-    _row(sheet, 2, widths, _WHITE, [(subtitle, full, "")])
+    _row(sheet, 2, widths, _WHITE, [(_("Generation forecast · Pyracast"), full, "")])
     zone = ZoneInfo(report.timezone)
     collected = report.collected_at.astimezone(zone) if report.collected_at else None
     reference = collected or datetime.combine(report.days[-1].day, datetime.min.time(), zone)
@@ -177,7 +168,7 @@ def _daily(
     day_format: str,
 ) -> int:
     _heading(sheet, 8, widths, _("Daily totals"))
-    titles = [(_value_label(report), 1, "")]
+    titles = [(_("Forecast (MWh)"), 1, "")]
     if outage:
         titles.append((_("Without outage (MWh)"), 1, ""))
     _row(sheet, 9, widths, _INK, [(_("Date"), 2, ""), *titles])
@@ -215,12 +206,12 @@ def _days(
     titles: list[tuple[Value, int, str]] = [
         (_("From"), 1, ""),
         (_("To"), 1, ""),
-        (_value_label(report), 1, ""),
+        (_("Forecast (MWh)"), 1, ""),
     ]
     if outage:
         titles.append((_("Without outage (MWh)"), 1, ""))
     row = after + 2
-    _heading(sheet, row, widths, _("Hourly values") if report.electrical else _("Interval values"))
+    _heading(sheet, row, widths, _("Hourly values"))
     for position, (day, shown) in enumerate(zip(report.days, figures, strict=True)):
         start, end = local_day_bounds(day.day, report.timezone)
         offset = end - start != timedelta(days=1)
@@ -252,11 +243,7 @@ def build_workbook(report: ForecastReport) -> bytes:
     workbook.properties.lastModifiedBy = "Pyracast"
     workbook.properties.title = _clean(f"{report.plant_name} {day_text(report.days[-1].day)}")
     sheet = cast(Worksheet, workbook.active)
-    sheet.title = (
-        pgettext("workbook sheet", "Forecast")
-        if report.electrical
-        else pgettext("workbook sheet", "Irradiance")
-    )
+    sheet.title = pgettext("workbook sheet", "Forecast")
     for column, width in enumerate(widths, 1):
         sheet.column_dimensions[get_column_letter(column)].width = width
     _top(sheet, report, widths, day_format)

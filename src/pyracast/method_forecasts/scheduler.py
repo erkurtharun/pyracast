@@ -2,7 +2,7 @@ import logging
 from datetime import datetime
 from functools import partial
 
-from django.db.models import Exists, OuterRef, Q
+from django.db.models import Exists, OuterRef, Q, QuerySet
 from django.utils import timezone
 from dramatiq import Actor
 
@@ -77,6 +77,18 @@ def _schedule_enrolled(now: datetime) -> None:
     )
 
 
+def due_slot_jobs(now: datetime) -> QuerySet[MethodSlotJob]:
+    return (
+        MethodSlotJob.objects.filter(
+            active_plant("plant__"),
+            available_at__lte=now,
+            plant__region__status=RegionStatus.APPROVED,
+        )
+        .exclude(plant__region__collectionschedule__enabled=False)
+        .filter(Q(status__in=WAITING) | claimable(SlotStatus.RUNNING, now))
+    )
+
+
 def _pending(now: datetime) -> list[int]:
     solcast = CollectionJob.objects.filter(
         binding_id=OuterRef("plant__region__approved_binding_id"),
@@ -85,13 +97,8 @@ def _pending(now: datetime) -> list[int]:
         status__in=SOLCAST_FIRST,
     )
     return list(
-        MethodSlotJob.objects.filter(
-            active_plant("plant__"),
-            available_at__lte=now,
-            plant__region__status=RegionStatus.APPROVED,
-        )
-        .exclude(plant__region__collectionschedule__enabled=False)
-        .filter(Q(status__in=WAITING) | claimable(SlotStatus.RUNNING, now), ~Exists(solcast))
+        due_slot_jobs(now)
+        .filter(~Exists(solcast))
         .order_by("available_at", "pk")
         .values_list("pk", flat=True)[:PUBLISH_BATCH]
     )

@@ -13,9 +13,10 @@ from pyracast.forecasts.models import RequestAttempt
 from pyracast.notifications.jobs import process_notification
 from pyracast.notifications.mail import build_message
 from pyracast.notifications.models import NotificationDelivery
+from pyracast.notifications.preparation import prepare_delivery
 from pyracast.notifications.scheduler import enqueue_due
 from tests.support.domain import NOW
-from tests.support.notification_preparation import complete_saved
+from tests.support.method_email import TODAY, TOMORROW, enroll_reminder, issue
 from tests.support.notifications import SLOT, attached_sheet, configured, store
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -89,21 +90,24 @@ def test_missing_saved_data_is_reported_in_the_pinned_language_without_inventing
     assert RequestAttempt.objects.count() == requests
 
 
-def test_mail_rendering_restores_the_caller_language_and_preserves_typed_workbook() -> None:
+def test_mail_rendering_restores_the_caller_language_and_preserves_typed_workbook(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     system, _ = configured()
-    complete_saved(system)
+    facts = enroll_reminder(system, monkeypatch)
+    issue(facts, TODAY, NOW, 50.125)
+    issue(facts, TOMORROW, NOW, 75)
     (delivery_id,) = enqueue_due(SLOT)
     delivery = NotificationDelivery.objects.get(pk=delivery_id)
     delivery.language = "tr"
     with translation.override("en"):
+        assert prepare_delivery(delivery, SLOT)
         message = build_message(delivery)
         assert translation.get_language() == "en"
-    assert (
-        "güneş \u0131ş\u0131n\u0131m\u0131 tahmini (GHI); elektrik üretimi değildir" in message.body
-    )
-    assert "Yar\u0131n (11 Kas\u0131m 2026 Çarşamba): 3,30 kWh/m²" in message.body
+    assert "\u00fcretim tahmini" in message.body
+    assert "Yar\u0131n (11 Kas\u0131m 2026 \u00c7ar\u015famba): 150,00 MWh" in message.body
     sheet = attached_sheet(message)
-    assert sheet.title == "Iş\u0131n\u0131m"
+    assert sheet.title == "Tahmin"
     assert sheet["A10"].value == datetime(2026, 11, 10)
     assert sheet["A10"].number_format == "dd.mm.yyyy"
     assert isinstance(sheet["C10"].value, float)
@@ -127,18 +131,21 @@ def test_delivery_language_is_database_constrained() -> None:
 
 @pytest.mark.parametrize("days", [1, 2])
 def test_an_old_forecast_shows_its_localized_time_under_the_unavailable_sentence(
+    monkeypatch: pytest.MonkeyPatch,
     days: int,
 ) -> None:
     system, _ = configured()
-    snapshot = complete_saved(system, NOW - timedelta(days=days))
+    facts = enroll_reminder(system, monkeypatch)
+    selected = issue(facts, TOMORROW, NOW - timedelta(days=days), 50)
     (delivery_id,) = enqueue_due(SLOT)
     delivery = NotificationDelivery.objects.get(pk=delivery_id)
     delivery.language = "tr"
+    assert prepare_delivery(delivery, SLOT)
     message = build_message(delivery)
     assert (
         "Daha yeni tahmin verisi al\u0131namad\u0131.\n"
         f"Tahmin verisi: {9 - days} Kas\u0131m 2026, 16:00 (UTC+3)\n"
     ) in message.body
     assert attached_sheet(message)["A4"].value == (
-        snapshot.collected_at.astimezone(ZoneInfo(system.region.timezone)).replace(tzinfo=None)
+        selected.issued_at.astimezone(ZoneInfo(system.region.timezone)).replace(tzinfo=None)
     )

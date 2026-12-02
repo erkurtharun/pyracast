@@ -7,14 +7,16 @@ from django.core.mail import EmailMessage, EmailMultiAlternatives
 from django.db import OperationalError
 from django.template import TemplateSyntaxError, loader
 
+from pyracast.forecasts.models import ForecastSnapshot
 from pyracast.mail.errors import NotSentError
 from pyracast.notifications import jobs
 from pyracast.notifications.models import NotificationDelivery
 from pyracast.notifications.operations import recipient_limit
 from pyracast.notifications.preparation import prepare_delivery
 from pyracast.notifications.scheduler import enqueue_due
+from tests.support.method_email import TOMORROW, enroll_reminder, issue
 from tests.support.notification_transmission import replying
-from tests.support.notifications import SLOT, configured, ready, saved
+from tests.support.notifications import SLOT, configured, ready
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -23,7 +25,7 @@ pytestmark = pytest.mark.django_db(transaction=True)
     "renderer",
     [
         "pyracast.notifications.jobs.build_message",
-        "pyracast.notifications.preparation.build_message",
+        "pyracast.notifications.preparation.render_message",
     ],
 )
 def test_unexpected_render_failure_sends_a_frozen_plain_unavailable_notice(
@@ -131,7 +133,8 @@ def test_render_failure_on_retry_keeps_the_prepared_forecast_vintage(
 ) -> None:
     delivery = ready()
     assert prepare_delivery(delivery, SLOT)
-    delivery.save()
+    delivery.snapshot = ForecastSnapshot.objects.get(binding=delivery.binding)
+    delivery.save(update_fields=("snapshot",))
     prepared = delivery.prepared_message
     assert isinstance(prepared, dict)
     assert delivery.snapshot_id is not None
@@ -178,10 +181,9 @@ def test_forecast_published_during_claim_lock_wait_is_available_to_preparation(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     system, _ = configured()
-    older = saved(system)
-    newer = saved(system, SLOT + timedelta(minutes=1))
-    newer.job.scheduled_for = SLOT
-    newer.job.save(update_fields=("scheduled_for",))
+    facts = enroll_reminder(system, monkeypatch)
+    older = issue(facts, TOMORROW, SLOT - timedelta(hours=1), 50)
+    newer = issue(facts, TOMORROW, SLOT, 75, delay=timedelta(minutes=1))
     delivery_id = enqueue_due(SLOT)[0]
     clock = [0.0]
     monkeypatch.setattr(
@@ -195,4 +197,4 @@ def test_forecast_published_during_claim_lock_wait_is_available_to_preparation(
     monkeypatch.setattr(jobs, "recipient_limit", wait_for_lock)
     assert jobs.process_notification(delivery_id, SLOT)
     delivery = NotificationDelivery.objects.get(pk=delivery_id)
-    assert delivery.snapshot_id == newer.pk != older.pk
+    assert delivery.method_issue_id == newer.pk != older.pk

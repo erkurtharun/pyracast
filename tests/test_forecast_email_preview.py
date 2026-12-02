@@ -14,13 +14,18 @@ from dramatiq.brokers.stub import StubBroker
 
 from pyracast.forecasts.models import CollectionSchedule
 from pyracast.notifications import runtime
-from pyracast.notifications.models import DeliveryRecipient, NotificationDelivery, ReminderSchedule
+from pyracast.notifications.models import (
+    DeliveryRecipient,
+    NotificationDelivery,
+    PreparedMessageKind,
+    ReminderSchedule,
+)
 from pyracast.orchestration import dispatcher
 from pyracast.orchestration.kinds import REMINDER
 from pyracast.plants.models import MethodIssue, Plant, PlantMethodFacts, PublishedSeries
 from pyracast.regions.models import Region, RegionStatus
 from tests.support.domain import NOW, System
-from tests.support.method_email import METHOD, TODAY, TOMORROW, issue, publish
+from tests.support.method_email import METHOD, TODAY, TOMORROW, issue
 from tests.support.method_email import local_mail as local_mail
 from tests.support.method_email import method_email as method_email
 from tests.support.notifications import SLOT, attached_sheet
@@ -87,8 +92,6 @@ def test_preview_refuses_invalid_inputs_before_sending(
             username,
             "--plant-id",
             str(-1 if reason == "plant" else plant.pk),
-            "--series",
-            METHOD.value,
             "--to",
             "elsewhere@example.com" if reason == "address" else address,
             "--at",
@@ -109,7 +112,7 @@ def test_preview_composes_the_same_mail_to_one_verified_address_without_writes(
     from django.db import connection
     from django.test.utils import CaptureQueriesContext
 
-    from pyracast.notifications.mail import build_message
+    from pyracast.notifications.mail import render_message
     from pyracast.notifications.management.commands.preview_forecast_email import Command
     from pyracast.notifications.preparation import compose
 
@@ -129,8 +132,6 @@ def test_preview_composes_the_same_mail_to_one_verified_address_without_writes(
             system.admin.username,
             "--plant-id",
             str(plant.pk),
-            "--series",
-            METHOD.value,
             "--to",
             ADDRESS.upper(),
             *arguments,
@@ -146,11 +147,12 @@ def test_preview_composes_the_same_mail_to_one_verified_address_without_writes(
     assert preview.extra_headers["Message-ID"].startswith("<preview.")
     if given_at:
         delivery.language = "tr"
-    prepared = compose(delivery, SLOT, lambda _day: METHOD)
-    delivery.snapshot = prepared.snapshot
-    delivery.method_issue = prepared.issue
-    expected = build_message(
-        delivery, prepared.results, prepared_at=SLOT, report_context=prepared.context
+    prepared = compose(delivery, SLOT)
+    expected = render_message(
+        delivery,
+        prepared.context,
+        prepared_at=SLOT,
+        stale=prepared.kind == PreparedMessageKind.SAVED_COMPLETE,
     )
     assert preview.subject == expected.subject
     assert preview.body == expected.body
@@ -165,10 +167,13 @@ def test_preview_uses_the_past_slots_preparation_time(
     method_email: tuple[System, Plant, NotificationDelivery, PlantMethodFacts],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from pyracast.notifications.mail import build_message
+    from pyracast.notifications.mail import render_message
     from pyracast.notifications.preparation import compose
 
     system, plant, scheduled, facts = method_email
+    CollectionSchedule.objects.create(
+        region=system.region, times=["09:00"], enabled=True, effective_from=NOW
+    )
     issue(facts, TOMORROW, SLOT - timedelta(hours=1), 75)
     monkeypatch.setattr(timezone, "now", lambda: SLOT + timedelta(hours=27))
     EmailAddress.objects.create(user=system.admin, email=ADDRESS, primary=True, verified=True)
@@ -179,8 +184,6 @@ def test_preview_uses_the_past_slots_preparation_time(
         system.admin.username,
         "--plant-id",
         str(plant.pk),
-        "--series",
-        METHOD.value,
         "--to",
         ADDRESS,
         "--at",
@@ -199,16 +202,18 @@ def test_preview_uses_the_past_slots_preparation_time(
         available_at=SLOT,
         preparation_deadline=scheduled.preparation_deadline,
     )
-    prepared = compose(delivery, SLOT, lambda _day: METHOD, plant=plant)
-    delivery.snapshot, delivery.method_issue = prepared.snapshot, prepared.issue
-    expected = build_message(
-        delivery, prepared.results, prepared_at=SLOT, report_context=prepared.context
+    prepared = compose(delivery, SLOT, plant=plant)
+    expected = render_message(
+        delivery,
+        prepared.context,
+        prepared_at=SLOT,
+        stale=prepared.kind == PreparedMessageKind.SAVED_COMPLETE,
     )
     assert preview.subject == expected.subject
     assert preview.body == expected.body
 
 
-def test_dispatch_sends_the_published_issue_and_preview_runs_without_waiting(
+def test_dispatch_sends_the_update_issue_and_preview_runs_without_waiting(
     method_email: tuple[System, Plant, NotificationDelivery, PlantMethodFacts],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -216,12 +221,11 @@ def test_dispatch_sends_the_published_issue_and_preview_runs_without_waiting(
 
     system, plant, original, facts = method_email
     original.delete()
-    publish(system, plant, TOMORROW)
     issued = issue(facts, TOMORROW, SLOT - timedelta(hours=1), 65, continuous_daylight=True)
     schedule = CollectionSchedule.objects.create(
         region=system.region,
-        times=["10:00"],
-        enabled=False,
+        times=["09:00"],
+        enabled=True,
         effective_from=NOW,
     )
     monkeypatch.setattr(timezone, "now", lambda: SLOT)
@@ -246,15 +250,13 @@ def test_dispatch_sends_the_published_issue_and_preview_runs_without_waiting(
     assert "Newer forecast data" not in message.body
 
     EmailAddress.objects.create(user=system.admin, email=ADDRESS, primary=True, verified=True)
-    schedule.enabled = True
-    schedule.save(update_fields=("enabled",))
+    schedule.times = ["10:00"]
+    schedule.save(update_fields=("times",))
     args = (
         "--username",
         system.admin.username,
         "--plant-id",
         str(plant.pk),
-        "--series",
-        METHOD.value,
         "--to",
         ADDRESS,
         "--at",
@@ -277,3 +279,69 @@ def test_dispatch_sends_the_published_issue_and_preview_runs_without_waiting(
         assert "update is still pending" not in output.getvalue()
     assert console.getvalue().count(f"To: {ADDRESS}\n") == 2
     assert NotificationDelivery.objects.count() == 1
+
+
+def test_preview_matches_the_frozen_email_without_selecting_a_series(
+    method_email: tuple[System, Plant, NotificationDelivery, PlantMethodFacts],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from django.db import connection, transaction
+    from django.test.utils import CaptureQueriesContext
+
+    from pyracast.notifications.mail import build_message
+    from pyracast.notifications.preparation import prepare_delivery
+
+    system, plant, delivery, facts = method_email
+    monkeypatch.setattr(timezone, "now", lambda: SLOT)
+    EmailAddress.objects.create(user=system.admin, email=ADDRESS, primary=True, verified=True)
+    issue(facts, TODAY, SLOT - timedelta(days=1), 60)
+    issue(facts, TOMORROW, SLOT, 75)
+
+    with transaction.atomic():
+        assert prepare_delivery(delivery, SLOT)
+        expected = build_message(delivery)
+        transaction.set_rollback(True)
+
+    with CaptureQueriesContext(connection) as queries:
+        call_command(
+            "preview_forecast_email",
+            "--username",
+            system.admin.username,
+            "--plant-id",
+            str(plant.pk),
+            "--to",
+            ADDRESS,
+            "--at",
+            SLOT.isoformat(),
+            stdout=StringIO(),
+        )
+    assert not any(q["sql"].split(maxsplit=1)[0] in {"INSERT", "UPDATE", "DELETE"} for q in queries)
+    (preview,) = mail.outbox
+    assert isinstance(preview, EmailMultiAlternatives)
+    assert preview.subject == expected.subject
+    assert preview.body == expected.body
+    assert preview.alternatives == expected.alternatives
+    assert list(attached_sheet(preview).values) == list(attached_sheet(expected).values)
+
+
+def test_preview_rejects_a_series_option(
+    method_email: tuple[System, Plant, NotificationDelivery, PlantMethodFacts],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, plant, _, _ = method_email
+    monkeypatch.setattr(timezone, "now", lambda: SLOT)
+    EmailAddress.objects.create(user=system.admin, email=ADDRESS, primary=True, verified=True)
+    with pytest.raises(CommandError, match="unrecognized arguments: --series"):
+        call_command(
+            "preview_forecast_email",
+            "--username",
+            system.admin.username,
+            "--plant-id",
+            str(plant.pk),
+            "--to",
+            ADDRESS,
+            "--series",
+            METHOD.value,
+            stdout=StringIO(),
+        )
+    assert not getattr(mail, "outbox", [])

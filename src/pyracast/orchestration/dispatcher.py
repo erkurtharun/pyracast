@@ -21,6 +21,7 @@ from pyracast.forecasts.models import DispatcherStatus
 from pyracast.forecasts.revalidation import dispatch_revalidations
 from pyracast.forecasts.runtime import dispatch_collections
 from pyracast.metering.runtime import dispatch_epias
+from pyracast.method_forecasts.retrospective_runtime import dispatch_retrospective
 from pyracast.method_forecasts.scheduler import dispatch_method_issues
 from pyracast.notifications.runtime import dispatch_notifications, publish_outbound_mail
 from pyracast.orchestration.kinds import (
@@ -30,6 +31,7 @@ from pyracast.orchestration.kinds import (
     METHOD_ISSUE,
     OUTBOUND_MAIL,
     REMINDER,
+    RETROSPECTIVE_UNIT,
     REVALIDATION,
     register_actors,
 )
@@ -100,19 +102,23 @@ def _retention() -> PhaseOutcome:
 def phases(actors: Mapping[str, Actor[[int], None]]) -> tuple[Phase, ...]:
     return (
         (
+            "collection",
+            partial(_collection, actors[COLLECTION.actor], actors[REVALIDATION.actor]),
+        ),
+        ("method", partial(dispatch_method_issues, actors[METHOD_ISSUE.actor])),
+        (
             "notifications",
             _published(
                 partial(dispatch_notifications, actors[REMINDER.actor], actors[OUTBOUND_MAIL.actor])
             ),
         ),
-        (
-            "collection",
-            partial(_collection, actors[COLLECTION.actor], actors[REVALIDATION.actor]),
-        ),
-        ("method", partial(dispatch_method_issues, actors[METHOD_ISSUE.actor])),
         ("calibration", _published(partial(dispatch_calibrations, actors[CALIBRATION.actor]))),
         ("retention", _retention),
         ("metering", _published(partial(dispatch_epias, actors[METERING.actor]))),
+        (
+            "retrospective",
+            _published(partial(dispatch_retrospective, actors[RETROSPECTIVE_UNIT.actor])),
+        ),
     )
 
 

@@ -88,7 +88,7 @@ there is no eligible issue. `saved_partial` applies to Solcast snapshots.
 
 ## Rules and invariants
 
-- The `method` phase and queue are checked with the other dispatcher phases and broker queues.
+- The `method` and `retrospective` phases and their queues are checked with the other dispatcher phases and broker queues. An idle retrospective phase records success with zero jobs published. A failure or stale success is reported against that phase. The platform administrator sees it as “Past-day calculation” in English and “Geriye dönük hesap” in Turkish.
   [Method status](method-issues.md) shows individual shadow jobs, issue outcomes and the effective
   series for each of the next three local dates starting today.
 

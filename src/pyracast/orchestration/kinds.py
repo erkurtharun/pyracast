@@ -4,10 +4,11 @@ from functools import partial
 
 from dramatiq import Actor, Broker
 
-from pyracast.background.actor import job_actor
+from pyracast.background.actor import fresh_connections, job_actor
 from pyracast.forecasts.revalidation import deliver_revalidation
 from pyracast.forecasts.runtime import deliver
 from pyracast.metering.runtime import deliver_epias
+from pyracast.method_forecasts.retrospective_runtime import deliver_retrospective_unit
 from pyracast.method_forecasts.runtime import deliver_method_issue
 from pyracast.notifications.runtime import deliver_notification, deliver_outbound_mail
 from pyracast.plants.publication import PUBLICATION
@@ -33,7 +34,19 @@ OUTBOUND_MAIL = JobKind("send_outbound_mail", MAIL_QUEUE, deliver_outbound_mail)
 METERING = JobKind("collect_epias", "epias", deliver_epias)
 REVALIDATION = JobKind("revalidate_provider_account", "default", deliver_revalidation)
 METHOD_ISSUE = JobKind("issue_method_forecast", "method", deliver_method_issue)
-KINDS = (COLLECTION, CALIBRATION, REMINDER, OUTBOUND_MAIL, METERING, REVALIDATION, METHOD_ISSUE)
+RETROSPECTIVE_UNIT = JobKind(
+    "compute_retrospective_unit", "retrospective", fresh_connections(deliver_retrospective_unit)
+)
+KINDS = (
+    COLLECTION,
+    CALIBRATION,
+    REMINDER,
+    OUTBOUND_MAIL,
+    METERING,
+    REVALIDATION,
+    METHOD_ISSUE,
+    RETROSPECTIVE_UNIT,
+)
 QUEUES = tuple(dict.fromkeys(kind.queue for kind in KINDS))
 # The mail queue has a worker service of its own (deploy/compose.yaml).
 WORKER_QUEUES = tuple(queue for queue in QUEUES if queue != MAIL_QUEUE)

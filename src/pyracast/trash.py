@@ -34,7 +34,7 @@ from pyracast.metering.models import (
     EpiasConnectionRevision,
     EpiasSnapshot,
 )
-from pyracast.method_forecasts.models import MethodSlotJob
+from pyracast.method_forecasts.models import MethodSlotJob, RetrospectiveRequest, RetrospectiveUnit
 from pyracast.notifications.models import (
     DeliveryRecipient,
     NotificationDelivery,
@@ -260,6 +260,8 @@ def _purge_plant(plant: Plant, budget: _Budget) -> None:
     _delete(ForecastIssuance.objects.filter(plant=plant), budget)
     _delete(MethodIssue.objects.filter(plant=plant), budget)
     _delete(MethodSlotJob.objects.filter(plant=plant), budget)
+    _delete(RetrospectiveUnit.objects.filter(request__plant=plant), budget)
+    _delete(RetrospectiveRequest.objects.filter(plant=plant), budget)
     _delete(PublishedSeries.objects.filter(plant=plant), budget)
     _delete(PlantMethodFacts.objects.filter(plant=plant), budget)
     _detach(

@@ -1,11 +1,20 @@
+import json
 import socket
 from datetime import date, datetime, timedelta
+from os import PathLike
+from pathlib import Path
+from typing import TYPE_CHECKING
+from zipfile import ZipFile, ZipInfo
 
 import pytest
 from django.conf import LazySettings
+from django.db import transaction
+from openpyxl.writer import excel
 
+from pyracast.forecasts.models import CollectionSchedule
 from pyracast.irradiance import local_day_bounds
 from pyracast.notifications.models import NotificationDelivery
+from pyracast.notifications.preparation import prepare_delivery
 from pyracast.plants.models import (
     ForecastSeries,
     MethodIssue,
@@ -13,16 +22,23 @@ from pyracast.plants.models import (
     PlantMethodFacts,
     PublishedSeries,
 )
-from tests.support.domain import System
+from pyracast.plants.operations import create_plant
+from pyracast.plants.parameters import PlantParameters
+from tests.support.domain import NOW, System
 from tests.support.hosted_weather import refuse_socket
 from tests.support.method_issues import enroll
 from tests.support.notification_report_data import report_delivery
-from tests.support.notifications import LOCAL_MAIL, SLOT
+from tests.support.notifications import LOCAL_MAIL, SLOT, candidates, freeze
+
+if TYPE_CHECKING:
+    from _typeshed import SizedBuffer
 
 METHOD = ForecastSeries.OPEN_BLEND_V2
 TODAY = SLOT.date()
 TOMORROW = TODAY + timedelta(days=1)
 HOUR = timedelta(hours=1)
+SENDS = (SLOT - HOUR, SLOT)
+UPDATE_LEAD = timedelta(minutes=10)
 
 
 @pytest.fixture(autouse=True)
@@ -37,6 +53,19 @@ def method_email(
 ) -> tuple[System, Plant, NotificationDelivery, PlantMethodFacts]:
     system, plant, delivery = report_delivery(monkeypatch)
     return system, plant, delivery, enroll(system, plant, monkeypatch)
+
+
+def enroll_reminder(
+    system: System, monkeypatch: pytest.MonkeyPatch, *, name: str = "Site"
+) -> PlantMethodFacts:
+    monkeypatch.setattr("django.utils.timezone.now", lambda: NOW)
+    plant = create_plant(
+        system.member,
+        system.tenant.pk,
+        system.region.pk,
+        PlantParameters(name=name, dc_capacity_mw=130, export_limit_mw=100),
+    )
+    return enroll(system, plant, monkeypatch)
 
 
 def publish(
@@ -116,3 +145,80 @@ def issue(
         outage_scenarios={} if status == "issued" else None,
         steps=steps if status == "issued" else None,
     )
+
+
+class WorkbookZip(ZipFile):
+    def writestr(
+        self,
+        zinfo_or_arcname: ZipInfo | str,
+        data: str | SizedBuffer,
+        compress_type: int | None = None,
+        compresslevel: int | None = None,
+    ) -> None:
+        member = (
+            ZipInfo(zinfo_or_arcname) if isinstance(zinfo_or_arcname, str) else zinfo_or_arcname
+        )
+        member.date_time = (2026, 11, 10, 7, 0, 0)
+        super().writestr(member, data, compress_type, compresslevel)
+
+    def write(
+        self,
+        filename: str | PathLike[str],
+        arcname: str | PathLike[str] | None = None,
+        compress_type: int | None = None,
+        compresslevel: int | None = None,
+    ) -> None:
+        self.writestr(
+            ZipInfo.from_file(filename, arcname),
+            Path(filename).read_bytes(),
+            compress_type,
+            compresslevel,
+        )
+
+
+@pytest.fixture
+def stable_workbook(monkeypatch: pytest.MonkeyPatch) -> None:
+    write_data = excel.ExcelWriter.write_data
+
+    def write(writer: excel.ExcelWriter) -> None:
+        writer.workbook.properties.created = SLOT.replace(tzinfo=None)
+        writer.workbook.properties.modified = SLOT.replace(tzinfo=None)
+        write_data(writer)
+
+    monkeypatch.setattr(excel, "ZipFile", WorkbookZip)
+    monkeypatch.setattr(excel.ExcelWriter, "write_data", write)
+
+
+def prepared_message(delivery_id: int, now: datetime = SLOT) -> bytes:
+    with transaction.atomic():
+        delivery = NotificationDelivery.objects.get(pk=delivery_id)
+        assert delivery.prepared_message is None
+        assert prepare_delivery(delivery, now)
+        payload = NotificationDelivery.objects.values_list("prepared_message", flat=True).get(
+            pk=delivery_id
+        )
+        assert payload is not None
+        message = json.dumps(payload, sort_keys=True).encode()
+        transaction.set_rollback(True)
+    return message
+
+
+def morning_sends(
+    system: System, delivery: NotificationDelivery
+) -> tuple[NotificationDelivery, NotificationDelivery]:
+    schedule = delivery.schedule
+    schedule.times = ["09:00", "10:00"]
+    schedule.save(update_fields=("times",))
+    CollectionSchedule.objects.create(
+        region=system.region, times=["08:50", "09:50"], enabled=True, effective_from=NOW
+    )
+    early = NotificationDelivery.objects.create(
+        binding=system.binding,
+        schedule=schedule,
+        language=delivery.language,
+        scheduled_for=SENDS[0],
+        available_at=SENDS[0],
+        preparation_deadline=SENDS[0] + timedelta(minutes=15),
+    )
+    freeze(early, candidates(delivery))
+    return early, delivery

@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from django.db.models import Q
+from django.db.models import Q, QuerySet
 
 from pyracast.background.lease import claimable
 from pyracast.forecasts.models import CollectionJob, CollectionJobError, CollectionJobStatus
@@ -18,13 +18,13 @@ def cleared_cooldown() -> Q:
     )
 
 
-def pending_job_ids(now: datetime, limit: int = 100) -> list[int]:
-    return list(
-        CollectionJob.objects.filter(
-            active_region("binding__region__"),
-            Q(available_at__lte=now) | cleared_cooldown(),
-        )
-        .filter(Q(status__in=WAITING) | claimable(CollectionJobStatus.RUNNING, now))
-        .order_by("available_at", "pk")
-        .values_list("pk", flat=True)[:limit]
+def ready_jobs(now: datetime) -> QuerySet[CollectionJob]:
+    return CollectionJob.objects.filter(
+        active_region("binding__region__"),
+        Q(available_at__lte=now) | cleared_cooldown(),
+        Q(status__in=WAITING) | claimable(CollectionJobStatus.RUNNING, now),
     )
+
+
+def pending_job_ids(now: datetime, limit: int = 100) -> list[int]:
+    return list(ready_jobs(now).order_by("available_at", "pk").values_list("pk", flat=True)[:limit])

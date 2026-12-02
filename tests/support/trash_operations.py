@@ -33,6 +33,8 @@ PURGED = frozenset(
         "metering.EpiasConnectionRevision",
         "metering.EpiasSnapshot",
         "method_forecasts.MethodSlotJob",
+        "method_forecasts.RetrospectiveRequest",
+        "method_forecasts.RetrospectiveUnit",
         "notifications.DeliveryRecipient",
         "notifications.NotificationDelivery",
         "notifications.ReminderMemberRole",

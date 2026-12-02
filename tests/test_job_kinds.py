@@ -39,6 +39,7 @@ def test_the_dispatcher_publishes_every_job_kind_in_exactly_one_stored_phase(
         ("dispatch_collections", PhaseOutcome(published=0)),
         ("dispatch_revalidations", 0),
         ("dispatch_method_issues", PhaseOutcome(published=0)),
+        ("dispatch_retrospective", 0),
         ("dispatch_calibrations", 0),
         ("dispatch_epias", 0),
     ):
@@ -53,12 +54,13 @@ def test_the_dispatcher_publishes_every_job_kind_in_exactly_one_stored_phase(
         operation()
 
     assert [name for name, _operation in phases] == [
-        "notifications",
         "collection",
         "method",
+        "notifications",
         "calibration",
         "retention",
         "metering",
+        "retrospective",
     ]
     assert {name for name, _operation in phases} == set(DispatcherPhase.values)
     published = [actor for given in received.values() for actor in given]

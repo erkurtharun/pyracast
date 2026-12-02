@@ -170,15 +170,17 @@ def assemble(
     meter: tuple[MeterHour, ...],
     *,
     as_of: datetime,
+    target_days: tuple[date, ...] | None = None,
 ) -> MethodInput:
-    days = horizons(slot, plant.timezone)
+    live_days = horizons(slot, plant.timezone)
+    days = live_days if target_days is None else target_days
     index = WeatherIndex(row for row in rows if row.fetched_at <= as_of)
     return MethodInput(
         plant,
         slot,
         days,
         tuple(run for run, _ in target_rows(plant.site, plant.timezone, slot, days, index)),
-        tuple(_history(plant, slot, first, days[0], index)),
+        tuple(_history(plant, slot, first, live_days[0], index)),
         tuple(sorted(meter, key=lambda hour: hour.start)),
     )
 

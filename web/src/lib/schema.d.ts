@@ -1171,6 +1171,7 @@ export interface components {
         /**
          * @description * `collection` - Collection
          *     * `method` - Shadow forecasts
+         *     * `retrospective` - Past-day calculation
          *     * `notifications` - Notifications
          *     * `calibration` - Calibration
          *     * `retention` - Retention
@@ -1180,6 +1181,7 @@ export interface components {
         DispatcherPhaseEnum:
             | "collection"
             | "method"
+            | "retrospective"
             | "notifications"
             | "calibration"
             | "retention"

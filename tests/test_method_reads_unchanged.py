@@ -1,20 +1,12 @@
 import ast
-import json
 from datetime import time, timedelta
-from os import PathLike
 from pathlib import Path
-from typing import TYPE_CHECKING
-from zipfile import ZipFile, ZipInfo
 
 import pytest
-from django.db import transaction
 from django.test import Client
 from django.utils import timezone
-from openpyxl.writer import excel
 
 from pyracast.incidents.operations import save_incident
-from pyracast.notifications.models import NotificationDelivery
-from pyracast.notifications.preparation import prepare_delivery
 from tests.support.console_records import meter_and_calibration
 from tests.support.method_issues import VERSION, enroll
 from tests.support.notification_report_data import report_delivery
@@ -22,52 +14,7 @@ from tests.support.notifications import SLOT
 from tests.support.plant_operations import publish_snapshot, snapshot_for
 from tests.support.series_reads import SeriesReads, local_day
 
-if TYPE_CHECKING:
-    from _typeshed import SizedBuffer
-
 pytestmark = pytest.mark.django_db(transaction=True)
-
-
-class WorkbookZip(ZipFile):
-    def writestr(
-        self,
-        zinfo_or_arcname: ZipInfo | str,
-        data: str | SizedBuffer,
-        compress_type: int | None = None,
-        compresslevel: int | None = None,
-    ) -> None:
-        member = (
-            ZipInfo(zinfo_or_arcname) if isinstance(zinfo_or_arcname, str) else zinfo_or_arcname
-        )
-        member.date_time = (2026, 11, 10, 7, 0, 0)
-        super().writestr(member, data, compress_type, compresslevel)
-
-    def write(
-        self,
-        filename: str | PathLike[str],
-        arcname: str | PathLike[str] | None = None,
-        compress_type: int | None = None,
-        compresslevel: int | None = None,
-    ) -> None:
-        self.writestr(
-            ZipInfo.from_file(filename, arcname),
-            Path(filename).read_bytes(),
-            compress_type,
-            compresslevel,
-        )
-
-
-@pytest.fixture
-def stable_workbook(monkeypatch: pytest.MonkeyPatch) -> None:
-    write_data = excel.ExcelWriter.write_data
-
-    def write(writer: excel.ExcelWriter) -> None:
-        writer.workbook.properties.created = SLOT.replace(tzinfo=None)
-        writer.workbook.properties.modified = SLOT.replace(tzinfo=None)
-        write_data(writer)
-
-    monkeypatch.setattr(excel, "ZipFile", WorkbookZip)
-    monkeypatch.setattr(excel.ExcelWriter, "write_data", write)
 
 
 def customer_results(client: Client, path: str) -> tuple[bytes, ...]:
@@ -88,53 +35,29 @@ def customer_results(client: Client, path: str) -> tuple[bytes, ...]:
     return tuple(response.content for response in outcomes)
 
 
-def prepared_message(delivery_id: int) -> bytes:
-    with transaction.atomic():
-        delivery = NotificationDelivery.objects.get(pk=delivery_id)
-        assert delivery.prepared_message is None
-        assert prepare_delivery(delivery, SLOT)
-        payload = NotificationDelivery.objects.values_list("prepared_message", flat=True).get(
-            pk=delivery_id
-        )
-        assert payload is not None
-        message = json.dumps(payload, sort_keys=True).encode()
-        transaction.set_rollback(True)
-    return message
-
-
 @pytest.mark.parametrize(
-    ("store_shadow_issues", "store_retrospective_issues", "publish_offset"),
+    ("store_shadow_issues", "store_retrospective_issues"),
     [
-        (False, False, None),
-        (True, False, None),
-        (True, True, None),
-        (True, False, 0),
-        (True, False, 1),
-        (True, False, 2),
+        (False, False),
+        (True, False),
+        (True, True),
     ],
     ids=[
         "existing-reads",
         "shadow-issues",
         "retrospective-issues",
-        "published-today",
-        "published-tomorrow",
-        "published-later",
     ],
 )
-def test_unpublished_issues_leave_customer_reads_and_prepared_mail_unchanged(
+def test_unpublished_issues_leave_customer_reads_unchanged(
     client: Client,
     monkeypatch: pytest.MonkeyPatch,
     store_shadow_issues: bool,
     store_retrospective_issues: bool,
-    publish_offset: int | None,
-    stable_workbook: None,
 ) -> None:
     if store_shadow_issues:
         from pyracast.plants.models import MethodIssue
-    if publish_offset is not None:
-        from pyracast.plants.models import PublishedSeries
 
-    system, plant, delivery = report_delivery(monkeypatch)
+    system, plant, _ = report_delivery(monkeypatch)
     meter_and_calibration(system, plant)
     for offset in (-1, 0, 1):
         day = SLOT.date() + timedelta(days=offset)
@@ -156,9 +79,7 @@ def test_unpublished_issues_leave_customer_reads_and_prepared_mail_unchanged(
     monkeypatch.setattr(timezone, "now", lambda: SLOT)
     client.force_login(system.member)
     path = f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}/plants/{plant.pk}"
-    include_mail = publish_offset not in (0, 1)
-    before = customer_results(client, path) if publish_offset is None else ()
-    mail_before = prepared_message(delivery.pk) if include_mail else b""
+    before = customer_results(client, path)
 
     if store_shadow_issues:
         facts = enroll(system, plant, monkeypatch, at=SLOT - timedelta(days=1))
@@ -192,20 +113,7 @@ def test_unpublished_issues_leave_customer_reads_and_prepared_mail_unchanged(
                 for clock in (time(8, 50), time(9, 50)):
                     read.retrospective(offset, clock, calculated_at=SLOT)
 
-    if publish_offset is not None:
-        PublishedSeries.objects.create(
-            plant=plant,
-            series=VERSION,
-            first_day=SLOT.date() + timedelta(days=publish_offset),
-            recorded_at=SLOT,
-            actor=system.admin,
-            reason="Publish the new series",
-        )
-
-    if publish_offset is None:
-        assert customer_results(client, path) == before
-    if include_mail:
-        assert prepared_message(delivery.pk) == mail_before
+    assert customer_results(client, path) == before
 
 
 def test_customer_reads_and_forecast_email_use_only_the_shared_forecast_selector() -> None:
@@ -225,7 +133,7 @@ def test_customer_reads_and_forecast_email_use_only_the_shared_forecast_selector
         "published_series_by_day",
         "method_day",
         "method_days",
-        "day_issue",
+        "issued_days",
         "issue_is_stale",
         "retrospective_days",
     }
@@ -255,9 +163,8 @@ def test_customer_reads_and_forecast_email_use_only_the_shared_forecast_selector
             "notifications/models.py": {"MethodIssue"},
             "notifications/preparation.py": {
                 "MethodIssue",
-                "day_issue",
+                "issued_days",
                 "issued_forecasts",
-                "published_series_by_day",
             },
             "notifications/report_data.py": {"issued_forecasts"},
             "schema_objects.py": tables,
@@ -289,3 +196,127 @@ def test_customer_reads_and_forecast_email_use_only_the_shared_forecast_selector
             elif isinstance(node, ast.Constant) and isinstance(node.value, str):
                 reads.update(table for table in tables if table in node.value.lower())
         assert not reads - allowed, (relative, reads - allowed)
+
+
+FORECAST_EMAIL_COMPOSITION = {
+    "preparation.py",
+    "report_data.py",
+    "presentation.py",
+    "rendering.py",
+    "workbook.py",
+    "mail.py",
+    "reminder_slot.py",
+    "reminder_notice.py",
+    "management/commands/preview_forecast_email.py",
+}
+
+
+def _forecast_email_import_violations(relative: Path, tree: ast.Module) -> set[str]:
+    is_composition = relative.as_posix() in FORECAST_EMAIL_COMPOSITION
+    models = {
+        "ForecastSnapshot",
+        "ForecastResult",
+        "ForecastIssuance",
+        "CalibrationRun",
+        "CalibrationActivation",
+        "PublishedSeries",
+        "CollectionJob",
+    }
+    modules = {
+        *(
+            f"forecasts.{name}"
+            for name in (
+                "actuals",
+                "intraday",
+                "projections",
+                "history",
+                "outlook",
+                "selection",
+                "sources",
+            )
+        ),
+        *(
+            f"plants.{name}"
+            for name in (
+                "forecast_archive",
+                "forecasting",
+                "satellite_data",
+                "automation",
+                "activation",
+                "published_series",
+            )
+        ),
+    }
+    issued_module = "plants.issued_forecasts"
+    allowed_selectors = {f"{issued_module}.Issued", f"{issued_module}.issued_days"}
+    package = ("pyracast", "notifications", *relative.parts[:-1])
+    violations = set()
+    for node in ast.walk(tree):
+        if is_composition:
+            if isinstance(node, ast.Name) and node.id in models:
+                violations.add(node.id)
+            elif isinstance(node, ast.Attribute) and node.attr in models:
+                violations.add(node.attr)
+            elif isinstance(node, ast.alias) and (name := node.name.rsplit(".", 1)[-1]) in models:
+                violations.add(name)
+
+        direct_selector_import = False
+        if isinstance(node, ast.Import):
+            imports = {alias.name.removeprefix("pyracast.") for alias in node.names}
+        elif isinstance(node, ast.ImportFrom):
+            base = package[: len(package) - node.level + 1] if node.level else ()
+            if node.module is not None:
+                base = (*base, node.module)
+            module = ".".join(base)
+            imports = {
+                name.removeprefix("pyracast.")
+                for name in (module, *(f"{module}.{alias.name}" for alias in node.names))
+            }
+            direct_selector_import = module == f"pyracast.{issued_module}"
+        else:
+            continue
+
+        if is_composition:
+            violations.update(
+                name
+                for name in imports
+                if any(name == module or name.startswith(f"{module}.") for module in modules)
+            )
+        issued_imports = {
+            name
+            for name in imports
+            if name == issued_module or name.startswith(f"{issued_module}.")
+        }
+        if direct_selector_import:
+            issued_imports -= {issued_module, *allowed_selectors}
+        violations.update(issued_imports)
+    return violations
+
+
+def test_forecast_email_composition_reads_only_issued_days() -> None:
+    notifications = Path(__file__).resolve().parents[1] / "src" / "pyracast" / "notifications"
+    missing = {name for name in FORECAST_EMAIL_COMPOSITION if not (notifications / name).is_file()}
+    assert not missing
+    for source in notifications.rglob("*.py"):
+        relative = source.relative_to(notifications)
+        violations = _forecast_email_import_violations(
+            relative, ast.parse(source.read_bytes(), filename=str(relative))
+        )
+        assert not violations, (relative, violations)
+
+
+def test_forecast_email_composition_detects_forbidden_imports_and_model_references() -> None:
+    for source in (
+        "from pyracast.forecasts import intraday",
+        "import pyracast.forecasts.intraday",
+        "from pyracast.plants import issued_forecasts",
+        "import pyracast.plants.issued_forecasts",
+        "from pyracast.plants.issued_forecasts import method_days",
+        "from pyracast.forecasts import models\nmodels.ForecastSnapshot",
+        "from pyracast.forecasts.models import ForecastSnapshot as Snapshot",
+        "from ..forecasts import intraday",
+    ):
+        assert _forecast_email_import_violations(Path("preparation.py"), ast.parse(source)), source
+
+    allowed = ast.parse("from ..plants.issued_forecasts import Issued, issued_days")
+    assert not _forecast_email_import_violations(Path("preparation.py"), allowed)

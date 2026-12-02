@@ -127,6 +127,7 @@ def mock_runtime(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(command, "make_broker", MagicMock())
     stub_actors(monkeypatch)
     monkeypatch.setattr(command, "dispatch_revalidations", MagicMock(return_value=0))
+    monkeypatch.setattr(command, "dispatch_retrospective", MagicMock(return_value=0))
 
 
 def recorded_phases(record: MagicMock) -> dict[str, tuple[str, int | None, int]]:
@@ -149,6 +150,7 @@ def test_phase_records_duration_and_published_count(
     monkeypatch.setattr(
         command, "dispatch_method_issues", MagicMock(return_value=PhaseOutcome(published=4))
     )
+    monkeypatch.setattr(command, "dispatch_retrospective", MagicMock(return_value=1))
     monkeypatch.setattr(command, "dispatch_calibrations", MagicMock(return_value=1))
     monkeypatch.setattr(command, "purge_expired", MagicMock(return_value={"plants": 4}))
     monkeypatch.setattr(command, "warn_before_purge", MagicMock())
@@ -163,6 +165,7 @@ def test_phase_records_duration_and_published_count(
         "calibration": ("", 1),
         "retention": ("", None),
         "metering": ("", 0),
+        "retrospective": ("", 1),
     }
     assert all(values[2] >= 0 for values in phases.values())
     finished = [
@@ -170,9 +173,13 @@ def test_phase_records_duration_and_published_count(
         for record in pyracast_logs.records
         if record.getMessage().startswith("dispatch_phase_finished")
     ]
-    assert len(finished) == 6
+    assert len(finished) == 7
     assert re.fullmatch(
-        r"dispatch_phase_finished phase=collection duration_ms=\d+ published=2 error=", finished[1]
+        r"dispatch_phase_finished phase=collection duration_ms=\d+ published=2 error=", finished[0]
+    )
+    assert re.fullmatch(
+        r"dispatch_phase_finished phase=retrospective duration_ms=\d+ published=1 error=",
+        finished[-1],
     )
 
 

@@ -6012,13 +6012,14 @@
                 "enum": [
                     "collection",
                     "method",
+                    "retrospective",
                     "notifications",
                     "calibration",
                     "retention",
                     "metering"
                 ],
                 "type": "string",
-                "description": "* `collection` - Collection\n* `method` - Shadow forecasts\n* `notifications` - Notifications\n* `calibration` - Calibration\n* `retention` - Retention\n* `metering` - Metering"
+                "description": "* `collection` - Collection\n* `method` - Shadow forecasts\n* `retrospective` - Past-day calculation\n* `notifications` - Notifications\n* `calibration` - Calibration\n* `retention` - Retention\n* `metering` - Metering"
             },
             "EarlierConfigurationObservationOutput": {
                 "type": "object",

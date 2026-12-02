@@ -2,11 +2,12 @@ import logging
 from collections.abc import Callable
 from datetime import date, datetime
 
+from django.db import OperationalError
 from django.utils import timezone
 
 from pyracast.background.failures import log_failure
 from pyracast.forecast_method import method
-from pyracast.forecast_method.contract import DatedFacts, MethodInput, MethodOutput
+from pyracast.forecast_method.contract import DatedFacts, MethodInput, MethodOutput, PlantFacts
 from pyracast.irradiance import local_day_bounds
 from pyracast.plants.forecast_archive import forecast_cutoff
 from pyracast.plants.models import MethodIssue, MethodIssueStatus, PlantConfiguration
@@ -26,12 +27,15 @@ def forecast(version: str, inputs: MethodInput) -> MethodOutput:
     return method.forecast(version, inputs)
 
 
+def site_cutoff(day: date, plant: PlantFacts) -> datetime:
+    daylight = daylight_window(day, plant.timezone, plant.site.latitude, plant.site.longitude)
+    return daylight.windows[0][0] if daylight.windows else local_day_bounds(day, plant.timezone)[0]
+
+
 def _cutoff(day: date, site: WeatherSite, configuration: PlantConfiguration | None) -> datetime:
     if configuration is not None:
         return forecast_cutoff(day, configuration.binding)
-    plant = site.plant
-    daylight = daylight_window(day, plant.timezone, plant.site.latitude, plant.site.longitude)
-    return daylight.windows[0][0] if daylight.windows else local_day_bounds(day, plant.timezone)[0]
+    return site_cutoff(day, site.plant)
 
 
 def _row(
@@ -72,6 +76,11 @@ def failure_rows(
     prepared: Prepared | None = None,
 ) -> list[MethodIssue]:
     now = max(timezone.now(), site.slot)
+    days = (
+        horizons(site.slot, site.plant.timezone)
+        if prepared is None
+        else prepared.inputs.target_days
+    )
     return [
         _row(
             site,
@@ -84,7 +93,7 @@ def failure_rows(
             {} if prepared is None else _diagnostics(site, prepared, day),
         )
         for version in (tuple(VERSIONS) if versions is None else versions)
-        for day in horizons(site.slot, site.plant.timezone)
+        for day in days
     ]
 
 
@@ -160,12 +169,16 @@ def compute_rows(
     configuration: PlantConfiguration,
     prepared: Prepared,
     elapsed: Callable[[], float],
+    *,
+    retry_database_errors: bool = False,
 ) -> list[MethodIssue]:
     rows: list[MethodIssue] = []
     for version in VERSIONS:
         try:
             rows.extend(_version_rows(site, configuration, prepared, version, elapsed))
         except Exception as error:
+            if retry_database_errors and isinstance(error, OperationalError):
+                raise
             log_failure(
                 logger,
                 "method_version_failed",
