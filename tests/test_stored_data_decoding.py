@@ -6,7 +6,7 @@ from typing import Any, cast
 import pytest
 
 from pyracast.forecasts.faults import DamagedStoredDataError, decoding, finite_numbers
-from pyracast.incidents.evidence import _capacity, _moment, _recorded, _text
+from pyracast.incidents.evidence import _capacity, _identifier, _moment, _recorded, _text
 from pyracast.plants.forecasting import _source_row, stored_figure
 
 
@@ -31,6 +31,16 @@ def test_a_stored_available_capacity_that_is_not_a_finite_nonnegative_number_is_
 
 def test_a_stored_available_capacity_keeps_a_number_and_a_missing_value() -> None:
     assert (_capacity(None), _capacity(2), _capacity(1.5), _capacity(0)) == (None, 2, 1.5, 0)
+
+
+@pytest.mark.parametrize("value", [True, "5", 5.0], ids=["boolean", "text", "float"])
+def test_a_stored_identifier_that_is_not_an_integer_is_refused(value: object) -> None:
+    with pytest.raises(TypeError):
+        _identifier(value)
+
+
+def test_a_stored_integer_identifier_is_kept() -> None:
+    assert _identifier(5) == 5
 
 
 @pytest.mark.parametrize(

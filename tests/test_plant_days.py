@@ -364,6 +364,22 @@ def each_forecast_day_is_its_read(
         assert same_instants(day) == same_instants(reduced_forecast(read))
 
 
+def test_a_partial_forecast_without_daylight_coverage_has_no_saved_total(
+    series_reads: SeriesReads,
+) -> None:
+    issue = series_reads.issue(1)
+    assert issue.payloads is not None
+    issue.payloads["60"]["daylight"].update(
+        complete=False, coverage_fraction=0, energy_mwh=None, partial_energy_mwh=0
+    )
+    stored_again(issue)
+
+    day = by_date(series_reads.read("days")["forecast"])[local_day(1)]
+    assert day["total_mwh"] is None
+    assert day["partial"] is True
+    assert same_instants(day) == same_instants(reduced_forecast(series_reads.forecast(1)))
+
+
 def test_each_forecast_day_is_the_reduced_automatic_forecast_read(
     series_reads: SeriesReads,
 ) -> None:

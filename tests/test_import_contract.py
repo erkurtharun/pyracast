@@ -88,7 +88,7 @@ BACK_EDGES: dict[tuple[str, str], str] = {
         "accounts.stored_secrets",
         "connections.secrets",
     ): "secret re-encryption walks provider credentials",
-    ("forecasts.acquisition", "plants.forecast_sources"): "snapshot replay lives in plants",
+    ("forecasts.acquisition", "plants.forecast_sources"): "snapshot composition lives in plants",
     (
         "forecasts.historical_import",
         "plants.models",

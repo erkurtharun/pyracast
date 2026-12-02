@@ -155,6 +155,12 @@ def test_operator_provenance_reaches_customers_as_an_allowlist() -> None:
     }
 
 
+def test_missing_source_provenance_is_rendered_as_null() -> None:
+    data = {"provenance": {"reference_import": None, "capacity_normalization": None}}
+
+    assert json.loads(CustomerJSONRenderer().render(data)) == data
+
+
 @pytest.mark.django_db(transaction=True)
 def test_saved_forecast_email_hides_the_provider_in_all_alternatives(
     monkeypatch: pytest.MonkeyPatch,

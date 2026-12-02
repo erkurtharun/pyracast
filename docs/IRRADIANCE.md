@@ -347,16 +347,16 @@ Daylight flags and positions of missing values must match exactly.
 
 ### Composition and outages
 
-`latest-forecast-coverage-v2` composes forecasts: the newest acquisition owns its coverage
-window, internal missing values included, and older acquisitions fill only the remaining windows.
-Native intervals split at ownership boundaries before calibration, clipping and aggregation keep
-their mean and original bounds and flag `uniform_mean_proration`; every contributor is retained
-and the same pieces feed the normal and outage scenarios. Estimated actuals compose the same way
-under `native-estimated-actuals-coverage-v1`; nulls and gaps inside newer coverage never recover
-older values, and native, capacity-scaled and imported products are kept separate. Estimated actuals
-serve the reference and calibration archive. The [Forecast screen](flows/forecast-view.md), saved
-days and Comparison display issued generation forecasts. Today and later forecast views apply
-current reported outage limits to the issued steps when applicable.
+Estimated actuals serve the reference and calibration archive. Under
+`native-estimated-actuals-coverage-v1`, the newest acquisition owns its coverage window, internal
+missing values included. Older acquisitions fill the remaining windows. Native intervals split at
+ownership boundaries keep their mean and original bounds and flag `uniform_mean_proration`.
+Native, capacity-scaled and imported products are kept separate.
+
+An issuance prepared from a forecast snapshot uses that snapshot's native intervals for both the
+normal result and the outage scenario. The [Forecast screen](flows/forecast-view.md), saved days
+and Comparison display issued generation forecasts. Today and later forecast views apply current
+reported outage limits to the issued steps when applicable.
 
 The outage scenario (`reported-operating-limits-v2`) splits native intervals at reported
 boundaries, scales the uncapped transfer by remaining DC over nameplate DC (at most 1), applies the

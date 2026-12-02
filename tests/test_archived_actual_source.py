@@ -138,11 +138,11 @@ def test_complete_native_fragments_conserve_full_day_energy_without_legacy_vinta
     assert result["coverage_seconds"] == 24 * 3600
 
 
-def test_complete_authorized_import_keeps_its_whole_vintage_when_native_actuals_are_partial(
+@pytest.fixture
+def complete_history(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
+) -> tuple[System, ForecastSnapshot]:
     system = system_for_import(monkeypatch)
-    native = acquired_actuals(system, 8, 9, 0.6)
     start, _ = local_day_bounds(DAY, system.binding.timezone)
     path = power_file(
         tmp_path,
@@ -156,15 +156,40 @@ def test_complete_authorized_import_keeps_its_whole_vintage_when_native_actuals_
         ],
     )
     record = archive(system, path)
+    return system, ForecastSnapshot.objects.get(job__reference_import=record)
+
+
+def test_complete_authorized_import_keeps_its_whole_vintage_when_native_actuals_are_partial(
+    complete_history: tuple[System, ForecastSnapshot],
+) -> None:
+    system, legacy = complete_history
+    native = acquired_actuals(system, 8, 9, 0.6)
     source = select_archived_actual_source(system.binding, DAY, NOW)
     assert source is not None
     assert source.composition is None
-    assert source.snapshot.job.reference_import_id == record.pk
+    assert source.snapshot.pk == legacy.pk
     assert source.snapshot.pk != native.pk
     assert source.pin == source.snapshot.pk
     result = calculated_actuals(system.binding, DAY, source)
     assert result["energy_kwh_m2"] == pytest.approx(7.2)
     assert cast(dict[str, object], result["daylight"])["energy_kwh_m2"] == pytest.approx(3.15)
+
+
+def test_native_composition_takes_precedence_when_it_covers_daylight(
+    complete_history: tuple[System, ForecastSnapshot],
+) -> None:
+    system, legacy = complete_history
+    morning = acquired_actuals(system, 7, 12, 0.1)
+    afternoon = acquired_actuals(system, 12, 18, 0.2)
+
+    source = select_archived_actual_source(system.binding, DAY, NOW)
+
+    assert source is not None
+    assert source.composition is not None
+    assert source.snapshot.pk != legacy.pk
+    assert isinstance(source.pin, dict)
+    assert source.pin["format"] == "actual-composition-v1"
+    assert set(source.pin["snapshot_ids"]) == {morning.pk, afternoon.pk}
 
 
 @pytest.mark.parametrize(

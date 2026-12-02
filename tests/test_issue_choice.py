@@ -212,6 +212,19 @@ def test_automatic_uses_the_latest_option_without_day_ahead_forecasts(
     selection(read.forecast(-1), "auto", "latest", newest, newest, close)
 
 
+def test_best_uses_the_newest_eligible_issue_without_a_meter_total(
+    series_reads: SeriesReads,
+) -> None:
+    older = series_reads.issue(-1, issued_at=local_time(-2, 9, 50))
+    newest = series_reads.issue(-1, issued_at=local_time(-1, 1, 50))
+    series_reads.issue(-1, issued_at=local_time(-1, 6, 50))
+
+    shown = series_reads.forecast(-1, selection_mode="best")
+
+    assert shown["issue"]["issued_at"] == issue_time(newest)
+    selection(shown, "best", "latest", newest, newest, older)
+
+
 def test_manual_choice_does_not_read_production(
     series_reads: SeriesReads, monkeypatch: pytest.MonkeyPatch
 ) -> None:

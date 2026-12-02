@@ -10,7 +10,7 @@ from psycopg import sql
 from pyracast.plants.models import MethodIssue, Plant
 from tests.support.domain import NOW
 from tests.support.invariants import stored_again
-from tests.support.series_reads import SeriesReads, local_day
+from tests.support.series_reads import SeriesReads, days_by_date, local_day
 from tests.support.series_reads import series_reads_fixture as series_reads_fixture
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -121,6 +121,21 @@ def test_an_issue_without_optional_bounds_or_daylight_keeps_its_full_day_figures
     assert result["energy_mwh"] == 76 * 24
     assert "daylight" not in result
     assert result.keys().isdisjoint({"start", "end"})
+
+
+def test_a_daylight_summary_without_windows_keeps_its_energy(series_reads: SeriesReads) -> None:
+    issue = series_reads.issue(1)
+    assert issue.payloads is not None
+    daylight = issue.payloads["60"]["daylight"]
+    del daylight["windows"]
+    stored_again(issue)
+
+    forecast = series_reads.forecast(1)["result"]["daylight"]
+    assert "windows" not in forecast
+    assert forecast["energy_mwh"] == daylight["energy_mwh"]
+    day = days_by_date(series_reads)[local_day(1).isoformat()]
+    assert day["daylight_windows"] is None
+    assert day["total_mwh"] == forecast["energy_mwh"]
 
 
 def test_past_forecast_keeps_its_saved_scenario_and_today_uses_the_open_outage(
@@ -262,6 +277,7 @@ def test_a_damaged_method_record_is_refused_without_exposing_its_body(
     assert issue.payloads is not None
     assert issue.steps is not None
     result = issue.payloads[resolution]
+    result["private_test_value"] = "stored-forecast-body"
     steps = issue.steps
     private = {"version": "open-blend-v2"}
     operation, _, field = damage.partition(":")
@@ -353,6 +369,8 @@ def test_a_damaged_method_record_is_refused_without_exposing_its_body(
     assert response.status_code == 400
     assert response.json()["code"] == "calculation_out_of_range"
     assert set(response.json()) == {"code", "message"}
+    assert b"stored-forecast-body" not in response.content
+    assert "stored-forecast-body" not in caplog.text
     assert [
         record.getMessage().split("record=")[-1]
         for record in caplog.records

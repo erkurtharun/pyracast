@@ -56,7 +56,7 @@ Both workspace roles read the same forecast. The route policy admits a signed-in
 | `selection_mode` accompanies `forecast_id`, or Best is requested for today or later | 400 `invalid_request` in `selection_mode` |
 | Date outside today − 366 through today + 2 | 400 `date_out_of_range` |
 | A candidate's summary cannot be decoded by `issued_forecasts.issue_options` | Log `forecast_read_fault` and omit the candidate from the offered options. |
-| The chosen issue or applicable outage cannot be decoded | Forecast answers 400 `calculation_out_of_range` and logs one `forecast_read_fault`. Days marks the affected entry with that reason and returns the rest. |
+| The chosen issue or applicable outage cannot be decoded | Forecast answers 400 `calculation_out_of_range` and logs one `forecast_read_fault`. Days marks the affected entry as missing with that reason and no rows, and returns the rest. |
 | Bad production record in the days range | Re-read production by day and omit the figures on the damaged days. |
 | Read budget spent | 429 `throttled`. Forecast and Comparison share 60 requests per minute per user. Days allows 120 per hour and one read at a time per process. |
 
