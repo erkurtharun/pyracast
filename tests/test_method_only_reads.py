@@ -205,7 +205,9 @@ def test_customer_answers_do_not_change_when_legacy_forecasts_are_stored(
     series_reads: SeriesReads, role: WorkspaceRole
 ) -> None:
     read = series_reads
-    _record_series(read.system, read.plant, ForecastSeries.OPEN_BLEND_V2, NOW)
+    _record_series(
+        read.system, read.plant, ForecastSeries.OPEN_BLEND_V2, NOW - timedelta(seconds=2)
+    )
     zone = ZoneInfo(read.system.region.timezone)
     for offset in range(-3, 3):
         for hour in (8, 9):
@@ -225,7 +227,7 @@ def test_customer_answers_do_not_change_when_legacy_forecasts_are_stored(
         assert json.loads(other_before[name])["matched_days"] == 3
 
     _seed_archives(read)
-    _record_series(read.system, read.plant, ForecastSeries.SOLCAST, NOW + timedelta(seconds=1))
+    _record_series(read.system, read.plant, ForecastSeries.SOLCAST, NOW - timedelta(seconds=1))
 
     after = _forecast_answers(read)
     other_after = _other_answers(read)
@@ -270,7 +272,7 @@ def test_legacy_forecasts_alone_leave_customer_figures_empty(
 
     for with_series in (False, True):
         if with_series:
-            _record_series(system, plant, ForecastSeries.SOLCAST, NOW)
+            _record_series(system, plant, ForecastSeries.SOLCAST, NOW - timedelta(seconds=1))
         for offset, resolution in product(range(-3, 3), (30, 60)):
             day = read(
                 "forecast", date=local_day(offset).isoformat(), resolution_minutes=resolution
@@ -307,7 +309,12 @@ def test_a_saved_forecast_supplies_no_customer_figures(
 ) -> None:
     forecast_id = _legacy_forecast(series_reads)
     if recorded:
-        _record_series(series_reads.system, series_reads.plant, ForecastSeries.SOLCAST, NOW)
+        _record_series(
+            series_reads.system,
+            series_reads.plant,
+            ForecastSeries.SOLCAST,
+            NOW - timedelta(seconds=1),
+        )
 
     outlooks = [
         series_reads.forecast(-1, resolution, **choice)

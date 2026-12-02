@@ -29,7 +29,7 @@ class Chosen:
     selection: ForecastSelection | None
 
 
-def chosen_forecast(options: tuple[ForecastOption, ...], forecast_id: int) -> ForecastSelection:
+def _chosen_forecast(options: tuple[ForecastOption, ...], forecast_id: int) -> ForecastSelection:
     selection = manual_selection(options, forecast_id)
     if selection is None:
         raise ValidationError({"forecast_id": [UNKNOWN_FORECAST]})
@@ -47,7 +47,7 @@ def choose(
     zone: tzinfo,
 ) -> ForecastSelection:
     if forecast_id is not None:
-        return chosen_forecast(options, forecast_id)
+        return _chosen_forecast(options, forecast_id)
     if at is not None:
         return timed_selection(options, at, zone)
     if day != "past":

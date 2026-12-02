@@ -15,7 +15,6 @@ from pyracast.incidents.operations import save_incident
 from pyracast.irradiance import local_day_bounds
 from pyracast.plants.forecasting import configuration_payload
 from pyracast.plants.models import (
-    CalibrationActivation,
     ForecastSeries,
     MethodIssue,
     MethodIssueOrigin,
@@ -112,35 +111,17 @@ class SeriesReads:
             available_export_mw=export_mw,
         )
 
-    def seed_readings(self) -> dict[str, dict[int, str]]:
-        snapshots = {self.snapshot(offset).pk: f"forecast-{offset}" for offset in (-2, -1, 0, 1, 2)}
+    def seed_readings(self) -> None:
+        for offset in (-2, -1, 0, 1, 2):
+            self.snapshot(offset)
         configuration = self.plant.current_configuration
         assert configuration is not None
-        calibration = activated_calibration(
+        activated_calibration(
             self.system, configuration, 0.8, local_day(-20), NOW - timedelta(days=10)
         )
-        actuals = estimated_actuals(self.system, local_day(-1), 0.25, NOW - HOUR)
-        snapshots[actuals.pk] = "satellite-yesterday"
+        estimated_actuals(self.system, local_day(-1), 0.25, NOW - HOUR)
         for offset in (-4, -3, -2, -1):
             self.meter(offset)
-        activation = CalibrationActivation.objects.get(plant=self.plant, calibration=calibration)
-        return {
-            "plant_id": {self.plant.pk: "plant"},
-            "region_id": {self.system.region.pk: "region"},
-            "binding_id": {self.system.binding.pk: "binding"},
-            "configuration_id": {configuration.pk: "configuration"},
-            "declared_configuration_id": {configuration.pk: "configuration"},
-            "snapshot_id": snapshots,
-            "forecast_id": snapshots,
-            "source_snapshot_id": snapshots,
-            "issuance_id": {
-                pk: snapshots[snapshot]
-                for pk, snapshot in self.plant.forecastissuance_set.values_list("pk", "snapshot_id")
-            },
-            "calibration_id": {calibration.pk: "calibration"},
-            "activation_id": {activation.pk: "activation"},
-            "actor_id": {self.system.member.pk: "member"},
-        }
 
     def meter(
         self, offset: int, energy_mwh: float = 20, *, by_hour: Mapping[int, float] | None = None

@@ -139,10 +139,12 @@ Same-day failure rows written without a prepared input manifest carry only
 ## Tests
 
 The `tests/test_method_*.py` files pin the gate, history and meter vintage, payloads, retries,
-leases, commands and customer read isolation. `tests/test_published_series.py` and
-`tests/test_issued_forecasts.py` cover publication precedence, the absence of a publication
-writer, and the different cutoff rules for customer reads and email. The PostgreSQL schema and
-purge tests cover immutability, same-plant references and deletion order.
+leases, commands and customer read isolation. `tests/test_published_series.py` covers registered
+series names, immutability, the known-series constraint and the absence of application writers.
+`tests/test_method_reads_unchanged.py` checks that application code has no readers for the rows.
+`tests/test_issued_forecasts.py` covers issue eligibility and the cutoff rules for customer reads
+and email. The PostgreSQL schema and purge tests cover immutability, same-plant references and
+deletion order.
 `tests/test_retrospective_issues.py` covers origin constraints, issue selection, operator status
 and unchanged customer reads.
 `tests/test_method_same_day.py`, `tests/test_method_email_same_day.py` and

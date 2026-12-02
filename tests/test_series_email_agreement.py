@@ -112,7 +112,10 @@ def test_both_morning_emails_and_customer_reads_agree_on_the_issued_day(
             assert [
                 (datetime.fromisoformat(row["start"]), row["mwh"]) for row in saved["rows"]
             ] == expected
-            assert hourly(series_reads.forecast(offset + 1)["result"]["intervals"]) == next_hours
+            next_forecast = series_reads.forecast(offset + 1)
+            assert next_forecast["issue"] is not None, next_forecast
+            assert datetime.fromisoformat(next_forecast["issue"]["slot_at"]) == next_issue.slot_at
+            assert hourly(next_forecast["result"]["intervals"]) == next_hours
 
     monkeypatch.setattr(timezone, "now", lambda: clock(1, 10))
     (comparison,) = series_reads.compare(offset, offset)

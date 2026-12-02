@@ -79,7 +79,7 @@ def test_forecast_choices_follow_issued_options_for_every_plant(
             first_day=local_day(-1),
             series=recorded,
             actor=read.system.admin,
-            recorded_at=NOW + timedelta(seconds=order),
+            recorded_at=NOW - timedelta(seconds=2 - order),
             reason="Record the forecast series",
         )
     if role == WorkspaceRole.VIEWER:

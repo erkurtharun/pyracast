@@ -359,14 +359,14 @@ test("a saved missing forecast without provider metadata shows only the empty st
         total_mwh: null,
         rows: [],
     });
-    const saved = await savedPage(
-        plantAddress("forecast", date),
-        copy({ days: [missing] }),
-    );
+    const address = plantAddress("forecast", date);
+    const saved = await savedPage(address, copy({ days: [missing] }));
     expect(saved.match(/<p class="mark">[^<]+<\/p>/g)).toEqual([
         '<p class="mark">No forecast data for this day.</p>',
     ]);
     expect(saved).not.toMatch(/class="totals"|<svg role="img"|Forecast data:/);
+    const legacy = { ...missing, source_kind: "forecast", collected_at: null };
+    expect(await savedPage(address, copy({ days: [legacy] }))).toEqual(saved);
 });
 
 test("a past day shows only a forecast checked after the plant's midnight", async () => {

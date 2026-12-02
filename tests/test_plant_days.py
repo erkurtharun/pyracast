@@ -1144,3 +1144,8 @@ def test_the_days_read_takes_at_most_25_single_day_forecast_reads(
         lambda: client.get(plant_path(system, plant, "forecast"), parameters),
     )
     assert days <= 25 * single, (days, single)
+    forecasts = by_date(series_reads.read("days")["forecast"])
+    assert {day for day, forecast in forecasts.items() if forecast["issue"] is not None} == set(
+        issues
+    )
+    assert forecast_read(client, system, plant, TODAY)["issue"] is not None
