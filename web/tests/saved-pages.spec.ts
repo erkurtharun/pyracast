@@ -258,6 +258,26 @@ for (const language of ["en", "tr"] as const) {
     }
 }
 
+for (const extra of [{}, { version: "open-blend-v2" }]) {
+    test(`a saved forecast shows its issue time with ${"version" in extra ? "an extra field" : "only the issue times"}`, async () => {
+        const date = "2026-11-11";
+        const day = forecastDay(date, {
+            issue: {
+                slot_at: "2026-11-10T06:00:00Z",
+                issued_at: "2026-11-10T06:15:00Z",
+                ...extra,
+            },
+        });
+
+        const body = await savedPage(
+            plantAddress("forecast", date),
+            copy({ days: [day] }),
+        );
+
+        expect(body).toContain("Forecast data: Nov 10, 2026, 06:00");
+    });
+}
+
 test("a past day shows only a forecast checked after the plant's midnight", async () => {
     const date = "2026-11-10";
     const beforeMidnight = Date.parse(`${date}T20:59:59Z`);

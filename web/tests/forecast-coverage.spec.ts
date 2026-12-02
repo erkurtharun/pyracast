@@ -187,6 +187,54 @@ test("outage comparison CSV writes both scenarios per interval without provenanc
     );
 });
 
+test("the forecast shows its figure without a production shortfall notice on a phone", async ({
+    page,
+}) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await mockApi(page);
+    const diagnostic: unknown = {
+        status: "suspected",
+        evidence_state: "current",
+        latest_day_status: "shortfall",
+        latest_matched_day: "2026-11-13",
+        latest_performance_index: 0.86,
+    };
+    await page.route("**/plants/21/forecast/**", (route) =>
+        route.fulfill({
+            json: {
+                date: "2026-11-14",
+                timezone: region.timezone,
+                freshness: "fresh",
+                result: {
+                    complete: true,
+                    energy_mwh: 5,
+                    intervals: [
+                        {
+                            start: "2026-11-14T09:00:00Z",
+                            end: "2026-11-14T09:30:00Z",
+                            mean_power_mw: 10,
+                            energy_mwh: 5,
+                        },
+                    ],
+                },
+                outage_scenario: null,
+                production_diagnostic: diagnostic,
+            },
+        }),
+    );
+    await page.goto("/app/");
+    await page
+        .getByRole("button", { name: /East array|Antalya solar park/ })
+        .click();
+
+    await expect(
+        page.getByRole("img", { name: "Average power (MW)", exact: true }),
+    ).toBeVisible();
+    await expect(page.getByText(/Production was .*below expected/)).toHaveCount(
+        0,
+    );
+});
+
 for (const state of [
     "shortfall",
     "zero",
