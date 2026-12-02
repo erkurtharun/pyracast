@@ -125,10 +125,10 @@ def test_a_temporary_failure_sets_the_cooldown_without_spending_an_attempt(
     assert (job.status, job.attempts, job.last_error) == ("retry", 0, "")
     assert job.available_at == WINDOW[1]
     assert job.requests_blocked_until == REFERENCE + TICK + timedelta(seconds=600)
-    assert len(morning.received) == 4
+    assert len(morning.received) == 1
     assert not morning.rows().exists()
     morning.cycle(WINDOW[1] + TICK)
-    assert len(morning.received) == 4
+    assert len(morning.received) == 1
     assert {row["outcome"] for row in morning.checks().get(check_at=WINDOW[1]).runs} == {
         "skipped_retry_after"
     }

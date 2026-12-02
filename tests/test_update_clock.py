@@ -1,8 +1,18 @@
 from datetime import UTC, date, datetime, time, timedelta
 from importlib import import_module
+from zoneinfo import ZoneInfo
 
 from pyracast.forecast_method.contract import Member
 from pyracast.method_forecasts.gate import AVAILABLE_AFTER, gate_run, history_candidates
+from pyracast.update_clock import catch_up_checks, window_checks
+
+
+def test_morning_checks_use_the_utc_date_in_every_zone() -> None:
+    utc = datetime(2026, 12, 3, 5, 40, tzinfo=UTC)
+    local = utc.astimezone(ZoneInfo("Pacific/Honolulu"))
+    assert local.date() != utc.date()
+    assert window_checks(local) == window_checks(utc)
+    assert catch_up_checks(local) == catch_up_checks(utc)
 
 
 def test_morning_clock_keeps_the_gate_and_history_set() -> None:

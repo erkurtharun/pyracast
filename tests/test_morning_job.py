@@ -11,13 +11,14 @@ from django.db.models import QuerySet
 from pyracast.background.deadlines import LEASE
 from pyracast.forecast_method.contract import Member
 from pyracast.forecasts.models import CollectionJob, CollectionSchedule
+from pyracast.irradiance import local_day_bounds
 from pyracast.method_forecasts.gate import gate_run
 from pyracast.method_forecasts.inputs import WeatherSite, prepare
 from pyracast.method_forecasts.models import MethodSlotJob
 from pyracast.method_forecasts.runtime import plant_facts
 from pyracast.openmeteo.access import Mode
 from pyracast.orchestration.kinds import COLLECTION
-from pyracast.plants.models import MethodIssue
+from pyracast.plants.models import MethodIssue, ProductionObservation
 from pyracast.regions.operations import correct_location
 from tests.support.method_issues import pending_slot
 from tests.support.morning import (
@@ -102,6 +103,31 @@ def test_a_run_arriving_during_the_window_issues_at_the_next_check(morning: Morn
     morning.cycle(WINDOW[2] + TICK)
     assert len(morning.received) == 6
     assert_rows(morning.rows(), check=2)
+
+
+def test_a_complete_day_of_meter_readings_is_recorded_at_the_morning_check(
+    morning: Morning,
+) -> None:
+    configuration = morning.plant.current_configuration
+    assert configuration is not None
+    start, end = local_day_bounds(TODAY - DAY, morning.system.region.timezone)
+    hour = timedelta(hours=1)
+    morning.now = REFERENCE - TICK
+    ProductionObservation.objects.bulk_create(
+        ProductionObservation(
+            plant=morning.plant,
+            configuration=configuration,
+            starts_at=start + offset * hour,
+            ends_at=start + (offset + 1) * hour,
+            energy_mwh=12.0,
+            source="Plant meter",
+            recorded_by=morning.system.member,
+        )
+        for offset in range((end - start) // hour)
+    )
+    morning_version(morning)
+    morning.cycle(REFERENCE + TICK)
+    assert morning.checks().get().meter_day_complete is True
 
 
 def test_a_partial_run_delays_only_the_day_with_its_daylight_gap(morning: Morning) -> None:
@@ -194,21 +220,26 @@ def test_retry_after_skips_requests_without_moving_the_deadline(
     pending_slot(morning.plant, REFERENCE)
     morning.cycle(REFERENCE + TICK)
     assert morning.job().attempts == 0
-    assert len(morning.received) == 4
+    assert len(morning.received) == 1
+    first = morning.checks().get(check_at=REFERENCE)
+    assert {(run["outcome"], run["requested"]) for run in first.runs} == {
+        ("transient", True),
+        ("skipped_retry_after", False),
+    }
     assert MethodSlotJob.objects.values_list("requests_blocked_until", flat=True).get(
         pk=morning.job().pk
     ) == REFERENCE + TICK + timedelta(seconds=delay)
     for check in (*WINDOW[1:], *CATCH_UP[:2]):
         morning.cycle(check + TICK)
         if check < resume:
-            assert len(morning.received) == 4
+            assert len(morning.received) == 1
             assert {run["outcome"] for run in morning.checks().get(check_at=check).runs} == {
                 "skipped_retry_after"
             }
         if check == WINDOW[-1]:
             assert_rows(morning.rows(), check=3)
         if check == resume:
-            assert len(morning.received) == 8
+            assert len(morning.received) == 5
 
 
 def test_a_refused_weather_key_ends_the_morning_using_held_runs(morning: Morning) -> None:

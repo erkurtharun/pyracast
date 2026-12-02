@@ -2,9 +2,11 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from enum import StrEnum
+from typing import TypedDict
 
 from django.utils import timezone
 
+from pyracast.background.deadlines import PROVIDER_REQUEST, TIME_LIMIT
 from pyracast.forecast_method.contract import Member
 from pyracast.hosted_weather.completeness import can_complete
 from pyracast.hosted_weather.plan import HistoryItem
@@ -19,12 +21,10 @@ from .assemble import StoredWeather, daylight_starts, hours_on, missing_daylight
 from .gate import DAY, gate_run
 from .inputs import WeatherSite, held_weather, read_weather
 
-LAST_REQUEST_START = 100.0
+COMPUTE_RESERVE = timedelta(seconds=120)
+COMPUTE_START_LIMIT = (TIME_LIMIT - COMPUTE_RESERVE).total_seconds()
+LAST_REQUEST_START = COMPUTE_START_LIMIT - PROVIDER_REQUEST.total_seconds()
 KEY_REFUSED = "provider_access_denied"
-
-
-class FetchBudgetError(Exception):
-    pass
 
 
 class RunOutcome(StrEnum):
@@ -42,6 +42,15 @@ COMPLETE = (RunOutcome.COMPLETE, RunOutcome.HELD)
 SETTLED = (*COMPLETE, RunOutcome.PERMANENT_GAP)
 
 
+class RunRecord(TypedDict):
+    member: str
+    run: str
+    day: str
+    outcome: str
+    version: int | None
+    requested: bool
+
+
 @dataclass(frozen=True)
 class RunCheck:
     member: Member
@@ -51,7 +60,7 @@ class RunCheck:
     version: int | None
     requested: bool
 
-    def record(self) -> dict[str, object]:
+    def record(self) -> RunRecord:
         return {
             "member": self.member,
             "run": self.run.isoformat(),
@@ -60,6 +69,17 @@ class RunCheck:
             "version": self.version,
             "requested": self.requested,
         }
+
+    @classmethod
+    def from_record(cls, record: RunRecord) -> RunCheck:
+        return cls(
+            Member(record["member"]),
+            datetime.fromisoformat(record["run"]),
+            date.fromisoformat(record["day"]),
+            RunOutcome(record["outcome"]),
+            record["version"],
+            record["requested"],
+        )
 
 
 @dataclass(frozen=True)
@@ -75,7 +95,7 @@ class Coverage:
 class Fetches:
     access: Access
     site: WeatherSite
-    started_at: datetime
+    check_at: datetime
     elapsed: Callable[[], float]
     remember: Callable[[bool, datetime | None], None]
     key_refused: bool
@@ -92,8 +112,6 @@ class Fetches:
         return tuple(map(read_weather, rows))
 
     def _request(self, model: Model, run: datetime, version: int) -> RunOutcome | None:
-        if self.elapsed() >= LAST_REQUEST_START:
-            raise FetchBudgetError
         window = HourWindow(run, run + 3 * DAY)
         try:
             series = fetch_run(self.access, model, self.site.point, run, window, now=timezone.now)
@@ -108,6 +126,7 @@ class Fetches:
                 now = timezone.now()
                 limit = (MAX_RETRY_AT - now) // timedelta(seconds=1)
                 self.remember(False, now + timedelta(seconds=min(error.retry_after_seconds, limit)))
+                self.blocked = True
             return RunOutcome.REFUSED if error.status_code == 400 else RunOutcome.TRANSIENT
         store_series(
             HistoryItem(model, "single_run", run, window), series, self.site.point, version=version
@@ -128,7 +147,9 @@ class Fetches:
             fault = RunOutcome.KEY_REFUSED
         elif self.blocked:
             fault = RunOutcome.BLOCKED
-        elif self.paid_check and (latest is None or latest.fetched_at < self.started_at):
+        elif self.paid_check and (latest is None or latest.fetched_at < self.check_at):
+            if self.elapsed() >= LAST_REQUEST_START:
+                return self._coverage(member, run, days, versions, fault=RunOutcome.TRANSIENT)
             version = 1 if latest is None else latest.version + 1
             fault = self._request(model, run, version)
             versions = self._versions(model, run) if fault is None else versions

@@ -18,6 +18,7 @@ from pyracast.incidents.operations import save_incident
 from pyracast.irradiance import local_day_bounds
 from pyracast.plants.models import PlantConfiguration
 from pyracast.solar import daylight_window
+from pyracast.update_clock import window_checks
 from tests.support.domain import provider_key
 from tests.support.hosted_weather import recorded_history
 from tests.support.method_issues import (
@@ -32,7 +33,7 @@ from tests.support.method_issues import (
     recorded_access,
     weather_transport,
 )
-from tests.support.morning import hold_run
+from tests.support.morning import hold_run, weather
 
 if TYPE_CHECKING:
     from pyracast.forecast_method.contract import DayStatus, MethodInput, MethodOutput
@@ -224,7 +225,7 @@ def test_provider_unavailability_records_misses_then_computes_at_the_deadline(
         deliver_method_issue(job.pk)
         job.refresh_from_db()
         assert job.attempts == 0
-        assert len(sent) == 4 * (index + 1)
+        assert len(sent) == index + 1
         if index < 3:
             assert job.available_at == check + timedelta(minutes=5)
             assert not MethodIssue.objects.filter(plant=plant).exists()
@@ -241,7 +242,7 @@ def test_provider_unavailability_records_misses_then_computes_at_the_deadline(
     "status",
     ["too_few_members", "short_meter_history", "short_analog_history", "missing_hours"],
 )
-def test_an_unissued_day_keeps_its_reason_without_a_payload(
+def test_an_unissued_day_records_its_reason_at_the_end_of_the_window(
     monkeypatch: pytest.MonkeyPatch, status: DayStatus
 ) -> None:
     from pyracast.method_forecasts.runtime import deliver_method_issue
@@ -251,8 +252,13 @@ def test_an_unissued_day_keeps_its_reason_without_a_payload(
     enroll(system, plant, monkeypatch)
     weather_transport(monkeypatch)
     fake_version(monkeypatch, status=status)
-    monkeypatch.setattr(timezone, "now", lambda: SLOT)
-    deliver_method_issue(pending_slot(plant).pk)
+    job = pending_slot(plant)
+    checks = window_checks(SLOT)
+    for check in checks:
+        monkeypatch.setattr(timezone, "now", lambda check=check: check)
+        deliver_method_issue(job.pk)
+        if check < checks[-1]:
+            assert not MethodIssue.objects.filter(plant=plant).exists()
     assert (
         list(
             MethodIssue.objects.filter(plant=plant).values_list(
@@ -263,9 +269,9 @@ def test_an_unissued_day_keeps_its_reason_without_a_payload(
     )
 
 
-@pytest.mark.parametrize("at", [91.0, 101.0])
-def test_a_job_that_has_used_its_budget_defers_and_reuses_runs_it_already_stored(
-    monkeypatch: pytest.MonkeyPatch, at: float
+@pytest.mark.parametrize(("at", "requests"), [(39.0, 1), (40.0, 0)])
+def test_a_check_reserves_compute_time_and_the_next_check_reuses_its_stored_runs(
+    monkeypatch: pytest.MonkeyPatch, at: float, requests: int
 ) -> None:
     from pyracast.method_forecasts.runtime import deliver_method_issue
     from pyracast.plants.models import MethodIssue
@@ -273,7 +279,14 @@ def test_a_job_that_has_used_its_budget_defers_and_reuses_runs_it_already_stored
     system, plant = neutral_plant(monkeypatch)
     enroll(system, plant, monkeypatch)
     calls = fake_version(monkeypatch)
-    sent = weather_transport(monkeypatch)
+    elapsed = at
+
+    def provider(request: httpx.Request) -> httpx.Response:
+        nonlocal elapsed
+        elapsed += 50.0
+        return weather(request)
+
+    sent = weather_transport(monkeypatch, provider)
     monkeypatch.setattr(timezone, "now", lambda: SLOT)
     job = pending_slot(plant)
     monotonic_reads = 0
@@ -281,14 +294,15 @@ def test_a_job_that_has_used_its_budget_defers_and_reuses_runs_it_already_stored
     def monotonic() -> float:
         nonlocal monotonic_reads
         monotonic_reads += 1
-        return 0.0 if monotonic_reads == 1 else at
+        return 0.0 if monotonic_reads == 1 else elapsed
 
     deliver_method_issue(job.pk, monotonic=monotonic)
     job.refresh_from_db()
-    assert job.status == "retry"
+    assert (job.status, job.attempts, job.last_error) == ("retry", 0, "")
+    assert job.available_at == window_checks(SLOT)[1]
     assert not calls
     assert not MethodIssue.objects.filter(plant=plant).exists()
-    assert bool(sent) == (at < 100)
+    assert len(sent) == requests
     starts = {(query.url.params["models"], query.url.params["run"]) for query in sent}
     sent.clear()
     monkeypatch.setattr(timezone, "now", lambda: job.available_at)
@@ -296,10 +310,7 @@ def test_a_job_that_has_used_its_budget_defers_and_reuses_runs_it_already_stored
     assert starts.isdisjoint(
         (query.url.params["models"], query.url.params["run"]) for query in sent
     )
-    if at >= 100:
-        job.refresh_from_db()
-        monkeypatch.setattr(timezone, "now", lambda: job.available_at)
-        deliver_method_issue(job.pk, monotonic=lambda: 0.0)
+    assert len(sent) == len(Member) - requests
     assert len(calls) == 2
 
 

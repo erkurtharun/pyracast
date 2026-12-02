@@ -52,6 +52,25 @@ class Migration(migrations.Migration):
             name="requests_blocked_until",
             field=models.DateTimeField(null=True),
         ),
+        migrations.AddField(
+            model_name="methodslotjob",
+            name="check_retry",
+            field=models.JSONField(null=True),
+        ),
+        migrations.AddConstraint(
+            model_name="methodslotjob",
+            constraint=models.CheckConstraint(
+                condition=pyracast.db.json_shape("check_retry", "object")
+                & models.Q(check_retry__has_keys=["check_at", "started_at", "runs", "outcomes"])
+                & pyracast.db.json_shape("check_retry__check_at", "string")
+                & pyracast.db.json_shape("check_retry__started_at", "string")
+                & pyracast.db.json_shape(
+                    "check_retry__runs", "array", '$[*] ? (@.type() != "object")'
+                )
+                & pyracast.db.json_shape("check_retry__outcomes", "object"),
+                name="methodslotjob_check_retry_chk",
+            ),
+        ),
         migrations.AddConstraint(
             model_name="methodslotjob",
             constraint=models.CheckConstraint(

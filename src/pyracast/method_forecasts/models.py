@@ -3,7 +3,7 @@ from django.db import models
 from django.db.models import F, Q
 from django.utils import timezone
 
-from pyracast.db import TIME_ITEMS, choices_check, json_shape_check, lease_check
+from pyracast.db import TIME_ITEMS, choices_check, json_shape, json_shape_check, lease_check
 from pyracast.plants.models import MethodIssueStatus
 
 
@@ -29,6 +29,7 @@ class MethodSlotJob(models.Model):
     phase = models.CharField(max_length=8, choices=SlotPhase, default=SlotPhase.WINDOW)
     requests_blocked_until = models.DateTimeField(null=True)
     key_refused = models.BooleanField(default=False)
+    check_retry = models.JSONField(null=True)
     lease_token = models.UUIDField(null=True)
     lease_expires_at = models.DateTimeField(null=True)
     available_at = models.DateTimeField()
@@ -45,6 +46,15 @@ class MethodSlotJob(models.Model):
             choices_check("status", SlotStatus),
             choices_check("phase", SlotPhase),
             lease_check((SlotStatus.RUNNING,)),
+            models.CheckConstraint(
+                condition=json_shape("check_retry", "object")
+                & Q(check_retry__has_keys=["check_at", "started_at", "runs", "outcomes"])
+                & json_shape("check_retry__check_at", "string")
+                & json_shape("check_retry__started_at", "string")
+                & json_shape("check_retry__runs", "array", '$[*] ? (@.type() != "object")')
+                & json_shape("check_retry__outcomes", "object"),
+                name="methodslotjob_check_retry_chk",
+            ),
         )
 
 

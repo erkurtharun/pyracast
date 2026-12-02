@@ -12,7 +12,6 @@ from django.utils import timezone
 from dramatiq import Worker
 from dramatiq.brokers.stub import StubBroker
 
-from pyracast.forecasts.models import CollectionSchedule
 from pyracast.method_forecasts.models import MethodSlotJob, SlotStatus
 from pyracast.notifications import runtime
 from pyracast.notifications.models import (
@@ -25,8 +24,8 @@ from pyracast.orchestration import dispatcher
 from pyracast.orchestration.kinds import REMINDER
 from pyracast.plants.models import MethodIssue, Plant, PlantMethodFacts, PublishedSeries
 from pyracast.regions.models import Region, RegionStatus
-from tests.support.domain import NOW, System
-from tests.support.method_email import METHOD, TODAY, TOMORROW, issue
+from tests.support.domain import System
+from tests.support.method_email import METHOD, MORNING, TODAY, TOMORROW, issue
 from tests.support.method_email import local_mail as local_mail
 from tests.support.method_email import method_email as method_email
 from tests.support.notifications import SLOT, attached_sheet
@@ -172,10 +171,7 @@ def test_preview_uses_the_past_slots_preparation_time(
     from pyracast.notifications.preparation import compose
 
     system, plant, scheduled, facts = method_email
-    CollectionSchedule.objects.create(
-        region=system.region, times=["09:00"], enabled=True, effective_from=NOW
-    )
-    issue(facts, TOMORROW, SLOT - timedelta(hours=1), 75)
+    issue(facts, TOMORROW, MORNING, 75, reference=MORNING)
     monkeypatch.setattr(timezone, "now", lambda: SLOT + timedelta(hours=27))
     EmailAddress.objects.create(user=system.admin, email=ADDRESS, primary=True, verified=True)
 
@@ -222,20 +218,14 @@ def test_dispatch_sends_the_update_issue_and_preview_runs_without_waiting(
 
     system, plant, original, facts = method_email
     original.delete()
-    issued = issue(facts, TOMORROW, SLOT - timedelta(hours=1), 65, continuous_daylight=True)
-    MethodSlotJob.objects.create(
+    issued = issue(facts, TOMORROW, MORNING, 65, reference=MORNING, continuous_daylight=True)
+    job = MethodSlotJob.objects.create(
         plant=plant,
-        slot_at=issued.slot_at,
-        available_at=issued.slot_at,
+        slot_at=issued.reference_at,
+        available_at=issued.reference_at,
         status=SlotStatus.SUCCEEDED,
         attempts=1,
         finished_at=issued.issued_at,
-    )
-    schedule = CollectionSchedule.objects.create(
-        region=system.region,
-        times=["09:00"],
-        enabled=True,
-        effective_from=NOW,
     )
     monkeypatch.setattr(timezone, "now", lambda: SLOT)
     monkeypatch.setattr(runtime, "datetime", SimpleNamespace(now=lambda _: SLOT))
@@ -259,8 +249,10 @@ def test_dispatch_sends_the_update_issue_and_preview_runs_without_waiting(
     assert "Newer forecast data" not in message.body
 
     EmailAddress.objects.create(user=system.admin, email=ADDRESS, primary=True, verified=True)
-    schedule.times = ["10:00"]
-    schedule.save(update_fields=("times",))
+    job.status = SlotStatus.PENDING
+    job.attempts = 0
+    job.finished_at = None
+    job.save(update_fields=("status", "attempts", "finished_at"))
     args = (
         "--username",
         system.admin.username,

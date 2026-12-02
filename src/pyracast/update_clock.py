@@ -21,11 +21,13 @@ def is_morning(moment: datetime) -> bool:
 
 
 def window_checks(reference: datetime) -> tuple[datetime, ...]:
-    return tuple(datetime.combine(reference.date(), clock) for clock in WINDOW_CHECKS_UTC)
+    day = reference.astimezone(UTC).date()
+    return tuple(datetime.combine(day, clock) for clock in WINDOW_CHECKS_UTC)
 
 
 def catch_up_checks(reference: datetime) -> tuple[datetime, ...]:
-    return tuple(datetime.combine(reference.date(), clock) for clock in CATCH_UP_CHECKS_UTC)
+    day = reference.astimezone(UTC).date()
+    return tuple(datetime.combine(day, clock) for clock in CATCH_UP_CHECKS_UTC)
 
 
 def morning_clock(day: date, zone: str) -> str:

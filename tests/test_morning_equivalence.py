@@ -63,6 +63,8 @@ def test_the_same_held_inputs_make_the_same_forecasts_at_either_time(morning: Mo
     rows = compute_rows(site, configuration, saved, lambda: 0)
     old = compute_rows(old_site, configuration, previous, lambda: 0)
     alone = prepare(site, REFERENCE, {}, target_days=(TOMORROW,))
+    for digest in ("history_sha256", "meter_sha256"):
+        assert alone.manifest[digest] == saved.manifest[digest]
     single = compute_rows(site, configuration, alone, lambda: 0)
     assert all(row.status == "issued" and row.payloads is not None for row in rows)
     assert {(row.slot_at, row.issued_at) for row in rows} == {(REFERENCE, REFERENCE)}

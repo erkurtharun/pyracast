@@ -2,9 +2,9 @@ import logging
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, replace
-from datetime import date, datetime, timedelta
+from datetime import date, datetime
 from functools import partial
-from typing import cast
+from typing import TypedDict, cast
 from uuid import UUID
 
 from django.db import transaction
@@ -12,11 +12,11 @@ from django.utils import timezone
 
 from pyracast.accounts.models import Tenant
 from pyracast.background.claims import claim_unless_contended
-from pyracast.background.deadlines import DISPATCH_POLL_SECONDS, LEASE, TIME_LIMIT
+from pyracast.background.deadlines import LEASE
 from pyracast.background.failures import log_failure
 from pyracast.background.lease import held, owns, release, take
 from pyracast.background.retry_policy import METHOD_ISSUE
-from pyracast.forecast_method.contract import PlantFacts, Site
+from pyracast.forecast_method.contract import Member, PlantFacts, Site
 from pyracast.forecasts.timing import update_start
 from pyracast.openmeteo.access import Mode, configured_access
 from pyracast.openmeteo.client import OpenMeteoError
@@ -42,14 +42,12 @@ from .checking import (
     meter_day_complete,
     next_check,
 )
-from .fetching import KEY_REFUSED, FetchBudgetError, Fetches, RunCheck, RunOutcome
+from .fetching import COMPUTE_START_LIMIT, KEY_REFUSED, Fetches, RunCheck, RunOutcome, RunRecord
 from .inputs import WeatherSite, dated_facts, prepare
 from .models import MethodCheck, MethodSlotJob, SlotPhase, SlotStatus
 from .scheduler import WAITING
 
 logger = logging.getLogger(__name__)
-COMPUTE_RESERVE = 120.0
-CHECK_LAG = timedelta(seconds=DISPATCH_POLL_SECONDS)
 
 
 def lock_plant(
@@ -136,10 +134,43 @@ class Lease:
         return job
 
 
+class CheckAttemptRecord(TypedDict):
+    check_at: str
+    started_at: str
+    runs: list[RunRecord]
+    outcomes: dict[str, str]
+
+
+@dataclass(frozen=True)
+class CheckAttempt:
+    check_at: datetime
+    started_at: datetime
+    runs: tuple[RunCheck, ...]
+    outcomes: dict[str, str]
+
+    def record(self) -> CheckAttemptRecord:
+        return {
+            "check_at": self.check_at.isoformat(),
+            "started_at": self.started_at.isoformat(),
+            "runs": [run.record() for run in self.runs],
+            "outcomes": self.outcomes,
+        }
+
+    @classmethod
+    def from_record(cls, record: CheckAttemptRecord) -> CheckAttempt:
+        return cls(
+            datetime.fromisoformat(record["check_at"]),
+            datetime.fromisoformat(record["started_at"]),
+            tuple(map(RunCheck.from_record, record["runs"])),
+            record["outcomes"],
+        )
+
+
 def _end(job: MethodSlotJob, status: SlotStatus, now: datetime, error: str = "") -> None:
     job.status = status
     job.last_error = error
     job.finished_at = now
+    job.check_retry = None
     release(job)
     job.save(
         update_fields=(
@@ -149,6 +180,7 @@ def _end(job: MethodSlotJob, status: SlotStatus, now: datetime, error: str = "")
             "lease_token",
             "lease_expires_at",
             "attempts",
+            "check_retry",
         )
     )
 
@@ -168,11 +200,14 @@ def _reschedule(job: MethodSlotJob, at: datetime, phase: SlotPhase, *, error: st
             "lease_token",
             "lease_expires_at",
             "attempts",
+            "check_retry",
         )
     )
 
 
 def _select_check(job: MethodSlotJob, now: datetime) -> tuple[datetime, bool] | None:
+    if job.check_retry is not None:
+        return datetime.fromisoformat(job.check_retry["check_at"]), False
     phase = SlotPhase(job.phase)
     checks = (
         window_checks(job.slot_at) if phase == SlotPhase.WINDOW else catch_up_checks(job.slot_at)
@@ -184,12 +219,7 @@ def _select_check(job: MethodSlotJob, now: datetime) -> tuple[datetime, bool] | 
         job.key_refused or job.last_error or METHOD_ISSUE.exhausted(job.attempts)
     ):
         return past, False
-    if (
-        past is not None
-        and past >= job.available_at
-        and (future is not None or now <= past + CHECK_LAG)
-        and not interrupted
-    ):
+    if past is not None and past >= job.available_at and not interrupted:
         return past, True
     if future is not None:
         _reschedule(job, future, phase)
@@ -256,6 +286,10 @@ class ComputationError(Exception):
     pass
 
 
+class ComputeBudgetError(Exception):
+    pass
+
+
 def _remember(lease: Lease, key_refused: bool, blocked_until: datetime | None) -> None:
     with transaction.atomic():
         job = lease.current(timezone.now())
@@ -294,8 +328,8 @@ def _store(lease: Lease, rows: list[MethodIssue]) -> None:
 
 def _compute_start(elapsed: Callable[[], float]) -> float:
     started = elapsed()
-    if started >= TIME_LIMIT.total_seconds() - COMPUTE_RESERVE:
-        raise FetchBudgetError
+    if started >= COMPUTE_START_LIMIT:
+        raise ComputeBudgetError
     return started
 
 
@@ -319,7 +353,23 @@ def _compute(
     )
     if all(row.status == MethodIssueStatus.METHOD_ERROR for row in rows):
         raise ComputationError
-    return [row for row in rows if check.progress.accepts(row, check.catch_up)]
+    return [
+        row
+        for row in rows
+        if (row.status == MethodIssueStatus.ISSUED or check.ends_window)
+        and check.progress.accepts(row, check.catch_up)
+    ]
+
+
+def _previous_permanent_gaps(job: MethodSlotJob, before: datetime) -> set[tuple[date, Member]]:
+    history = MethodCheck.objects.filter(job=job, check_at__lt=before)
+    return {
+        (date.fromisoformat(day["day"]), Member(member))
+        for issued in history.values_list("issued", flat=True)
+        for day in issued
+        for member, reason in day["fallbacks"].items()
+        if reason == RunOutcome.PERMANENT_GAP
+    }
 
 
 def _finish(
@@ -328,27 +378,46 @@ def _finish(
     rows: list[MethodIssue],
     earlier: list[MethodIssue],
     meter_complete: bool,
+    started_at: datetime,
 ) -> None:
     with transaction.atomic():
         now = timezone.now()
         job = lease.current(now)
         if job is None:
             return
+        now = max(now, lease.started_at, started_at)
         if rows:
             MethodIssue.objects.bulk_create(rows)
         if not MethodCheck.objects.filter(job=job, check_at=lease.check_at).exists():
+            committed = [*earlier, *rows]
+            if job.check_retry is not None:
+                committed = list(
+                    MethodIssue.objects.filter(
+                        plant_id=job.plant_id,
+                        reference_at=job.slot_at,
+                        slot_at=lease.label,
+                        origin=MethodIssueOrigin.LIVE,
+                        issued_at__gte=started_at,
+                    ).order_by("target_date", "version")
+                )
             MethodCheck.objects.create(
                 job=job,
                 check_at=lease.check_at,
-                started_at=lease.started_at,
+                started_at=started_at,
                 finished_at=now,
                 runs=[run.record() for run in check.runs],
-                issued=check.issued([*earlier, *rows]),
-                late_days=check.late_days([*earlier, *rows]),
+                issued=check.issued(committed),
+                late_days=check.late_days(committed),
                 meter_day_complete=meter_complete,
             )
         job.attempts -= 1
-        if following := check.following(now):
+        job.check_retry = None
+        gaps = (
+            _previous_permanent_gaps(job, lease.check_at)
+            if not check.refused and (check.catch_up or check.ends_window)
+            else set()
+        )
+        if following := check.following(now, gaps):
             phase, at = following
             _reschedule(job, at, phase)
         else:
@@ -364,6 +433,7 @@ def _fail(
     *,
     error: str,
     retry: bool = False,
+    attempt: CheckAttempt | None = None,
 ) -> None:
     with transaction.atomic():
         now = timezone.now()
@@ -371,6 +441,8 @@ def _fail(
         if job is None:
             return
         if retry and not METHOD_ISSUE.exhausted(job.attempts):
+            if attempt is not None:
+                job.check_retry = attempt.record()
             _reschedule(job, next_retry_at(now, job.attempts), SlotPhase(job.phase), error=error)
             return
         missing = tuple(
@@ -427,7 +499,7 @@ def _deliver(lease: Lease, elapsed: Callable[[], float]) -> None:
     fetches = Fetches(
         access,
         site,
-        lease.started_at,
+        lease.check_at,
         elapsed,
         partial(_remember, lease),
         key_refused=lease.job.key_refused,
@@ -438,17 +510,31 @@ def _deliver(lease: Lease, elapsed: Callable[[], float]) -> None:
         paid_check=lease.paid_check,
         outcomes=errors,
     )
+    attempt = None
     try:
-        _check(lease, progress, fetches, elapsed)
+        catch_up = lease.job.phase == SlotPhase.CATCH_UP
+        needed = progress.needed(site, lease.label, catch_up)
+        attempt = _observe(lease, fetches, needed)
+        check = MorningCheck(
+            site,
+            lease.check_at,
+            timezone.now(),
+            progress,
+            attempt.runs,
+            attempt.outcomes,
+            catch_up=catch_up,
+            refused=fetches.key_refused,
+        )
+        _check(lease, check, attempt.started_at, check.ready(needed), elapsed)
     except LeaseLostError:
         return
-    except (FetchBudgetError, ComputationError, ValueError) as error:
-        code = "compute_budget" if isinstance(error, FetchBudgetError) else "method_error"
+    except (ComputeBudgetError, ComputationError, ValueError) as error:
+        code = "compute_budget" if isinstance(error, ComputeBudgetError) else "method_error"
         if isinstance(error, ValueError):
             log_failure(logger, "method_inputs_failed", error, plant_id=lease.facts.plant_id)
         status = (
             MethodIssueStatus.ATTEMPTS_EXHAUSTED
-            if isinstance(error, FetchBudgetError)
+            if isinstance(error, ComputeBudgetError)
             else MethodIssueStatus.METHOD_ERROR
         )
         _fail(
@@ -456,62 +542,59 @@ def _deliver(lease: Lease, elapsed: Callable[[], float]) -> None:
             site,
             Progress(_held_issues(lease.job)),
             status,
-            fetches.outcomes,
+            fetches.outcomes if attempt is None else attempt.outcomes,
             error=code,
             retry=True,
+            attempt=attempt,
         )
 
 
 def _remember_misses(job: MethodSlotJob, runs: tuple[RunCheck, ...]) -> tuple[RunCheck, ...]:
-    previous = (
-        MethodCheck.objects.filter(job=job)
-        .order_by("-check_at")
-        .values_list("runs", flat=True)
-        .first()
+    history = (
+        MethodCheck.objects.filter(job=job).order_by("check_at").values_list("runs", flat=True)
     )
-    misses = {
+    previous = {
         (item["member"], item["day"]): RunOutcome(item["outcome"])
-        for item in previous or ()
-        if item["outcome"] in (RunOutcome.REFUSED, RunOutcome.TRANSIENT, RunOutcome.BLOCKED)
+        for records in history
+        for item in records
     }
-    return tuple(
-        replace(run, outcome=misses.get((run.member.value, run.day.isoformat()), run.outcome))
-        if run.outcome == RunOutcome.PARTIAL
-        else run
-        for run in runs
-    )
+    misses = (RunOutcome.REFUSED, RunOutcome.TRANSIENT, RunOutcome.BLOCKED)
+    remembered = []
+    for run in runs:
+        if run.outcome == RunOutcome.PARTIAL:
+            outcome = previous.get((run.member.value, run.day.isoformat()))
+            if outcome is not None and outcome in misses:
+                run = replace(run, outcome=outcome)
+            elif run.version is None:
+                run = replace(run, outcome=RunOutcome.TRANSIENT)
+        remembered.append(run)
+    return tuple(remembered)
+
+
+def _observe(lease: Lease, fetches: Fetches, needed: dict[date, set[Member]]) -> CheckAttempt:
+    if lease.job.check_retry is not None:
+        return CheckAttempt.from_record(lease.job.check_retry)
+    runs = fetches.run(needed)
+    if not lease.paid_check:
+        runs = _remember_misses(lease.job, runs)
+    return CheckAttempt(lease.check_at, lease.started_at, runs, fetches.outcomes)
 
 
 def _check(
     lease: Lease,
-    progress: Progress,
-    fetches: Fetches,
+    check: MorningCheck,
+    started_at: datetime,
+    ready: set[date],
     elapsed: Callable[[], float],
 ) -> None:
-    site = fetches.site
-    catch_up = lease.job.phase == SlotPhase.CATCH_UP
-    needed = progress.needed(site, lease.label, catch_up)
-    runs = fetches.run(needed)
-    if not lease.paid_check:
-        runs = _remember_misses(lease.job, runs)
-    check = MorningCheck(
-        site,
-        lease.check_at,
-        timezone.now(),
-        progress,
-        runs,
-        fetches.outcomes,
-        catch_up=catch_up,
-        refused=fetches.key_refused,
-    )
+    site = check.site
     today = slot_day(site.slot, site.plant.timezone)
-    ready = check.ready(needed)
     ahead = tuple(day for day in horizons(site.slot, site.plant.timezone) if day in ready)
     earlier = _compute(lease, check, ahead, elapsed)
     _store(lease, earlier)
     rows = _compute(lease, check, (today,) if today in ready else (), elapsed)
-    progress.add([*earlier, *rows])
-    _finish(lease, check, rows, earlier, meter_day_complete(site))
+    check.progress.add([*earlier, *rows])
+    _finish(lease, check, rows, earlier, meter_day_complete(site), started_at)
 
 
 def deliver_method_issue(job_id: int, *, monotonic: Callable[[], float] = time.monotonic) -> None:

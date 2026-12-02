@@ -52,6 +52,7 @@ def _schedule(facts: PlantMethodFacts, now: datetime) -> None:
         finished_at=now,
         lease_token=None,
         lease_expires_at=None,
+        check_retry=None,
     )
     MethodSlotJob.objects.get_or_create(
         plant=plant, slot_at=reference, defaults={"available_at": window_checks(reference)[0]}
@@ -94,6 +95,8 @@ def due_slot_jobs(now: datetime) -> QuerySet[MethodSlotJob]:
 
 def awaiting_method_issue(now: datetime) -> Q:
     reference = morning_of(now)
+    if now >= catch_up_checks(reference)[0]:
+        return Q(pk__in=[])
     last = window_checks(reference)[-1]
     unfinished = MethodSlotJob.objects.filter(
         issuable(),

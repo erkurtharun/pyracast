@@ -5,9 +5,12 @@ import httpx
 import pytest
 from django.core import mail
 
+from pyracast.forecast_method.contract import MethodInput, MethodOutput
 from pyracast.irradiance import local_day_bounds
+from pyracast.method_forecasts import issue as method_issue
 from pyracast.notifications.jobs import process_notification
-from pyracast.notifications.models import NotificationDelivery
+from pyracast.notifications.mail import message_id
+from pyracast.notifications.models import NotificationDelivery, ReminderSchedule
 from pyracast.notifications.preparation import prepare_delivery
 from pyracast.plants.models import (
     Plant,
@@ -20,7 +23,7 @@ from tests.support.method_email import method_email as method_email
 from tests.support.method_issues import (
     fake_version,
 )
-from tests.support.morning import Morning
+from tests.support.morning import GFS, REFERENCE, TICK, WINDOW, Morning, is_gate, weather
 from tests.support.morning import morning as morning
 from tests.support.notifications import attached_sheet
 
@@ -72,11 +75,6 @@ def test_the_email_waits_during_the_window_and_keeps_an_issued_tomorrow(
     morning: Morning,
     failure: str,
 ) -> None:
-    from pyracast.forecast_method.contract import MethodInput, MethodOutput
-    from pyracast.method_forecasts import issue as method_issue
-    from pyracast.notifications.models import ReminderSchedule
-    from tests.support.morning import GFS, REFERENCE, TICK, WINDOW, is_gate, weather
-
     ReminderSchedule.objects.filter(region=morning.system.region).update(times=["08:45", "09:00"])
     today = REFERENCE.date()
     previous = issue(morning.facts, today, REFERENCE - DAY, 55)
@@ -134,8 +132,10 @@ def test_the_email_waits_during_the_window_and_keeps_an_issued_tomorrow(
         assert saved.status == "issued"
         assert GFS not in saved.inputs["target_runs"]
         assert first["issue_id"] == saved.pk
-    assert "Newer forecast data was not available." not in mail.outbox[0].body
-    sheet = attached_sheet(mail.outbox[0])
+    (message,) = mail.outbox
+    assert message.extra_headers["Message-ID"] == message_id(send)
+    assert "Newer forecast data was not available." not in message.body
+    sheet = attached_sheet(message)
     if failure == "calculation":
         assert sheet["C10"].value == 110
     assert sheet["C11"].value == pytest.approx(tomorrow.payloads["60"]["daylight"]["energy_mwh"])

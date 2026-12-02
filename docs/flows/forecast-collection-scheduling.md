@@ -85,7 +85,8 @@ None. A system process with direct database access and no tenant context. Scope 
 - Publishing is at-least-once and capped: each cycle resends the first 100 due ids ordered by (`available_at`, pk) without dedup, so a backlog drains over later cycles; `claim` (lease plus region lock) makes duplicates harmless. The actor has `max_retries=0`; retry policy lives in the database. `pending_job_ids` skips trashed regions, wakes throttled `retry` jobs once the account cooldown is cleared and republishes `running` jobs whose lease expired and whose `available_at` has passed.
 - Forecasts and paired actuals for the current approval binding wait if scheduled between
   05:40 and 05:55 UTC while the morning job is pending, leased or able to retry by 05:55.
-  Catch-up checks leave provider collection eligible. Nightly history follows its normal schedule.
+  The hold ends by the first catch-up check at 06:25 UTC. Nightly history follows its normal
+  schedule.
 
 ## Tests
 

@@ -127,7 +127,13 @@ def test_a_recovery_outside_the_request_budget_leaves_the_held_run_intact(
     assert list(
         HostedRun.objects.filter(model=ICON.value, run_time=GATE_ICON).values_list("pk", "version")
     ) == [(first, 1)]
-    assert (morning.job().status, morning.job().attempts) == ("retry", 1)
+    job = morning.job()
+    assert (job.status, job.attempts, job.available_at) == ("retry", 0, WINDOW[1])
+    record = morning.checks().get(check_at=REFERENCE)
+    assert {(run["outcome"], run["requested"]) for run in record.runs} == {
+        ("held", False),
+        ("transient", False),
+    }
 
 
 def test_a_gap_outside_a_runs_coverage_is_settled_without_a_refetch(morning: Morning) -> None:

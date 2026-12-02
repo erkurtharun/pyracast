@@ -31,9 +31,13 @@ or from held runs at the 05:55 check. A later check can recover missing weather 
 3. With the lease and location verified, it commits ready future days, then today and the
    check record. It finishes the job or sets the next check time.
 
-Checks are scheduled at 05:40, 05:45, 05:50 and 05:55 UTC. Window issues display 08:40.
+Checks are scheduled at 05:40, 05:45, 05:50 and 05:55 UTC. A late claim can still request
+weather for its due check. The record keeps the scheduled and actual start times.
+Window issues display 08:40.
 Catch-up checks run every 30 minutes from 06:25 through 08:55 UTC. They can issue an
-unpublished day or recover the morning run of an older or dropped member. A catch-up
+unpublished day or recover the morning run of an older or dropped member. The worker
+uses the morning's committed issues to find missing runs after a restart. A known
+permanent gap for that day needs no further check. A catch-up
 displays its check time and keeps the morning reference for gate, history, meter,
 facts and configuration.
 
@@ -42,7 +46,7 @@ facts and configuration.
 | Table | Use |
 | --- | --- |
 | `plants_plantmethodfacts` | Immutable altitude, history start and dated capacities, with operator and reason |
-| `method_forecasts_methodslotjob` | Unique plant and morning reference, phase, lease, attempts, next check, request cooldown and a refused-key flag |
+| `method_forecasts_methodslotjob` | Unique plant and morning reference, phase, lease, attempts, next check, request cooldown, refused-key flag and observations awaiting a calculation retry |
 | `method_forecasts_methodcheck` | One immutable record per completed check with queue timing, per-day run outcomes, commits and fallbacks, late-arrival days and yesterday's meter coverage |
 | `hosted_weather_hostedrun` | Immutable, credential-free weather acquisitions keyed by point, model, kind, first hour, mode and version |
 | `plants_methodissue` | Unique plant, version, slot and target day. Stores the morning reference, status, input digests, target run ids and SHA-256 digests, and issued figures with frozen outage scenarios. Origin is `live` or `retrospective`. A retrospective row requires `issued` status and a calculation time at or after its day's cutoff. |
@@ -83,9 +87,10 @@ or writing an issue.
 | No configuration at the slot, unsupported mounting or incomplete facts | All three days record `no_configuration`, `unsupported_mounting` or `facts_incomplete`. |
 | Weather data key refused (401 or 403) | Record the refusal and compute from held weather in the same delivery. The job makes no further requests or catch-ups that morning. |
 | Run refused (400), incomplete or temporarily unavailable | Record the miss and continue checking until the window closes. Use the newest complete held fallback at 05:55. A permanent gap settles the member immediately. |
-| Provider sends Retry-After | Skip requests in checks that start before the cooldown expires, including catch-ups. The window deadline still applies. |
-| Insufficient inputs | Store the method's failure reason without figures in the window. An unsuccessful or unchanged catch-up computation writes no issue. |
-| Compute budget or calculation failure | Use the job's retry ladder without repeating paid work for the check. Record exhaustion when attempts run out. |
+| Provider sends Retry-After | Stop requests in the current check and skip requests in later checks before the cooldown expires. The window deadline still applies. |
+| Insufficient inputs | Reconsider the day at the next window check. Record the failure at the final window check or when a refused key closes the window. An unsuccessful or unchanged catch-up computation writes no issue. |
+| Request budget runs out | Record unrequested runs as transient misses and compute ready days from held runs in the same delivery. |
+| Compute budget or calculation failure | Retry with held weather. The check record retains the first attempt's start, observations and committed days. Record exhaustion when attempts run out. |
 | Lost lease | Keep the spent attempt and skip elapsed checks. After the window ends, compute from held runs immediately for uncommitted days. A later morning supersedes yesterday's job. |
 | Location revision or approval changed before commit | End the job as stale and keep committed issues with their recorded provenance. |
 
@@ -93,8 +98,8 @@ or writing an issue.
 
 - A morning starts on or after the first facts revision and current approval slot. Jobs from
   the old schedule become stale without requesting weather. Provider collection scheduled
-  within the window waits while the morning job is active in that phase. Provider account state
-  and quota affect only provider collection.
+  within the window waits while the morning job is active in that phase, up to the first
+  catch-up check at 06:25 UTC. Provider account state and quota affect only provider collection.
 - The newest cycle whose inferred publication time is at or before the slot is tried first.
   This gate run is tried even if it predates 00:00 UTC two days before the target. The provider's
   response determines whether the run is usable. Fallbacks go from newest to oldest and stop at
@@ -114,7 +119,8 @@ or writing an issue.
   Each day reads the newest version that covers its daylight.
 - A complete morning requests four runs. Each can be requested or refetched once per check,
   up to 16 window requests and 24 catch-up requests per job. Plants at the same point and mode
-  share held complete runs. Fallbacks and history use held rows. History follows the D+1 gate
+  share held complete runs and partial versions fetched at or after the scheduled check.
+  Fallbacks and history use held rows. History follows the D+1 gate
   relation, the 00:00 UTC D-2 fallback and the fixed 24-hour archive.
 - Meter and outage evidence are bounded by the reference. Only valid whole meter hours reach
   the method. Replay uses the reference and the recorded weather and meter row IDs.

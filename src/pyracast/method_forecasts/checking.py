@@ -93,6 +93,10 @@ class MorningCheck:
     catch_up: bool
     refused: bool
 
+    @property
+    def ends_window(self) -> bool:
+        return not self.catch_up and (self.refused or self.at == window_checks(self.site.slot)[-1])
+
     def ready(self, needed: dict[date, set[Member]]) -> set[date]:
         if self.catch_up:
             return {
@@ -101,12 +105,14 @@ class MorningCheck:
                 if day not in self.progress.issued
                 or any(run.day == day and run.outcome in COMPLETE for run in self.runs)
             }
-        if self.refused or self.at == window_checks(self.site.slot)[-1]:
+        if self.ends_window:
             return set(needed)
         unresolved = {run.day for run in self.runs if run.outcome not in SETTLED}
         return set(needed) - unresolved
 
-    def following(self, now: datetime) -> tuple[SlotPhase, datetime] | None:
+    def following(
+        self, now: datetime, previous_gaps: set[tuple[date, Member]]
+    ) -> tuple[SlotPhase, datetime] | None:
         if self.refused:
             return None
         window = window_checks(self.site.slot)
@@ -115,11 +121,14 @@ class MorningCheck:
             if not missing_days:
                 return None
             return SlotPhase.WINDOW, next_check(window, now) or window[-1]
+        gaps = previous_gaps | {
+            (run.day, run.member) for run in self.runs if run.outcome == RunOutcome.PERMANENT_GAP
+        }
         recoverable = any(
-            run.outcome != RunOutcome.PERMANENT_GAP
-            and (row := self.progress.issued.get(run.day)) is not None
-            and not picked_gate(row, run.member, run.run)
-            for run in self.runs
+            (day, member) not in gaps
+            and not picked_gate(row, member, gate_run(member, self.site.slot))
+            for day, row in self.progress.issued.items()
+            for member in Member
         )
         if (missing_days or recoverable) and (
             following := next_check(catch_up_checks(self.site.slot), now)
