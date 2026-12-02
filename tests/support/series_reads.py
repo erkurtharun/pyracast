@@ -209,7 +209,13 @@ class SeriesReads:
         )
 
     def retrospective(
-        self, offset: int, clock: time, *, calculated_at: datetime | None = None
+        self,
+        offset: int,
+        clock: time,
+        *,
+        calculated_at: datetime | None = None,
+        power_mw: float = 120,
+        damage: bool = False,
     ) -> MethodIssue:
         day = local_day(offset)
         configuration = self.plant.current_configuration
@@ -219,7 +225,13 @@ class SeriesReads:
         start, _ = local_day_bounds(day, zone)
         issued_at = calculated_at or NOW
         payloads, scenarios, steps = self._payloads(
-            day, slot_at=slot, issued_at=issued_at, damage=False, partial=False, frozen=False
+            day,
+            slot_at=slot,
+            issued_at=issued_at,
+            damage=damage,
+            partial=False,
+            frozen=False,
+            power_mw=power_mw,
         )
         return MethodIssue.objects.create(
             plant=self.plant,

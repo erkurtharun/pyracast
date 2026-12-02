@@ -250,6 +250,7 @@ CUSTOMER_FIELDS = {
     "resolution_minutes",
     "result",
     "results",
+    "retrospective",
     "retry_after",
     "review_fingerprint",
     "review_reason",

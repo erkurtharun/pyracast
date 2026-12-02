@@ -378,3 +378,13 @@ def test_notifications_do_not_use_the_customer_forecast_choice() -> None:
                 imports.add(node.module)
                 imports.update(f"{node.module}.{alias.name}" for alias in node.names)
         assert not {name.removeprefix("pyracast.") for name in imports} & forbidden, source
+
+
+def test_only_the_day_forecast_read_uses_the_past_estimate_selector() -> None:
+    selector = re.compile(r"\bretrospective_days\b")
+    readers = {
+        source.relative_to(PACKAGE).as_posix()
+        for source in PACKAGE.rglob("*.py")
+        if selector.search(source.read_text(encoding="utf-8"))
+    }
+    assert readers == {"plants/issued_forecasts.py", "plants/history.py"}

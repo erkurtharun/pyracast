@@ -26,12 +26,87 @@ import {
     methodDate,
     mockHourlyComparison,
     mockPublishedForecast,
+    mockRetrospectiveForecast,
     plantPath,
+    retrospectiveDate,
 } from "./support/forecast-series";
 
 type Schemas = components["schemas"];
 
 const plant = { id: 21, name: "Doğu: array", timezone: "Europe/Istanbul" };
+
+for (const language of ["en", "tr"] as const) {
+    browserTest(
+        `the past estimate CSV has a distinct name and column in ${language}`,
+        async ({ page }) => {
+            const tr = language === "tr";
+            await mockRetrospectiveForecast(page, language, "viewer", [
+                10,
+                null,
+                12,
+            ]);
+            await page.goto(`${plantPath}/forecast/?date=${retrospectiveDate}`);
+            await page
+                .getByLabel(tr ? "Aralık" : "Interval", { exact: true })
+                .selectOption("30");
+            const button = page.getByRole("button", {
+                name: tr ? "CSV indir" : "Download CSV",
+                exact: true,
+            });
+            const empty = page.getByText(
+                tr
+                    ? "Bu gün için tahmin verisi yok."
+                    : "No forecast data for this day.",
+                { exact: true },
+            );
+            const halfHourly = page.getByRole("table", {
+                name: tr ? "Yarım saatlik değerler" : "Half-hourly values",
+            });
+            await expect(halfHourly.or(empty)).toBeVisible();
+            expect(
+                await button.count(),
+                "The loaded past day must offer the estimate CSV",
+            ).toBe(1);
+            await page
+                .getByRole("checkbox", {
+                    name: tr ? "Tüm günü göster" : "Show full day",
+                })
+                .check();
+            await expect(halfHourly.getByRole("row")).toHaveCount(9);
+            const [file] = await Promise.all([
+                page.waitForEvent("download"),
+                button.click(),
+            ]);
+            const rows = Papa.parse<string[]>(
+                await readFile(await file.path(), "utf8"),
+                { skipEmptyLines: true },
+            ).data;
+            expect(rows[0]).toEqual(
+                tr
+                    ? [
+                          "Santral",
+                          "Başlangıç",
+                          "Bitiş",
+                          "Sonradan hesaplanan tahmin (MWh)",
+                          "Ortalama güç (MW)",
+                      ]
+                    : [
+                          "Plant",
+                          "Start",
+                          "End",
+                          "Estimate calculated afterwards (MWh)",
+                          "Average power (MW)",
+                      ],
+            );
+            expect(rows).toHaveLength(7);
+            expect(rows[1]!.slice(3)).toEqual(["5", "10"]);
+            expect(rows[3]!.slice(3)).toEqual(["", ""]);
+            expect(file.suggestedFilename()).toBe(
+                `pyracast-east-array-${retrospectiveDate}-${tr ? "sonradan-hesaplanan-uretim-tahmini" : "estimate-calculated-afterwards"}.csv`,
+            );
+        },
+    );
+}
 
 for (const [language, time] of [
     ["en", null],

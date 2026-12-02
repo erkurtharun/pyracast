@@ -340,14 +340,19 @@ def test_a_saved_forecast_supplies_no_customer_figures(
 
 
 @pytest.mark.parametrize("endpoint", ["forecast", "days", "performance"])
-def test_a_day_has_figures_only_with_an_issue(series_reads: SeriesReads, endpoint: str) -> None:
+def test_each_day_read_has_its_own_figure_states(series_reads: SeriesReads, endpoint: str) -> None:
     _legacy_forecast(series_reads)
     series_reads.issue(-3)
     series_reads.meter(-3)
     if endpoint == "forecast":
-        for offset in (-3, -2, -1):
+        series_reads.retrospective(-4, time(9, 50))
+        for offset in (-4, -3, -2, -1):
             outlook = series_reads.forecast(offset)
-            assert (outlook["result"] is None) == (outlook["issue"] is None), outlook["date"]
+            assert (
+                outlook["result"] is not None,
+                outlook["issue"] is not None,
+                outlook["retrospective"] is not None,
+            ) == (offset == -3, offset == -3, offset == -4), outlook["date"]
     else:
         days, figure = (
             (series_reads.read("days")["forecast"], "total_mwh")

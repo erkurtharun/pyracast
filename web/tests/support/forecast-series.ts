@@ -23,6 +23,7 @@ export const forecastIssue = {
 } satisfies components["schemas"]["IssueOutput"];
 
 export const methodDate = "2026-11-11";
+export const retrospectiveDate = "2026-11-06";
 export const plantPath = "/app/w/1/plants/11";
 
 export function publishedForecast(resolution: 30 | 60) {
@@ -33,29 +34,111 @@ export function publishedForecast(resolution: 30 | 60) {
         mean_power_mw: 12,
         energy_mwh: 12 * (resolution / 60),
     }));
-    return answer("PlantForecastOutput", {
-        date: methodDate,
-        timezone: region.timezone,
-        freshness: "fresh",
-        issue: forecastIssue,
-        selection: {
-            mode: "auto",
-            rule: "latest",
-            forecast_id: 1,
-            options: [
-                {
-                    forecast_id: 1,
-                    fetched_at: forecastIssue.issued_at,
-                    slot_at: forecastIssue.slot_at,
-                },
-            ],
-        },
-        result: {
-            complete: true,
-            energy_mwh: 12,
+    return {
+        ...answer("PlantForecastOutput", {
+            date: methodDate,
+            timezone: region.timezone,
+            freshness: "fresh",
+            issue: forecastIssue,
+            selection: {
+                mode: "auto",
+                rule: "latest",
+                forecast_id: 1,
+                options: [
+                    {
+                        forecast_id: 1,
+                        fetched_at: forecastIssue.issued_at,
+                        slot_at: forecastIssue.slot_at,
+                    },
+                ],
+            },
+            result: {
+                complete: true,
+                energy_mwh: 12,
+                resolution_minutes: resolution,
+                intervals,
+            },
+        }),
+        retrospective: null,
+    };
+}
+
+export function missingForecast(date: string) {
+    return {
+        ...publishedForecast(60),
+        date,
+        freshness: "missing" as const,
+        unavailable_reason: "forecast_unavailable" as const,
+        result: null,
+        issue: null,
+        selection: null,
+        outage_scenario: null,
+    };
+}
+
+export function retrospectiveForecast(
+    date: string,
+    resolution: 30 | 60,
+    powers: (number | null)[] = [10, 0, 12],
+) {
+    const start = Date.parse(`${date}T07:00:00Z`);
+    const intervals = powers.flatMap((power, hour) =>
+        Array.from({ length: 60 / resolution }, (_, part) => {
+            const begin = start + (hour * 60 + part * resolution) * 60_000;
+            return {
+                start: new Date(begin).toISOString(),
+                end: new Date(begin + resolution * 60_000).toISOString(),
+                mean_power_mw: power,
+                energy_mwh: power == null ? null : (power * resolution) / 60,
+            };
+        }),
+    );
+    const complete = powers.every((power) => power != null);
+    const partial = powers.reduce<number>(
+        (total, power) => total + (power ?? 0),
+        0,
+    );
+    return {
+        ...missingForecast(date),
+        retrospective: {
+            start: `${date}T00:00:00+03:00`,
+            end: `${date}T23:00:00+03:00`,
+            complete,
+            energy_mwh: complete ? partial : null,
+            partial_energy_mwh: partial,
             resolution_minutes: resolution,
             intervals,
         },
+    };
+}
+
+export async function mockRetrospectiveForecast(
+    page: Page,
+    language: "en" | "tr",
+    role: "admin" | "viewer",
+    powers?: (number | null)[],
+) {
+    const account = await mockApi(page);
+    await page.route("**/api/session/", (route) =>
+        route.fulfill({
+            json: { ...sessionIdentity(account.current), language },
+        }),
+    );
+    await page.route("**/api/tenants/", (route) =>
+        route.fulfill({
+            json: paged([tenantRow({ id: 1, name: "Sunfield Energy", role })]),
+        }),
+    );
+    await page.route("**/plants/21/forecast/**", (route) => {
+        const query = new URL(route.request().url()).searchParams;
+        const resolution = query.get("resolution_minutes") === "30" ? 30 : 60;
+        const date = query.get("date") ?? retrospectiveDate;
+        return route.fulfill({
+            json:
+                query.get("selection_mode") === "best"
+                    ? missingForecast(date)
+                    : retrospectiveForecast(date, resolution, powers),
+        });
     });
 }
 

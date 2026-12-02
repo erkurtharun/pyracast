@@ -173,7 +173,7 @@ def test_retrospective_selection_uses_the_latest_paid_update_on_each_past_day(
         expected[local_day(offset)] = series_reads.retrospective(offset, LATE)
         series_reads.retrospective(offset, EARLY, calculated_at=NOW + timedelta(seconds=1))
     series_reads.retrospective(-8, LATE)
-    yesterday = series_reads.retrospective(-1, LATE)
+    series_reads.retrospective(-1, LATE)
     for offset in (0, 1):
         series_reads.retrospective(offset, LATE, calculated_at=NOW + timedelta(days=2))
     series_reads.issue(-3)
@@ -209,9 +209,7 @@ def test_retrospective_selection_uses_the_latest_paid_update_on_each_past_day(
     with django_assert_num_queries(1):
         assert retrospective_days(plant_id, local_day(-7), local_day(-2), local_day(0)) == expected
     with django_assert_num_queries(1):
-        assert retrospective_days(plant_id, local_day(-7), local_day(1), local_day(0)) == (
-            expected | {local_day(-1): yesterday}
-        )
+        assert retrospective_days(plant_id, local_day(-7), local_day(1), local_day(0)) == expected
     with django_assert_num_queries(1):
         assert retrospective_days(plant_id, local_day(0), local_day(1), local_day(0)) == {}
 
@@ -241,7 +239,7 @@ def test_status_lists_no_retrospective_issue_under_a_live_job(series_reads: Seri
     assert slots[0]["issues"] == []
 
 
-def test_retrospective_issues_leave_past_customer_answers_unchanged(
+def test_retrospective_issues_only_add_the_estimate_to_eligible_automatic_reads(
     series_reads: SeriesReads,
 ) -> None:
     series_reads.seed_readings()
@@ -254,4 +252,10 @@ def test_retrospective_issues_leave_past_customer_answers_unchanged(
     for offset in range(-10, 0):
         for clock in (EARLY, LATE):
             series_reads.retrospective(offset, clock)
-    assert answers(series_reads) == before
+    after = answers(series_reads)
+    for resolution in (30, 60):
+        key = f"-3/{resolution}/auto"
+        value = after["forecast"][key]["retrospective"]
+        assert value["resolution_minutes"] == resolution
+        after["forecast"][key]["retrospective"] = None
+    assert after == before

@@ -369,6 +369,54 @@ test("a saved missing forecast without provider metadata shows only the empty st
     expect(await savedPage(address, copy({ days: [legacy] }))).toEqual(saved);
 });
 
+test("a stored past estimate without an issue shows the offline empty state", async () => {
+    const date = "2026-11-09";
+    const missing = forecastDay(date, {
+        freshness: "missing",
+        unavailable_reason: "forecast_unavailable",
+        issue: null,
+        total_mwh: null,
+        rows: [],
+    });
+    const address = plantAddress("forecast", date);
+    const stored = {
+        ...missing,
+        retrospective: {
+            energy_mwh: 22,
+            complete: true,
+            intervals: hours(date, 1).map((hour) => ({
+                ...hour,
+                mean_power_mw: 22,
+                energy_mwh: 22,
+            })),
+        },
+    };
+    for (const [savedPlant, line] of [
+        [plant(), "Connect to the internet to check this day's forecast."],
+        [
+            plant({ readOn: "2026-11-11", timezone: "UTC" }),
+            "No forecast data for this day.",
+        ],
+    ] as const) {
+        const saved = await savedPage(
+            address,
+            copy({ plants: [savedPlant], days: [stored] }),
+        );
+        expect(saved).toEqual(
+            await savedPage(
+                address,
+                copy({ plants: [savedPlant], days: [missing] }),
+            ),
+        );
+        expect(saved.match(/<p class="mark">[^<]+<\/p>/g)).toEqual([
+            `<p class="mark">${line}</p>`,
+        ]);
+        expect(saved).not.toMatch(
+            /calculated afterwards|sonradan hesaplanan|class="totals"|<svg role="img"/i,
+        );
+    }
+});
+
 test("a past day shows only a forecast checked after the plant's midnight", async () => {
     const date = "2026-11-10";
     const beforeMidnight = Date.parse(`${date}T20:59:59Z`);
