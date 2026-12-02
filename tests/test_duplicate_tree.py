@@ -2,11 +2,13 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
+from scripts.duplicate_tree import Claim, Run, find_duplicate
+
 BASE = "a" * 40
 TREE = "b" * 40
 OTHER = "c" * 40
 NOW = datetime(2026, 12, 3, 15, tzinfo=UTC)
-VOTE = {"number": 52, "base": BASE, "tree": TREE, "run_id": 9002}
+VOTE: Claim = {"number": 52, "base": BASE, "tree": TREE, "run_id": 9002}
 
 
 @pytest.mark.parametrize(
@@ -46,9 +48,7 @@ def test_only_an_open_pull_requests_matching_result_or_earlier_active_claim_bloc
     open_pull: bool,
     duplicate: bool,
 ) -> None:
-    from scripts.duplicate_tree import find_duplicate
-
-    other = {
+    other: Run = {
         "id": run_id,
         "status": status,
         "conclusion": conclusion,
@@ -65,9 +65,7 @@ def test_only_an_open_pull_requests_matching_result_or_earlier_active_claim_bloc
 
 
 def test_a_passing_run_needs_a_recent_record_of_its_latest_attempt() -> None:
-    from scripts.duplicate_tree import find_duplicate
-
-    other = {
+    other: Run = {
         "id": 9001,
         "status": "completed",
         "conclusion": "success",
@@ -81,4 +79,21 @@ def test_a_passing_run_needs_a_recent_record_of_its_latest_attempt() -> None:
     assert find_duplicate(VOTE, [other], {51, 52}, NOW) is None
     other["updated_at"] = (NOW - timedelta(minutes=1)).isoformat()
     other["run_attempt"] = 3
+    assert find_duplicate(VOTE, [other], {51, 52}, NOW) is None
+
+
+def test_an_active_run_keeps_its_claim_when_only_later_jobs_rerun() -> None:
+    other: Run = {
+        "id": 9001,
+        "status": "in_progress",
+        "conclusion": None,
+        "run_attempt": 2,
+        "updated_at": NOW.isoformat(),
+        "artifacts": [
+            {"name": f"pr-tree-51-{BASE}-{TREE}-1", "expired": False},
+        ],
+    }
+
+    assert find_duplicate(VOTE, [other], {51, 52}, NOW) == (51, 9001)
+    other["artifacts"][0]["expired"] = True
     assert find_duplicate(VOTE, [other], {51, 52}, NOW) is None

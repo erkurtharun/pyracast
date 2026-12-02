@@ -6,26 +6,54 @@ import pytest
 from scripts import ci_result
 
 PASSED: dict[str, object] = {"result": "success", "outputs": {}}
-SUITES = ("verify_ubuntu", "web_ubuntu", "scientific")
+SUITES = (
+    "static",
+    "python_tests",
+    "python_coverage",
+    "web_tests",
+    "web_coverage",
+    "browser_scenarios",
+    "scientific",
+)
+
+
+def part_job_results() -> dict[str, dict[str, object]]:
+    return {
+        name: dict(PASSED)
+        for name in (
+            "merge_proof",
+            "deployment",
+            "duplicate_tree",
+            "static",
+            "python_tests",
+            "python_coverage",
+            "web_tests",
+            "web_coverage",
+            "browser_scenarios",
+            "web_production",
+            "scientific",
+            "audit",
+            "sonar",
+        )
+    }
 
 
 def needs(**results: str) -> dict[str, dict[str, object]]:
-    value: dict[str, dict[str, object]] = {
-        name: dict(PASSED) for name in ("deployment", "verify_ubuntu", "sonar")
-    }
+    value = part_job_results()
     for name, result in results.items():
         value[name] = {"result": result, "outputs": {}}
     return value
 
 
 def push_needs(proof: str = "success", proven: object = "true", **results: str) -> dict[str, Any]:
-    value: dict[str, Any] = {
-        "merge_proof": {"result": proof, "outputs": {"proven": proven}},
-        "deployment": dict(PASSED),
-        "web_production": dict(PASSED),
-        "audit": dict(PASSED),
-        **{name: {"result": "skipped", "outputs": {}} for name in (*SUITES, "sonar")},
-    }
+    value: dict[str, Any] = part_job_results()
+    value.update(
+        merge_proof={"result": proof, "outputs": {"proven": proven}},
+        **{
+            name: {"result": "skipped", "outputs": {}}
+            for name in (*SUITES, "sonar", "duplicate_tree")
+        },
+    )
     for name, result in results.items():
         value[name] = {"result": result, "outputs": {}}
     return value
@@ -37,15 +65,15 @@ def test_every_passing_job_passes_the_aggregate() -> None:
 
 @pytest.mark.parametrize("result", ["failure", "cancelled", "skipped"])
 def test_a_job_that_did_not_pass_fails_the_aggregate(result: str) -> None:
-    assert ci_result.failures(needs(verify_ubuntu=result, deployment="success"), "push") == [
-        "verify_ubuntu"
+    assert ci_result.failures(needs(python_tests=result, deployment="success"), "push") == [
+        "python_tests"
     ]
 
 
 def test_sonar_may_be_skipped_because_its_needs_are_judged_on_their_own() -> None:
     assert ci_result.failures(needs(sonar="skipped"), "push") == []
-    assert ci_result.failures(needs(sonar="skipped", verify_ubuntu="failure"), "push") == [
-        "verify_ubuntu"
+    assert ci_result.failures(needs(sonar="skipped", python_tests="failure"), "push") == [
+        "python_tests"
     ]
 
 
@@ -56,8 +84,8 @@ def test_a_sonar_run_that_did_not_pass_fails_the_aggregate(result: str) -> None:
 
 def test_every_failing_job_is_named_in_order() -> None:
     assert ci_result.failures(
-        needs(verify_ubuntu="failure", deployment="cancelled"), "pull_request"
-    ) == ["deployment", "verify_ubuntu"]
+        needs(python_tests="failure", deployment="cancelled"), "pull_request"
+    ) == ["deployment", "python_tests"]
 
 
 def test_a_push_proven_by_its_first_job_may_skip_the_suites_it_proved() -> None:
@@ -110,24 +138,29 @@ def test_a_push_whose_first_job_did_not_pass_fails_even_when_every_suite_ran() -
 def test_a_run_that_is_not_a_push_skips_the_first_job(event: str) -> None:
     ran = {name: "success" for name in SUITES}
 
-    assert ci_result.failures(push_needs(proof="skipped", **ran), event) == []
+    assert (
+        ci_result.failures(push_needs(proof="skipped", duplicate_tree="success", **ran), event)
+        == []
+    )
 
 
 def test_main_reports_the_aggregate(capsys: pytest.CaptureFixture[str]) -> None:
     assert ci_result.main({"NEEDS": json.dumps(needs()), "GITHUB_EVENT_NAME": "push"}) == 0
-    assert capsys.readouterr().out == "All 3 CI jobs passed.\n"
+    judged, passed = capsys.readouterr().out.splitlines()
+    assert judged == f"Judging CI jobs: {', '.join(sorted(part_job_results()))}."
+    assert passed == "All 13 CI jobs passed."
     assert ci_result.main({"NEEDS": json.dumps(needs(deployment="failure"))}) == 1
-    assert capsys.readouterr().out == "These CI jobs did not pass: deployment.\n"
+    assert capsys.readouterr().out.splitlines()[-1] == "These CI jobs did not pass: deployment."
 
 
 def test_main_names_the_suites_a_proven_push_skipped(capsys: pytest.CaptureFixture[str]) -> None:
     assert ci_result.main({"NEEDS": json.dumps(push_needs()), "GITHUB_EVENT_NAME": "push"}) == 0
-    assert capsys.readouterr().out == (
-        "All 8 CI jobs passed or were passed on this tree by the pull request.\n"
+    assert capsys.readouterr().out.splitlines()[-1] == (
+        "All 13 CI jobs passed or were passed on this tree by the pull request."
     )
     assert ci_result.main({"NEEDS": json.dumps(push_needs()), "GITHUB_EVENT_NAME": ""}) == 1
-    assert capsys.readouterr().out == (
-        "These CI jobs did not pass: scientific, verify_ubuntu, web_ubuntu.\n"
+    assert capsys.readouterr().out.splitlines()[-1] == (
+        f"These CI jobs did not pass: {', '.join(sorted((*SUITES, 'duplicate_tree')))}."
     )
 
 
@@ -157,27 +190,6 @@ def test_a_pull_request_that_is_not_a_draft_is_judged_by_its_jobs(draft: str) ->
 def test_main_refuses_needs_it_cannot_read(value: str) -> None:
     with pytest.raises(ValueError, match="needs"):
         ci_result.main({"NEEDS": value})
-
-
-def part_job_results() -> dict[str, dict[str, object]]:
-    return {
-        name: dict(PASSED)
-        for name in (
-            "merge_proof",
-            "deployment",
-            "duplicate_tree",
-            "static",
-            "python_tests",
-            "python_coverage",
-            "web_tests",
-            "web_coverage",
-            "browser_scenarios",
-            "web_production",
-            "scientific",
-            "audit",
-            "sonar",
-        )
-    }
 
 
 @pytest.mark.parametrize("unexpected", [False, True], ids=["missing", "extra"])

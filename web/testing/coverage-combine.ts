@@ -305,15 +305,52 @@ export function combineCoverage(sides: Sides): {
     const coverage = Object.fromEntries(
         sides.sources.toSorted(byCodeUnit).map((name) => {
             const records = recordsOf(sides, name);
-            return [
-                name,
-                {
-                    path: name,
-                    ...statementTables(records.flatMap(statementsOf)),
-                    ...tables(records, statistics),
-                },
-            ];
+            return [name, mergeFile(name, records, statistics)];
         }),
     );
     return { coverage, statistics };
+}
+
+function mergeFile(
+    name: string,
+    records: FileCoverage[],
+    statistics: UnionStatistics,
+): FileCoverage {
+    return {
+        path: name,
+        ...statementTables(records.flatMap(statementsOf)),
+        ...tables(records, statistics),
+    };
+}
+
+export function mergeScriptRecords(parts: ScriptRecords[]): ScriptRecords {
+    const sources = new Map<string, Map<string, FileCoverage[]>>();
+    for (const part of parts) {
+        for (const [source, scripts] of Object.entries(part)) {
+            const merged =
+                sources.get(source) ?? new Map<string, FileCoverage[]>();
+            sources.set(source, merged);
+            for (const [script, record] of Object.entries(scripts)) {
+                const previous = merged.get(script) ?? [];
+                previous.push(record);
+                merged.set(script, previous);
+            }
+        }
+    }
+    return Object.fromEntries(
+        [...sources].map(([source, scripts]) => [
+            source,
+            Object.fromEntries(
+                [...scripts].map(([script, records]) => [
+                    script,
+                    records.length === 1
+                        ? records[0]!
+                        : mergeFile(source, records, {
+                              unitedOnEqualRanges: { functions: 0, groups: 0 },
+                              armsSomeRecordLacks: 0,
+                          }),
+                ]),
+            ),
+        ]),
+    );
 }

@@ -1,9 +1,11 @@
 import argparse
+import json
 import os
 import shlex
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 import tomllib
 from pathlib import Path
@@ -12,9 +14,23 @@ from typing import TYPE_CHECKING, Any
 import psutil
 
 if TYPE_CHECKING or __package__:
-    from scripts.pytest_shard import finish_shard, parse_shard, validate_shards
+    from scripts.pytest_shard import (
+        DURATIONS,
+        finish_shard,
+        newest_shards,
+        parse_shard,
+        read_manifest,
+        validate_shards,
+    )
 else:
-    from pytest_shard import finish_shard, parse_shard, validate_shards
+    from pytest_shard import (
+        DURATIONS,
+        finish_shard,
+        newest_shards,
+        parse_shard,
+        read_manifest,
+        validate_shards,
+    )
 
 XDIST_WORKERS = "PYTEST_XDIST_AUTO_NUM_WORKERS"
 # Each worker runs its own interpreter and test database; the cap bounds peak memory on 16 GB hosts.
@@ -47,14 +63,33 @@ def arguments(argv: list[str] | None) -> tuple[argparse.Namespace, list[str]]:
     )
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--shard")
-    mode.add_argument("--combine-shards", nargs="+", type=Path)
+    mode.add_argument("--combine-shards", type=Path)
+    mode.add_argument("--collect-tests", type=Path)
+    mode.add_argument("--changed-coverage", action="store_true")
+    parser.add_argument("--collection", type=Path)
+    parser.add_argument("--base")
     parser.add_argument("--shard-output", type=Path)
     scope = parser.add_mutually_exclusive_group()
     scope.add_argument("--static-only", action="store_true", help="skip pytest")
     scope.add_argument("--tests-only", action="store_true", help="run only pytest")
     args = parser.parse_args(argv[:split])
-    if args.combine_shards and (args.static_only or args.tests_only or pytest_arguments):
-        parser.error("--combine-shards takes no stage selection or pytest arguments")
+    if (args.combine_shards or args.collect_tests) and (
+        args.static_only or args.tests_only or pytest_arguments
+    ):
+        parser.error("Collection and combine take no stage selection or pytest arguments")
+    if bool(args.combine_shards) != bool(args.collection):
+        parser.error("--combine-shards and --collection must be used together")
+    if args.changed_coverage and (
+        args.static_only
+        or args.tests_only
+        or not pytest_arguments
+        or pytest_arguments[0].startswith("-")
+    ):
+        parser.error(
+            "--changed-coverage requires pytest arguments after -- starting with a test path"
+        )
+    if args.base and not args.changed_coverage:
+        parser.error("--base requires --changed-coverage")
     if args.static_only and (args.shard or pytest_arguments):
         parser.error("--static-only takes no --shard or pytest arguments")
     if args.shard:
@@ -158,7 +193,7 @@ def run_stages(stages: list[Stage], root: Path, environment: dict[str, str]) -> 
     for name, command in stages:
         print(f"Running {name}: {' '.join(command)}", flush=True)
         started = time.perf_counter()
-        result = subprocess.run(command, cwd=root, env=environment, check=False)  # noqa: S603
+        result = run_command(command, root, environment)
         elapsed = time.perf_counter() - started
         if result.returncode:
             print(f"Failed {name} in {elapsed:.1f}s (exit {result.returncode})", flush=True)
@@ -167,32 +202,137 @@ def run_stages(stages: list[Stage], root: Path, environment: dict[str, str]) -> 
     return 0
 
 
+def run_command(
+    command: list[str], root: Path, environment: dict[str, str], *, capture: bool = False
+) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(  # noqa: S603
+        command, cwd=root, env=environment, check=False, text=True, capture_output=capture
+    )
+
+
+def collect_tests(output: Path, root: Path, environment: dict[str, str]) -> int:
+    command = [
+        sys.executable,
+        "-m",
+        "pytest",
+        "-p",
+        "scripts.pytest_inventory",
+        "--collect-only",
+        "-n",
+        "0",
+        "--no-cov",
+    ]
+    return run_stages(
+        [CATALOGS, ("collect tests", command)],
+        root,
+        environment | {"PYRACAST_TEST_INVENTORY": str(output.resolve())},
+    )
+
+
+def combine_shards(
+    artifacts: Path, inventory: Path, floor: int, root: Path, environment: dict[str, str]
+) -> int:
+    try:
+        (root / "coverage.xml").unlink(missing_ok=True)
+        outputs = newest_shards(artifacts.resolve())
+        files = validate_shards(outputs, durations=root / DURATIONS)
+        collected = read_manifest(outputs[0] / "manifest.json")["collected"]
+        if json.loads(inventory.read_text(encoding="utf-8")) != collected:
+            raise ValueError("Test results do not match the static collection")
+    except (ValueError, OSError) as error:
+        print(f"Invalid test shards: {error}", file=sys.stderr)
+        return 2
+    coverage = [sys.executable, "-m", "coverage"]
+    return run_stages(
+        [
+            ("coverage combine", [*coverage, "combine", "--keep", *map(str, files)]),
+            ("coverage report", [*coverage, "report", f"--fail-under={floor}"]),
+            ("coverage xml", [*coverage, "xml"]),
+        ],
+        root,
+        environment,
+    )
+
+
+def changed_python_files(
+    root: Path, base: str, sources: list[str], environment: dict[str, str]
+) -> list[str]:
+    def git(*arguments: str) -> str:
+        result = run_command(["git", *arguments], root, environment, capture=True)
+        if result.returncode:
+            raise ValueError(result.stderr.strip())
+        return result.stdout
+
+    if base.startswith("-"):
+        raise ValueError("The base must be a Git ref")
+    merge_base = git("merge-base", "HEAD", base).strip()
+    tracked = git("diff", "--name-only", "--diff-filter=ACMRT", "-z", merge_base, "--")
+    untracked = git("ls-files", "--others", "--exclude-standard", "-z")
+    return sorted(
+        name
+        for name in set(tracked.split("\0")) | set(untracked.split("\0"))
+        if name.endswith(".py")
+        and any(Path(name).is_relative_to(source) for source in sources)
+        and (root / name).is_file()
+    )
+
+
+def changed_coverage(
+    root: Path,
+    base: str,
+    coverage: dict[str, Any],
+    pytest_arguments: list[str],
+    environment: dict[str, str],
+) -> int:
+    try:
+        files = changed_python_files(root, base, coverage["run"]["source"], environment)
+    except (OSError, ValueError) as error:
+        print(f"Could not determine changed Python files: {error}", file=sys.stderr)
+        return 2
+    if not files:
+        print("No changed Python files under the coverage source.", flush=True)
+        test = [sys.executable, "-m", "pytest", "--no-cov", *pytest_arguments]
+        return run_stages([CATALOGS, ("pytest", test)], root, environment)
+    test = [
+        sys.executable,
+        "-m",
+        "pytest",
+        "--cov-report=",
+        "--cov-fail-under=0",
+        *pytest_arguments,
+    ]
+    floor = coverage["report"]["fail_under"]
+    report = [
+        sys.executable,
+        "-m",
+        "coverage",
+        "report",
+        f"--fail-under={floor}",
+        f"--include={','.join(files)}",
+    ]
+    with tempfile.TemporaryDirectory() as temporary:
+        environment = environment | {"COVERAGE_FILE": str(Path(temporary) / "changed.dat")}
+        if result := run_stages([CATALOGS, ("pytest", test)], root, environment):
+            return result
+        return int(bool(run_stages([("changed coverage", report)], root, environment)))
+
+
 def main(argv: list[str] | None = None) -> int:
     args, pytest_arguments = arguments(argv)
     root = Path(__file__).resolve().parents[1]
     with (root / "pyproject.toml").open("rb") as stream:
         settings = tomllib.load(stream)
-    coverage_floor = settings["tool"]["coverage"]["report"]["fail_under"]
+    coverage = settings["tool"]["coverage"]
+    coverage_floor = coverage["report"]["fail_under"]
     environment = os.environ.copy()
     if args.combine_shards:
-        try:
-            files = validate_shards([path.resolve() for path in args.combine_shards])
-        except (ValueError, OSError) as error:
-            print(f"Invalid test shards: {error}", file=sys.stderr)
-            return 2
-        combine = [sys.executable, "-m", "coverage", "combine", "--keep", *map(str, files)]
-        return run_stages(
-            [
-                ("coverage combine", combine),
-                (
-                    "coverage report",
-                    [sys.executable, "-m", "coverage", "report", f"--fail-under={coverage_floor}"],
-                ),
-                ("coverage xml", [sys.executable, "-m", "coverage", "xml"]),
-            ],
-            root,
-            environment,
+        return combine_shards(
+            args.combine_shards, args.collection, coverage_floor, root, environment
         )
+    if args.collect_tests:
+        return collect_tests(args.collect_tests, root, environment)
+    if args.changed_coverage:
+        return changed_coverage(root, args.base or "main", coverage, pytest_arguments, environment)
     if not args.static_only:
         try:
             environment[XDIST_WORKERS] = xdist_workers(environment)

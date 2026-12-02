@@ -45,7 +45,12 @@ import {
     serverOutput,
 } from "../testing/coverage-options";
 import { coverageFigures } from "../testing/coverage-floor";
-import CoverageReporter, { scriptRecords } from "../testing/coverage-reporter";
+import CoverageReporter from "../testing/coverage-reporter";
+import {
+    finalizeCoverage,
+    mergeEvidence,
+    scriptRecords,
+} from "../testing/merge-coverage";
 import {
     ingestServerSnapshot,
     runSnapshot,
@@ -1129,7 +1134,7 @@ test("a test part records coverage below the floor without judging it", async ()
             await ingestServerSnapshot(serverBuild(web));
             await addBrowserCoverage([sharedScript()]);
             const part = { ...coverageIdentity, index: 1, count: 3 };
-            await quietly(() => new CoverageReporter(part).onEnd());
+            await quietly(() => new CoverageReporter({ part }).onEnd());
             expect(existsSync("coverage/part.json")).toBe(true);
             expect(existsSync("coverage/lcov.info")).toBe(false);
         },
@@ -1148,8 +1153,6 @@ test("only the whole suite's browser and server coverage is judged at the floor"
             await addBrowserCoverage([sharedScript()]);
             const browser = await scriptRecords(browserCoverage());
             const server = await scriptRecords(serverCoverage());
-            const { finalizeCoverage, mergeEvidence } =
-                await import("../testing/merge-coverage");
             const parts = [
                 { browser, server: {} },
                 { browser: {}, server },

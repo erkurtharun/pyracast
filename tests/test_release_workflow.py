@@ -24,14 +24,29 @@ from tests.support.workflows import (
 ROOT = Path(__file__).resolve().parents[1]
 TRANSFER = "Transfer the verified release and deploy through IAP"
 STOP_JOBS = {
-    "stop_after_deployment": "deployment",
-    "stop_after_verify": "verify_ubuntu",
-    "stop_after_web": "web_ubuntu",
-    "stop_after_web_production": "web_production",
-    "stop_after_scientific": "scientific",
-    "stop_after_audit": "audit",
+    f"stop_after_{job}": job
+    for job in (
+        "deployment",
+        "merge_proof",
+        "duplicate_tree",
+        "static",
+        "python_tests",
+        "python_coverage",
+        "web_tests",
+        "web_coverage",
+        "browser_scenarios",
+        "web_production",
+        "scientific",
+        "audit",
+        "sonar",
+        "ci_result",
+        "pr_tested",
+    )
 }
-STOP_CONDITION = "failure() && github.event_name == 'pull_request'"
+STOP_CONDITION = (
+    "${{ !cancelled() && contains(needs.*.result, 'failure') && "
+    "github.event_name == 'pull_request' && !github.event.pull_request.draft }}"
+)
 CANCEL_OWN_RUN = (
     "await github.rest.actions.cancelWorkflowRun({ ...context.repo, run_id: context.runId });"
 )
@@ -83,6 +98,7 @@ def test_test_parts_share_the_matrix_count_and_close_their_own_coverage() -> Non
         assert job["strategy"]["matrix"] == {"part": list(range(1, size + 1))}
         assert job["strategy"].get("fail-fast", True)
         assert job["name"] == f"{prefix} ({split})"
+        assert job["name"] == prefix + release_authorization.SKIPPED_PARTS_SUFFIX
         assert split in commands(job)
     assert f"--tests-only --shard {split}" in commands(jobs["python_tests"])
     assert "--static-only" not in commands(jobs["python_tests"])
@@ -859,13 +875,28 @@ def test_one_job_runs_both_dependency_audits_in_ci_and_on_a_daily_schedule() -> 
 
 SLIM_RUNNER = "ubuntu-slim"
 SLIM_JOBS = {
-    "ci.yml": {"merge_proof", "ci_result", "pr_tested", *STOP_JOBS},
+    "ci.yml": {
+        "merge_proof",
+        "ci_result",
+        "pr_tested",
+        "duplicate_tree",
+        "audit",
+        "python_coverage",
+        *STOP_JOBS,
+    },
     "release.yml": {"authorize", "cleanup"},
     SCHEDULED_AUDIT: {"audit"},
 }
-# The scheduled audit brings its own uv and Node; every other slim job uses the system python3.
 SLIM_TOOL_JOBS = {
-    f"{SCHEDULED_AUDIT} audit": ["actions/checkout", "astral-sh/setup-uv", "actions/setup-node"]
+    f"{SCHEDULED_AUDIT} audit": ["actions/checkout", "astral-sh/setup-uv", "actions/setup-node"],
+    "ci.yml audit": ["actions/checkout", "astral-sh/setup-uv", "actions/setup-node"],
+    "ci.yml python_coverage": [
+        "actions/checkout",
+        "astral-sh/setup-uv",
+        "actions/download-artifact",
+        "actions/download-artifact",
+        "actions/upload-artifact",
+    ],
 }
 SLIM_PYTHON = (3, 12)
 SLIM_JOB_MINUTES = 15
@@ -910,6 +941,7 @@ def test_every_slim_job_fits_the_slim_runner_and_its_python() -> None:
         scripts |= set(SYSTEM_PYTHON_SCRIPT.findall(commands(job)))
     assert scripts == {
         "scripts/ci_result.py",
+        "scripts/duplicate_tree.py",
         "deploy/release_authorization.py",
         "deploy/release_scope.py",
     }
@@ -1081,8 +1113,13 @@ def test_each_broken_shape_of_the_shipped_build_suite_is_named(
 
 RELEASE_TESTED_JOBS = {
     "deployment",
-    "verify_ubuntu",
-    "web_ubuntu",
+    "duplicate_tree",
+    "static",
+    "python_tests",
+    "python_coverage",
+    "web_tests",
+    "web_coverage",
+    "browser_scenarios",
     "web_production",
     "scientific",
     "audit",
@@ -1093,7 +1130,21 @@ TREE = "d" * 40
 
 
 PROOF_JOB = "merge_proof"
-PROVEN_JOB_IDS = {"verify_ubuntu", "web_ubuntu", "scientific"}
+PROVEN_JOB_IDS = {
+    "static",
+    "python_tests",
+    "python_coverage",
+    "web_tests",
+    "web_coverage",
+    "browser_scenarios",
+    "scientific",
+}
+PROVEN_DEPENDENTS = {
+    "python_coverage": {"static", "python_tests"},
+    "web_tests": {"static"},
+    "web_coverage": {"static", "web_tests"},
+}
+DUPLICATE_CONDITION = "${{ !github.event.pull_request.draft && github.event_name != 'push' }}"
 PUSH_ONLY = "github.event_name == 'push'"
 UNPROVEN = (
     "${{ !cancelled() && !github.event.pull_request.draft && "
@@ -1101,7 +1152,7 @@ UNPROVEN = (
 )
 SONAR_CONDITION = (
     "vars.SONAR_ENABLED == 'true' && !cancelled() && "
-    "needs.verify_ubuntu.result == 'success' && needs.web_ubuntu.result == 'success' && "
+    "needs.python_coverage.result == 'success' && needs.web_coverage.result == 'success' && "
     "github.actor != 'dependabot[bot]' && (github.event_name != 'pull_request' || "
     "github.event.pull_request.head.repo.full_name == github.repository)"
 )
@@ -1134,14 +1185,21 @@ def proof_rule_problems(document: dict[str, Any]) -> list[str]:
         "proven": f"${{{{ steps.{decisions[0].get('id')}.outputs.proven }}}}"
     }:
         problems.append("first job decides elsewhere")
-    if skipped_by_proof != ci_result.PROVEN_JOBS:
+    if skipped_by_proof | PROVEN_DEPENDENTS.keys() != ci_result.PROVEN_JOBS:
         problems.append("jobs skipped by the proof differ from those the result job accepts")
     for identifier in sorted(skipped_by_proof):
         job = jobs[identifier]
         if job.get("needs") != PROOF_JOB or job.get("if") != UNPROVEN:
             problems.append(f"{identifier} on another condition")
-    names = {jobs[identifier].get("name") for identifier in skipped_by_proof}
-    if names != release_authorization.PROVEN_JOBS:
+    for identifier, dependencies in PROVEN_DEPENDENTS.items():
+        job = jobs[identifier]
+        if set(needed_jobs(job)) != dependencies or "if" in job:
+            problems.append(f"{identifier} on another condition")
+    names = {
+        str(jobs[identifier]["name"]).partition(" (${{")[0]
+        for identifier in skipped_by_proof | PROVEN_DEPENDENTS.keys()
+    }
+    if names != release_authorization.PROVEN_JOBS | set(release_authorization.PARTED_SUITES):
         problems.append("the release judges other jobs")
     if ci_result.PROOF_JOB != PROOF_JOB or PROOF_JOB not in needed_jobs(jobs["ci_result"]):
         problems.append("result job without the first job")
@@ -1156,7 +1214,7 @@ def test_a_push_skips_only_the_suites_its_first_job_found_passed_on_the_same_tre
     assert ci_result.PROVEN_JOBS == PROVEN_JOB_IDS
     for identifier in RELEASE_TESTED_JOBS - PROVEN_JOB_IDS:
         assert "needs" not in jobs[identifier], identifier
-    assert set(needed_jobs(jobs["sonar"])) == {"verify_ubuntu", "web_ubuntu"}
+    assert set(needed_jobs(jobs["sonar"])) == {"python_coverage", "web_coverage"}
 
 
 PROOF_BROKEN_SHAPES: list[tuple[str, Callable[[dict[str, Any]], object], str]] = [
@@ -1197,10 +1255,10 @@ PROOF_BROKEN_SHAPES: list[tuple[str, Callable[[dict[str, Any]], object], str]] =
     ),
     (
         "suite skipped with a skipped first job",
-        lambda d: d["jobs"]["verify_ubuntu"].update(
+        lambda d: d["jobs"]["python_tests"].update(
             {"if": UNPROVEN.replace("!cancelled() && ", "")}
         ),
-        "verify_ubuntu on another condition",
+        "python_tests on another condition",
     ),
     (
         "suite renamed",
@@ -1274,14 +1332,22 @@ def test_every_job_but_the_proven_suites_runs_to_the_end_on_each_push_to_main() 
     )
     assert draft_rule_problems(document) == []
     for identifier in RELEASE_TESTED_JOBS:
-        assert jobs[identifier]["if"] == (
-            UNPROVEN if identifier in PROVEN_JOB_IDS else NOT_A_DRAFT
-        ), identifier
+        expected = (
+            None
+            if identifier in PROVEN_DEPENDENTS
+            else DUPLICATE_CONDITION
+            if identifier == "duplicate_tree"
+            else UNPROVEN
+            if identifier in PROVEN_JOB_IDS
+            else NOT_A_DRAFT
+        )
+        assert jobs[identifier].get("if") == expected, identifier
         assert "continue-on-error" not in jobs[identifier], identifier
     assert jobs["sonar"]["if"] == SONAR_CONDITION
     assert jobs["ci_result"]["if"] == "${{ !cancelled() }}"
-    for job in jobs.values():
-        assert "pr_tested" not in str(job.get("needs", "")), job["name"]
+    for identifier, job in jobs.items():
+        if "pr_tested" in needed_jobs(job):
+            assert identifier == "stop_after_pr_tested"
         assert "stop_after" not in str(job.get("needs", "")), job["name"]
 
 
@@ -1326,7 +1392,8 @@ def draft_rule_problems(document: dict[str, Any]) -> list[str]:
             if condition != PUSH_ONLY:
                 problems.append(f"{identifier} runs on a draft")
         elif "needs" not in job:
-            if condition != NOT_A_DRAFT:
+            expected = DUPLICATE_CONDITION if identifier == "duplicate_tree" else NOT_A_DRAFT
+            if condition != expected:
                 problems.append(f"{identifier} runs on a draft")
         elif STATUS_FUNCTION.search(condition) and condition != past_a_skip.get(identifier):
             problems.append(f"{identifier} runs on a draft")
@@ -1428,7 +1495,12 @@ def test_each_broken_shape_of_the_draft_rule_is_named(
 def test_a_failed_job_of_a_pull_request_run_cancels_the_rest_of_the_run() -> None:
     jobs = ci_jobs()
 
-    assert set(STOP_JOBS.values()) == RELEASE_TESTED_JOBS
+    assert set(STOP_JOBS.values()) == RELEASE_TESTED_JOBS | {
+        PROOF_JOB,
+        "sonar",
+        "ci_result",
+        "pr_tested",
+    }
     for identifier, watched in STOP_JOBS.items():
         stop = jobs[identifier]
         (cancel,) = stop["steps"]
@@ -1440,8 +1512,13 @@ def test_a_failed_job_of_a_pull_request_run_cancels_the_rest_of_the_run() -> Non
         assert "continue-on-error" not in cancel, identifier
         assert str(cancel["uses"]).startswith("actions/github-script@"), identifier
         assert cancel["with"] == {"script": CANCEL_OWN_RUN}, identifier
-    assert "fail-fast" not in str(workflow("ci.yml"))
-    assert all("strategy" not in job for job in jobs.values())
+    assert {identifier for identifier, job in jobs.items() if "strategy" in job} == {
+        "python_tests",
+        "web_tests",
+    }
+    assert all(
+        jobs[name]["strategy"].get("fail-fast", True) for name in ("python_tests", "web_tests")
+    )
 
 
 def test_a_passed_pull_request_run_records_its_tested_tree_in_a_job_without_repository_code() -> (
@@ -1460,7 +1537,7 @@ def test_a_passed_pull_request_run_records_its_tested_tree_in_a_job_without_repo
     match = release_authorization.TESTED_TREE_ARTIFACT.fullmatch(name)
 
     assert record_job["name"] == release_authorization.TESTED_TREE_JOB
-    assert set(record_job["needs"]) == {*jobs["ci_result"]["needs"], "ci_result"}
+    assert record_job["needs"] == "ci_result"
     assert record_job["if"] == RECORD_CONDITION
     assert record_job["continue-on-error"] is True
     assert "permissions" not in record_job
@@ -1468,7 +1545,7 @@ def test_a_passed_pull_request_run_records_its_tested_tree_in_a_job_without_repo
     assert checkout["with"] == {"persist-credentials": False}
     assert read["name"] == "Read the tree this pull request run tested"
     assert read["id"] == "tested"
-    assert "if" not in read
+    assert read == step(jobs["duplicate_tree"], "Read the tree this pull request run tested")
     assert read["env"] == {"PULL_REQUEST_HEAD": "${{ github.event.pull_request.head.sha }}"}
     for fragment in ("python", "uv ", "scripts/", "deploy/", "npm", "npx", "bash ", "./", "sh "):
         assert fragment not in read["run"], fragment
@@ -1669,6 +1746,9 @@ def npm_scripts_run_by_workflows() -> list[str]:
         if directory == "web"
         for run, test in NPM_SCRIPT.findall(str(candidate.get("run", "")))
     ]
+    if any("python scripts/check.py --static-only" in commands(job) for job in ci_jobs().values()):
+        gate = (ROOT / "scripts/check.py").read_text(encoding="utf-8")
+        pending.extend(re.findall(r'"--prefix",\s*"web",\s*"run",\s*"([\w:-]+)"', gate))
     reached: dict[str, str] = {}
     while pending:
         name = pending.pop()
@@ -1698,6 +1778,7 @@ def test_every_repository_file_a_workflow_step_names_is_a_pipeline_path() -> Non
         "web/package-lock.json",
         "scripts/check.py",
         "scripts/ci_result.py",
+        "scripts/duplicate_tree.py",
         "scripts/check_scientific.py",
         "scripts/start_postgres.py",
         "deploy/release_authorization.py",
@@ -1855,10 +1936,13 @@ API_SCOPES = {
     "actions.createWorkflowDispatch": ("actions", "write"),
     "actions.deleteArtifact": ("actions", "write"),
     "actions.getWorkflow": ("actions", "read"),
+    "actions.getWorkflowRun": ("actions", "read"),
     "actions.getWorkflowRunAttempt": ("actions", "read"),
+    "actions.listArtifactsForRepo": ("actions", "read"),
     "actions.listJobsForWorkflowRunAttempt": ("actions", "read"),
     "actions.listWorkflowRunArtifacts": ("actions", "read"),
     "actions.listWorkflowRuns": ("actions", "read"),
+    "pulls.list": ("pull-requests", "read"),
     "repos.getBranch": ("contents", "read"),
     "repos.listDeploymentStatuses": ("deployments", "read"),
     "repos.listDeployments": ("deployments", "read"),

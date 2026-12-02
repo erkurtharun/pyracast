@@ -117,6 +117,93 @@ jobs:
         id: decision
         run: python3 deploy/release_authorization.py prove "$RUNNER_TEMP/merge-proof.json"
 
+  duplicate_tree:
+    name: Find another run of this tree
+    if: ${{ !github.event.pull_request.draft && github.event_name != 'push' }}
+    runs-on: ubuntu-slim
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: github.event_name == 'pull_request'
+        with:
+          persist-credentials: false
+      - &read-tested-tree
+        name: Read the tree this pull request run tested
+        if: github.event_name == 'pull_request'
+        id: tested
+        env:
+          PULL_REQUEST_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          mapfile -t parents < <(git cat-file commit HEAD | sed -n '/^$/q; s/^parent //p')
+          if [[ ${#parents[@]} -eq 2 && "${parents[1]}" == "$PULL_REQUEST_HEAD" ]]; then
+            git rev-parse 'HEAD^{tree}' > "$RUNNER_TEMP/pr-tested.txt"
+            echo "base=${parents[0]}" >> "$GITHUB_OUTPUT"
+            echo "tree=$(cat "$RUNNER_TEMP/pr-tested.txt")" >> "$GITHUB_OUTPUT"
+          else
+            echo '::warning::HEAD is not the merge of this pull request; no tested tree is recorded.'
+          fi
+      - name: Publish this run's tree claim
+        if: steps.tested.outputs.tree != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pr-tree-${{ github.event.pull_request.number }}-${{ steps.tested.outputs.base }}-${{ steps.tested.outputs.tree }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/pr-tested.txt
+          if-no-files-found: error
+          retention-days: 1
+      - name: Find open pull requests checking this base and tree
+        if: steps.tested.outputs.tree != ''
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          TESTED_BASE: ${{ steps.tested.outputs.base }}
+          TESTED_TREE: ${{ steps.tested.outputs.tree }}
+        with:
+          script: |
+            const fs = require('node:fs');
+            const common = { ...context.repo, per_page: 100 };
+            const { TESTED_BASE: base, TESTED_TREE: tree } = process.env;
+            const current = { number: context.issue.number, base, tree, run_id: context.runId };
+            const [openPulls, { data: workflow }] = await Promise.all([
+              github.paginate(github.rest.pulls.list, { ...common, state: 'open' }),
+              github.rest.actions.getWorkflow({ ...context.repo, workflow_id: 'ci.yml' }),
+            ]);
+            const open = new Set(openPulls.map(pull => pull.number));
+            const claims = new Map();
+            const pattern = new RegExp(`^pr-(tree|tested)-([1-9][0-9]*)-${base}-${tree}-[1-9][0-9]*$`);
+            for await (const page of github.paginate.iterator(github.rest.actions.listArtifactsForRepo, common)) {
+              for (const artifact of page.data) {
+                const match = pattern.exec(artifact.name);
+                const id = artifact.workflow_run?.id;
+                if (!match || !id || id === current.run_id || artifact.expired ||
+                    !open.has(Number(match[2])) || Number(match[2]) === current.number) continue;
+                if (!claims.has(id)) claims.set(id, []);
+                claims.get(id).push({ name: artifact.name, expired: artifact.expired });
+              }
+            }
+            const runs = [];
+            for (const [id, artifacts] of claims) {
+              const { data: run } = await github.rest.actions.getWorkflowRun({
+                ...context.repo, run_id: id,
+              });
+              if (run.workflow_id !== workflow.id || run.event !== 'pull_request') continue;
+              runs.push({
+                id: run.id, status: run.status, conclusion: run.conclusion,
+                run_attempt: run.run_attempt, updated_at: run.updated_at,
+                artifacts,
+              });
+            }
+            fs.writeFileSync(
+              `${process.env.RUNNER_TEMP}/duplicate-tree.json`,
+              JSON.stringify({ current, runs, open_pulls: [...open] }),
+            );
+      - if: steps.tested.outputs.tree != ''
+        run: python3 scripts/duplicate_tree.py "$RUNNER_TEMP/duplicate-tree.json"
+      - if: github.event_name == 'workflow_dispatch'
+        run: echo 'A manually dispatched run has no pull request tree.'
+
   deployment:
     name: Deployment configuration and containers
     if: &not-a-draft ${{ !github.event.pull_request.draft }}
@@ -294,21 +381,93 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-  verify_ubuntu:
-    name: Verify (ubuntu-latest)
+  static:
+    name: Static checks and builds
     needs: merge_proof
     if: &unproven ${{ !cancelled() && !github.event.pull_request.draft && needs.merge_proof.outputs.proven != 'true' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 75
+    timeout-minutes: 20
     outputs:
-      coverage: ${{ steps.coverage.outputs.artifact-id }}
-    env:
+      python-inventory: ${{ steps.inventory.outputs.artifact-id }}
+      coverage-build: ${{ steps.coverage-build.outputs.artifact-id }}
+    env: &test-database
       PGHOST: 127.0.0.1
       PGPORT: 55432
       PGUSER: pyracast
       PGDATABASE: pyracast
       PYRACAST_SECRET_KEY: ci-only-key-not-for-deployment
-      PYTEST_XDIST_AUTO_NUM_WORKERS: '2'
+      NEXT_TELEMETRY_DISABLED: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: 0.13.10
+          enable-cache: true
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 26.13.1
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: uv sync --locked --no-build
+      - run: uv run --locked --no-sync --no-build python -m scripts.start_postgres --ephemeral --non-durable
+      - run: uv run --locked --no-sync --no-build pyracast migrate --noinput
+      - run: uv run --locked --no-sync --no-build pyracast migrate --check
+      - run: uv run --locked --no-sync --no-build pyracast check
+      - run: npm ci --ignore-scripts
+        working-directory: web
+      - run: uv run --locked --no-sync --no-build python scripts/check.py --static-only
+      - run: uv run --locked --no-sync --no-build python scripts/check.py --collect-tests "$RUNNER_TEMP/python-inventory.json"
+      - id: inventory
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: python-inventory-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/python-inventory.json
+          if-no-files-found: error
+          retention-days: 7
+      - run: npm run test:coverage -- --build-only
+        working-directory: web
+      - run: tar -cf "$RUNNER_TEMP/coverage-build.tar" -C web .next-coverage
+      - id: coverage-build
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage-build-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/coverage-build.tar
+          if-no-files-found: error
+          retention-days: 7
+      - run: uv build --no-sources
+      - name: Check wheel in an isolated environment
+        shell: python
+        run: |
+          import os
+          import pathlib
+          import subprocess
+          import tempfile
+          wheel, = pathlib.Path('dist').glob('*.whl')
+          with tempfile.TemporaryDirectory() as directory:
+              root = pathlib.Path(directory)
+              env = root / 'venv'
+              python = env / 'bin/python'
+              variables = os.environ.copy()
+              variables['UV_PROJECT_ENVIRONMENT'] = str(env)
+              subprocess.run(['uv', 'sync', '--locked', '--no-build', '--no-dev', '--no-install-project'],
+                             env=variables, check=True)
+              subprocess.run(['uv', 'pip', 'install', '--python', str(python), '--no-deps',
+                              '--no-build', str(wheel.resolve())], cwd=pathlib.Path.home(), check=True)
+              subprocess.run([str(python), '-I', '-c', 'import pyracast; print(pyracast.__version__)'],
+                             cwd=pathlib.Path.home(), check=True)
+
+  python_tests:
+    name: Python tests (${{ matrix.part }}/${{ strategy.job-total }})
+    needs: merge_proof
+    if: *unproven
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      matrix:
+        part: [1, 2, 3, 4, 5]
+    env: *test-database
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -335,46 +494,73 @@ jobs:
           done
           docker logs pyracast-rabbitmq
           exit 1
-      - run: uv run --locked --no-sync --no-build pyracast migrate --noinput
-      - run: uv run --locked --no-sync --no-build pyracast migrate --check
-      - run: uv run --locked --no-sync --no-build pyracast check
-      - name: Report test worker allocation
-        run: >-
-          uv run --locked --no-sync --no-build python -c
-          "import os, psutil; print({'xdist_workers': os.environ['PYTEST_XDIST_AUTO_NUM_WORKERS'], 'physical_cpus': psutil.cpu_count(logical=False), 'logical_cpus': psutil.cpu_count()})"
-      - name: Run all quality checks and record test timings
+      - name: Run this part and record test timings
         env:
-          PYTEST_ADDOPTS: --junitxml=test-results/pytest.xml --durations=25
-        run: uv run --locked --no-sync --no-build python scripts/check.py
+          PYTEST_XDIST_AUTO_NUM_WORKERS: '2'
+        run: >-
+          uv run --locked --no-sync --no-build python scripts/check.py --tests-only --shard ${{ matrix.part }}/${{ strategy.job-total }}
+          --shard-output "$RUNNER_TEMP/python-part" --
+          --junitxml=test-results/pytest.xml --durations=25 -o junit_family=xunit1
       - name: Upload test timings
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: pytest-results-${{ github.run_attempt }}
+          name: pytest-results-${{ matrix.part }}-${{ github.run_attempt }}
           path: test-results/pytest.xml
           if-no-files-found: ignore
           retention-days: 7
-      - run: uv build --no-sources
-      - name: Check wheel in an isolated environment
-        shell: python
+      - name: Upload the part's verified execution and coverage data
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: python-part-${{ matrix.part }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/python-part/manifest.json
+            ${{ runner.temp }}/python-part/results.json
+            ${{ runner.temp }}/python-part/coverage.dat
+          if-no-files-found: error
+          retention-days: 7
+
+  python_coverage:
+    name: Python coverage and test inventory
+    needs: [static, python_tests]
+    runs-on: ubuntu-slim
+    timeout-minutes: 10
+    permissions: &read-artifacts
+      contents: read
+      actions: read
+    outputs:
+      coverage: ${{ steps.coverage.outputs.artifact-id }}
+    env:
+      INVENTORY_ARTIFACT: ${{ needs.static.outputs.python-inventory }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: 0.13.10
+          enable-cache: true
+      - run: uv sync --locked --no-build
+      - name: Require the artifacts the producing jobs uploaded
         run: |
-          import os
-          import pathlib
-          import subprocess
-          import tempfile
-          wheel, = pathlib.Path('dist').glob('*.whl')
-          with tempfile.TemporaryDirectory() as directory:
-              root = pathlib.Path(directory)
-              env = root / 'venv'
-              python = env / 'bin/python'
-              variables = os.environ.copy()
-              variables['UV_PROJECT_ENVIRONMENT'] = str(env)
-              subprocess.run(['uv', 'sync', '--locked', '--no-build', '--no-dev', '--no-install-project'],
-                             env=variables, check=True)
-              subprocess.run(['uv', 'pip', 'install', '--python', str(python), '--no-deps',
-                              '--no-build', str(wheel.resolve())], cwd=pathlib.Path.home(), check=True)
-              subprocess.run([str(python), '-I', '-c', 'import pyracast; print(pyracast.__version__)'],
-                             cwd=pathlib.Path.home(), check=True)
+          [[ $INVENTORY_ARTIFACT =~ ^[0-9]+$ ]]
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ env.INVENTORY_ARTIFACT }}
+          path: ${{ runner.temp }}/inventory
+          github-token: ${{ github.token }}
+          run-id: ${{ github.run_id }}
+          digest-mismatch: error
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: python-part-*
+          path: ${{ runner.temp }}/python-parts
+          github-token: ${{ github.token }}
+          run-id: ${{ github.run_id }}
+          digest-mismatch: error
+      - run: >-
+          uv run --locked --no-sync --no-build python scripts/check.py --combine-shards "$RUNNER_TEMP/python-parts"
+          --collection "$RUNNER_TEMP/inventory/python-inventory.json"
       - id: coverage
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -383,21 +569,120 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  web_ubuntu:
-    name: Web (ubuntu-latest)
-    needs: merge_proof
-    if: *unproven
+  web_tests:
+    name: Web tests (${{ matrix.part }}/${{ strategy.job-total }})
+    needs: static
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 20
+    permissions: *read-artifacts
+    strategy:
+      matrix:
+        part: [1, 2, 3]
+    env:
+      COVERAGE_BUILD_ARTIFACT: ${{ needs.static.outputs.coverage-build }}
+      NEXT_TELEMETRY_DISABLED: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 26.13.1
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci --ignore-scripts
+        working-directory: web
+      - run: npx --no-install playwright install --with-deps chromium
+        working-directory: web
+      - name: Require the artifacts the producing jobs uploaded
+        run: |
+          [[ $COVERAGE_BUILD_ARTIFACT =~ ^[0-9]+$ ]]
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ env.COVERAGE_BUILD_ARTIFACT }}
+          path: ${{ runner.temp }}/coverage-build
+          github-token: ${{ github.token }}
+          run-id: ${{ github.run_id }}
+          digest-mismatch: error
+      - run: tar -xf "$RUNNER_TEMP/coverage-build/coverage-build.tar" -C web
+      - run: npm run test:coverage -- --prebuilt --shard=${{ matrix.part }}/${{ strategy.job-total }}
+        working-directory: web
+      - name: Upload Playwright failure traces
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: playwright-results-web-${{ matrix.part }}-${{ github.run_attempt }}
+          path: |
+            web/coverage/test-results/**/trace.zip
+            web/coverage/test-results/**/error-context.md
+          if-no-files-found: ignore
+          retention-days: 3
+      - name: Upload the part's verified execution and coverage data
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: web-part-${{ matrix.part }}-${{ github.run_attempt }}
+          path: |
+            web/coverage/part.json
+            web/coverage/blob/*.zip
+          if-no-files-found: error
+          retention-days: 7
+
+  web_coverage:
+    name: Web coverage and test inventory
+    needs: [static, web_tests]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions: *read-artifacts
     outputs:
       web-coverage: ${{ steps.web-coverage.outputs.artifact-id }}
     env:
-      PGHOST: 127.0.0.1
-      PGPORT: 55432
-      PGUSER: pyracast
-      PGDATABASE: pyracast
-      PYRACAST_SECRET_KEY: ci-only-key-not-for-deployment
-      NEXT_TELEMETRY_DISABLED: '1'
+      COVERAGE_BUILD_ARTIFACT: ${{ needs.static.outputs.coverage-build }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 26.13.1
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci --ignore-scripts
+        working-directory: web
+      - name: Require the artifacts the producing jobs uploaded
+        run: |
+          [[ $COVERAGE_BUILD_ARTIFACT =~ ^[0-9]+$ ]]
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ env.COVERAGE_BUILD_ARTIFACT }}
+          path: ${{ runner.temp }}/coverage-build
+          github-token: ${{ github.token }}
+          run-id: ${{ github.run_id }}
+          digest-mismatch: error
+      - run: tar -xf "$RUNNER_TEMP/coverage-build/coverage-build.tar" -C web
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: web-part-*
+          path: ${{ runner.temp }}/web-parts
+          github-token: ${{ github.token }}
+          run-id: ${{ github.run_id }}
+          digest-mismatch: error
+      - run: npm run test:coverage:merge -- "$RUNNER_TEMP/web-parts"
+        working-directory: web
+      - id: web-coverage
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: web-coverage-${{ github.run_attempt }}
+          path: web/coverage/lcov.info
+          if-no-files-found: error
+          retention-days: 7
+
+  browser_scenarios:
+    name: Browser scenarios (ubuntu-latest)
+    needs: merge_proof
+    if: *unproven
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env: *test-database
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -412,15 +697,13 @@ jobs:
           cache: npm
           cache-dependency-path: web/package-lock.json
       - run: uv sync --locked --no-build
-      - run: uv run --locked --no-sync --no-build python scripts/translations.py
       - run: uv run --locked --no-sync --no-build python -m scripts.start_postgres --ephemeral --non-durable
+      - run: uv run --locked --no-sync --no-build python scripts/translations.py
       - run: npm ci --ignore-scripts
         working-directory: web
       - run: npx --no-install playwright install --with-deps chromium
         working-directory: web
-      - name: Verify API schema and generated types
-        run: uv run --locked --no-sync --no-build python scripts/generate_api_schema.py --check
-      - run: npm run check:coverage
+      - run: npm run build
         working-directory: web
       - name: Run the browser scenarios against Django, PostgreSQL and the production web build
         run: uv run --locked --no-sync --no-build python -m pytest tests/e2e -m browser -n 1 --no-cov
@@ -432,17 +715,8 @@ jobs:
           path: |
             web/integration-results/**/trace.zip
             web/integration-results/**/error-context.md
-            web/coverage/test-results/**/trace.zip
-            web/coverage/test-results/**/error-context.md
           if-no-files-found: ignore
           retention-days: 3
-      - id: web-coverage
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: web-coverage-${{ github.run_attempt }}
-          path: web/coverage/lcov.info
-          if-no-files-found: error
-          retention-days: 7
 
   web_production:
     name: Web production build (ubuntu-latest)
@@ -516,7 +790,7 @@ jobs:
   audit:
     name: Dependency audit
     if: *not-a-draft
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-slim
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -539,12 +813,12 @@ jobs:
 
   sonar:
     name: Sonar quality gate
-    needs: [verify_ubuntu, web_ubuntu]
+    needs: [python_coverage, web_coverage]
     if: >-
       vars.SONAR_ENABLED == 'true' &&
       !cancelled() &&
-      needs.verify_ubuntu.result == 'success' &&
-      needs.web_ubuntu.result == 'success' &&
+      needs.python_coverage.result == 'success' &&
+      needs.web_coverage.result == 'success' &&
       github.actor != 'dependabot[bot]' &&
       (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-latest
@@ -553,8 +827,8 @@ jobs:
       contents: read
       actions: read
     env:
-      COVERAGE_ARTIFACT: ${{ needs.verify_ubuntu.outputs.coverage }}
-      WEB_COVERAGE_ARTIFACT: ${{ needs.web_ubuntu.outputs.web-coverage }}
+      COVERAGE_ARTIFACT: ${{ needs.python_coverage.outputs.coverage }}
+      WEB_COVERAGE_ARTIFACT: ${{ needs.web_coverage.outputs.web-coverage }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -601,7 +875,7 @@ jobs:
 
   ci_result:
     name: CI result
-    needs: [merge_proof, deployment, verify_ubuntu, web_ubuntu, web_production, scientific, audit, sonar]
+    needs: [merge_proof, deployment, duplicate_tree, static, python_tests, python_coverage, web_tests, web_coverage, browser_scenarios, web_production, scientific, audit, sonar]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-slim
     timeout-minutes: 5
@@ -619,7 +893,7 @@ jobs:
   # record of the tested base and tree with its own commit. Without it that push runs every job.
   pr_tested:
     name: Record the tested tree
-    needs: [merge_proof, deployment, verify_ubuntu, web_ubuntu, web_production, scientific, audit, sonar, ci_result]
+    needs: ci_result
     if: ${{ !cancelled() && github.event_name == 'pull_request' && !github.event.pull_request.draft && needs.ci_result.result == 'success' }}
     runs-on: ubuntu-slim
     timeout-minutes: 5
@@ -628,19 +902,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Read the tree this pull request run tested
-        id: tested
-        env:
-          PULL_REQUEST_HEAD: ${{ github.event.pull_request.head.sha }}
-        run: |
-          mapfile -t parents < <(git cat-file commit HEAD | sed -n '/^$/q; s/^parent //p')
-          if [[ ${#parents[@]} -eq 2 && "${parents[1]}" == "$PULL_REQUEST_HEAD" ]]; then
-            git rev-parse 'HEAD^{tree}' > "$RUNNER_TEMP/pr-tested.txt"
-            echo "base=${parents[0]}" >> "$GITHUB_OUTPUT"
-            echo "tree=$(cat "$RUNNER_TEMP/pr-tested.txt")" >> "$GITHUB_OUTPUT"
-          else
-            echo '::warning::HEAD is not the merge of this pull request; no tested tree is recorded.'
-          fi
+      - *read-tested-tree
       - name: Record the tested tree for the push of its squash merge
         if: steps.tested.outputs.tree != ''
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -654,7 +916,7 @@ jobs:
   stop_after_deployment:
     name: &stop-name Stop the pull request run
     needs: deployment
-    if: &stop-condition failure() && github.event_name == 'pull_request'
+    if: &stop-condition ${{ !cancelled() && contains(needs.*.result, 'failure') && github.event_name == 'pull_request' && !github.event.pull_request.draft }}
     runs-on: ubuntu-slim
     timeout-minutes: 5
     permissions: &stop-permissions
@@ -665,18 +927,72 @@ jobs:
         with:
           script: 'await github.rest.actions.cancelWorkflowRun({ ...context.repo, run_id: context.runId });'
 
-  stop_after_verify:
+  stop_after_merge_proof:
     name: *stop-name
-    needs: verify_ubuntu
+    needs: merge_proof
     if: *stop-condition
     runs-on: ubuntu-slim
     timeout-minutes: 5
     permissions: *stop-permissions
     steps: *stop-steps
 
-  stop_after_web:
+  stop_after_duplicate_tree:
     name: *stop-name
-    needs: web_ubuntu
+    needs: duplicate_tree
+    if: *stop-condition
+    runs-on: ubuntu-slim
+    timeout-minutes: 5
+    permissions: *stop-permissions
+    steps: *stop-steps
+
+  stop_after_static:
+    name: *stop-name
+    needs: static
+    if: *stop-condition
+    runs-on: ubuntu-slim
+    timeout-minutes: 5
+    permissions: *stop-permissions
+    steps: *stop-steps
+
+  stop_after_python_tests:
+    name: *stop-name
+    needs: python_tests
+    if: *stop-condition
+    runs-on: ubuntu-slim
+    timeout-minutes: 5
+    permissions: *stop-permissions
+    steps: *stop-steps
+
+  stop_after_python_coverage:
+    name: *stop-name
+    needs: python_coverage
+    if: *stop-condition
+    runs-on: ubuntu-slim
+    timeout-minutes: 5
+    permissions: *stop-permissions
+    steps: *stop-steps
+
+  stop_after_web_tests:
+    name: *stop-name
+    needs: web_tests
+    if: *stop-condition
+    runs-on: ubuntu-slim
+    timeout-minutes: 5
+    permissions: *stop-permissions
+    steps: *stop-steps
+
+  stop_after_web_coverage:
+    name: *stop-name
+    needs: web_coverage
+    if: *stop-condition
+    runs-on: ubuntu-slim
+    timeout-minutes: 5
+    permissions: *stop-permissions
+    steps: *stop-steps
+
+  stop_after_browser_scenarios:
+    name: *stop-name
+    needs: browser_scenarios
     if: *stop-condition
     runs-on: ubuntu-slim
     timeout-minutes: 5
@@ -704,6 +1020,33 @@ jobs:
   stop_after_audit:
     name: *stop-name
     needs: audit
+    if: *stop-condition
+    runs-on: ubuntu-slim
+    timeout-minutes: 5
+    permissions: *stop-permissions
+    steps: *stop-steps
+
+  stop_after_sonar:
+    name: *stop-name
+    needs: sonar
+    if: *stop-condition
+    runs-on: ubuntu-slim
+    timeout-minutes: 5
+    permissions: *stop-permissions
+    steps: *stop-steps
+
+  stop_after_ci_result:
+    name: *stop-name
+    needs: ci_result
+    if: *stop-condition
+    runs-on: ubuntu-slim
+    timeout-minutes: 5
+    permissions: *stop-permissions
+    steps: *stop-steps
+
+  stop_after_pr_tested:
+    name: *stop-name
+    needs: pr_tested
     if: *stop-condition
     runs-on: ubuntu-slim
     timeout-minutes: 5

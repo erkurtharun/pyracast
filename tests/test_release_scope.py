@@ -466,8 +466,13 @@ WORKFLOW_FILES = frozenset(
 )
 JOBS_THAT_NEED_EVERY_PATH = frozenset(
     {
-        "ci.yml verify_ubuntu",
-        "ci.yml web_ubuntu",
+        "ci.yml duplicate_tree",
+        "ci.yml static",
+        "ci.yml python_tests",
+        "ci.yml python_coverage",
+        "ci.yml web_tests",
+        "ci.yml web_coverage",
+        "ci.yml browser_scenarios",
         "ci.yml web_production",
         "ci.yml scientific",
         "ci.yml audit",

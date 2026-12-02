@@ -73,6 +73,16 @@ def test_every_uploaded_artifact_has_a_consumer_or_is_a_report() -> None:
             assert (source, identifier) == ("ci.yml", "deployment")
         elif name.startswith("pr-tested-"):
             assert (source, identifier) == ("ci.yml", "pr_tested")
+        elif name.startswith("pr-tree-"):
+            assert (source, identifier) == ("ci.yml", "duplicate_tree")
+            assert "listArtifactsForRepo" in str(ci_jobs()[identifier]["steps"])
+        elif name.startswith(("python-part-", "web-part-")):
+            suite = name.split("-")[0]
+            assert (source, identifier) == ("ci.yml", f"{suite}_tests")
+            assert any(
+                step["with"].get("pattern") == f"{suite}-part-*"
+                for step in downloads(ci_jobs()[f"{suite}_coverage"])
+            )
         else:
             outputs = workflow(source)["jobs"][identifier].get("outputs", {})
             keys = {
@@ -88,10 +98,22 @@ def test_every_ci_download_reads_the_artifact_ids_its_producers_uploaded() -> No
     jobs = ci_jobs()
     consumers = {identifier: job for identifier, job in jobs.items() if downloads(job)}
 
-    assert set(consumers) == {"sonar"}
+    assert set(consumers) == {"sonar", "python_coverage", "web_tests", "web_coverage"}
     for identifier, job in consumers.items():
         for download in downloads(job):
             options = download["with"]
+            if "pattern" in options:
+                assert set(options) == {
+                    "pattern",
+                    "path",
+                    "github-token",
+                    "run-id",
+                    "digest-mismatch",
+                }
+                assert options["github-token"] == "${{ github.token }}"
+                assert options["run-id"] == "${{ github.run_id }}"
+                assert options["digest-mismatch"] == "error"
+                continue
             assert set(options) - {"path"} == {
                 "artifact-ids",
                 "github-token",
@@ -139,8 +161,12 @@ def test_each_sonar_report_path_receives_the_report_its_producer_uploaded() -> N
 
 def test_no_consumer_derives_an_artifact_from_the_run_attempt() -> None:
     for identifier, job in ci_jobs().items():
-        if downloads(job):
-            assert "github.run_attempt" not in str(job), identifier
+        for download in downloads(job):
+            assert "github.run_attempt" not in str(download), identifier
+            assert all(
+                "github.run_attempt" not in reference
+                for reference in artifact_references(job, download)
+            ), identifier
 
 
 def test_only_the_closing_jobs_read_numbered_evidence_uploaded_by_successful_parts() -> None:

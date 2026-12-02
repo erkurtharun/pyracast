@@ -45,7 +45,17 @@ GIT = shutil.which("git")
 IMAGE_JOB = "Deployment configuration and containers"
 FIRST_ATTEMPT_STARTED = "2026-11-21T04:10:00Z"
 UNBOUND_IMAGES = "Deployment configuration and containers job of that attempt"
-SUITES = ("Verify (ubuntu-latest)", "Web (ubuntu-latest)", "Scientific (ubuntu-latest)")
+PARTED_SUITES = ("Python tests", "Web tests")
+CLOSING_JOBS = ("Python coverage and test inventory", "Web coverage and test inventory")
+DUPLICATE_TREE = "Find another run of this tree"
+STATIC_AND_SCENARIOS = ("Static checks and builds", "Browser scenarios (ubuntu-latest)")
+
+
+SUITES = (*STATIC_AND_SCENARIOS, *CLOSING_JOBS, "Scientific (ubuntu-latest)")
+PASSED_PARTS = [f"{suite} ({part}/2)" for suite in PARTED_SUITES for part in (1, 2)]
+SKIPPED_PARTS = [
+    f"{suite} (${{{{ matrix.part }}}}/${{{{ strategy.job-total }}}})" for suite in PARTED_SUITES
+]
 IMAGE_BUILDS = {
     1: ("2026-11-21T04:11:00Z", "2026-11-21T04:18:00Z", "2026-11-21T04:19:00Z"),
     2: ("2026-11-21T05:01:00Z", "2026-11-21T05:08:00Z", "2026-11-21T05:09:00Z"),
@@ -63,7 +73,7 @@ def run_jobs(image_attempt: int = 2) -> list[dict[str, Any]]:
         {"name": SUITES[0], "conclusion": "success"},
         image_job(image_attempt),
         {"name": "CI result", "conclusion": "success"},
-        *({"name": name, "conclusion": "success"} for name in SUITES[1:]),
+        *({"name": name, "conclusion": "success"} for name in (*SUITES[1:], *PASSED_PARTS)),
     ]
 
 
@@ -168,7 +178,7 @@ def test_a_run_that_is_not_successful_repository_ci_on_main_is_refused(
     "jobs",
     [
         [],
-        [{"name": "Verify (ubuntu-latest)", "conclusion": "success"}],
+        [{"name": "Static checks and builds", "conclusion": "success"}],
         [{"name": "CI result", "conclusion": "failure"}],
         [{"name": "CI result", "conclusion": "skipped"}],
         [
@@ -480,6 +490,8 @@ MERGED = "2026-11-21T04:52:00Z"
 PULL_REQUEST_JOBS = [
     IMAGE_JOB,
     *SUITES,
+    *PASSED_PARTS,
+    DUPLICATE_TREE,
     "Web production build (ubuntu-latest)",
     "Dependency audit",
     SONAR,
@@ -596,12 +608,6 @@ def test_a_squash_merge_whose_pull_request_run_passed_on_the_same_tree_is_proven
     assert merge_proof(proof_facts(), commit_of_main(), MAIN) == PROVEN
 
 
-PARTED_SUITES = ("Python tests", "Web tests")
-CLOSING_JOBS = ("Python coverage and test inventory", "Web coverage and test inventory")
-DUPLICATE_TREE = "Find another run of this tree"
-STATIC_AND_SCENARIOS = ("Static checks and builds", "Browser scenarios (ubuntu-latest)")
-
-
 def test_proof_accepts_each_successful_part_of_a_pull_request_run() -> None:
     jobs = [
         pull_request_job(name, "success")
@@ -648,7 +654,7 @@ def test_proof_accepts_each_successful_part_of_a_pull_request_run() -> None:
                 "Scientific (ubuntu-latest)",
                 *STATIC_AND_SCENARIOS,
                 *CLOSING_JOBS,
-                *PARTED_SUITES,
+                *SKIPPED_PARTS,
             )
         ),
     ]
@@ -835,7 +841,7 @@ def test_a_record_made_at_the_first_or_last_second_of_the_record_job_is_evidence
             "did not pass every job",
         ),
         (
-            proof_facts(tested_jobs=jobs_with("Web (ubuntu-latest)", "failure")),
+            proof_facts(tested_jobs=jobs_with("Web tests (1/2)", "failure")),
             {},
             "did not pass every job",
         ),
@@ -850,7 +856,7 @@ def test_a_record_made_at_the_first_or_last_second_of_the_record_job_is_evidence
             "did not pass every job",
         ),
         (
-            proof_facts(tested_jobs=jobs_with("Verify (ubuntu-latest)", "skipped")),
+            proof_facts(tested_jobs=jobs_with("Static checks and builds", "skipped")),
             {},
             "did not pass every job",
         ),
@@ -1070,7 +1076,7 @@ def test_a_failed_git_read_is_no_proof() -> None:
 
 
 def skipped_suites(**changes: str | None) -> list[dict[str, Any]]:
-    conclusions = dict.fromkeys(SUITES, "skipped") | changes
+    conclusions = dict.fromkeys((*SUITES, *SKIPPED_PARTS), "skipped") | changes
     return [
         image_job(2),
         {"name": "CI result", "conclusion": "success"},
@@ -1087,6 +1093,14 @@ def proven_run(proof: object = None, commit: object = None, **changes: Any) -> d
 
 def test_a_run_of_main_that_skipped_the_suites_a_pull_request_run_proved_is_released() -> None:
     assert decide(proven_run()) == authorized(proof=PROVEN)
+
+
+@pytest.mark.parametrize("extra", [SKIPPED_PARTS[0], "Python tests (1/2)"])
+def test_a_skipped_matrix_must_appear_once_in_the_jobs_api(extra: str) -> None:
+    jobs = [*skipped_suites(), pull_request_job(extra, "skipped")]
+
+    with pytest.raises(RefusedError, match="did not end each of"):
+        decide(proven_run(jobs=jobs))
 
 
 def test_a_manually_dispatched_ci_run_must_run_every_suite() -> None:
@@ -1397,8 +1411,10 @@ def test_the_first_job_of_a_push_proves_a_commit_git_reads(
 
     assert (status, outputs) == (0, {"proven": "true"})
     assert summary == (
-        "CI run 6001 of pull request #82 passed every job on this tree; Scientific "
-        "(ubuntu-latest), Verify (ubuntu-latest), Web (ubuntu-latest) are not run again.\n"
+        "CI run 6001 of pull request #82 passed every job on this tree; Browser scenarios "
+        "(ubuntu-latest), Python coverage and test inventory, Python tests, Scientific "
+        "(ubuntu-latest), Static checks and builds, Web coverage and test inventory, "
+        "Web tests are not run again.\n"
     )
 
 

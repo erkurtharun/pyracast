@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import type { ScriptRecords } from "../testing/coverage-combine";
+import CoverageMergeReporter from "../testing/coverage-merge-reporter";
 
 const run = { sha: "a".repeat(40), runId: "614", buildId: "91" };
 const source = "web/src/lib/sample.ts";
@@ -85,4 +86,14 @@ test("every listed web test appears once and passes or skips in the reports", as
             { ...skipped, outcome: "unexpected" },
         ]),
     ).toThrow(/two/);
+});
+
+test("the merged reporter refuses an unsuccessful test run", async () => {
+    await expect(
+        new CoverageMergeReporter().onEnd({
+            status: "failed",
+            startTime: new Date(0),
+            duration: 0,
+        }),
+    ).rejects.toThrow("Cannot verify web coverage after failed");
 });

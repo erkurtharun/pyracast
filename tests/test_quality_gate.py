@@ -123,8 +123,9 @@ def test_gate_runs_every_static_ci_command(monkeypatch: pytest.MonkeyPatch) -> N
 
     assert ci_django == {"check"}
     assert ci_django <= {django_command(command) for command in commands}
-    assert ci_scripts == {"scripts/generate_api_schema.py --check"}
-    assert ci_scripts <= {" ".join(command[1:]) for command in commands}
+    assert not ci_scripts
+    assert f"{prefix}python scripts/check.py --static-only" in workflow
+    assert ["scripts/generate_api_schema.py", "--check"] in [command[1:] for command in commands]
     assert ["npm", "--prefix", "web", "run", "check:static"] in commands
     for script in ("check", "check:coverage"):
         assert package["scripts"][script].startswith("npm run check:static && ")

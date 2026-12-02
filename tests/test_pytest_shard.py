@@ -10,6 +10,7 @@ import pytest
 
 from scripts import check
 from scripts.pytest_shard import (
+    durations_from_reports,
     finish_shard,
     parse_shard,
     read_manifest,
@@ -162,6 +163,15 @@ def write_shard(root: Path, index: int, nodes: list[str]) -> Path:
         "selected": selected_nodes(nodes, index, 2),
     }
     (output / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+    (output / "results.json").write_text(
+        json.dumps(
+            {
+                node: {"outcome": "passed", "reason": None}
+                for node in selected_nodes(nodes, index, 2)
+            }
+        ),
+        encoding="utf-8",
+    )
     (output / "coverage.dat").write_bytes(b"coverage")
     return output
 
@@ -296,6 +306,38 @@ def test_workers_with_different_collections_cannot_publish_a_manifest(tmp_path: 
     assert not (tmp_path / "manifest.json").exists()
 
 
+def test_file_durations_add_cases_from_old_and_current_junit_reports(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    tests = Path("tests")
+    tests.mkdir()
+    (tests / "test_first.py").touch()
+    first = tmp_path / "first.xml"
+    second = tmp_path / "second.xml"
+    first.write_text(
+        '<testsuite><testcase classname="tests.test_first.Sample" time="1.75"/></testsuite>',
+        encoding="utf-8",
+    )
+    second.write_text(
+        '<testsuite><testcase file="tests/test_first.py" classname="tests.test_first" time="2.25"/>'
+        '<testcase file="tests/test_second.py" classname="tests.test_second" time="0.4"/>'
+        "</testsuite>",
+        encoding="utf-8",
+    )
+
+    assert durations_from_reports([first, second], tests) == {
+        "tests/test_first.py": 4.0,
+        "tests/test_second.py": 0.4,
+    }
+    first.write_text("<!DOCTYPE testsuite><testsuite/>", encoding="utf-8")
+    with pytest.raises(ValueError, match="document type"):
+        durations_from_reports([first], tests)
+    first.write_text("<testsuite/>", encoding="utf-8")
+    with pytest.raises(ValueError, match="No per-file timings"):
+        durations_from_reports([first], tests)
+
+
 def test_check_script_keeps_its_direct_entrypoint() -> None:
     project = Path(__file__).resolve().parents[1]
     result = subprocess.run(
@@ -342,9 +384,24 @@ def test_real_xdist_shards_merge_at_the_unchanged_project_floor(
             environment.pop(name)
     environment.update(PYTEST_DISABLE_PLUGIN_AUTOLOAD="1", PYTHONPATH=str(project))
     monkeypatch.setenv("PYTEST_DISABLE_PLUGIN_AUTOLOAD", "1")
+    collection = tmp_path / "inventory.json"
+    collected = subprocess.run(
+        [sys.executable, "-m", "pytest", "-p", "scripts.pytest_inventory", "--collect-only"],
+        cwd=tmp_path,
+        env=environment | {"PYRACAST_TEST_INVENTORY": str(collection)},
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert collected.returncode == 0, collected.stdout + collected.stderr
+    assert json.loads(collection.read_text(encoding="utf-8")) == [
+        "test_a.py::test_choice",
+        "test_b.py::test_choice",
+    ]
     outputs = []
     for index in (1, 2):
-        output = tmp_path / f"shard-{index}"
+        output = tmp_path / f"python-part-{index}-1"
         output.mkdir()
         environment.update(
             PYRACAST_TEST_SHARD=f"{index}/2",
@@ -383,7 +440,7 @@ def test_real_xdist_shards_merge_at_the_unchanged_project_floor(
     # A valid inventory cannot conceal missing executed coverage from one shard.
     full_data = (outputs[1] / "coverage.dat").read_bytes()
     (outputs[1] / "coverage.dat").write_bytes((outputs[0] / "coverage.dat").read_bytes())
-    arguments = ["--combine-shards", *(str(output) for output in outputs)]
+    arguments = ["--combine-shards", str(tmp_path), "--collection", str(collection)]
     monkeypatch.setenv("COVERAGE_FILE", str(tmp_path / "combined.dat"))
     assert check.main(arguments) == 2
     assert not (tmp_path / "coverage.xml").exists()

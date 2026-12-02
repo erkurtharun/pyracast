@@ -1,76 +1,18 @@
-import { existsSync } from "node:fs";
-import { readFile, writeFile } from "node:fs/promises";
-import path from "node:path";
+import { writeFile } from "node:fs/promises";
 import type { Reporter } from "@playwright/test/reporter";
+import { uncountedScripts } from "./coverage-maps";
 import {
-    CoverageReport,
-    type CoverageReportOptions,
-} from "monocart-coverage-reports";
-import {
-    combineCoverage,
-    executed,
-    withoutFallback,
-    type CoverageMap,
-    type ScriptRecords,
-} from "./coverage-combine";
-import {
-    coverageFigures,
-    coverageShortfalls,
-    frontendSourcePrefix,
-    lcovUnder,
-    type Floor,
-} from "./coverage-floor";
-import {
-    baselineEntries,
-    convertedText,
-    measuredSources,
-    uncountedScripts,
-} from "./coverage-maps";
-import {
-    authoredSource,
-    authoredText,
-    baselineCoverage,
     browserCoverage,
     browserEntry,
-    combinedCoverage,
-    consoleDirectory,
-    scriptRecordKey,
     serverCoverage,
 } from "./coverage-options";
+import {
+    finalizeCoverage,
+    scriptRecords,
+    type CoveragePartIdentity,
+} from "./merge-coverage";
 
-export async function scriptRecords(
-    options: CoverageReportOptions,
-): Promise<ScriptRecords> {
-    await new CoverageReport(options).generate();
-    const file = path.join(options.outputDir!, "coverage-final.json");
-    const converted = existsSync(file)
-        ? (JSON.parse(await readFile(file, "utf8")) as CoverageMap)
-        : {};
-    const records: ScriptRecords = {};
-    for (const [key, coverage] of Object.entries(converted)) {
-        const [source, script] = scriptRecordKey(key)!;
-        (records[source] ??= {})[script] = authoredSource(source)
-            ? withoutFallback(coverage, convertedText(authoredText(source)!))
-            : coverage;
-    }
-    return records;
-}
-
-function ran(records: ScriptRecords): boolean {
-    return Object.entries(records).some(
-        ([source, scripts]) =>
-            authoredSource(source) && Object.values(scripts).some(executed),
-    );
-}
-
-async function baselineRecords(sources: string[]): Promise<ScriptRecords> {
-    const options = baselineCoverage();
-    const entries = baselineEntries(sources);
-    if (entries.length) await new CoverageReport(options).add(entries);
-    return scriptRecords(options);
-}
-
-function checkBrowserScripts(): void {
+function browserScriptErrors(): string[] {
     const build = {
         description: "that is not this build's output",
         urls: new Set<string>(),
@@ -97,63 +39,32 @@ function checkBrowserScripts(): void {
             ({ description, urls }) =>
                 `Code ${description} ran in the browser: ${[...urls].join(", ")}`,
         );
-    if (errors.length) throw new Error(errors.join("; "));
+    return errors;
 }
 
 export default class CoverageReporter implements Reporter {
-    async onEnd() {
-        checkBrowserScripts();
+    constructor(
+        private readonly options: { part?: CoveragePartIdentity } = {},
+    ) {}
+
+    async onEnd(): Promise<void> {
+        const uncountedScripts = browserScriptErrors();
+        if (uncountedScripts.length)
+            throw new Error(uncountedScripts.join("; "));
         const browser = await scriptRecords(browserCoverage());
         const server = await scriptRecords(serverCoverage());
-        const idle = Object.entries({ browser, "Next server": server })
-            .filter(([, records]) => !ran(records))
-            .map(([side]) => side);
-        if (idle.length)
-            throw new Error(
-                `No mapped execution of an authored source in the coverage of: ${idle.join(", ")}`,
+        if (this.options.part) {
+            await writeFile(
+                "coverage/part.json",
+                JSON.stringify({
+                    identity: this.options.part,
+                    browser,
+                    server,
+                    uncountedScripts,
+                }),
             );
-        const sources = measuredSources();
-        const baseline = await baselineRecords(sources);
-        const { coverage, statistics } = combineCoverage({
-            sources,
-            browser,
-            server,
-            baseline,
-        });
-        const report = new CoverageReport(combinedCoverage());
-        await report.add(coverage);
-        await report.generate();
-        const lcov = (await readFile("coverage/lcov.info", "utf8")).replace(
-            /^SF:(.+)$/gm,
-            (_, file: string) => `SF:${file.trim().replaceAll("\\", "/")}`,
-        );
-        await writeFile("coverage/lcov.info", lcov);
-        const measured = lcov
-            .split("\n")
-            .filter((line) => line.startsWith("SF:"))
-            .map((line) => line.slice(3).trim());
-        const unique = new Set(measured);
-        if (
-            measured.length !== unique.size ||
-            measured.length !== sources.length ||
-            sources.some((file) => !unique.has(file))
-        ) {
-            throw new Error(
-                "LCOV must contain every measured source exactly once",
-            );
+            return;
         }
-        console.log(
-            `Measured frontend coverage: ${JSON.stringify(coverageFigures(lcovUnder(lcov, frontendSourcePrefix)))}`,
-        );
-        console.log(
-            `Measured console script coverage: ${JSON.stringify(coverageFigures(lcovUnder(lcov, `${consoleDirectory}/`)))}`,
-        );
-        console.log(`Coverage union statistics: ${JSON.stringify(statistics)}`);
-        const floor = JSON.parse(
-            await readFile("coverage-floor.json", "utf8"),
-        ) as Floor;
-        const shortfalls = coverageShortfalls(lcov, floor);
-        if (shortfalls.length)
-            throw new Error(`Frontend coverage fell: ${shortfalls.join("; ")}`);
+        await finalizeCoverage({ browser, server });
     }
 }
