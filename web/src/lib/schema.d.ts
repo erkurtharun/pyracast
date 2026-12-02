@@ -1508,6 +1508,12 @@ export interface components {
             /** Format: date-time */
             collected_at: string | null;
             issue?: components["schemas"]["IssueOutput"] | null;
+            rule:
+                | (
+                      | components["schemas"]["SelectionRuleEnum"]
+                      | components["schemas"]["NullEnum"]
+                  )
+                | null;
             /** Format: double */
             total_mwh: number | null;
             partial: boolean;

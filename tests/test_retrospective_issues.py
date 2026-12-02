@@ -10,7 +10,8 @@ from pytest_django.fixtures import DjangoAssertNumQueries
 
 from pyracast.db import violated_constraint
 from pyracast.irradiance import local_day_bounds
-from pyracast.plants.issued_forecasts import issued_days, method_day, method_days
+from pyracast.plants.issue_choice import chosen_days
+from pyracast.plants.issued_forecasts import issued_days
 from pyracast.plants.models import MethodIssue, MethodIssueStatus
 from tests.support.domain import NOW
 from tests.support.method_issues import enroll
@@ -147,10 +148,13 @@ def test_live_selection_excludes_otherwise_eligible_retrospective_issues(
         assert {day: row.issue for day, row in issued.items()} == {first: live}
         published = {}
         for day in (first, last):
-            selection = method_day(plant_id, day, NOW)
-            assert selection is not None
+            selection = chosen_days(
+                series_reads.plant, day, day, now=NOW, production=lambda _: None
+            )[day]
             published[day] = selection.issue
-        selections = method_days(plant_id, first, last, NOW)
+        selections = chosen_days(
+            series_reads.plant, first, last, now=NOW, production=lambda _: None
+        )
         ranged = {day: selection.issue for day, selection in selections.items()}
         expected = {first: live, last: None}
         assert (published, ranged) == (expected, expected)
@@ -247,8 +251,10 @@ def test_retrospective_issues_leave_past_customer_answers_unchanged(
         series_reads.issue(offset)
     if published:
         series_reads.publish(-3)
-        selection = method_day(series_reads.plant.pk, local_day(-3), NOW)
-        assert selection is not None
+        day = local_day(-3)
+        selection = chosen_days(series_reads.plant, day, day, now=NOW, production=lambda _: None)[
+            day
+        ]
         assert selection.issue is None
     before = answers(series_reads)
     for offset in range(-10, 0):

@@ -15,7 +15,6 @@ from pyracast.forecasts.faults import stored_data
 from pyracast.forecasts.history import ARCHIVED, historical_irradiance, result_state
 from pyracast.forecasts.outlook import (
     Policy,
-    chosen_forecast,
     is_source,
     plant_days_include,
     plant_policy,
@@ -24,10 +23,10 @@ from pyracast.forecasts.selection import RequestedMode, day_of
 from pyracast.plants.current_forecast import current_forecast
 from pyracast.plants.forecast_choice import forecast_outlook
 from pyracast.plants.forecasting import require_resolution
-from pyracast.plants.issued_forecasts import MethodDay, method_day, published_series_by_day
+from pyracast.plants.issue_choice import Chosen, chosen_days
 from pyracast.plants.method_outlook import method_outlook
-from pyracast.plants.models import ForecastSeries, Plant
-from pyracast.plants.production import plant_today
+from pyracast.plants.models import Plant
+from pyracast.plants.production import plant_today, production_total
 from pyracast.plants.satellite_data import satellite_data, satellite_result
 from pyracast.regions.models import Region
 
@@ -77,7 +76,7 @@ def automatic_outlook(
     resolution_minutes: int,
     now: datetime,
     *,
-    method_selections: Mapping[date, MethodDay] | None = None,
+    method_selections: Mapping[date, Chosen] | None = None,
 ) -> dict[str, object]:
     result = _plant_outlook(
         plant,
@@ -161,7 +160,7 @@ def _plant_outlook(
     forecast_id: int | None,
     mode: RequestedMode,
     now: datetime,
-    method_selections: Mapping[date, MethodDay] | None = None,
+    method_selections: Mapping[date, Chosen] | None = None,
 ) -> dict[str, object]:
     if not is_source(source):
         raise ValidationError(UNEXPECTED)
@@ -183,16 +182,17 @@ def _plant_outlook(
             selected = (
                 method_selections.get(target_date)
                 if method_selections is not None
-                else _method_selection(plant.pk, target_date, now, forecast_id)
+                else _chosen_day(plant, target_date, now, forecast_id, mode)
             )
             if selected is not None:
                 return method_outlook(
                     plant,
-                    selected,
+                    selected.issue,
                     target_date,
                     resolution_minutes,
                     now,
                     past=policy is Policy.DAY_AHEAD,
+                    selection=selected.selection,
                 )
             return forecast_outlook(
                 plant,
@@ -207,12 +207,19 @@ def _plant_outlook(
     return answer | {"selection": None}
 
 
-def _method_selection(
-    plant_id: int, target_date: date, now: datetime, forecast_id: int | None
-) -> MethodDay | None:
-    if forecast_id is None:
-        return method_day(plant_id, target_date, now)
-    series = published_series_by_day(plant_id, target_date, target_date)[target_date]
-    if series is not ForecastSeries.SOLCAST:
-        chosen_forecast((), forecast_id)
-    return None
+def _chosen_day(
+    plant: Plant,
+    target_date: date,
+    now: datetime,
+    forecast_id: int | None,
+    mode: RequestedMode,
+) -> Chosen | None:
+    return chosen_days(
+        plant,
+        target_date,
+        target_date,
+        now=now,
+        production=lambda day: production_total(plant, day, now),
+        mode=mode,
+        forecast_id=forecast_id,
+    ).get(target_date)

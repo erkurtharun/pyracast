@@ -19,7 +19,7 @@ import {
 export type ForecastChoice =
     | { mode: "auto" }
     | { mode: "best" }
-    | { mode: "manual"; date: string; forecastId: number };
+    | { mode: "manual"; date: string; forecastId: number; fetchedAt: string };
 
 type ForecastResolution = "30" | "60";
 
@@ -62,14 +62,19 @@ export function ForecastSection({
     const { resolution, choice } = options;
     const today = plantDay(timezone);
     const bounds = dateBounds(today);
+    const inRange = clampDate(date, bounds) === date;
     const offersBest = date < today;
+    const best = offersBest && choice.mode === "best";
     const read: ForecastQuery = {
         scope,
         date,
         resolution: resolution === "30" ? 30 : 60,
         poll: date >= plantDay(timezone, -1) ? cadence.live : false,
     };
-    const automatic = useForecastRead(read, false);
+    const automatic = useForecastRead(
+        read,
+        inRange && choice.mode !== "manual" && !best,
+    );
     const chosenTime =
         choice.mode === "manual"
             ? {
@@ -77,24 +82,32 @@ export function ForecastSection({
                   discardAutomatic: () => automatic.discard(),
               }
             : undefined;
-    const refused = useForecastRead(
-        { ...read, chosenTime },
-        false,
-    ).invalidFields.includes("forecast_id");
-    const selectedTime = refused ? undefined : chosenTime;
-    const best = offersBest && choice.mode === "best";
-    const query: ForecastQuery = { ...read, chosenTime: selectedTime, best };
-    const shown = useForecastRead(query, false).data;
-    const forgetChoice = refused;
-    const chooseAutomatic = useEffectEvent(() =>
-        onOptions({ ...options, choice: { mode: "auto" } }),
+    const alternative = useForecastRead(
+        { ...read, chosenTime, best },
+        inRange && (chosenTime !== undefined || best),
     );
+    const refused = alternative.invalidFields.includes("forecast_id");
+    const timeChanged =
+        choice.mode === "manual" &&
+        alternative.data !== undefined &&
+        !alternative.data.selection?.options.some(
+            (option) =>
+                option.forecast_id === choice.forecastId &&
+                option.fetched_at === choice.fetchedAt,
+        );
+    const forgetChoice = choice.mode === "manual" && (refused || timeChanged);
+    const chooseAutomatic = useEffectEvent(() => {
+        if (!refused) automatic.discard();
+        onOptions({ ...options, choice: { mode: "auto" } });
+    });
     useEffect(() => {
         if (forgetChoice) chooseAutomatic();
     }, [forgetChoice]);
-    const selection = (shown ?? automatic.data)?.selection;
+    const shown =
+        !forgetChoice && (chosenTime || best) ? alternative : automatic;
+    const selection = (shown.data ?? automatic.data)?.selection;
     const times = selection?.options ?? [];
-    const forecastId = selectedTime?.id;
+    const forecastId = forgetChoice ? undefined : chosenTime?.id;
     return (
         <>
             <div className="forecast-controls plant-forecast-controls">
@@ -127,23 +140,32 @@ export function ForecastSection({
                         options={times}
                         offersBest={offersBest}
                         value={forecastId ?? (best ? "best" : "auto")}
-                        onChoose={(next) =>
+                        onChoose={(next) => {
+                            if (typeof next !== "number") {
+                                onOptions({
+                                    ...options,
+                                    choice: { mode: next },
+                                });
+                                return;
+                            }
+                            const option = times.find(
+                                (time) => time.forecast_id === next,
+                            );
+                            if (!option) return;
                             onOptions({
                                 ...options,
-                                choice:
-                                    typeof next === "number"
-                                        ? {
-                                              mode: "manual",
-                                              date,
-                                              forecastId: next,
-                                          }
-                                        : { mode: next },
-                            })
-                        }
+                                choice: {
+                                    mode: "manual",
+                                    date,
+                                    forecastId: next,
+                                    fetchedAt: option.fetched_at,
+                                },
+                            });
+                        }}
                     />
                 )}
             </div>
-            {clampDate(date, bounds) !== date ? (
+            {!inRange ? (
                 <Notice>
                     {t("selectDateInRange", {
                         min: format.day(bounds.min),
@@ -153,7 +175,7 @@ export function ForecastSection({
             ) : (
                 <PlantForecast
                     key={`${date}-${resolution}-${forecastId}-${best}-${configurationId}`}
-                    {...query}
+                    resource={forgetChoice ? undefined : shown}
                 />
             )}
         </>

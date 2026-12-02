@@ -11,6 +11,7 @@ import {
     type ChangeEventHandler,
     type ClipboardEventHandler,
     type ReactNode,
+    type Ref,
     type RefObject,
 } from "react";
 import { ApiError, displayMessage, UnconfirmedError } from "@/lib/api/errors";
@@ -230,6 +231,7 @@ export function Select({
     required?: boolean;
     hint?: string;
     onChange?: ChangeEventHandler<HTMLSelectElement>;
+    ref?: Ref<HTMLSelectElement>;
 }) {
     const control = useControl(name, hint);
     return (

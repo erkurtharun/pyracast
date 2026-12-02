@@ -137,7 +137,7 @@ class SeriesReads:
             "actor_id": {self.system.member.pk: "member"},
         }
 
-    def meter(self, offset: int) -> None:
+    def meter(self, offset: int, energy_mwh: float = 20) -> None:
         start, _ = local_day_bounds(local_day(offset), self.system.binding.timezone)
         configuration_id = self.plant.current_configuration_id
         assert configuration_id is not None
@@ -147,7 +147,7 @@ class SeriesReads:
                 configuration_id=configuration_id,
                 starts_at=start + hour * HOUR,
                 ends_at=start + (hour + 1) * HOUR,
-                energy_mwh=20,
+                energy_mwh=energy_mwh,
                 recorded_by=self.system.member,
                 source="meter",
             )
@@ -158,8 +158,11 @@ class SeriesReads:
         self,
         offset: int,
         *,
+        pk: int | None = None,
         issued_at: datetime | None = None,
+        slot_at: datetime | None = None,
         cutoff_at: datetime | None = None,
+        power_mw: float = 120,
         mode: str = "paid",
         status: MethodIssueStatus = MethodIssueStatus.ISSUED,
         damage: bool = False,
@@ -171,18 +174,28 @@ class SeriesReads:
         assert configuration is not None
         start, _ = local_day_bounds(day, configuration.binding.timezone)
         declared_at = issued_at or min(NOW - HOUR, start - HOUR)
+        scheduled_at = slot_at or declared_at
         payloads, scenarios, steps = (
-            self._payloads(day, declared_at, damage=damage, partial=partial, frozen=frozen)
+            self._payloads(
+                day,
+                slot_at=scheduled_at,
+                issued_at=declared_at,
+                damage=damage,
+                partial=partial,
+                frozen=frozen,
+                power_mw=power_mw,
+            )
             if status is MethodIssueStatus.ISSUED
             else (None, None, None)
         )
         return MethodIssue.objects.create(
+            pk=pk,
             plant=self.plant,
             facts=self.facts,
             configuration=configuration,
             version=METHOD,
             target_date=day,
-            slot_at=declared_at,
+            slot_at=scheduled_at,
             issued_at=declared_at,
             cutoff_at=cutoff_at or start + 6 * HOUR,
             mode=mode,
@@ -205,7 +218,7 @@ class SeriesReads:
         start, _ = local_day_bounds(day, zone)
         issued_at = calculated_at or NOW
         payloads, scenarios, steps = self._payloads(
-            day, issued_at, damage=False, partial=False, frozen=False
+            day, slot_at=slot, issued_at=issued_at, damage=False, partial=False, frozen=False
         )
         return MethodIssue.objects.create(
             plant=self.plant,
@@ -227,7 +240,15 @@ class SeriesReads:
         )
 
     def _payloads(
-        self, day: date, at: datetime, *, damage: bool, partial: bool, frozen: bool
+        self,
+        day: date,
+        *,
+        slot_at: datetime,
+        issued_at: datetime,
+        damage: bool,
+        partial: bool,
+        frozen: bool,
+        power_mw: float = 120,
     ) -> tuple[dict[str, Any], dict[str, Any], list[dict[str, object]]]:
         configuration = self.plant.current_configuration
         assert configuration is not None
@@ -235,7 +256,7 @@ class SeriesReads:
         start, end = local_day_bounds(day, binding.timezone)
         daylight = daylight_window(day, binding.timezone, binding.latitude, binding.longitude)
         steps = tuple(
-            PowerInterval(start + hour * HOUR, start + (hour + 1) * HOUR, 120)
+            PowerInterval(start + hour * HOUR, start + (hour + 1) * HOUR, power_mw)
             for hour in range((end - start) // HOUR)
         )
         common = {
@@ -243,8 +264,8 @@ class SeriesReads:
             "model_version": METHOD.value,
             "provenance": {
                 "series": METHOD.value,
-                "slot_at": at.isoformat(),
-                "issued_at": at.isoformat(),
+                "slot_at": slot_at.isoformat(),
+                "issued_at": issued_at.isoformat(),
                 "members": MEMBERS,
             },
         }
@@ -271,7 +292,7 @@ class SeriesReads:
             str(resolution): (
                 {
                     "status": "estimated",
-                    "evaluated_at": at.isoformat(),
+                    "evaluated_at": issued_at.isoformat(),
                     "incident_revision_ids": [],
                     "incidents": [],
                     "result": result(resolution, 35),

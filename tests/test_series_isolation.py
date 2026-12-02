@@ -1,8 +1,6 @@
 import json
 
 import pytest
-from django.db import connection
-from django.test.utils import CaptureQueriesContext
 
 from tests.support.domain import NOW
 from tests.support.performance_history import activated_calibration
@@ -12,22 +10,25 @@ from tests.support.series_reads import series_reads_fixture as series_reads_fixt
 pytestmark = pytest.mark.django_db(transaction=True)
 
 
-def test_saved_times_and_issue_ids_are_refused_before_loading_issues(
+def test_only_an_offered_issue_id_is_accepted_on_a_method_day(
     series_reads: SeriesReads,
 ) -> None:
     snapshot = series_reads.snapshot(1)
     issuance = series_reads.plant.forecastissuance_set.get(snapshot=snapshot)
-    issue = series_reads.issue(1)
+    unoffered = {snapshot.pk, issuance.pk}
+    issue = series_reads.issue(1, pk=min({1, 2, 3} - unoffered))
     series_reads.publish(1)
-    for identifier in (snapshot.pk, issuance.pk, issue.pk):
-        with CaptureQueriesContext(connection) as queries:
-            response = series_reads.client.get(
-                series_reads.path("forecast"),
-                {"date": local_day(1).isoformat(), "forecast_id": str(identifier)},
-            )
+    assert issue.pk not in unoffered
+    for identifier in unoffered:
+        response = series_reads.client.get(
+            series_reads.path("forecast"),
+            {"date": local_day(1).isoformat(), "forecast_id": str(identifier)},
+        )
         assert response.status_code == 400
         assert "forecast_id" in response.json()["fields"]
-        assert all('FROM "plants_methodissue"' not in query["sql"] for query in queries)
+    shown = series_reads.forecast(1, forecast_id=issue.pk)
+    assert shown["selection"]["mode"] == "manual"
+    assert shown["selection"]["forecast_id"] == issue.pk
 
 
 def test_active_calibration_does_not_change_an_issue_and_satellite_uses_its_own_answer(

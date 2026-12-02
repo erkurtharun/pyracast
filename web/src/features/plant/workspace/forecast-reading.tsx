@@ -38,14 +38,18 @@ export function useForecastRead(
     );
 }
 
-export function PlantForecast(query: ForecastQuery) {
+export function PlantForecast({ resource }: { resource?: Loaded<Forecast> }) {
     const t = useTranslations("PlantWorkspace");
-    const resource = useForecastRead(query);
+    const loading = t("loadingGeneration");
     return (
         <section className="panel">
-            <Resource resource={resource} loading={t("loadingGeneration")}>
-                {(forecast) => <ForecastPanel forecast={forecast} />}
-            </Resource>
+            {resource ? (
+                <Resource resource={resource} loading={loading}>
+                    {(forecast) => <ForecastPanel forecast={forecast} />}
+                </Resource>
+            ) : (
+                <p role="status">{loading}</p>
+            )}
         </section>
     );
 }

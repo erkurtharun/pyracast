@@ -3,7 +3,8 @@ from datetime import timedelta
 import pytest
 from pytest_django.fixtures import DjangoAssertNumQueries
 
-from pyracast.plants.issued_forecasts import method_days, published_series_by_day
+from pyracast.plants.issue_choice import chosen_days
+from pyracast.plants.issued_forecasts import published_series_by_day
 from pyracast.plants.models import ForecastSeries
 from pyracast.plants.published_series import published_series
 from tests.support.domain import NOW
@@ -58,15 +59,17 @@ def test_range_matches_single_day_publication_for_overlapping_edits(
     }
 
 
-def test_issue_selection_for_twenty_two_days_uses_two_queries(
+def test_issue_selection_for_twenty_two_days_uses_three_queries(
     series_reads: SeriesReads, django_assert_num_queries: DjangoAssertNumQueries
 ) -> None:
     older = series_reads.issue(1)
     series_reads.issue(1, issued_at=NOW + timedelta(seconds=1))
     series_reads.issue(2, mode="free")
     series_reads.publish(1)
-    with django_assert_num_queries(2):
-        selections = method_days(series_reads.plant.pk, local_day(-7), local_day(14), NOW)
+    with django_assert_num_queries(3):
+        selections = chosen_days(
+            series_reads.plant, local_day(-7), local_day(14), now=NOW, production=lambda _: None
+        )
     assert selections[local_day(1)].issue == older
     assert selections[local_day(2)].issue is None
     assert local_day(0) not in selections

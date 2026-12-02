@@ -1,5 +1,6 @@
 "use client";
 import { useTranslations } from "next-intl";
+import { useRef } from "react";
 import type { Forecast } from "@/lib/api";
 import { useFormat } from "@/lib/format/use-format";
 import { Select } from "@/ui/form";
@@ -24,10 +25,12 @@ export function ForecastTimeControl({
 }) {
     const t = useTranslations("DataSource");
     const format = useFormat();
+    const selectRef = useRef<HTMLSelectElement>(null);
     return (
         <div className="forecast-time">
             {options.length > 0 && (
                 <Select
+                    ref={selectRef}
                     label={t("forecast_time")}
                     value={value === "auto" ? "" : String(value)}
                     onChange={(event) =>
@@ -58,7 +61,10 @@ export function ForecastTimeControl({
                     <button
                         type="button"
                         className="button secondary"
-                        onClick={() => onChoose("auto")}
+                        onClick={() => {
+                            onChoose("auto");
+                            selectRef.current?.focus();
+                        }}
                     >
                         {t("back_to_automatic")}
                     </button>

@@ -23,7 +23,7 @@ from pyracast.api.serializers import (
 from pyracast.change_requests.models import ProductionChangeAction
 from pyracast.errors import ENTER_A_VALUE, UNEXPECTED, ErrorCode
 from pyracast.forecasts.outlook import SOURCES
-from pyracast.forecasts.selection import REQUESTED_MODES
+from pyracast.forecasts.selection import REQUESTED_MODES, SELECTION_RULES
 from pyracast.plants.day_reason import DayReason
 from pyracast.plants.models import (
     ForecastSeries,
@@ -601,6 +601,7 @@ class ForecastDayOutput(ForecastEnvelope):
     )
     collected_at = serializers.DateTimeField(allow_null=True)
     issue = IssueOutput(allow_null=True, default=None)
+    rule = serializers.ChoiceField(choices=SELECTION_RULES, allow_null=True)
     total_mwh = serializers.FloatField(allow_null=True)
 
     def get_fields(self) -> dict[str, serializers.Field[Any, Any, Any, Any]]:

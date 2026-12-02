@@ -11,7 +11,7 @@ import { useFormat } from "@/lib/format/use-format";
 import { ControlField } from "@/ui/form";
 import { Resource } from "@/ui/resource";
 import { useCodeLabel } from "@/ui/vocabulary";
-import { Notice, Stat } from "@/ui/ui";
+import { Notice, Stat, Tag } from "@/ui/ui";
 import { CsvDownload } from "@/ui/csv-download";
 import { DailyAccuracyChart } from "./daily-accuracy-chart";
 import { useShownDays } from "@/features/plant/shown-days";
@@ -92,6 +92,7 @@ function PerformanceResults({
     query: PerformanceQuery;
 }) {
     const t = useTranslations("ForecastPerformance");
+    const choice = useTranslations("DataSource");
     const plant = useExportPlant();
     const format = useFormat();
     const energy = (value: number | null | undefined) =>
@@ -107,6 +108,8 @@ function PerformanceResults({
     useShownDays(resource.data?.start_date, resource.data?.end_date);
     const matched =
         resource.data?.days.filter((day) => day.status === "matched") ?? [];
+    const scored = matched.some((day) => day.issue != null);
+    const tag = scored ? choice("best") : undefined;
     const realtime = matched.some((day) => day.provisional_production);
     const notCompared =
         (resource.data?.requested_days ?? 0) -
@@ -132,7 +135,12 @@ function PerformanceResults({
                         <div className="toolbar">
                             <CsvDownload
                                 build={() =>
-                                    performanceExport(plant, data, t("file"))
+                                    performanceExport(
+                                        plant,
+                                        data,
+                                        t("file"),
+                                        tag,
+                                    )
                                 }
                             />
                         </div>
@@ -145,6 +153,11 @@ function PerformanceResults({
                         )}
                         {data.matched_days > 0 && (
                             <>
+                                {tag && (
+                                    <p className="forecast-choice-label">
+                                        <Tag>{tag}</Tag>
+                                    </p>
+                                )}
                                 <div className="stats">
                                     <Stat
                                         label={t("relative_error")}

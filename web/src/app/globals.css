@@ -607,6 +607,9 @@ main#main {
     border-color: var(--amber-220);
     color: var(--amber-755);
 }
+.forecast-choice-label .tag {
+    text-transform: none;
+}
 .tag-danger {
     background: var(--red-35);
     border-color: var(--red-165);

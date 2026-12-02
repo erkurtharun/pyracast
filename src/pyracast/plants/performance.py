@@ -11,14 +11,14 @@ from pyracast.accounts.authorization import tenant_membership
 from pyracast.db import read_snapshot
 from pyracast.forecasts.faults import CALCULATION_FAULTS, log_fault, stored_data
 from pyracast.forecasts.outlook import Source
+from pyracast.forecasts.selection import day_total
 from pyracast.plants.day_reason import DayReason
 from pyracast.plants.forecast_choice import (
     DayForecasts,
     best_forecast,
-    day_total,
     saved_forecasts,
 )
-from pyracast.plants.issued_forecasts import MethodDay, method_days
+from pyracast.plants.issue_choice import Chosen, chosen_days
 from pyracast.plants.method_outlook import Issue, method_result
 from pyracast.plants.models import Plant
 from pyracast.plants.production import (
@@ -130,7 +130,8 @@ def _forecast_figures(
     production: tuple[NativeProductionDay, ...],
     now: datetime,
 ) -> dict[date, Figure]:
-    issued = method_days(plant.pk, first, last, now)
+    totals = {day.date: day.total_mwh for day in production}
+    issued = chosen_days(plant, first, last, now=now, production=totals.get, mode="best")
     saved = saved_forecasts(
         plant, first, last, RESOLUTION_MINUTES, now, excluded_days=issued.keys()
     )
@@ -144,12 +145,12 @@ def _forecast_figures(
     }
 
 
-def _method_figure(plant: Plant, day: date, selected: MethodDay) -> Figure:
+def _method_figure(plant: Plant, day: date, selected: Chosen) -> Figure:
     issue = selected.issue
     if issue is None:
         return Figure(None, DayReason.FORECAST_NOT_AVAILABLE)
     try:
-        result, provenance = method_result(issue, selected.series, RESOLUTION_MINUTES)
+        result, provenance = method_result(issue, RESOLUTION_MINUTES)
         total = day_total(result)
     except CALCULATION_FAULTS as error:
         log_fault("plant", plant.pk, day, "performance", error)

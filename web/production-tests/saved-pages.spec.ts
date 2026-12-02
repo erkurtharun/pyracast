@@ -35,26 +35,32 @@ function rows(date: string, extra: object) {
     }));
 }
 
-const forecastDay = (date: string) => ({
-    ...KEY,
-    kind: "forecast",
-    date,
-    timezone: "Europe/Istanbul",
-    source_kind: "forecast",
-    freshness: "fresh",
-    stale_reason: null,
-    unavailable_reason: null,
-    collected_at: `${date}T03:00:00+03:00`,
-    issue: {
-        version: "open-blend-v2",
-        slot_at: `${date}T02:45:00+03:00`,
-        issued_at: `${date}T03:00:00+03:00`,
-    },
-    total_mwh: 2,
-    partial: false,
-    affected: null,
-    rows: rows(date, { affected_mwh: null, sources: null }),
-});
+const forecastDay = (date: string) => {
+    const previous = emitted(Date.parse(`${date}T00:00:00Z`) - DAY).slice(
+        0,
+        10,
+    );
+    return {
+        ...KEY,
+        kind: "forecast",
+        date,
+        timezone: "Europe/Istanbul",
+        source_kind: "forecast",
+        freshness: "fresh",
+        stale_reason: null,
+        unavailable_reason: null,
+        collected_at: `${previous}T03:00:00+03:00`,
+        issue: {
+            version: "open-blend-v2",
+            slot_at: `${previous}T02:45:00+03:00`,
+            issued_at: `${previous}T03:00:00+03:00`,
+        },
+        total_mwh: 2,
+        partial: false,
+        affected: null,
+        rows: rows(date, { affected_mwh: null, sources: null }),
+    };
+};
 
 const productionDay = (date: string, source: string) => ({
     ...KEY,

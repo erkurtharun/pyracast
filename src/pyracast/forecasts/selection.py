@@ -1,7 +1,7 @@
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import date, datetime
-from typing import Literal, get_args
+from typing import Any, Literal, get_args
 
 type Day = Literal["past", "today", "future"]
 type SelectionMode = Literal["auto", "best", "manual"]
@@ -34,6 +34,16 @@ def day_of(target_date: date, today: date) -> Day:
     if target_date < today:
         return "past"
     return "today" if target_date == today else "future"
+
+
+def day_total(result: Mapping[str, Any]) -> float | None:
+    daylight: dict[str, Any] | None = result.get("daylight")
+    summary = daylight if daylight is not None else result
+    shown = summary.get("complete") is True or (
+        daylight is not None and daylight.get("status") == "polar_night"
+    )
+    energy = summary.get("energy_mwh")
+    return float(energy) if shown and energy is not None else None
 
 
 def is_day_ahead(fetched_at: datetime, previous_sunrise: datetime, *, by_approval: bool) -> bool:

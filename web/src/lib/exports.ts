@@ -1,4 +1,5 @@
 import {
+    asciiSlug,
     plantFilename,
     type CsvCell,
     type CsvColumn,
@@ -160,6 +161,7 @@ type Day = Pick<
     | "reason"
     | "measured_energy_mwh"
     | "predicted_energy_mwh"
+    | "issue"
     | "error_mwh"
     | "provisional_production"
 >;
@@ -171,6 +173,7 @@ export function performanceExport(
         "start_date" | "end_date"
     > & { days: readonly Day[] },
     file: string,
+    tag?: string,
 ): CsvExport {
     return table<Day>(
         plantFilename(
@@ -178,6 +181,7 @@ export function performanceExport(
             file,
             performance.start_date,
             performance.end_date,
+            tag ? asciiSlug(tag) : "",
         ),
         [
             plantColumn(plant),
@@ -198,6 +202,13 @@ export function performanceExport(
             ],
             ["actual_mwh", (day) => day.measured_energy_mwh],
             ["forecast_mwh", (day) => day.predicted_energy_mwh],
+            [
+                "forecast_time",
+                (day) =>
+                    day.status === "matched"
+                        ? plantTimestamp(day.issue?.issued_at, plant.timezone)
+                        : null,
+            ],
             ["forecast_difference_mwh", (day) => day.error_mwh],
             ["realtime", (day) => day.provisional_production],
         ],
@@ -235,7 +246,8 @@ export function forecastExport(
         scenario,
         file,
         fetchedAt,
-    }: { scenario: boolean; file: string; fetchedAt?: string },
+        tag,
+    }: { scenario: boolean; file: string; fetchedAt?: string; tag?: string },
 ): CsvExport {
     return table<ForecastRow>(
         plantFilename(
@@ -243,6 +255,7 @@ export function forecastExport(
             file,
             forecast.date ?? "",
             fileTime(fetchedAt, plant.timezone),
+            tag ? asciiSlug(tag) : "",
         ),
         [
             plantColumn(plant),

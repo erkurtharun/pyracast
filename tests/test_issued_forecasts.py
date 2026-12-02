@@ -4,8 +4,14 @@ from zoneinfo import ZoneInfo
 import pytest
 from pytest_django.fixtures import DjangoAssertNumQueries
 
+from pyracast.forecasts.selection import day_total
+from pyracast.plants.method_outlook import method_result
 from pyracast.plants.models import ForecastSeries, MethodIssue, MethodIssueOrigin
+from tests.support.domain import NOW
+from tests.support.invariants import stored_again
 from tests.support.method_issues import SLOT, VERSION, enroll, neutral_plant
+from tests.support.series_reads import SeriesReads, local_day
+from tests.support.series_reads import series_reads_fixture as series_reads_fixture
 from tests.support.trash_operations import sibling_plant
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -13,11 +19,93 @@ pytestmark = pytest.mark.django_db(transaction=True)
 METHOD = ForecastSeries.OPEN_BLEND_V2
 
 
+def test_issue_options_and_pick_loading_use_a_statement_each(
+    series_reads: SeriesReads,
+    monkeypatch: pytest.MonkeyPatch,
+    django_assert_num_queries: DjangoAssertNumQueries,
+) -> None:
+    from pyracast.plants.issued_forecasts import issue_options, issues_by_id
+
+    read = series_reads
+    target_dates = [local_day(offset) for offset in range(-7, 15)]
+    day = local_day(-1)
+    zone = ZoneInfo("Europe/Istanbul")
+    oldest_slot = datetime.combine(day - timedelta(days=2), time(9, 50), zone)
+    older_slot = datetime.combine(day - timedelta(days=1), time(8, 50), zone)
+    newer_slot = older_slot + timedelta(hours=1)
+    cutoff = datetime.combine(day, time(6), zone)
+    earliest = read.issue(-1, issued_at=oldest_slot, power_mw=20)
+    older = read.issue(
+        -1, slot_at=older_slot, issued_at=newer_slot + timedelta(minutes=10), power_mw=30
+    )
+    newest = read.issue(-1, issued_at=newer_slot, partial=True)
+    read.issue(-1, issued_at=cutoff, cutoff_at=cutoff)
+    read.issue(-1, issued_at=cutoff + timedelta(minutes=1))
+    read.issue(-1, issued_at=cutoff + timedelta(minutes=2), mode="free")
+    read.issue(-1, issued_at=NOW + timedelta(seconds=1))
+    read.retrospective(-1, time(11, 50))
+    live = read.issue(0, issued_at=NOW)
+    future = read.issue(1, issued_at=NOW, cutoff_at=NOW)
+    assert future.payloads is not None
+    del future.payloads["60"]["daylight"]
+    stored_again(future)
+    sibling = sibling_plant(read.system)
+    facts = enroll(read.system, sibling, monkeypatch)
+    foreign = MethodIssue.objects.create(
+        plant=sibling,
+        facts=facts,
+        configuration_id=sibling.current_configuration_id,
+        version=METHOD,
+        slot_at=live.slot_at,
+        target_date=live.target_date,
+        issued_at=live.issued_at,
+        cutoff_at=live.cutoff_at,
+        mode="paid",
+        status="issued",
+        payloads=live.payloads,
+        outage_scenarios=live.outage_scenarios,
+        steps=live.steps,
+    )
+    read.system.binding.latitude = 78
+    read.system.binding.save(update_fields=("latitude",))
+    read.plant.refresh_from_db()
+    polar_night = read.issue(-2)
+
+    with django_assert_num_queries(1):
+        options = issue_options(read.plant.pk, target_dates, known_by=NOW, today=local_day(0))
+    expected = {
+        local_day(-2): [polar_night],
+        day: [newest, older, earliest],
+        local_day(0): [live],
+        local_day(1): [future],
+    }
+    assert options.keys() == expected.keys()
+    for target, rows in expected.items():
+        assert [option.forecast_id for option in options[target]] == [row.pk for row in rows]
+        assert [option.fetched_at for option in options[target]] == [row.issued_at for row in rows]
+        assert [option.total_mwh for option in options[target]] == [
+            day_total(method_result(row, 60)[0]) for row in rows
+        ]
+    assert [option.day_ahead for option in options[day]] == [True, True, False]
+    assert options[day][0].total_mwh is None
+    assert polar_night.payloads is not None
+    assert polar_night.payloads["60"]["daylight"]["status"] == "polar_night"
+    assert options[local_day(-2)][0].total_mwh is None
+    assert options[local_day(1)][0].total_mwh == 24 * 76
+    with django_assert_num_queries(1):
+        assert issues_by_id(read.plant.pk, {newest.pk, live.pk, foreign.pk}) == {
+            newest.pk: newest,
+            live.pk: live,
+        }
+    with django_assert_num_queries(0):
+        assert issues_by_id(read.plant.pk, []) == {}
+
+
 def test_only_applicable_paid_issues_visible_before_cutoff_are_selected(
     monkeypatch: pytest.MonkeyPatch,
     django_assert_num_queries: DjangoAssertNumQueries,
 ) -> None:
-    from pyracast.plants.issued_forecasts import method_day, method_days
+    from pyracast.plants.issue_choice import chosen_days
     from pyracast.plants.models import PublishedSeries
 
     system, plant = neutral_plant(monkeypatch)
@@ -25,12 +113,12 @@ def test_only_applicable_paid_issues_visible_before_cutoff_are_selected(
     today = SLOT.astimezone(ZoneInfo(system.region.timezone)).date()
     tomorrow, other_day, missing_day = (today + timedelta(days=offset) for offset in (1, 2, 3))
     now = SLOT + timedelta(hours=5)
-    cutoff = now + timedelta(hours=1)
+    cutoff = datetime.combine(tomorrow, time(6), ZoneInfo(system.region.timezone))
     early, good, free, failed, cutoff_slot = (SLOT + timedelta(hours=offset) for offset in range(5))
     with django_assert_num_queries(1):
-        assert method_days(plant.pk, today, missing_day, now) == {}
+        assert chosen_days(plant, today, missing_day, now=now, production=lambda _: None) == {}
     with django_assert_num_queries(1):
-        assert method_day(plant.pk, today, now) is None
+        assert chosen_days(plant, today, today, now=now, production=lambda _: None) == {}
 
     PublishedSeries.objects.create(
         plant=plant,
@@ -48,7 +136,12 @@ def test_only_applicable_paid_issues_visible_before_cutoff_are_selected(
         "target_date": tomorrow,
         "cutoff_at": cutoff,
     }
-    payload: dict[str, object] = {"payloads": {}, "outage_scenarios": {}, "steps": []}
+    summary = {"complete": True, "energy_mwh": 20}
+    payload: dict[str, object] = {
+        "payloads": {"60": {**summary, "daylight": {**summary, "status": "normal"}}},
+        "outage_scenarios": {},
+        "steps": [],
+    }
     oldest = MethodIssue.objects.create(
         **data,
         **payload,
@@ -130,33 +223,34 @@ def test_only_applicable_paid_issues_visible_before_cutoff_are_selected(
         mode="paid",
         status="issued",
     )
-    with django_assert_num_queries(2):
-        days = method_days(plant.pk, today, missing_day, cutoff + timedelta(seconds=1))
+    with django_assert_num_queries(3):
+        days = chosen_days(
+            plant, today, missing_day, now=cutoff + timedelta(days=1), production=lambda _: None
+        )
         assert set(days) == {tomorrow, other_day, missing_day}
-        assert days[tomorrow].series is METHOD
         selected = days[tomorrow].issue
         assert selected == latest
         assert selected is not None
         configuration = selected.configuration
         assert configuration is not None
         assert configuration.binding.pk == system.binding.pk
-        assert days[other_day].series is METHOD
         assert days[other_day].issue == other_latest
-        assert days[missing_day].series is METHOD
         assert days[missing_day].issue is None
-    assert method_day(plant.pk, tomorrow, now) == days[tomorrow]
-    assert method_day(plant.pk, other_day, now) == days[other_day]
-    assert method_day(plant.pk, today, now) is None
-    assert method_day(plant.pk, missing_day, now) == days[missing_day]
-    with django_assert_num_queries(2):
-        earlier_days = method_days(plant.pk, today, other_day, good - timedelta(seconds=1))
+    for day in (today, tomorrow, other_day, missing_day):
+        assert chosen_days(plant, day, day, now=now, production=lambda _: None).get(
+            day
+        ) == days.get(day)
+    with django_assert_num_queries(3):
+        earlier_days = chosen_days(
+            plant, today, other_day, now=good - timedelta(seconds=1), production=lambda _: None
+        )
     assert earlier_days[tomorrow].issue == oldest
 
 
 def test_issued_days_selects_newest_visible_live_issue_per_day_in_one_query(
     monkeypatch: pytest.MonkeyPatch, django_assert_num_queries: DjangoAssertNumQueries
 ) -> None:
-    from pyracast.plants import issued_forecasts
+    from pyracast.plants.issue_choice import chosen_days
     from pyracast.plants.issued_forecasts import issued_days
     from pyracast.plants.models import PublishedSeries
     from tests.support.method_email import issue
@@ -212,7 +306,10 @@ def test_issued_days_selects_newest_visible_live_issue_per_day_in_one_query(
         actor=system.admin,
         reason="Use the method forecast",
     )
-    assert issued_forecasts.method_days(plant.pk, first, second, late_slot)[first].issue == latest
+    assert (
+        chosen_days(plant, first, second, now=late_slot, production=lambda _: None)[first].issue
+        == latest
+    )
     PublishedSeries.objects.create(
         plant=plant,
         series=ForecastSeries.SOLCAST,

@@ -4,6 +4,7 @@ from datetime import UTC, date, datetime
 from typing import Any, cast
 
 from pyracast.forecasts.faults import decoding, finite_numbers
+from pyracast.forecasts.selection import ForecastSelection
 from pyracast.plants.forecasting import (
     missing_forecast,
     stored_figure,
@@ -11,7 +12,7 @@ from pyracast.plants.forecasting import (
     stored_scenario,
 )
 from pyracast.plants.incident_forecasts import MethodDayPower, incident_scenario
-from pyracast.plants.issued_forecasts import MethodDay, issue_is_stale
+from pyracast.plants.issued_forecasts import issue_is_stale
 from pyracast.plants.models import ForecastSeries, MethodIssue, Plant, PlantConfiguration
 from pyracast.plants.numerics import PowerInterval
 from pyracast.solar import daylight_window
@@ -24,16 +25,12 @@ class Issue:
     issued_at: datetime
 
 
-def method_result(
-    issue: MethodIssue, series: ForecastSeries, resolution_minutes: int
-) -> tuple[dict[str, Any], Issue]:
+def method_result(issue: MethodIssue, resolution_minutes: int) -> tuple[dict[str, Any], Issue]:
     with decoding("method_issue", issue.pk):
-        return _issue_result(issue, series, str(resolution_minutes))
+        return _issue_result(issue, str(resolution_minutes))
 
 
-def _issue_result(
-    issue: MethodIssue, series: ForecastSeries, resolution: str
-) -> tuple[dict[str, Any], Issue]:
+def _issue_result(issue: MethodIssue, resolution: str) -> tuple[dict[str, Any], Issue]:
     payloads = cast(dict[str, object], issue.payloads)
     result = stored_result(payloads[resolution])
     finite_numbers(result)
@@ -46,24 +43,24 @@ def _issue_result(
         result["configuration"], dict
     ):
         raise TypeError("Stored issue has an invalid model version or configuration.")
-    return result, Issue(series, issue.slot_at, issue.issued_at)
+    return result, Issue(ForecastSeries(issue.version), issue.slot_at, issue.issued_at)
 
 
 def method_outlook(
     plant: Plant,
-    day: MethodDay,
+    issue: MethodIssue | None,
     target_date: date,
     resolution_minutes: int,
     now: datetime,
     *,
     past: bool,
+    selection: ForecastSelection | None,
 ) -> dict[str, Any]:
-    issue = day.issue
     if issue is None:
         return missing_forecast(plant, target_date, now) | {"selection": None, "issue": None}
     resolution = str(resolution_minutes)
     with decoding("method_issue", issue.pk):
-        stored, public_issue = _issue_result(issue, day.series, resolution)
+        stored, public_issue = _issue_result(issue, resolution)
         scenario = _frozen_scenario(issue.outage_scenarios, resolution) if past else None
         steps = None if past else _issue_steps(issue.steps)
     result = deepcopy(stored)
@@ -94,7 +91,7 @@ def method_outlook(
         "unavailable_reason": None,
         "result": result,
         "regional_irradiance": None,
-        "selection": None,
+        "selection": selection,
         "issue": public_issue,
         "outage_scenario": scenario,
     }

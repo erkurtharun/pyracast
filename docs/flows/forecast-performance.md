@@ -43,7 +43,7 @@ sequenceDiagram
         else "range accepted"
             O->>DB: "current configuration, production of the range, one selection"
             alt "forecast"
-                O->>DB: "the series of the range and eligible method issues"
+                O->>DB: "series, eligible summaries and Best forecast picks for the range"
                 opt "range contains dates on Solcast"
                     O->>DB: "saved forecasts from first to last Solcast day, one read"
                 end
@@ -99,10 +99,11 @@ sequenceDiagram
 
 - The request reads domain data in a repeatable-read, read-only transaction without row locks. One `now` pins every "known by" filter. Past days are counted from the plant's day in its region's zone (`plants.production.plant_today`), as in the forecast read; each day's production bounds and daylight use the current binding's zone (the region's without a configuration), which the answer names as `timezone`. Without dates the range is the 30 days ending yesterday.
 - Actual production is the day total of `plants.production.native_production_days` (`MEASUREMENT_POLICY`), read once for the range: null unless every daylight window is covered (the whole day on a polar night), so a missing day never becomes a zero error while a day of zero production is compared. `provisional_production` marks a day that rests on an EPİAŞ real-time hour.
-- The figure is the complete daylight total shown at 60 minutes (`forecast_choice.day_total`). Forecast days on Solcast use Best forecast and days on a method series use the published issue from `plants.issued_forecasts.method_days`. Satellite figures use `plants.satellite_data`. A method day lacking an eligible issue has `forecast_not_available`. A damaged method payload or one without a complete total has `invalid_forecast_data`.
+- The figure is the complete daylight total shown at 60 minutes (`forecasts.selection.day_total`). Forecast days use Best forecast. On a method day `plants.issue_choice.chosen_days` selects it from the eligible issues and the day carries the scored `issue`. Satellite figures use `plants.satellite_data`. A method day without an eligible issue has `forecast_not_available`. A damaged chosen payload or one without a comparable total has `invalid_forecast_data`.
 - A day is `matched` when both totals exist; `error_mwh` is figure minus actual. `relative_error` is the sum of absolute daily errors over the actual production of the matched days (null when that is zero); `daily_mae_mwh` and `daily_bias_mwh` are the mean absolute and mean signed daily error. `forecast_id` and `calibration_id` name what the figure came from.
 - A figure source is a saved forecast with its calibration ID, an issue, or a satellite figure with its calibration ID. A method figure carries `issue` and null `forecast_id` and `calibration_id`.
-- `production_comparison` uses up to six queries for forecasts on Solcast and up to seven for a range containing method days. Publication takes one query and eligible issues take one query for the whole range. Satellite takes up to ten queries. The calibration identity evidence is scoped to its pinned IDs, configuration, source kinds and the plant's EPİAŞ connection.
+- `production_comparison` uses up to six queries for forecasts on Solcast and up to eight for a range on the method. Publication, eligible issue summaries and picked issues each take at most one query for the range. Satellite takes up to ten queries. The calibration identity evidence is scoped to its pinned IDs, configuration, source kinds and the plant's EPİAŞ connection.
+- The screen shows "Best forecast" beside the accuracy figures when a matched day carries an issue. The comparison CSV includes that day's issue time.
 - The frontend sends no dates on the first load and the form's dates afterwards. Results are cached per request, so resubmitting an unchanged form does not refetch. Loading shows a status line.
 
 ## Tests
