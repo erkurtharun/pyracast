@@ -5,7 +5,7 @@ import type { Plant, PlantScope, Site } from "@/lib/api";
 import { api } from "@/lib/api/client";
 import { ApiError } from "@/lib/api/errors";
 import { plantExport } from "@/lib/exports";
-import type { PlantAddress, PlantView } from "@/lib/routes";
+import { routes, type PlantAddress, type PlantView } from "@/lib/routes";
 import {
     PlantConfigurationFields,
     configurationInput,
@@ -106,7 +106,19 @@ export function SettingsSection({
                 ) : view === "collection" ? (
                     <CollectionSchedule scope={scope} region={region} />
                 ) : (
-                    <Reminders scope={scope} region={region} />
+                    <Reminders
+                        scope={scope}
+                        region={region}
+                        updateTimes={{
+                            href: routes.plant(
+                                scope.tenant_id,
+                                scope.region_id,
+                                "settings",
+                                { view: "collection" },
+                            ),
+                            open: () => show({ view: "collection" }),
+                        }}
+                    />
                 )}
             </fieldset>
             {canManage && view === "configuration" && (

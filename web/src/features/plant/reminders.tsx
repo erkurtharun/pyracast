@@ -28,7 +28,12 @@ import {
     type Outcome,
     type Panel,
 } from "./reminder-draft";
-import { ReminderFields, rowsOf, type Change } from "./reminder-fields";
+import {
+    ReminderFields,
+    rowsOf,
+    type Change,
+    type UpdateTimesLink,
+} from "./reminder-fields";
 import { ReminderOutcome } from "./reminder-line";
 import styles from "./reminders.module.css";
 type Delivery = Answer["deliveries"][number];
@@ -93,6 +98,7 @@ function ReminderView({ answer, region }: { answer: Answer; region: Region }) {
 type ReminderProps = {
     scope: RegionScope;
     region: Region;
+    updateTimes: UpdateTimesLink;
 };
 
 export function Reminders(props: ReminderProps) {
@@ -229,7 +235,7 @@ function OutcomeLine({
     );
 }
 
-function ReminderSettings({ scope, region }: ReminderProps) {
+function ReminderSettings({ scope, region, updateTimes }: ReminderProps) {
     const t = useTranslations("Reminders");
     const headingId = useId();
     const resource = useApiQuery(PATH, { path: scope });
@@ -350,6 +356,7 @@ function ReminderSettings({ scope, region }: ReminderProps) {
                             desk={desk}
                             scope={scope}
                             region={region}
+                            updateTimes={updateTimes}
                         />
                     )}
                 </Resource>
@@ -370,6 +377,7 @@ function ReminderPanel({
     desk,
     scope,
     region,
+    updateTimes,
 }: ReminderProps & { answer: Answer; desk: Desk }) {
     const t = useTranslations("Reminders");
     const addresses = useCanManageWorkspace() ? answer.addresses : null;
@@ -392,6 +400,7 @@ function ReminderPanel({
                     desk={desk}
                     scope={scope}
                     region={region}
+                    updateTimes={updateTimes}
                 />
             ) : (
                 <ReminderView answer={answer} region={region} />

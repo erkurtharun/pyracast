@@ -8,11 +8,13 @@ export function AppLink({
     className,
     label,
     children,
+    onNavigate,
 }: {
     href: string;
     className?: string;
     label?: string;
     children: ReactNode;
+    onNavigate?: () => void;
 }) {
     const navigate = useNavigate();
     return (
@@ -31,7 +33,8 @@ export function AppLink({
                 )
                     return;
                 event.preventDefault();
-                navigate(href);
+                if (onNavigate) onNavigate();
+                else navigate(href);
             }}
         >
             {children}

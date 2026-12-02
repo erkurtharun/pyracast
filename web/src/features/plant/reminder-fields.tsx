@@ -23,14 +23,16 @@ export type Change = {
 
 const CLOCK = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
 
+export type UpdateTimesLink = { href: string; open: () => void };
+
 function UpdateLine({
     id,
     update,
-    href,
+    updateTimes,
 }: {
     id: string;
     update: SentUpdate;
-    href: string | undefined;
+    updateTimes: UpdateTimesLink | undefined;
 }) {
     const t = useTranslations("Reminders");
     const text =
@@ -47,8 +49,12 @@ function UpdateLine({
             <p className="field-hint reminder-update-line" id={id}>
                 {text}
             </p>
-            {href && (
-                <AppLink href={href} className="reminder-update-link">
+            {updateTimes && (
+                <AppLink
+                    href={updateTimes.href}
+                    className="reminder-update-link"
+                    onNavigate={updateTimes.open}
+                >
                     {t("editUpdateTimes")}
                 </AppLink>
             )}
@@ -61,13 +67,13 @@ function DeliveryTimes({
     limit,
     change,
     forecastUpdates,
-    updateTimesHref,
+    updateTimes,
 }: {
     rows: Row[];
     limit: number;
     change: Change["times"];
     forecastUpdates: Answer["forecast_updates"];
-    updateTimesHref: string | undefined;
+    updateTimes: UpdateTimesLink | undefined;
 }) {
     const t = useTranslations("Reminders");
     const { prefix, focusRow } = useRowFocus(rows);
@@ -77,7 +83,7 @@ function DeliveryTimes({
             : null,
     );
     const firstGap =
-        updateTimesHref && forecastUpdates?.editable
+        updateTimes && forecastUpdates?.editable
             ? updates.findIndex(
                   (update) => update !== null && update.day !== "same",
               )
@@ -140,10 +146,8 @@ function DeliveryTimes({
                             <UpdateLine
                                 id={lineId}
                                 update={update}
-                                href={
-                                    index === firstGap
-                                        ? updateTimesHref
-                                        : undefined
+                                updateTimes={
+                                    index === firstGap ? updateTimes : undefined
                                 }
                             />
                         )}
@@ -172,14 +176,14 @@ export function ReminderFields({
     region,
     fields,
     change,
-    updateTimesHref,
+    updateTimes,
     children,
 }: {
     answer: Answer;
     region: Region;
     fields: Fields;
     change: Change;
-    updateTimesHref?: string;
+    updateTimes?: UpdateTimesLink;
     children: ReactNode;
 }) {
     const t = useTranslations("Reminders");
@@ -201,7 +205,7 @@ export function ReminderFields({
                 forecastUpdates={
                     fields.enabled ? answer.forecast_updates : null
                 }
-                updateTimesHref={updateTimesHref}
+                updateTimes={updateTimes}
             />
             {children}
             <Select

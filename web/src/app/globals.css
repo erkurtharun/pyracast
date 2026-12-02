@@ -749,6 +749,9 @@ main#main {
     max-width: 100%;
     min-height: 44px;
 }
+.reminder-update-link:focus-visible {
+    outline-offset: -3px;
+}
 .recipient-count {
     position: absolute;
     top: -20px;

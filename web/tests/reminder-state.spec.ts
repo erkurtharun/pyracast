@@ -122,7 +122,10 @@ async function reminders(
                 workspace_member_count: 0,
                 recipient_limit_exceeded: false,
                 times: ["08:00"],
-                forecast_updates: { times: ["16:00"], editable: true },
+                forecast_updates:
+                    state === "waiting_for_approval"
+                        ? null
+                        : { times: ["16:00"], editable: true },
                 daily_reminder_limit: 10,
                 deliveries,
             },
@@ -259,6 +262,18 @@ for (const state of schema.components.schemas.ReminderStateEnum.enum) {
                 await expect(
                     panel.getByText(/Write to Pyracast|Pyracast'e yazın/i),
                 ).toHaveCount(0);
+                if (state === "waiting_for_approval") {
+                    await expect(
+                        panel.getByText(
+                            /^(Forecast from the .* update|No forecast updates scheduled|Not sent: over the daily limit|(?:Önceki günün )?\d{2}:\d{2} güncellemesindeki tahmin|Planlanmış tahmin güncellemesi yok|Gönderilmez: günlük sınırın üstünde)$/,
+                        ),
+                    ).toHaveCount(0);
+                    await expect(
+                        panel.getByRole("link", {
+                            name: /^(Edit update times|Güncelleme saatlerini düzenle)$/,
+                        }),
+                    ).toHaveCount(0);
+                }
             });
         }
     }

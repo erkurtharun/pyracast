@@ -20,6 +20,20 @@ const sendTime = (page: Page, index = 1) =>
 const editTimes = (page: Page) => page.getByRole("link", { name: linkText });
 const setting = `/app/w/1/plants/${region.id}/settings/`;
 
+function collectionAnswer(times: string[]) {
+    return {
+        enabled: true,
+        times,
+        timezone: region.timezone,
+        effective_from: "2026-11-01T00:00:00Z",
+        last_success_at: null,
+        next_collection_at: null,
+        state: "collecting",
+        inactive_reason: null,
+        max_forecast_times: 9,
+    };
+}
+
 async function open(
     page: Page,
     options: ReminderOptions,
@@ -70,6 +84,25 @@ test("the administrator sees a forecast below each time on a phone", async ({
     await expect(sendTime(page, 3)).toHaveAccessibleDescription(
         "Forecast from the previous day's 09:50 update",
     );
+    await expect(sendTime(page, 3)).toHaveValue("08:00");
+    const firstGap = page
+        .locator(".reminder-send-time")
+        .filter({ has: sendTime(page, 3) });
+    const gapLink = firstGap.getByRole("link", { name: linkText });
+    await expect(gapLink).toBeVisible();
+    const gapLineBox = (await firstGap
+        .getByText("Forecast from the previous day's 09:50 update", {
+            exact: true,
+        })
+        .boundingBox())!;
+    const gapLinkBox = (await gapLink.boundingBox())!;
+    const followingInputBox = (await sendTime(page, 4).boundingBox())!;
+    expect(gapLinkBox.y).toBeGreaterThanOrEqual(
+        gapLineBox.y + gapLineBox.height,
+    );
+    expect(gapLinkBox.y + gapLinkBox.height).toBeLessThanOrEqual(
+        followingInputBox.y,
+    );
     const inputBox = (await input.boundingBox())!;
     const removeBox = (await remove.boundingBox())!;
     const lineBox = (await line.boundingBox())!;
@@ -86,6 +119,36 @@ test("the administrator sees a forecast below each time on a phone", async ({
             await page.evaluate(() => document.documentElement.scrollWidth),
         ).toBe(width);
     }
+});
+
+test("keyboard focus on the edit link clears the forecast line on a phone", async ({
+    page,
+}) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await open(page, { times: ["09:00", "10:00"] });
+    const link = editTimes(page);
+    await page.getByRole("button", { name: "Remove send time 1" }).focus();
+    await page.keyboard.press("Tab");
+    await expect(link).toBeFocused();
+    const ring = await link.evaluate((element) => {
+        const style = getComputedStyle(element);
+        const width = Number.parseFloat(style.outlineWidth);
+        return {
+            style: style.outlineStyle,
+            width,
+            top:
+                element.getBoundingClientRect().top -
+                width -
+                Number.parseFloat(style.outlineOffset),
+        };
+    });
+    const lineBottom = await page
+        .getByText(previous, { exact: true })
+        .first()
+        .evaluate((element) => element.getBoundingClientRect().bottom);
+    expect(ring.style).toBe("solid");
+    expect(ring.width).toBeGreaterThan(0);
+    expect(ring.top).toBeGreaterThanOrEqual(lineBottom);
 });
 
 test("a workspace member sees the Turkish forecast lines without an edit link", async ({
@@ -160,6 +223,45 @@ test("settings without a currently approved binding show no forecast line", asyn
     await expect(editTimes(page)).toHaveCount(0);
 });
 
+test("the email form becomes inert while the edit link opens update times", async ({
+    page,
+}) => {
+    await open(page, { times: ["09:00"] });
+    await page.route("**/collection-schedule/", (route) =>
+        route.fulfill({ json: collectionAnswer(["16:00"]) }),
+    );
+    const input = sendTime(page);
+    const settings = page.locator("fieldset").filter({
+        has: page.locator("section").filter({ has: input }),
+    });
+    await expect(input).toBeEnabled();
+    await expect(editTimes(page)).toHaveAttribute(
+        "href",
+        `${setting}?view=collection`,
+    );
+    const requested = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    await page.route(/\/settings\/\?view=collection(?:&|$)/, async (route) => {
+        if (route.request().headers()["rsc"]) {
+            requested.resolve();
+            await release.promise;
+        }
+        await route.continue();
+    });
+    try {
+        await editTimes(page).click();
+        await requested.promise;
+        await expect(settings).toHaveAttribute("inert", "");
+        await expect(input).toBeDisabled();
+    } finally {
+        release.resolve();
+    }
+    await expect(page).toHaveURL(/\?view=collection$/);
+    await expect(
+        page.getByLabel("Update time 1", { exact: true }),
+    ).toBeVisible();
+});
+
 test("the edit link opens update times and the saved update is shown on return", async ({
     page,
 }) => {
@@ -173,19 +275,7 @@ test("the edit link opens update times and the saved update is shown on return",
                 times: forecastUpdates.times,
             });
         }
-        await route.fulfill({
-            json: {
-                enabled: true,
-                times: forecastUpdates.times,
-                timezone: region.timezone,
-                effective_from: "2026-11-01T00:00:00Z",
-                last_success_at: null,
-                next_collection_at: null,
-                state: "collecting",
-                inactive_reason: null,
-                max_forecast_times: 9,
-            },
-        });
+        await route.fulfill({ json: collectionAnswer(forecastUpdates.times) });
     });
     await expect(page.getByText(previous, { exact: true })).toBeVisible();
     await editTimes(page).click();

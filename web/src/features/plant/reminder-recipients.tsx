@@ -12,7 +12,6 @@ import { flushSync } from "react-dom";
 import type { Region, RegionScope } from "@/lib/api";
 import { api } from "@/lib/api/client";
 import { ApiError, DisplayError, answerLost } from "@/lib/api/errors";
-import { routes } from "@/lib/routes";
 import { ActionForm, CheckboxField, useErrorMessage } from "@/ui/form";
 import { Notice } from "@/ui/ui";
 import {
@@ -36,7 +35,11 @@ import {
     type Previewed,
     type Role,
 } from "./reminder-draft";
-import { ReminderFields, type Row } from "./reminder-fields";
+import {
+    ReminderFields,
+    type Row,
+    type UpdateTimesLink,
+} from "./reminder-fields";
 import styles from "./reminder-recipients.module.css";
 import { useRowFocus } from "./row-focus";
 
@@ -569,12 +572,14 @@ export function ReminderEditor({
     desk,
     scope,
     region,
+    updateTimes,
 }: {
     answer: Answer;
     addresses: Addresses;
     desk: Desk;
     scope: RegionScope;
     region: Region;
+    updateTimes: UpdateTimesLink;
 }) {
     const t = useTranslations("Reminders");
     const errorMessage = useErrorMessage();
@@ -710,12 +715,7 @@ export function ReminderEditor({
                         answer={answer}
                         region={region}
                         fields={form}
-                        updateTimesHref={routes.plant(
-                            scope.tenant_id,
-                            scope.region_id,
-                            "settings",
-                            { view: "collection" },
-                        )}
+                        updateTimes={updateTimes}
                         change={{
                             enabled: (enabled) =>
                                 update((now) => ({ ...now, enabled })),
