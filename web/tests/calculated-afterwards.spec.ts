@@ -174,11 +174,19 @@ test("full-day half-hour estimate bars fit their columns on phones", async ({
     const bars = chart.locator(".chart-column > .positive");
     await expect(chart.locator(".chart-column")).toHaveCount(48);
     await expect(bars).toHaveCount(24);
-    expect(
-        await bars.evaluateAll((elements) =>
-            Math.min(...elements.map((bar) => bar.clientWidth)),
+    const minimumInteriorWidth = await bars.evaluateAll((elements) =>
+        Math.min(
+            ...elements.map((bar) => {
+                const style = getComputedStyle(bar);
+                return (
+                    bar.getBoundingClientRect().width -
+                    parseFloat(style.borderLeftWidth) -
+                    parseFloat(style.borderRightWidth)
+                );
+            }),
         ),
-    ).toBeGreaterThanOrEqual(1);
+    );
+    expect(minimumInteriorWidth).toBeGreaterThanOrEqual(1);
 
     await page.setViewportSize({ width: 320, height: 844 });
     expect(
