@@ -36,12 +36,14 @@ export function ForecastPerformance({
     address,
     show,
     replaceCurrent,
+    navigationPending,
 }: {
     scope: PlantScope;
     timezone: string;
     address: PlantAddress;
     show: (next: PlantAddress) => void;
     replaceCurrent: (next: PlantAddress) => boolean;
+    navigationPending: boolean;
 }) {
     const t = useTranslations("ForecastPerformance");
     const choice = useTranslations("DataSource");
@@ -100,8 +102,8 @@ export function ForecastPerformance({
             replaceCurrent({ time: undefined });
     });
     useEffect(() => {
-        reset();
-    }, [first, last, time, rangeRefused, timeRefused]);
+        if (!navigationPending) reset();
+    }, [first, last, time, rangeRefused, timeRefused, navigationPending]);
     const matched = data?.days.filter((day) => day.status === "matched") ?? [];
     const closest =
         data?.forecast_time == null &&

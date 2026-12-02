@@ -526,10 +526,15 @@ forecast screen uses (`manual-over-settlement-over-provisional-hour-v2`, complet
 coverage required; a day resting on real-time readings is marked), and each day's figure is the
 one the forecast screen shows for that day and source, at 60 minutes:
 
-- `forecast` in Automatic scores the Forecast screen's pick for each day, including days with a saved
-  forecast outside the method series. The day-ahead rule picks the option closest to measured production
-  from the previous day's updates, with the Forecast screen's fallback when none qualifies.
-  Best forecast is a Forecast screen choice only.
+- `forecast` in Automatic scores the Forecast screen's pick for each day. For saved forecasts outside
+  the method series, it picks the total closest to measured production among forecasts fetched since
+  the previous day's sunrise, excluding approval-job fetches from that comparison. The later fetch
+  wins a tie. If no eligible total can be compared, it takes the latest readable day-ahead forecast,
+  or the newest readable saved forecast if there is no day-ahead option. A day without a saved forecast
+  is `forecast_not_available`. If all saved forecasts are unreadable or the pick has no complete
+  daylight total, the day is `invalid_forecast_data`.
+- For method days, Automatic takes the day-ahead issue closest to measured production, else the latest
+  day-ahead issue, else the newest offered issue. Best forecast is a Forecast screen choice only.
 - At a chosen update time, `forecast` scores only eligible method issues at that time in the plant's
   region zone. A day without one is `no_forecast_at_time`. A complete daylight total supplies the
   unadjusted comparison figure, and an unreadable past issue or frozen outage scenario makes that day

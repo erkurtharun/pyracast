@@ -628,6 +628,7 @@ export function daysAnswer(total = 1.5, date = "2026-11-11") {
         plant_id: plantKey.plant,
         name: "East array",
         today: "2026-11-10",
+        timezone: "Europe/Istanbul",
         forecast: [
             {
                 date,

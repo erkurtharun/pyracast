@@ -278,78 +278,92 @@ test("invalid drafts stay in the form and a refused address restores the default
     expect(requests.at(-1)?.toString()).toBe("");
 });
 
-test("a late refusal leaves the newer pending comparison time in the address", async ({
-    page,
-}) => {
-    await page.clock.setFixedTime(new Date("2026-11-12T12:00:00Z"));
-    await mockApi(page);
-    const earlierRead = Promise.withResolvers<void>();
-    const releaseRefusal = Promise.withResolvers<void>();
-    const newerNavigation = Promise.withResolvers<void>();
-    const releaseNavigation = Promise.withResolvers<void>();
-    const unexpected: string[] = [];
-    const message = "Choose one of this range's forecast times.";
-    await page.route(
-        (url) =>
-            url.pathname.endsWith("/production/") &&
-            url.searchParams.has("_rsc"),
-        async (route) => {
-            const url = new URL(route.request().url());
-            if (url.searchParams.get("time") === "08:50") {
-                newerNavigation.resolve();
-                await releaseNavigation.promise;
-            } else if (!url.searchParams.has("time")) {
-                unexpected.push(url.search);
-                await releaseNavigation.promise;
+for (const returnToRefused of [false, true]) {
+    test(
+        returnToRefused
+            ? "a refusal clears the displayed time after navigation returns to it"
+            : "a late refusal leaves the newer pending comparison time in the address",
+        async ({ page }) => {
+            await page.clock.setFixedTime(new Date("2026-11-12T12:00:00Z"));
+            await mockApi(page);
+            const earlierRead = Promise.withResolvers<void>();
+            const releaseRefusal = Promise.withResolvers<void>();
+            const newerNavigation = Promise.withResolvers<void>();
+            const releaseNavigation = Promise.withResolvers<void>();
+            const unexpected: string[] = [];
+            const message = "Choose one of this range's forecast times.";
+            await page.route(
+                (url) =>
+                    url.pathname.endsWith("/production/") &&
+                    url.searchParams.has("_rsc"),
+                async (route) => {
+                    const url = new URL(route.request().url());
+                    if (url.searchParams.get("time") === "08:50") {
+                        newerNavigation.resolve();
+                        await releaseNavigation.promise;
+                    } else if (
+                        !returnToRefused &&
+                        !url.searchParams.has("time")
+                    ) {
+                        unexpected.push(url.search);
+                        await releaseNavigation.promise;
+                    }
+                    return route.fallback();
+                },
+            );
+            await page.route("**/plants/21/performance/**", async (route) => {
+                const time = new URL(route.request().url()).searchParams.get(
+                    "forecast_time",
+                );
+                if (time === "09:50") {
+                    earlierRead.resolve();
+                    await releaseRefusal.promise;
+                    return route.fulfill({
+                        status: 400,
+                        json: {
+                            code: "invalid_request",
+                            message,
+                            fields: { forecast_time: message },
+                        },
+                    });
+                }
+                return route.fulfill({
+                    json: {
+                        ...methodComparison(),
+                        forecast_times: ["09:50", "08:50"],
+                        forecast_time: time,
+                    },
+                });
+            });
+            await page.goto(address + range);
+            const time = page.getByLabel("Forecast time", { exact: true });
+            try {
+                await time.selectOption("09:50");
+                await earlierRead.promise;
+                await time.selectOption("08:50");
+                await newerNavigation.promise;
+                await expect(
+                    page.getByRole("navigation", { name: "Plant sections" }),
+                ).toHaveAttribute("aria-busy", "true");
+                await expect(page).toHaveURL(/time=09%3A50$/);
+                releaseRefusal.resolve();
+                await expect(
+                    page.getByRole("alert").filter({ hasText: message }),
+                ).toBeVisible();
+                if (returnToRefused) {
+                    await expect(page).toHaveURL(/time=09%3A50$/);
+                    await time.selectOption("09:50");
+                }
+            } finally {
+                releaseRefusal.resolve();
+                releaseNavigation.resolve();
             }
-            return route.fallback();
+            await expect(page).toHaveURL(
+                returnToRefused ? /&end=2026-11-11$/ : /time=08%3A50$/,
+            );
+            await expect(time).toHaveValue(returnToRefused ? "" : "08:50");
+            await expect(page.getByRole("table")).toBeVisible();
+            expect(unexpected).toEqual([]);
         },
     );
-    await page.route("**/plants/21/performance/**", async (route) => {
-        const time = new URL(route.request().url()).searchParams.get(
-            "forecast_time",
-        );
-        if (time === "09:50") {
-            earlierRead.resolve();
-            await releaseRefusal.promise;
-            return route.fulfill({
-                status: 400,
-                json: {
-                    code: "invalid_request",
-                    message,
-                    fields: { forecast_time: message },
-                },
-            });
-        }
-        return route.fulfill({
-            json: {
-                ...methodComparison(),
-                forecast_times: ["09:50", "08:50"],
-                forecast_time: time,
-            },
-        });
-    });
-    await page.goto(address + range);
-    const time = page.getByLabel("Forecast time", { exact: true });
-    try {
-        await time.selectOption("09:50");
-        await earlierRead.promise;
-        await time.selectOption("08:50");
-        await newerNavigation.promise;
-        await expect(
-            page.getByRole("navigation", { name: "Plant sections" }),
-        ).toHaveAttribute("aria-busy", "true");
-        await expect(page).toHaveURL(/time=09%3A50$/);
-        releaseRefusal.resolve();
-        await expect(
-            page.getByRole("alert").filter({ hasText: message }),
-        ).toBeVisible();
-    } finally {
-        releaseRefusal.resolve();
-        releaseNavigation.resolve();
-    }
-    await expect(page).toHaveURL(/time=08%3A50$/);
-    await expect(time).toHaveValue("08:50");
-    await expect(page.getByRole("table")).toBeVisible();
-    expect(unexpected).toEqual([]);
-});
+}

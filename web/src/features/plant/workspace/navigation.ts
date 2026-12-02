@@ -1,5 +1,5 @@
 "use client";
-import { startTransition, useOptimistic } from "react";
+import { useOptimistic, useTransition } from "react";
 import type { PlantScope } from "@/lib/api";
 import { replaceAddress, useNavigate } from "@/lib/leave-guard";
 import {
@@ -17,6 +17,7 @@ export function usePlantNavigation(
     address: PlantAddress,
 ) {
     const go = useNavigate();
+    const [navigationPending, startTransition] = useTransition();
     const href = (section: PlantSection, next: PlantAddress) =>
         routes.plant(scope.tenant_id, scope.region_id, section, next);
     // Lives as long as the router transition: a committed, superseded, restored or failed
@@ -44,13 +45,14 @@ export function usePlantNavigation(
     return {
         base,
         navigating,
+        navigationPending,
         leaving,
         selectTab: (next: PlantSection) =>
             navigate(next, next === tab ? base : {}, "push"),
         show: (next: PlantAddress) =>
             navigate(tab, { ...base, ...next }, "replace"),
         replaceCurrent: (next: PlantAddress) => {
-            if (navigating) return false;
+            if (navigationPending) return false;
             navigate(tab, { ...address, ...next }, "replace");
             return true;
         },

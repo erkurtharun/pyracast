@@ -29,6 +29,7 @@ export function ProductionSection({
     leaving,
     show,
     replaceCurrent,
+    navigationPending,
     keep,
     onSaved,
 }: {
@@ -41,6 +42,7 @@ export function ProductionSection({
     leaving: boolean;
     show: (next: PlantAddress) => void;
     replaceCurrent: (next: PlantAddress) => boolean;
+    navigationPending: boolean;
     keep: (next: PlantAddress) => void;
     onSaved: () => Promise<unknown>;
 }) {
@@ -88,6 +90,7 @@ export function ProductionSection({
                         address={address}
                         show={show}
                         replaceCurrent={replaceCurrent}
+                        navigationPending={navigationPending}
                     />
                 ) : (
                     <ProductionHistory

@@ -4,6 +4,7 @@ import { useEffect, useEffectEvent, useState } from "react";
 import type { PlantScope } from "@/lib/api";
 import { cadence } from "@/lib/api/query";
 import type { PlantAddress } from "@/lib/routes";
+import type { components } from "@/lib/schema";
 import { clampDate, dateBounds } from "@/features/forecast/date-bounds";
 import { ForecastTimeControl } from "@/features/forecast/forecast-time";
 import { plantDay } from "@/lib/format/time";
@@ -17,6 +18,11 @@ import {
 } from "./forecast-reading";
 
 type ForecastResolution = "30" | "60";
+type ChosenUpdate = { date: string; id: number; at: string };
+
+function optionTime(option: components["schemas"]["ForecastOptionOutput"]) {
+    return option.slot_at ?? option.fetched_at;
+}
 
 export function ForecastSection({
     scope,
@@ -28,6 +34,7 @@ export function ForecastSection({
     forecast,
     show,
     replaceCurrent,
+    navigationPending,
 }: {
     scope: PlantScope;
     timezone: string;
@@ -38,6 +45,7 @@ export function ForecastSection({
     forecast: PlantAddress["forecast"];
     show: (next: PlantAddress) => void;
     replaceCurrent: (next: PlantAddress) => boolean;
+    navigationPending: boolean;
 }) {
     const t = useTranslations("PlantWorkspace");
     const choice = useTranslations("DataSource");
@@ -67,37 +75,80 @@ export function ForecastSection({
     );
     const answer = shown.data ?? automatic.data;
     const options = answer?.selection?.options;
+    const offered = shown.data?.selection?.options.find(
+        (option) => option.forecast_id === forecastId,
+    );
+    const [selected, setSelected] = useState<{
+        confirmed?: ChosenUpdate;
+        picked?: ChosenUpdate;
+    }>({});
+    const confirmed =
+        [selected.confirmed, selected.picked].find(
+            (update) => update?.date === date && update.id === forecastId,
+        ) ??
+        (offered && {
+            date,
+            id: offered.forecast_id,
+            at: optionTime(offered),
+        });
+    const picked =
+        navigationPending && selected.picked !== confirmed
+            ? selected.picked
+            : undefined;
+    if (selected.confirmed !== confirmed || selected.picked !== picked)
+        setSelected({ confirmed, picked });
+    const timeChanged =
+        forecastId !== undefined &&
+        shown.data !== undefined &&
+        (!offered || confirmed?.at !== optionTime(offered));
     const forgetChoice =
         forecast !== undefined &&
         (refused ||
+            timeChanged ||
             (forecast === "best" && !offersBest) ||
             ((shown.data !== undefined ||
                 (recovering && automatic.data !== undefined)) &&
                 (options?.length ?? 0) < 2));
     const chooseAutomatic = useEffectEvent(() => {
-        if (replaceCurrent({ forecast: undefined }) && refused)
+        if (replaceCurrent({ forecast: undefined }) && (refused || timeChanged))
             automatic.discard();
     });
     useEffect(() => {
-        if (forgetChoice) chooseAutomatic();
-    }, [date, forecast, forgetChoice]);
+        if (!navigationPending && forgetChoice) chooseAutomatic();
+    }, [date, forecast, forgetChoice, navigationPending]);
     const [lastOptions, setLastOptions] = useState({ date, options });
     if (
         answer &&
+        !timeChanged &&
         (lastOptions.date !== date || lastOptions.options !== options)
     ) {
         setLastOptions({ date, options });
     }
     const times =
-        (answer || lastOptions.date !== date ? options : lastOptions.options) ??
-        [];
+        ((!answer || timeChanged) && lastOptions.date === date
+            ? lastOptions.options
+            : options) ?? [];
     const choices = [
         ...(offersBest ? [{ value: "best", label: choice("best") }] : []),
         ...times.map((option) => ({
             value: String(option.forecast_id),
-            label: format.time(option.slot_at ?? option.fetched_at, timezone),
+            label: format.time(optionTime(option), timezone),
         })),
     ];
+    function chooseTime(value: string) {
+        const next =
+            value === "best" ? value : value ? Number(value) : undefined;
+        const option = times.find((time) => time.forecast_id === next);
+        setSelected({
+            confirmed,
+            picked: option && {
+                date,
+                id: option.forecast_id,
+                at: optionTime(option),
+            },
+        });
+        show({ date, forecast: next });
+    }
     return (
         <>
             <div className="forecast-controls plant-forecast-controls">
@@ -137,17 +188,7 @@ export function ForecastSection({
                                 ? undefined
                                 : String(forecast)
                         }
-                        onChoose={(next) =>
-                            show({
-                                date,
-                                forecast:
-                                    next === "best"
-                                        ? next
-                                        : next
-                                          ? Number(next)
-                                          : undefined,
-                            })
-                        }
+                        onChoose={chooseTime}
                     />
                 )}
             </div>
@@ -161,7 +202,13 @@ export function ForecastSection({
             ) : (
                 <PlantForecast
                     key={`${date}-${resolution}-${forecastId}-${best}-${configurationId}`}
-                    resource={forgetChoice ? undefined : shown}
+                    resource={
+                        refused && navigationPending
+                            ? { ...shown, data: undefined }
+                            : forgetChoice
+                              ? undefined
+                              : shown
+                    }
                 />
             )}
         </>

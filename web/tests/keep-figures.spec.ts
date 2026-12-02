@@ -364,13 +364,7 @@ test("a person who opens a workspace has its plant and figures kept without any 
 }) => {
     await supplyRegistration(page);
     const account = await signedIn(page);
-    const today = "2026-11-10";
-    const timezone = "Europe/Istanbul";
-    const requests = await serveDays(page, () => ({
-        ...daysAnswer(),
-        today,
-        timezone,
-    }));
+    const requests = await serveDays(page);
     await page.goto("/app/w/1/");
     await expect(plants(page)).toBeVisible();
     await expect
@@ -396,8 +390,8 @@ test("a person who opens a workspace has its plant and figures kept without any 
             name: "East array",
             workspace: "Sunfield Energy",
             openedAt: null,
-            readOn: today,
-            timezone,
+            readOn: "2026-11-10",
+            timezone: "Europe/Istanbul",
         }),
     ]);
     await expectNoRemovedTexts(page);

@@ -172,6 +172,7 @@ export function PlantWorkspace({
                                 forecast={address.forecast}
                                 show={navigation.show}
                                 replaceCurrent={navigation.replaceCurrent}
+                                navigationPending={navigation.navigationPending}
                             />
                         )
                     ) : tab === "outages" ? (
@@ -209,6 +210,7 @@ export function PlantWorkspace({
                             show={navigation.show}
                             keep={navigation.keep}
                             replaceCurrent={navigation.replaceCurrent}
+                            navigationPending={navigation.navigationPending}
                             onSaved={changed}
                         />
                     )}

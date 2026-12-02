@@ -556,74 +556,89 @@ for (const choice of ["best", "12"]) {
     });
 }
 
-test("a late refusal leaves the newer pending forecast in the address", async ({
-    page,
-}) => {
-    await page.clock.setFixedTime(new Date("2026-11-12T12:00:00Z"));
-    await mockApi(page);
-    const earlierRead = Promise.withResolvers<void>();
-    const releaseRefusal = Promise.withResolvers<void>();
-    const newerNavigation = Promise.withResolvers<void>();
-    const releaseNavigation = Promise.withResolvers<void>();
-    const unexpected: string[] = [];
-    const message = "Choose one of this day's forecast times.";
-    await page.route(
-        (url) =>
-            url.pathname.endsWith("/forecast/") && url.searchParams.has("_rsc"),
-        async (route) => {
-            const url = new URL(route.request().url());
-            if (url.searchParams.get("forecast") === "11") {
-                newerNavigation.resolve();
-                await releaseNavigation.promise;
-            } else if (!url.searchParams.has("forecast")) {
-                unexpected.push(url.search);
-                await releaseNavigation.promise;
+for (const returnToRefused of [false, true]) {
+    test(
+        returnToRefused
+            ? "a refusal clears the displayed time after navigation returns to it"
+            : "a late refusal leaves the newer pending forecast in the address",
+        async ({ page }) => {
+            await page.clock.setFixedTime(new Date("2026-11-12T12:00:00Z"));
+            await mockApi(page);
+            const earlierRead = Promise.withResolvers<void>();
+            const releaseRefusal = Promise.withResolvers<void>();
+            const newerNavigation = Promise.withResolvers<void>();
+            const releaseNavigation = Promise.withResolvers<void>();
+            const unexpected: string[] = [];
+            const message = "Choose one of this day's forecast times.";
+            await page.route(
+                (url) =>
+                    url.pathname.endsWith("/forecast/") &&
+                    url.searchParams.has("_rsc"),
+                async (route) => {
+                    const url = new URL(route.request().url());
+                    if (url.searchParams.get("forecast") === "11") {
+                        newerNavigation.resolve();
+                        await releaseNavigation.promise;
+                    } else if (
+                        !returnToRefused &&
+                        !url.searchParams.has("forecast")
+                    ) {
+                        unexpected.push(url.search);
+                        await releaseNavigation.promise;
+                    }
+                    return route.fallback();
+                },
+            );
+            await page.route("**/plants/21/forecast/**", async (route) => {
+                const url = new URL(route.request().url());
+                if (url.searchParams.get("forecast_id") === "12") {
+                    earlierRead.resolve();
+                    await releaseRefusal.promise;
+                    return route.fulfill({
+                        status: 400,
+                        json: {
+                            code: "invalid_request",
+                            message,
+                            fields: { forecast_id: message },
+                        },
+                    });
+                }
+                return route.fulfill(answer(url));
+            });
+            await page.goto(`${plantPath}/forecast/?date=2026-11-11`);
+            const time = page.getByLabel("Forecast time", { exact: true });
+            try {
+                await time.selectOption("12");
+                await earlierRead.promise;
+                await time.selectOption("11");
+                await newerNavigation.promise;
+                await expect(
+                    page.getByRole("navigation", { name: "Plant sections" }),
+                ).toHaveAttribute("aria-busy", "true");
+                await expect(page).toHaveURL(/forecast=12$/);
+                releaseRefusal.resolve();
+                await expect(
+                    page.getByRole("alert").filter({ hasText: message }),
+                ).toBeVisible();
+                if (returnToRefused) {
+                    await expect(page).toHaveURL(/forecast=12$/);
+                    await time.selectOption("12");
+                }
+            } finally {
+                releaseRefusal.resolve();
+                releaseNavigation.resolve();
             }
-            return route.fallback();
+            await expect(page).toHaveURL(
+                returnToRefused ? /date=2026-11-11$/ : /forecast=11$/,
+            );
+            await expect(time).toHaveValue(returnToRefused ? "" : "11");
+            await expect(page.locator("section.panel .stat strong")).toHaveText(
+                "12.50 MWh",
+            );
+            expect(unexpected).toEqual([]);
         },
     );
-    await page.route("**/plants/21/forecast/**", async (route) => {
-        const url = new URL(route.request().url());
-        if (url.searchParams.get("forecast_id") === "12") {
-            earlierRead.resolve();
-            await releaseRefusal.promise;
-            return route.fulfill({
-                status: 400,
-                json: {
-                    code: "invalid_request",
-                    message,
-                    fields: { forecast_id: message },
-                },
-            });
-        }
-        return route.fulfill(answer(url));
-    });
-    await page.goto(`${plantPath}/forecast/?date=2026-11-11`);
-    const time = page.getByLabel("Forecast time", { exact: true });
-    try {
-        await time.selectOption("12");
-        await earlierRead.promise;
-        await time.selectOption("11");
-        await newerNavigation.promise;
-        await expect(
-            page.getByRole("navigation", { name: "Plant sections" }),
-        ).toHaveAttribute("aria-busy", "true");
-        await expect(page).toHaveURL(/forecast=12$/);
-        releaseRefusal.resolve();
-        await expect(
-            page.getByRole("alert").filter({ hasText: message }),
-        ).toBeVisible();
-    } finally {
-        releaseRefusal.resolve();
-        releaseNavigation.resolve();
-    }
-    await expect(page).toHaveURL(/forecast=11$/);
-    await expect(time).toHaveValue("11");
-    await expect(page.locator("section.panel .stat strong")).toHaveText(
-        "12.50 MWh",
-    );
-    expect(unexpected).toEqual([]);
-});
+}
 
 test("neither language names a data source the screen no longer offers", () => {
     const texts = JSON.stringify(messages).toLocaleLowerCase("tr");

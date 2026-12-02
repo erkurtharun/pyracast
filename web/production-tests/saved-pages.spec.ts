@@ -46,7 +46,7 @@ const forecastDay = (date: string) => {
         date,
         timezone: "Europe/Istanbul",
         source_kind: "forecast",
-        freshness: "fresh",
+        freshness: "archived",
         stale_reason: null,
         unavailable_reason: null,
         collected_at: `${previous}T03:00:00+03:00`,
@@ -235,8 +235,13 @@ if (workerState === "figures")
             await expect(page.locator("[aria-current=page]")).toHaveText(
                 "Forecast",
             );
+            await expect(page.getByRole("row")).toHaveCount(3);
+            const intervals = page.getByText("Interval values", {
+                exact: true,
+            });
+            await intervals.click();
             await expect(page.getByRole("row")).toHaveCount(0);
-            await page.getByText("Interval values", { exact: true }).click();
+            await intervals.click();
             await expect(page.getByRole("row")).toHaveCount(3);
             await expectSavedPage(page);
 
@@ -263,7 +268,6 @@ if (workerState === "figures")
                     name: /^Energy per interval of North field/,
                 }),
             ).toBeVisible();
-            await page.getByText("Interval values", { exact: true }).click();
             await expect(
                 page.getByRole("cell", { name: "Provisional" }),
             ).toHaveCount(2);
@@ -327,10 +331,10 @@ if (workerState === "figures")
                 const width = await pageWidth(page);
                 expect(width.scroll, address).toBeLessThanOrEqual(width.view);
             }
-            await page.getByText("Interval values", { exact: true }).click();
             const table = page.getByRole("region", {
                 name: "Energy per interval",
             });
+            await expect(table).toBeVisible();
             const scrolls = await table.evaluate(
                 (region) => region.scrollWidth > region.clientWidth,
             );
