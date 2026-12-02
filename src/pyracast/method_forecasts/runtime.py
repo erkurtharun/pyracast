@@ -2,6 +2,7 @@ import logging
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, replace
+from datetime import date, datetime, timedelta
 from functools import partial
 from typing import cast
 from uuid import UUID
@@ -11,13 +12,12 @@ from django.utils import timezone
 
 from pyracast.accounts.models import Tenant
 from pyracast.background.claims import claim_unless_contended
-from pyracast.background.deadlines import LEASE
+from pyracast.background.deadlines import DISPATCH_POLL_SECONDS, LEASE, TIME_LIMIT
 from pyracast.background.failures import log_failure
 from pyracast.background.lease import held, owns, release, take
 from pyracast.background.retry_policy import METHOD_ISSUE
 from pyracast.forecast_method.contract import PlantFacts, Site
-from pyracast.forecasts.models import CollectionSchedule
-from pyracast.forecasts.timing import on_update_clock, update_timing
+from pyracast.forecasts.timing import update_start
 from pyracast.openmeteo.access import Mode, configured_access
 from pyracast.openmeteo.client import OpenMeteoError
 from pyracast.plants.models import (
@@ -31,16 +31,25 @@ from pyracast.plants.models import (
 )
 from pyracast.provider_retry import next_retry_at
 from pyracast.regions.models import Region
+from pyracast.update_clock import catch_up_checks, is_morning, window_checks
 
 from . import issue
-from .assemble import slot_day
-from .fetching import COMPUTE_START_LIMIT, FetchBudgetError, Fetches
-from .gate import DAY
-from .inputs import WeatherSite, dated_facts, plant_facts_from_recorded_site, prepare
-from .models import MethodSlotJob, SlotStatus
+from .assemble import horizons, slot_day
+from .checking import (
+    MorningCheck,
+    Progress,
+    checked_days,
+    meter_day_complete,
+    next_check,
+)
+from .fetching import KEY_REFUSED, FetchBudgetError, Fetches, RunCheck, RunOutcome
+from .inputs import WeatherSite, dated_facts, prepare
+from .models import MethodCheck, MethodSlotJob, SlotPhase, SlotStatus
 from .scheduler import WAITING
 
 logger = logging.getLogger(__name__)
+COMPUTE_RESERVE = 120.0
+CHECK_LAG = timedelta(seconds=DISPATCH_POLL_SECONDS)
 
 
 def lock_plant(
@@ -50,8 +59,11 @@ def lock_plant(
     region = Region.objects.active().select_for_update(nowait=nowait).filter(pk=region_id).first()
     if region is None:
         return None
-    plant = Plant.objects.select_for_update(nowait=nowait).get(pk=plant_id)
-    plant.region = region
+    plant = (
+        Plant.objects.select_for_update(nowait=nowait).filter(pk=plant_id, region=region).first()
+    )
+    if plant is not None:
+        plant.region = region
     return plant
 
 
@@ -86,8 +98,9 @@ class Scope:
         plant = lock_plant(self.tenant_id, self.region_id, self.plant_id)
         if plant is None:
             return None
-        job = MethodSlotJob.objects.select_for_update().get(pk=self.job_id)
-        job.plant = plant
+        job = MethodSlotJob.objects.select_for_update().filter(pk=self.job_id).first()
+        if job is not None:
+            job.plant = plant
         return job
 
 
@@ -98,7 +111,93 @@ class Lease:
     facts: PlantMethodFacts
     configuration: PlantConfiguration | None
     token: UUID
+    region_revision: int
+    started_at: datetime
+    check_at: datetime
+    paid_check: bool
     recovery: bool
+
+    @property
+    def label(self) -> datetime:
+        return self.check_at if self.job.phase == SlotPhase.CATCH_UP else self.job.slot_at
+
+    def current(self, now: datetime) -> MethodSlotJob | None:
+        job = self.scope.lock()
+        if job is None or not owns(job, self.token, SlotStatus.RUNNING, now):
+            return None
+        region = job.plant.region
+        start = update_start(region)
+        if region.revision != self.region_revision or start is None or start > job.slot_at:
+            _end(job, SlotStatus.STALE, now, "region_changed")
+            return None
+        if slot_day(job.slot_at, region.timezone) < slot_day(now, region.timezone):
+            _end(job, SlotStatus.STALE, now, "superseded")
+            return None
+        return job
+
+
+def _end(job: MethodSlotJob, status: SlotStatus, now: datetime, error: str = "") -> None:
+    job.status = status
+    job.last_error = error
+    job.finished_at = now
+    release(job)
+    job.save(
+        update_fields=(
+            "status",
+            "last_error",
+            "finished_at",
+            "lease_token",
+            "lease_expires_at",
+            "attempts",
+        )
+    )
+
+
+def _reschedule(job: MethodSlotJob, at: datetime, phase: SlotPhase, *, error: str = "") -> None:
+    job.status = SlotStatus.RETRY
+    job.last_error = error
+    job.phase = phase
+    job.available_at = at
+    release(job)
+    job.save(
+        update_fields=(
+            "status",
+            "last_error",
+            "phase",
+            "available_at",
+            "lease_token",
+            "lease_expires_at",
+            "attempts",
+        )
+    )
+
+
+def _select_check(job: MethodSlotJob, now: datetime) -> tuple[datetime, bool] | None:
+    phase = SlotPhase(job.phase)
+    checks = (
+        window_checks(job.slot_at) if phase == SlotPhase.WINDOW else catch_up_checks(job.slot_at)
+    )
+    past = max((at for at in checks if at <= now), default=None)
+    future = next_check(checks, now)
+    interrupted = job.status == SlotStatus.RUNNING
+    if past is not None and (
+        job.key_refused or job.last_error or METHOD_ISSUE.exhausted(job.attempts)
+    ):
+        return past, False
+    if (
+        past is not None
+        and past >= job.available_at
+        and (future is not None or now <= past + CHECK_LAG)
+        and not interrupted
+    ):
+        return past, True
+    if future is not None:
+        _reschedule(job, future, phase)
+    elif phase == SlotPhase.WINDOW:
+        return checks[-1], False
+    else:
+        _end(job, SlotStatus.SUCCEEDED, now)
+    return None
 
 
 def _claim(scope: Scope) -> Lease | None:
@@ -113,37 +212,28 @@ def _claim(scope: Scope) -> Lease | None:
         ):
             return None
         region = job.plant.region
-        timing = update_timing(region, CollectionSchedule.objects.filter(region=region).first())
-        if timing is None:
+        start = update_start(region)
+        if start is None:
             return None
-        if not on_update_clock(job.slot_at, timing, region.timezone):
-            job.status = SlotStatus.STALE
-            job.last_error = "schedule_changed"
-            job.finished_at = now
-            release(job)
-            job.save(
-                update_fields=(
-                    "status",
-                    "last_error",
-                    "finished_at",
-                    "lease_token",
-                    "lease_expires_at",
-                )
-            )
+        if not is_morning(job.slot_at):
+            _end(job, SlotStatus.STALE, now, "schedule_changed")
+            return None
+        if slot_day(job.slot_at, region.timezone) < slot_day(now, region.timezone):
+            _end(job, SlotStatus.STALE, now, "superseded")
+            return None
+        if start > job.slot_at:
+            _end(job, SlotStatus.STALE, now, "region_changed")
             return None
         facts = (
             PlantMethodFacts.objects.filter(plant_id=job.plant_id, recorded_at__lte=job.slot_at)
             .order_by("-revision")
             .first()
         )
-        if facts is None:
+        if facts is None or (check := _select_check(job, now)) is None:
             return None
         facts.plant = job.plant
         configuration = (
-            PlantConfiguration.objects.filter(
-                plant_id=job.plant_id,
-                created_at__lte=job.slot_at,
-            )
+            PlantConfiguration.objects.filter(plant_id=job.plant_id, created_at__lte=job.slot_at)
             .select_related("binding")
             .order_by("-revision")
             .first()
@@ -153,209 +243,282 @@ def _claim(scope: Scope) -> Lease | None:
         if recovery:
             job.attempts -= 1
         job.save(update_fields=("status", "attempts", "lease_token", "lease_expires_at"))
-        return Lease(scope, job, facts, configuration, token, recovery)
-
-
-def _finish(
-    lease: Lease,
-    status: SlotStatus,
-    error: str = "",
-    *,
-    rows: list[MethodIssue] | None = None,
-    retry_after: int | None = None,
-) -> None:
-    with transaction.atomic():
-        job = lease.scope.lock()
-        now = timezone.now()
-        if job is None or not owns(job, lease.token, SlotStatus.RUNNING, now):
-            return
-        if rows:
-            MethodIssue.objects.bulk_create(rows)
-        job.status = status
-        job.last_error = error
-        release(job)
-        if status == SlotStatus.RETRY:
-            job.available_at = next_retry_at(now, job.attempts, retry_after)
-        else:
-            job.finished_at = now
-        job.save(
-            update_fields=(
-                "status",
-                "last_error",
-                "lease_token",
-                "lease_expires_at",
-                "finished_at",
-                "available_at",
-            )
+        return Lease(
+            scope, job, facts, configuration, token, region.revision, now, *check, recovery
         )
 
 
-def _fail(
-    lease: Lease,
-    site: WeatherSite,
-    status: MethodIssueStatus,
-    outcomes: dict[str, str],
-) -> None:
-    _finish(
-        lease,
-        SlotStatus.FAILED,
-        status,
-        rows=issue.failure_rows(site, lease.configuration, status, outcomes),
-    )
+class LeaseLostError(Exception):
+    pass
+
+
+class ComputationError(Exception):
+    pass
+
+
+def _remember(lease: Lease, key_refused: bool, blocked_until: datetime | None) -> None:
+    with transaction.atomic():
+        job = lease.current(timezone.now())
+        if job is not None:
+            if key_refused:
+                job.key_refused = True
+                job.save(update_fields=("key_refused",))
+            elif blocked_until is not None and (
+                job.requests_blocked_until is None or blocked_until > job.requests_blocked_until
+            ):
+                job.requests_blocked_until = blocked_until
+                job.save(update_fields=("requests_blocked_until",))
+            return
+    raise LeaseLostError
 
 
 def _held_issues(job: MethodSlotJob) -> list[MethodIssue]:
     return list(
         MethodIssue.objects.filter(
-            plant_id=job.plant_id, slot_at=job.slot_at, origin=MethodIssueOrigin.LIVE
+            plant_id=job.plant_id, reference_at=job.slot_at, origin=MethodIssueOrigin.LIVE
         )
-        .only("target_date", "inputs")
-        .order_by("target_date", "version")
+        .only("target_date", "slot_at", "status", "inputs", "version")
+        .order_by("slot_at", "target_date", "version")
     )
 
 
-def _store(lease: Lease, rows: list[MethodIssue]) -> bool:
+def _store(lease: Lease, rows: list[MethodIssue]) -> None:
+    if not rows:
+        return
     with transaction.atomic():
-        job = lease.scope.lock()
-        if job is None or not owns(job, lease.token, SlotStatus.RUNNING, timezone.now()):
-            return False
-        MethodIssue.objects.bulk_create(rows)
-        return True
+        if lease.current(timezone.now()) is not None:
+            MethodIssue.objects.bulk_create(rows)
+            return
+    raise LeaseLostError
 
 
 def _compute_start(elapsed: Callable[[], float]) -> float:
     started = elapsed()
-    if started >= COMPUTE_START_LIMIT:
+    if started >= TIME_LIMIT.total_seconds() - COMPUTE_RESERVE:
         raise FetchBudgetError
     return started
 
 
-def _day_ahead(lease: Lease, elapsed: Callable[[], float]) -> Fetches | None:
-    region = lease.job.plant.region
-    facts = lease.facts
-    plant = plant_facts(region, facts)
-    final = METHOD_ISSUE.exhausted(lease.job.attempts)
-    try:
-        access = configured_access()
-    except OpenMeteoError as error:
-        if final:
-            site = WeatherSite(plant, facts, lease.job.slot_at, Mode.PAID)
-            _fail(lease, site, MethodIssueStatus.ATTEMPTS_EXHAUSTED, {"access": error.code})
-        else:
-            _finish(lease, SlotStatus.RETRY, error.code, retry_after=error.retry_after_seconds)
-        return None
-    site = WeatherSite(plant, facts, lease.job.slot_at, access.mode)
-    configuration = lease.configuration
-    if lease.recovery:
-        _fail(lease, site, MethodIssueStatus.ATTEMPTS_EXHAUSTED, {})
-        return None
-    refused = refusal(configuration, facts)
-    if refused is not None:
-        _fail(lease, site, refused, {})
-        return None
-    configuration = cast(PlantConfiguration, configuration)
+def _compute(
+    lease: Lease,
+    check: MorningCheck,
+    days: tuple[date, ...],
+    elapsed: Callable[[], float],
+) -> list[MethodIssue]:
+    if not days:
+        return []
+    _compute_start(elapsed)
+    prepared = prepare(check.site, check.as_of, check.outcomes, target_days=days)
+    started = _compute_start(elapsed)
+    rows = issue.compute_rows(
+        check.site,
+        cast(PlantConfiguration, lease.configuration),
+        prepared,
+        lambda: elapsed() - started,
+        label=lease.label,
+    )
+    if all(row.status == MethodIssueStatus.METHOD_ERROR for row in rows):
+        raise ComputationError
+    return [row for row in rows if check.progress.accepts(row, check.catch_up)]
 
-    fetches = Fetches(access, site, elapsed, final)
-    try:
-        fetches.run()
-        as_of = timezone.now()
-        compute_started = _compute_start(elapsed)
-        prepared = prepare(site, as_of, fetches.outcomes)
-    except OpenMeteoError as error:
-        _finish(lease, SlotStatus.RETRY, error.code, retry_after=error.retry_after_seconds)
-    except FetchBudgetError:
-        if final:
-            _fail(lease, site, MethodIssueStatus.ATTEMPTS_EXHAUSTED, fetches.outcomes)
+
+def _finish(
+    lease: Lease,
+    check: MorningCheck,
+    rows: list[MethodIssue],
+    earlier: list[MethodIssue],
+    meter_complete: bool,
+) -> None:
+    with transaction.atomic():
+        now = timezone.now()
+        job = lease.current(now)
+        if job is None:
+            return
+        if rows:
+            MethodIssue.objects.bulk_create(rows)
+        if not MethodCheck.objects.filter(job=job, check_at=lease.check_at).exists():
+            MethodCheck.objects.create(
+                job=job,
+                check_at=lease.check_at,
+                started_at=lease.started_at,
+                finished_at=now,
+                runs=[run.record() for run in check.runs],
+                issued=check.issued([*earlier, *rows]),
+                late_days=check.late_days([*earlier, *rows]),
+                meter_day_complete=meter_complete,
+            )
+        job.attempts -= 1
+        if following := check.following(now):
+            phase, at = following
+            _reschedule(job, at, phase)
         else:
-            _finish(lease, SlotStatus.RETRY, "compute_budget")
-    except ValueError as error:
-        log_failure(logger, "method_inputs_failed", error, plant_id=facts.plant_id)
-        _fail(lease, site, MethodIssueStatus.METHOD_ERROR, fetches.outcomes)
-    else:
-        rows = issue.compute_rows(
-            site, configuration, prepared, lambda: elapsed() - compute_started
+            _end(job, SlotStatus.SUCCEEDED, now)
+
+
+def _fail(
+    lease: Lease,
+    site: WeatherSite,
+    progress: Progress,
+    status: MethodIssueStatus,
+    outcomes: dict[str, str],
+    *,
+    error: str,
+    retry: bool = False,
+) -> None:
+    with transaction.atomic():
+        now = timezone.now()
+        job = lease.current(now)
+        if job is None:
+            return
+        if retry and not METHOD_ISSUE.exhausted(job.attempts):
+            _reschedule(job, next_retry_at(now, job.attempts), SlotPhase(job.phase), error=error)
+            return
+        missing = tuple(
+            day for day in checked_days(site) if not progress.committed(day, lease.label)
         )
-        if all(row.status == MethodIssueStatus.METHOD_ERROR for row in rows):
-            today = slot_day(site.slot, plant.timezone)
-            rows.extend(
+        if job.phase == SlotPhase.WINDOW and missing:
+            MethodIssue.objects.bulk_create(
                 issue.failure_rows(
                     site,
-                    configuration,
-                    MethodIssueStatus.METHOD_ERROR,
-                    fetches.outcomes,
-                    days=(today,),
+                    lease.configuration,
+                    status,
+                    outcomes,
+                    days=missing,
+                    label=lease.label,
                 )
             )
-            _finish(lease, SlotStatus.SUCCEEDED, rows=rows)
-        elif _store(lease, rows):
-            return fetches
-    return None
-
-
-def _same_day(
-    lease: Lease, previous: Fetches | MethodIssue, elapsed: Callable[[], float]
-) -> list[MethodIssue]:
-    facts = lease.facts
-    outcomes: dict[str, str]
-    if isinstance(previous, MethodIssue):
-        plant = plant_facts_from_recorded_site(previous.inputs["site"], facts)
-        site = WeatherSite(plant, facts, lease.job.slot_at, Mode.PAID)
-        today = previous.target_date - DAY
-        outcomes = previous.inputs["provider_outcomes"].copy()
-        fetches = None
-    else:
-        site = previous.site
-        today = slot_day(site.slot, site.plant.timezone)
-        outcomes = previous.outcomes.copy()
-        fetches = previous
-    status = MethodIssueStatus.ATTEMPTS_EXHAUSTED
-    try:
-        if fetches is None:
-            access = configured_access()
-            site = replace(site, mode=access.mode)
-            fetches = Fetches(access, site, elapsed, False, outcomes)
-        else:
-            fetches = replace(fetches, outcomes=outcomes, final_attempt=False)
-        if not lease.recovery:
-            _compute_start(elapsed)
-            fetches.run_target(today)
-            as_of = timezone.now()
-            compute_started = _compute_start(elapsed)
-            prepared = prepare(site, as_of, outcomes, target_days=(today,))
-            return issue.compute_rows(
-                site,
-                cast(PlantConfiguration, lease.configuration),
-                prepared,
-                lambda: elapsed() - compute_started,
-            )
-    except (OpenMeteoError, FetchBudgetError) as error:
-        if isinstance(error, OpenMeteoError) and fetches is None:
-            outcomes["access"] = error.code
-    except Exception as error:
-        log_failure(logger, "method_same_day_failed", error, plant_id=facts.plant_id)
-        status = MethodIssueStatus.METHOD_ERROR
-    return issue.failure_rows(site, lease.configuration, status, outcomes, days=(today,))
+        if not retry and not lease.recovery:
+            job.attempts -= 1
+        _end(job, SlotStatus.FAILED, now, error)
 
 
 def _deliver(lease: Lease, elapsed: Callable[[], float]) -> None:
-    held_issues = _held_issues(lease.job)
-    if len({row.target_date for row in held_issues}) == 3:
-        _finish(lease, SlotStatus.SUCCEEDED)
+    progress = Progress(_held_issues(lease.job))
+    plant = plant_facts(lease.job.plant.region, lease.facts)
+    site = WeatherSite(plant, lease.facts, lease.job.slot_at, Mode.PAID)
+    errors = {"access": KEY_REFUSED} if lease.job.key_refused else {}
+    if lease.recovery:
+        _fail(
+            lease,
+            site,
+            progress,
+            MethodIssueStatus.ATTEMPTS_EXHAUSTED,
+            errors,
+            error="attempts_exhausted",
+        )
         return
-    previous = held_issues[0] if held_issues else _day_ahead(lease, elapsed)
-    if previous is not None:
-        _finish(lease, SlotStatus.SUCCEEDED, rows=_same_day(lease, previous, elapsed))
+    if (refused := refusal(lease.configuration, lease.facts)) is not None:
+        _fail(lease, site, progress, refused, errors, error=refused)
+        return
+    try:
+        access = configured_access()
+    except OpenMeteoError as error:
+        _fail(
+            lease,
+            site,
+            progress,
+            MethodIssueStatus.ATTEMPTS_EXHAUSTED,
+            {"access": error.code},
+            error=error.code,
+            retry=True,
+        )
+        return
+    site = WeatherSite(plant, lease.facts, lease.job.slot_at, access.mode)
+    fetches = Fetches(
+        access,
+        site,
+        lease.started_at,
+        elapsed,
+        partial(_remember, lease),
+        key_refused=lease.job.key_refused,
+        blocked=(
+            lease.job.requests_blocked_until is not None
+            and lease.started_at < lease.job.requests_blocked_until
+        ),
+        paid_check=lease.paid_check,
+        outcomes=errors,
+    )
+    try:
+        _check(lease, progress, fetches, elapsed)
+    except LeaseLostError:
+        return
+    except (FetchBudgetError, ComputationError, ValueError) as error:
+        code = "compute_budget" if isinstance(error, FetchBudgetError) else "method_error"
+        if isinstance(error, ValueError):
+            log_failure(logger, "method_inputs_failed", error, plant_id=lease.facts.plant_id)
+        status = (
+            MethodIssueStatus.ATTEMPTS_EXHAUSTED
+            if isinstance(error, FetchBudgetError)
+            else MethodIssueStatus.METHOD_ERROR
+        )
+        _fail(
+            lease,
+            site,
+            Progress(_held_issues(lease.job)),
+            status,
+            fetches.outcomes,
+            error=code,
+            retry=True,
+        )
+
+
+def _remember_misses(job: MethodSlotJob, runs: tuple[RunCheck, ...]) -> tuple[RunCheck, ...]:
+    previous = (
+        MethodCheck.objects.filter(job=job)
+        .order_by("-check_at")
+        .values_list("runs", flat=True)
+        .first()
+    )
+    misses = {
+        (item["member"], item["day"]): RunOutcome(item["outcome"])
+        for item in previous or ()
+        if item["outcome"] in (RunOutcome.REFUSED, RunOutcome.TRANSIENT, RunOutcome.BLOCKED)
+    }
+    return tuple(
+        replace(run, outcome=misses.get((run.member.value, run.day.isoformat()), run.outcome))
+        if run.outcome == RunOutcome.PARTIAL
+        else run
+        for run in runs
+    )
+
+
+def _check(
+    lease: Lease,
+    progress: Progress,
+    fetches: Fetches,
+    elapsed: Callable[[], float],
+) -> None:
+    site = fetches.site
+    catch_up = lease.job.phase == SlotPhase.CATCH_UP
+    needed = progress.needed(site, lease.label, catch_up)
+    runs = fetches.run(needed)
+    if not lease.paid_check:
+        runs = _remember_misses(lease.job, runs)
+    check = MorningCheck(
+        site,
+        lease.check_at,
+        timezone.now(),
+        progress,
+        runs,
+        fetches.outcomes,
+        catch_up=catch_up,
+        refused=fetches.key_refused,
+    )
+    today = slot_day(site.slot, site.plant.timezone)
+    ready = check.ready(needed)
+    ahead = tuple(day for day in horizons(site.slot, site.plant.timezone) if day in ready)
+    earlier = _compute(lease, check, ahead, elapsed)
+    _store(lease, earlier)
+    rows = _compute(lease, check, (today,) if today in ready else (), elapsed)
+    progress.add([*earlier, *rows])
+    _finish(lease, check, rows, earlier, meter_day_complete(site))
 
 
 def deliver_method_issue(job_id: int, *, monotonic: Callable[[], float] = time.monotonic) -> None:
     started = monotonic()
     identity = (
         MethodSlotJob.objects.filter(pk=job_id)
-        .values_list(
-            "plant_id",
-            "plant__region_id",
-            "plant__region__tenant_id",
-        )
+        .values_list("plant_id", "plant__region_id", "plant__region__tenant_id")
         .first()
     )
     if identity is None or not issue.VERSIONS:

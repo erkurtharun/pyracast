@@ -473,13 +473,12 @@ def test_the_first_live_slot_writes_after_the_whole_retrospective_period_is_held
     from pyracast.local_time import local_slot
     from pyracast.method_forecasts.retrospective import computable_period
     from pyracast.method_forecasts.runtime import deliver_method_issue
+    from pyracast.update_clock import morning_of
 
     system, plant, facts = retrospective_plant(monkeypatch)
     recorded_access(monkeypatch, settings)
     current = NOW + timedelta(days=1)
-    first_live = local_slot(NOW.date(), TIMES[0], ZoneInfo(system.region.timezone))
-    assert first_live is not None
-    job = pending_slot(plant, first_live + timedelta(days=1))
+    job = pending_slot(plant, morning_of(current))
     period = computable_period(plant, current)
     assert period is not None
     zone = ZoneInfo(system.region.timezone)

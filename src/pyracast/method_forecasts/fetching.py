@@ -1,32 +1,25 @@
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
+from enum import StrEnum
 
 from django.utils import timezone
 
-from pyracast.background.deadlines import PROVIDER_REQUEST, TIME_LIMIT
 from pyracast.forecast_method.contract import Member
-from pyracast.hosted_weather.completeness import awaits_completion
+from pyracast.hosted_weather.completeness import can_complete
 from pyracast.hosted_weather.plan import HistoryItem
 from pyracast.hosted_weather.store import store_series
 from pyracast.openmeteo.access import Access
 from pyracast.openmeteo.client import OpenMeteoError
 from pyracast.openmeteo.fetch import fetch_run
 from pyracast.openmeteo.series import HourWindow, Model
+from pyracast.provider_retry import MAX_RETRY_AT
 
-from .assemble import (
-    WeatherIndex,
-    daylight_starts,
-    horizons,
-    hours_on,
-    missing_daylight,
-    weather_hours_on,
-)
-from .gate import DAY, history_candidates, target_candidates
+from .assemble import StoredWeather, daylight_starts, hours_on, missing_daylight, weather_hours_on
+from .gate import DAY, gate_run
 from .inputs import WeatherSite, held_weather, read_weather
 
 LAST_REQUEST_START = 100.0
-COMPUTE_START_LIMIT = (TIME_LIMIT - timedelta(minutes=2)).total_seconds()
 KEY_REFUSED = "provider_access_denied"
 
 
@@ -34,107 +27,172 @@ class FetchBudgetError(Exception):
     pass
 
 
+class RunOutcome(StrEnum):
+    HELD = "held"
+    COMPLETE = "complete"
+    PARTIAL = "partial"
+    PERMANENT_GAP = "permanent_gap"
+    REFUSED = "refused_400"
+    TRANSIENT = "transient"
+    BLOCKED = "skipped_retry_after"
+    KEY_REFUSED = "key_refused"
+
+
+COMPLETE = (RunOutcome.COMPLETE, RunOutcome.HELD)
+SETTLED = (*COMPLETE, RunOutcome.PERMANENT_GAP)
+
+
+@dataclass(frozen=True)
+class RunCheck:
+    member: Member
+    run: datetime
+    day: date
+    outcome: RunOutcome
+    version: int | None
+    requested: bool
+
+    def record(self) -> dict[str, object]:
+        return {
+            "member": self.member,
+            "run": self.run.isoformat(),
+            "day": self.day.isoformat(),
+            "outcome": self.outcome,
+            "version": self.version,
+            "requested": self.requested,
+        }
+
+
+@dataclass(frozen=True)
+class Coverage:
+    starts: tuple[datetime, ...]
+    daylight: frozenset[datetime]
+
+    def missing(self, row: StoredWeather) -> tuple[datetime, ...]:
+        return missing_daylight(weather_hours_on(row, self.starts), self.daylight.__contains__)
+
+
 @dataclass
 class Fetches:
     access: Access
     site: WeatherSite
+    started_at: datetime
     elapsed: Callable[[], float]
-    final_attempt: bool
+    remember: Callable[[bool, datetime | None], None]
+    key_refused: bool
+    blocked: bool
+    paid_check: bool
     outcomes: dict[str, str] = field(default_factory=dict)
-    index: WeatherIndex = field(default_factory=lambda: WeatherIndex(()))
-    recovery_attempts: set[tuple[Member, datetime]] = field(default_factory=set)
 
-    def _fetch(self, member: Member, run: datetime, *, version: int = 1) -> None:
-        key = f"{member.value}/{run.isoformat()}"
-        held = (
+    def _versions(self, model: Model, run: datetime) -> tuple[StoredWeather, ...]:
+        rows = (
             held_weather(self.site.point, self.access.mode)
-            .filter(model=member.value, kind="single_run", first_hour=run, version__gte=version)
+            .filter(model=model, kind="single_run", first_hour=run, fetched_at__lte=timezone.now())
             .order_by("-version")
         )
-        row = held.first()
-        if row is not None:
-            self.index.add(read_weather(row))
-            return
-        if key in self.outcomes or self.outcomes.get("access") == KEY_REFUSED:
-            return
-        elapsed = self.elapsed()
-        if version == 1 and elapsed >= LAST_REQUEST_START:
+        return tuple(map(read_weather, rows))
+
+    def _request(self, model: Model, run: datetime, version: int) -> RunOutcome | None:
+        if self.elapsed() >= LAST_REQUEST_START:
             raise FetchBudgetError
-        if version > 1 and elapsed + PROVIDER_REQUEST.total_seconds() >= COMPUTE_START_LIMIT:
-            self.outcomes[key] = "compute_budget"
-            return
         window = HourWindow(run, run + 3 * DAY)
-        model = Model(member.value)
         try:
             series = fetch_run(self.access, model, self.site.point, run, window, now=timezone.now)
         except OpenMeteoError as error:
-            self.outcomes[key] = error.code
-            if error.code == KEY_REFUSED:
-                self.outcomes["access"] = error.code
-            elif version == 1 and error.status_code != 400 and not self.final_attempt:
-                raise
-            return
+            self.outcomes[f"{model.value}/{run.isoformat()}"] = error.code
+            self.key_refused = error.code == KEY_REFUSED
+            if self.key_refused:
+                self.outcomes["access"] = KEY_REFUSED
+                self.remember(True, None)
+                return RunOutcome.KEY_REFUSED
+            if error.retry_after_seconds is not None:
+                now = timezone.now()
+                limit = (MAX_RETRY_AT - now) // timedelta(seconds=1)
+                self.remember(False, now + timedelta(seconds=min(error.retry_after_seconds, limit)))
+            return RunOutcome.REFUSED if error.status_code == 400 else RunOutcome.TRANSIENT
         store_series(
             HistoryItem(model, "single_run", run, window), series, self.site.point, version=version
         )
-        self.index.add(read_weather(held[0]))
+        return None
 
-    def run(self) -> None:
-        plant, slot = self.site.plant, self.site.slot
-        tomorrow, after = horizons(slot, plant.timezone)
-        recent = tuple(
-            day
-            for offset in (1, 2, 3)
-            if (day := tomorrow - offset * DAY) >= self.site.facts.history_from
-        )
-        self._walk_stage(((tomorrow, None), (after, None), *((day, tomorrow) for day in recent)))
-
-    def run_target(self, day: date) -> None:
-        self._walk_stage(((day, None),))
-
-    def _walk_stage(self, days: tuple[tuple[date, date | None], ...]) -> None:
-        version_changed = False
-        for day, history_lead in days:
-            version_changed |= self._walk_day(day, history_lead=history_lead, recover=True)
-        if version_changed:
-            for day, history_lead in days:
-                self._walk_day(day, history_lead=history_lead, recover=False)
-
-    def _walk_day(self, day: date, *, history_lead: date | None, recover: bool) -> bool:
-        plant, slot = self.site.plant, self.site.slot
-        starts = hours_on(day, plant.timezone)
-        is_daylight = daylight_starts(plant.site, starts).__contains__
-        version_changed = False
-        for member in Member:
-            candidates = (
-                target_candidates(member, slot, day)
-                if history_lead is None
-                else history_candidates(member, slot, day, history_lead)
+    def _member(self, member: Member, days: dict[date, Coverage]) -> tuple[RunCheck, ...]:
+        model = Model(member.value)
+        run = gate_run(member, self.site.slot)
+        versions = self._versions(model, run)
+        initial = self._coverage(member, run, days, versions)
+        needed = any(row.outcome == RunOutcome.PARTIAL for row in initial)
+        latest = versions[0] if versions else None
+        if not needed:
+            return initial
+        fault: RunOutcome | None
+        if self.key_refused:
+            fault = RunOutcome.KEY_REFUSED
+        elif self.blocked:
+            fault = RunOutcome.BLOCKED
+        elif self.paid_check and (latest is None or latest.fetched_at < self.started_at):
+            version = 1 if latest is None else latest.version + 1
+            fault = self._request(model, run, version)
+            versions = self._versions(model, run) if fault is None else versions
+            requested = frozenset(row.day for row in initial if row.outcome == RunOutcome.PARTIAL)
+            return self._coverage(
+                member,
+                run,
+                days,
+                versions,
+                fault=fault,
+                requested=requested,
+                requested_version=version,
             )
-            for run in candidates:
-                lookup = (member, run)
-                if lookup not in self.index.named:
-                    self._fetch(member, run)
-                row = self.index.named.get(lookup)
-                if row is None:
-                    continue
-                missing = missing_daylight(weather_hours_on(row, starts), is_daylight)
-                if (
-                    recover
-                    and self.outcomes.get("access") != KEY_REFUSED
-                    and lookup not in self.recovery_attempts
-                    and awaits_completion(
-                        Model(member.value), run, row.fetched_at, missing, before=slot
-                    )
-                ):
-                    self.recovery_attempts.add(lookup)
-                    self._fetch(member, run, version=row.version + 1)
-                    updated = self.index.named[lookup]
-                    if updated.id != row.id:
-                        version_changed = True
-                        missing = missing_daylight(weather_hours_on(updated, starts), is_daylight)
-                if not missing:
-                    break
-                key = f"{member.value}/{run.isoformat()}/{day.isoformat()}"
-                self.outcomes[key] = "incomplete_daylight"
-        return version_changed
+        else:
+            return initial
+        return self._coverage(member, run, days, versions, fault=fault)
+
+    def _coverage(
+        self,
+        member: Member,
+        run: datetime,
+        days: dict[date, Coverage],
+        versions: tuple[StoredWeather, ...],
+        *,
+        fault: RunOutcome | None = None,
+        requested: frozenset[date] = frozenset(),
+        requested_version: int | None = None,
+    ) -> tuple[RunCheck, ...]:
+        records = []
+        latest = versions[0] if versions else None
+        model = Model(member.value)
+        for day, coverage in days.items():
+            complete = next((row for row in versions if not coverage.missing(row)), None)
+            version: int | None
+            if complete is not None:
+                outcome = (
+                    RunOutcome.COMPLETE
+                    if complete.version == requested_version
+                    else RunOutcome.HELD
+                )
+                version = complete.version
+            else:
+                permanent = latest is not None and not can_complete(
+                    model, run, latest.fetched_at, coverage.missing(latest)
+                )
+                outcome = RunOutcome.PERMANENT_GAP if permanent else fault or RunOutcome.PARTIAL
+                version = latest.version if latest is not None else None
+            records.append(RunCheck(member, run, day, outcome, version, day in requested))
+        return tuple(records)
+
+    def run(self, needed: dict[date, set[Member]]) -> tuple[RunCheck, ...]:
+        location = self.site.plant
+        coverage = {
+            day: Coverage(starts, daylight_starts(location.site, starts))
+            for day in needed
+            for starts in (hours_on(day, location.timezone),)
+        }
+        if self.key_refused:
+            self.outcomes["access"] = KEY_REFUSED
+        return tuple(
+            row
+            for member in Member
+            if (
+                days := {day: coverage[day] for day, members in needed.items() if member in members}
+            )
+            for row in self._member(member, days)
+        )

@@ -1,375 +1,159 @@
 import json
-from datetime import UTC, datetime, timedelta
+from datetime import datetime
 from io import StringIO
 
 import httpx
 import pytest
-from django.conf import LazySettings
-from django.core.management import call_command
-from django.db.models import QuerySet
-from django.utils import timezone
 
 from pyracast.forecast_method.contract import Member
-from pyracast.forecasts.models import CollectionEndpoint, CollectionJob, CollectionSchedule
 from pyracast.hosted_weather.models import HostedRun
-from pyracast.hosted_weather.plan import HistoryItem
-from pyracast.hosted_weather.store import store_series
-from pyracast.method_forecasts.fetching import Fetches
-from pyracast.method_forecasts.inputs import WeatherSite
-from pyracast.method_forecasts.runtime import deliver_method_issue, plant_facts
-from pyracast.openmeteo.access import configured_access
-from pyracast.openmeteo.fetch import fetch_run
-from pyracast.openmeteo.series import HourWindow, Model, Point
-from pyracast.plants.models import MethodIssue, Plant, PlantConfiguration
-from tests.support.domain import System
-from tests.support.hosted_weather import recorded_history
-from tests.support.method_issues import (
-    SLOT,
-    enroll,
-    fake_version,
-    neutral_plant,
-    pending_slot,
-    recorded_access,
-    weather_transport,
+from pyracast.method_forecasts.gate import gate_run
+from pyracast.method_forecasts.runtime import deliver_method_issue
+from tests.support.morning import (
+    AFTER,
+    CATCH_UP,
+    DAY,
+    GATE_ICON,
+    ICON,
+    REFERENCE,
+    TICK,
+    TODAY,
+    TOMORROW,
+    WINDOW,
+    Morning,
+    hold_run,
+    is_gate,
+    morning_version,
+    weather,
 )
+from tests.support.morning import morning as morning
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
-UPDATE_CLOCK_START = datetime(2026, 6, 1, tzinfo=UTC)
-HOUR = timedelta(hours=1)
-DAY = timedelta(days=1)
-EARLY = SLOT - HOUR
-TODAY = SLOT.date()
-ICON_RUN = datetime(2026, 11, 28, tzinfo=UTC)
-ICON_KEY = f"{Member.ICON_GLOBAL.value}/{ICON_RUN.isoformat()}"
-
-
-@pytest.fixture
-def scheduled_plant(monkeypatch: pytest.MonkeyPatch) -> tuple[System, Plant]:
-    system, plant = neutral_plant(monkeypatch)
-    CollectionSchedule.objects.create(
-        region=system.region,
-        times=["08:50", "09:50"],
-        effective_from=UPDATE_CLOCK_START,
-    )
-    CollectionJob.objects.filter(
-        binding=system.binding, endpoint=CollectionEndpoint.FORECASTS
-    ).update(scheduled_for=UPDATE_CLOCK_START)
-    return system, plant
-
-
-def is_run(request: httpx.Request, model: Model, run: datetime) -> bool:
-    return request.url.params["models"] == model and request.url.params["run"] == run.replace(
-        tzinfo=None
-    ).isoformat(timespec="minutes")
-
-
-def partial_icon(request: httpx.Request) -> httpx.Response:
-    response = recorded_history(request)
-    if not is_run(request, Model.ICON_GLOBAL, ICON_RUN):
-        return response
-    answer = response.json()
-    answer["hourly"]["direct_normal_irradiance"][8:11] = [None, None, None]
-    return httpx.Response(200, json=answer)
-
-
-def icon_rows() -> QuerySet[HostedRun]:
-    return HostedRun.objects.filter(model=Model.ICON_GLOBAL, run_time=ICON_RUN)
-
-
-def issues(plant: Plant, slot: datetime) -> QuerySet[MethodIssue]:
-    return MethodIssue.objects.filter(plant=plant, slot_at=slot)
-
-
-def run_slot(plant: Plant, slot: datetime, monkeypatch: pytest.MonkeyPatch) -> str:
-    monkeypatch.setattr(timezone, "now", lambda: slot)
-    job = pending_slot(plant, slot)
-    deliver_method_issue(job.pk)
-    job.refresh_from_db()
-    return job.status
-
 
 def test_recovered_run_serves_today_and_preserves_the_original_forecast_inputs(
-    scheduled_plant: tuple[System, Plant], monkeypatch: pytest.MonkeyPatch, settings: LazySettings
+    morning: Morning,
 ) -> None:
-    system, plant = scheduled_plant
-    enroll(system, plant, monkeypatch)
-    recorded_access(monkeypatch, settings)
-    fake_version(monkeypatch)
-    requests = weather_transport(monkeypatch, partial_icon)
+    from django.core.management import call_command
 
-    assert run_slot(plant, EARLY, monkeypatch) == "succeeded"
-    assert sum(is_run(request, Model.ICON_GLOBAL, ICON_RUN) for request in requests) == 1
-    first = icon_rows().get()
-    original = (first.pk, first.sha256)
-    for offset in (1, 2):
-        saved = issues(plant, EARLY).get(target_date=TODAY + offset * DAY)
-        assert saved.inputs["target_runs"][Member.ICON_GLOBAL.value]["id"] == first.pk
-    first_today = issues(plant, EARLY).get(target_date=TODAY)
+    morning_version(morning)
+    morning.transport(
+        lambda request: (
+            weather(request, missing=9)
+            if is_gate(request, ICON) and morning.now < WINDOW[1]
+            else weather(request)
+        )
+    )
+    morning.cycle(REFERENCE + TICK)
+    first = HostedRun.objects.get(model=ICON, run_time=GATE_ICON, version=1)
+    ahead = list(morning.rows().values("pk", "target_date", "inputs", "payloads"))
+    assert [row["target_date"] for row in ahead] == [TOMORROW, AFTER]
+    assert all(
+        (entry["id"], entry["sha256"]) == (first.pk, first.sha256)
+        for row in ahead
+        for entry in (row["inputs"]["target_runs"][ICON],)
+    )
+    assert len([r for r in morning.received if is_gate(r, ICON)]) == 1
+
+    morning.cycle(WINDOW[1] + TICK)
+    today = morning.rows().get(target_date=TODAY)
+    version = HostedRun.objects.get(model=ICON.value, run_time=GATE_ICON, version=2)
+    chosen = today.inputs["target_runs"][ICON]
+    assert (chosen["id"], chosen["sha256"]) == (version.pk, version.sha256)
+    initial = HostedRun.objects.get(pk=first.pk)
+    assert (initial.version, initial.sha256) == (1, first.sha256)
     assert (
-        first_today.inputs["target_runs"][Member.ICON_GLOBAL.value]["initialised_at"]
-        == (ICON_RUN - DAY).isoformat()
+        list(
+            morning.rows()
+            .exclude(target_date=TODAY)
+            .values("pk", "target_date", "inputs", "payloads")
+        )
+        == ahead
     )
-    assert first_today.inputs["provider_outcomes"][f"{ICON_KEY}/{TODAY.isoformat()}"] == (
-        "incomplete_daylight"
-    )
-
-    requests = weather_transport(monkeypatch)
-    assert run_slot(plant, SLOT, monkeypatch) == "succeeded"
-    assert sum(is_run(request, Model.ICON_GLOBAL, ICON_RUN) for request in requests) == 1
-    first, recovered = icon_rows().order_by("version")
-    assert (first.version, recovered.version) == (1, 2)
-    assert (first.pk, first.sha256) == original
-    today = issues(plant, SLOT).get(target_date=TODAY)
-    used = today.inputs["target_runs"][Member.ICON_GLOBAL.value]
-    assert (used["id"], used["sha256"]) == (recovered.pk, recovered.sha256)
-    tomorrow = issues(plant, EARLY).get(target_date=TODAY + DAY)
-    assert tomorrow.inputs["target_runs"][Member.ICON_GLOBAL.value]["id"] == first.pk
-    export = StringIO()
+    assert len([r for r in morning.received if is_gate(r, ICON)]) == 2
+    out = StringIO()
     call_command(
         "forecast_method_status",
-        "--username",
-        system.admin.username,
-        "--plant-id",
-        str(plant.pk),
-        "--export-inputs",
-        EARLY.isoformat(),
-        stdout=export,
+        username=morning.system.admin.username,
+        plant_id=morning.plant.pk,
+        export_inputs=REFERENCE,
+        stdout=out,
     )
-    assert json.loads(export.getvalue())["digests_equal"] is True
+    assert json.loads(out.getvalue())["digests_equal"] is True
 
 
-@pytest.mark.parametrize(
-    ("status", "outcome"),
-    [
-        (200, None),
-        (400, "provider_refused"),
-        (403, "provider_access_denied"),
-        (503, "provider_request_failed"),
-    ],
-)
-def test_an_incomplete_run_gets_one_recovery_request_per_update(
-    scheduled_plant: tuple[System, Plant],
-    monkeypatch: pytest.MonkeyPatch,
-    settings: LazySettings,
-    status: int,
-    outcome: str | None,
-) -> None:
-    system, plant = scheduled_plant
-    enroll(system, plant, monkeypatch)
-    recorded_access(monkeypatch, settings)
-    fake_version(monkeypatch)
-
-    def partial_today_and_tomorrow(request: httpx.Request) -> httpx.Response:
-        response = partial_icon(request)
-        if not is_run(request, Model.ICON_GLOBAL, ICON_RUN):
-            return response
-        payload = response.json()
-        payload["hourly"]["direct_normal_irradiance"][32] = None
-        return httpx.Response(200, json=payload)
-
-    weather_transport(monkeypatch, partial_today_and_tomorrow)
-    assert run_slot(plant, EARLY, monkeypatch) == "succeeded"
-    first = icon_rows().get()
+@pytest.mark.parametrize("status", [200, 400, 503])
+def test_a_partial_run_gets_at_most_one_request_per_check(morning: Morning, status: int) -> None:
+    morning_version(morning)
+    first = hold_run(ICON, GATE_ICON, REFERENCE - TICK, missing=33)
 
     def answer(request: httpx.Request) -> httpx.Response:
-        if is_run(request, Model.ICON_GLOBAL, ICON_RUN):
-            return partial_today_and_tomorrow(request) if status == 200 else httpx.Response(status)
-        return recorded_history(request)
+        if not is_gate(request, ICON):
+            return weather(request)
+        return weather(request, missing=33) if status == 200 else httpx.Response(status)
 
-    requests = weather_transport(monkeypatch, answer)
-    assert run_slot(plant, SLOT, monkeypatch) == "succeeded"
-    recoveries = [request for request in requests if is_run(request, Model.ICON_GLOBAL, ICON_RUN)]
-    assert len(recoveries) == 1
-    tomorrow = issues(plant, SLOT).get(target_date=TODAY + DAY)
-    saved = issues(plant, SLOT).get(target_date=TODAY)
-    assert (
-        saved.inputs["target_runs"][Member.ICON_GLOBAL.value]["initialised_at"]
-        == (ICON_RUN - DAY).isoformat()
+    morning.transport(answer)
+    for index, check in enumerate((*WINDOW, CATCH_UP[0]), 1):
+        morning.cycle(check + TICK)
+        assert sum(is_gate(request, ICON) for request in morning.received) == index
+    versions = list(
+        HostedRun.objects.filter(model=ICON.value, run_time=GATE_ICON)
+        .order_by("version")
+        .values_list("pk", "version")
     )
-    if outcome is None:
-        second = icon_rows().get(version=2)
-        assert second.fetched_at == SLOT
-        assert second.sha256 == first.sha256
-        assert second.pk in tomorrow.inputs["weather_ids"]
+    assert versions[0] == (first, 1)
+    assert [v for _, v in versions] == (list(range(1, 7)) if status == 200 else [1])
+    if status == 200:
+        rows = list(HostedRun.objects.filter(model=ICON, run_time=GATE_ICON).order_by("version"))
+        assert len({row.sha256 for row in rows}) == 1
+        assert [row.fetched_at for row in rows[1:]] == [at + TICK for at in (*WINDOW, CATCH_UP[0])]
     else:
-        assert icon_rows().get().pk == first.pk
-        assert tomorrow.inputs["provider_outcomes"][ICON_KEY] == outcome
-        assert saved.inputs["provider_outcomes"][ICON_KEY] == outcome
-    if status == 403:
-        assert requests[-1] is recoveries[0]
-        assert {row.inputs["provider_outcomes"]["access"] for row in issues(plant, SLOT)} == {
-            "provider_access_denied"
-        }
-
-
-def test_same_day_forecast_uses_held_weather_when_recovery_could_exhaust_its_budget(
-    scheduled_plant: tuple[System, Plant], monkeypatch: pytest.MonkeyPatch, settings: LazySettings
-) -> None:
-    system, plant = scheduled_plant
-    enroll(system, plant, monkeypatch)
-    recorded_access(monkeypatch, settings)
-    fake_version(monkeypatch)
-    weather_transport(monkeypatch, partial_icon)
-    assert run_slot(plant, EARLY, monkeypatch) == "succeeded"
-
-    elapsed = 0.0
-
-    def finish_day_ahead() -> None:
-        nonlocal elapsed
-        if calls[-1].target_days == (TODAY + DAY, TODAY + 2 * DAY):
-            elapsed = 89.0
-
-    def answer(request: httpx.Request) -> httpx.Response:
-        nonlocal elapsed
-        elapsed += 2.0
-        return recorded_history(request)
-
-    calls = fake_version(monkeypatch, before_return=finish_day_ahead)
-    requests = weather_transport(monkeypatch, answer)
-    monkeypatch.setattr(timezone, "now", lambda: SLOT)
-    job = pending_slot(plant)
-
-    deliver_method_issue(job.pk, monotonic=lambda: elapsed)
-
-    today = issues(plant, SLOT).get(target_date=TODAY)
-    assert today.status == "issued"
-    assert (
-        today.inputs["target_runs"][Member.ICON_GLOBAL.value]["initialised_at"]
-        == (ICON_RUN - DAY).isoformat()
-    )
-    assert today.inputs["provider_outcomes"][ICON_KEY] == "compute_budget"
-    assert not any(is_run(request, Model.ICON_GLOBAL, ICON_RUN) for request in requests)
-    job.refresh_from_db()
-    assert job.status == "succeeded"
-
-
-def test_day_ahead_issues_follow_the_recovered_run_coverage_for_each_day(
-    scheduled_plant: tuple[System, Plant], monkeypatch: pytest.MonkeyPatch, settings: LazySettings
-) -> None:
-    system, plant = scheduled_plant
-    monkeypatch.setattr("tests.support.method_issues.HISTORY_FROM", TODAY + DAY)
-    enroll(system, plant, monkeypatch)
-    recorded_access(monkeypatch, settings)
-    fake_version(monkeypatch)
-    model = Model.ICON_GLOBAL
-    point = Point(39, 35)
-    window = HourWindow(ICON_RUN, ICON_RUN + 3 * DAY)
-
-    def partial(request: httpx.Request, gap: int) -> httpx.Response:
-        response = recorded_history(request)
-        if not is_run(request, model, ICON_RUN):
-            return response
-        payload = response.json()
-        payload["hourly"]["direct_normal_irradiance"][gap] = None
-        return httpx.Response(200, json=payload)
-
-    first = fetch_run(
-        configured_access(),
-        model,
-        point,
-        ICON_RUN,
-        window,
-        now=lambda: EARLY,
-        transport=httpx.MockTransport(lambda request: partial(request, 56)),
-    )
-    assert (
-        store_series(HistoryItem(model, "single_run", ICON_RUN, window), first, point) == "stored"
-    )
-    requests = weather_transport(monkeypatch, lambda request: partial(request, 32))
-
-    assert run_slot(plant, SLOT, monkeypatch) == "succeeded"
-
-    tomorrow = issues(plant, SLOT).get(target_date=TODAY + DAY)
-    after = issues(plant, SLOT).get(target_date=TODAY + 2 * DAY)
-    earlier = ICON_RUN - DAY
-    assert tomorrow.inputs["target_runs"][model.value]["initialised_at"] == earlier.isoformat()
-    assert any(is_run(request, model, earlier) for request in requests)
-    assert after.inputs["target_runs"][model.value]["id"] == icon_rows().get(version=2).pk
+        record = morning.checks().get(check_at=WINDOW[1])
+        expected = "refused_400" if status == 400 else "transient"
+        assert {row["outcome"] for row in record.runs if row["requested"]} == {expected}
 
 
 def test_a_recovery_outside_the_request_budget_leaves_the_held_run_intact(
-    scheduled_plant: tuple[System, Plant], monkeypatch: pytest.MonkeyPatch, settings: LazySettings
+    morning: Morning,
 ) -> None:
-    system, plant = scheduled_plant
-    facts = enroll(system, plant, monkeypatch)
-    recorded_access(monkeypatch, settings)
-    fake_version(monkeypatch)
-    weather_transport(monkeypatch, partial_icon)
-    assert run_slot(plant, EARLY, monkeypatch) == "succeeded"
-    first = icon_rows().get()
-
-    monkeypatch.setattr(timezone, "now", lambda: SLOT)
-    requests = weather_transport(monkeypatch)
-    access = configured_access()
-    site = WeatherSite(plant_facts(system.region, facts), facts, SLOT, access.mode)
-    Fetches(access, site, lambda: 0, False).run()
-    requests.clear()
-
-    fetches = Fetches(access, site, lambda: 40.0, False)
-    fetches.run_target(TODAY)
-
-    assert requests == []
-    assert fetches.outcomes[ICON_KEY] == "compute_budget"
-    assert icon_rows().get().pk == first.pk
+    first = hold_run(ICON, GATE_ICON, REFERENCE - TICK, missing=33)
+    morning.transport()
+    morning_version(morning)
+    queue = morning.cycle(REFERENCE + TICK, deliver=False)
+    assert queue["method"] == [morning.job().pk]
+    elapsed = iter((0.0,))
+    deliver_method_issue(morning.job().pk, monotonic=lambda: next(elapsed, 101.0))
+    assert not morning.received
+    assert list(
+        HostedRun.objects.filter(model=ICON.value, run_time=GATE_ICON).values_list("pk", "version")
+    ) == [(first, 1)]
+    assert (morning.job().status, morning.job().attempts) == ("retry", 1)
 
 
-@pytest.mark.parametrize("settled", [False, True], ids=["known-gap", "settled"])
-def test_held_runs_with_permanent_gaps_do_not_get_recovery_requests(
-    scheduled_plant: tuple[System, Plant],
-    monkeypatch: pytest.MonkeyPatch,
-    settings: LazySettings,
-    settled: bool,
-) -> None:
-    slot = SLOT if settled else datetime(2026, 6, 20, 6, 50, tzinfo=UTC)
-    run = (slot - DAY if settled else slot).replace(hour=0, minute=0)
-    fetched = run + (DAY if settled else 6 * HOUR)
-    model = Model.ICON_GLOBAL if settled else Model.ECMWF_AIFS025_SINGLE
-    system, plant = scheduled_plant
-    assert plant.current_configuration_id is not None
-    PlantConfiguration.objects.filter(pk=plant.current_configuration_id).update(
-        created_at=slot - 4 * DAY
+def test_a_gap_outside_a_runs_coverage_is_settled_without_a_refetch(morning: Morning) -> None:
+    from pyracast.forecast_method.contract import Site
+    from pyracast.method_forecasts import assemble, fetching
+
+    member = Member.IFS025
+    run = gate_run(member, REFERENCE)
+    hold_run(member, run, REFERENCE - TICK)
+    edge = run + 3 * DAY
+    daylight = assemble.daylight_starts
+
+    def daylight_with_gap(site: Site, starts: tuple[datetime, ...]) -> frozenset[datetime]:
+        return daylight(site, starts) | ({edge} & set(starts))
+
+    morning.monkeypatch.setattr(assemble, "daylight_starts", daylight_with_gap)
+    morning.monkeypatch.setattr(fetching, "daylight_starts", daylight_with_gap)
+    morning_version(morning)
+    morning.transport()
+    morning.cycle(REFERENCE + TICK)
+    assert len(morning.received) == 3
+    assert not any(is_gate(request, member) for request in morning.received)
+    assert any(
+        record["member"] == member and record["outcome"] == "permanent_gap"
+        for record in morning.checks().get(check_at=REFERENCE).runs
     )
-    enroll(system, plant, monkeypatch, at=slot - 4 * DAY)
-    recorded_access(monkeypatch, settings)
-    fake_version(monkeypatch)
-    point = Point(39, 35)
-    window = HourWindow(run, run + 3 * DAY)
-
-    def partial(request: httpx.Request) -> httpx.Response:
-        payload = recorded_history(request).json()
-        if settled:
-            payload["hourly"]["direct_normal_irradiance"][32] = None
-        return httpx.Response(200, json=payload)
-
-    series = fetch_run(
-        configured_access(),
-        model,
-        point,
-        run,
-        window,
-        now=lambda: fetched,
-        transport=httpx.MockTransport(partial),
-    )
-    assert store_series(HistoryItem(model, "single_run", run, window), series, point) == "stored"
-
-    def answer(request: httpx.Request) -> httpx.Response:
-        if settled and is_run(request, model, ICON_RUN):
-            return httpx.Response(400)
-        return recorded_history(request)
-
-    requests = weather_transport(monkeypatch, answer)
-    assert run_slot(plant, slot, monkeypatch) == "succeeded"
-    assert not any(is_run(request, model, run) for request in requests)
-    today = issues(plant, slot).get(target_date=slot.date())
-    assert (
-        today.inputs["provider_outcomes"][
-            f"{model.value}/{run.isoformat()}/{slot.date().isoformat()}"
-        ]
-        == "incomplete_daylight"
-    )
-    if not settled:
-        assert (
-            today.inputs["target_runs"][model.value]["initialised_at"]
-            == (run - 6 * HOUR).isoformat()
-        )
+    assert morning.rows().filter(target_date=AFTER, slot_at=REFERENCE, status="issued").exists()
+    assert morning.job().status == "succeeded"
+    assert HostedRun.objects.filter(model=member.value, run_time=run).count() == 1

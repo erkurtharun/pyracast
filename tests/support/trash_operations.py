@@ -32,6 +32,7 @@ PURGED = frozenset(
         "metering.EpiasConnection",
         "metering.EpiasConnectionRevision",
         "metering.EpiasSnapshot",
+        "method_forecasts.MethodCheck",
         "method_forecasts.MethodSlotJob",
         "method_forecasts.RetrospectiveRequest",
         "method_forecasts.RetrospectiveUnit",

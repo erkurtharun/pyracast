@@ -54,7 +54,7 @@ sequenceDiagram
 | `metering_epiascollectionjob`, `plants_calibrationrun` | R | EPİAŞ and calibration job tables and counters; rows of trashed plant locations excluded |
 | `regions_regionlocationchangerequest`, `regions_auditevent` | R | Pending location-change count and queue (6); last 8 events of live plants and of provider accounts |
 | `plants_plant`, `accounts_tenant`, `auth_user` | R | Display name (first plant, else region name), company, plant search, actor username |
-| `plants_methodissue` | R | Weather key refusals for the latest live update of an approved plant |
+| `plants_methodissue`, `method_forecasts_methodslotjob` | R | Weather key refusals for the latest live update of an approved plant |
 | `django_session`, `usersessions_usersession`, `mfa_authenticator` | R/W (authenticator R) | Session MFA record and gate; `SessionLifetime` refreshes the activity marker (at most once a minute) |
 
 The message broker is read on Operations only (queue message, consumer and dead-letter counts).

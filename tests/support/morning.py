@@ -93,9 +93,9 @@ def hold_run(
 
 def is_gate(request: httpx.Request, member: Member) -> bool:
     params = request.url.params
-    return params["models"] == member.value and datetime.fromisoformat(params["run"]) == gate_run(
-        member, REFERENCE
-    )
+    return params["models"] == member.value and datetime.fromisoformat(params["run"]).replace(
+        tzinfo=UTC
+    ) == gate_run(member, REFERENCE)
 
 
 @dataclass
@@ -120,7 +120,7 @@ class Morning:
         self.now = at
         broker = StubBroker()
         actors = register_actors(broker)
-        for _, operation in phases(actors):
+        for _, operation in phases(actors, at):
             assert not operation().error
         sent = {
             name: [Message.decode(queue.get_nowait()).args[0] for _ in range(queue.qsize())]

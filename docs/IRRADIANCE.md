@@ -46,7 +46,8 @@ equivalence to Solcast, and no interval or daily accuracy is claimed without mat
 ## Open-Meteo inputs
 
 The Open-Meteo client fetches one model, one point and one window of UTC hour starts.
-Method jobs use these inputs to issue the next two local days before calculating the slot's own day.
+The morning job evaluates weather coverage separately for today and each of the next two days.
+When more than one day is ready at a check, it commits ready future days before today.
 
 | Provider variable | Unit | Kind |
 | --- | --- | --- |

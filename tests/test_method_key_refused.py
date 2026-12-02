@@ -1,193 +1,113 @@
-from datetime import UTC, datetime, timedelta
+from datetime import timedelta
 
 import httpx
 import pytest
-from django.conf import LazySettings
-from django.utils import timezone
 
 from pyracast.background.deadlines import LEASE
-from pyracast.forecasts.models import CollectionSchedule
-from pyracast.hosted_weather.plan import HistoryItem
-from pyracast.hosted_weather.store import store_series
-from pyracast.method_forecasts.runtime import deliver_method_issue
-from pyracast.openmeteo.access import configured_access
-from pyracast.openmeteo.fetch import fetch_run
-from pyracast.openmeteo.series import HourWindow, Model
-from pyracast.plants.models import MethodIssue, Plant
-from tests.support.hosted_weather import POINT, recorded_history
-from tests.support.method_issues import (
-    SLOT,
-    enroll,
-    fake_version,
-    neutral_plant,
-    pending_slot,
-    recorded_access,
-    weather_transport,
+from pyracast.method_forecasts.models import SlotPhase
+from tests.support.morning import (
+    DAY,
+    DAYS,
+    GATE_ICON,
+    GFS,
+    ICON,
+    REFERENCE,
+    TICK,
+    TODAY,
+    WINDOW,
+    Morning,
+    hold_run,
+    morning_version,
 )
+from tests.support.morning import morning as morning
 
 pytestmark = pytest.mark.django_db(transaction=True)
-DAY = timedelta(days=1)
-EARLY = SLOT - timedelta(hours=1)
-HELD_RUN = datetime(2026, 11, 27, tzinfo=UTC)
-
-
-def hold_runs(*models: Model) -> None:
-    for model in models:
-        for run in (HELD_RUN - DAY, HELD_RUN):
-            window = HourWindow(run, run + 3 * DAY)
-            series = fetch_run(
-                configured_access(),
-                model,
-                POINT,
-                run,
-                window,
-                now=lambda: EARLY - timedelta(seconds=1),
-                transport=httpx.MockTransport(recorded_history),
-            )
-            assert (
-                store_series(HistoryItem(model, "single_run", run, window), series, POINT)
-                == "stored"
-            )
-
-
-@pytest.fixture
-def enrolled_plant(monkeypatch: pytest.MonkeyPatch, settings: LazySettings) -> Plant:
-    system, plant = neutral_plant(monkeypatch)
-    CollectionSchedule.objects.create(
-        region=system.region, times=["08:50", "09:50"], effective_from=EARLY - DAY
-    )
-    enroll(system, plant, monkeypatch)
-    recorded_access(monkeypatch, settings)
-    monkeypatch.setattr(timezone, "now", lambda: EARLY)
-    return plant
 
 
 @pytest.mark.parametrize("status", [401, 403])
-def test_a_refused_key_finishes_from_held_weather_and_the_next_update_can_fetch(
-    enrolled_plant: Plant, monkeypatch: pytest.MonkeyPatch, status: int
+def test_a_refused_key_finishes_from_held_weather_and_the_next_morning_can_fetch(
+    morning: Morning, status: int
 ) -> None:
-    hold_runs(Model.ICON_GLOBAL, Model.GFS_GLOBAL)
-    fake_version(monkeypatch)
-    requests = weather_transport(monkeypatch, lambda _: httpx.Response(status))
-    job = pending_slot(enrolled_plant, EARLY)
+    morning.hold_previous()
+    morning_version(morning)
+    morning.transport(lambda _: httpx.Response(status))
+    morning.cycle(REFERENCE + TICK)
 
-    deliver_method_issue(job.pk)
-
-    job.refresh_from_db()
-    assert (job.status, job.attempts) == ("succeeded", 1)
-    assert len(requests) == 1
-    rows = list(
-        MethodIssue.objects.filter(plant=enrolled_plant, slot_at=EARLY).order_by("target_date")
+    job = morning.job()
+    assert (job.status, job.attempts, job.phase, job.key_refused) == (
+        "succeeded",
+        0,
+        SlotPhase.WINDOW,
+        True,
     )
-    assert [row.target_date for row in rows] == [EARLY.date() + offset * DAY for offset in range(3)]
+    assert len(morning.received) == 1
+    rows = list(morning.rows())
+    assert [row.target_date for row in rows] == list(DAYS)
     assert all(
         row.inputs["provider_outcomes"]["access"] == "provider_access_denied" for row in rows
     )
-    for model in (Model.ICON_GLOBAL, Model.GFS_GLOBAL):
-        assert rows[1].inputs["target_runs"][model.value]["initialised_at"] == HELD_RUN.isoformat()
+    for member in (ICON, GFS):
+        assert (
+            rows[1].inputs["target_runs"][member]["initialised_at"] == (GATE_ICON - DAY).isoformat()
+        )
 
-    monkeypatch.setattr(timezone, "now", lambda: SLOT)
-    requests = weather_transport(monkeypatch)
-    next_job = pending_slot(enrolled_plant, SLOT)
-    deliver_method_issue(next_job.pk)
-    next_job.refresh_from_db()
-    assert next_job.status == "succeeded"
-    assert requests
-    assert all(
-        "access" not in row.inputs["provider_outcomes"]
-        for row in MethodIssue.objects.filter(plant=enrolled_plant, slot_at=SLOT)
-    )
-
-
-def test_a_refused_key_leaves_a_recoverable_held_run_untouched(
-    enrolled_plant: Plant, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    run = EARLY.replace(hour=0, minute=0)
-    model = Model.GFS_GLOBAL
-    window = HourWindow(run, run + 3 * DAY)
-
-    def partial(request: httpx.Request) -> httpx.Response:
-        payload = recorded_history(request).json()
-        payload["hourly"]["direct_normal_irradiance"][32] = None
-        return httpx.Response(200, json=payload)
-
-    series = fetch_run(
-        configured_access(),
-        model,
-        POINT,
-        run,
-        window,
-        now=lambda: EARLY - timedelta(minutes=1),
-        transport=httpx.MockTransport(partial),
-    )
-    assert store_series(HistoryItem(model, "single_run", run, window), series, POINT) == "stored"
-    fake_version(monkeypatch)
-    requests = weather_transport(monkeypatch, lambda _: httpx.Response(403))
-    job = pending_slot(enrolled_plant, EARLY)
-
-    deliver_method_issue(job.pk)
-
-    job.refresh_from_db()
-    assert job.status == "succeeded"
-    (request,) = requests
-    assert request.url.params["models"] == Model.ICON_GLOBAL
-    tomorrow = job.slot_at.date() + DAY
-    issue = MethodIssue.objects.get(plant=enrolled_plant, slot_at=EARLY, target_date=tomorrow)
-    outcomes = issue.inputs["provider_outcomes"]
-    assert outcomes["access"] == "provider_access_denied"
-    assert (
-        outcomes[f"{model.value}/{run.isoformat()}/{tomorrow.isoformat()}"] == "incomplete_daylight"
-    )
+    morning.transport()
+    new_reference = REFERENCE + DAY
+    morning.cycle(new_reference + TICK)
+    next_job = type(job).objects.get(plant=morning.plant, slot_at=new_reference)
+    assert (next_job.status, next_job.key_refused) == ("succeeded", False)
+    assert len(morning.received) == 4
+    next_rows = morning.rows().filter(reference_at=new_reference)
+    assert next_rows.count() == 3
+    assert all("access" not in row.inputs["provider_outcomes"] for row in next_rows)
 
 
-def test_redelivery_keeps_a_recorded_key_refusal_across_stages(
-    enrolled_plant: Plant, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    hold_runs(Model.ICON_GLOBAL, Model.GFS_GLOBAL)
-    requests = weather_transport(monkeypatch, lambda _: httpx.Response(403))
-    job = pending_slot(enrolled_plant, EARLY)
+def test_redelivery_keeps_a_recorded_key_refusal_across_stages(morning: Morning) -> None:
+    from pyracast.forecast_method.contract import MethodInput, MethodOutput
+    from pyracast.method_forecasts import issue
 
-    def interrupt_today() -> None:
-        if calls[-1].target_days == (EARLY.date(),):
+    morning.hold_previous()
+    morning.transport(lambda _: httpx.Response(403))
+    morning_version(morning)
+    run = issue.forecast
+
+    def interrupt_today(version: str, inputs: MethodInput) -> MethodOutput:
+        if inputs.target_days == (TODAY,):
             raise SystemExit
+        return run(version, inputs)
 
-    calls = fake_version(monkeypatch, before_return=interrupt_today)
+    morning.monkeypatch.setattr(issue, "forecast", interrupt_today)
     with pytest.raises(SystemExit):
-        deliver_method_issue(job.pk)
-    assert len(requests) == 1
-    ahead = MethodIssue.objects.filter(plant=enrolled_plant, slot_at=EARLY)
+        morning.cycle(REFERENCE + TICK)
+    assert len(morning.received) == 1
+    assert morning.job().key_refused
+    assert morning.checks().count() == 0
+    ahead = morning.rows().filter(target_date__gt=TODAY)
     assert ahead.count() == 2
     assert all(
         row.inputs["provider_outcomes"]["access"] == "provider_access_denied" for row in ahead
     )
 
-    requests = weather_transport(monkeypatch)
-    fake_version(monkeypatch)
-    monkeypatch.setattr(timezone, "now", lambda: EARLY + LEASE + timedelta(seconds=1))
-    deliver_method_issue(job.pk)
-
-    assert requests == []
-    today = ahead.get(target_date=EARLY.date())
+    morning.transport()
+    morning_version(morning)
+    morning.cycle(REFERENCE + TICK + LEASE)
+    assert morning.received == []
+    today = morning.rows().get(target_date=TODAY)
     assert today.status == "issued"
     assert today.inputs["provider_outcomes"]["access"] == "provider_access_denied"
-    job.refresh_from_db()
-    assert (job.status, job.attempts) == ("succeeded", 2)
+    assert (morning.job().status, morning.job().attempts) == ("succeeded", 1)
 
 
-def test_a_refused_key_with_one_held_member_records_no_figures(
-    enrolled_plant: Plant, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    hold_runs(Model.ICON_GLOBAL)
-    requests = weather_transport(monkeypatch, lambda _: httpx.Response(401))
-    job = pending_slot(enrolled_plant, EARLY)
+def test_a_refused_key_with_one_held_member_records_no_figures(morning: Morning) -> None:
+    hold_run(ICON, GATE_ICON - DAY, REFERENCE - DAY)
+    morning.transport(lambda _: httpx.Response(401))
+    morning.cycle(REFERENCE + TICK)
 
-    deliver_method_issue(job.pk)
-
-    job.refresh_from_db()
-    assert (job.status, job.attempts) == ("succeeded", 1)
-    assert len(requests) == 1
-    rows = list(MethodIssue.objects.filter(plant=enrolled_plant, slot_at=EARLY))
-    assert len(rows) == 3 * len({row.version for row in rows}) > 0
+    job = morning.job()
+    assert (job.status, job.attempts, job.key_refused) == ("succeeded", 0, True)
+    assert len(morning.received) == 1
+    rows = list(morning.rows())
+    assert len(rows) == 3
     assert all(row.status == "too_few_members" for row in rows)
     assert all(
         (row.steps, row.payloads, row.outage_scenarios) == (None, None, None) for row in rows
@@ -195,17 +115,44 @@ def test_a_refused_key_with_one_held_member_records_no_figures(
 
 
 @pytest.mark.parametrize("status", [429, 503])
-def test_a_temporary_failure_honours_the_retry_deadline(
-    enrolled_plant: Plant, monkeypatch: pytest.MonkeyPatch, status: int
+def test_a_temporary_failure_sets_the_cooldown_without_spending_an_attempt(
+    morning: Morning, status: int
 ) -> None:
-    requests = weather_transport(
-        monkeypatch, lambda _: httpx.Response(status, headers={"Retry-After": "600"})
-    )
-    job = pending_slot(enrolled_plant, EARLY)
-    deliver_method_issue(job.pk)
+    morning.transport(lambda _: httpx.Response(status, headers={"Retry-After": "600"}))
+    morning.cycle(REFERENCE + TICK)
 
-    job.refresh_from_db()
-    assert (job.status, job.attempts, job.last_error) == ("retry", 1, "provider_request_failed")
-    assert job.available_at >= EARLY + timedelta(seconds=600)
-    assert len(requests) == 1
-    assert not MethodIssue.objects.filter(plant=enrolled_plant, slot_at=EARLY).exists()
+    job = morning.job()
+    assert (job.status, job.attempts, job.last_error) == ("retry", 0, "")
+    assert job.available_at == WINDOW[1]
+    assert job.requests_blocked_until == REFERENCE + TICK + timedelta(seconds=600)
+    assert len(morning.received) == 4
+    assert not morning.rows().exists()
+    morning.cycle(WINDOW[1] + TICK)
+    assert len(morning.received) == 4
+    assert {row["outcome"] for row in morning.checks().get(check_at=WINDOW[1]).runs} == {
+        "skipped_retry_after"
+    }
+
+
+def test_a_refusal_during_catch_up_alerts_without_replacing_issued_days(morning: Morning) -> None:
+    from pyracast.method_forecasts.status import regions_with_weather_key_refusal
+    from tests.support.morning import CATCH_UP, is_gate, weather
+
+    morning.hold_previous()
+    morning_version(morning)
+    morning.transport(
+        lambda request: httpx.Response(400) if is_gate(request, ICON) else weather(request)
+    )
+    for at in WINDOW:
+        morning.cycle(at + TICK)
+    original = list(morning.rows().values_list("pk", flat=True))
+    assert len(original) == 3
+    assert not regions_with_weather_key_refusal(REFERENCE).exists()
+
+    morning.transport(lambda _: httpx.Response(403))
+    morning.cycle(CATCH_UP[0] + TICK)
+    assert len(morning.received) == 1
+    job = morning.job()
+    assert (job.status, job.key_refused) == ("succeeded", True)
+    assert list(morning.rows().values_list("pk", flat=True)) == original
+    assert list(regions_with_weather_key_refusal(REFERENCE)) == [morning.system.region.pk]

@@ -9,7 +9,9 @@ from django.db import IntegrityError, connection, connections, transaction
 from django.utils import timezone
 
 from tests.support.method_issues import (
-    SLOT,
+    LIVE_SLOT as SLOT,
+)
+from tests.support.method_issues import (
     enroll,
     fake_version,
     neutral_plant,
@@ -57,7 +59,7 @@ def test_redelivery_while_the_slot_is_running_keeps_one_set_of_issues(
             finish.set()
         first.result(timeout=5)
     job.refresh_from_db()
-    assert (len(inputs), job.attempts, job.status) == (2, 1, "succeeded")
+    assert (len(inputs), job.attempts, job.status) == (2, 0, "succeeded")
     assert MethodIssue.objects.filter(plant=plant).count() == 3
 
 
@@ -86,9 +88,10 @@ def test_a_delivery_that_lost_its_lease_cannot_write_issues(
     assert not MethodIssue.objects.filter(plant=plant).exists()
 
 
-def test_postgresql_refuses_updates_to_facts_and_issues(
+def test_postgresql_refuses_updates_to_facts_issues_and_checks(
     monkeypatch: pytest.MonkeyPatch, settings: LazySettings
 ) -> None:
+    from pyracast.method_forecasts.models import MethodCheck
     from pyracast.method_forecasts.runtime import deliver_method_issue
     from pyracast.plants.models import MethodIssue, PlantMethodFacts
 
@@ -106,6 +109,8 @@ def test_postgresql_refuses_updates_to_facts_and_issues(
         PlantMethodFacts.objects.filter(pk=facts.pk).update(altitude_m=200)
     with pytest.raises(IntegrityError, match="immutable"), transaction.atomic():
         MethodIssue.objects.filter(pk=issue.pk).update(diagnostics={})
+    with pytest.raises(IntegrityError, match="immutable"), transaction.atomic():
+        MethodCheck.objects.filter(job__plant=plant).update(runs=[])
     with connection.cursor() as cursor:
         with pytest.raises(IntegrityError, match="immutable"), transaction.atomic():
             cursor.execute(
@@ -118,12 +123,11 @@ def test_postgresql_refuses_updates_to_facts_and_issues(
 
 
 @pytest.mark.parametrize(
-    "cause", ["missing", "future", "unenrolled", "disabled", "trashed", "empty_registry"]
+    "cause", ["missing", "future", "unenrolled", "unqualified", "trashed", "empty_registry"]
 )
 def test_a_delivery_without_eligible_work_claims_no_attempt(
     monkeypatch: pytest.MonkeyPatch, cause: str
 ) -> None:
-    from pyracast.forecasts.models import CollectionSchedule
     from pyracast.method_forecasts import issue
     from pyracast.method_forecasts.runtime import deliver_method_issue
     from pyracast.plants.models import MethodIssue
@@ -135,10 +139,9 @@ def test_a_delivery_without_eligible_work_claims_no_attempt(
         enroll(system, plant, monkeypatch)
     monkeypatch.setattr(timezone, "now", lambda: SLOT)
     job = pending_slot(plant, SLOT + timedelta(minutes=1) if cause == "future" else SLOT)
-    if cause == "disabled":
-        CollectionSchedule.objects.update_or_create(
-            region=system.region, defaults={"enabled": False, "effective_from": SLOT}
-        )
+    if cause == "unqualified":
+        system.region.timezone = "Europe/Berlin"
+        system.region.save(update_fields=("timezone",))
     if cause == "trashed":
         trash_region(system.member, system.tenant.pk, system.region.pk)
     if cause == "empty_registry":

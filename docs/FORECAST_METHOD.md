@@ -91,9 +91,9 @@ the day's finite hard-blend values during daylight and is `None` when no dayligh
 
 ## In the product
 
-The shadow forecast job prepares weather and meter history held at an enrolled plant's update
-slot. The worker runs each registered version for the next two local days and saves those
-results before calculating the slot's own local day in a separate call. Generation, forecast
+The morning job prepares weather for each ready day and uses meter history known at its
+reference. It commits ready future days first when today is ready at the same check.
+Generation, forecast
 CSV, saved days and Comparison follow the recorded series for each
 date. Generation and the saved forecast show its update time. A forecast CSV includes that time
 in its filename. Forecast emails use the latest eligible live method issue for each day. See
@@ -113,5 +113,5 @@ On Windows with an Intel Core i5-1240P, the call took 9.28 seconds and peaked at
 allocation. The pre-release parity check also compares the method with the reference on plant
 data outside the repository.
 
-Workstation measurements estimate that the extra one-day call adds 4 to 8 seconds per slot.
+Workstation measurements estimate that a separate one-day call adds 4 to 8 seconds.
 Its cost on the production worker has yet to be measured.

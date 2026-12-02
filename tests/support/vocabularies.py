@@ -350,6 +350,7 @@ def _method_issue(monkeypatch: pytest.MonkeyPatch) -> models.Model:
         facts=enroll(system, plant, monkeypatch),
         version=VERSION,
         slot_at=SLOT,
+        reference_at=SLOT,
         target_date=SLOT.date(),
         cutoff_at=SLOT,
         issued_at=SLOT,

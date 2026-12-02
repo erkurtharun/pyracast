@@ -533,6 +533,7 @@ class MethodIssue(models.Model):
         choices=((ForecastSeries.OPEN_BLEND_V2.value, ForecastSeries.OPEN_BLEND_V2.label),),
     )
     slot_at = models.DateTimeField()
+    reference_at = models.DateTimeField()
     target_date = models.DateField()
     cutoff_at = models.DateTimeField()
     issued_at = models.DateTimeField()
@@ -548,7 +549,13 @@ class MethodIssue(models.Model):
     diagnostics = models.JSONField(default=dict)
 
     class Meta:
+        indexes = (
+            models.Index(fields=("plant", "reference_at"), name="methodissue_reference_idx"),
+        )
         constraints = (
+            models.CheckConstraint(
+                condition=Q(reference_at__lte=F("slot_at")), name="methodissue_reference_chk"
+            ),
             models.UniqueConstraint(
                 fields=("plant", "version", "slot_at", "target_date"),
                 name="methodissue_slot_day_uniq",

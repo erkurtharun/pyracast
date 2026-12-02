@@ -94,16 +94,18 @@ def missing_daylight(
 
 class WeatherIndex:
     def __init__(self, rows: Iterable[StoredWeather]) -> None:
-        self.named: dict[tuple[Member, datetime], StoredWeather] = {}
+        self.named: dict[tuple[Member, datetime], list[StoredWeather]] = {}
         self.fixed: dict[tuple[Member, datetime], StoredWeather] = {}
         for row in rows:
-            self.add(row)
+            self._add(row)
+        for versions in self.named.values():
+            versions.sort(key=lambda row: (row.version, row.id), reverse=True)
 
-    def add(self, row: StoredWeather) -> None:
+    def _add(self, row: StoredWeather) -> None:
         if row.initialised_at is None:
             self.fixed[row.member, row.hours[0].start] = row
         else:
-            self.named[row.member, row.initialised_at] = row
+            self.named.setdefault((row.member, row.initialised_at), []).append(row)
 
     def named_run(
         self,
@@ -114,8 +116,7 @@ class WeatherIndex:
         is_daylight: Callable[[datetime], bool],
     ) -> tuple[MemberRun, StoredWeather] | None:
         for run in candidates:
-            row = self.named.get((member, run))
-            if row is not None:
+            for row in self.named.get((member, run), ()):
                 hours = weather_hours_on(row, starts)
                 if not missing_daylight(hours, is_daylight):
                     return MemberRun(member, day, run, "single_run", hours), row
@@ -188,17 +189,35 @@ def assemble(
     as_of: datetime,
     target_days: tuple[date, ...] | None = None,
 ) -> MethodInput:
+    inputs, _ = assemble_with_weather(
+        plant, slot, first, rows, meter, as_of=as_of, target_days=target_days
+    )
+    return inputs
+
+
+def assemble_with_weather(
+    plant: PlantFacts,
+    slot: datetime,
+    first: date,
+    rows: Iterable[StoredWeather],
+    meter: tuple[MeterHour, ...],
+    *,
+    as_of: datetime,
+    target_days: tuple[date, ...] | None = None,
+) -> tuple[MethodInput, tuple[tuple[MemberRun, StoredWeather], ...]]:
     live_days = horizons(slot, plant.timezone)
     days = live_days if target_days is None else target_days
     index = WeatherIndex(row for row in rows if row.fetched_at <= as_of)
-    return MethodInput(
+    chosen = tuple(target_rows(plant.site, plant.timezone, slot, days, index))
+    inputs = MethodInput(
         plant,
         slot,
         days,
-        tuple(run for run, _ in target_rows(plant.site, plant.timezone, slot, days, index)),
-        tuple(_history(plant, slot, first, days[0], live_days[0], index)),
+        tuple(run for run, _ in chosen),
+        tuple(_history(plant, slot, first, min(days[0], live_days[0]), live_days[0], index)),
         tuple(sorted(meter, key=lambda hour: hour.start)),
     )
+    return inputs, chosen
 
 
 def _iso(value: object) -> str:

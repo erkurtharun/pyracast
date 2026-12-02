@@ -282,7 +282,21 @@ def test_restart_skips_elapsed_requests_and_preserves_the_failed_attempt(
         assert_rows(morning.rows(), check=3)
     else:
         assert list(morning.rows().values_list("issued_at", flat=True)) == [reclaimed] * 3
+        assert morning.checks().get(check_at=check).late_days == [day.isoformat() for day in DAYS]
     assert morning.job().attempts == 1
+
+    from pyracast.notifications.jobs import process_notification
+    from pyracast.notifications.models import NotificationDelivery
+
+    send = REFERENCE + 20 * MINUTE
+    now = max(send, morning.now)
+    morning.cycle(now)
+    delivery = NotificationDelivery.objects.get(scheduled_for=send)
+    assert process_notification(delivery.pk, now)
+    delivery.refresh_from_db()
+    assert delivery.forecast_kind == "current"
+    assert delivery.method_issue is not None
+    assert delivery.method_issue.slot_at == REFERENCE
 
 
 def test_a_compute_failure_spends_a_retry_attempt(morning: Morning) -> None:
@@ -405,11 +419,15 @@ def test_a_single_window_check_keeps_the_reference_and_uses_held_weather(
         )
         configuration = morning.plant.current_configuration
         assert configuration is not None
-        expected = compute_rows(
-            site, configuration, prepare(site, morning.now, {}, target_days=DAYS), lambda: 0
-        )
+        expected = [
+            row
+            for days in ((TODAY,), (TOMORROW, AFTER))
+            for row in compute_rows(
+                site, configuration, prepare(site, morning.now, {}, target_days=days), lambda: 0
+            )
+        ]
         assert [forecast_payloads(row) for row in morning.rows()] == [
-            row.payloads for row in expected
+            forecast_payloads(row) for row in expected
         ]
 
 
@@ -460,3 +478,97 @@ def test_operator_replays_catch_up_inputs_and_groups_issues_under_the_morning(
         slot.isoformat(),
     }
     assert len(slots[0]["checks"]) == 5
+
+
+def test_an_old_morning_cannot_resume_after_local_midnight(morning: Morning) -> None:
+    morning_version(morning)
+    job = pending_slot(morning.plant, REFERENCE)
+    morning.cycle(REFERENCE.replace(hour=21, minute=0) + TICK)
+    job.refresh_from_db()
+    assert (job.status, job.last_error) == ("stale", "superseded")
+    assert not morning.received
+    assert not morning.rows().exists()
+
+
+def test_recovering_from_a_service_fault_does_not_report_late_weather(morning: Morning) -> None:
+    morning_version(morning)
+    morning.hold_previous()
+    morning.transport(lambda _: httpx.Response(503))
+    for at in WINDOW[:-1]:
+        morning.cycle(at + TICK)
+
+    def stop(_: httpx.Request) -> httpx.Response:
+        raise SystemExit
+
+    morning.transport(stop)
+    with pytest.raises(SystemExit):
+        morning.cycle(WINDOW[-1] + TICK)
+    morning.transport()
+    morning.cycle(WINDOW[-1] + TICK + LEASE)
+    assert not morning.received
+    record = morning.checks().get(check_at=WINDOW[-1])
+    assert record.late_days == []
+    assert {run["outcome"] for run in record.runs} == {"transient"}
+
+
+def test_approval_after_the_reference_opens_the_first_job_the_next_morning(
+    morning: Morning,
+) -> None:
+    morning_version(morning)
+    first = CollectionJob.objects.filter(binding=morning.system.binding, endpoint="forecasts")
+    first.update(scheduled_for=REFERENCE + MINUTE, available_at=REFERENCE + MINUTE)
+    old = pending_slot(morning.plant, REFERENCE)
+    morning.cycle(REFERENCE + TICK)
+    old.refresh_from_db()
+    assert (old.status, old.last_error) == ("stale", "region_changed")
+    assert not morning.received
+    assert not morning.rows().exists()
+
+    morning.cycle(REFERENCE + DAY + TICK)
+    later = MethodSlotJob.objects.get(plant=morning.plant, slot_at=REFERENCE + DAY)
+    assert later.status == "succeeded"
+    assert len(morning.received) == 4
+
+
+@pytest.mark.parametrize("last", [False, True])
+def test_an_interrupted_catch_up_skips_elapsed_requests(morning: Morning, last: bool) -> None:
+    morning_version(morning)
+    morning.hold_previous()
+    morning.transport(late_icon)
+    for check in WINDOW:
+        morning.cycle(check + TICK)
+    before = list(morning.rows().values_list("pk", flat=True))
+    at = CATCH_UP[-1] if last else CATCH_UP[0]
+    for check in CATCH_UP:
+        if check == at:
+            break
+        morning.cycle(check + TICK)
+
+    def stop(_: httpx.Request) -> httpx.Response:
+        raise SystemExit
+
+    morning.transport(stop)
+    with pytest.raises(SystemExit):
+        morning.cycle(at + TICK)
+    morning.transport()
+    morning.cycle(at + TICK + LEASE)
+    assert not morning.received
+    assert not morning.checks().filter(check_at=at).exists()
+    assert list(morning.rows().values_list("pk", flat=True)) == before
+    job = morning.job()
+    assert job.attempts == 1
+    if last:
+        assert job.status == "succeeded"
+    else:
+        assert (job.status, job.available_at) == ("retry", CATCH_UP[1])
+
+
+def test_a_delayed_first_claim_uses_the_due_check_before_the_next_one(morning: Morning) -> None:
+    morning_version(morning)
+    started = REFERENCE + MINUTE
+    morning.cycle(started)
+    assert len(morning.received) == 4
+    assert (morning.job().status, morning.job().attempts) == ("succeeded", 0)
+    check = morning.checks().get()
+    assert (check.check_at, check.started_at) == (REFERENCE, started)
+    assert list(morning.rows().values_list("issued_at", flat=True)) == [started] * 3

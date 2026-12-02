@@ -47,6 +47,7 @@ def _row(
     status: str,
     inputs: dict[str, object],
     diagnostics: dict[str, object],
+    label: datetime,
     **values: object,
 ) -> MethodIssue:
     return MethodIssue(
@@ -54,7 +55,8 @@ def _row(
         configuration=configuration,
         facts=site.facts,
         version=version,
-        slot_at=site.slot,
+        slot_at=label,
+        reference_at=site.slot,
         target_date=day,
         cutoff_at=_cutoff(day, site, configuration),
         issued_at=issued_at,
@@ -75,8 +77,10 @@ def failure_rows(
     versions: tuple[str, ...] | None = None,
     prepared: Prepared | None = None,
     days: tuple[date, ...] | None = None,
+    label: datetime | None = None,
 ) -> list[MethodIssue]:
-    now = max(timezone.now(), site.slot)
+    label = site.slot if label is None else label
+    now = max(timezone.now(), label)
     if days is None:
         zone = site.plant.timezone
         days = (
@@ -94,6 +98,7 @@ def failure_rows(
             status,
             {"provider_outcomes": errors} if prepared is None else _inputs(prepared, day),
             {} if prepared is None else _diagnostics(site, prepared, day),
+            label,
         )
         for version in (tuple(VERSIONS) if versions is None else versions)
         for day in days
@@ -125,9 +130,10 @@ def _version_rows(
     prepared: Prepared,
     version: str,
     elapsed: Callable[[], float],
+    label: datetime,
 ) -> list[MethodIssue]:
     output = forecast(version, prepared.inputs)
-    issued_at = max(timezone.now(), site.slot)
+    issued_at = max(timezone.now(), label)
     if (
         output.version != version
         or tuple(day.day for day in output.days) != prepared.inputs.target_days
@@ -144,6 +150,7 @@ def _version_rows(
                 version,
                 site.slot,
                 issued_at,
+                label=label,
             )
             if day.status == "issued"
             else {}
@@ -158,6 +165,7 @@ def _version_rows(
                 day.status,
                 _inputs(prepared, day.day),
                 _diagnostics(site, prepared, day.day) | day_diagnostics(day),
+                label,
                 **values,
             )
         )
@@ -174,11 +182,13 @@ def compute_rows(
     elapsed: Callable[[], float],
     *,
     retry_database_errors: bool = False,
+    label: datetime | None = None,
 ) -> list[MethodIssue]:
+    label = site.slot if label is None else label
     rows: list[MethodIssue] = []
     for version in VERSIONS:
         try:
-            rows.extend(_version_rows(site, configuration, prepared, version, elapsed))
+            rows.extend(_version_rows(site, configuration, prepared, version, elapsed, label))
         except Exception as error:
             if retry_database_errors and isinstance(error, OperationalError):
                 raise
@@ -197,6 +207,7 @@ def compute_rows(
                     {},
                     versions=(version,),
                     prepared=prepared,
+                    label=label,
                 )
             )
     return rows

@@ -29,6 +29,7 @@ def weather_issue(
         configuration_id=plant.current_configuration_id,
         version="open-blend-v2",
         slot_at=at,
+        reference_at=at,
         target_date=at.date() + timedelta(days=offset),
         cutoff_at=at,
         issued_at=at,

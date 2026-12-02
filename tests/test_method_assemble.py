@@ -182,7 +182,7 @@ def test_canonical_json_rejects_unsupported_values() -> None:
 
 
 @pytest.mark.django_db(transaction=True)
-def test_prepare_selects_the_newest_version_at_the_cutoff_or_the_recorded_row(
+def test_prepare_reads_every_held_version_at_the_cutoff_and_replays_recorded_rows(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     import httpx
@@ -230,9 +230,10 @@ def test_prepare_selects_the_newest_version_at_the_cutoff_or_the_recorded_row(
         prepared = prepare(site, as_of, {}, weather_ids=ids)
         ids_read = prepared.manifest["weather_ids"]
         assert isinstance(ids_read, list)
-        (pk,) = ids_read
+        expected = [first.pk] if as_of < SLOT or ids is not None else [first.pk, second.pk]
+        assert ids_read == expected
+        pk = prepared.target_runs[TOMORROW.isoformat()][model.value]["id"]
         assert isinstance(pk, int)
-        assert prepared.target_runs[TOMORROW.isoformat()][model.value]["id"] == pk
         return pk
 
     assert selected(run + 6 * hour) == first.pk

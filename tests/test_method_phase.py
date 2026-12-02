@@ -14,7 +14,8 @@ from pyracast.forecasts.models import CollectionSchedule
 from pyracast.orchestration.dispatcher import phases
 from pyracast.orchestration.kinds import register_actors
 from pyracast.trash import trash_region
-from tests.support.method_issues import SLOT, enroll
+from tests.support.method_issues import LIVE_SLOT as SLOT
+from tests.support.method_issues import enroll
 from tests.support.plant_operations import make_plant
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -26,33 +27,33 @@ def method_phase() -> tuple[StubBroker, Callable[[], PhaseOutcome]]:
     return broker, lambda: dict(phases(actors, timezone.now()))["method"]()
 
 
-@pytest.mark.parametrize("clock", ["03:10", "22:40"])
-def test_dispatch_uses_the_enrolled_plants_update_time(
-    monkeypatch: pytest.MonkeyPatch, clock: str
+def test_dispatch_uses_the_morning_independently_of_saved_updates(
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from pyracast.method_forecasts.models import MethodSlotJob
 
     system, plant = make_plant(monkeypatch)
-    hour, minute = map(int, clock.split(":"))
-    due = SLOT.replace(hour=hour, minute=minute) - timedelta(hours=3)
     CollectionSchedule.objects.update_or_create(
         region=system.region,
-        defaults={"times": [clock], "enabled": True, "effective_from": due - timedelta(days=3)},
+        defaults={
+            "times": ["03:10", "22:40"],
+            "enabled": False,
+            "effective_from": SLOT - timedelta(days=3),
+        },
     )
     _, dispatch = method_phase()
-    monkeypatch.setattr(timezone, "now", lambda: due - timedelta(seconds=1))
+    monkeypatch.setattr(timezone, "now", lambda: SLOT - timedelta(seconds=1))
+    dispatch()
+    assert not MethodSlotJob.objects.exists()
+    enroll(system, plant, monkeypatch, at=SLOT - timedelta(hours=1))
     dispatch()
     assert not MethodSlotJob.objects.exists()
 
-    enroll(system, plant, monkeypatch, at=due - timedelta(hours=1))
+    monkeypatch.setattr(timezone, "now", lambda: SLOT)
     dispatch()
-    assert not MethodSlotJob.objects.exists()
+    assert list(MethodSlotJob.objects.values_list("plant_id", "slot_at")) == [(plant.pk, SLOT)]
 
-    monkeypatch.setattr(timezone, "now", lambda: due)
-    dispatch()
-    assert list(MethodSlotJob.objects.values_list("plant_id", "slot_at")) == [(plant.pk, due)]
-
-    monkeypatch.setattr(timezone, "now", lambda: due + timedelta(days=1))
+    monkeypatch.setattr(timezone, "now", lambda: SLOT + timedelta(days=1))
     dispatch()
     assert list(MethodSlotJob.objects.order_by("slot_at").values_list("status", "last_error")) == [
         ("stale", "superseded"),
@@ -60,22 +61,17 @@ def test_dispatch_uses_the_enrolled_plants_update_time(
     ]
 
 
-@pytest.mark.parametrize("inactive", ["schedule_disabled", "trashed"])
-def test_dispatch_skips_an_enrolled_plant_whose_region_cannot_collect(
+@pytest.mark.parametrize("inactive", ["unqualified", "trashed"])
+def test_dispatch_skips_an_enrolled_plant_outside_an_eligible_region(
     monkeypatch: pytest.MonkeyPatch, inactive: str
 ) -> None:
     from pyracast.method_forecasts.models import MethodSlotJob
 
     system, plant = make_plant(monkeypatch)
     enroll(system, plant, monkeypatch)
-    CollectionSchedule.objects.update_or_create(
-        region=system.region,
-        defaults={
-            "times": ["09:50"],
-            "enabled": inactive != "schedule_disabled",
-            "effective_from": SLOT - timedelta(days=3),
-        },
-    )
+    if inactive == "unqualified":
+        system.region.timezone = "Europe/Berlin"
+        system.region.save(update_fields=("timezone",))
     if inactive == "trashed":
         trash_region(system.member, system.tenant.pk, system.region.pk)
     monkeypatch.setattr(timezone, "now", lambda: SLOT)
@@ -91,10 +87,6 @@ def test_two_dispatchers_create_one_job_for_the_update_slot(
     system, plant = make_plant(monkeypatch)
     enroll(system, plant, monkeypatch)
     monkeypatch.setattr(timezone, "now", lambda: SLOT)
-    CollectionSchedule.objects.update_or_create(
-        region=system.region,
-        defaults={"times": ["09:50"], "enabled": True, "effective_from": SLOT - timedelta(days=3)},
-    )
     ready = Barrier(2)
 
     def dispatch() -> None:
@@ -125,7 +117,7 @@ def test_a_plant_scheduling_failure_keeps_ready_jobs_publishable(
     def unavailable(*args: object) -> None:
         raise RuntimeError("Scheduling was interrupted")
 
-    monkeypatch.setattr(scheduler, "update_timing", unavailable)
+    monkeypatch.setattr(scheduler, "update_start", unavailable)
     broker, dispatch = method_phase()
     first = dispatch()
     assert first == PhaseOutcome(published=1, error="method_plants_failed:1")

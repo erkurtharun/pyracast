@@ -109,6 +109,9 @@ Provider refusals remain eligible for a later attempt.
   one recovery request per load if the newest version arrived before the load started and less
   than 24 hours after initialization. A successful fetch appends a version even if the values match
   the prior row.
+- The morning forecast uses the newest version complete for each forecast day. Its four
+  gate runs can be requested or refetched once per check, up to ten checks that day.
+  Earlier runs and history come from storage.
 - Fetches run outside a database transaction. Each row is committed in its own short transaction.
   A concurrent insert of the same version counts as held. Concurrent loads can spend duplicate requests.
 - PostgreSQL rejects updates and deletes of stored rows.

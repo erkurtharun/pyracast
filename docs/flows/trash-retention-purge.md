@@ -55,7 +55,7 @@ sequenceDiagram
 | `forecasts_collectionschedule`, `notifications_reminderschedule`, `notifications_reminderrecipient`, `notifications_reminderrecipienttie`, `notifications_remindermemberrole`, `notifications_notificationdelivery`, `notifications_deliveryrecipient` | W | Delivery recipients and deliveries are deleted in that order before the plant's method issues. The remaining schedule recipients and member choices are deleted before their schedule (`trash._purge_region`). |
 | `connections_sitebinding`, `regions_auditevent`, `regions_regionlocationchangerequest` | W | Bindings (after `approved_binding` is nulled and the status reset to `pending`), region audit rows, location requests |
 | `plants_plantconfiguration`, `plants_forecastissuance`, `plants_productionobservation`, `plants_plantevent`, `plants_plantsubmission`, `plants_calibrationrun`, `plants_calibrationactivation` | W | Plant history; `current_configuration` and `comparison_activation` nulled first; observations deleted leaves first along `supersedes` |
-| `plants_methodissue`, `method_forecasts_methodslotjob`, `method_forecasts_retrospectiveunit`, `method_forecasts_retrospectiverequest`, `plants_publishedseries`, `plants_plantmethodfacts` | W | Method issues and live jobs are removed first, then retrospective units before their requests. Publication history and facts are removed before the plant. Hosted weather is shared by point and remains independent of plant deletion. |
+| `plants_methodissue`, `method_forecasts_methodcheck`, `method_forecasts_methodslotjob`, `method_forecasts_retrospectiveunit`, `method_forecasts_retrospectiverequest`, `plants_publishedseries`, `plants_plantmethodfacts` | W | Method issues and live jobs are removed first, then retrospective units before their requests. Publication history and facts are removed before the plant. Hosted weather is shared by point and remains independent of plant deletion. |
 | `metering_epias*` (snapshot, job, connection revision, connection), `change_requests_changerequest` with its items and incident changes, `incidents_plantincident`, `incidents_incidentrevision` | W | EPIAS in that order; change-request children first |
 | `forecasts_dispatcherstatus` | W | `retention` row: attempt, success, error code (`record_dispatch_phase`) |
 
@@ -77,6 +77,8 @@ sequenceDiagram
 | Queued message for a purged row | `claim`, `collect`, `run_calibration` and `process_notification` return `None`/`False`; the collection `deliver` returns without work |
 
 ## Rules and invariants
+
+- Purge removes completed morning check records before deleting their forecast jobs.
 
 - The boundary is inclusive and gapless: purge selects `deleted_at <= now - 30 days`, restore refuses when `now >= deleted_at + 30 days` (`RETENTION`, `restore_blocker`), and the API's `purge_after` is the same instant. Re-trashing keeps the first `deleted_at`; restore clears it, so a later trash starts a new 30 days. The first purge transaction sets `purge_started_at`: restore then refuses the region whatever the clock says, the bin leaves it out and `deleted_at` is never rewritten.
 - Work per call is bounded: at most 100 regions (`PURGE_BATCH_SIZE`) and 200 chunk statements (`PURGE_STATEMENT_BUDGET`) across them. A region that exhausts the budget commits the consistent prefix it reached and resumes first on the next cycle, before regions not yet started, lowest pk first. A backlog drains over several cycles.

@@ -1,12 +1,12 @@
 from datetime import UTC, datetime
 from zoneinfo import ZoneInfo
 
-from pyracast.forecasts.models import CollectionSchedule
-from pyracast.forecasts.timing import latest_forecast_slot, update_timing
+from pyracast.forecasts.timing import update_start
 from pyracast.irradiance import local_day_bounds
 from pyracast.local_time import local_slot
-from pyracast.method_forecasts.models import MethodSlotJob, SlotStatus
+from pyracast.method_forecasts.models import MethodSlotJob, SlotPhase, SlotStatus
 from pyracast.notifications.models import NotificationDelivery, NotificationDeliveryStatus
+from pyracast.update_clock import morning_of
 
 _UNSENT = (
     NotificationDeliveryStatus.SKIPPED,
@@ -16,13 +16,9 @@ _UNSENT = (
 
 
 def update_slot(delivery: NotificationDelivery) -> datetime | None:
-    region = delivery.schedule.region
-    timing = update_timing(region, CollectionSchedule.objects.filter(region=region).first())
-    if timing is None:
-        return None
-    return latest_forecast_slot(
-        delivery.scheduled_for, region.timezone, timing.times, timing.effective_from
-    )
+    start = update_start(delivery.schedule.region)
+    reference = morning_of(delivery.scheduled_for)
+    return reference if start is not None and reference >= start else None
 
 
 def method_waiting(delivery: NotificationDelivery, plant_id: int, now: datetime) -> bool:
@@ -35,6 +31,8 @@ def method_waiting(delivery: NotificationDelivery, plant_id: int, now: datetime)
     job = MethodSlotJob.objects.filter(plant_id=plant_id, slot_at=slot).first()
     if job is None:
         return slot == delivery.scheduled_for
+    if job.phase != SlotPhase.WINDOW:
+        return False
     return job.status in (SlotStatus.PENDING, SlotStatus.RUNNING) or (
         job.status == SlotStatus.RETRY and job.available_at < deadline
     )

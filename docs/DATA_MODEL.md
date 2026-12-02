@@ -20,7 +20,7 @@ no model and is not shown.
 
 ## Overview
 
-68 tables and 133 single-column foreign keys.
+69 tables and 134 single-column foreign keys.
 
 ```mermaid
 erDiagram
@@ -70,6 +70,7 @@ erDiagram
     metering_epiasconnectionrevision
     metering_epiassnapshot
     hosted_weather_hostedrun
+    method_forecasts_methodcheck
     method_forecasts_methodslotjob
     method_forecasts_retrospectiverequest
     method_forecasts_retrospectiveunit
@@ -194,6 +195,7 @@ erDiagram
     plants_plantconfiguration ||--o{ metering_epiassnapshot : "configuration_id"
     metering_epiasconnection ||--o{ metering_epiassnapshot : "connection_id"
     metering_epiascollectionjob ||--o{ metering_epiassnapshot : "job_id"
+    method_forecasts_methodslotjob ||--o{ method_forecasts_methodcheck : "job_id"
     plants_plant ||--o{ method_forecasts_methodslotjob : "plant_id"
     auth_user ||--o{ method_forecasts_retrospectiverequest : "actor_id"
     plants_plantmethodfacts ||--o{ method_forecasts_retrospectiverequest : "facts_id"
@@ -735,6 +737,7 @@ erDiagram
         bigint plant_id FK "references plants_plant.id"
         bigint facts_id FK "references plants_plantmethodfacts.id"
         varchar_13 origin
+        timestamp_with_time_zone reference_at
     }
     plants_plant {
         bigint id PK
@@ -905,6 +908,8 @@ erDiagram
 - `methodissue_mode_chk`: `CHECK ("mode" IN ('paid', 'free'))`
 - `methodissue_origin_chk`: `CHECK ("origin" IN ('live', 'retrospective'))`
 - `methodissue_payload_chk`: `CHECK ((("configuration_id" IS NOT NULL AND "outage_scenarios" IS NOT NULL AND "payloads" IS NOT NULL AND "status" = 'issued' AND "steps" IS NOT NULL) OR (NOT ("status" = 'issued') AND "outage_scenarios" IS NULL AND "payloads" IS NULL AND "steps" IS NULL)))`
+- `methodissue_reference_chk`: `CHECK ("reference_at" <= ("slot_at"))`
+- `methodissue_reference_idx`: `INDEX ("plant_id", "reference_at")`
 - `methodissue_retrospective_chk`: `CHECK (("origin" = 'live' OR ("issued_at" >= ("cutoff_at") AND "status" = 'issued')))`
 - `methodissue_slot_day_uniq`: `UNIQUE ("plant_id", "version", "slot_at", "target_date")`
 - `methodissue_status_chk`: `CHECK ("status" IN ('issued', 'too_few_members', 'short_meter_history', 'short_analog_history', 'missing_hours', 'no_configuration', 'unsupported_mounting', 'facts_incomplete', 'method_error', 'attempts_exhausted'))`
@@ -1384,6 +1389,17 @@ erDiagram
 
 ```mermaid
 erDiagram
+    method_forecasts_methodcheck {
+        bigint id PK
+        timestamp_with_time_zone check_at
+        timestamp_with_time_zone started_at
+        timestamp_with_time_zone finished_at
+        jsonb runs
+        jsonb issued
+        jsonb late_days
+        boolean meter_day_complete
+        bigint job_id FK "references method_forecasts_methodslotjob.id"
+    }
     method_forecasts_methodslotjob {
         bigint id PK
         timestamp_with_time_zone slot_at
@@ -1396,6 +1412,9 @@ erDiagram
         timestamp_with_time_zone created_at
         timestamp_with_time_zone finished_at "nullable"
         bigint plant_id FK "references plants_plant.id"
+        boolean key_refused
+        varchar_8 phase
+        timestamp_with_time_zone requests_blocked_until "nullable"
     }
     method_forecasts_retrospectiverequest {
         bigint id PK
@@ -1424,6 +1443,7 @@ erDiagram
         bigint request_id FK "references method_forecasts_retrospectiverequest.id"
         timestamp_with_time_zone dispatched_at "nullable"
     }
+    method_forecasts_methodslotjob ||--o{ method_forecasts_methodcheck : "job_id"
     plants_plant ||--o{ method_forecasts_methodslotjob : "plant_id"
     auth_user ||--o{ method_forecasts_retrospectiverequest : "actor_id"
     plants_plantmethodfacts ||--o{ method_forecasts_retrospectiverequest : "facts_id"
@@ -1433,10 +1453,20 @@ erDiagram
 
 ### Constraints and indexes
 
+#### `method_forecasts_methodcheck`
+
+- `forecasts_methodcheck_immutable`: `TRIGGER BEFORE UPDATE FOR EACH ROW EXECUTE FUNCTION refuse_forecasts_methodcheck_update()`
+- `methodcheck_issued_chk`: `CHECK ((jsonb_typeof("issued") = 'array' AND NOT (jsonb_path_exists("issued", '$[*] ? (@.type() != "object")'::jsonpath, '{}', true))))`
+- `methodcheck_job_check_uniq`: `UNIQUE ("job_id", "check_at")`
+- `methodcheck_late_days_chk`: `CHECK ((jsonb_typeof("late_days") = 'array' AND NOT (jsonb_path_exists("late_days", '$[*] ? (@.type() != "string")'::jsonpath, '{}', true))))`
+- `methodcheck_runs_chk`: `CHECK ((jsonb_typeof("runs") = 'array' AND NOT (jsonb_path_exists("runs", '$[*] ? (@.type() != "object")'::jsonpath, '{}', true))))`
+- `methodcheck_times_chk`: `CHECK (("check_at" <= ("started_at") AND "started_at" <= ("finished_at")))`
+
 #### `method_forecasts_methodslotjob`
 
 - `methodslotjob_due_idx`: `INDEX ("status", "available_at")`
 - `methodslotjob_lease_chk`: `CHECK ((("lease_expires_at" IS NOT NULL AND "lease_token" IS NOT NULL AND "status" IN ('running')) OR ("lease_expires_at" IS NULL AND "lease_token" IS NULL AND NOT ("status" IN ('running')))))`
+- `methodslotjob_phase_chk`: `CHECK ("phase" IN ('window', 'catch_up'))`
 - `methodslotjob_plant_slot_uniq`: `UNIQUE ("plant_id", "slot_at")`
 - `methodslotjob_status_chk`: `CHECK ("status" IN ('pending', 'running', 'retry', 'succeeded', 'failed', 'stale'))`
 - column check (name generated by PostgreSQL): `CHECK ("attempts" >= 0)`

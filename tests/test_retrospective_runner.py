@@ -150,7 +150,7 @@ def test_dispatch_reserves_the_latest_slot_and_resends_it_when_the_reservation_e
         ("retry_due", True),
         ("retry_later", False),
         ("trashed", False),
-        ("disabled", False),
+        ("disabled", True),
     ],
 )
 def test_the_phase_yields_to_due_or_running_live_forecasts(

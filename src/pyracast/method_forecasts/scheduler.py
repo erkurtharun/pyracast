@@ -16,12 +16,18 @@ from pyracast.background.failures import (
 )
 from pyracast.background.lease import claimable, holding
 from pyracast.forecasts.jobs.ready import slot_bound_jobs
-from pyracast.forecasts.models import CollectionSchedule
-from pyracast.forecasts.timing import latest_forecast_slot, update_timing
+from pyracast.forecasts.timing import update_start
 from pyracast.plants.models import PlantMethodFacts, active_plant
 from pyracast.regions.models import approved_at_current_revision
+from pyracast.update_clock import (
+    MORNING_UTC,
+    QUALIFIED_ZONES,
+    catch_up_checks,
+    morning_of,
+    window_checks,
+)
 
-from .models import MethodSlotJob, SlotStatus
+from .models import MethodSlotJob, SlotPhase, SlotStatus
 
 logger = logging.getLogger(__name__)
 DEFERRED = Deferrals(BACK_OFF)
@@ -30,25 +36,26 @@ WAITING = (SlotStatus.PENDING, SlotStatus.RETRY)
 
 def _schedule(facts: PlantMethodFacts, now: datetime) -> None:
     plant = facts.plant
-    region = plant.region
-    timing = update_timing(region, CollectionSchedule.objects.filter(region=region).first())
-    if timing is None:
+    start = update_start(plant.region)
+    reference = morning_of(now)
+    if (
+        start is None
+        or reference < max(facts.recorded_at, start)
+        or now > catch_up_checks(reference)[-1]
+    ):
         return
-    slot = latest_forecast_slot(
-        now, region.timezone, timing.times, max(facts.recorded_at, timing.effective_from)
-    )
-    if slot is None:
-        return
-    MethodSlotJob.objects.filter(plant=plant, slot_at__lt=slot).filter(
-        Q(status__in=WAITING) | claimable(SlotStatus.RUNNING, now)
-    ).update(
+    MethodSlotJob.objects.filter(
+        plant=plant, slot_at__lt=reference, slot_at__time=MORNING_UTC.replace(tzinfo=None)
+    ).filter(Q(status__in=WAITING) | claimable(SlotStatus.RUNNING, now)).update(
         status=SlotStatus.STALE,
         last_error="superseded",
         finished_at=now,
         lease_token=None,
         lease_expires_at=None,
     )
-    MethodSlotJob.objects.get_or_create(plant=plant, slot_at=slot, defaults={"available_at": now})
+    MethodSlotJob.objects.get_or_create(
+        plant=plant, slot_at=reference, defaults={"available_at": window_checks(reference)[0]}
+    )
 
 
 def _schedule_enrolled(now: datetime) -> None:
@@ -73,18 +80,8 @@ def issuable() -> Q:
     return (
         active_plant("plant__")
         & approved_at_current_revision("plant__region__")
-        & ~Q(plant__region__collectionschedule__enabled=False)
+        & Q(plant__region__timezone__in=QUALIFIED_ZONES)
     )
-
-
-def awaiting_method_issue(now: datetime) -> Q:
-    issuing = MethodSlotJob.objects.filter(
-        issuable(),
-        Q(status=SlotStatus.PENDING) | holding(SlotStatus.RUNNING, now),
-        plant__region_id=OuterRef("binding__region_id"),
-        slot_at=OuterRef("scheduled_for"),
-    )
-    return slot_bound_jobs() & Q(Exists(issuing))
 
 
 def due_slot_jobs(now: datetime) -> QuerySet[MethodSlotJob]:
@@ -93,6 +90,22 @@ def due_slot_jobs(now: datetime) -> QuerySet[MethodSlotJob]:
         Q(status__in=WAITING) | claimable(SlotStatus.RUNNING, now),
         available_at__lte=now,
     )
+
+
+def awaiting_method_issue(now: datetime) -> Q:
+    reference = morning_of(now)
+    last = window_checks(reference)[-1]
+    unfinished = MethodSlotJob.objects.filter(
+        issuable(),
+        Q(status=SlotStatus.PENDING)
+        | Q(status=SlotStatus.RETRY, available_at__lte=last)
+        | holding(SlotStatus.RUNNING, now),
+        plant__region_id=OuterRef("binding__region_id"),
+        plant__region__approved_binding_id=OuterRef("binding_id"),
+        slot_at=reference,
+        phase=SlotPhase.WINDOW,
+    )
+    return slot_bound_jobs() & Q(Exists(unfinished), scheduled_for__range=(reference, last))
 
 
 def _pending(now: datetime) -> list[int]:

@@ -16,11 +16,19 @@ class SlotStatus(models.TextChoices):
     STALE = "stale", "Stale"
 
 
+class SlotPhase(models.TextChoices):
+    WINDOW = "window", "Window"
+    CATCH_UP = "catch_up", "Catch-up"
+
+
 class MethodSlotJob(models.Model):
     plant = models.ForeignKey("plants.Plant", on_delete=models.PROTECT)
     slot_at = models.DateTimeField()
     status = models.CharField(max_length=10, choices=SlotStatus, default=SlotStatus.PENDING)
     attempts = models.PositiveSmallIntegerField(default=0)
+    phase = models.CharField(max_length=8, choices=SlotPhase, default=SlotPhase.WINDOW)
+    requests_blocked_until = models.DateTimeField(null=True)
+    key_refused = models.BooleanField(default=False)
     lease_token = models.UUIDField(null=True)
     lease_expires_at = models.DateTimeField(null=True)
     available_at = models.DateTimeField()
@@ -35,7 +43,31 @@ class MethodSlotJob(models.Model):
                 fields=("plant", "slot_at"), name="methodslotjob_plant_slot_uniq"
             ),
             choices_check("status", SlotStatus),
+            choices_check("phase", SlotPhase),
             lease_check((SlotStatus.RUNNING,)),
+        )
+
+
+class MethodCheck(models.Model):
+    job = models.ForeignKey(MethodSlotJob, on_delete=models.PROTECT)
+    check_at = models.DateTimeField()
+    started_at = models.DateTimeField()
+    finished_at = models.DateTimeField()
+    runs = models.JSONField()
+    issued = models.JSONField()
+    late_days = models.JSONField()
+    meter_day_complete = models.BooleanField()
+
+    class Meta:
+        constraints = (
+            models.UniqueConstraint(fields=("job", "check_at"), name="methodcheck_job_check_uniq"),
+            models.CheckConstraint(
+                condition=Q(check_at__lte=F("started_at"), started_at__lte=F("finished_at")),
+                name="methodcheck_times_chk",
+            ),
+            json_shape_check("runs", "array", '$[*] ? (@.type() != "object")'),
+            json_shape_check("issued", "array", '$[*] ? (@.type() != "object")'),
+            json_shape_check("late_days", "array", '$[*] ? (@.type() != "string")'),
         )
 
 

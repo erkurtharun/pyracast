@@ -15,13 +15,15 @@ from django.utils import timezone
 
 from tests.support.method_issues import (
     HISTORY_FROM,
-    SLOT,
     enroll,
     fake_version,
     neutral_plant,
     pending_slot,
     recorded_access,
     weather_transport,
+)
+from tests.support.method_issues import (
+    LIVE_SLOT as SLOT,
 )
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -138,7 +140,8 @@ def test_status_replays_the_same_inputs_after_another_run_is_stored(
     report = json.loads(output.getvalue())
     assert set(report) == {"facts_revision", "slots"}
     assert report["facts_revision"] == 1
-    assert report["slots"][0]["attempts"] == 1
+    assert report["slots"][0]["attempts"] == 0
+    assert len(report["slots"][0]["checks"]) == 1
     assert len(report["slots"][0]["issues"]) == 3
     assert {row["status"] for row in report["slots"][0]["issues"]} == {"issued"}
     assert {row["origin"] for row in report["slots"][0]["issues"]} == {"live"}

@@ -77,6 +77,7 @@ def held_issue(
         facts=facts,
         version=VERSION,
         slot_at=slot,
+        reference_at=slot,
         target_date=day,
         cutoff_at=cutoff_at if cutoff_at is not None else slot + timedelta(days=1),
         issued_at=issued_at,

@@ -13,13 +13,15 @@ from pyracast.hosted_weather.models import HostedRun
 from pyracast.irradiance import local_day_bounds
 from tests.support.method_issues import (
     HISTORY_FROM,
-    SLOT,
     enroll,
     fake_version,
     neutral_plant,
     pending_slot,
     recorded_access,
     weather_transport,
+)
+from tests.support.method_issues import (
+    LIVE_SLOT as SLOT,
 )
 
 if TYPE_CHECKING:

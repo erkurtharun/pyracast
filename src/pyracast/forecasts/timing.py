@@ -18,6 +18,7 @@ from pyracast.forecasts.models import (
 )
 from pyracast.local_time import local_slot
 from pyracast.regions.models import Region
+from pyracast.update_clock import qualified_zone
 
 HISTORY_REQUESTS_PER_DAY = 1
 
@@ -123,11 +124,16 @@ def update_timing(region: Region, schedule: CollectionSchedule | None) -> Foreca
     return _timing(binding, schedule)
 
 
-def on_update_clock(slot: datetime, timing: ForecastTiming, timezone: str) -> bool:
-    return (
-        slot >= timing.effective_from
-        and slot.astimezone(ZoneInfo(timezone)).strftime("%H:%M") in timing.times
-    )
+def update_start(region: Region) -> datetime | None:
+    binding = region.approved_binding
+    if (
+        binding is None
+        or not region_is_current(binding, region)
+        or not qualified_zone(region.timezone)
+    ):
+        return None
+    first = approval_job(binding.pk)
+    return first[1] if first is not None else None
 
 
 def forecast_timing(

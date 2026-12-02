@@ -12,7 +12,7 @@ from pyracast.notifications.preparation import prepare_delivery
 from pyracast.plants.issue_choice import chosen_days
 from pyracast.plants.models import Plant, PlantMethodFacts
 from tests.support.domain import NOW, System
-from tests.support.method_email import TODAY, TOMORROW, issue
+from tests.support.method_email import MORNING, TODAY, TOMORROW, issue
 from tests.support.method_email import local_mail as local_mail
 from tests.support.method_email import method_email as method_email
 from tests.support.notifications import SLOT, attached_sheet
@@ -124,12 +124,19 @@ def test_later_update_inside_grace_does_not_replace_the_send_slots_issue(
 
     MethodSlotJob.objects.create(
         plant=plant,
-        slot_at=SLOT,
-        available_at=SLOT,
+        slot_at=MORNING,
+        available_at=MORNING,
         status="succeeded" if own_issue else "failed",
     )
     slot = SLOT if own_issue else SLOT - timedelta(hours=1)
-    preferred = issue(facts, TOMORROW, slot, 60, delay=timedelta(minutes=1))
+    preferred = issue(
+        facts,
+        TOMORROW,
+        slot,
+        60,
+        delay=timedelta(minutes=1),
+        reference=MORNING if own_issue else slot,
+    )
     newer = issue(facts, TOMORROW, SLOT + timedelta(minutes=5), 90, delay=timedelta(minutes=1))
     now = SLOT + timedelta(minutes=7)
     selection = chosen_days(plant, TOMORROW, TOMORROW, now=now, production=lambda _: None)[TOMORROW]

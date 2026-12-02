@@ -24,7 +24,7 @@ from pyracast.plants.models import PlantMethodFacts
 
 from .assemble import (
     StoredWeather,
-    assemble,
+    assemble_with_weather,
     history_digest,
     horizons,
     meter_digest,
@@ -130,9 +130,6 @@ def _weather(
     )
     if weather_ids is not None:
         rows = rows.filter(pk__in=weather_ids)
-    else:
-        run_key = ("model", "kind", "first_hour")
-        rows = rows.order_by(*run_key, "-version").distinct(*run_key)
     return map(read_weather, rows.iterator(chunk_size=100))
 
 
@@ -159,16 +156,14 @@ def prepare(
     )
     meter = tuple(MeterHour(row.starts_at, row.energy_mwh) for row in rows)
     weather = tuple(_weather(site, as_of, weather_ids))
-    inputs = assemble(plant, slot, first, weather, meter, as_of=as_of, target_days=target_days)
+    inputs, chosen = assemble_with_weather(
+        plant, slot, first, weather, meter, as_of=as_of, target_days=target_days
+    )
     runs: dict[str, dict[str, dict[str, object]]] = {
         day.isoformat(): {} for day in inputs.target_days
     }
     elevations: dict[str, dict[str, float]] = {day.isoformat(): {} for day in inputs.target_days}
-    by_run: dict[tuple[Member, datetime | None], StoredWeather] = {
-        (row.member, row.initialised_at): row for row in weather if row.initialised_at is not None
-    }
-    for run in inputs.runs:
-        row = by_run[run.member, run.initialised_at]
+    for run, row in chosen:
         name, day = run.member.value, run.day.isoformat()
         runs[day][name] = {
             "id": row.id,

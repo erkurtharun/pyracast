@@ -10,27 +10,40 @@ from pyracast.openmeteo.access import Mode
 from pyracast.plants.models import MethodIssue, MethodIssueOrigin, Plant, PlantMethodFacts
 
 from .inputs import WeatherSite, plant_facts_from_recorded_site, prepare
-from .models import MethodSlotJob, RetrospectiveUnit, UnitStatus
+from .models import MethodCheck, MethodSlotJob, RetrospectiveUnit, SlotStatus, UnitStatus
 from .retrospective import Slot, issue_keys, latest_facts
 from .retrospective_runtime import compute_retrospective
 
 
 def regions_with_weather_key_refusal(since: datetime) -> QuerySet[MethodIssue, int]:
     live = MethodIssue.objects.filter(origin=MethodIssueOrigin.LIVE)
-    latest_slot = (
-        live.filter(plant_id=OuterRef("plant_id")).order_by("-slot_at").values("slot_at")[:1]
+    latest_reference = (
+        live.filter(plant_id=OuterRef("plant_id"))
+        .order_by("-reference_at")
+        .values("reference_at")[:1]
     )
-    return live.filter(
-        slot_at=Subquery(latest_slot),
+    issue_refusals = live.filter(
+        reference_at=Subquery(latest_reference),
         issued_at__gte=since,
         inputs__provider_outcomes__access="provider_access_denied",
     ).values_list("plant__region_id", flat=True)
+    jobs = MethodSlotJob.objects.filter(status__in=(SlotStatus.SUCCEEDED, SlotStatus.FAILED))
+    latest_job = (
+        jobs.filter(plant_id=OuterRef("plant_id")).order_by("-slot_at").values("slot_at")[:1]
+    )
+    job_refusals = jobs.filter(
+        slot_at=Subquery(latest_job),
+        key_refused=True,
+        finished_at__gte=since,
+    ).values_list("plant__region_id", flat=True)
+    return issue_refusals.union(job_refusals)
 
 
 def _issue(row: MethodIssue) -> dict[str, object]:
     return {
         "version": row.version,
         "target_date": row.target_date,
+        "slot_at": row.slot_at,
         "issued_at": row.issued_at,
         "status": row.status,
         "mode": row.mode,
@@ -47,16 +60,43 @@ def status(plant: Plant, limit: int) -> dict[str, object]:
     jobs = list(
         MethodSlotJob.objects.filter(plant=plant)
         .order_by("-slot_at")[:limit]
-        .values("slot_at", "status", "attempts", "last_error")
+        .values("id", "slot_at", "phase", "status", "attempts", "last_error")
     )
     issues: dict[datetime, list[dict[str, object]]] = {}
     for row in MethodIssue.objects.filter(
-        plant=plant, origin=MethodIssueOrigin.LIVE, slot_at__in=[job["slot_at"] for job in jobs]
-    ).order_by("version", "target_date"):
-        issues.setdefault(row.slot_at, []).append(_issue(row))
+        plant=plant,
+        origin=MethodIssueOrigin.LIVE,
+        reference_at__in=[job["slot_at"] for job in jobs],
+    ).order_by("slot_at", "version", "target_date"):
+        issues.setdefault(row.reference_at, []).append(_issue(row))
+    checks: dict[int, list[dict[str, object]]] = {}
+    for check in (
+        MethodCheck.objects.filter(job_id__in=[job["id"] for job in jobs])
+        .order_by("check_at")
+        .values(
+            "job_id",
+            "check_at",
+            "started_at",
+            "finished_at",
+            "runs",
+            "issued",
+            "late_days",
+            "meter_day_complete",
+        )
+    ):
+        checks.setdefault(check["job_id"], []).append(
+            {key: value for key, value in check.items() if key != "job_id"}
+        )
     return {
         "facts_revision": latest.revision if latest is not None else None,
-        "slots": [{**job, "issues": issues.get(job["slot_at"], [])} for job in jobs],
+        "slots": [
+            {
+                **job,
+                "issues": issues.get(job["slot_at"], []),
+                "checks": checks.get(job["id"], []),
+            }
+            for job in jobs
+        ],
     }
 
 
@@ -84,7 +124,7 @@ def _replay(rows: Sequence[MethodIssue]) -> dict[str, object]:
     stored = row.inputs
     facts = plant_facts_from_recorded_site(stored["site"], row.facts)
     replay = prepare(
-        WeatherSite(facts, row.facts, row.slot_at, Mode(row.mode)),
+        WeatherSite(facts, row.facts, row.reference_at, Mode(row.mode)),
         datetime.fromisoformat(stored["as_of"]),
         {},
         snapshot_ids=stored["meter_snapshot_ids"],

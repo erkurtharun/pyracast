@@ -483,6 +483,11 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
         ("method_forecasts", "0002_retrospective_values"),
     ),
     _immutable(
+        "method_forecasts_methodcheck",
+        "Recorded forecast checks",
+        ("method_forecasts", "0004_morning_checks"),
+    ),
+    _immutable(
         "plants_plantmethodfacts",
         "Recorded plant method facts",
         ("plants", "0011_shadow_forecast_issues"),
