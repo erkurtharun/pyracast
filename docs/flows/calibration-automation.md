@@ -1,40 +1,97 @@
 # Schedule and promote calibration in the background
 
-A platform administrator runs `calibration_automation --username U --plant-id P (--on | --off)`.
-The command prints the resulting setting. Enabling requires a current configuration, stores the
-operator for the audit trail and schedules the next check at the start of the next local day.
-It tries the latest ready candidate immediately when it is not already in use and no run is open.
-It also records a preparation request. Disabling clears the schedule and recorded operator and
-keeps the current activation.
+## Entry points
 
-## Background work
+- `calibration_automation --username U --plant-id P (--on | --off)` changes the setting and
+  prints the result.
+- The dispatcher's calibration phase calls `prepare_due_calibrations` and
+  `prepare_requested_calibrations`, then publishes pending or lease-expired runs.
+- After a fit or another terminal transition, the worker's follow-up attempts promotion and
+  requests preparation. See [calibration runs](calibration-run.md).
 
-- On each dispatcher cycle, `prepare_due_calibrations` selects enabled, due plants with active
-  regions. It locks the tenant, region and plant, rechecks the slot and prepares a run from matched
-  measurements. Missed days collapse into one check. Concurrent scans advance each slot once.
-- `prepare_requested_calibrations` handles durable requests left after evidence changes or a
-  terminal run. It takes the same locks and tries an undecided ready candidate if no run is
-  created. The dispatcher also sends pending and lease-expired runs to the worker.
-- The worker locks tenant, region, plant and run in that order. Publication then locks the
-  provider account. The promotion check uses the flag under the plant lock. The account recorded
-  as enabler is audit data. Technical revisions and workspace administrator changes preserve the
-  flag, enabler and next slot.
-- `activation_blocker` checks the run against the current configuration, production identity,
-  outages and incumbent. Automatic promotion also needs an evaluated fit, at least 30 valid
-  days, seven distinct holdout dates and eligible current-source evidence. The latest holdout
-  date may be at most seven days old and the earliest at most fourteen. With a calibrated
-  incumbent, all seven days must be newer than its holdout and suspected derating blocks
-  promotion except for identity recovery. Both interval and daily MAE must improve by at least
-  one percent.
-- A promotion appends an activation and `calibration_automatically_activated` with no actor.
-  Refusals while enabled record `calibration_automatic_skipped` with the reason. A promotion
-  error rolls back its savepoint and records `promotion_failed`. Preparation retries after an
-  hour and stops retrying that candidate after three such failures. A failed daily check defers
-  that plant to its next local day and records `preparation_failed` while automation is enabled.
+## Sequence
 
-The state writer records changes with cause `toggle`, `manual_activation` or `reset`. An unchanged
-setting and actor add no state-change event. The command and [manual selection](calibration-activation.md)
-use platform administrator authorization before taking any row lock.
+```mermaid
+sequenceDiagram
+    actor A as Platform administrator
+    participant C as calibration_automation command
+    participant DB as PostgreSQL
+    participant D as Dispatcher
+    participant W as Worker
+    A->>C: Turn automation on or off
+    C->>DB: operator_scope resolves user and active plant
+    C->>C: authorize_workspace_admin(..., platform=True)
+    alt Platform role refused
+        C-->>A: platform_admin_required before any row lock
+    else Authorized
+        C->>DB: Lock tenant, region and plant
+        C->>DB: set_automation_state writes changed settings and event
+        opt Enabling
+            C->>DB: Lock latest run and read flag under plant lock
+            C->>DB: Check activation_blocker for an eligible ready candidate
+            C->>DB: record_activation writes selection and event, or record skip
+            C->>DB: request_preparation
+        end
+        C-->>A: Print resulting setting
+    end
+    D->>DB: Lock tenant, region and plant for due checks and requests
+    D->>DB: Recheck daily slot and flag, or recheck preparation request
+    D->>DB: Prepare a run, or lock and consider an undecided candidate for a request
+    D->>W: Publish pending and lease-expired runs
+    W->>DB: Lock tenant, region, plant and run for terminal transition
+    W->>DB: Read flag under plant lock before promotion
+    opt Automation enabled
+        W->>DB: Check run and activation_blocker, then record_activation or record skip
+    end
+    W->>DB: request_preparation
+```
+
+## Data
+
+| Table | Read or written |
+| --- | --- |
+| `accounts_tenant`, `regions_region` | Row locks and active-region check. |
+| `plants_plant` | Lock the plant and update `automatic_calibration_enabled`, `automatic_calibration_enabled_by_id` and `next_calibration_check_at`. Durable requests use `calibration_preparation_due_at` on the same row. |
+| `plants_plantconfiguration`, `connections_sitebinding`, `connections_provideraccount` | Read the current technical details, binding and account. |
+| `plants_calibrationrun` | Create pending runs and read the latest candidate's `configuration_id`, `status`, `assessment`, `result`, `dataset_manifest` and `comparison_activation_id`. |
+| `plants_calibrationactivation` | Read the incumbent and append the promoted run with a null `actor_id`. |
+| `plants_plantevent` | Write `calibration_automation_enabled`, `calibration_automation_disabled`, `calibration_scheduled`, `calibration_automatically_activated` and `calibration_automatic_skipped`. Prior decisions and failure counts are read when handling a request. |
+
+## Authorization
+
+The command requires an active staff superuser and checks the platform role before any row lock.
+There is no customer route or screen. The plant flag alone authorizes automatic promotion. The
+recorded enabler is audit data and does not participate in the decision.
+
+## Failure paths
+
+| Condition | Result |
+| --- | --- |
+| Enable without usable current technical details | The command reports `configuration_unavailable` or `configuration_changed`. |
+| Lock timeout | The command reports `Workspace busy; retry.` |
+| Enabled candidate fails a check | Write `calibration_automatic_skipped` with `configuration_changed`, `candidate_<status>`, an [activation blocker](calibration-activation.md#failure-paths), or a promotion reason. |
+| Promotion policy rejects a fit | Reasons are `insufficient_automatic_evaluation`, `insufficient_current_source_validation`, `stale_automatic_evaluation`, `derating_suspected`, `awaiting_new_holdout_days`, `invalid_incumbent_comparison` and `incumbent_improvement_below_margin`. |
+| Worker or requested promotion raises | Roll back the promotion savepoint and record `promotion_failed`. A preparation request can retry an undecided candidate after an hour and gives up after three recorded promotion failures. |
+| Daily preparation raises | Defer the daily slot to the next local day and record `preparation_failed` while automation is enabled. Other plants can proceed. |
+
+## Rules and invariants
+
+- Lock tenant, region, plant and then run when needed. The worker also locks the provider
+  account at publication. Read the promotion flag under the plant lock.
+- Enabling records the operator, sets the next check to the start of the next local day and
+  requests preparation. It immediately considers the latest ready run of the current configuration
+  when it differs from the current selection and no run is open. Missed daily slots collapse
+  into one check and concurrent scans advance it once.
+- Promotion needs an evaluated fit, at least 30 valid days, seven distinct holdout dates and
+  eligible current-source evidence. The latest holdout may be at most seven days old and the
+  earliest at most fourteen. Against a calibrated incumbent, all seven days must be newer than
+  its holdout. Suspected derating blocks promotion except for identity recovery. Interval and
+  daily mean absolute error must both improve by at least one percent.
+- The state writer records changes with cause `toggle`, `manual_activation` or `reset`. An
+  unchanged setting and actor add no state-change event. Technical revisions and workspace
+  administrator reassignment preserve the flag, enabler and next check.
+- `--off` clears the flag, enabler and next check while keeping the current activation. A run
+  finishing ready after `--off` completes without promotion or a skip event.
 
 ## Tests
 
