@@ -1,8 +1,10 @@
 import logging
+from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any
 
 from django.db import close_old_connections
+from django.db.models import Q
 from dramatiq import Actor
 
 from pyracast.background.actor import fresh_connections
@@ -28,8 +30,9 @@ def deliver(job_id: int, *, hooks: PublicationHooks[Any]) -> None:
     collect(job_id, adapter_for(job.binding), calculate, datetime.now(UTC), hooks=hooks)
 
 
-def dispatch_collections(actor: Actor[[int], None]) -> PhaseOutcome:
-    now = datetime.now(UTC)
+def dispatch_collections(
+    actor: Actor[[int], None], now: datetime, *, held_back: Callable[[datetime], Q]
+) -> PhaseOutcome:
     error = ""
     try:
         enqueue_due(now)
@@ -42,7 +45,8 @@ def dispatch_collections(actor: Actor[[int], None]) -> PhaseOutcome:
         close_old_connections()
     published = 0
     try:
-        for job_id in [] if queue_full(actor, logger) else pending_job_ids(now):
+        ready = [] if queue_full(actor, logger) else pending_job_ids(now, held_back=held_back(now))
+        for job_id in ready:
             actor.send(job_id)
             published += 1
     except Exception as exc:

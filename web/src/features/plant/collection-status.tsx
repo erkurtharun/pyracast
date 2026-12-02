@@ -20,16 +20,18 @@ export function CollectionStatus({
     const label = useLabel();
     const moment = (value: string | null, missing: string) =>
         value ? format.time(value, data.timezone) : missing;
-    // The plant workspace banner already says why a plant that is not approved does not collect.
-    const reason = region.status === "approved" ? data.inactive_reason : null;
+    const inactiveReason =
+        region.status === "approved" ? data.inactive_reason : null;
     return (
         <section className="panel" aria-labelledby="collection-status-title">
             <h3 id="collection-status-title">{t("collectionStatus")}</h3>
             <p>
                 <strong>{label("CollectionState", data.state)}</strong>
             </p>
-            {reason && (
-                <Notice>{label("CollectionInactiveReason", reason)}</Notice>
+            {inactiveReason && (
+                <Notice>
+                    {label("CollectionInactiveReason", inactiveReason)}
+                </Notice>
             )}
             <div className="stats">
                 <Stat

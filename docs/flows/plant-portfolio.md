@@ -1,6 +1,6 @@
 # Browse the plant portfolio, open a plant and move between its tabs
 
-A workspace member (administrator or viewer) lands on the portfolio, which lists the workspace's sites with approval status and the one thing each needs from the customer, filters them in the browser and opens one at its own address. Opening a site shows its plant: an existing plant gets the plant shell with five tabs, a location without a plant gets the setup wizard (administrator) or a notice (viewer), and a blocked location without a plant shows the block's reason to everyone. Browsing writes no domain row and contacts no provider; the lists poll while the tab is visible.
+A workspace member (administrator or viewer) lands on the portfolio, which lists the workspace's sites with approval status and the one thing each needs from the customer, filters them in the browser and opens one at its own address. An existing plant opens in the plant shell with five tabs. For a location without a plant, administrators see the setup wizard or the reason setup is blocked. Viewers see the review notice for rejected or suspended locations and a setup notice for other locations. Browsing writes no domain row and contacts no provider; the lists poll while the tab is visible.
 
 ## Entry points
 
@@ -37,12 +37,12 @@ sequenceDiagram
         S->>W: "plant and region from the list row"
         U->>W: "choose tab, push /plants/id/tab/"
         W->>A: "requests of the open tab (other flows)"
-    else no plant and edit_blocked_reason
+    else no plant and administrator with edit_blocked_reason
         S-->>U: "notice with the block's reason"
     else no plant and administrator
         S-->>U: "setup wizard"
     else no plant and viewer
-        S-->>U: "notice plantUnavailable"
+        S-->>U: "review notice if rejected or suspended, otherwise plantUnavailable"
     else id not in the list
         S-->>U: "notice siteUnavailable"
     end
@@ -81,8 +81,9 @@ sequenceDiagram
 | Sites read fails (HTTP error, or a `next` link outside `/api/` or repeated), nothing loaded yet | The error and Retry (`ReadFailed`) instead of cards, also on the open plant (`plant-site.tsx`) |
 | Sites read fails with data on screen | Alert `refreshFailed` beside the cards or the open plant; a 403 or 404 drops the data until a later read is answered, through later failures and language changes |
 | Id of the plant address not in the list (unknown, foreign, trashed) | Notice `siteUnavailable` and an "All plants" button |
-| Site without plant, member | "The workspace administrator needs to finish adding this plant." (`plantUnavailable`); a refused one shows the refusal and its reason without the correction sentence and without an action; with `edit_blocked_reason`, that reason as for an administrator |
-| Region not approved | Tag and review notice in the shell (`ReviewNotice`); tabs stay usable. Pending: "Waiting for approval by Pyracast." (an administrator also reads that the technical details and the location can still change), no next-steps list. Refused: the refusal and its reason; only an administrator gets "Correct the details and send the plant for approval again." and "Send for approval again". An approved plant whose connection is not current repeats the card's attention sentence there |
+| Site without plant, administrator | If `edit_blocked_reason` is set, the notice shows its `PlantEditBlock` label. Otherwise the add-plant wizard (`PlantOnboarding`) opens. |
+| Site without plant, viewer | Rejected or suspended locations show the `ReviewNotice` with the review reason if available. Other locations show "The workspace administrator needs to finish adding this plant." (`plantUnavailable`). |
+| Region not approved | Tag and review notice in the shell (`ReviewNotice`); tabs stay usable. Pending: "Waiting for approval by Pyracast." (an administrator also reads that the technical details and the location can still change), no next-steps list. Refused: the refusal and its reason; only an administrator gets "Correct the details and send the plant for approval again." and "Send for approval again" |
 | Code of an on-demand section cannot load, or another render failure under the plant routes | Plant route error (`web/src/app/app/w/[tenantId]/plants/error.tsx`, `RouteError`) beside "Reload page": "Try again" reloads the page for a section that could not load, since a failed chunk stays failed for the document (`recovery`), and renders again otherwise |
 | Any other render failure under `/app/`, outside the plant routes | `web/src/app/app/error.tsx` (`RouteError` with "Try again", "Reload page" and a link "Go to the start screen" to `/app/`); an unknown `/app/` address shows `web/src/app/app/not-found.tsx` with a link to `/app/` |
 
@@ -95,7 +96,7 @@ sequenceDiagram
 - The outages and production sections, and the performance view inside production, load their code on demand (`next/dynamic` with `sectionUnavailable` from `web/src/lib/on-demand.ts`). While a first opened section loads, only the section slot shows "Loading section…" and the header and tabs stay; a tab change keeps the outgoing section with busy tabs until the next one is ready.
 - Plant addresses ending in `/calibration` or `/calibration/` return a temporary redirect to Forecast with their query parameters. The target applies workspace access.
 - A plant card shows the plant name (else the location name), the panel capacity in MWp, "Needs action: <reason>" when `SiteOutput.attention` is set and a forecast email line (`ForecastEmailLine`) only when the email is off ("Forecast email off"), in a problem state ("Forecast email: <state>"; "Waiting for approval by Pyracast" only while the plant is pending) or its last email was not sent (failed, skipped, cancelled: "Forecast email: Not sent") or not known whether sent; a rejected or suspended plant shows no forecast email line. Its action reads "Open plant" for a plant or a blocked location, else "Finish adding plant" for an administrator and "The workspace administrator needs to finish adding this plant." for a member. A member with no plant reads "No plants yet."
-- `Site.attention` (`plants/sites.py`) comes from stored rows only and names one reason: a block (`suspended`, `connection_unavailable`, from `operations.plant_edit_block`) before a missing plant (`setup_incomplete`) and that before a rejection (`review_rejected`). The portfolio counts the sites with a reason.
+- `Site.attention` (`plants/sites.py`) names suspension, a missing plant or a rejection, in that order. The portfolio counts the sites with a reason. When technical details cannot be edited, the workspace administrator sees the restriction in the plant's settings.
 - The search ("Plant name") matches the shown name and the zone, the filter is "Status"; folding case by the locale and the Turkish dotted and dotless i; a narrowed list announces "n of m plants shown" in a status line.
 - After a deletion the portfolio shows "<name> is in the recycle bin." with Undo (a restore) until it is dismissed, undone, the workspace changes or the plant is restored through the add-plant wizard; Undo turns it into a restored confirmation (`plant-trash-and-restore`).
 
@@ -105,4 +106,4 @@ sequenceDiagram
 - `tests/test_route_policy.py` (each role meets its route policy), `tests/test_workspace_authorization.py` (viewer reads `sites/`), `tests/test_company_registration.py` (403 for a foreign tenant), `tests/test_routed_surface.py` (removed read routes answer 404), `tests/test_session_serialization.py` (bounded session wait and 429).
 - `tests/test_site_states.py` (attention reason and edit block per state). `web/tests/site-setup.spec.ts` (attention marks and count, search count, member and blocked locations without a plant), `web/tests/recycle-bin.spec.ts` (deletion notice and Undo), `web/tests/plant-onboarding.spec.ts` (filters across pages, tab survives reload, complete-setup entry, approval refresh), `web/tests/workspace.spec.ts` (first-load sites error with retry, failed refresh keeps the cards until access is denied), `web/tests/query-layer.spec.ts` (three-page portfolio keeps the request budget, hidden tab makes no request), `web/tests/app-routes.spec.ts` and `web/tests/routes.spec.ts` (addresses), `web/tests/on-demand-sections.spec.ts` (each section loads on first open, loading slot, busy tabs, unloadable section reloads), `web/tests/transport.spec.ts` (busy session retried once), `web/tests/regions.spec.ts` (rejected plant notice), `web/integration/workspace.spec.ts`: real API.
 - `tests/test_plant_parameters.py` (`regions/{r}/plants/` read of the parameter revision).
-- Gaps: the `plantUnavailable` and `siteUnavailable` notices have no test.
+- Gap: the `siteUnavailable` notice has no test.

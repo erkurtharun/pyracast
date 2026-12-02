@@ -4,8 +4,8 @@ The `pyracast dispatch` loop (every 30 s in production) runs the `collection` ph
 
 ## Entry points
 
-- Command: `src/pyracast/orchestration/management/commands/dispatch.py` `Command.handle` -> `orchestration/dispatcher.py` `run`, whose `phases` run `collection`, `method`, `notifications`, `calibration`, `retention`, `metering` in this order, once or with `--loop --poll-seconds` (default 30). Between cycles it publishes outbound mail every 2 s. Production: `deploy/compose.yaml` (`--poll-seconds 30`, heartbeat file).
-- Phase: `src/pyracast/forecasts/runtime.py` `dispatch_collections(actor)` (`now` is taken once, so jobs created this cycle are due in the same cycle, but are sent only if they fit the 100-id cap). Scheduling: `forecasts/scheduler.py` `enqueue_due(now)` -> `_enqueue_region` (`collection_gate`, `_schedule_night_history`, `_schedule_forecast_slot`, `_schedule_paired_actuals`), using `forecasts/timing.py` (`forecast_timing`, `latest_forecast_slot`) and `collection_window.py` `nightly_window`. Publishing: `forecasts/jobs/ready.py` `pending_job_ids(now, limit=100)`.
+- Command: `src/pyracast/orchestration/management/commands/dispatch.py` `Command.handle` -> `orchestration/dispatcher.py` `run`, whose `phases` run `method`, `notifications`, `collection`, `calibration`, `retention`, `metering` in this order, once or with `--loop --poll-seconds` (default 30). Between cycles it publishes outbound mail every 2 s. Production: `deploy/compose.yaml` (`--poll-seconds 30`, heartbeat file).
+- Phase: `forecasts.runtime.dispatch_collections(actor, now, held_back=...)` uses the same cycle cutoff as the method phase. `forecasts.scheduler.enqueue_due(now)` schedules per region using `collection_gate`, `forecast_timing` and `nightly_window`. `forecasts.jobs.ready.pending_job_ids` selects the ready jobs with the dispatcher-supplied hold.
 - Inputs created elsewhere: `plants/approval.py` `approve_region` (the first job), `forecasts/schedule.py` `configure_schedule` (flow `collection-schedule`), and follow-up history jobs from `forecasts/jobs/publish.py` `publish` (execution flow). No screen, endpoint or user actor.
 
 ## Sequence
@@ -40,7 +40,7 @@ sequenceDiagram
     end
     S-->>R: "ids (discarded), or CollectionSchedulingError with the failed region ids after the loop"
     R->>Q: "queue depth, skip publishing at 1000 or more"
-    R->>D: "pending_job_ids(now), max 100, oldest first"
+    R->>D: "pending_job_ids(now, held_back=...), max 100, oldest first"
     R->>Q: "actor.send(job_id) for each id"
     R-->>C: "PhaseOutcome: published count and failure code"
     C->>D: "record DispatcherStatus with duration and published count (a failed write is only logged)"
@@ -78,15 +78,16 @@ None. A system process with direct database access and no tenant context. Scope 
 
 - Idempotency: `collectionjob_binding_endpoint_scheduled_for_uniq` (binding, endpoint, `scheduled_for`; forecasts and estimated-actuals jobs only, imports and scaled copies take their slot from their source) plus the region row lock. Repeated or concurrent dispatchers create no duplicates.
 - Only the latest slot of yesterday and today is scheduled, so a long outage collapses to one job. A newer slot marks older `pending` and `retry` forecast jobs `stale` (`forecast_superseded`); `running` jobs are untouched. A stale job of the latest slot is opened again (`pending`, `last_error` cleared) unless its `last_error` is `quota_exhausted` (the binding's day bound) or `schedule_disabled`; those end the slot.
-- `first_slot` is the slot of the binding's first created forecasts job, the off-clock approval job (`timing.approval_job`). `effective_from` is the later of it and `schedule.effective_from`, so neither approval nor edits backfill earlier slots. `forecast_timing` is the one timing decision shared with `claim`, the quota ledger, the schedule screen and reminder preparation.
+- `first_slot` is the slot of the binding's first created forecasts job, the off-clock approval job (`timing.approval_job`). `effective_from` is the later of it and `schedule.effective_from`, so neither approval nor edits backfill earlier slots. The collection scheduler, claim and quota ledger use `forecast_timing`. Plant forecasts and reminder preparation use `update_timing`.
 - Forecast clocks are trimmed to `daily_quota - 1`; one request per day is reserved for history. With `daily_quota` 1 only history is scheduled.
 - Night window: local 00:00 (first valid half-hour if DST skips it) to 09:00, collecting the day before. One history job per local night with `retry_until` at the window end; an existing job with that deadline is reused. A stale history job of the window that saved no snapshot and can still be claimed before the window ends is revived (`pending`, `available_at` kept or moved to now, `last_error` cleared), unless a planned skip ended it (`NIGHT_FINAL_ERRORS`: provider day or the binding's day bound). A disabled schedule stops new night work.
 - The paired actuals job exists only if scheduling runs within 15 minutes of the slot. A 00:00 clock slot equals the night window start, so the pair's `get_or_create` (same binding, endpoint and slot) returns the history job created just before: no separate intraday job, target date stays yesterday and the deadline stays 09:00. Revival keeps `attempts`.
 - Publishing is at-least-once and capped: each cycle resends the first 100 due ids ordered by (`available_at`, pk) without dedup, so a backlog drains over later cycles; `claim` (lease plus region lock) makes duplicates harmless. The actor has `max_retries=0`; retry policy lives in the database. `pending_job_ids` skips trashed regions, wakes throttled `retry` jobs once the account cooldown is cleared and republishes `running` jobs whose lease expired and whose `available_at` has passed.
+- The dispatcher holds forecasts and paired actuals while an eligible method job of the same region and slot is pending or running under a live lease. A retry, expired lease or terminal method job releases the hold. Nightly history, including a history row shared with a midnight update, publishes on its normal schedule.
 
 ## Tests
 
 - `tests/test_jobs.py`: dedup and missed-slot recovery, unapproved or unvalidated binding, naive `now`, concurrent approvals.
 - `tests/test_collection_dispatch_isolation.py`: pending ids sent after scheduler failure, contended region isolated. `tests/test_worker_runtime.py`: no publication into a queue 1000 deep. `tests/test_runtime.py`: schedule before send, repeated sends, command modes. `tests/test_dispatch_resilience.py`, `tests/test_dispatch_recovery.py`: command phases, failure codes and reconnect.
 - `tests/test_collection_failures.py` (hundred oldest due jobs, revived slot job without its old outcome), `tests/test_collection_timing.py` (reopened latest slot, daily bound), `tests/test_revalidation_schedule.py` (approval slot), `tests/test_collection_resilience.py` (slot collapse, supersession), `tests/test_cutoff.py` (DST), `tests/test_collection_window.py`, `tests/test_nightly_solcast.py` (night window, revival), `tests/test_collection_schedule.py` (paired jobs, concurrent daytime schedulers, history revival keeps attempts), `tests/test_collection_calendar_windows.py` (durable same-slot pair).
-- Gaps: no test of a forecast clock of 00:00 sharing the history slot. No Playwright test; the flow has no UI.
+- `tests/test_collection_after_method.py`: same-slot hold, nightly history at 00:00 and scheduling across a cycle cutoff.

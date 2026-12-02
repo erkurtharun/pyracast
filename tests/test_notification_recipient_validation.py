@@ -84,7 +84,7 @@ def test_pending_messages_are_dispatched_before_a_scheduling_failure_is_reported
     monkeypatch.setattr(runtime, "publish_outbound_mail", MagicMock(return_value=0))
     monkeypatch.setattr(failures, "close_old_connections", close_connections)
     with pytest.raises(ItemsFailedError) as raised:
-        runtime.dispatch_notifications(actor, MagicMock())
+        runtime.dispatch_notifications(actor, MagicMock(), NOW)
     assert raised.value.published == 2
     assert schedule.call_args == pending.call_args
     assert actor.send.call_args_list == [call(11), call(12)]
@@ -99,6 +99,6 @@ def test_a_publish_failure_does_not_replace_the_scheduling_failure(
     actor = MagicMock()
     actor.send.side_effect = ConnectionError("private-broker-url")
     with pytest.raises(LookupError, match="scheduling"):
-        runtime.dispatch_notifications(actor, MagicMock())
+        runtime.dispatch_notifications(actor, MagicMock(), NOW)
     assert "error_type=ConnectionError" in pyracast_logs.text
     assert "private-broker-url" not in pyracast_logs.text

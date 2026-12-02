@@ -5543,9 +5543,9 @@
                 "description": "* `forecasts` - Forecasts\n* `estimated_actuals` - Estimated actuals\n* `historical_import` - Historical import\n* `scaled_forecasts` - Scaled forecasts\n* `scaled_estimated_actuals` - Scaled estimated actuals"
             },
             "CollectionInactiveReasonEnum": {
-                "enum": ["not_approved", "schedule_disabled"],
+                "enum": ["not_approved", "not_started", "schedule_disabled"],
                 "type": "string",
-                "description": "* `not_approved` - Not approved\n* `schedule_disabled` - Schedule disabled"
+                "description": "* `not_approved` - Not approved\n* `not_started` - Not started\n* `schedule_disabled` - Schedule disabled"
             },
             "CollectionJobErrorEnum": {
                 "enum": [
@@ -10423,14 +10423,9 @@
                 ]
             },
             "SiteAttentionEnum": {
-                "enum": [
-                    "setup_incomplete",
-                    "review_rejected",
-                    "suspended",
-                    "connection_unavailable"
-                ],
+                "enum": ["setup_incomplete", "review_rejected", "suspended"],
                 "type": "string",
-                "description": "* `setup_incomplete` - Setup Incomplete\n* `review_rejected` - Review Rejected\n* `suspended` - Suspended\n* `connection_unavailable` - Connection Unavailable"
+                "description": "* `setup_incomplete` - Setup Incomplete\n* `review_rejected` - Review Rejected\n* `suspended` - Suspended"
             },
             "SiteInput": {
                 "type": "object",
@@ -10570,7 +10565,7 @@
                     "attention": {
                         "readOnly": true,
                         "nullable": true,
-                        "description": "The first thing the plant needs from the customer; none when nothing.\n\n* `setup_incomplete` - Setup Incomplete\n* `review_rejected` - Review Rejected\n* `suspended` - Suspended\n* `connection_unavailable` - Connection Unavailable",
+                        "description": "The first thing the plant needs from the customer; none when nothing.\n\n* `setup_incomplete` - Setup Incomplete\n* `review_rejected` - Review Rejected\n* `suspended` - Suspended",
                         "oneOf": [
                             {
                                 "$ref": "#/components/schemas/SiteAttentionEnum"

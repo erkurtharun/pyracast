@@ -1,9 +1,15 @@
 from datetime import datetime
 
-from django.db.models import Q, QuerySet
+from django.db.models import F, Q, QuerySet
 
 from pyracast.background.lease import claimable
-from pyracast.forecasts.models import CollectionJob, CollectionJobError, CollectionJobStatus
+from pyracast.collection_window import INTRADAY_HISTORY_WINDOW
+from pyracast.forecasts.models import (
+    CollectionEndpoint,
+    CollectionJob,
+    CollectionJobError,
+    CollectionJobStatus,
+)
 from pyracast.regions.models import active_region
 
 WAITING = (CollectionJobStatus.PENDING, CollectionJobStatus.RETRY)
@@ -26,5 +32,15 @@ def ready_jobs(now: datetime) -> QuerySet[CollectionJob]:
     )
 
 
-def pending_job_ids(now: datetime, limit: int = 100) -> list[int]:
-    return list(ready_jobs(now).order_by("available_at", "pk").values_list("pk", flat=True)[:limit])
+def slot_bound_jobs() -> Q:
+    return Q(endpoint=CollectionEndpoint.FORECASTS) | Q(
+        endpoint=CollectionEndpoint.ESTIMATED_ACTUALS,
+        retry_until=F("scheduled_for") + INTRADAY_HISTORY_WINDOW,
+    )
+
+
+def pending_job_ids(now: datetime, limit: int = 100, *, held_back: Q | None = None) -> list[int]:
+    ready = ready_jobs(now)
+    if held_back is not None:
+        ready = ready.exclude(held_back)
+    return list(ready.order_by("available_at", "pk").values_list("pk", flat=True)[:limit])

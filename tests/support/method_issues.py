@@ -8,9 +8,10 @@ import pytest
 from django.conf import LazySettings
 from django.utils import timezone
 
+from pyracast.forecasts.models import CollectionSchedule
 from pyracast.irradiance import local_day_bounds
 from pyracast.plants.models import MountingType, Plant, PlantConfiguration
-from tests.support.domain import System, provider_key
+from tests.support.domain import NOW, System, provider_key
 from tests.support.hosted_weather import recorded_history, refuse_socket
 from tests.support.plant_operations import make_plant
 
@@ -40,6 +41,12 @@ def neutral_plant(monkeypatch: pytest.MonkeyPatch) -> tuple[System, Plant]:
     PlantConfiguration.objects.filter(pk=plant.current_configuration_id).update(
         mounting_type=MountingType.TRACKING
     )
+    return system, plant
+
+
+def scheduled_neutral_plant(monkeypatch: pytest.MonkeyPatch) -> tuple[System, Plant]:
+    system, plant = neutral_plant(monkeypatch)
+    CollectionSchedule.objects.create(region=system.region, times=["09:50"], effective_from=NOW)
     return system, plant
 
 

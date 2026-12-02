@@ -48,7 +48,7 @@ test("labelled controls are reachable by their visible labels", async ({
     page,
 }) => {
     await mockApi(page);
-    await page.goto("/app/");
+    await page.goto("/app/w/1/");
     await page.getByRole("button", { name: /East array/ }).click();
     await expect(
         page.getByLabel("Forecast date", { exact: true }),

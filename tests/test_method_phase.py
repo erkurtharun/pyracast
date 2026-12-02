@@ -2,7 +2,6 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from threading import Barrier
-from uuid import uuid4
 
 import pytest
 from django.db import connections
@@ -11,7 +10,7 @@ from dramatiq import Message
 from dramatiq.brokers.stub import StubBroker
 
 from pyracast.background.failures import PhaseOutcome
-from pyracast.forecasts.models import CollectionJob, CollectionSchedule
+from pyracast.forecasts.models import CollectionSchedule
 from pyracast.orchestration.dispatcher import phases
 from pyracast.orchestration.kinds import register_actors
 from pyracast.trash import trash_region
@@ -23,11 +22,8 @@ pytestmark = pytest.mark.django_db(transaction=True)
 
 def method_phase() -> tuple[StubBroker, Callable[[], PhaseOutcome]]:
     broker = StubBroker()
-    steps = phases(register_actors(broker))
-    names = [name for name, _ in steps]
-    index = names.index("collection")
-    assert names[index + 1] == "method"
-    return broker, steps[index + 1][1]
+    actors = register_actors(broker)
+    return broker, lambda: dict(phases(actors, timezone.now()))["method"]()
 
 
 @pytest.mark.parametrize("clock", ["03:10", "22:40"])
@@ -87,50 +83,6 @@ def test_dispatch_skips_an_enrolled_plant_whose_region_cannot_collect(
     assert not MethodSlotJob.objects.exists()
 
 
-@pytest.mark.parametrize(
-    ("status", "published"),
-    [
-        ("pending", 0),
-        ("running", 0),
-        ("retry", 1),
-        ("succeeded", 1),
-        ("failed", 1),
-        ("stale", 1),
-        (None, 1),
-    ],
-)
-def test_solcast_gets_the_update_slot_first(
-    monkeypatch: pytest.MonkeyPatch, status: str | None, published: int
-) -> None:
-    from pyracast.method_forecasts.models import MethodSlotJob
-
-    system, plant = make_plant(monkeypatch)
-    enroll(system, plant, monkeypatch)
-    monkeypatch.setattr(timezone, "now", lambda: SLOT)
-    CollectionSchedule.objects.update_or_create(
-        region=system.region,
-        defaults={"times": ["09:50"], "enabled": True, "effective_from": SLOT - timedelta(days=3)},
-    )
-    if status is not None:
-        CollectionJob.objects.create(
-            binding=system.binding,
-            endpoint="forecasts",
-            scheduled_for=SLOT,
-            available_at=SLOT,
-            target_date=SLOT.date() + timedelta(days=1),
-            status=status,
-            lease_token=uuid4() if status == "running" else None,
-            lease_expires_at=SLOT + timedelta(minutes=5) if status == "running" else None,
-        )
-    broker, dispatch = method_phase()
-    assert dispatch().published == published
-    job = MethodSlotJob.objects.get(plant=plant, slot_at=SLOT)
-    queue = broker.queues["method"]
-    assert queue.qsize() == published
-    if published:
-        assert Message.decode(queue.get_nowait()).args == (job.pk,)
-
-
 def test_two_dispatchers_create_one_job_for_the_update_slot(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -173,7 +125,7 @@ def test_a_plant_scheduling_failure_keeps_ready_jobs_publishable(
     def unavailable(*args: object) -> None:
         raise RuntimeError("Scheduling was interrupted")
 
-    monkeypatch.setattr(scheduler, "collection_gate", unavailable)
+    monkeypatch.setattr(scheduler, "update_timing", unavailable)
     broker, dispatch = method_phase()
     first = dispatch()
     assert first == PhaseOutcome(published=1, error="method_plants_failed:1")

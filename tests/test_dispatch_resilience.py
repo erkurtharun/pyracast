@@ -11,10 +11,11 @@ from django.db import OperationalError
 from pyracast.background.failures import ItemsFailedError, PhaseOutcome
 from pyracast.forecasts import runtime, scheduler
 from pyracast.forecasts.scheduler import CollectionSchedulingError
+from pyracast.method_forecasts.scheduler import awaiting_method_issue
 from pyracast.orchestration import dispatcher as command
 from pyracast.retention import Retention
 from pyracast.shutdown import ShutdownRequest
-from tests.support.domain import make_system
+from tests.support.domain import NOW, make_system
 from tests.support.kinds import stub_actors
 
 
@@ -175,7 +176,7 @@ def test_phase_records_duration_and_published_count(
     ]
     assert len(finished) == 7
     assert re.fullmatch(
-        r"dispatch_phase_finished phase=collection duration_ms=\d+ published=2 error=", finished[0]
+        r"dispatch_phase_finished phase=method duration_ms=\d+ published=4 error=", finished[0]
     )
     assert re.fullmatch(
         r"dispatch_phase_finished phase=retrospective duration_ms=\d+ published=1 error=",
@@ -254,7 +255,9 @@ def test_collection_keeps_its_first_cause_when_publishing_fails(
     monkeypatch.setattr(runtime, "close_old_connections", MagicMock())
     actor = MagicMock()
     actor.send.side_effect = [None, ConnectionError("private-broker-url")]
-    assert runtime.dispatch_collections(actor) == PhaseOutcome(published=1, error=error)
+    assert runtime.dispatch_collections(
+        actor, NOW, held_back=awaiting_method_issue
+    ) == PhaseOutcome(published=1, error=error)
     assert "collection_publish_failed published=1 error_type=ConnectionError" in pyracast_logs.text
     assert "private-broker-url" not in pyracast_logs.text
 

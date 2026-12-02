@@ -16,9 +16,9 @@ from tests.support.method_issues import (
     SLOT,
     enroll,
     fake_version,
-    neutral_plant,
     pending_slot,
     recorded_access,
+    scheduled_neutral_plant,
     weather_transport,
 )
 
@@ -38,7 +38,7 @@ def test_a_full_weather_history_fits_the_slot_compute_budget(
     from pyracast.method_forecasts.runtime import deliver_method_issue
     from pyracast.plants.models import MethodIssue, ProductionObservation
 
-    system, plant = neutral_plant(monkeypatch)
+    system, plant = scheduled_neutral_plant(monkeypatch)
     enroll(system, plant, monkeypatch)
     recorded_access(monkeypatch, settings)
     weather_transport(monkeypatch)

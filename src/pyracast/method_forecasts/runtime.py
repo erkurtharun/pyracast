@@ -17,7 +17,7 @@ from pyracast.background.lease import held, owns, release, take
 from pyracast.background.retry_policy import METHOD_ISSUE
 from pyracast.forecast_method.contract import PlantFacts, Site
 from pyracast.forecasts.models import CollectionSchedule
-from pyracast.forecasts.scheduler import Collecting, collection_gate
+from pyracast.forecasts.timing import on_update_clock, update_timing
 from pyracast.openmeteo.access import Mode, configured_access
 from pyracast.openmeteo.client import OpenMeteoError
 from pyracast.plants.models import (
@@ -114,10 +114,23 @@ def _claim(scope: Scope) -> Lease | None:
         ):
             return None
         region = job.plant.region
-        if not isinstance(
-            collection_gate(region, CollectionSchedule.objects.filter(region=region).first()),
-            Collecting,
-        ):
+        timing = update_timing(region, CollectionSchedule.objects.filter(region=region).first())
+        if timing is None:
+            return None
+        if not on_update_clock(job.slot_at, timing, region.timezone):
+            job.status = SlotStatus.STALE
+            job.last_error = "schedule_changed"
+            job.finished_at = now
+            release(job)
+            job.save(
+                update_fields=(
+                    "status",
+                    "last_error",
+                    "finished_at",
+                    "lease_token",
+                    "lease_expires_at",
+                )
+            )
             return None
         facts = (
             PlantMethodFacts.objects.filter(plant_id=job.plant_id, recorded_at__lte=job.slot_at)

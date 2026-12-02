@@ -2,7 +2,7 @@ from datetime import UTC, datetime
 from zoneinfo import ZoneInfo
 
 from pyracast.forecasts.models import CollectionSchedule
-from pyracast.forecasts.timing import forecast_timing, latest_forecast_slot
+from pyracast.forecasts.timing import latest_forecast_slot, update_timing
 from pyracast.irradiance import local_day_bounds
 from pyracast.local_time import local_slot
 from pyracast.method_forecasts.models import MethodSlotJob, SlotStatus
@@ -16,14 +16,12 @@ _UNSENT = (
 
 
 def update_slot(delivery: NotificationDelivery) -> datetime | None:
-    binding = delivery.binding
-    timing = forecast_timing(
-        binding, CollectionSchedule.objects.filter(region_id=binding.region_id).first()
-    )
+    region = delivery.schedule.region
+    timing = update_timing(region, CollectionSchedule.objects.filter(region=region).first())
     if timing is None:
         return None
     return latest_forecast_slot(
-        delivery.scheduled_for, binding.timezone, timing.times, timing.effective_from
+        delivery.scheduled_for, region.timezone, timing.times, timing.effective_from
     )
 
 

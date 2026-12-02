@@ -1,13 +1,13 @@
 # Shadow forecasts at plant update times
 
-Enrolled plants use their existing collection schedule to compute forecasts for the slot's own
+Enrolled plants use their forecast update schedule to compute forecasts for the slot's own
 local day and the next two local days. The worker records one immutable result or failure per
 version, slot and target day. Generation, saved days and Comparison use the series published
 for each date. Forecast emails read the newest eligible live method issue for each day.
 
 ## Entry points
 
-- The dispatcher runs `method` immediately after `collection`. The shared worker consumes
+- The dispatcher runs `method` first, before notifications and provider collection. The shared worker consumes
   `issue_method_forecast` messages from the `method` queue.
 - `pyracast set_method_facts --username USER --plant-id ID --altitude-m METRES --history-from YYYY-MM-DD --facts YYYY-MM-DD:DC_MW:EXPORT_MW --reason REASON`
   records a new revision. Repeat `--facts` for later capacity changes. The first declaration
@@ -32,9 +32,9 @@ sequenceDiagram
     participant P as PostgreSQL
     participant W as Worker
     participant O as Open-Meteo
-    D->>P: Schedule latest enrolled slot after collection
-    D->>W: Publish ready job when Solcast has gone first
-    W->>P: Claim the job and select dated facts
+    D->>P: Schedule latest eligible slot
+    D->>W: Publish ready job
+    W->>P: Recheck the update clock, claim and select dated facts
     W->>O: Fetch missing gate runs and recent history
     W->>P: Store weather and read meter and outages at the slot
     W->>W: Compute the next two days
@@ -57,8 +57,9 @@ sequenceDiagram
 ## Authorization
 
 An active platform administrator is required for both commands. Dispatch and delivery use the
-application database role. Collection eligibility and enrollment control scheduling, and the
-worker locks the tenant, region, plant and job before claiming or writing an issue.
+application database role. Scheduling requires an enrolled plant with an active region approved
+at its current revision and updates enabled. The worker locks the tenant, region, plant and job
+before claiming or writing an issue.
 
 ## Publication
 
@@ -88,6 +89,7 @@ worker locks the tenant, region, plant and job before claiming or writing an iss
 
 | Condition | Result |
 | --- | --- |
+| An update time was removed or the schedule now takes effect after the job's slot | The worker marks the job `stale` with `schedule_changed` before taking an attempt. |
 | No configuration at the slot, unsupported mounting or incomplete facts | All three days record `no_configuration`, `unsupported_mounting` or `facts_incomplete`. |
 | Refused run or missing daylight data | Try an earlier cycle within the target floor. History can use the fixed 24-hour archive. |
 | Other provider error during day-ahead fetching | Retry with provider backoff. The fifth attempt computes from held inputs with recorded error codes. |
@@ -104,9 +106,12 @@ Same-day failure rows written without a prepared input manifest carry only
 
 ## Rules and invariants
 
-- The newest eligible slot follows the plant's collection times, bounded by the first facts
-  revision. Earlier waiting jobs become stale. A same-slot pending or running Solcast forecast
-  takes priority.
+- `update_timing` uses every saved time or the default local clock. The slot must be at or after
+  the original approval slot, the schedule's effective time and the first facts revision.
+  Earlier waiting jobs become stale when a new slot is scheduled.
+- A pending job or one running under a live lease defers provider forecast and paired actuals
+  publication for the same region and slot. Provider account state and quota affect only provider
+  collection.
 - The newest cycle whose inferred publication time is at or before the slot is tried first.
   This gate run is tried even if it predates 00:00 UTC two days before the target. The provider's
   response determines whether the run is usable. Fallbacks go from newest to oldest and stop at

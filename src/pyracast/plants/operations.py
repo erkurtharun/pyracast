@@ -15,6 +15,7 @@ from pyracast.accounts.authorization import authorize_workspace_admin
 from pyracast.connections.currency import binding_is_current, connection_is_authorized
 from pyracast.connections.models import SiteBinding
 from pyracast.errors import (
+    MESSAGES,
     NO_NEW_FORECAST_DATA,
     TECHNICAL_DETAILS_CHANGED,
     ConflictError,
@@ -69,10 +70,7 @@ EDIT_BLOCK_MESSAGES: Mapping[PlantEditBlock, StrPromise] = {
     PlantEditBlock.SUSPENDED: gettext_lazy(
         "Pyracast suspended this plant, so its technical details cannot be changed."
     ),
-    PlantEditBlock.CONNECTION_UNAVAILABLE: gettext_lazy(
-        "No new forecast data is arriving for this plant. "
-        "The plant's technical details cannot be changed yet."
-    ),
+    PlantEditBlock.CONNECTION_UNAVAILABLE: MESSAGES[ErrorCode.PLANT_EDIT_BLOCKED],
 }
 
 

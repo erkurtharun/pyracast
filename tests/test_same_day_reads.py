@@ -5,6 +5,7 @@ import pytest
 from django.conf import LazySettings
 from django.utils import timezone
 
+from pyracast.forecasts.models import CollectionJob, CollectionSchedule
 from pyracast.irradiance import local_day_bounds
 from pyracast.method_forecasts.runtime import deliver_method_issue
 from pyracast.plants.issued_forecasts import issued_days
@@ -38,6 +39,13 @@ def test_today_uses_the_latest_successful_update_and_past_days_use_pre_cutoff_va
     read = series_reads
     day = read.facts.recorded_at.date() + 10 * DAY
     early, late = update_at(day, 8), update_at(day, 9)
+    approved_at = early - 3 * DAY
+    CollectionJob.objects.filter(binding=read.system.binding, endpoint="forecasts").update(
+        scheduled_for=approved_at, available_at=approved_at, target_date=approved_at.date() + DAY
+    )
+    CollectionSchedule.objects.create(
+        region=read.system.region, times=["08:50", "09:50"], effective_from=approved_at
+    )
     read.publish(0, at=early - 2 * DAY)
     prior_early = read.issue(0, issued_at=early - DAY)
     prior_late = read.issue(0, issued_at=late - DAY)

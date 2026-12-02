@@ -12,9 +12,9 @@ from tests.support.method_issues import (
     SLOT,
     enroll,
     fake_version,
-    neutral_plant,
     pending_slot,
     recorded_access,
+    scheduled_neutral_plant,
     weather_transport,
 )
 
@@ -27,7 +27,7 @@ def test_redelivery_while_the_slot_is_running_keeps_one_set_of_issues(
     from pyracast.method_forecasts.runtime import deliver_method_issue
     from pyracast.plants.models import MethodIssue
 
-    system, plant = neutral_plant(monkeypatch)
+    system, plant = scheduled_neutral_plant(monkeypatch)
     enroll(system, plant, monkeypatch)
     recorded_access(monkeypatch, settings)
     weather_transport(monkeypatch)
@@ -68,7 +68,7 @@ def test_a_delivery_that_lost_its_lease_cannot_write_issues(
     from pyracast.method_forecasts.runtime import deliver_method_issue
     from pyracast.plants.models import MethodIssue
 
-    system, plant = neutral_plant(monkeypatch)
+    system, plant = scheduled_neutral_plant(monkeypatch)
     enroll(system, plant, monkeypatch)
     recorded_access(monkeypatch, settings)
     weather_transport(monkeypatch)
@@ -92,7 +92,7 @@ def test_postgresql_refuses_updates_to_facts_and_issues(
     from pyracast.method_forecasts.runtime import deliver_method_issue
     from pyracast.plants.models import MethodIssue, PlantMethodFacts
 
-    system, plant = neutral_plant(monkeypatch)
+    system, plant = scheduled_neutral_plant(monkeypatch)
     facts = enroll(system, plant, monkeypatch)
     recorded_access(monkeypatch, settings)
     weather_transport(monkeypatch)
@@ -129,7 +129,7 @@ def test_a_delivery_without_eligible_work_claims_no_attempt(
     from pyracast.plants.models import MethodIssue
     from pyracast.trash import trash_region
 
-    system, plant = neutral_plant(monkeypatch)
+    system, plant = scheduled_neutral_plant(monkeypatch)
     recorded = fake_version(monkeypatch)
     if cause != "unenrolled":
         enroll(system, plant, monkeypatch)
@@ -156,7 +156,7 @@ def test_an_interrupted_final_attempt_is_closed_without_a_sixth_attempt(
     from pyracast.method_forecasts.runtime import deliver_method_issue
     from pyracast.plants.models import MethodIssue
 
-    system, plant = neutral_plant(monkeypatch)
+    system, plant = scheduled_neutral_plant(monkeypatch)
     enroll(system, plant, monkeypatch)
     recorded_access(monkeypatch, settings)
     recorded = fake_version(monkeypatch)

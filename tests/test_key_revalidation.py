@@ -333,7 +333,7 @@ def test_the_collection_phase_reports_revalidations_with_its_jobs(
     monkeypatch.setattr(command, "dispatch_revalidations", MagicMock(side_effect=[published]))
     monkeypatch.setattr(command, "close_old_connections", MagicMock())
 
-    outcome = command._collection(MagicMock(), MagicMock())
+    outcome = command._collection(MagicMock(), MagicMock(), NOW)
 
     assert outcome == (expected or PhaseOutcome(published=2, error="ConnectionError"))
 

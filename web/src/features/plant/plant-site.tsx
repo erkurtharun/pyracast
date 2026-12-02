@@ -70,7 +70,7 @@ export function PlantSite({
                 <ReadFailed resource={sites} />
             ) : !site ? (
                 <Notice>{t("siteUnavailable")}</Notice>
-            ) : site.edit_blocked_reason ? (
+            ) : canManage && site.edit_blocked_reason ? (
                 <Notice>
                     {label("PlantEditBlock", site.edit_blocked_reason)}
                 </Notice>
@@ -82,7 +82,7 @@ export function PlantSite({
                     onCreated={() => void refresh.workspace(tenant.id)}
                     onOpen={(id) => navigate(routes.plant(tenant.id, id))}
                 />
-            ) : site.status === "rejected" ? (
+            ) : site.status === "rejected" || site.status === "suspended" ? (
                 <ReviewNotice
                     region={site}
                     scope={{ tenant_id: tenant.id, region_id: site.id }}
