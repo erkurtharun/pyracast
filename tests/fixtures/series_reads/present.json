@@ -21521,24 +21521,5 @@
     }
    ]
   }
- },
- "calibration":{
-  "enabled":false,
-  "authorized":false,
-  "configuration_id":"configuration",
-  "configuration_current":true,
-  "next_check_at":null,
-  "disabled_cause":null,
-  "current_calibration":{
-   "activation_id":"activation",
-   "calibration_id":"calibration",
-   "factor":0.8,
-   "actor_id":"member",
-   "origin":"manual",
-   "created_at":"2026-10-30T13:00:00Z",
-   "effective":true,
-   "evidence_changed":false
-  },
-  "last_attempt":null
  }
 }
