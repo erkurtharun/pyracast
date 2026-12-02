@@ -21,6 +21,7 @@ from pyracast.connections.models import ProviderAccount, SiteBinding
 from pyracast.forecasts.models import HistoricalReferenceImport, RequestAttempt
 from pyracast.forecasts.validation import validate_binding
 from pyracast.metering.models import EpiasConnection
+from pyracast.method_forecasts.models import RetrospectiveRequest
 from pyracast.notifications.models import NotificationSettings
 from pyracast.plants.models import Plant
 from pyracast.providers import SolcastProvider
@@ -37,12 +38,34 @@ from tests.support.domain import FakeAdapter, System
 from tests.support.historical_reference_import import system_for_import
 from tests.support.metering import PROVIDER_PLANT, FixtureClient
 from tests.support.plant_operations import make_plant
+from tests.support.retrospective import DAY, TIMES, retrospective_plant
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
 
 def plant_url(region: Region) -> str:
     return reverse("admin:workspace_plant", args=(region.pk,))
+
+
+def test_starting_a_past_day_calculation_stores_it_and_returns_to_the_page(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, _, facts = retrospective_plant(monkeypatch)
+    url = reverse("admin:workspace_retrospective", args=(system.region.pk,))
+    client, actor = verified_admin()
+    response = client.post(
+        url,
+        {"first_day": str(DAY), "last_day": str(DAY), "times": TIMES, "expected_facts": facts.pk},
+    )
+    saved = RetrospectiveRequest.objects.get()
+    assert (saved.plant_id, saved.facts_id, saved.actor_id, saved.units.count()) == (
+        facts.plant_id,
+        facts.pk,
+        actor.pk,
+        2,
+    )
+    assert response.status_code == 302
+    assert response["Location"] == f"{url}?request={saved.pk}"
 
 
 def binding_action(system: System, action: str, **changes: object) -> dict[str, object]:

@@ -1,0 +1,64 @@
+{% extends "admin/workspace/base.html" %}
+{% load i18n l10n static %}
+{% block title %}{{ title }}{% endblock %}
+{% block extrahead %}<script src="{% static 'pyracast/admin-retrospective.js' %}" defer></script>{% endblock %}
+{% block backlink %}<a class="back-link" href="{% url 'admin:workspace_plant' region.pk %}">{% translate "Back to plant" %}</a>{% endblock %}
+{% block heading %}{{ title }}{% endblock %}
+{% block lead %}<p class="lead"><a href="{% url 'admin:workspace_tenant' region.tenant_id %}">{{ region.tenant.name }}</a> · {{ region.plant_name }}{% if region.plant_name != region.name %} · {{ region.name }}{% endif %}</p>{% endblock %}
+{% block content %}
+  {% translate "Progress is no longer refreshing." as refresh_error %}
+  <p class="visually-hidden" role="status" data-retrospective-announcement></p>
+  <p class="notice notice--warning" hidden data-retrospective-refresh-error data-announcement="{{ refresh_error }}">
+    {{ refresh_error }}
+    <a href="{{ request.get_full_path }}" data-retrospective-reload>{% translate "Reload this page" %}</a>
+  </p>
+  {% include "admin/workspace/retrospective_progress.html" %}
+  {% if form %}
+    <section class="panel panel--narrow">
+      <form class="form" method="post" data-retrospective-form>
+        {% csrf_token %}
+        {% if form.errors %}
+          <div class="notice notice--error" role="alert" tabindex="-1" data-error-summary>
+            {% include "admin/workspace/form_errors.html" %}
+          </div>
+        {% endif %}
+        {{ form.expected_facts }}
+        <div class="field-grid">
+          {% include "admin/workspace/field.html" with field=form.first_day %}
+          {% include "admin/workspace/field.html" with field=form.last_day %}
+        </div>
+        <div><a class="btn btn--quiet" href="{{ whole_period_url }}" data-retrospective-whole-period>{% blocktranslate with first=period.first|date:"Y-m-d" last=period.last|date:"Y-m-d" %}Whole period ({{ first }} – {{ last }}){% endblocktranslate %}</a></div>
+        {% if form.times.is_hidden %}
+          <input type="hidden" name="{{ form.times.html_name }}" value="{{ period.times.0 }}">
+          <dl class="facts facts--compact"><div><dt>{{ form.times.label }}</dt><dd>{{ period.times.0 }}</dd></div></dl>
+        {% else %}
+          {% include "admin/workspace/field.html" with field=form.times %}
+        {% endif %}
+        <div class="form-actions"><button class="btn btn--primary" type="submit">{% translate "Calculate and save" %}</button></div>
+      </form>
+    </section>
+  {% elif not period %}
+    <p class="empty">{% translate "Nothing can be calculated for this plant." %}</p>
+  {% elif no_days_left %}
+    <p class="empty">{% translate "No days left to calculate." %}</p>
+  {% endif %}
+  {% if recent %}
+    <section class="panel" aria-labelledby="recent-calculations">
+      <div class="panel-head"><h2 id="recent-calculations">{% translate "Recent calculations" %}</h2></div>
+      <ul class="rows">
+        {% for item in recent %}
+          <li class="row row--block">
+            <a class="btn btn--quiet" href="?request={{ item.id|unlocalize }}"{% if item.id == progress.id %} aria-current="page"{% endif %}>{{ item.first_day|date:"Y-m-d" }}{% if item.first_day != item.last_day %} – {{ item.last_day|date:"Y-m-d" }}{% endif %}</a>
+            <p class="row-meta">
+              {{ item.times|join:", " }} · {% if item.status == "open" %}{% translate "In progress" %}{% else %}{% translate "Finished" %}{% endif %}
+            </p>
+            <p class="row-meta">
+              {% translate "Calculated" context "calculation count" %} {{ item.computed }} · {% translate "Already saved" context "calculation count" %} {{ item.already_there }} · {% translate "Not calculated" context "calculation count" %} {{ item.not_computed_count }}
+            </p>
+            <p class="row-meta">{% blocktranslate with user=item.actor_name time=item.created_at|date:"j M Y, H:i T" %}Started by {{ user }} · {{ time }}{% endblocktranslate %}</p>
+          </li>
+        {% endfor %}
+      </ul>
+    </section>
+  {% endif %}
+{% endblock %}

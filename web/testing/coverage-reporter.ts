@@ -16,19 +16,24 @@ import {
 import {
     coverageFigures,
     coverageShortfalls,
+    frontendSourcePrefix,
+    lcovUnder,
     type Floor,
 } from "./coverage-floor";
 import {
-    authoredSources,
     baselineEntries,
     convertedText,
+    measuredSources,
     uncountedScripts,
 } from "./coverage-maps";
 import {
+    authoredSource,
     authoredText,
     baselineCoverage,
     browserCoverage,
+    browserEntry,
     combinedCoverage,
+    consoleDirectory,
     scriptRecordKey,
     serverCoverage,
 } from "./coverage-options";
@@ -44,17 +49,17 @@ export async function scriptRecords(
     const records: ScriptRecords = {};
     for (const [key, coverage] of Object.entries(converted)) {
         const [source, script] = scriptRecordKey(key)!;
-        (records[source] ??= {})[script] = withoutFallback(
-            coverage,
-            convertedText(authoredText(source)!),
-        );
+        (records[source] ??= {})[script] = authoredSource(source)
+            ? withoutFallback(coverage, convertedText(authoredText(source)!))
+            : coverage;
     }
     return records;
 }
 
 function ran(records: ScriptRecords): boolean {
-    return Object.values(records).some((scripts) =>
-        Object.values(scripts).some(executed),
+    return Object.entries(records).some(
+        ([source, scripts]) =>
+            authoredSource(source) && Object.values(scripts).some(executed),
     );
 }
 
@@ -65,27 +70,39 @@ async function baselineRecords(sources: string[]): Promise<ScriptRecords> {
     return scriptRecords(options);
 }
 
+function checkBrowserScripts(): void {
+    const build = {
+        description: "that is not this build's output",
+        urls: new Set<string>(),
+    };
+    const repository = {
+        description: "that is not the repository's console script",
+        urls: new Set<string>(),
+    };
+    for (const script of uncountedScripts()) {
+        const group = browserEntry(script.url) ? build : repository;
+        const kind =
+            script.observed === null
+                ? "whose text the browser did not give"
+                : group.description;
+        console.log(
+            `Browser script ${kind}, not counted: ${JSON.stringify(script)}`,
+        );
+        if (script.observed !== null && script.executed)
+            group.urls.add(script.url);
+    }
+    const errors = [build, repository]
+        .filter(({ urls }) => urls.size)
+        .map(
+            ({ description, urls }) =>
+                `Code ${description} ran in the browser: ${[...urls].join(", ")}`,
+        );
+    if (errors.length) throw new Error(errors.join("; "));
+}
+
 export default class CoverageReporter implements Reporter {
     async onEnd() {
-        const uncounted = uncountedScripts();
-        for (const script of uncounted) {
-            const kind =
-                script.observed === null
-                    ? "whose text the browser did not give"
-                    : "that is not this build's output";
-            console.log(
-                `Browser script ${kind}, not counted: ${JSON.stringify(script)}`,
-            );
-        }
-        const foreign = new Set(
-            uncounted
-                .filter((script) => script.observed !== null && script.executed)
-                .map(({ url }) => url),
-        );
-        if (foreign.size)
-            throw new Error(
-                `Code that is not this build's output ran in the browser: ${[...foreign].join(", ")}`,
-            );
+        checkBrowserScripts();
         const browser = await scriptRecords(browserCoverage());
         const server = await scriptRecords(serverCoverage());
         const idle = Object.entries({ browser, "Next server": server })
@@ -95,7 +112,7 @@ export default class CoverageReporter implements Reporter {
             throw new Error(
                 `No mapped execution of an authored source in the coverage of: ${idle.join(", ")}`,
             );
-        const sources = authoredSources();
+        const sources = measuredSources();
         const baseline = await baselineRecords(sources);
         const { coverage, statistics } = combineCoverage({
             sources,
@@ -122,11 +139,14 @@ export default class CoverageReporter implements Reporter {
             sources.some((file) => !unique.has(file))
         ) {
             throw new Error(
-                "LCOV must contain every authored TypeScript source exactly once",
+                "LCOV must contain every measured source exactly once",
             );
         }
         console.log(
-            `Measured frontend coverage: ${JSON.stringify(coverageFigures(lcov))}`,
+            `Measured frontend coverage: ${JSON.stringify(coverageFigures(lcovUnder(lcov, frontendSourcePrefix)))}`,
+        );
+        console.log(
+            `Measured console script coverage: ${JSON.stringify(coverageFigures(lcovUnder(lcov, `${consoleDirectory}/`)))}`,
         );
         console.log(`Coverage union statistics: ${JSON.stringify(statistics)}`);
         const floor = JSON.parse(

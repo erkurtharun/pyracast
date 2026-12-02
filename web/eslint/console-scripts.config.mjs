@@ -6,6 +6,7 @@ export default [
     {
         files: [
             "src/pyracast/regions/static/pyracast/admin-historical.js",
+            "src/pyracast/regions/static/pyracast/admin-retrospective.js",
             "src/pyracast/regions/static/pyracast/admin-workspace.js",
         ],
         languageOptions: {

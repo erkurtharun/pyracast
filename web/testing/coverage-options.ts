@@ -1,14 +1,24 @@
 import { createHash } from "node:crypto";
-import { readFileSync, realpathSync } from "node:fs";
+import { readdirSync, readFileSync, realpathSync, type Dirent } from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import type { CoverageReportOptions } from "monocart-coverage-reports";
 import { coverageOrigin } from "../tests/support/server";
+import { byCodeUnit } from "./coverage-combine";
 
 const scriptSeparator = "#";
 const identitySeparator = " ";
 const turbopackProject = "turbopack:///[project]/";
 const staticPrefix = "/_next/static/";
+export const consoleDirectory = "src/pyracast/regions/static/pyracast";
+const consolePrefix = `${consoleDirectory}/`;
+
+export type ConsoleScript = {
+    name: string;
+    key: string;
+    url: string;
+    text: string;
+};
 
 function physical(filePath: string): string | undefined {
     try {
@@ -45,15 +55,71 @@ export function authoredSource(key: string): boolean {
     return key.startsWith("web/src/") && authoredName(key.slice(8));
 }
 
+function readSource(file: string): string {
+    return readFileSync(file, "utf8").replace(/^\u{FEFF}/u, "");
+}
+
 export function authoredText(key: string): string | undefined {
     try {
-        return readFileSync(path.resolve("src", key.slice(8)), "utf8").replace(
-            /^\u{FEFF}/u,
-            "",
-        );
+        return readSource(path.resolve("src", key.slice(8)));
     } catch {
         return undefined;
     }
+}
+
+export function consoleScripts(): ConsoleScript[] {
+    let directory: string;
+    let files: Dirent[];
+    try {
+        directory = realpathSync.native(path.resolve("..", consoleDirectory));
+        files = readdirSync(directory, { withFileTypes: true });
+    } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+        throw error;
+    }
+    return files
+        .filter((file) => file.isFile() && file.name.endsWith(".js"))
+        .map(({ name }) => name)
+        .sort(byCodeUnit)
+        .map((name) => {
+            const file = path.join(directory, name);
+            return {
+                name,
+                key: `${consolePrefix}${name}`,
+                url: pathToFileURL(file).href,
+                text: readSource(file),
+            };
+        });
+}
+
+export function consoleCandidate(url: string): ConsoleScript | undefined {
+    if (!URL.canParse(url)) return undefined;
+    const parsed = new URL(url);
+    if (
+        parsed.protocol !== "http:" ||
+        parsed.hostname !== "127.0.0.1" ||
+        parsed.origin === coverageOrigin
+    )
+        return undefined;
+    let name: string | undefined;
+    try {
+        name = decodeURIComponent(parsed.pathname).split("/").at(-1);
+    } catch {
+        return undefined;
+    }
+    return consoleScripts().find((script) => script.name === name);
+}
+
+function consoleSource(key: string): boolean {
+    return (
+        key.startsWith(consolePrefix) &&
+        /^[^/\\]*\.js$/.test(key.slice(consolePrefix.length))
+    );
+}
+
+function consoleFile(url: string): ConsoleScript | undefined {
+    if (!url.startsWith("file:")) return undefined;
+    return consoleScripts().find((script) => script.url === url);
 }
 
 // Turbopack's [project] is the web directory: `turbopack.root` in the build's required-server-files.json.
@@ -88,8 +154,10 @@ export function reportKey(file: string): string {
 
 export function scriptRecordKey(key: string): [string, string] | undefined {
     const at = key.lastIndexOf(scriptSeparator);
-    if (at < 0 || !authoredSource(key.slice(0, at))) return undefined;
-    return [key.slice(0, at), decodeURIComponent(key.slice(at + 1))];
+    if (at < 0) return undefined;
+    const source = key.slice(0, at);
+    if (!authoredSource(source) && !consoleSource(source)) return undefined;
+    return [source, decodeURIComponent(key.slice(at + 1))];
 }
 
 const mapDigests = new WeakMap<object, string>();
@@ -132,7 +200,10 @@ function sourcePath(filePath: string, info?: Record<string, unknown>): string {
         info.sourceMap
     )
         return scriptIdentity(url, info.source, info.sourceMap);
-    return url;
+    const script = consoleFile(url);
+    return script
+        ? `${script.key}${scriptSeparator}${encodeURIComponent(script.url)}`
+        : url;
 }
 
 export function distDir(): string {
@@ -217,7 +288,8 @@ function sideOptions(outputDir: string): CoverageReportOptions {
 export function browserCoverage(): CoverageReportOptions {
     return {
         ...sideOptions("coverage/browser"),
-        entryFilter: (entry) => browserEntry(entry.url),
+        entryFilter: (entry) =>
+            browserEntry(entry.url) || !!consoleFile(entry.url),
     };
 }
 

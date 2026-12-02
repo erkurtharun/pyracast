@@ -9,6 +9,17 @@ export type Floor = Record<Metric, number>;
 type Totals = Record<Metric, { found: number; hit: number }>;
 
 const metrics = Object.keys(counters) as Metric[];
+export const frontendSourcePrefix = "web/src/";
+
+export function lcovUnder(lcov: string, prefix: string): string {
+    const records = lcov.split(/^end_of_record(?:\r?\n|$)/m);
+    if (records.pop()?.trim())
+        throw new Error("LCOV report ends inside a record");
+    return records
+        .filter((record) => /^SF:(.+)$/m.exec(record)?.[1]?.startsWith(prefix))
+        .map((record) => `${record}end_of_record\n`)
+        .join("");
+}
 
 export function lcovTotals(lcov: string): Totals {
     const sums = new Map<string, number>();
@@ -37,7 +48,7 @@ export function coverageFigures(lcov: string): Floor {
 }
 
 export function coverageShortfalls(lcov: string, floor: Floor): string[] {
-    const figures = coverageFigures(lcov);
+    const figures = coverageFigures(lcovUnder(lcov, frontendSourcePrefix));
     return metrics.flatMap((metric) =>
         figures[metric] < floor[metric]
             ? [

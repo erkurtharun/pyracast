@@ -7,12 +7,16 @@ to use live issues.
 
 ## Entry points
 
+- The plant review page links to **Past-day calculation** when the plant has eligible days or
+  saved requests. `/admin/plants/{region_id}/retrospective/` renders the page and accepts the
+  confirmed start. `/admin/plants/{region_id}/retrospective/progress/` reads the progress fragment.
 - `start_retrospective` records a request from an active platform administrator and creates its
   units in one transaction. The caller supplies the facts revision it reviewed.
 - `dispatch_retrospective` reserves a due unit during the dispatcher cycle. The
   `compute_retrospective_unit` actor calls `deliver_retrospective_unit` to claim and compute it.
-- `retrospective_page` reads the available period, the latest unsettled update time, counts and
-  refusal reasons, and up to ten recent requests. The caller provides a read snapshot.
+- `retrospective_page` reads the period, the facts revision, available update times and up to
+  ten recent requests. `request_progress` reads the selected plant's request and one page of
+  results. Console reads use a read snapshot.
 - An active platform administrator can run
   `pyracast forecast_method_status --username USER --plant-id ID --retrospective trial --from YYYY-MM-DD --to YYYY-MM-DD`.
   Use `stored` to replay saved issues and verify input digests, or to read a finished unit's
@@ -56,9 +60,29 @@ sequenceDiagram
 
 ## Authorization
 
-Starting a request and running the command require an active platform administrator. The dispatcher
-and worker pick up work from stored requests, and the platform administrator can see phase and queue
-health in Operations. Customer screens, APIs and email only read live rows.
+The [console gate](admin-console-access.md) requires an active platform administrator, proof by an
+authenticator in the last hour for every read and confirmation in the last 300 seconds to start.
+The start operation and command recheck the platform role. The dispatcher and worker pick up stored
+requests, and the administrator can see phase and queue health in Operations.
+
+## Console
+
+The date fields start on the last eligible day. The administrator can choose the whole period or
+edit either date and select the plant's update times from the preceding day. The latest unsettled
+time is selected first. If every time is settled, the latest time with a result still to save is
+selected. Submitting while a request is open or when nothing can be calculated returns to the
+page. The address keeps the selection through language changes, confirmation and a busy response.
+Starting a request stores the reviewed facts revision and redirects to its results.
+
+The page opens the requested calculation, then prefers the open or most recent calculation when
+the address names none. Progress uses the stored counts. Results are grouped by forecast day with
+the latest day and update time first, 20 at a time. The failed-results link appears when there
+are refusals. The filtered view shows the refusal count and links back to all results. The page
+links to the ten most recent calculations.
+
+The fragment refreshes every ten seconds while the displayed request is open. Changed counts are
+announced. Completion reloads the same results with the current form and recent calculations.
+When a refresh fails, the last results stay visible with a link to reload the page.
 
 ## Failure paths
 
@@ -67,8 +91,10 @@ health in Operations. Customer screens, APIs and email only read live rows.
 | Stale facts revision or a request already open at start | Refuse with a conflict. |
 | No eligible period, dates outside it or a reversed range at start | Refuse with a date-out-of-range error. |
 | Empty, duplicate or unscheduled update times, or more than 1,000 day and time combinations at start | Refuse with an invalid-request error. |
+| A clock change skips every selected update time | Refuse the start before storing a request. |
 | Busy plant at start | Fail immediately on lock contention. |
 | Missing or inactive plant at start | Refuse with a not-found error. |
+| The console address names an unknown request or one for another plant | Return 404. |
 | Existing issue holds the key | Complete the unit as `already_there`. |
 | Calculation refuses a unit | Record the reason on the unit and leave the issue table untouched. |
 | Transient failure | Allow up to three attempts, then complete the unit with `attempts_exhausted`. |
@@ -104,6 +130,11 @@ health in Operations. Customer screens, APIs and email only read live rows.
   lease token and an unexpired lease.
 - Each plant can have one open request. The last unit and its request finish in the same
   transaction. A request with no work left at creation is finished immediately.
+- The plant, version, slot and target-day key can hold a live or a retrospective row. The
+  console shows progress, outcomes and reasons. Customer screens, APIs, email, CSV and offline
+  data use live results until retrospective publication is enabled after lab verification.
+- `retrospective_days` selects the paid retrospective issue with the latest update time for
+  each past local day in the requested range. It has no caller yet.
 
 ## Running in the background
 
@@ -143,3 +174,6 @@ The PostgreSQL tests in `tests/test_retrospective_*.py` cover vintage and live m
 period and authority, state constraints, lease reclaim, retry, and the read-only command.
 `tests/test_retrospective_runner.py` covers reservation and claim, update windows, live priority
 and its lookahead, concurrent dispatch and claim, and the shared worker.
+`tests/test_admin_retrospective.py` covers authority, confirmation, selection, refusal, progress
+and result paging. `web/tests/admin-retrospective-progress.spec.ts` covers refresh, focus, reload
+and selection in the address.

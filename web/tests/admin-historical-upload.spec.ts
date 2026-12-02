@@ -86,7 +86,6 @@ async function withUploadPage(
         });
         await run(requests);
     } finally {
-        await page.goto("about:blank");
         server.closeAllConnections();
         await new Promise<void>((resolve, reject) =>
             server.close((error) => (error ? reject(error) : resolve())),

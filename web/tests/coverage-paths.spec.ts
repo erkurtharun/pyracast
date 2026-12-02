@@ -35,6 +35,8 @@ import {
     browserCoverage,
     browserEntry,
     combinedCoverage,
+    consoleDirectory,
+    consoleScripts,
     distDir,
     identityUrl,
     reportKey,
@@ -42,6 +44,7 @@ import {
     serverEntry,
     serverOutput,
 } from "../testing/coverage-options";
+import { coverageFigures } from "../testing/coverage-floor";
 import CoverageReporter, { scriptRecords } from "../testing/coverage-reporter";
 import {
     ingestServerSnapshot,
@@ -1114,6 +1117,193 @@ test("the report adds each side's mapped execution and keeps the baseline for wh
     });
 });
 
+const consolePath = "src/pyracast/regions/static/pyracast";
+const sampleKey = `${consolePath}/admin-sample.js`;
+const sampleText = "globalThis.sample = 1;\n";
+const sampleUrl = "http://127.0.0.1:3210/admin-sample.js";
+
+function consoleObservation(url: string, source = sampleText, count = 1) {
+    return { url, source, functions: wholeScript(source, count) };
+}
+
+function mixedReport(
+    consoleFiles: Record<string, string>,
+    run: () => Promise<void>,
+) {
+    return inCheckout({ ...authored, ...consoleFiles }, async (web) => {
+        await ingestServerSnapshot(serverBuild(web));
+        await addBrowserCoverage([sharedScript()]);
+        await run();
+    });
+}
+
+test("a console script reports hits under its repository path", async () => {
+    await mixedReport({ [`../${sampleKey}`]: sampleText }, async () => {
+        await addBrowserCoverage([consoleObservation(sampleUrl)]);
+        const printed = await logged(() => new CoverageReporter().onEnd());
+        const lcov = readFileSync("coverage/lcov.info", "utf8");
+        expect(lcovRecords(lcov).get(sampleKey)).toMatch(/^DA:1,1$/m);
+        const frontend = lcov
+            .split("end_of_record")
+            .filter((record) => /^SF:web\/src\//m.test(record))
+            .join("end_of_record");
+        expect(printed).toContain(
+            `Measured frontend coverage: ${JSON.stringify(coverageFigures(frontend))}`,
+        );
+        expect(printed).toContain(
+            'Measured console script coverage: {"lines":100,"branches":0,"functions":0}',
+        );
+    });
+});
+
+test("a console script with an inline source map reports hits for its repository file", async () => {
+    const source = `${sampleText}${inlineReference(flatMap("mapped-console.js", sampleText))}\n`;
+    await mixedReport({ [`../${sampleKey}`]: source }, async () => {
+        await addBrowserCoverage([consoleObservation(sampleUrl, source)]);
+        await quietly(() => new CoverageReporter().onEnd());
+        const lcov = readFileSync("coverage/lcov.info", "utf8");
+        expect(lcovRecords(lcov).get(sampleKey)).toMatch(
+            /^DA:1,1\nLF:1\nLH:1$/m,
+        );
+        expect(lcov).not.toMatch(/^SF:.*mapped-console\.js$/m);
+    });
+});
+
+test("console hits from different ports share one record when the file starts with a byte order mark", async () => {
+    await mixedReport(
+        { [`../${sampleKey}`]: `\u{FEFF}${sampleText}` },
+        async () => {
+            await addBrowserCoverage([consoleObservation(sampleUrl)]);
+            await addBrowserCoverage([
+                consoleObservation(
+                    "http://127.0.0.1:3211/static/%61dmin-sample.js?v=1#script",
+                ),
+            ]);
+            await quietly(() => new CoverageReporter().onEnd());
+            const records = readFileSync("coverage/lcov.info", "utf8").split(
+                "end_of_record",
+            );
+            const matching = records.filter((record) =>
+                record.split("\n").includes(`SF:${sampleKey}`),
+            );
+            expect(matching).toHaveLength(1);
+            expect(matching[0]).toMatch(/^DA:1,2$/m);
+        },
+    );
+});
+
+test("matching text credits a console file only from its exact name on a separate loopback origin", async () => {
+    await mixedReport({ [`../${sampleKey}`]: sampleText }, async () => {
+        await addBrowserCoverage(
+            [
+                "http://127.0.0.1:3210/admin-sample.min.js",
+                "http://127.0.0.1:3210/old-admin-sample.js",
+                "http://127.0.0.1:3210/Admin-Sample.js",
+                "http://localhost:3210/admin-sample.js",
+                "https://127.0.0.1:3210/admin-sample.js",
+                `${coverageOrigin}/admin-sample.js`,
+            ].map((url) => consoleObservation(url)),
+        );
+        const printed = await logged(() => new CoverageReporter().onEnd());
+        expect(
+            printed.filter((line) => line.startsWith("Browser script")),
+        ).toEqual([]);
+        const records = lcovRecords(readFileSync("coverage/lcov.info", "utf8"));
+        expect(records.get(sampleKey)).toMatch(/^DA:1,0\nLF:1\nLH:0$/m);
+    });
+});
+
+test("a foreign console script is listed and receives no credit when it did not run", async () => {
+    await mixedReport({ [`../${sampleKey}`]: sampleText }, async () => {
+        const cut = sampleText.slice(0, 10);
+        await addBrowserCoverage([consoleObservation(sampleUrl, cut, 0)]);
+        const printed = await logged(() => new CoverageReporter().onEnd());
+        expect(
+            printed.filter((line) => line.startsWith("Browser script")),
+        ).toEqual([
+            `Browser script that is not the repository's console script, not counted: ${JSON.stringify(
+                {
+                    url: sampleUrl,
+                    observed: cut.length,
+                    built: sampleText.length,
+                    prefix: true,
+                    executed: false,
+                },
+            )}`,
+        ]);
+        const records = lcovRecords(readFileSync("coverage/lcov.info", "utf8"));
+        expect(records.get(sampleKey)).toMatch(/^DA:1,0\nLF:1\nLH:0$/m);
+    });
+});
+
+test("an executed foreign console script fails the report", async () => {
+    await mixedReport({ [`../${sampleKey}`]: sampleText }, async () => {
+        await addBrowserCoverage([consoleObservation(sampleUrl, "other();\n")]);
+        await expect(
+            quietly(() => new CoverageReporter().onEnd()),
+        ).rejects.toThrow(
+            `Code that is not the repository's console script ran in the browser: ${sampleUrl}`,
+        );
+    });
+});
+
+test("executed foreign build and console scripts are named in the same error", async () => {
+    await mixedReport({ [`../${sampleKey}`]: sampleText }, async () => {
+        const { url } = sharedScript();
+        await addBrowserCoverage([
+            consoleObservation(sampleUrl, "other();\n"),
+            consoleObservation(url, "other();\n"),
+        ]);
+        await expect(
+            quietly(() => new CoverageReporter().onEnd()),
+        ).rejects.toThrow(
+            `Code that is not this build's output ran in the browser: ${url}; Code that is not the repository's console script ran in the browser: ${sampleUrl}`,
+        );
+    });
+});
+
+test("an unloaded console script reports its executable lines, functions and branches at zero", async () => {
+    const idleKey = `${consolePath}/admin-idle.js`;
+    await mixedReport(
+        {
+            [`../${sampleKey}`]: sampleText,
+            [`../${idleKey}`]:
+                "function idle(flag) {\n    return flag ? 1 : 0;\n}\nglobalThis.idle = idle;\n",
+        },
+        async () => {
+            await addBrowserCoverage([consoleObservation(sampleUrl)]);
+            await quietly(() => new CoverageReporter().onEnd());
+            const records = lcovRecords(
+                readFileSync("coverage/lcov.info", "utf8"),
+            );
+            const idle = records.get(idleKey);
+            expect(idle).toMatch(/^LH:0$/m);
+            expect(idle).toMatch(/^FNF:1$/m);
+            expect(idle).toMatch(/^FNH:0$/m);
+            expect(idle).toMatch(/^BRF:[1-9]\d*$/m);
+            expect(idle).toMatch(/^BRH:0$/m);
+            expect(lineRecords(idle).length).toBeGreaterThan(0);
+            for (const line of lineRecords(idle))
+                expect(line).toMatch(/^DA:\d+,0$/);
+        },
+    );
+});
+
+test("console execution alone cannot satisfy the browser's mapped execution check", async () => {
+    await inCheckout(
+        { ...authored, [`../${sampleKey}`]: sampleText },
+        async (web) => {
+            await ingestServerSnapshot(serverBuild(web));
+            await addBrowserCoverage([consoleObservation(sampleUrl)]);
+            await expect(
+                quietly(() => new CoverageReporter().onEnd()),
+            ).rejects.toThrow(
+                /^No mapped execution of an authored source in the coverage of: browser$/,
+            );
+        },
+    );
+});
+
 test("a browser script that is not the build's output is listed and never counted, and fails the report only when it ran", async () => {
     await inCheckout(authored, async (web) => {
         await ingestServerSnapshot(serverBuild(web));
@@ -1207,10 +1397,22 @@ test("a report whose only browser execution came from a script that is not the b
 
 const lateScript = `${coverageOrigin}/_next/static/chunks/late.js`;
 const refusedScript = `${coverageOrigin}/_next/static/chunks/refused.js`;
-const lateFunctions = wholeScript("late();\n");
+const lateSource = "late();\n";
+const lateFunctions = wholeScript(lateSource);
 
-function inspectedPage(refusing: string[] = []) {
-    const parsed: ((event: { scriptId: string; url: string }) => void)[] = [];
+type ScriptLocation = {
+    startLine?: number;
+    startColumn?: number;
+    hasSourceURL?: boolean;
+};
+
+function inspectedPage(refusing: string[] = [], scriptSource = lateSource) {
+    const parsed: ((
+        event: {
+            scriptId: string;
+            url: string;
+        } & ScriptLocation,
+    ) => void)[] = [];
     const sent: string[] = [];
     const profile = Promise.withResolvers<{ result: object[] }>();
     const source = Promise.withResolvers<void>();
@@ -1237,7 +1439,7 @@ function inspectedPage(refusing: string[] = []) {
             return Promise.race([
                 source.promise.then(() => {
                     if (params!.scriptId === "2") throw new Error("No script");
-                    return { scriptSource: "late();\n" };
+                    return { scriptSource };
                 }),
                 closed.promise,
             ]);
@@ -1247,20 +1449,100 @@ function inspectedPage(refusing: string[] = []) {
         session: session as unknown as CDPSession,
         sent,
         source,
-        parse: (scripts: Record<string, string>) => {
+        parse: (
+            scripts: Record<string, string>,
+            locations: Record<string, ScriptLocation> = {},
+        ) => {
             for (const [scriptId, url] of Object.entries(scripts))
-                for (const listener of parsed) listener({ scriptId, url });
+                for (const listener of parsed)
+                    listener({ scriptId, url, ...locations[scriptId] });
         },
         answer: (scripts: Record<string, string>) =>
             profile.resolve({
                 result: Object.entries(scripts).map(([scriptId, url]) => ({
                     scriptId,
                     url,
-                    functions: lateFunctions,
+                    functions: wholeScript(scriptSource),
                 })),
             }),
     };
 }
+
+test("browser capture fetches a known console script and ignores another local file", async () => {
+    await inCheckout({ [`../${sampleKey}`]: "late();\n" }, async () => {
+        const page = inspectedPage();
+        const stop = await startBrowserCoverage(page.session);
+        const scripts = { 1: sampleUrl, 3: "http://127.0.0.1:3210/other.js" };
+        page.parse(scripts);
+        page.answer(scripts);
+        page.source.resolve();
+        expect(
+            page.sent.filter((method) =>
+                method.startsWith("Debugger.getScriptSource"),
+            ),
+        ).toEqual(["Debugger.getScriptSource 1"]);
+        expect(await stop()).toEqual([
+            { url: sampleUrl, source: "late();\n", functions: lateFunctions },
+        ]);
+    });
+});
+
+test("executed foreign text with a console source URL fails the report", async () => {
+    const source = `other();\n//# sourceURL=${sampleUrl}\n`;
+    await mixedReport({ [`../${sampleKey}`]: sampleText }, async () => {
+        const page = inspectedPage([], source);
+        const stop = await startBrowserCoverage(page.session);
+        const scripts = { 1: sampleUrl };
+        page.parse(scripts, { 1: { hasSourceURL: true } });
+        page.answer(scripts);
+        page.source.resolve();
+        const entries = await stop();
+        await addBrowserCoverage(entries);
+        await expect(
+            quietly(() => new CoverageReporter().onEnd()),
+        ).rejects.toThrow(
+            `Code that is not the repository's console script ran in the browser: ${sampleUrl}`,
+        );
+        expect(page.sent).toContain("Debugger.getScriptSource 1");
+        expect(entries).toEqual([consoleObservation(sampleUrl, source)]);
+    });
+});
+
+test("matching console text at nonzero script offsets reports hits for its repository file", async () => {
+    await mixedReport({ [`../${sampleKey}`]: sampleText }, async () => {
+        const page = inspectedPage([], sampleText);
+        const stop = await startBrowserCoverage(page.session);
+        const scripts = { 1: sampleUrl };
+        page.parse(scripts, { 1: { startLine: 4, startColumn: 7 } });
+        page.answer(scripts);
+        page.source.resolve();
+        const entries = await stop();
+        expect(page.sent).toContain("Debugger.getScriptSource 1");
+        expect(entries).toEqual([consoleObservation(sampleUrl)]);
+        await addBrowserCoverage(entries);
+        await quietly(() => new CoverageReporter().onEnd());
+        const lcov = readFileSync("coverage/lcov.info", "utf8");
+        expect(lcovRecords(lcov).get(sampleKey)).toMatch(/^DA:1,1$/m);
+    });
+});
+
+test("the real console inventory matches the linted files and directory", async () => {
+    const { scripts } = JSON.parse(readFileSync("package.json", "utf8")) as {
+        scripts: Record<string, string>;
+    };
+    const [, config, directory] =
+        /&& cd \.\. && eslint --config (\S+) (\S+)$/.exec(scripts.lint ?? "") ??
+        [];
+    const { default: lint } = (await import(
+        pathToFileURL(path.resolve("..", config!)).href
+    )) as {
+        default: { files: string[] }[];
+    };
+    expect(consoleDirectory).toBe(directory);
+    expect(consoleScripts().map(({ key }) => key)).toEqual(
+        lint.flatMap(({ files }) => files).sort(byCodeUnit),
+    );
+});
 
 test("the browser capture returns each script's text the browser answers after the coverage was taken", async () => {
     const page = inspectedPage();

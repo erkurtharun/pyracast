@@ -344,6 +344,11 @@ h3 {
 .form-page {
     max-width: 640px;
 }
+
+.calculation-results progress {
+    width: 100%;
+    accent-color: var(--teal-753);
+}
 .panel-head {
     display: flex;
     flex-wrap: wrap;
