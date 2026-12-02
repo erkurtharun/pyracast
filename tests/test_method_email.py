@@ -19,7 +19,7 @@ from tests.support.domain import NOW, System
 from tests.support.method_email import TODAY, TOMORROW, UPDATE_LEAD, issue, morning_sends, publish
 from tests.support.method_email import local_mail as local_mail
 from tests.support.method_email import method_email as method_email
-from tests.support.notifications import SLOT, attached_sheet
+from tests.support.notifications import SLOT, attached_sheet, reminder_schedule_payload
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -141,12 +141,12 @@ def test_email_shows_both_days_from_the_latest_update(
 @pytest.mark.parametrize(
     ("age", "kind", "stale"),
     [
-        (timedelta(hours=26), "current", False),
-        (timedelta(hours=26, seconds=1), "saved_complete", True),
+        (timedelta(days=1, minutes=15), "current", False),
+        (timedelta(days=1, minutes=15, seconds=1), "saved_complete", True),
     ],
-    ids=["at-26-hours", "after-26-hours"],
+    ids=["at-age-limit", "after-age-limit"],
 )
-def test_email_marks_the_update_issue_as_saved_only_after_26_hours(
+def test_email_and_history_mark_the_update_issue_as_saved_only_after_the_age_limit(
     method_email: tuple[System, Plant, NotificationDelivery, PlantMethodFacts],
     age: timedelta,
     kind: str,
@@ -174,6 +174,9 @@ def test_email_marks_the_update_issue_as_saved_only_after_26_hours(
     assert (
         any(value == sentence for row in attached_sheet(message).values for value in row) is stale
     )
+    history = reminder_schedule_payload(delivery.schedule, selected.issued_at + age)["deliveries"]
+    assert isinstance(history, list)
+    assert history[0]["stale"] is stale
 
 
 @pytest.mark.parametrize("earlier", [timedelta(hours=1), timedelta(days=1)])

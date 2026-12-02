@@ -9,6 +9,7 @@ import {
     sessionIdentity,
 } from "./support/workspace";
 import type { components } from "../src/lib/schema";
+import schema from "../openapi.json";
 
 type Schedule = components["schemas"]["CollectionScheduleOutput"];
 type Region = components["schemas"]["RegionOutput"];
@@ -171,6 +172,41 @@ const lastUpdate = {
         forecastData: "Tahmin verisi",
     },
 };
+
+const stateLabels: Record<Schedule["state"], string> = {
+    collecting: "Updating automatically",
+    waiting_for_approval: "Waiting for approval by Pyracast",
+    paused: "Not updating",
+    provider_attention: "Not updating",
+};
+
+for (const value of schema.components.schemas.CollectionStateEnum.enum) {
+    const state = value as Schedule["state"];
+    test(`the ${state} update status shows both update times on a phone`, async ({
+        page,
+    }) => {
+        await page.setViewportSize({ width: 390, height: 844 });
+        const status = await openCollection(
+            page,
+            "en",
+            schedule({ state }),
+            state === "waiting_for_approval" ? "pending" : "approved",
+        );
+
+        await expect(
+            status.getByText(stateLabels[state], { exact: true }),
+        ).toBeVisible();
+        await expect(
+            status.getByText("Last update", { exact: true }),
+        ).toBeVisible();
+        await expect(
+            status.getByText("Next planned update", { exact: true }),
+        ).toBeVisible();
+        expect(
+            await page.evaluate(() => document.documentElement.scrollWidth),
+        ).toBe(390);
+    });
+}
 
 for (const language of ["en", "tr"] as const)
     test(`the schedule shows the last update time returned by the server (${language})`, async ({

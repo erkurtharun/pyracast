@@ -18,6 +18,7 @@ from pyracast.notifications.preparation import prepare_delivery
 from pyracast.plants.models import (
     ForecastSeries,
     MethodIssue,
+    MethodIssueOrigin,
     Plant,
     PlantMethodFacts,
     PublishedSeries,
@@ -95,6 +96,7 @@ def issue(
     delay: timedelta = timedelta(),
     mode: str = "paid",
     status: str = "issued",
+    origin: MethodIssueOrigin = MethodIssueOrigin.LIVE,
     continuous_daylight: bool = False,
     cutoff_at: datetime | None = None,
 ) -> MethodIssue:
@@ -143,6 +145,7 @@ def issue(
         version=METHOD,
         mode=mode,
         status=status,
+        origin=origin,
         payloads={"60": normal} if status == "issued" else None,
         outage_scenarios={} if status == "issued" else None,
         steps=steps if status == "issued" else None,

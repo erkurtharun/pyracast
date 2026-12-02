@@ -1,10 +1,13 @@
 import { expect, test } from "./support/test";
 import type { Page } from "@playwright/test";
+import schema from "../openapi.json";
 import {
+    accountWith,
     mockApi,
     paged,
     plant,
     region,
+    sessionIdentity,
     tenantRow,
     user,
 } from "./support/workspace";
@@ -67,7 +70,7 @@ async function openEmail(page: Page) {
     return page.getByRole("region", { name: "Forecast email" });
 }
 
-async function reminders(page: Page, state: string) {
+async function reminders(page: Page, state: string, administrator = true) {
     await page.route("**/reminders/", (route) =>
         route.fulfill({
             json: {
@@ -77,19 +80,21 @@ async function reminders(page: Page, state: string) {
                 language: "en",
                 include_workspace_members: false,
                 hide_recipients: true,
-                addresses: {
-                    recipients: [user.email],
-                    workspace_recipients: [],
-                    members: [],
-                    added: [
-                        {
-                            address: user.email,
-                            role: null,
-                            eligible: true,
-                            memberships: [],
-                        },
-                    ],
-                },
+                addresses: administrator
+                    ? {
+                          recipients: [user.email],
+                          workspace_recipients: [],
+                          members: [],
+                          added: [
+                              {
+                                  address: user.email,
+                                  role: null,
+                                  eligible: true,
+                                  memberships: [],
+                              },
+                          ],
+                      }
+                    : null,
                 recipient_limit: 5,
                 recipient_count: 1,
                 workspace_member_count: 0,
@@ -114,6 +119,63 @@ async function reminders(page: Page, state: string) {
             },
         }),
     );
+}
+
+for (const state of schema.components.schemas.ReminderStateEnum.enum) {
+    for (const role of ["admin", "viewer"] as const) {
+        for (const language of ["en", "tr"] as const) {
+            test(`the ${state} email settings show plant information at phone width (${role}, ${language})`, async ({
+                page,
+            }) => {
+                await page.setViewportSize({ width: 390, height: 844 });
+                const account = await mockApi(page);
+                account.current = accountWith({
+                    language_preference: language,
+                });
+                await page.route("**/api/session/", (route) =>
+                    route.fulfill({
+                        json: { ...sessionIdentity(account.current), language },
+                    }),
+                );
+                await page.route("**/api/tenants/", (route) =>
+                    route.fulfill({
+                        json: paged([
+                            tenantRow({ id: 1, name: "Sunfield Energy", role }),
+                        ]),
+                    }),
+                );
+                await plantList(
+                    page,
+                    { state, last_delivery: LAST },
+                    state === "waiting_for_approval" ? "pending" : "approved",
+                );
+                await reminders(page, state, role === "admin");
+                await page.goto(
+                    `/app/w/1/plants/${region.id}/settings/?view=reminders`,
+                );
+                const panel = page.getByRole("region", {
+                    name:
+                        language === "en"
+                            ? "Forecast email"
+                            : "Tahmin e-postası",
+                });
+
+                await expect(
+                    panel.getByRole("status").filter({
+                        hasText: /The email was rejected|E-posta reddedildi/,
+                    }),
+                ).toBeVisible();
+                await expect(
+                    panel.getByText(
+                        /Forecast email paused|Tahmin e-postası duraklatıldı/i,
+                    ),
+                ).toHaveCount(0);
+                await expect(
+                    panel.getByText(/Write to Pyracast|Pyracast'e yazın/i),
+                ).toHaveCount(0);
+            });
+        }
+    }
 }
 
 for (const [state, label, line, status] of STATES) {
