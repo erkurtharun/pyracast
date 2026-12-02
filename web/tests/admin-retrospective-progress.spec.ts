@@ -13,10 +13,18 @@ type State = "idle" | "open" | "finished";
 type ProgressAnswer =
     "open" | "finished" | "403" | "redirect" | "missing" | "network";
 
+function escapeHtmlAttribute(value: string): string {
+    return value
+        .replaceAll("&", "&amp;")
+        .replaceAll("<", "&lt;")
+        .replaceAll(">", "&gt;")
+        .replaceAll('"', "&quot;");
+}
+
 function fragment(state: State, summary: string, query: string, poll = 0) {
     return `<section data-retrospective-progress data-state="${state}"
         data-poll="${poll}"
-        data-progress-url="${endpoint}progress/${query.replaceAll("&", "&amp;")}">
+        data-progress-url="${escapeHtmlAttribute(`${endpoint}progress/${query}`)}">
         <p data-progress-summary>${summary}</p>
         <a href="${endpoint}?request=17&amp;page=1&amp;failed=1">Previous</a>
         </section>`;
@@ -62,17 +70,18 @@ async function withCalculationPage(
             }
         } else if (url.pathname === endpoint) {
             visits.push(url.pathname + url.search);
+            const pageAddress = escapeHtmlAttribute(url.pathname + url.search);
             const current =
                 requests.length && answer === "finished" ? "finished" : state;
             const progressQuery = query || "?request=17&page=1";
             response.end(`<!doctype html><html lang="en"><title>Past-day calculation</title>
                 <form class="language-switcher" action="/admin/language/" method="post" aria-label="Language">
-                  <input type="hidden" name="next" data-console-language-next value="${(url.pathname + url.search).replaceAll("&", "&amp;")}">
+                  <input type="hidden" name="next" data-console-language-next value="${pageAddress}">
                 </form>
                 <a href="/admin/confirm/?next=${encodeURIComponent(url.pathname + url.search)}" data-console-confirm>Confirm with your authenticator</a>
                 <p class="visually-hidden" role="status" data-retrospective-announcement></p>
                 <p class="notice notice--warning" hidden data-retrospective-refresh-error data-announcement="${refreshError}">${refreshError}
-                  <a href="${(url.pathname + url.search).replaceAll("&", "&amp;")}" data-retrospective-reload>${reloadText}</a>
+                  <a href="${pageAddress}" data-retrospective-reload>${reloadText}</a>
                 </p>
                 ${fragment(current, "Calculated 1", progressQuery)}
                 ${
