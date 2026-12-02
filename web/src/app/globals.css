@@ -1930,6 +1930,9 @@ details details {
         height: 180px;
         gap: var(--space-0-5);
     }
+    .chart.outlined {
+        gap: var(--space-0-25);
+    }
     .chart-axis {
         font-size: 11px;
         gap: var(--space-2);

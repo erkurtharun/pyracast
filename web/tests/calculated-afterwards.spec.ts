@@ -124,6 +124,93 @@ test("a complete zero estimate shows zero with no outlined generation", async ({
     await expect(bar).toHaveCSS("border-top-width", "0px");
 });
 
+test("full-day half-hour estimate bars fit their columns on phones", async ({
+    page,
+}) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await mockRetrospectiveForecast(page, "en", "viewer");
+    const start = Date.parse(`${retrospectiveDate}T00:00:00+03:00`);
+    const halfHour = 30 * 60_000;
+    const intervals = Array.from({ length: 48 }, (_, index) => {
+        const power = index >= 12 && index < 36 ? 10 : 0;
+        return {
+            start: new Date(start + index * halfHour).toISOString(),
+            end: new Date(start + (index + 1) * halfHour).toISOString(),
+            mean_power_mw: power,
+            energy_mwh: power / 2,
+        };
+    });
+    await page.route("**/plants/21/forecast/**", async (route) => {
+        if (
+            new URL(route.request().url()).searchParams.get(
+                "resolution_minutes",
+            ) !== "30"
+        ) {
+            await route.fallback();
+            return;
+        }
+        const forecast = retrospectiveForecast(retrospectiveDate, 30);
+        await route.fulfill({
+            json: {
+                ...forecast,
+                retrospective: {
+                    ...forecast.retrospective,
+                    end: new Date(
+                        start + intervals.length * halfHour,
+                    ).toISOString(),
+                    energy_mwh: 120,
+                    partial_energy_mwh: 120,
+                    intervals,
+                },
+            },
+        });
+    });
+    await page.goto(forecastPath + retrospectiveDate);
+    await page
+        .getByLabel(labels.en.interval, { exact: true })
+        .selectOption("30");
+    await page.getByRole("checkbox", { name: "Show full day" }).check();
+    const chart = page.getByRole("img", { name: labels.en.chart });
+    const bars = chart.locator(".chart-column > .positive");
+    await expect(chart.locator(".chart-column")).toHaveCount(48);
+    await expect(bars).toHaveCount(24);
+    expect(
+        await bars.evaluateAll((elements) =>
+            Math.min(...elements.map((bar) => bar.clientWidth)),
+        ),
+    ).toBeGreaterThanOrEqual(1);
+
+    await page.setViewportSize({ width: 320, height: 844 });
+    expect(
+        await bars.evaluateAll((elements) =>
+            elements.every(
+                (bar) =>
+                    bar.getBoundingClientRect().width <=
+                    (bar.parentElement?.getBoundingClientRect().width ?? 0),
+            ),
+        ),
+    ).toBe(true);
+    expect(
+        await page.evaluate(() => document.documentElement.scrollWidth),
+    ).toBe(320);
+});
+
+test("an estimate with a missing interval shows the missing-data notice and no total", async ({
+    page,
+}) => {
+    await mockRetrospectiveForecast(page, "en", "viewer", [10, null, 12]);
+    await page.goto(forecastPath + retrospectiveDate);
+    const panel = page.locator("section.panel");
+    await expect(
+        panel.getByRole("heading", { name: labels.en.heading }),
+    ).toBeVisible();
+    await expect(
+        panel.getByText("Data is missing for some hours.", { exact: true }),
+    ).toBeVisible();
+    await expect(panel.locator(".stat")).toContainText(labels.en.total);
+    await expect(panel.locator(".stat strong")).toHaveText("— MWh");
+});
+
 test("an unsupported Best forecast address returns to the Automatic estimate", async ({
     page,
 }) => {
@@ -181,7 +268,7 @@ test("issued forecasts take precedence and dates clear the old figures while loa
         panel.getByRole("columnheader", { name: labels.en.column }),
     ).toHaveCount(0);
     for (const [date, loaded] of [
-        [retrospectiveDate, estimateHeading.or(missing)],
+        [retrospectiveDate, estimateHeading],
         [empty, missing],
         [lastIssued, issuedHeading],
     ] as const) {
@@ -199,6 +286,12 @@ test("issued forecasts take precedence and dates clear the old figures while loa
             replies.get(date)?.resolve();
         }
         await expect(loaded).toBeVisible();
+        if (date === retrospectiveDate) {
+            await expect(panel.locator(".stat")).toContainText(labels.en.total);
+            await expect(panel.locator(".stat strong")).toHaveText(
+                labels.en.energy,
+            );
+        }
     }
     await expect(estimateHeading).toHaveCount(0);
 });

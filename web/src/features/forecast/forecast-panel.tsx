@@ -56,7 +56,7 @@ export function ForecastPanel({ forecast }: { forecast: Forecast }) {
                 <RetrospectiveSummary
                     date={forecast.date}
                     value={day.value}
-                    rows={intervals}
+                    rows={day.value.intervals ?? []}
                 />
             )}
             <CheckboxField

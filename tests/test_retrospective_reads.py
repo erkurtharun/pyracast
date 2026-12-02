@@ -10,7 +10,7 @@ from django.db import connection
 from django.test.utils import CaptureQueriesContext
 
 from pyracast.accounts.models import Membership, WorkspaceRole
-from pyracast.plants.models import ForecastSeries, MethodIssue
+from pyracast.plants.models import ForecastSeries, MethodIssue, PlantConfiguration
 from tests.support.domain import NOW
 from tests.support.method_issues import enroll
 from tests.support.series_reads import SeriesReads, local_day
@@ -222,6 +222,64 @@ def test_a_damaged_newest_estimate_is_omitted_and_identified_once(
     assert [
         message for message in caplog.messages if message.startswith("forecast_read_fault ")
     ] == [f"{prefix} step=retrospective record=method_issue:{damaged.pk} error=TypeError"]
+
+
+@pytest.mark.parametrize(
+    ("section", "field"),
+    [
+        ("interval", "mean_power_mw"),
+        ("interval", "partial_energy_mwh"),
+        ("interval", "coverage_fraction"),
+        ("interval", "complete"),
+        ("daylight", "complete"),
+        ("result", "complete"),
+    ],
+)
+def test_an_estimate_with_a_damaged_figure_is_omitted_without_using_an_older_one(
+    series_reads: SeriesReads,
+    caplog: pytest.LogCaptureFixture,
+    section: str,
+    field: str,
+) -> None:
+    def corrupt(result: dict[str, Any]) -> None:
+        sections = {
+            "result": result,
+            "daylight": result["daylight"],
+            "interval": result["intervals"][0],
+        }
+        sections[section][field] = {"model_version": "x"}
+
+    series_reads.retrospective(-3, EARLY, power_mw=26 / 24)
+    damaged = series_reads.retrospective(-3, LATE, power_mw=22 / 24, edit_hourly_result=corrupt)
+
+    body = series_reads.forecast(-3)
+    assert body["retrospective"] is None
+    assert_missing_issued_forecast(body)
+    prefix = f"forecast_read_fault plant {series_reads.plant.pk} day={local_day(-3)}"
+    assert [
+        message for message in caplog.messages if message.startswith("forecast_read_fault ")
+    ] == [f"{prefix} step=retrospective record=method_issue:{damaged.pk} error=TypeError"]
+
+
+def test_an_estimate_before_the_first_configuration_keeps_the_issued_forecast_missing(
+    series_reads: SeriesReads,
+) -> None:
+    PlantConfiguration.objects.filter(plant=series_reads.plant).update(
+        created_at=NOW - timedelta(days=1)
+    )
+    missing = series_reads.forecast(-3)
+    assert missing["unavailable_reason"] == "configuration_unavailable"
+    assert missing["configuration_id"] is None
+    assert missing["retrospective"] is None
+
+    series_reads.retrospective(-3, EARLY, power_mw=22 / 24)
+    estimate = series_reads.forecast(-3)
+    assert_missing_issued_forecast(estimate)
+    assert estimate["configuration_id"] is None
+    assert estimate["retrospective"]["energy_mwh"] == pytest.approx(22)
+
+    series_reads.retrospective(-3, LATE, damage=True)
+    assert series_reads.forecast(-3) == missing
 
 
 def test_only_an_automatic_past_read_without_an_issue_fetches_an_estimate(

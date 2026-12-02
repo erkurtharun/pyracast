@@ -90,6 +90,7 @@ export function retrospectiveForecast(
                 end: new Date(begin + resolution * 60_000).toISOString(),
                 mean_power_mw: power,
                 energy_mwh: power == null ? null : (power * resolution) / 60,
+                complete: power != null,
             };
         }),
     );

@@ -179,22 +179,23 @@ def test_retrospective_selection_uses_the_latest_paid_update_on_each_past_day(
     series_reads.issue(-3)
     series_reads.issue(-2, issued_at=NOW)
 
-    free = series_reads.issue(-4)
+    series_reads.issue(-4)
+    paid = expected[local_day(-6)]
     MethodIssue.objects.create(
-        plant=free.plant,
-        configuration=free.configuration,
-        facts=free.facts,
-        version=free.version,
-        target_date=free.target_date,
-        slot_at=free.slot_at + timedelta(minutes=1),
-        cutoff_at=free.cutoff_at,
+        plant=paid.plant,
+        configuration=paid.configuration,
+        facts=paid.facts,
+        version=paid.version,
+        target_date=paid.target_date,
+        slot_at=paid.slot_at + timedelta(minutes=1),
+        cutoff_at=paid.cutoff_at,
         issued_at=NOW,
         mode="free",
         origin=MethodIssueOrigin.RETROSPECTIVE,
         status=MethodIssueStatus.ISSUED,
-        payloads=free.payloads,
-        outage_scenarios=free.outage_scenarios,
-        steps=free.steps,
+        payloads=paid.payloads,
+        outage_scenarios=paid.outage_scenarios,
+        steps=paid.steps,
     )
     sibling = sibling_plant(series_reads.system)
     sibling_reads = SeriesReads(

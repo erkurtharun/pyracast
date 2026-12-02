@@ -1,9 +1,9 @@
 import { useTranslations } from "next-intl";
 import { retrospectiveExport } from "@/lib/exports";
 import { useFormat } from "@/lib/format/use-format";
+import type { components } from "@/lib/schema";
 import { CsvDownload } from "@/ui/csv-download";
 import { useExportPlant } from "@/ui/export-plant";
-import type { ForecastInterval } from "../forecast-intervals";
 import { DayFigureNotice, DayTotal } from "./day-total";
 import { dayFigure, type RetrospectiveValue } from "./model";
 
@@ -14,7 +14,7 @@ export function RetrospectiveSummary({
 }: {
     date: string;
     value: RetrospectiveValue;
-    rows: ForecastInterval[];
+    rows: readonly components["schemas"]["RetrospectiveIntervalOutput"][];
 }) {
     const t = useTranslations("Forecast");
     const format = useFormat();

@@ -1,4 +1,4 @@
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 from itertools import product
@@ -216,6 +216,7 @@ class SeriesReads:
         calculated_at: datetime | None = None,
         power_mw: float = 120,
         damage: bool = False,
+        edit_hourly_result: Callable[[dict[str, Any]], None] | None = None,
     ) -> MethodIssue:
         day = local_day(offset)
         configuration = self.plant.current_configuration
@@ -233,6 +234,8 @@ class SeriesReads:
             frozen=False,
             power_mw=power_mw,
         )
+        if edit_hourly_result is not None:
+            edit_hourly_result(payloads["60"])
         return MethodIssue.objects.create(
             plant=self.plant,
             facts=self.facts,
