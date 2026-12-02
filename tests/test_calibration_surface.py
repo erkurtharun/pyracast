@@ -76,7 +76,8 @@ def calibration_terms(value: object, path: tuple[str, ...] = ()) -> Iterator[tup
 
 
 def test_customer_schema_only_keeps_calibration_references_in_existing_figures_and_enums() -> None:
-    schema = json.loads(Path("web/openapi.json").read_text(encoding="utf-8"))
+    schema_path = Path(__file__).resolve().parents[1] / "web/openapi.json"
+    schema = json.loads(schema_path.read_text(encoding="utf-8"))
     assert not [path for path in schema["paths"] if "calibration" in path]
     schemas = schema["components"]["schemas"]
     removed = {

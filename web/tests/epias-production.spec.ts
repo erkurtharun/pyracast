@@ -1560,7 +1560,7 @@ test("a file in the screen's language or with earlier column names is read while
     await page.route(turkish, async (route) => {
         const response = await route.fetch();
         const body = await response.text();
-        if (body.includes("Tahminlerde kalibrasyon kullanma"))
+        if (body.includes("Gerçekleşen (MWh)"))
             return route.abort("internetdisconnected");
         return route.fulfill({ response, body });
     });

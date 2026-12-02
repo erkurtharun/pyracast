@@ -53,8 +53,9 @@ def test_older_policy_ready_candidate_cannot_be_activated(
     run = ready_run(system, plant)
     run.result["policy_version"] = policy
     run.save(update_fields=("result",))
-    with pytest.raises(ValidationError):
+    with pytest.raises(DomainError) as refusal:
         activate_calibration(system.admin, system.tenant.pk, system.region.pk, plant.pk, run.pk)
+    assert refusal.value.code == "calibration_not_activatable"
     assert not CalibrationActivation.objects.exists()
 
 
