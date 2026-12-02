@@ -12,6 +12,7 @@ import { flushSync } from "react-dom";
 import type { Region, RegionScope } from "@/lib/api";
 import { api } from "@/lib/api/client";
 import { ApiError, DisplayError, answerLost } from "@/lib/api/errors";
+import { routes } from "@/lib/routes";
 import { ActionForm, CheckboxField, useErrorMessage } from "@/ui/form";
 import { Notice } from "@/ui/ui";
 import {
@@ -709,6 +710,12 @@ export function ReminderEditor({
                         answer={answer}
                         region={region}
                         fields={form}
+                        updateTimesHref={routes.plant(
+                            scope.tenant_id,
+                            scope.region_id,
+                            "settings",
+                            { view: "collection" },
+                        )}
                         change={{
                             enabled: (enabled) =>
                                 update((now) => ({ ...now, enabled })),

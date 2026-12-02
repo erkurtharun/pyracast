@@ -129,6 +129,10 @@
         "siteUnavailable": "Bu santral kullanılamıyor."
     },
     "Reminders": {
+        "forecastFromUpdate": "{time} güncellemesindeki tahmin",
+        "forecastFromPreviousDayUpdate": "Önceki günün {time} güncellemesindeki tahmin",
+        "noUpdatesScheduled": "Planlanmış tahmin güncellemesi yok",
+        "editUpdateTimes": "Güncelleme saatlerini düzenle",
         "addTime": "Saat ekle",
         "emailRecipients": "Alıcılar",
         "emailLanguage": "E-posta dili",

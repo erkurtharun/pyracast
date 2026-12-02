@@ -733,6 +733,22 @@ main#main {
 .recipient-row input {
     font-size: 16px;
 }
+.reminder-send-time {
+    margin-bottom: var(--space-2-5);
+}
+.reminder-send-time > .recipient-row {
+    margin-bottom: 0;
+}
+.reminder-update-line {
+    margin: var(--space-1) 0 0;
+}
+.reminder-update-link {
+    display: flex;
+    align-items: center;
+    width: fit-content;
+    max-width: 100%;
+    min-height: 44px;
+}
 .recipient-count {
     position: absolute;
     top: -20px;

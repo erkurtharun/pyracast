@@ -398,7 +398,7 @@ export type ReminderOptions = {
     enabled?: boolean;
     deliveries?: DeliveryFixture[];
     times?: string[];
-    forecastUpdates?: { times: string[]; editable: boolean } | null;
+    forecastUpdates?: ReminderAnswer["forecast_updates"];
     members?: (string | ReminderPerson)[];
     includeMembers?: boolean;
     viewer?: (method: string) => boolean;
@@ -675,9 +675,7 @@ function reminderAnswer(
         requested: Schemas["LanguageEnum"];
         forecastUpdates?: ReminderOptions["forecastUpdates"];
     },
-): ReminderAnswer & {
-    forecast_updates: NonNullable<ReminderOptions["forecastUpdates"]> | null;
-} {
+): ReminderAnswer {
     const found = read(persons);
     const sent = effective(store.include, store.rows, found);
     const placed = new Map(

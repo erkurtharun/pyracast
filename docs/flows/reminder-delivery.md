@@ -151,6 +151,8 @@ sequenceDiagram
 
 ## Rules and invariants
 
+- `reminder_slot.update_timing` resolves the update times used by `update_slot` and by the forecast email settings. `update_slot` applies those times to the delivery's scheduled time and the binding's local timezone.
+
 - Lock order in scheduling, claim and transmit: Tenant -> NotificationSettings -> Region -> NotificationDelivery; a settings save follows it, trash and member removal take Tenant -> Region -> delivery rows without the settings row. The settings row is read `FOR SHARE`, held during preparation and rendering: deliveries of other workspaces do not wait for each other, only the platform form's change of the limit waits for them. The scheduler reads existing slots without any lock and locks only to create a missing one, reusing a slot another pass created meanwhile.
 - Idempotency: one row per (schedule, slot); duplicate queue messages find a non-ready status or a live lease and return. The final outcome update requires the original lease token, so a late answer can still resolve an `interrupted_send` row of the same attempt. Once `transmit_started_at` is set, a lost outcome is never retried automatically.
 - Times: `MAX_LATENESS` 2 h from the slot, `PREPARATION_GRACE` 15 min, `LEASE_DURATION` 5 min. Claim and transmit add the elapsed lock wait to `now` before deadline checks.

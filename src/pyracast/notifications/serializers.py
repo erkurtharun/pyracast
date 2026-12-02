@@ -24,6 +24,7 @@ from pyracast.notifications.operations import (
 from pyracast.notifications.overview import (
     AddedAddress,
     AddressRole,
+    ForecastUpdates,
     MemberAddress,
     MemberKind,
     ReminderAddresses,
@@ -181,6 +182,11 @@ class ReminderAddressesOutput(serializers.Serializer[ReminderAddresses]):
     added = AddedAddressOutput(many=True)
 
 
+class ForecastUpdatesOutput(serializers.Serializer[ForecastUpdates]):
+    times = serializers.ListField(child=serializers.CharField())
+    editable = serializers.BooleanField()
+
+
 class ReminderOutput(serializers.Serializer[ReminderOverview]):
     enabled = serializers.BooleanField()
     state = serializers.ChoiceField(choices=ReminderState.choices)
@@ -190,6 +196,7 @@ class ReminderOutput(serializers.Serializer[ReminderOverview]):
     hidden_by_departure = serializers.BooleanField(allow_null=True)
     language = serializers.ChoiceField(choices=Language.choices)
     times = serializers.ListField(child=serializers.CharField())
+    forecast_updates = ForecastUpdatesOutput(allow_null=True)
     recipient_limit = serializers.IntegerField()
     recipient_count = serializers.IntegerField()
     workspace_member_count = serializers.IntegerField()

@@ -6599,6 +6599,21 @@
                 "type": "string",
                 "description": "* `forecast` - forecast\n* `estimated_actuals` - estimated_actuals\n* `mixed` - mixed"
             },
+            "ForecastUpdatesOutput": {
+                "type": "object",
+                "properties": {
+                    "times": {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    "editable": {
+                        "type": "boolean"
+                    }
+                },
+                "required": ["editable", "times"]
+            },
             "FreshnessEnum": {
                 "enum": ["fresh", "stale", "missing", "archived"],
                 "type": "string",
@@ -9995,6 +10010,14 @@
                             "type": "string"
                         }
                     },
+                    "forecast_updates": {
+                        "allOf": [
+                            {
+                                "$ref": "#/components/schemas/ForecastUpdatesOutput"
+                            }
+                        ],
+                        "nullable": true
+                    },
                     "recipient_limit": {
                         "type": "integer"
                     },
@@ -10030,6 +10053,7 @@
                     "daily_reminder_limit",
                     "deliveries",
                     "enabled",
+                    "forecast_updates",
                     "hidden_by_departure",
                     "hide_recipients",
                     "include_workspace_members",
@@ -10074,6 +10098,14 @@
                             "type": "string"
                         }
                     },
+                    "forecast_updates": {
+                        "allOf": [
+                            {
+                                "$ref": "#/components/schemas/ForecastUpdatesOutput"
+                            }
+                        ],
+                        "nullable": true
+                    },
                     "recipient_limit": {
                         "type": "integer"
                     },
@@ -10114,6 +10146,7 @@
                     "deliveries",
                     "disclosure",
                     "enabled",
+                    "forecast_updates",
                     "hidden_by_departure",
                     "hide_recipients",
                     "include_workspace_members",

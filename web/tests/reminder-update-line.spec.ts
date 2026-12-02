@@ -140,6 +140,11 @@ test("email off and an empty send time hide forecast lines", async ({
     await expect(sendTime(page, 2)).toHaveValue("");
     await expect(sendTime(page, 2)).not.toHaveAttribute("aria-describedby");
     await expect(page.getByText(previous, { exact: true })).toHaveCount(1);
+    await sendTime(page).fill("16:00");
+    await expect(sendTime(page)).toHaveAccessibleDescription(
+        "Forecast from the 16:00 update",
+    );
+    await expect(editTimes(page)).toHaveCount(0);
     await enabled.uncheck();
     await expect(page.getByText(noLines)).toHaveCount(0);
     await expect(editTimes(page)).toHaveCount(0);
@@ -185,9 +190,18 @@ test("the edit link opens update times and the saved update is shown on return",
     await expect(page.getByText(previous, { exact: true })).toBeVisible();
     await editTimes(page).click();
     await expect(page).toHaveURL(/\?view=collection$/);
-    await page.getByLabel("Update time 1").fill("08:50");
-    await page.getByRole("button", { name: "Save", exact: true }).click();
-    await expect(page.getByText("Saved.", { exact: true })).toBeVisible();
+    await page.getByLabel("Update time 1", { exact: true }).fill("08:50");
+    const refreshed = page.waitForResponse(
+        (response) =>
+            response.url().endsWith("/collection-schedule/") &&
+            response.request().method() === "GET",
+    );
+    const save = page.getByRole("button", { name: "Save", exact: true });
+    await save.click();
+    const response = await refreshed;
+    expect(response.ok()).toBe(true);
+    expect(await response.json()).toMatchObject({ times: ["08:50"] });
+    await expect(save).toBeEnabled();
     await page
         .getByRole("button", { name: "Forecast email", exact: true })
         .click();

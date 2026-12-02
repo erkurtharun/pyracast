@@ -129,6 +129,10 @@
         "siteUnavailable": "This plant is not available."
     },
     "Reminders": {
+        "forecastFromUpdate": "Forecast from the {time} update",
+        "forecastFromPreviousDayUpdate": "Forecast from the previous day's {time} update",
+        "noUpdatesScheduled": "No forecast updates scheduled",
+        "editUpdateTimes": "Edit update times",
         "addTime": "Add time",
         "emailRecipients": "Recipients",
         "emailLanguage": "Email language",

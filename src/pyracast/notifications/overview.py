@@ -3,8 +3,9 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from enum import StrEnum
 
+from pyracast.forecasts.timing import approval_job, forecast_time_limit
 from pyracast.notifications.addressing import explicit_role
-from pyracast.notifications.eligibility import notifiable_regions
+from pyracast.notifications.eligibility import binding_can_notify, notifiable_regions
 from pyracast.notifications.jobs import list_refusal
 from pyracast.notifications.models import (
     MAX_REMINDER_TIMES,
@@ -33,6 +34,7 @@ from pyracast.notifications.recipients import (
     stored_choices,
     workspace,
 )
+from pyracast.notifications.reminder_slot import update_timing
 from pyracast.regions.models import Region
 
 STATE_OF_PAUSE: dict[str, ReminderState] = {
@@ -100,6 +102,12 @@ class ReminderDelivery:
 
 
 @dataclass(frozen=True)
+class ForecastUpdates:
+    times: list[str]
+    editable: bool
+
+
+@dataclass(frozen=True)
 class ReminderOverview:
     enabled: bool
     state: ReminderState
@@ -109,6 +117,7 @@ class ReminderOverview:
     hidden_by_departure: bool | None
     language: str
     times: list[str]
+    forecast_updates: ForecastUpdates | None
     recipient_limit: int
     recipient_count: int
     workspace_member_count: int
@@ -262,6 +271,17 @@ def _addresses(
     return shown, disclosure_digest(schedule, members, sent, choices)
 
 
+def _forecast_updates(region: Region) -> ForecastUpdates | None:
+    binding = region.approved_binding
+    if binding is None or not binding_can_notify(binding):
+        return None
+    timing = update_timing(binding)
+    editable = forecast_time_limit(binding.provider_account.daily_quota) > 0 and (
+        timing is not None or approval_job(binding.pk) is not None
+    )
+    return ForecastUpdates(list(timing.times) if timing is not None else [], editable)
+
+
 def reminder_overview(
     schedule: ReminderSchedule, now: datetime, *, administrator: bool
 ) -> ReminderOverview:
@@ -299,6 +319,7 @@ def reminder_overview(
         hidden_by_departure=schedule.hidden_by_departure if administrator else None,
         language=schedule.language,
         times=list(schedule.times),
+        forecast_updates=_forecast_updates(schedule.region),
         recipient_limit=limit,
         recipient_count=len(assessment.recipients),
         workspace_member_count=len(members.addresses),

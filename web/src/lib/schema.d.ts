@@ -1559,6 +1559,10 @@ export interface components {
          * @enum {string}
          */
         ForecastSourceKindEnum: "forecast" | "estimated_actuals" | "mixed";
+        ForecastUpdatesOutput: {
+            times: string[];
+            editable: boolean;
+        };
         /**
          * @description * `fresh` - Fresh
          *     * `stale` - Stale
@@ -2819,6 +2823,8 @@ export interface components {
             hidden_by_departure: boolean | null;
             language: components["schemas"]["LanguageEnum"];
             times: string[];
+            forecast_updates:
+                components["schemas"]["ForecastUpdatesOutput"] | null;
             recipient_limit: number;
             recipient_count: number;
             workspace_member_count: number;
@@ -2836,6 +2842,8 @@ export interface components {
             hidden_by_departure: boolean | null;
             language: components["schemas"]["LanguageEnum"];
             times: string[];
+            forecast_updates:
+                components["schemas"]["ForecastUpdatesOutput"] | null;
             recipient_limit: number;
             recipient_count: number;
             workspace_member_count: number;
