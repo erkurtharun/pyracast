@@ -109,7 +109,7 @@ worker locks the tenant, region, plant and job before claiming or writing an iss
 | Same-day provider error or budget exhausted | The slot's own day records `attempts_exhausted`. The job succeeds with its saved day-ahead rows. |
 | Same-day input or calculation error | The slot's own day records `method_error`. The job succeeds with its saved day-ahead rows. |
 | Insufficient inputs or a method calculation error | Keep `too_few_members`, `short_meter_history`, `short_analog_history`, `missing_hours` or `method_error` without figures. Other versions can still issue. |
-| Lost lease | Redelivery completes the missing day with the slot's committed site and provider outcomes, or records `attempts_exhausted` for that day at the attempt limit. |
+| Lost lease | A new claim with saved day-ahead issues completes only the slot's own day with their recorded site and provider outcomes, or records `attempts_exhausted` for it at the attempt limit. Without saved issues the slot runs again, or all three days record `attempts_exhausted` at the attempt limit. |
 
 Same-day failure rows written without a prepared input manifest carry only
 `provider_outcomes` in their inputs on every delivery path.
