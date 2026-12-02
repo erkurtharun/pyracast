@@ -173,6 +173,8 @@ class SeriesReads:
         status: MethodIssueStatus = MethodIssueStatus.ISSUED,
         damage: bool = False,
         missing_interval_start: bool = False,
+        repeated_hour: int | None = None,
+        missing_hour_energy: int | None = None,
         partial: bool = False,
         frozen: bool = False,
     ) -> MethodIssue:
@@ -198,6 +200,13 @@ class SeriesReads:
         if missing_interval_start:
             assert payloads is not None
             del payloads["60"]["intervals"][0]["start"]
+        if repeated_hour is not None:
+            assert payloads is not None
+            intervals = payloads["60"]["intervals"]
+            intervals.append(intervals[repeated_hour].copy())
+        if missing_hour_energy is not None:
+            assert payloads is not None
+            payloads["60"]["intervals"][missing_hour_energy]["energy_mwh"] = None
         return MethodIssue.objects.create(
             pk=pk,
             plant=self.plant,

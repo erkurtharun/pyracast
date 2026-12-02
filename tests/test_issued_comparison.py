@@ -190,6 +190,57 @@ def test_comparison_omits_hours_for_a_stored_forecast_without_an_interval_start(
     ]
 
 
+def test_comparison_keeps_daily_scores_when_issued_hours_overlap(series_reads: SeriesReads) -> None:
+    read = series_reads
+    read.publish(-2)
+    issue = read.issue(-2, power_mw=5, repeated_hour=12)
+    read.issue(-1, power_mw=6)
+    read.meter(-2, 4)
+    read.meter(-1, 4)
+
+    answer = _comparison(read)
+    affected, intact = answer["days"]
+    assert answer["matched_days"] == 2
+    assert affected["status"] == intact["status"] == "matched"
+    assert issue.payloads is not None
+    assert affected["predicted_energy_mwh"] == issue.payloads["60"]["daylight"]["energy_mwh"]
+    assert affected["measured_energy_mwh"] > 0
+    assert affected["error_mwh"] == pytest.approx(
+        affected["predicted_energy_mwh"] - affected["measured_energy_mwh"]
+    )
+    assert affected["hours"] == []
+    expected = _daylight_intervals(read, -1, read.forecast(-1)["result"]["intervals"])
+    assert [datetime.fromisoformat(row["start"]) for row in intact["hours"]] == [
+        datetime.fromisoformat(row["start"]) for row in expected
+    ]
+    assert answer["matched_hours"] == len(expected) > 0
+    assert answer["hourly_mae_mwh"] == pytest.approx(2)
+
+
+def test_comparison_weights_each_compared_hour_equally(series_reads: SeriesReads) -> None:
+    read = series_reads
+    read.publish(-2)
+    read.issue(-2, power_mw=5, missing_hour_energy=12)
+    read.issue(-1, power_mw=8)
+    read.meter(-2, 4)
+    read.meter(-1, 4, by_hour={12: 0})
+    first_count = len(_daylight_intervals(read, -2, read.forecast(-2)["result"]["intervals"])) - 1
+    last_count = len(_daylight_intervals(read, -1, read.forecast(-1)["result"]["intervals"]))
+
+    answer = _comparison(read)
+    assert answer["matched_days"] == 2
+    assert first_count != last_count
+    assert [
+        sum(hour["error_mwh"] is not None for hour in day["hours"]) for day in answer["days"]
+    ] == [first_count, last_count]
+    last_error = 4 * (last_count - 1) + 8
+    assert answer["matched_hours"] == first_count + last_count
+    assert answer["hourly_mae_mwh"] == pytest.approx(
+        (first_count + last_error) / (first_count + last_count)
+    )
+    assert answer["hourly_mae_mwh"] != pytest.approx((1 + last_error / last_count) / 2)
+
+
 def test_comparison_uses_the_hours_of_each_selected_update(
     series_reads: SeriesReads, offered_issues: tuple[MethodIssue, MethodIssue, MethodIssue]
 ) -> None:

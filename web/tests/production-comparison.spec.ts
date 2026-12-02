@@ -5,6 +5,7 @@ import { answer, mockApi, type Mock } from "./support/workspace";
 import type { components } from "../src/lib/schema";
 import { errorBody } from "./support/errors";
 import {
+    hourlyComparison,
     methodComparison,
     plantPath,
     publishedForecast,
@@ -57,7 +58,7 @@ test("comparison keeps the published forecast beside actual production", async (
         /11 Nov 2026.*10 Nov 2026, 09:00/s,
         "10.00",
         "12.00",
-        "2.00",
+        "+2.00",
     ]);
     const table = comparison.getByRole("table");
     await expect(table.getByRole("columnheader")).toHaveText([
@@ -264,7 +265,7 @@ test("a completely unavailable comparison stays compact", async ({ page }) => {
         { exact: true },
     );
     const reasons = comparison.getByRole("listitem").first();
-    const download = comparison.getByRole("button", { name: "Download CSV" });
+    const download = comparison.getByRole("button", { name: "Download daily CSV" });
     expect((await notice.boundingBox())!.y).toBeLessThan(
         (await download.boundingBox())!.y,
     );
@@ -327,6 +328,9 @@ test("the forecast time select aligns with the date fields on desktop and fills 
 test("a failed refresh on return keeps the comparison until a retry loads it", async ({
     page,
 }) => {
+    const hours = hourlyComparison().days.find(
+        ({ date }) => date === "2026-11-10",
+    )!.hours;
     await page.clock.install({ time: new Date("2026-11-11T12:00:00Z") });
     await mockApi(page);
     let unavailable = false;
@@ -342,8 +346,8 @@ test("a failed refresh on return keeps the comparison until a retry loads it", a
                       start_date: "2026-11-09",
                       end_date: "2026-11-10",
                       matched_days: 1,
-                      matched_hours: 0,
-                      hourly_mae_mwh: null,
+                      matched_hours: 3,
+                      hourly_mae_mwh: 3.5,
                       requested_days: 2,
                       daily_mae_mwh: 2,
                       daily_bias_mwh: 2,
@@ -364,7 +368,7 @@ test("a failed refresh on return keeps the comparison until a retry loads it", a
                               measured_energy_mwh: 10,
                               predicted_energy_mwh: 12,
                               error_mwh: 2,
-                              hours: [],
+                              hours,
                           },
                       ],
                   }),
@@ -373,8 +377,15 @@ test("a failed refresh on return keeps the comparison until a retry loads it", a
     await openComparison(page);
     const missing = page.getByText("Days not compared (1)", { exact: true });
     const counts = page.getByText(/Days not compared/);
+    const hourly = page.getByRole("table", { name: /^10 Nov 2026/ });
+    const download = page.getByRole("button", {
+        name: "Download hourly CSV",
+        exact: true,
+    });
     await expect(missing).toBeVisible();
     await expect(counts).toHaveText(["Days not compared (1)"]);
+    await expect(hourly.locator("tbody tr")).toHaveCount(3);
+    await expect(download).toBeVisible();
     await page.clock.runFor(5_000);
     unavailable = true;
     const failed = page.waitForResponse(
@@ -394,6 +405,9 @@ test("a failed refresh on return keeps the comparison until a retry loads it", a
     await expect(notice).toContainText("Comparison service is busy.");
     await expect(missing).toBeVisible();
     await expect(counts).toHaveText(["Days not compared (1)"]);
+    await expect(hourly).toBeVisible();
+    await expect(hourly.locator("tbody tr")).toHaveCount(3);
+    await expect(download).toBeVisible();
     unavailable = false;
     await notice
         .getByRole("button", { name: "Try again", exact: true })
@@ -403,7 +417,7 @@ test("a failed refresh on return keeps the comparison until a retry loads it", a
     await expect(counts).toHaveText(["Days not compared (1)"]);
 });
 
-test("a forecast comparison signs the daily difference, counts no day not compared, and marks only a provisional day", async ({
+test("a fully compared range hides days not compared and marks only a provisional day", async ({
     page,
 }) => {
     await page.clock.setFixedTime(new Date("2026-11-11T12:00:00Z"));
@@ -442,12 +456,7 @@ test("a forecast comparison signs the daily difference, counts no day not compar
             hasText: "Average daily difference",
         }),
     ).toHaveText("Average daily difference−1.00 MWhForecast too low");
-    await expect(
-        comparison.getByText("Days not compared (0)", { exact: true }),
-    ).toBeVisible();
-    await expect(
-        comparison.locator("summary", { hasText: "Days not compared" }),
-    ).toHaveCount(0);
+    await expect(comparison.getByText(/^Days not compared\b/)).toHaveCount(0);
     await expect(
         comparison.getByRole("table", {
             name: "9 Nov 2026 – 10 Nov 2026",

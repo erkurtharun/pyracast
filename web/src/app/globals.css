@@ -402,6 +402,9 @@ main#main {
     justify-content: space-between;
     margin-bottom: var(--space-4);
 }
+details + .toolbar {
+    margin-top: var(--space-4);
+}
 .button-group > .field {
     margin: 0;
 }
@@ -1317,19 +1320,14 @@ details details {
 }
 .hourly-comparison-table {
     min-width: 0;
-    table-layout: fixed;
-}
-.hourly-comparison-table caption {
-    text-align: left;
 }
 .hourly-comparison-table th,
 .hourly-comparison-table td {
     padding: var(--space-3) var(--space-2);
     white-space: normal;
-    overflow-wrap: anywhere;
 }
-.hourly-comparison-table th:first-child {
-    width: 29%;
+.hourly-comparison-table time {
+    white-space: nowrap;
 }
 .hourly-comparison-table th:not(:first-child),
 .hourly-comparison-table td {

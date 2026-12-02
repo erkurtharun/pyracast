@@ -1,4 +1,5 @@
 import { useTranslations } from "next-intl";
+import { useCallback, useRef, type Ref } from "react";
 import { MISSING } from "@/lib/format/number";
 import { useFormat } from "@/lib/format/use-format";
 import type { components } from "@/lib/schema";
@@ -21,6 +22,13 @@ export function HourlyComparison({
 }) {
     const t = useTranslations("ForecastPerformance");
     const format = useFormat();
+    const moveFocus = useRef(false);
+    const focusTable = useCallback((table: HTMLTableElement | null) => {
+        if (table && moveFocus.current) {
+            moveFocus.current = false;
+            table.focus();
+        }
+    }, []);
     const [latest] = days;
     if (!latest) return null;
 
@@ -34,7 +42,10 @@ export function HourlyComparison({
                     <Select
                         label={t("day")}
                         value={date}
-                        onChange={(event) => onChoose(event.target.value)}
+                        onChange={(event) => {
+                            moveFocus.current = days.length === 1;
+                            onChoose(event.target.value);
+                        }}
                     >
                         {!day && (
                             <option value={date} disabled>
@@ -50,7 +61,11 @@ export function HourlyComparison({
                 </div>
             )}
             {day ? (
-                <HourlyTable day={day} timezone={timezone} />
+                <HourlyTable
+                    day={day}
+                    timezone={timezone}
+                    tableRef={focusTable}
+                />
             ) : (
                 <p className="fine">
                     {t("no_hourly_day", { date: format.day(date) })}
@@ -60,7 +75,15 @@ export function HourlyComparison({
     );
 }
 
-function HourlyTable({ day, timezone }: { day: Day; timezone: string }) {
+function HourlyTable({
+    day,
+    timezone,
+    tableRef,
+}: {
+    day: Day;
+    timezone: string;
+    tableRef: Ref<HTMLTableElement>;
+}) {
     const t = useTranslations("ForecastPerformance");
     const interval = useTranslations("ForecastIntervals");
     const format = useFormat();
@@ -82,7 +105,11 @@ function HourlyTable({ day, timezone }: { day: Day; timezone: string }) {
     return (
         <>
             <ScrollRegion label={t("hourly_comparison")}>
-                <table className="hourly-comparison-table">
+                <table
+                    className="hourly-comparison-table"
+                    ref={tableRef}
+                    tabIndex={-1}
+                >
                     <caption>
                         <ComparisonDate day={day} />
                     </caption>
@@ -102,6 +129,7 @@ function HourlyTable({ day, timezone }: { day: Day; timezone: string }) {
                                         {clock(hour.start)}
                                     </time>
                                     {"–"}
+                                    <wbr />
                                     <time dateTime={hour.end}>
                                         {clock(hour.end)}
                                     </time>

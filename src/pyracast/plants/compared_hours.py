@@ -1,6 +1,7 @@
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
+from itertools import pairwise
 from math import fsum, isfinite
 from typing import TYPE_CHECKING, Any
 
@@ -29,10 +30,10 @@ def _actual(
     values: list[float] = []
     provisional = False
     for slot in slots:
-        slot_end = slot.ends_at.astimezone(UTC)
+        slot_end = slot.ends_at
         if slot_end <= start:
             continue
-        slot_start = slot.starts_at.astimezone(UTC)
+        slot_start = slot.starts_at
         if slot_start >= end:
             break
         value = slot.effective
@@ -57,6 +58,12 @@ def compared_hours(
         (begin.astimezone(UTC), finish.astimezone(UTC))
         for begin, finish in production.daylight_windows
     )
+    slots = tuple(
+        replace(
+            slot, starts_at=slot.starts_at.astimezone(UTC), ends_at=slot.ends_at.astimezone(UTC)
+        )
+        for slot in production.slots
+    )
     hours = []
     for interval in intervals:
         start = datetime.fromisoformat(interval["start"]).astimezone(UTC)
@@ -64,11 +71,15 @@ def compared_hours(
         if end - start == timedelta(hours=1) and any(
             begin < end and finish > start for begin, finish in windows
         ):
-            actual, provisional = _actual(production.slots, start, end)
+            actual, provisional = _actual(slots, start, end)
             hours.append(
                 ComparedHour(start, end, actual, _forecast(interval.get("energy_mwh")), provisional)
             )
-    return tuple(sorted(hours, key=lambda hour: hour.start))
+    hours.sort(key=lambda hour: hour.start)
+    for previous, current in pairwise(hours):
+        if current.start < previous.end:
+            raise ValueError("Compared hourly intervals overlap.")
+    return tuple(hours)
 
 
 def hourly_accuracy(hours: Iterable[ComparedHour]) -> dict[str, int | float | None]:

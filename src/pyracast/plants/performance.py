@@ -14,7 +14,7 @@ from pyracast.errors import UNKNOWN_FORECAST_TIME
 from pyracast.forecasts.faults import CALCULATION_FAULTS, log_fault, stored_data
 from pyracast.forecasts.outlook import Source
 from pyracast.forecasts.selection import SelectionRule, day_total, update_times
-from pyracast.plants.compared_hours import compared_hours, hourly_accuracy
+from pyracast.plants.compared_hours import ComparedHour, compared_hours, hourly_accuracy
 from pyracast.plants.day_reason import DayReason
 from pyracast.plants.forecast_choice import (
     DayForecasts,
@@ -108,7 +108,7 @@ def production_comparison(
         figures, times = _forecast_figures(plant, first, last, production.days, now, forecast_time)
     else:
         figures = _satellite_figures(plant, first, last, production.days, now)
-    days = [_day(row, figures[row.date]) for row in production.days]
+    days = [_day(plant.pk, row, figures[row.date]) for row in production.days]
     return {
         "plant_id": plant.pk,
         "configuration_id": plant.current_configuration_id,
@@ -244,7 +244,17 @@ def _satellite_figure(plant: Plant, day: date, satellite: SatelliteData) -> Figu
     return Figure(total, source=source)
 
 
-def _day(production: NativeProductionDay, figure: Figure) -> dict[str, Any]:
+def _issued_hours(
+    plant_id: int, production: NativeProductionDay, intervals: tuple[dict[str, Any], ...]
+) -> tuple[ComparedHour, ...]:
+    try:
+        return compared_hours(intervals, production)
+    except CALCULATION_FAULTS as error:
+        log_fault("plant", plant_id, production.date, "performance", error)
+        return ()
+
+
+def _day(plant_id: int, production: NativeProductionDay, figure: Figure) -> dict[str, Any]:
     measured, predicted = production.total_mwh, figure.energy_mwh
     error = predicted - measured if measured is not None and predicted is not None else None
     source = figure.source
@@ -266,7 +276,7 @@ def _day(production: NativeProductionDay, figure: Figure) -> dict[str, Any]:
             slot.effective is not None and slot.effective["provisional"]
             for slot in production.slots
         ),
-        "hours": compared_hours(figure.intervals, production)
+        "hours": _issued_hours(plant_id, production, figure.intervals)
         if error is not None and issue is not None
         else (),
     }

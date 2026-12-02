@@ -1,4 +1,5 @@
 import { accessibilityViolations } from "./support/accessibility";
+import { errorBody } from "./support/errors";
 import {
     hourlyComparison,
     mockHourlyComparison,
@@ -59,21 +60,32 @@ for (const language of ["en", "tr"] as const) {
                 role,
                 (query) => {
                     const data = hourlyComparison();
-                    if (!query.has("forecast_time")) return data;
                     return {
                         ...data,
-                        days: data.days.map((day) =>
-                            day.date === "2026-11-10"
-                                ? {
-                                      ...day,
-                                      hours: day.hours.map((hour) => ({
-                                          ...hour,
-                                          predicted_energy_mwh: 30,
-                                          error_mwh: 13.5,
-                                      })),
-                                  }
-                                : day,
-                        ),
+                        matched_days: 2,
+                        days: data.days.map((day) => {
+                            if (day.date === "2026-11-09")
+                                return {
+                                    ...day,
+                                    status: "missing",
+                                    reason: "incomplete_or_invalid_day",
+                                    measured_energy_mwh: null,
+                                    error_mwh: null,
+                                };
+                            if (
+                                day.date !== "2026-11-10" ||
+                                !query.has("forecast_time")
+                            )
+                                return day;
+                            return {
+                                ...day,
+                                hours: day.hours.map((hour) => ({
+                                    ...hour,
+                                    predicted_energy_mwh: 30,
+                                    error_mwh: 13.5,
+                                })),
+                            };
+                        }),
                     };
                 },
             );
@@ -102,6 +114,9 @@ for (const language of ["en", "tr"] as const) {
             const download = page.getByRole("button", {
                 name: words.download,
                 exact: true,
+            });
+            const notCompared = page.locator("summary", {
+                hasText: `${words.notCompared} (1)`,
             });
             await expect(block).toHaveJSProperty("open", true);
             await expect(table.locator("caption")).toContainText(words.first);
@@ -138,6 +153,12 @@ for (const language of ["en", "tr"] as const) {
                     }),
                 );
             expect(cells).toEqual([true, true, true, true]);
+            expect(
+                await table.evaluate((element) => {
+                    const region = element.parentElement!;
+                    return region.scrollWidth - region.clientWidth;
+                }),
+            ).toBe(0);
             for (const width of [320, 390, 1440]) {
                 await page.setViewportSize({ width, height: 844 });
                 expect(
@@ -151,7 +172,7 @@ for (const language of ["en", "tr"] as const) {
                 [
                     page.locator(".stat").filter({ hasText: words.dailyError }),
                     hourlyError,
-                    page.getByText(new RegExp(`^${words.notCompared} \\(`)),
+                    notCompared,
                     daily,
                     summary,
                     page.locator("summary", {
@@ -167,7 +188,13 @@ for (const language of ["en", "tr"] as const) {
             );
             expect(order.every((y) => y !== undefined)).toBe(true);
             await page.getByLabel(words.time, { exact: true }).focus();
-            for (const control of [daily, download, summary, day]) {
+            for (const control of [
+                notCompared,
+                daily,
+                download,
+                summary,
+                day,
+            ]) {
                 await page.keyboard.press("Tab");
                 await expect(control).toBeFocused();
                 expect(
@@ -218,19 +245,24 @@ for (const language of ["en", "tr"] as const) {
     }
 }
 
-for (const scenario of [
-    "one day",
-    "no complete hours",
-    "no hours",
-    "no compared days",
+for (const [scenario, language] of [
+    ["one day", "en"],
+    ["one day", "tr"],
+    ["no complete hours", "en"],
+    ["no complete hours", "tr"],
+    ["no hours", "en"],
+    ["no compared days", "en"],
 ] as const) {
-    test(`hourly comparison with ${scenario}`, async ({ page }) => {
-        await mockHourlyComparison(page, "en", "viewer", () => {
+    test(`hourly comparison with ${scenario} in ${language}`, async ({
+        page,
+    }) => {
+        await mockHourlyComparison(page, language, "viewer", () => {
             const data = hourlyComparison();
             const zero = scenario !== "one day";
             const matched = scenario !== "no compared days";
             return {
                 ...data,
+                requested_days: 1,
                 matched_days: matched ? 1 : 0,
                 matched_hours: zero ? 0 : 9,
                 hourly_mae_mwh: zero ? null : 3.5,
@@ -254,7 +286,7 @@ for (const scenario of [
             };
         });
         await page.goto(address);
-        const words = labels.en;
+        const words = labels[language];
         const block = page.locator("details", {
             has: page.locator("summary", { hasText: words.hourly }),
         });
@@ -262,8 +294,9 @@ for (const scenario of [
             .locator(".stat")
             .filter({ hasText: words.hourlyError });
         if (scenario === "one day" || scenario === "no complete hours") {
-            await expect(error).toContainText(
-                scenario === "one day" ? "3.50 MWh" : "—",
+            const value = language === "tr" ? "3,50 MWh" : "3.50 MWh";
+            await expect(error).toHaveText(
+                `${words.hourlyError}${scenario === "one day" ? value : "—"}`,
             );
             await expect(
                 block.getByRole("table").locator("caption"),
@@ -274,15 +307,17 @@ for (const scenario of [
             if (scenario === "no complete hours")
                 await expect(
                     page.locator(".stat").filter({ hasText: words.count }),
-                ).toHaveText("Hours compared0");
+                ).toHaveText(`${words.count}0`);
         } else {
-            await expect(page.getByText(/^Days not compared \(/)).toBeVisible();
             await expect(error).toHaveCount(0);
             await expect(block).toHaveCount(0);
             await expect(
                 page.getByRole("button", { name: words.download, exact: true }),
             ).toHaveCount(0);
             if (scenario === "no compared days") {
+                await expect(
+                    page.getByText("Days not compared (1)", { exact: true }),
+                ).toBeVisible();
                 await expect(
                     page.locator("details", {
                         has: page.locator("summary", {
@@ -294,3 +329,115 @@ for (const scenario of [
         }
     });
 }
+
+test("choosing the only day moves focus into the hourly table", async ({
+    page,
+}) => {
+    await mockHourlyComparison(page, "en", "viewer", () => {
+        const data = hourlyComparison();
+        return {
+            ...data,
+            matched_hours: 9,
+            days: data.days.map((day) =>
+                day.date === "2026-11-11" ? day : { ...day, hours: [] },
+            ),
+        };
+    });
+    await page.goto(`${address}&day=2026-11-09`);
+    const block = page.locator("details", {
+        has: page.locator("summary", { hasText: labels.en.hourly }),
+    });
+    const select = block.getByLabel(labels.en.day, { exact: true });
+    const table = block.getByRole("table");
+    await expect(
+        block.getByText(labels.en.unavailable, { exact: true }),
+    ).toBeVisible();
+    await expect(select.locator("option:checked")).toHaveText("9 Nov 2026");
+    await expect(select.locator("option:checked")).toBeDisabled();
+    await select.focus();
+    await select.selectOption("2026-11-11");
+    await expect(table.locator("tbody tr")).toHaveCount(10);
+    await expect(select).toHaveCount(0);
+    await expect(block.locator(":focus")).toHaveCount(1);
+    expect(await accessibilityViolations(page)).toEqual([]);
+});
+
+test("a refused comparison range clears the range and hourly day from the address", async ({
+    page,
+}) => {
+    await mockHourlyComparison(page, "en", "viewer");
+    await page.route("**/plants/21/performance/**", (route) => {
+        if (!new URL(route.request().url()).searchParams.has("start_date"))
+            return route.fallback();
+        return route.fulfill({
+            status: 400,
+            json: errorBody(
+                "invalid_request",
+                "Check the dates and try again.",
+                {
+                    fields: {
+                        start_date: "Choose a start date within the past year.",
+                    },
+                },
+            ),
+        });
+    });
+    await page.goto(`${address}&day=2026-11-10`);
+    await expect(page).toHaveURL(`${plantPath}/production/?view=comparison`);
+    await expect(
+        page.getByRole("table", { name: /^11 Nov 2026/ }),
+    ).toBeVisible();
+});
+
+test("Turkish hourly column headings keep whole words at phone width", async ({
+    page,
+}) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await mockHourlyComparison(page, "tr", "viewer");
+    await page.goto(address);
+    const table = page.locator(".hourly-comparison-table");
+    await expect(table.getByRole("columnheader")).toHaveCount(4);
+    const splitWords = await table
+        .getByRole("columnheader")
+        .evaluateAll((headers) =>
+            headers.flatMap((header) => {
+                const text = header.firstChild;
+                if (!(text instanceof Text))
+                    throw new Error("Expected a text heading.");
+                const range = document.createRange();
+                return [...text.data.matchAll(/\S+/g)].flatMap(
+                    ({ 0: word, index }) => {
+                        range.setStart(text, index);
+                        range.setEnd(text, index + word.length);
+                        return range.getClientRects().length === 1
+                            ? []
+                            : [word];
+                    },
+                );
+            }),
+        );
+    expect(splitWords).toEqual([]);
+});
+
+test("comparison downloads stay together at desktop width", async ({
+    page,
+}) => {
+    await page.setViewportSize({ width: 1440, height: 844 });
+    await mockHourlyComparison(page, "en", "viewer");
+    await page.goto(address);
+    const daily = page.getByRole("button", {
+        name: labels.en.daily,
+        exact: true,
+    });
+    const hourly = page.getByRole("button", {
+        name: labels.en.download,
+        exact: true,
+    });
+    await expect(hourly).toBeVisible();
+    const dailyBox = (await daily.boundingBox())!;
+    const hourlyBox = (await hourly.boundingBox())!;
+    expect(hourlyBox.y).toBe(dailyBox.y);
+    const gap = hourlyBox.x - (dailyBox.x + dailyBox.width);
+    expect(gap).toBeGreaterThanOrEqual(0);
+    expect(gap).toBeLessThanOrEqual(16);
+});

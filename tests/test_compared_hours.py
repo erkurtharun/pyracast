@@ -3,6 +3,8 @@ from itertools import pairwise
 from typing import Any
 from zoneinfo import ZoneInfo
 
+import pytest
+
 from pyracast.plants.production import NativeProductionDay, NativeSlot
 
 DAY = date(2026, 12, 5)
@@ -146,6 +148,16 @@ def test_hourly_comparison_matches_meter_rows_by_instant_across_a_clock_change()
     assert len(hours) == 23
     assert [hour.start for hour in hours] == instants[:-1]
     assert all(hour.error_mwh == 0 for hour in hours)
+
+
+def test_hourly_comparison_rejects_repeated_daylight_intervals() -> None:
+    from pyracast.plants.compared_hours import compared_hours
+
+    production = NativeProductionDay(DAY, ((_at(12), _at(13)),), 4, True, (_slot(12, 13, 4),))
+    intervals = [_interval(_at(12), 5), _interval(_at(12), 6)]
+
+    with pytest.raises(ValueError, match="overlap"):
+        compared_hours(intervals, production)
 
 
 def test_hourly_average_stays_finite_when_the_total_error_is_out_of_range() -> None:

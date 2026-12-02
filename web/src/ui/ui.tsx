@@ -2,6 +2,7 @@
 import { useTranslations } from "next-intl";
 import { useEffect, useRef, type ReactNode } from "react";
 import type { Loaded } from "@/lib/api/query";
+import { MISSING } from "@/lib/format/number";
 import { deviceZone } from "@/lib/format/time";
 import { useFormat } from "@/lib/format/use-format";
 
@@ -81,12 +82,13 @@ export function Stat({
     note?: string;
 }) {
     const format = useFormat();
+    const shown = typeof value === "string" ? value : format.recorded(value);
     return (
         <div className="stat">
             <span>{label}</span>
             <strong>
-                {typeof value === "string" ? value : format.recorded(value)}
-                {unit && (
+                {shown}
+                {unit && shown !== MISSING && (
                     <>
                         {" "}
                         <small>{unit}</small>

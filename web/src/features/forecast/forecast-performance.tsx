@@ -313,7 +313,7 @@ function PerformanceResults({
                                 )}
                             </Notice>
                         )}
-                        {data.requested_days > 0 &&
+                        {notCompared > 0 &&
                             (missingReasons.size > 0 ? (
                                 <details open={data.matched_days === 0}>
                                     <summary>{unavailableDates}</summary>
@@ -334,30 +334,32 @@ function PerformanceResults({
                                 <p>{unavailableDates}</p>
                             ))}
                         <div className="toolbar">
-                            <CsvDownload
-                                label={t("download_daily")}
-                                build={() =>
-                                    performanceExport(
-                                        plant,
-                                        data,
-                                        t("file"),
-                                        exportMode,
-                                    )
-                                }
-                            />
-                            {hourlyDays.length > 0 && (
+                            <div className="button-group">
                                 <CsvDownload
-                                    label={t("download_hourly")}
+                                    label={t("download_daily")}
                                     build={() =>
-                                        hourlyPerformanceExport(
+                                        performanceExport(
                                             plant,
                                             data,
-                                            t("hourly_file"),
+                                            t("file"),
                                             exportMode,
                                         )
                                     }
                                 />
-                            )}
+                                {hourlyDays.length > 0 && (
+                                    <CsvDownload
+                                        label={t("download_hourly")}
+                                        build={() =>
+                                            hourlyPerformanceExport(
+                                                plant,
+                                                data,
+                                                t("hourly_file"),
+                                                exportMode,
+                                            )
+                                        }
+                                    />
+                                )}
+                            </div>
                         </div>
                         <HourlyComparison
                             days={hourlyDays}
@@ -416,7 +418,10 @@ function PerformanceResults({
                                                         )}
                                                     </td>
                                                     <td>
-                                                        {energy(day.error_mwh)}
+                                                        {format.signed(
+                                                            day.error_mwh,
+                                                            2,
+                                                        )}
                                                     </td>
                                                 </tr>
                                             ))}
