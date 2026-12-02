@@ -11,6 +11,7 @@ from django.utils import timezone
 
 from pyracast.background.deadlines import LEASE
 from pyracast.forecast_method.contract import Member
+from pyracast.forecasts.models import CollectionSchedule
 from pyracast.hosted_weather.models import HostedRun
 from pyracast.irradiance import local_day_bounds
 from pyracast.method_forecasts import issue, runtime
@@ -20,8 +21,9 @@ from pyracast.method_forecasts.inputs import Prepared, WeatherSite, prepare
 from pyracast.method_forecasts.models import MethodSlotJob
 from pyracast.openmeteo.access import Mode, configured_access
 from pyracast.plants.forecast_archive import forecast_cutoff
-from pyracast.plants.models import MethodIssue
+from pyracast.plants.models import MethodIssue, Plant
 from tests.support.concurrency import committed_elsewhere
+from tests.support.domain import System
 from tests.support.hosted_weather import recorded_history
 from tests.support.method_issues import (
     SLOT,
@@ -30,6 +32,7 @@ from tests.support.method_issues import (
     neutral_plant,
     pending_slot,
     recorded_access,
+    scheduled_neutral_plant,
     weather_transport,
 )
 
@@ -40,6 +43,15 @@ HOUR = timedelta(hours=1)
 EARLY = SLOT - HOUR
 TODAY = SLOT.date()
 MIDNIGHT = datetime.combine(TODAY, time.min, UTC)
+
+
+@pytest.fixture
+def scheduled_plant(monkeypatch: pytest.MonkeyPatch) -> tuple[System, Plant]:
+    system, plant = neutral_plant(monkeypatch)
+    CollectionSchedule.objects.create(
+        region=system.region, times=["08:50", "09:50"], effective_from=EARLY
+    )
+    return system, plant
 
 
 def aifs_gate(slot: datetime) -> datetime:
@@ -100,11 +112,12 @@ def saved_columns(row: MethodIssue) -> dict[str, object]:
 def test_each_update_issues_three_days_from_two_computations(
     monkeypatch: pytest.MonkeyPatch,
     settings: LazySettings,
+    scheduled_plant: tuple[System, Plant],
     slot: datetime,
     zone: str,
     hours: int,
 ) -> None:
-    system, plant = neutral_plant(monkeypatch)
+    system, plant = scheduled_plant
     system.region.timezone = system.binding.timezone = zone
     system.region.save(update_fields=("timezone",))
     system.binding.save(update_fields=("timezone",))
@@ -150,7 +163,7 @@ def test_each_update_issues_three_days_from_two_computations(
 def test_tomorrows_rows_commit_while_the_job_still_owns_its_lease(
     monkeypatch: pytest.MonkeyPatch, settings: LazySettings, lose_lease: bool
 ) -> None:
-    system, plant = neutral_plant(monkeypatch)
+    system, plant = scheduled_neutral_plant(monkeypatch)
     enroll(system, plant, monkeypatch)
     recorded_access(monkeypatch, settings)
     weather_transport(monkeypatch)
@@ -186,7 +199,7 @@ def test_tomorrows_rows_commit_while_the_job_still_owns_its_lease(
 def test_the_same_day_fallback_preserves_every_day_ahead_value(
     monkeypatch: pytest.MonkeyPatch, settings: LazySettings, fallback_status: int | None
 ) -> None:
-    system, plant = neutral_plant(monkeypatch)
+    system, plant = scheduled_neutral_plant(monkeypatch)
     facts = enroll(system, plant, monkeypatch)
     recorded_access(monkeypatch, settings)
     fake_version(monkeypatch)
@@ -225,9 +238,9 @@ def test_the_same_day_fallback_preserves_every_day_ahead_value(
 
 
 def test_an_extra_run_for_the_earlier_slot_does_not_change_the_later_day_ahead_inputs(
-    monkeypatch: pytest.MonkeyPatch, settings: LazySettings
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings, scheduled_plant: tuple[System, Plant]
 ) -> None:
-    system, plant = neutral_plant(monkeypatch)
+    system, plant = scheduled_plant
     facts = enroll(system, plant, monkeypatch)
     recorded_access(monkeypatch, settings)
     calls = fake_version(monkeypatch)
@@ -279,12 +292,13 @@ def test_an_extra_run_for_the_earlier_slot_does_not_change_the_later_day_ahead_i
 def test_a_failed_same_day_stage_preserves_the_day_ahead_issue(
     monkeypatch: pytest.MonkeyPatch,
     settings: LazySettings,
+    scheduled_plant: tuple[System, Plant],
     slot: datetime,
     failure: Literal[
         "provider", "requests", "reserve", "reserve_after_fetch", "prepare", "method", "unexpected"
     ],
 ) -> None:
-    system, plant = neutral_plant(monkeypatch)
+    system, plant = scheduled_plant
     facts = enroll(system, plant, monkeypatch)
     recorded_access(monkeypatch, settings)
     monkeypatch.setattr(timezone, "now", lambda: slot)
@@ -377,7 +391,7 @@ def test_a_failed_same_day_stage_preserves_the_day_ahead_issue(
 def test_redelivery_completes_only_the_missing_day(
     monkeypatch: pytest.MonkeyPatch, settings: LazySettings, attempts: int, access: bool
 ) -> None:
-    system, plant = neutral_plant(monkeypatch)
+    system, plant = scheduled_neutral_plant(monkeypatch)
     enroll(system, plant, monkeypatch)
     recorded_access(monkeypatch, settings)
     requests = weather_transport(monkeypatch)
@@ -433,6 +447,9 @@ def test_redelivery_uses_the_original_site_and_dates_after_a_location_change(
     attempts: int,
 ) -> None:
     system, plant = neutral_plant(monkeypatch)
+    CollectionSchedule.objects.create(
+        region=system.region, times=["00:50", "23:50"], effective_from=EARLY
+    )
     enroll(system, plant, monkeypatch)
     recorded_access(monkeypatch, settings)
     weather_transport(monkeypatch)
@@ -488,7 +505,7 @@ def test_redelivery_uses_the_original_site_and_dates_after_a_location_change(
 def test_redelivery_keeps_the_day_ahead_provider_refusal_and_held_fallback(
     monkeypatch: pytest.MonkeyPatch, settings: LazySettings, attempts: int
 ) -> None:
-    system, plant = neutral_plant(monkeypatch)
+    system, plant = scheduled_neutral_plant(monkeypatch)
     enroll(system, plant, monkeypatch)
     recorded_access(monkeypatch, settings)
     monkeypatch.setattr(timezone, "now", lambda: SLOT)
@@ -549,7 +566,7 @@ def test_redelivery_keeps_the_day_ahead_provider_refusal_and_held_fallback(
 def test_a_slot_with_its_same_day_issue_already_saved_only_finishes_the_job(
     monkeypatch: pytest.MonkeyPatch, settings: LazySettings
 ) -> None:
-    system, plant = neutral_plant(monkeypatch)
+    system, plant = scheduled_neutral_plant(monkeypatch)
     enroll(system, plant, monkeypatch)
     recorded_access(monkeypatch, settings)
     requests = weather_transport(monkeypatch)
@@ -575,7 +592,7 @@ def test_a_slot_with_its_same_day_issue_already_saved_only_finishes_the_job(
 def test_a_day_ahead_retry_publishes_all_three_days_when_it_succeeds(
     monkeypatch: pytest.MonkeyPatch, settings: LazySettings
 ) -> None:
-    system, plant = neutral_plant(monkeypatch)
+    system, plant = scheduled_neutral_plant(monkeypatch)
     enroll(system, plant, monkeypatch)
     recorded_access(monkeypatch, settings)
     calls = fake_version(monkeypatch)

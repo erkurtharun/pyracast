@@ -93,7 +93,7 @@ def test_forecasts_issue_at_both_update_times_during_provider_faults(
             MethodIssue.objects.filter(plant=plant, slot_at=slot)
             .order_by("target_date")
             .values_list("target_date", "status")
-        ) == [(slot.date() + timedelta(days=day), "issued") for day in (1, 2)]
+        ) == [(slot.date() + timedelta(days=day), "issued") for day in range(3)]
 
 
 @pytest.mark.parametrize(

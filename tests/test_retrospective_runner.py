@@ -923,7 +923,7 @@ def test_live_forecasts_still_publish_while_a_past_day_unit_is_running(
     broker = StubBroker()
     actor = register_actors(broker)["issue_method_forecast"]
 
-    assert dispatch_method_issues(actor).published == 1
+    assert dispatch_method_issues(actor, now=NOW).published == 1
     assert queued(broker, "method") == [job.pk]
 
 

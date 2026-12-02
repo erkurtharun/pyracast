@@ -156,6 +156,7 @@ def test_dispatcher_orders_the_forecast_and_email_phases_before_provider_collect
         "calibration",
         "retention",
         "metering",
+        "retrospective",
     )
 
 
