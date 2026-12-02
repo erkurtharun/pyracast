@@ -21,7 +21,7 @@ credentials or live calls.
 | `api` | Django and DRF behind one HTTP origin, with the operator console at `/admin/` |
 | `web` | Next.js server for the public site and the customer application |
 | `dispatcher` | One loop that creates due job rows in PostgreSQL and publishes them to RabbitMQ |
-| `worker` | Dramatiq consumer of the `default`, `calibration` and `epias` queues |
+| `worker` | Dramatiq consumer of the `default`, `calibration`, `epias`, `method` and `retrospective` queues |
 | `notifications` | Dramatiq consumer of the `notifications` queue (reminders and account mail) |
 | `migrate` | Release command that applies migrations under its own database role |
 

@@ -480,6 +480,9 @@ msgstr "Sayaç verileri"
 msgid "Shadow forecasts"
 msgstr "Gölge tahminler"
 
+msgid "Past-day calculation"
+msgstr "Geriye dönük hesap"
+
 msgid "Missed forecast email send times"
 msgstr "Kaçırılan tahmin e-postası gönderim saatleri"
 

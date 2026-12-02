@@ -40,9 +40,12 @@ from tests.support.kinds import stub_actors
 from tests.support.rabbitmq import FakeRabbitmq, install_fake_rabbitmq
 
 
-def test_the_shared_worker_consumes_shadow_forecast_jobs() -> None:
+def test_the_shared_worker_consumes_live_and_past_day_forecast_jobs() -> None:
     assert "method" in WORKER_QUEUES
-    assert register_actors(StubBroker())["issue_method_forecast"].queue_name == "method"
+    actors = register_actors(StubBroker())
+    assert actors["issue_method_forecast"].queue_name == "method"
+    assert "retrospective" in WORKER_QUEUES
+    assert actors["compute_retrospective_unit"].queue_name == "retrospective"
 
 
 def test_the_worker_arms_each_actor_time_limit(monkeypatch: pytest.MonkeyPatch) -> None:

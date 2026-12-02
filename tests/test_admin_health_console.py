@@ -41,6 +41,7 @@ from tests.support.rabbitmq import install_fake_rabbitmq
 
 pytestmark = pytest.mark.django_db(transaction=True)
 TURKISH = {
+    "Past-day calculation": "Geriye dönük hesap",
     "Calibration runs": "Kalibrasyon çal\u0131şmalar\u0131",
     "Failed calibrations": "Başar\u0131s\u0131z kalibrasyonlar",
     "Workers": "Arka plan işleri",
@@ -191,7 +192,9 @@ def test_the_workers_panel_shows_phase_timing_queues_and_provider_requests(
         ("notifications", 0, 0, 0),
         ("epias", 0, 0, 0),
         ("method", 0, 0, 0),
+        ("retrospective", 0, 0, 0),
     ]
+    assert text(language, "Past-day calculation") in content
     assert [
         (row["plant_name"], row["today"], row["busiest_day"])
         for row in page.context["provider_requests"]
@@ -242,6 +245,7 @@ def test_a_queue_the_broker_has_not_declared_is_named_while_the_other_queues_sho
         ("notifications", 0, 0, False),
         ("epias", None, None, True),
         ("method", 0, 0, False),
+        ("retrospective", 0, 0, False),
     ]
     assert rabbitmq.attempts == 1
 

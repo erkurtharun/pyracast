@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 
 from django.db import transaction
-from django.db.models import Case, F, Q, Value, When
+from django.db.models import Case, F, Q, QuerySet, Value, When
 from django.utils import timezone
 
 from pyracast.background.claims import claim_unless_contended
@@ -346,9 +346,20 @@ def run_epias_job(
         return False
 
 
+def _open_jobs(now: datetime) -> QuerySet[EpiasCollectionJob]:
+    return EpiasCollectionJob.objects.filter(
+        Q(status__in=WAITING) | claimable(EpiasJobStatus.RUNNING, now)
+    )
+
+
+def due_epias_jobs(now: datetime) -> QuerySet[EpiasCollectionJob]:
+    return _open_jobs(now).filter(
+        Q(retry_until__isnull=True) | Q(retry_until__gt=now), available_at__lte=now
+    )
+
+
 def pending_epias_ids(now: datetime, *, limit: int = 100) -> list[int]:
-    eligible = Q(status__in=WAITING) | claimable(EpiasJobStatus.RUNNING, now)
-    EpiasCollectionJob.objects.filter(eligible, retry_until__lte=now).update(
+    _open_jobs(now).filter(retry_until__lte=now).update(
         status=EpiasJobStatus.FAILED,
         last_error=Case(
             When(last_error__in=CREDENTIAL_ERRORS, then=F("last_error")),
@@ -357,10 +368,5 @@ def pending_epias_ids(now: datetime, *, limit: int = 100) -> list[int]:
         **RELEASED,
     )
     return list(
-        EpiasCollectionJob.objects.filter(
-            eligible,
-            available_at__lte=now,
-        )
-        .order_by("available_at", "pk")
-        .values_list("pk", flat=True)[:limit]
+        due_epias_jobs(now).order_by("available_at", "pk").values_list("pk", flat=True)[:limit]
     )

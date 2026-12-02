@@ -107,6 +107,7 @@ class RetrospectiveUnit(models.Model):
     lease_expires_at = models.DateTimeField(null=True)
     available_at = models.DateTimeField()
     finished_at = models.DateTimeField(null=True)
+    dispatched_at = models.DateTimeField(null=True)
 
     class Meta:
         indexes = (
@@ -119,6 +120,10 @@ class RetrospectiveUnit(models.Model):
             choices_check("status", UnitStatus),
             choices_check("outcome", UnitOutcome, blank=True),
             lease_check((UnitStatus.RUNNING,)),
+            models.CheckConstraint(
+                condition=Q(dispatched_at__isnull=True) | ~Q(status=UnitStatus.DONE),
+                name="%(class)s_dispatch_chk",
+            ),
             models.CheckConstraint(
                 condition=(Q(status=UnitStatus.DONE, finished_at__isnull=False) & ~Q(outcome=""))
                 | (~Q(status=UnitStatus.DONE) & Q(finished_at__isnull=True, outcome="")),

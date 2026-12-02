@@ -7,6 +7,7 @@ from django.db import OperationalError, connection
 from django.utils import timezone
 
 from pyracast.forecast_method.contract import Member, PlantFacts, Site
+from pyracast.forecasts.models import CollectionJob
 from pyracast.irradiance import local_day_bounds
 from pyracast.method_forecasts import issue
 from pyracast.method_forecasts.inputs import WeatherSite, dated_facts, prepare
@@ -48,6 +49,7 @@ pytestmark = pytest.mark.django_db(transaction=True)
 def start(system: System, facts: PlantMethodFacts, *times: str) -> RetrospectiveRequest:
     from pyracast.method_forecasts.retrospective import start_retrospective
 
+    CollectionJob.objects.filter(binding=system.binding).update(status="succeeded")
     return start_retrospective(
         system.admin,
         system.region.pk,
@@ -184,6 +186,7 @@ def test_a_stored_issue_uses_first_daylight_at_the_site_in_force_at_delivery(
     assert historical is not None
     system.binding.refresh_from_db()
     binding = replacement_binding(system, approved_at=NOW)
+    CollectionJob.objects.filter(binding=binding).update(status="succeeded")
     system.binding.latitude = 34.05
     system.binding.longitude = -118.24
     system.binding.timezone = "America/Los_Angeles"

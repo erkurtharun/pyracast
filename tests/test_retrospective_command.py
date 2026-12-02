@@ -8,6 +8,7 @@ from django.conf import LazySettings
 from django.core.management import call_command
 from django.core.management.base import CommandError
 
+from pyracast.forecasts.models import CollectionJob
 from pyracast.hosted_weather.models import HostedRun
 from pyracast.plants.models import MethodIssue, PlantMethodFacts
 from tests.support.method_issues import fake_version, recorded_access
@@ -46,6 +47,7 @@ def test_trial_computes_the_same_retrospective_day_without_storing_any_rows(
     from pyracast.method_forecasts.retrospective_runtime import deliver_retrospective_unit
 
     system, plant, facts = retrospective_plant(monkeypatch)
+    CollectionJob.objects.filter(binding=system.binding).update(status="succeeded")
     recorded_access(monkeypatch, settings)
     fake_version(monkeypatch)
     run = held_run(SLOT.replace(hour=0, minute=0), fetched_at=NOW)
@@ -104,6 +106,7 @@ def test_stored_lines_preserve_digests_and_include_a_refused_and_an_untouched_up
     from pyracast.method_forecasts.retrospective_runtime import deliver_retrospective_unit
 
     system, plant, facts = retrospective_plant(monkeypatch)
+    CollectionJob.objects.filter(binding=system.binding).update(status="succeeded")
     recorded_access(monkeypatch, settings)
     fake_version(monkeypatch)
     request = start_retrospective(
