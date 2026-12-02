@@ -43,7 +43,7 @@ def weather_issue(
     )
 
 
-def recent_forecast(system: System) -> ForecastSnapshot:
+def recent_forecast(system: System, at: datetime = NOW) -> ForecastSnapshot:
     job = CollectionJob.objects.get(binding=system.binding)
     job.status = "succeeded"
     job.save(update_fields=("status",))
@@ -53,10 +53,10 @@ def recent_forecast(system: System) -> ForecastSnapshot:
         raw_payload={},
         normalized_intervals=[],
         source_kind="forecast",
-        collected_at=NOW,
-        available_at=NOW,
+        collected_at=at,
+        available_at=at,
     )
-    ForecastResult.objects.create(snapshot=snapshot, payload={}, published_at=NOW)
+    ForecastResult.objects.create(snapshot=snapshot, payload={}, published_at=at)
     return snapshot
 
 

@@ -11,6 +11,9 @@ from tests.support.delivery_health import NOW
 
 COUNTERS = [
     ("invalid_reminder_recipients", "action", "plants"),
+    ("tomorrow_missing", "action", "plants"),
+    ("morning_weather_late", "review", "plants"),
+    ("weather_grid_cell_changed", "review", "plants"),
     ("unvalidated_provider_credentials", "action", "plants"),
     ("blocked_provider_credentials", "action", "plants"),
     ("weather_key_refused", "action", "plants"),

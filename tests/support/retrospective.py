@@ -36,6 +36,8 @@ def held_run(
     fetched_at: datetime,
     member: Member = Member.ICON_GLOBAL,
     fixed: bool = False,
+    cell_latitude: float = 39,
+    elevation_m: float = 1000,
 ) -> HostedRun:
     count = 24 if fixed else 72
     return HostedRun.objects.create(
@@ -47,9 +49,9 @@ def held_run(
         latitude=39,
         longitude=35,
         mode="paid",
-        cell_latitude=39,
+        cell_latitude=cell_latitude,
         cell_longitude=35,
-        elevation_m=1000,
+        elevation_m=elevation_m,
         ghi=[400.0] * count,
         dni=[500.0] * count,
         dhi=[100.0] * count,
@@ -70,6 +72,7 @@ def held_issue(
     inputs: dict[str, object] | None = None,
     issued_at: datetime = NOW,
     cutoff_at: datetime | None = None,
+    reference_at: datetime | None = None,
 ) -> MethodIssue:
     return MethodIssue.objects.create(
         plant=facts.plant,
@@ -77,7 +80,7 @@ def held_issue(
         facts=facts,
         version=VERSION,
         slot_at=slot,
-        reference_at=slot,
+        reference_at=reference_at if reference_at is not None else slot,
         target_date=day,
         cutoff_at=cutoff_at if cutoff_at is not None else slot + timedelta(days=1),
         issued_at=issued_at,
