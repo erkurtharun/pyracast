@@ -398,6 +398,7 @@ export type ReminderOptions = {
     enabled?: boolean;
     deliveries?: DeliveryFixture[];
     times?: string[];
+    forecastUpdates?: { times: string[]; editable: boolean } | null;
     members?: (string | ReminderPerson)[];
     includeMembers?: boolean;
     viewer?: (method: string) => boolean;
@@ -666,13 +667,17 @@ function reminderAnswer(
         deliveries,
         administrator,
         requested,
+        forecastUpdates = { times: ["16:00"], editable: true },
     }: {
         limit: number;
         deliveries: DeliveryFixture[];
         administrator: boolean;
         requested: Schemas["LanguageEnum"];
+        forecastUpdates?: ReminderOptions["forecastUpdates"];
     },
-): ReminderAnswer {
+): ReminderAnswer & {
+    forecast_updates: NonNullable<ReminderOptions["forecastUpdates"]> | null;
+} {
     const found = read(persons);
     const sent = effective(store.include, store.rows, found);
     const placed = new Map(
@@ -694,6 +699,7 @@ function reminderAnswer(
                 ? "sending"
                 : "no_recipients",
         times: store.times,
+        forecast_updates: forecastUpdates,
         language: store.saved ? store.language : requested,
         include_workspace_members: store.include,
         hide_recipients: store.hide && store.saved,
@@ -1144,6 +1150,7 @@ export async function reminderApi(page: Page, options: ReminderOptions = {}) {
             deliveries,
             administrator: !viewer(route.request().method()),
             requested: requestLanguage(route),
+            forecastUpdates: options.forecastUpdates,
         });
         return options.state ? { ...found, state: options.state } : found;
     };

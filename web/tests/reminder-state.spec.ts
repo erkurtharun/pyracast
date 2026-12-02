@@ -122,6 +122,7 @@ async function reminders(
                 workspace_member_count: 0,
                 recipient_limit_exceeded: false,
                 times: ["08:00"],
+                forecast_updates: { times: ["16:00"], editable: true },
                 daily_reminder_limit: 10,
                 deliveries,
             },

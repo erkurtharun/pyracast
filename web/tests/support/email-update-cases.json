@@ -1,0 +1,41 @@
+[
+    {
+        "send": "09:00",
+        "updates": ["08:50", "09:50"],
+        "day": "same",
+        "clock": "08:50"
+    },
+    {
+        "send": "10:00",
+        "updates": ["08:50", "09:50"],
+        "day": "same",
+        "clock": "09:50"
+    },
+    {
+        "send": "08:00",
+        "updates": ["08:50", "09:50"],
+        "day": "previous",
+        "clock": "09:50"
+    },
+    {
+        "send": "09:00",
+        "updates": ["16:00"],
+        "day": "previous",
+        "clock": "16:00"
+    },
+    { "send": "09:00", "updates": ["09:00"], "day": "same", "clock": "09:00" },
+    { "send": "09:00", "updates": [], "day": "none", "clock": null },
+    { "send": "00:00", "updates": ["00:00"], "day": "same", "clock": "00:00" },
+    {
+        "send": "00:00",
+        "updates": ["23:59"],
+        "day": "previous",
+        "clock": "23:59"
+    },
+    {
+        "send": "09:10",
+        "updates": ["09:50", "08:50"],
+        "day": "same",
+        "clock": "08:50"
+    }
+]
