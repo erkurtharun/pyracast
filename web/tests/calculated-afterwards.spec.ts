@@ -52,7 +52,7 @@ for (const language of ["en", "tr"] as const) {
             page,
         }) => {
             await page.setViewportSize({ width: 390, height: 844 });
-            await mockRetrospectiveForecast(page, language, role);
+            const reads = await mockRetrospectiveForecast(page, language, role);
             await page.goto(forecastPath + retrospectiveDate);
             const panel = page.locator("section.panel");
             const heading = panel.getByRole("heading", { name: words.heading });
@@ -61,6 +61,7 @@ for (const language of ["en", "tr"] as const) {
                 words.date,
                 words.basis,
             ]);
+            const basis = panel.getByText(words.basis, { exact: true });
             await expect(panel.locator(".stat")).toContainText(words.total);
             await expect(panel.locator(".stat strong")).toHaveText(
                 words.energy,
@@ -91,9 +92,15 @@ for (const language of ["en", "tr"] as const) {
             const download = panel.getByRole("button", { name: words.file });
             for (const width of [390, 1440, 320]) {
                 await page.setViewportSize({ width, height: 844 });
+                await expect(basis).toBeVisible();
                 const headingBox = await heading.boundingBox();
+                const basisBox = await basis.boundingBox();
                 const downloadBox = await download.boundingBox();
                 expect(headingBox!.x + headingBox!.width).toBeLessThanOrEqual(
+                    width,
+                );
+                expect(basisBox!.x).toBeGreaterThanOrEqual(0);
+                expect(basisBox!.x + basisBox!.width).toBeLessThanOrEqual(
                     width,
                 );
                 expect(downloadBox!.height).toBeGreaterThanOrEqual(44);
@@ -104,6 +111,9 @@ for (const language of ["en", "tr"] as const) {
                 ).toBe(width);
             }
             expect(await accessibilityViolations(page)).toEqual([]);
+            expect(
+                new Set(reads.map((query) => query.get("resolution_minutes"))),
+            ).toEqual(new Set(["60"]));
         });
     }
 }

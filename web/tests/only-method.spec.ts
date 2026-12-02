@@ -94,7 +94,7 @@ test("the former calibration address opens Forecast with the selected date", asy
 test("automatic forecast and comparison reads omit source and time parameters", async ({
     page,
 }) => {
-    await mockPublishedForecast(page, "en");
+    const forecastReads = await mockPublishedForecast(page, "en");
     await page.route("**/plants/21/performance/**", (route) =>
         route.fulfill({ json: methodComparison() }),
     );
@@ -108,7 +108,7 @@ test("automatic forecast and comparison reads omit source and time parameters", 
         const url = new URL(request.url());
         if (url.pathname.startsWith("/api/")) urls.push(url);
     });
-    await page.goto(`${forecastPath}?date=${methodDate}`);
+    await page.goto(`${forecastPath}?date=${methodDate}&resolution_minutes=30`);
     for (const date of [methodDate, "2026-11-10", "2026-11-09"]) {
         await page.getByLabel("Forecast date").fill(date);
         await expect
@@ -126,6 +126,9 @@ test("automatic forecast and comparison reads omit source and time parameters", 
     await expect(
         page.locator("section.panel h2, section.panel .empty"),
     ).toBeVisible();
+    expect(
+        new Set(forecastReads.map((query) => query.get("resolution_minutes"))),
+    ).toEqual(new Set(["60"]));
     await page.goto(comparisonPath);
     await expect(page.getByRole("table")).toBeVisible();
     const range = page.waitForRequest(

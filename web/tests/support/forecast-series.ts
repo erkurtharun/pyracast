@@ -113,6 +113,28 @@ export function retrospectiveForecast(
     };
 }
 
+// The Forecast page reads hourly figures only; without the parameter the API answers in half hours.
+export async function routeHourlyForecast(
+    page: Page,
+    respond: (query: URLSearchParams) => unknown,
+) {
+    const requests: URLSearchParams[] = [];
+    await page.route("**/plants/21/forecast/**", (route) => {
+        const query = new URL(route.request().url()).searchParams;
+        requests.push(query);
+        return query.get("resolution_minutes") === "60"
+            ? route.fulfill({ json: respond(query) })
+            : route.fulfill({
+                  status: 400,
+                  json: {
+                      code: "invalid_request",
+                      message: "The Forecast page reads hourly figures only.",
+                  },
+              });
+    });
+    return requests;
+}
+
 export async function mockRetrospectiveForecast(
     page: Page,
     language: "en" | "tr",
@@ -130,16 +152,11 @@ export async function mockRetrospectiveForecast(
             json: paged([tenantRow({ id: 1, name: "Sunfield Energy", role })]),
         }),
     );
-    await page.route("**/plants/21/forecast/**", (route) => {
-        const query = new URL(route.request().url()).searchParams;
-        const resolution = query.get("resolution_minutes") === "30" ? 30 : 60;
+    return routeHourlyForecast(page, (query) => {
         const date = query.get("date") ?? retrospectiveDate;
-        return route.fulfill({
-            json:
-                query.get("selection_mode") === "best"
-                    ? missingForecast(date)
-                    : retrospectiveForecast(date, resolution, powers),
-        });
+        return query.get("selection_mode") === "best"
+            ? missingForecast(date)
+            : retrospectiveForecast(date, 60, powers);
     });
 }
 
@@ -150,17 +167,7 @@ export async function mockPublishedForecast(page: Page, language: "en" | "tr") {
             json: { ...sessionIdentity(account.current), language },
         }),
     );
-    await page.route("**/plants/21/forecast/**", (route) =>
-        route.fulfill({
-            json: publishedForecast(
-                new URL(route.request().url()).searchParams.get(
-                    "resolution_minutes",
-                ) === "30"
-                    ? 30
-                    : 60,
-            ),
-        }),
-    );
+    return routeHourlyForecast(page, () => publishedForecast(60));
 }
 
 export function methodComparison() {
