@@ -58,6 +58,60 @@ def test_one_ci_result_job_judges_every_other_ci_job_but_the_record_and_the_stop
     }
 
 
+def test_the_result_requires_every_job_named_by_the_workflow() -> None:
+    jobs = ci_jobs()
+    stops = {identifier for identifier in jobs if identifier.startswith("stop_after_")}
+    required = set(jobs) - {"ci_result", "pr_tested"} - stops
+
+    assert set(jobs["ci_result"]["needs"]) == required
+    assert getattr(ci_result, "REQUIRED", frozenset()) == required
+    watched = [jobs[identifier]["needs"] for identifier in stops]
+    assert sorted(watched) == sorted(required | {"ci_result", "pr_tested"})
+
+
+def test_test_parts_share_the_matrix_count_and_close_their_own_coverage() -> None:
+    jobs = ci_jobs()
+    part = "${{ matrix.part }}"
+    count = "${{ strategy.job-total }}"
+    split = f"{part}/{count}"
+    for name, prefix, size in (
+        ("python_tests", "Python tests", 5),
+        ("web_tests", "Web tests", 3),
+    ):
+        assert name in jobs
+        job = jobs[name]
+        assert job["strategy"]["matrix"] == {"part": list(range(1, size + 1))}
+        assert job["strategy"].get("fail-fast", True)
+        assert job["name"] == f"{prefix} ({split})"
+        assert split in commands(job)
+    assert f"--tests-only --shard {split}" in commands(jobs["python_tests"])
+    assert "--static-only" not in commands(jobs["python_tests"])
+    for fragment, only in (
+        ("--static-only", "static"),
+        ("--collect-tests", "static"),
+        ("uv build --no-sources", "static"),
+        ("--combine-shards", "python_coverage"),
+        ("npm run test:coverage:merge", "web_coverage"),
+    ):
+        assert {name for name, job in jobs.items() if fragment in commands(job)} == {only}
+    assert set(jobs["sonar"]["needs"]) == {"python_coverage", "web_coverage"}
+    for name in ("audit", "python_coverage", "duplicate_tree"):
+        assert jobs[name]["runs-on"] == "ubuntu-slim"
+
+
+def test_codeql_runs_for_ready_pull_requests_and_skips_drafts() -> None:
+    document = workflow("codeql.yml")
+
+    assert document[True]["pull_request"]["types"] == [
+        "opened",
+        "synchronize",
+        "reopened",
+        "ready_for_review",
+        "converted_to_draft",
+    ]
+    assert document["jobs"]["analyze"]["if"] == "${{ !github.event.pull_request.draft }}"
+
+
 def test_the_release_waits_for_the_ci_result_job_alone() -> None:
     authorize = release_jobs()["authorize"]
 

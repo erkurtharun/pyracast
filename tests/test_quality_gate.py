@@ -3,6 +3,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -303,3 +304,62 @@ def test_gate_fails_when_web_dependencies_exist_without_npm(
 
     assert commands == []
     assert "npm is missing" in capsys.readouterr().err
+
+
+def test_changed_coverage_requires_a_test_selection(capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit) as stopped:
+        check.main(["--changed-coverage"])
+
+    assert stopped.value.code == 2
+    assert "--changed-coverage requires pytest arguments after --" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("report_status", [0, 2])
+def test_changed_coverage_checks_selected_tests_and_reports_only_changed_source(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, report_status: int
+) -> None:
+    (tmp_path / "pyproject.toml").write_text(
+        '[tool.coverage.run]\nbranch = true\nsource = ["src"]\n'
+        "[tool.coverage.report]\nfail_under = 100\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src/changed.py").write_text("value = 1\n", encoding="utf-8")
+    (tmp_path / "src/untouched.py").write_text("value = 2\n", encoding="utf-8")
+    (tmp_path / "notes.py").write_text("value = 4\n", encoding="utf-8")
+    monkeypatch.setattr(check, "__file__", str(tmp_path / "scripts/check.py"))
+    commands: list[list[str]] = []
+
+    def repository(command: Sequence[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+        args = list(command)
+        if "merge-base" in args:
+            assert args[-2:] == ["HEAD", "main"]
+            return subprocess.CompletedProcess(command, 0, "e" * 40 + "\n")
+        if "diff" in args:
+            assert "e" * 40 in args
+            return subprocess.CompletedProcess(command, 0, "src/changed.py\0")
+        assert "ls-files" in args
+        return subprocess.CompletedProcess(command, 0, "notes.py\0")
+
+    def record(stages: list[check.Stage], root: Path, environment: dict[str, str]) -> int:
+        assert root == tmp_path
+        commands.extend(command for _, command in stages)
+        return (
+            report_status
+            if any(command[2:4] == ["coverage", "report"] for _, command in stages)
+            else 0
+        )
+
+    monkeypatch.setattr(subprocess, "run", repository)
+    monkeypatch.setattr(check, "run_stages", record)
+
+    assert check.main(["--changed-coverage", "--", "tests/test_sample.py", "-n", "0"]) == (
+        1 if report_status else 0
+    )
+    (test,) = [command for command in commands if command[1:3] == ["-m", "pytest"]]
+    assert test[-3:] == ["tests/test_sample.py", "-n", "0"]
+    (report,) = [command for command in commands if command[1:4] == ["-m", "coverage", "report"]]
+    assert report[0] == sys.executable
+    assert [option for option in report if option.startswith("--include=")] == [
+        "--include=src/changed.py"
+    ]

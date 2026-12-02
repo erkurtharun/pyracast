@@ -1117,6 +1117,71 @@ test("the report adds each side's mapped execution and keeps the baseline for wh
     });
 });
 
+const coverageIdentity = { sha: "a".repeat(40), runId: "711", buildId: "48" };
+
+test("a test part records coverage below the floor without judging it", async () => {
+    await inCheckout(
+        {
+            ...authored,
+            "coverage-floor.json": '{"lines":100,"branches":0,"functions":0}',
+        },
+        async (web) => {
+            await ingestServerSnapshot(serverBuild(web));
+            await addBrowserCoverage([sharedScript()]);
+            const part = { ...coverageIdentity, index: 1, count: 3 };
+            await quietly(() => new CoverageReporter(part).onEnd());
+            expect(existsSync("coverage/part.json")).toBe(true);
+            expect(existsSync("coverage/lcov.info")).toBe(false);
+        },
+    );
+});
+
+test("only the whole suite's browser and server coverage is judged at the floor", async () => {
+    await inCheckout(
+        {
+            "src/lib/shared.ts": authored["src/lib/shared.ts"],
+            "src/app/layout.tsx": authored["src/app/layout.tsx"],
+            "coverage-floor.json": '{"lines":100,"branches":0,"functions":0}',
+        },
+        async (web) => {
+            await ingestServerSnapshot(serverBuild(web));
+            await addBrowserCoverage([sharedScript()]);
+            const browser = await scriptRecords(browserCoverage());
+            const server = await scriptRecords(serverCoverage());
+            const { finalizeCoverage, mergeEvidence } =
+                await import("../testing/merge-coverage");
+            const parts = [
+                { browser, server: {} },
+                { browser: {}, server },
+                { browser, server: {} },
+            ].map((records, index) => ({
+                ...records,
+                identity: { ...coverageIdentity, index: index + 1, count: 3 },
+                uncountedScripts: [],
+            }));
+
+            await finalizeCoverage(mergeEvidence(parts, coverageIdentity));
+            expect(
+                coverageFigures(readFileSync("coverage/lcov.info", "utf8"))
+                    .lines,
+            ).toBe(100);
+
+            const sharedOnly = Object.fromEntries(
+                Object.entries(server).filter(([source]) =>
+                    source.endsWith("/shared.ts"),
+                ),
+            );
+            const incomplete = parts.map((part) => ({
+                ...part,
+                server: part.identity.index === 2 ? sharedOnly : {},
+            }));
+            await expect(
+                finalizeCoverage(mergeEvidence(incomplete, coverageIdentity)),
+            ).rejects.toThrow("Frontend coverage fell");
+        },
+    );
+});
+
 const consolePath = "src/pyracast/regions/static/pyracast";
 const sampleKey = `${consolePath}/admin-sample.js`;
 const sampleText = "globalThis.sample = 1;\n";

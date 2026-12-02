@@ -157,3 +157,60 @@ def test_a_pull_request_that_is_not_a_draft_is_judged_by_its_jobs(draft: str) ->
 def test_main_refuses_needs_it_cannot_read(value: str) -> None:
     with pytest.raises(ValueError, match="needs"):
         ci_result.main({"NEEDS": value})
+
+
+def part_job_results() -> dict[str, dict[str, object]]:
+    return {
+        name: dict(PASSED)
+        for name in (
+            "merge_proof",
+            "deployment",
+            "duplicate_tree",
+            "static",
+            "python_tests",
+            "python_coverage",
+            "web_tests",
+            "web_coverage",
+            "browser_scenarios",
+            "web_production",
+            "scientific",
+            "audit",
+            "sonar",
+        )
+    }
+
+
+@pytest.mark.parametrize("unexpected", [False, True], ids=["missing", "extra"])
+def test_the_aggregate_requires_the_exact_job_list(
+    capsys: pytest.CaptureFixture[str], unexpected: bool
+) -> None:
+    jobs = part_job_results()
+    if unexpected:
+        name = "unrecognized"
+        jobs[name] = dict(PASSED)
+    else:
+        name = "audit"
+        del jobs[name]
+
+    assert ci_result.main({"NEEDS": json.dumps(jobs), "GITHUB_EVENT_NAME": "pull_request"}) == 1
+    assert name in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    ("job", "event", "proof", "expected"),
+    [
+        ("python_tests", "pull_request", "true", 1),
+        ("python_tests", "push", "false", 1),
+        ("python_tests", "push", "true", 0),
+        ("duplicate_tree", "pull_request", "false", 1),
+        ("duplicate_tree", "push", "false", 0),
+    ],
+)
+def test_only_the_event_and_proof_allow_a_required_job_to_skip(
+    job: str, event: str, proof: str, expected: int
+) -> None:
+    jobs = part_job_results()
+    jobs["merge_proof"]["outputs"] = {"proven": proof}
+    jobs[job]["result"] = "skipped"
+
+    assert ci_result.main({"NEEDS": json.dumps(jobs), "GITHUB_EVENT_NAME": event}) == expected

@@ -596,6 +596,93 @@ def test_a_squash_merge_whose_pull_request_run_passed_on_the_same_tree_is_proven
     assert merge_proof(proof_facts(), commit_of_main(), MAIN) == PROVEN
 
 
+PARTED_SUITES = ("Python tests", "Web tests")
+CLOSING_JOBS = ("Python coverage and test inventory", "Web coverage and test inventory")
+DUPLICATE_TREE = "Find another run of this tree"
+STATIC_AND_SCENARIOS = ("Static checks and builds", "Browser scenarios (ubuntu-latest)")
+
+
+def test_proof_accepts_each_successful_part_of_a_pull_request_run() -> None:
+    jobs = [
+        pull_request_job(name, "success")
+        for name in (
+            IMAGE_JOB,
+            "Scientific (ubuntu-latest)",
+            "Web production build (ubuntu-latest)",
+            "Dependency audit",
+            SONAR,
+            "CI result",
+            RECORD,
+            *STATIC_AND_SCENARIOS,
+            *CLOSING_JOBS,
+            DUPLICATE_TREE,
+        )
+    ]
+    jobs.extend(
+        pull_request_job(f"{suite} ({part}/2)", "success")
+        for suite in PARTED_SUITES
+        for part in (1, 2)
+    )
+    initial = proof_facts(tested_jobs=jobs)
+    assert merge_proof(initial, commit_of_main(), MAIN) == PROVEN
+
+    kept_name, rerun_name = (f"{PARTED_SUITES[0]} ({part}/2)" for part in (1, 2))
+    for job in jobs:
+        if job["name"] == kept_name:
+            job.update(started_at=PULL_RUN_CREATED, completed_at=RECORD_STARTED)
+        if job["name"] == rerun_name:
+            job.update(started_at=RECORD_STARTED, completed_at=RECORDED)
+    rerun = proof_facts(
+        tested={"run_attempt": 2, "run_started_at": RECORD_STARTED},
+        tested_jobs=jobs,
+        evidence=[evidence_artifact(), evidence_artifact(attempt=2)],
+    )
+    assert merge_proof(rerun, commit_of_main(), MAIN) == PROVEN
+
+    skipped = [
+        image_job(2),
+        pull_request_job("CI result", "success"),
+        *(
+            pull_request_job(name, "skipped")
+            for name in (
+                "Scientific (ubuntu-latest)",
+                *STATIC_AND_SCENARIOS,
+                *CLOSING_JOBS,
+                *PARTED_SUITES,
+            )
+        ),
+    ]
+    assert decide(proven_run(proof=rerun, jobs=skipped)) == authorized(proof=PROVEN)
+
+
+@pytest.mark.parametrize(
+    "defect", ["missing", "doubled", "failed", "mixed count", *CLOSING_JOBS, DUPLICATE_TREE]
+)
+def test_proof_requires_each_part_and_each_closing_job(defect: str) -> None:
+    jobs = {job["name"]: job for job in jobs_with(SONAR, "success")} | {
+        name: pull_request_job(name, "success")
+        for name in (
+            *STATIC_AND_SCENARIOS,
+            *CLOSING_JOBS,
+            DUPLICATE_TREE,
+            *(f"{suite} ({part}/2)" for suite in PARTED_SUITES for part in (1, 2)),
+        )
+    }
+    name = f"{PARTED_SUITES[0]} (2/2)"
+    extra = []
+    if defect == "doubled":
+        extra.append(jobs[name])
+    elif defect == "failed":
+        jobs[name]["conclusion"] = "failure"
+    elif defect == "mixed count":
+        del jobs[name]
+        extra.append(pull_request_job(f"{PARTED_SUITES[0]} (2/3)", "success"))
+    else:
+        del jobs[name if defect == "missing" else defect]
+
+    unproven(proof_facts(tested_jobs=[*jobs.values(), *extra]), "every job")
+
+
 def test_the_pull_request_run_may_skip_the_first_job_of_a_push_and_sonar_while_sonar_is_off() -> (
     None
 ):

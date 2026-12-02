@@ -143,6 +143,46 @@ def test_no_consumer_derives_an_artifact_from_the_run_attempt() -> None:
             assert "github.run_attempt" not in str(job), identifier
 
 
+def test_only_the_closing_jobs_read_numbered_evidence_uploaded_by_successful_parts() -> None:
+    jobs = ci_jobs()
+    patterns = {}
+    for name, job in jobs.items():
+        for download in downloads(job):
+            if pattern := download["with"].get("pattern"):
+                assert name not in patterns
+                patterns[name] = pattern
+                assert not download["with"].get("merge-multiple")
+                assert download["with"]["digest-mismatch"] == "error"
+    assert patterns == {"python_coverage": "python-part-*", "web_coverage": "web-part-*"}
+
+    for suite in ("python", "web"):
+        job = jobs[f"{suite}_tests"]
+        (evidence,) = [
+            candidate
+            for candidate in job["steps"]
+            if uses(candidate, UPLOAD) and candidate["with"]["name"].startswith(f"{suite}-part-")
+        ]
+        assert evidence.get("if", "success()") in {"success()", "${{ success() }}"}
+        assert (
+            evidence["with"]["name"]
+            == f"{suite}-part-${{{{ matrix.part }}}}-${{{{ github.run_attempt }}}}"
+        )
+        assert evidence["with"]["if-no-files-found"] == "error"
+
+
+def test_the_web_parts_and_their_merge_read_the_same_coverage_build() -> None:
+    jobs = ci_jobs()
+    users = {
+        identifier
+        for identifier, job in jobs.items()
+        for download in downloads(job)
+        if "${{ needs.static.outputs.coverage-build }}" in artifact_references(job, download)
+    }
+
+    assert users == {"web_tests", "web_coverage"}
+    upload_behind(jobs["static"], "coverage-build")
+
+
 def test_the_release_reads_the_attempt_from_the_image_artifact_name_ci_uploads() -> None:
     (upload,) = [candidate for candidate in uploads() if candidate[1] == "deployment"]
     name = (
