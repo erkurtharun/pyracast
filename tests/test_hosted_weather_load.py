@@ -587,7 +587,10 @@ def test_operator_reports_storage_failure_without_database_details(
     from pyracast.hosted_weather.plan import HistoryItem
     from pyracast.openmeteo.series import ModelSeries, Point
 
-    def fail_insert(_item: HistoryItem, _series: ModelSeries, _point: Point) -> str:
+    def fail_insert(
+        _item: HistoryItem, _series: ModelSeries, _point: Point, *, version: int = 1
+    ) -> str:
+        assert version == 1
         raise IntegrityError("Failing row contains the point 39.0, 35.0")
 
     monkeypatch.setattr(history, "store_series", fail_insert)

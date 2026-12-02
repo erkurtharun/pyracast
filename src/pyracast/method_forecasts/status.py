@@ -4,6 +4,7 @@ from dataclasses import asdict
 from datetime import date, datetime
 
 from django.core.management.base import CommandError
+from django.db.models import OuterRef, QuerySet, Subquery
 
 from pyracast.openmeteo.access import Mode
 from pyracast.plants.models import MethodIssue, MethodIssueOrigin, Plant, PlantMethodFacts
@@ -12,6 +13,20 @@ from .inputs import WeatherSite, plant_facts_from_recorded_site, prepare
 from .models import MethodSlotJob, RetrospectiveUnit, UnitStatus
 from .retrospective import Slot, issue_keys, latest_facts
 from .retrospective_runtime import compute_retrospective
+
+
+def regions_with_weather_key_refusal(
+    since: datetime, through: datetime
+) -> QuerySet[MethodIssue, int]:
+    live = MethodIssue.objects.filter(origin=MethodIssueOrigin.LIVE)
+    latest_slot = (
+        live.filter(plant_id=OuterRef("plant_id")).order_by("-slot_at").values("slot_at")[:1]
+    )
+    return live.filter(
+        slot_at=Subquery(latest_slot),
+        issued_at__range=(since, through),
+        inputs__provider_outcomes__access="provider_access_denied",
+    ).values_list("plant__region_id", flat=True)
 
 
 def _issue(row: MethodIssue) -> dict[str, object]:

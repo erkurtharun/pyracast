@@ -55,6 +55,8 @@ sequenceDiagram
    midnight of `--from` through 2026-04-04.
 3. Named runs start two days before `--from`, with a floor of 2026-04-02 UTC. Through `--until`,
    the plan includes all four models at 00:00 UTC and the two ECMWF models at 18:00 UTC.
+   The dry run and the load plan include missing rows and any named run whose newest version
+   awaits completion across its stored window.
 4. The command prints progress to stderr every 100 processed items. The JSON report includes
    mode, plant ID, pending total and counts by model and kind, held and stored counts, calls,
    refusals and the stop code or null.
@@ -62,9 +64,9 @@ sequenceDiagram
 ## Data
 
 `hosted_weather_hostedrun` stores 72 hours from a named initialization or 24 hours from a
-fixed lead at UTC midnight. Each row contains five hourly arrays, grid-cell and elevation
-provenance, request metadata without credentials, fetch time and a SHA-256 over the key and
-weather values. See
+fixed lead at UTC midnight. Each acquisition has a version starting at one. A row contains five
+hourly arrays, grid-cell and elevation provenance, request metadata without credentials, fetch
+time and a SHA-256 over the key and weather values. See
 [Open-Meteo inputs](../IRRADIANCE.md#open-meteo-inputs) for units and time labels.
 
 ## Authorization
@@ -79,9 +81,9 @@ existing collection flow.
   exceeded call budget exit 2. The release also checks the runtime credential before startup.
 - Open-Meteo HTTP 400 refusals are listed with the model, kind, first hour and safe reason.
   Processing continues. An unrecognised HTTP 400 stops the load with exit 1.
-- Transient failures get up to three attempts using the shared retry delay and the remaining
-  call budget. A third transient failure or a schema, size or unsafe response error stops the
-  load with exit 1. A rerun starts with the keys still missing.
+- An initial fetch gets up to three attempts for transient failures, using the shared retry delay
+  and the remaining call budget. A recovery fetch gets one attempt per load. An exhausted
+  transient failure or a schema, size or unsafe response error stops the load with exit 1.
 - A database failure exits 1 with `storage_failed`. Earlier inserts remain committed.
 - PostgreSQL also enforces array dimensions and lengths, point bounds, request credential
   exclusion and UTC run cycles.
@@ -90,18 +92,23 @@ existing collection flow.
 
 Run the command in the API container with `--from 2025-11-01` and the latest eligible 18:00 UTC
 initialization as `--until`. Confirm the pending count with `--dry-run`, then run the load.
-Repeat the command to confirm held rows and zero requests for the available history. Provider
-refusals remain eligible for a later attempt.
+Repeat the command to confirm the available history and check for pending recovery requests.
+Provider refusals remain eligible for a later attempt.
 
 ## Rules and invariants
 
-- The natural key is point, model, kind, first hour and mode. A paid load only uses paid rows.
+- The unique key is point, model, kind, first hour, mode and version. A paid load only uses paid
+  rows. A fixed lead has version one.
 - The point is the region location rounded to 0.01 degree. Plants in the same cell share
   history. A move within the cell keeps that history. A move out of it needs a new load.
   The old rows stay.
-- Fetches run outside a database transaction. Each row is committed in its own short
-  transaction. A concurrent insert of the same key counts as held. Concurrent loads can
-  spend duplicate requests.
+- For a named run, the loader checks the newest acquisition for missing GHI, DNI, DHI or air
+  temperature during daylight over the 72 hours at the rounded point and recorded elevation. It
+  ignores the first three stored hours for AIFS and the first hour for IFS. A run is eligible for
+  one recovery fetch if the newest version arrived before the load started and less than 24 hours
+  after initialization. A successful fetch appends a version even if the values match the prior row.
+- Fetches run outside a database transaction. Each row is committed in its own short transaction.
+  A concurrent insert of the same version counts as held. Concurrent loads can spend duplicate requests.
 - PostgreSQL rejects updates and deletes of stored rows.
 - Values the provider did not give are stored as nulls.
 - The load continues when the provider returns a finite value outside a field's physical range.

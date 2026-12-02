@@ -1,14 +1,17 @@
 import re
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import asdict, dataclass, field
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 import httpx
+import numpy as np
 from django.db import connection
 from django.db.transaction import TransactionManagementError
 
+from pyracast.forecast_method.contract import Site
+from pyracast.forecast_method.sun import daylight_hours
 from pyracast.openmeteo.access import Access, Mode
 from pyracast.openmeteo.client import OpenMeteoError
 from pyracast.openmeteo.fetch import fetch_by_lead, fetch_run
@@ -16,6 +19,7 @@ from pyracast.openmeteo.series import Model, ModelSeries, Point
 from pyracast.plants.models import Plant
 from pyracast.provider_retry import rate_limit_retry_after, retry_delay
 
+from .completeness import awaits_completion
 from .models import HostedRun
 from .plan import LEAD_DAYS, HistoryItem, Kind, history_plan
 from .points import coordinate_decimal, rounded_point
@@ -49,6 +53,65 @@ class LoadReport:
         return asdict(self)
 
 
+def _missing_daylight(row: HostedRun, point: Point) -> Iterator[datetime]:
+    missing = tuple(
+        row.first_hour + timedelta(hours=index)
+        for index, values in enumerate(
+            zip(row.ghi, row.dni, row.dhi, row.temperature_2m, strict=True)
+        )
+        if None in values
+    )
+    if missing:
+        site = Site(point.latitude, point.longitude, row.elevation_m)
+        epochs = np.array([int(hour.timestamp()) for hour in missing], dtype="datetime64[s]")
+        for hour, sun_up in zip(missing, daylight_hours(site, epochs), strict=True):
+            if sun_up:
+                yield hour
+
+
+def _next_version(row: HostedRun, point: Point, before: datetime) -> int | None:
+    if row.run_time is not None and awaits_completion(
+        Model(row.model), row.run_time, row.fetched_at, _missing_daylight(row, point), before=before
+    ):
+        return row.version + 1
+    return None
+
+
+def _pending_items(
+    plan: tuple[HistoryItem, ...], point: Point, mode: Mode, before: datetime
+) -> list[tuple[HistoryItem, int]]:
+    run_key = ("model", "kind", "first_hour")
+    rows = (
+        HostedRun.objects.filter(
+            latitude=coordinate_decimal(point.latitude),
+            longitude=coordinate_decimal(point.longitude),
+            mode=mode,
+        )
+        .order_by(*run_key, "-version")
+        .distinct(*run_key)
+        .only(
+            *run_key,
+            "version",
+            "run_time",
+            "fetched_at",
+            "elevation_m",
+            "ghi",
+            "dni",
+            "dhi",
+            "temperature_2m",
+        )
+    )
+    held = {
+        (row.model, row.kind, row.first_hour): _next_version(row, point, before)
+        for row in rows.iterator(chunk_size=100)
+    }
+    return [
+        (item, version)
+        for item in plan
+        if (version := held.get((item.model, item.kind, item.window.start), 1)) is not None
+    ]
+
+
 def load_history(
     plant: Plant,
     first_day: date,
@@ -64,24 +127,18 @@ def load_history(
 ) -> LoadReport:
     if not connection.get_autocommit():
         raise TransactionManagementError("Weather history needs an autocommit connection.")
+    started = now()
     region = plant.region
     point = rounded_point(region.latitude, region.longitude)
     plan = history_plan(first_day, ZoneInfo(region.timezone), until)
-    held = set(
-        HostedRun.objects.filter(
-            latitude=coordinate_decimal(point.latitude),
-            longitude=coordinate_decimal(point.longitude),
-            mode=access.mode,
-        ).values_list("model", "kind", "first_hour")
-    )
-    pending = [item for item in plan if (item.model, item.kind, item.window.start) not in held]
+    pending = _pending_items(plan, point, access.mode, started)
     report = LoadReport(
         access.mode,
         plant.pk,
         len(pending),
         len(plan) - len(pending),
-        dict(Counter(item.model for item in pending)),
-        dict(Counter(item.kind for item in pending)),
+        dict(Counter(item.model for item, _ in pending)),
+        dict(Counter(item.kind for item, _ in pending)),
     )
     if dry_run:
         return report
@@ -89,8 +146,8 @@ def load_history(
         report.stopped = "call_budget_exceeded"
         return report
 
-    for index, item in enumerate(pending, 1):
-        _load_item(item, access, point, now, sleep, transport, max_calls, report)
+    for index, (item, version) in enumerate(pending, 1):
+        _load_item(item, access, point, now, sleep, transport, max_calls, report, version=version)
         if report.stopped:
             break
         if progress is not None and index % 100 == 0:
@@ -107,10 +164,22 @@ def _load_item(
     transport: httpx.BaseTransport | None,
     max_calls: int,
     report: LoadReport,
+    *,
+    version: int,
 ) -> None:
     try:
-        series = _fetch_with_retries(item, access, point, now, sleep, transport, max_calls, report)
-        if store_series(item, series, point) == "stored":
+        series = _fetch_with_retries(
+            item,
+            access,
+            point,
+            now,
+            sleep,
+            transport,
+            max_calls,
+            report,
+            attempts=1 if version > 1 else 3,
+        )
+        if store_series(item, series, point, version=version) == "stored":
             report.stored += 1
         else:
             report.held += 1
@@ -133,6 +202,8 @@ def _fetch_with_retries(
     transport: httpx.BaseTransport | None,
     max_calls: int,
     report: LoadReport,
+    *,
+    attempts: int,
 ) -> ModelSeries:
     attempt = 0
     while report.calls < max_calls:
@@ -158,7 +229,7 @@ def _fetch_with_retries(
                 transport=transport,
             )
         except OpenMeteoError as error:
-            if not error.retryable or attempt == 2:
+            if not error.retryable or attempt == attempts - 1:
                 raise
             if report.calls < max_calls:
                 retry_after = error.retry_after_seconds

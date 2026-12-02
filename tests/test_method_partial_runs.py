@@ -11,7 +11,9 @@ from django.utils import timezone
 
 from pyracast.forecast_method.contract import Member
 from pyracast.hosted_weather.models import HostedRun
-from pyracast.method_forecasts.runtime import deliver_method_issue
+from pyracast.method_forecasts.fetching import LAST_REQUEST_START, Fetches
+from pyracast.method_forecasts.inputs import WeatherSite
+from pyracast.method_forecasts.runtime import deliver_method_issue, plant_facts
 from pyracast.openmeteo.access import configured_access
 from pyracast.openmeteo.fetch import fetch_run
 from pyracast.openmeteo.series import HourWindow, Model, Point
@@ -154,6 +156,32 @@ def test_an_incomplete_run_gets_one_recovery_request_per_update(
         )
 
 
+def test_a_recovery_outside_the_request_budget_leaves_the_held_run_intact(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings
+) -> None:
+    system, plant = neutral_plant(monkeypatch)
+    facts = enroll(system, plant, monkeypatch)
+    recorded_access(monkeypatch, settings)
+    fake_version(monkeypatch)
+    weather_transport(monkeypatch, partial_icon)
+    assert run_slot(plant, EARLY, monkeypatch) == "succeeded"
+    first = icon_rows().get()
+
+    monkeypatch.setattr(timezone, "now", lambda: SLOT)
+    requests = weather_transport(monkeypatch)
+    access = configured_access()
+    site = WeatherSite(plant_facts(system.region, facts), facts, SLOT, access.mode)
+    Fetches(access, site, lambda: 0, False).run()
+    requests.clear()
+
+    fetches = Fetches(access, site, lambda: LAST_REQUEST_START, False)
+    fetches.run_target(TODAY)
+
+    assert requests == []
+    assert fetches.outcomes[ICON_KEY] == "compute_budget"
+    assert icon_rows().get().pk == first.pk
+
+
 @pytest.mark.parametrize("settled", [False, True], ids=["known-gap", "settled"])
 def test_held_runs_with_permanent_gaps_do_not_get_recovery_requests(
     monkeypatch: pytest.MonkeyPatch, settings: LazySettings, settled: bool
@@ -166,6 +194,7 @@ def test_held_runs_with_permanent_gaps_do_not_get_recovery_requests(
     fetched = run + (DAY if settled else 6 * HOUR)
     model = Model.ICON_GLOBAL if settled else Model.ECMWF_AIFS025_SINGLE
     system, plant = neutral_plant(monkeypatch)
+    assert plant.current_configuration_id is not None
     PlantConfiguration.objects.filter(pk=plant.current_configuration_id).update(
         created_at=slot - 4 * DAY
     )

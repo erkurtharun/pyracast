@@ -38,6 +38,7 @@ class StoredWeather:
     fetched_at: datetime
     sha256: str
     elevation_m: float
+    version: int = 1
 
 
 def slot_day(slot: datetime, zone: str) -> date:
@@ -70,7 +71,7 @@ def _daylight_check(site: Site, starts: tuple[datetime, ...]) -> Callable[[datet
     return lambda start: start in daytime()
 
 
-def _hours(row: StoredWeather, starts: tuple[datetime, ...]) -> tuple[WeatherHour, ...]:
+def weather_hours_on(row: StoredWeather, starts: tuple[datetime, ...]) -> tuple[WeatherHour, ...]:
     first = row.hours[0].start
     return tuple(
         row.hours[at]
@@ -80,8 +81,15 @@ def _hours(row: StoredWeather, starts: tuple[datetime, ...]) -> tuple[WeatherHou
     )
 
 
-def _complete(hour: WeatherHour) -> bool:
-    return None not in (hour.ghi_wm2, hour.dni_wm2, hour.dhi_wm2, hour.temperature_c)
+def missing_daylight(
+    hours: tuple[WeatherHour, ...], is_daylight: Callable[[datetime], bool]
+) -> tuple[datetime, ...]:
+    return tuple(
+        hour.start
+        for hour in hours
+        if None in (hour.ghi_wm2, hour.dni_wm2, hour.dhi_wm2, hour.temperature_c)
+        and is_daylight(hour.start)
+    )
 
 
 class WeatherIndex:
@@ -108,8 +116,8 @@ class WeatherIndex:
         for run in candidates:
             row = self.named.get((member, run))
             if row is not None:
-                hours = _hours(row, starts)
-                if all(not is_daylight(hour.start) for hour in hours if not _complete(hour)):
+                hours = weather_hours_on(row, starts)
+                if not missing_daylight(hours, is_daylight):
                     return MemberRun(member, day, run, "single_run", hours), row
         return None
 

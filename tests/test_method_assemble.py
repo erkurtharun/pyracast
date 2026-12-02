@@ -207,13 +207,17 @@ def test_prepare_selects_the_newest_version_at_the_cutoff_or_the_recorded_row(
     window = HourWindow(run, run + 72 * hour)
     item = HistoryItem(model, "single_run", run, window)
     for version, fetched in enumerate((SLOT - hour, SLOT), 1):
+
+        def acquired_at(at: datetime = fetched) -> datetime:
+            return at
+
         series = fetch_run(
             access_for("", production=False),
             model,
             POINT,
             run,
             window,
-            now=lambda fetched=fetched: fetched,
+            now=acquired_at,
             transport=httpx.MockTransport(recorded_history),
         )
         if version == 1:

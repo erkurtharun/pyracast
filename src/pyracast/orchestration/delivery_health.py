@@ -30,6 +30,7 @@ from pyracast.forecasts.models import (
 from pyracast.mail.errors import CREDENTIAL_FAILURES
 from pyracast.metering import jobs as metering_jobs
 from pyracast.metering.models import EpiasCollectionJob, EpiasJobStatus
+from pyracast.method_forecasts.status import regions_with_weather_key_refusal
 from pyracast.notifications import jobs as reminder_jobs
 from pyracast.notifications import outbox
 from pyracast.notifications.models import (
@@ -175,6 +176,11 @@ CHECKS: tuple[Check, ...] = (
             & Q(**{f"{ACCOUNT}authentication_failed_revision": F(f"{ACCOUNT}credential_revision")})
         ),
         per_account=True,
+    ),
+    Check(
+        "weather_key_refused",
+        "plants",
+        lambda window: Q(pk__in=regions_with_weather_key_refusal(window.recent, window.now)),
     ),
     Check("regions_without_recent_forecasts", "plants", _stale),
     Check(

@@ -33,7 +33,7 @@ sequenceDiagram
     D->>P: Schedule latest eligible slot
     D->>W: Publish ready job
     W->>P: Recheck the update clock, claim and select dated facts
-    W->>O: Fetch missing gate runs and recent history
+    W->>O: Fetch missing and eligible partial runs for target days and recent history
     W->>P: Store weather and read meter and outages at the slot
     W->>W: Compute the next two days
     W->>P: Verify lease and commit day-ahead issues while the job runs
@@ -48,7 +48,7 @@ sequenceDiagram
 | --- | --- |
 | `plants_plantmethodfacts` | Immutable altitude, history start and dated capacities, with operator and reason |
 | `method_forecasts_methodslotjob` | Unique plant and slot, lease, attempts and retry time |
-| `hosted_weather_hostedrun` | Credential-free runs, keyed by point, model, run and mode |
+| `hosted_weather_hostedrun` | Immutable, credential-free weather acquisitions keyed by point, model, kind, first hour, mode and version |
 | `plants_methodissue` | Unique plant, version, slot and target day. Stores status, input digests, target run ids and SHA-256 digests, and issued figures with frozen outage scenarios. Origin is `live` or `retrospective`. A retrospective row requires `issued` status and a calculation time at or after its day's cutoff. |
 | `plants_publishedseries` | Append-only effective local dates, series, recording times, actors and reasons |
 
@@ -85,8 +85,9 @@ before claiming or writing an issue.
 | --- | --- |
 | An update time was removed or the schedule now takes effect after the job's slot | The worker marks the job `stale` with `schedule_changed` before taking an attempt. |
 | No configuration at the slot, unsupported mounting or incomplete facts | All three days record `no_configuration`, `unsupported_mounting` or `facts_incomplete`. |
-| Refused run or missing daylight data | Try an earlier cycle within the target floor. History can use the fixed 24-hour archive. |
-| Other provider error during day-ahead fetching | Retry with provider backoff. The fifth attempt computes from held inputs with recorded error codes. |
+| Weather data key refused (401 or 403) | Stop further requests for this update and compute the remaining work from held weather. A day-ahead refusal also governs the same-day stage, including a resumed delivery. The next update can request weather again, and the console flags the refusal at the latest live update. |
+| Refused run (400) or missing daylight data | Try an earlier cycle within the target floor. Try an eligible partial run once first. A failed recovery request records its outcome and the walk continues. History can use the fixed 24-hour archive. |
+| Other provider error during an initial day-ahead request | Retry with provider backoff. Rate limits and temporary outages can set `Retry-After`. The fifth attempt can compute from held inputs with recorded error codes. |
 | Request or compute budget reached during day-ahead work | Defer and reuse stored runs. On the fifth attempt all three days record `attempts_exhausted`. |
 | Day-ahead input preparation raises a validation error | All three days record `method_error`. |
 | Every version fails the day-ahead call | All three days record `method_error` and no same-day call runs. |
@@ -119,15 +120,20 @@ Same-day failure rows written without a prepared input manifest carry only
   | IFS 0.25° | 18:00 | 8 h |
 
 - A named run needs GHI, DNI, DHI and air temperature for every daylight hour. Night gaps
-  can remain missing in the inputs. History uses the D+1 gate relation, then the 00:00 UTC
+  can remain missing in the inputs. The permanent leading radiation gaps are three stored
+  hours for AIFS, one for IFS and zero for ICON and GFS. An unmet daylight hour beyond the
+  leading gap and inside the 72-hour window makes the newest held acquisition eligible for one
+  recovery request per update when it was fetched before the slot and less than 24 hours after
+  initialization. A successful response is appended as the next version even if its values match.
+  History uses the D+1 gate relation, then the 00:00 UTC
   D−2 fallback and the fixed 24-hour archive. The day-ahead call includes history through
   the slot day. The same-day call uses the same lead relation and ends history the day before
   the slot.
 - Meter and outage evidence are bounded by the slot. A newer configuration's row replaces any
   overlapping older hour, regardless of quality. Only valid whole hours reach the method.
-  Weather is bounded by the end of the fetch step and restricted to the recorded provider mode.
-  Replay uses the weather and meter acquisitions visible to the issue. Free-mode issues are local
-  to development.
+  New work reads each run's highest version fetched by the end of the fetch step in the recorded
+  provider mode. Replay uses the exact weather row IDs and meter acquisitions recorded with the
+  issue. Free-mode issues are local to development.
 - A request must start before 100 s. Same-day work and each input preparation must start
   before 90 s. The actor limit is 210 s and the lease is 300 s. A slot uses at most five attempts.
 - Issued figures are stored at 30 and 60 minutes with the export limit in effect on the target

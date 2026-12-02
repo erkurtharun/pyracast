@@ -92,6 +92,7 @@ def read_weather(row: HostedRun) -> StoredWeather:
         row.fetched_at,
         row.sha256,
         row.elevation_m,
+        row.version,
     )
 
 
@@ -129,6 +130,9 @@ def _weather(
     )
     if weather_ids is not None:
         rows = rows.filter(pk__in=weather_ids)
+    else:
+        run_key = ("model", "kind", "first_hour")
+        rows = rows.order_by(*run_key, "-version").distinct(*run_key)
     return map(read_weather, rows.iterator(chunk_size=100))
 
 
