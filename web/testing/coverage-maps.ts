@@ -21,9 +21,12 @@ import {
     buildRoot,
     builtFile,
     builtUrl,
+    consoleCandidate,
+    consoleScripts,
     distDir,
     reportKey,
     type BuildPart,
+    type ConsoleScript,
 } from "./coverage-options";
 
 type Segment = number[];
@@ -371,44 +374,67 @@ type UncountedScript = {
 };
 const uncountedDirectory = path.join("coverage", "uncounted");
 
+function uncountedScript(
+    entry: Observation,
+    expected: string,
+): UncountedScript {
+    return {
+        url: entry.url,
+        observed: entry.source?.length ?? null,
+        built: expected.length,
+        prefix: entry.source !== undefined && expected.startsWith(entry.source),
+        executed: entry.functions.some(({ ranges }) =>
+            ranges.some(({ count }) => count > 0),
+        ),
+    };
+}
+
+function prepareBrowserBuild<T extends Observation>(
+    entry: T,
+    uncounted: UncountedScript[],
+) {
+    const key = `${distDir()}\n${entry.url}`;
+    let known = observed.get(key);
+    if (!known || known.source !== entry.source) {
+        const built = readFileSync(builtFile(entry.url, "static"), "utf8");
+        if (entry.source !== built) {
+            uncounted.push(uncountedScript(entry, built));
+            return undefined;
+        }
+        known = {
+            source: built,
+            sourceMap: preparedEntry(entry, browserMap)?.sourceMap,
+        };
+        observed.set(key, known);
+    }
+    return known.sourceMap
+        ? { ...entry, sourceMap: known.sourceMap }
+        : undefined;
+}
+
+function consoleEntry({ url, text }: ConsoleScript) {
+    // Disable Monocart's map discovery without shifting V8 offsets.
+    const source = text.replace(/(\/[/*][#@]\s+sourceMappingURL)=/g, "$1:");
+    return { url, source };
+}
+
 export async function addBrowserCoverage<T extends Observation>(
     entries: T[],
 ): Promise<void> {
     const uncounted: UncountedScript[] = [];
-    const prepared = entries
-        .filter((entry) => browserEntry(entry.url))
-        .flatMap((entry) => {
-            const key = `${distDir()}\n${entry.url}`;
-            let known = observed.get(key);
-            if (!known || known.source !== entry.source) {
-                const built = readFileSync(
-                    builtFile(entry.url, "static"),
-                    "utf8",
-                );
-                if (entry.source !== built) {
-                    uncounted.push({
-                        url: entry.url,
-                        observed: entry.source?.length ?? null,
-                        built: built.length,
-                        prefix:
-                            entry.source !== undefined &&
-                            built.startsWith(entry.source),
-                        executed: entry.functions.some(({ ranges }) =>
-                            ranges.some(({ count }) => count > 0),
-                        ),
-                    });
-                    return [];
-                }
-                known = {
-                    source: built,
-                    sourceMap: preparedEntry(entry, browserMap)?.sourceMap,
-                };
-                observed.set(key, known);
-            }
-            return known.sourceMap
-                ? [{ ...entry, sourceMap: known.sourceMap }]
-                : [];
-        });
+    const prepared = entries.flatMap((entry): Observation[] => {
+        if (browserEntry(entry.url)) {
+            const built = prepareBrowserBuild(entry, uncounted);
+            return built ? [built] : [];
+        }
+        const script = consoleCandidate(entry.url);
+        if (!script) return [];
+        if (entry.source !== script.text) {
+            uncounted.push(uncountedScript(entry, script.text));
+            return [];
+        }
+        return [{ ...consoleEntry(script), functions: entry.functions }];
+    });
     if (uncounted.length) {
         mkdirSync(uncountedDirectory, { recursive: true });
         writeFileSync(
@@ -422,16 +448,25 @@ export async function addBrowserCoverage<T extends Observation>(
 
 export async function startBrowserCoverage(session: CDPSession) {
     const sources = new Map<string, Promise<string | undefined>>();
-    session.on("Debugger.scriptParsed", ({ scriptId, url }) => {
-        if (browserEntry(url))
-            sources.set(
-                scriptId,
-                session.send("Debugger.getScriptSource", { scriptId }).then(
-                    ({ scriptSource }) => scriptSource,
-                    () => undefined,
-                ),
-            );
-    });
+    session.on(
+        "Debugger.scriptParsed",
+        ({ scriptId, url, startLine, startColumn, hasSourceURL }) => {
+            if (
+                browserEntry(url) ||
+                (!startLine &&
+                    !startColumn &&
+                    !hasSourceURL &&
+                    consoleCandidate(url))
+            )
+                sources.set(
+                    scriptId,
+                    session.send("Debugger.getScriptSource", { scriptId }).then(
+                        ({ scriptSource }) => scriptSource,
+                        () => undefined,
+                    ),
+                );
+        },
+    );
     await session.send("Profiler.enable");
     await session.send("Profiler.startPreciseCoverage", {
         callCount: true,
@@ -473,11 +508,15 @@ export function uncountedScripts(): UncountedScript[] {
         .sort((a, b) => byCodeUnit(JSON.stringify(a), JSON.stringify(b)));
 }
 
-export function authoredSources(): string[] {
+function authoredSources(): string[] {
     return readdirSync("src", { recursive: true })
         .map((file) => `web/src/${String(file).replaceAll("\\", "/")}`)
         .filter(authoredSource)
         .sort(byCodeUnit);
+}
+
+export function measuredSources(): string[] {
+    return [...authoredSources(), ...consoleScripts().map(({ key }) => key)];
 }
 
 function builtScripts(part: BuildPart): Preparation<Script>[] {
@@ -528,7 +567,11 @@ export function baselineEntries(sources: string[]) {
     return [
         ...built.map(({ entry }) => entry),
         ...sources
-            .filter((key) => !named.has(key))
+            .filter((key) => authoredSource(key) && !named.has(key))
             .flatMap((key) => transpiled(key) ?? []),
+        ...consoleScripts().map((script) => ({
+            ...consoleEntry(script),
+            empty: true,
+        })),
     ];
 }

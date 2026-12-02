@@ -52,7 +52,7 @@ No database table is read or written. Artifacts:
 | Artifact | R/W | What |
 | --- | --- | --- |
 | `audit-requirements.txt` | W (CI, git-ignored) | Fully pinned export of every group and extra, input to `pip-audit` |
-| `coverage.xml`, `web/coverage/lcov.info` | W then R | Produced by the Linux test jobs, uploaded, consumed by `sonar` (paths in `sonar-project.properties`) |
+| `coverage.xml`, `web/coverage/lcov.info` | W then R | Produced by the Linux test jobs, uploaded and consumed by `sonar` (paths in `sonar-project.properties`). The LCOV contains `web/src` and the console scripts in `src/pyracast/regions/static/pyracast`, with paths relative to the repository root. |
 | `compose.json`, `<service>.json`, `<service>.image` in a temp dir; Docker volume `pyracast-trivy-<run>-<pid>` | W then R | Resolved compose file, Trivy report and image id per image, Trivy DB cache; all removed by the `scan-images.sh` trap |
 | Artifact `release-images-<sha>-<attempt>` | W (CI `deployment`), R | Release `scan` and `deploy` read the CI image archives; job `cleanup` deletes the artifact only after `deploy` succeeds |
 
@@ -88,7 +88,7 @@ No database table is read or written. Artifacts:
 - CodeQL runs once per ref (`concurrency` group `codeql-<ref>`): a newer run cancels an older one except on `main`, where runs queue. Its findings live in GitHub code scanning only; whether they block a merge is a repository setting.
 - Release authorizes by the display name `CI result` (and names a few other CI jobs). Renaming a job in `ci.yml` breaks authorization until `deploy/release_authorization.py` is changed.
 - Trivy is pinned once, as an image digest in `deploy/scan-images.sh`; `tests/test_version_pins.py` checks every location of each pinned version, image digest and action commit. No Dependabot entry covers shell scripts.
-- Sonar analyses `src`, `scripts`, `deploy`, `infra`, both Dockerfiles, `.agents/hooks.py`, `.github`, `web/src` and `web/testing`; coverage comes from the Linux jobs only and excludes `scripts`, `.github` and `web/testing`.
+- Sonar analyses `src`, `scripts`, `deploy`, `infra`, both Dockerfiles, `.agents/hooks.py`, `.github`, `web/src` and `web/testing`. Coverage comes from the Linux jobs, including browser coverage for `web/src` and the console JavaScript under `src`. The scanner's coverage exclusions include `scripts`, `.agents/hooks.py`, `.github` and `web/testing`.
 
 ## Tests
 
