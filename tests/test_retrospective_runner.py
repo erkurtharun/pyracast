@@ -19,13 +19,13 @@ from dramatiq.brokers.rabbitmq import RabbitmqBroker
 from dramatiq.brokers.stub import StubBroker
 
 from pyracast.background.deadlines import ACTORS
-from pyracast.db import violated_constraint
+from pyracast.db import read_snapshot, violated_constraint
 from pyracast.forecasts.models import CollectionJob, CollectionSchedule, DispatcherStatus
 from pyracast.metering.models import EpiasCollectionJob
 from pyracast.method_forecasts import retrospective_runtime
 from pyracast.method_forecasts.models import RetrospectiveUnit
-from pyracast.method_forecasts.retrospective import start_retrospective
-from pyracast.method_forecasts.retrospective_throttle import live_priority
+from pyracast.method_forecasts.retrospective import due_units, start_retrospective
+from pyracast.method_forecasts.retrospective_throttle import live_priority, update_windows
 from pyracast.method_forecasts.scheduler import dispatch_method_issues
 from pyracast.orchestration import dispatcher
 from pyracast.orchestration.delivery_health import delivery_health
@@ -569,6 +569,66 @@ def test_the_oldest_request_with_eligible_work_goes_first(
         actor.send.assert_called_once_with(
             newer.pk if first_state in {"trashed", "unapproved", "future"} else older.pk
         )
+
+
+@pytest.mark.parametrize(
+    "state",
+    ["pending", "leased", "expired", "retry_due", "retry_later", "unapproved", "closed", "trashed"],
+)
+def test_the_console_and_dispatcher_agree_on_the_first_due_unit(
+    monkeypatch: pytest.MonkeyPatch,
+    site: tuple[System, Plant, PlantMethodFacts],
+    state: str,
+) -> None:
+    system, _, facts = site
+    older = request_days(system, facts).units.get()
+    newer = request_days(
+        system, newer_request_facts(system, monkeypatch), now=NOW + STEP
+    ).units.get()
+    sample = NOW + 2 * STEP
+    expected = older.pk
+    if state in {"leased", "expired"}:
+        older.lease_token = uuid4()
+        older.lease_expires_at = sample + STEP if state == "leased" else sample
+        older.status = "running"
+        older.save(update_fields=("lease_token", "lease_expires_at", "status"))
+    if state in {"retry_due", "retry_later"}:
+        older.available_at = sample + STEP if state == "retry_later" else sample
+        older.status = "retry"
+        older.save(update_fields=("available_at", "status"))
+    if state == "unapproved":
+        type(system.region).objects.filter(pk=system.region.pk).update(
+            status="pending", approved_binding=None
+        )
+    if state == "closed":
+        request = older.request
+        request.status = "finished"
+        request.finished_at = sample
+        request.save(update_fields=("status", "finished_at"))
+    if state == "trashed":
+        trash_region(system.member, system.tenant.pk, system.region.pk)
+    if state in {"leased", "retry_later", "unapproved", "closed", "trashed"}:
+        expected = newer.pk
+    with transaction.atomic():
+        assert retrospective_runtime.next_unit(sample) == expected
+    with read_snapshot():
+        head = due_units(sample).first()
+    assert head is not None
+    assert head.pk == expected
+
+
+def test_protected_windows_merge_and_clip_at_inclusive_bounds(
+    site: tuple[System, Plant, PlantMethodFacts],
+) -> None:
+    system, _, _ = site
+    region, _ = sibling(system)
+    CollectionSchedule.objects.create(region=region, times=["09:30"], effective_from=NOW)
+    sample = local_clock("2026-12-02T09:00")
+    assert update_windows(sample, timedelta(minutes=60)) == (
+        (sample, local_clock("2026-12-02T10:00")),
+    )
+    end = local_clock("2026-12-02T10:35")
+    assert update_windows(end, STEP) == ((end, end),)
 
 
 def test_overlapping_dispatchers_publish_and_reserve_only_one_unit(

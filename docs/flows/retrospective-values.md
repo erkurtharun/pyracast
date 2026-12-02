@@ -7,16 +7,18 @@ to use live issues.
 
 ## Entry points
 
-- The plant review page links to **Past-day calculation** when the plant has eligible days or
+- The plant review page links to **Generation estimates for past days** when the plant has eligible days or
   saved requests. `/admin/plants/{region_id}/retrospective/` renders the page and accepts the
   confirmed start. `/admin/plants/{region_id}/retrospective/progress/` reads the progress fragment.
+  `/admin/plants/{region_id}/retrospective/preview/` reads the selection size.
 - `start_retrospective` records a request from an active platform administrator and creates its
   units in one transaction. The caller supplies the facts revision it reviewed.
 - `dispatch_retrospective` reserves a due unit during the dispatcher cycle. The
   `compute_retrospective_unit` actor calls `deliver_retrospective_unit` to claim and compute it.
-- `retrospective_page` reads the period, the facts revision, available update times and up to
-  ten recent requests. `request_progress` reads the selected plant's request and one page of
-  results. Console reads use a read snapshot.
+- `retrospective_page` reads the selection, default dates and time, and other requests.
+  `run_snapshot` reads a selected run's state, counts, reference times and failure ranges.
+  The page and preview each read the plant, latest facts and period once in a read-only snapshot.
+  `selection_preview` uses that selection to count work and saved keys by the start's key rules.
 - An active platform administrator can run
   `pyracast forecast_method_status --username USER --plant-id ID --retrospective trial --from YYYY-MM-DD --to YYYY-MM-DD`.
   Use `stored` to replay saved issues and verify input digests, or to read a finished unit's
@@ -67,22 +69,45 @@ requests, and the administrator can see phase and queue health in Operations.
 
 ## Console
 
-The date fields start on the last eligible day. The administrator can choose the whole period or
-edit either date and select the plant's update times from the preceding day. The latest unsettled
-time is selected first. If every time is settled, the latest time with a result still to save is
-selected. Submitting while a request is open or when nothing can be calculated returns to the
-page. The address keeps the selection through language changes, confirmation and a busy response.
-Starting a request stores the reviewed facts revision and redirects to its results.
+The plant address opens its running calculation or, when there is none, the newest one.
+An address with a request id keeps that calculation selected and links back to the running one
+when applicable. The page lists up to ten other calculations.
 
-The page opens the requested calculation, then prefers the open or most recent calculation when
-the address names none. Progress uses the stored counts. Results are grouped by forecast day with
-the latest day and update time first, 20 at a time. The failed-results link appears when there
-are refusals. The filtered view shows the refusal count and links back to all results. The page
-links to the ten most recent calculations.
+The card shows one state at the sampled time. A finished request takes precedence, followed by a
+unit with a valid lease, plant approval, live work, another request with a lease or the first due
+unit, and a retry due later. Waiting can show the next due unit. The bar counts work completed
+and excludes keys saved at creation. The card estimates time left from recent calculated and
+refused finishes when the run is calculating or paused in a protected update window without other
+live work. A retry of this run scheduled at or after the estimated finish hides the estimate.
+Runs with work show at least one minute of elapsed time. Runs saved in full at creation show the
+finish time alone.
+Displayed reference times come from the stored slots in the plant's current time zone.
 
-The fragment refreshes every ten seconds while the displayed request is open. Changed counts are
-announced. Completion reloads the same results with the current form and recent calculations.
-When a refresh fails, the last results stay visible with a link to reload the page.
+Failures appear by reason, with consecutive dates combined at each reference time. The page
+can expand one reason's ranges and open the full results list, 50 newest-first rows per page.
+Expanding a reason keeps the list open at its current page. The refresh fragment carries that list
+state in its links and reads only the card and failures.
+
+When there is work left and no run is open, the form selects the whole period at the default
+reference time, or the newest range that fits the cap and ends on a day with a missing key. The
+default is the latest time with a key that is neither held nor permanently refused under the same
+facts. If every missing key was permanently refused, the latest time with a missing key is selected.
+Changing a date or time clears the stable size status and disables Start until the preview settles.
+The preview updates that same status element with work, saved keys and previous refusals. If it
+fails, the empty status stays and Start is available. The confirmed start revalidates the selection
+and facts revision, and a refused submission keeps the selection preview. The address keeps the
+selection through language changes, confirmation and a busy response.
+
+The open card refreshes every ten seconds while visible. Pausing shows the last update time in
+place of the activity, estimate or reconnecting line. Resuming fetches at once. Announcements cover
+sustained state changes, progress milestones, coalesced failures and update loss and recovery.
+The counts and failures stay visible after a failed refresh. Requests retry after 20, 40 and
+80 seconds, or immediately when the connection or tab visibility returns. After three automatic
+retries the card offers a manual refresh. An expired proof or closed session stops updates and
+links back through the appropriate sign-in step.
+
+A finished fragment starts a fresh retry sequence for the full page. When that read succeeds,
+the console updates the results, form, history and authenticator notice in place.
 
 ## Failure paths
 
@@ -143,7 +168,7 @@ When a refresh fails, the last results stay visible with a link to reload the pa
 
 ## Running in the background
 
-- The phase selects due pending or retry units and running units with expired leases from open
+- `due_units` selects due pending or retry units and running units with expired leases from open
   requests on active, approved plants. Requests go oldest first, ties by request id. Within
   a request the newest target day and latest update time go first, ties by unit id.
 - Retrospective runs last, after calibration and metering create due live jobs. Dispatch returns
@@ -179,6 +204,7 @@ The PostgreSQL tests in `tests/test_retrospective_*.py` cover vintage and live m
 period and authority, state constraints, lease reclaim, retry, and the read-only command.
 `tests/test_retrospective_runner.py` covers reservation and claim, update windows, live priority
 and its lookahead, concurrent dispatch and claim, and the shared worker.
-`tests/test_admin_retrospective.py` covers authority, confirmation, selection, refusal, progress
-and result paging. `web/tests/admin-retrospective-progress.spec.ts` covers refresh, focus, reload
-and selection in the address.
+`tests/test_retrospective_progress.py` covers the card's state precedence, reference times and time estimate.
+`tests/test_admin_retrospective.py` covers authority, confirmation, the preview, failure ranges, progress,
+query cost and result paging. `web/tests/admin-retrospective-progress.spec.ts` covers pausing, recovery,
+focus, completion in place and selection in the address.

@@ -21,7 +21,7 @@
   </section>
   {% if retrospective_available %}
     <section class="panel">
-      <a class="btn btn--quiet" href="{% url 'admin:workspace_retrospective' region.pk %}">{% translate "Past-day calculation" %}</a>
+      <a class="btn btn--quiet" href="{% url 'admin:workspace_retrospective' region.pk %}">{% translate "Generation estimates for past days" %}</a>
     </section>
   {% endif %}
   {% if setup_form.errors or action_form.errors or epias_form.errors %}

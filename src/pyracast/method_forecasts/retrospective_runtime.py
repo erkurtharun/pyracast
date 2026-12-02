@@ -8,14 +8,13 @@ from typing import cast
 from uuid import UUID
 
 from django.db import OperationalError, connection, transaction
-from django.db.models import Q
 from django.utils import timezone
 from dramatiq import Actor
 
 from pyracast.background.claims import claim_unless_contended
 from pyracast.background.deadlines import LEASE
 from pyracast.background.failures import log_failure
-from pyracast.background.lease import claimable, held, owns, release, take
+from pyracast.background.lease import held, owns, release, take
 from pyracast.background.retry_policy import RETROSPECTIVE_UNIT
 from pyracast.forecast_method.contract import MethodInput
 from pyracast.openmeteo.access import configured_access
@@ -27,7 +26,6 @@ from pyracast.plants.models import (
     Plant,
     PlantConfiguration,
     PlantMethodFacts,
-    active_plant,
 )
 from pyracast.provider_retry import next_retry_at
 from pyracast.regions.models import RegionStatus
@@ -36,7 +34,7 @@ from . import issue
 from .assemble import horizons
 from .inputs import WeatherSite, prepare
 from .models import RequestStatus, RetrospectiveRequest, RetrospectiveUnit, UnitOutcome, UnitStatus
-from .retrospective import issue_keys
+from .retrospective import due_units, issue_keys
 from .retrospective_throttle import live_priority, quiet, unit_in_flight
 from .runtime import lock_plant, plant_facts, refusal
 
@@ -45,19 +43,7 @@ PUBLISH_LOCK = 0x50595254  # PostgreSQL advisory key "PYRT".
 
 
 def next_unit(now: datetime) -> int | None:
-    return (
-        RetrospectiveUnit.objects.select_for_update(of=("self",))
-        .filter(
-            active_plant("request__plant__"),
-            Q(status__in=(UnitStatus.PENDING, UnitStatus.RETRY), available_at__lte=now)
-            | claimable(UnitStatus.RUNNING, now),
-            request__status=RequestStatus.OPEN,
-            request__plant__region__status=RegionStatus.APPROVED,
-        )
-        .order_by("request__created_at", "request_id", "-target_date", "-slot_at", "pk")
-        .values_list("pk", flat=True)
-        .first()
-    )
+    return due_units(now).select_for_update(of=("self",)).values_list("pk", flat=True).first()
 
 
 def dispatch_retrospective(actor: Actor[[int], None]) -> int:

@@ -23,7 +23,7 @@ QUIET_AFTER = timedelta(minutes=45)
 LIVE_WORK_LOOKAHEAD = ACTORS["compute_retrospective_unit"].longest_run
 
 
-def update_times(now: datetime) -> tuple[datetime, ...]:
+def update_times(now: datetime, *, through: datetime | None = None) -> tuple[datetime, ...]:
     schedules = (
         Region.objects.active()
         .filter(status=RegionStatus.APPROVED)
@@ -34,8 +34,9 @@ def update_times(now: datetime) -> tuple[datetime, ...]:
     for timezone_name, times in schedules:
         zone = ZoneInfo(timezone_name)
         today = now.astimezone(zone).date()
+        last = (through or now).astimezone(zone).date()
         clocks = default_times() if times is None else times
-        for offset in (-1, 0, 1):
+        for offset in range(-1, (last - today).days + 2):
             day = today + timedelta(days=offset)
             for clock in clocks:
                 if (slot := local_slot(day, clock, zone)) is not None:
@@ -45,6 +46,21 @@ def update_times(now: datetime) -> tuple[datetime, ...]:
 
 def in_update_window(now: datetime) -> bool:
     return any(slot - QUIET_BEFORE <= now <= slot + QUIET_AFTER for slot in update_times(now))
+
+
+def update_windows(now: datetime, horizon: timedelta) -> tuple[tuple[datetime, datetime], ...]:
+    end = now + horizon
+    windows: list[tuple[datetime, datetime]] = []
+    for slot in sorted(update_times(now, through=end)):
+        first, last = max(now, slot - QUIET_BEFORE), min(end, slot + QUIET_AFTER)
+        if first > last:
+            continue
+        if windows and first <= windows[-1][1]:
+            previous, previous_end = windows[-1]
+            windows[-1] = (previous, max(previous_end, last))
+        else:
+            windows.append((first, last))
+    return tuple(windows)
 
 
 def live_work_open(now: datetime) -> bool:

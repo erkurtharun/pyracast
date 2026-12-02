@@ -106,6 +106,7 @@ PAGES = (
     ("workspace_historical_import", ("region_id",), 200),
     ("workspace_retrospective", ("region_id",), 200),
     ("workspace_retrospective_progress", ("region_id",), 200),
+    ("workspace_retrospective_preview", ("region_id",), 200),
     ("workspace_tenants", (), 200),
     ("workspace_tenant_new", (), 200),
     ("workspace_tenant", ("tenant_id",), 200),

@@ -144,7 +144,7 @@ def test_the_page_has_no_period_and_is_unsettled_without_update_times(
     with read_snapshot():
         page = retrospective_page(system.region.pk, NOW)
     assert page is not None
-    assert (page.period, page.default_times, page.settled) == (None, (), False)
+    assert (page.period, page.default_time, page.default_days) == (None, None, None)
 
 
 def test_start_without_update_times_refuses_the_days_without_storing_work(
@@ -474,11 +474,8 @@ def test_page_shows_progress_and_reasons_for_recent_requests_without_forecast_va
     from dataclasses import asdict
 
     from pyracast.method_forecasts.models import RetrospectiveRequest, RetrospectiveUnit
-    from pyracast.method_forecasts.retrospective import (
-        request_progress,
-        retrospective_page,
-        start_retrospective,
-    )
+    from pyracast.method_forecasts.retrospective import retrospective_page, start_retrospective
+    from pyracast.method_forecasts.retrospective_progress import run_snapshot
 
     system, plant, facts = retrospective_plant(monkeypatch)
     for days in range(1, 12):
@@ -499,8 +496,8 @@ def test_page_shows_progress_and_reasons_for_recent_requests_without_forecast_va
     with read_snapshot():
         before = retrospective_page(system.region.pk, NOW)
     assert before is not None
-    assert before.default_times == TIMES[1:]
-    assert not before.settled
+    assert before.default_time == TIMES[1]
+    assert before.default_days == (first, last)
     assert before.expected_facts == facts.pk
     request = start_retrospective(
         system.admin, system.region.pk, DAY, DAY, TIMES, expected_facts=facts.pk, now=NOW
@@ -520,25 +517,30 @@ def test_page_shows_progress_and_reasons_for_recent_requests_without_forecast_va
                 held_issue(facts, day=day, slot=slot)
     assert RetrospectiveUnit.objects.filter(request=request).count() == 2
     with read_snapshot():
-        page = retrospective_page(system.region.pk, NOW)
-        failures = request_progress(system.region.pk, request.pk, page=1, failed_only=True)
+        page = retrospective_page(system.region.pk, NOW, shown=request.pk)
+        snapshot = run_snapshot(
+            system.region.pk, request.pk, now=NOW, all_results=False, reason=None, page=1
+        )
     assert page is not None
-    assert page.current is not None
-    assert page.settled
-    assert not page.default_times
-    assert page.current.id == request.pk
-    assert page.current.actor_name == system.admin.username
-    assert (page.current.total, page.current.already_there, page.current.not_computed_count) == (
-        2,
-        1,
-        1,
+    assert page.open_request_id == request.pk
+    assert page.default_time is None
+    assert page.default_days is None
+    assert snapshot is not None
+    progress = snapshot.progress
+    assert (progress.id, progress.actor_name) == (request.pk, system.admin.username)
+    assert (progress.total, progress.already_there, progress.not_computed_count) == (2, 1, 1)
+    (failure,) = snapshot.failures
+    (span,) = failure.ranges
+    assert (span.first, span.last, span.time, failure.reason) == (
+        DAY,
+        DAY,
+        TIMES[0],
+        "too_few_members",
     )
-    assert failures is not None
-    assert [(row.target_date, row.time, row.reason) for row in failures.results] == [
-        (DAY, TIMES[0], "too_few_members")
+    assert [row.progress.created_at for row in page.other_calculations] == [
+        NOW - timedelta(days=i) for i in range(1, 11)
     ]
-    assert [row.created_at for row in page.recent] == [NOW - timedelta(days=i) for i in range(10)]
-    data = repr((asdict(page), asdict(failures)))
+    data = repr((asdict(page), asdict(snapshot)))
     assert "steps" not in data
     assert "energy_mwh" not in data
 
@@ -595,7 +597,7 @@ def test_the_page_defaults_to_the_latest_unsettled_time(
     assert page is not None
     assert page.period == Period(day, day, TIMES)
     assert page.expected_facts == facts.pk
-    assert (page.default_times, page.settled) == ((default,), False)
+    assert (page.default_time, page.default_days) == (default, (day, day))
 
 
 def test_a_region_without_enrolled_work_has_no_calculable_period(
@@ -612,10 +614,10 @@ def test_a_region_without_enrolled_work_has_no_calculable_period(
     assert page is not None
     assert page.period is None
     assert page.expected_facts is None
-    assert page.current is None
-    assert not page.settled
-    assert page.default_times == ()
-    assert page.recent == ()
+    assert page.open_request_id is None
+    assert page.default_time is None
+    assert page.default_days is None
+    assert page.other_calculations == ()
     with pytest.raises(DomainError) as error:
         start_retrospective(
             system.admin, system.region.pk, DAY, DAY, TIMES, expected_facts=1, now=NOW
@@ -630,7 +632,7 @@ def test_a_region_without_enrolled_work_has_no_calculable_period(
     assert disabled is not None
     assert disabled.expected_facts == facts.pk
     assert disabled.period is None
-    assert disabled.default_times == ()
+    assert disabled.default_time is None
 
 
 def test_start_rechecks_an_active_plant_after_resolving_its_identity(
