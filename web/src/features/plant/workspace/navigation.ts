@@ -22,6 +22,8 @@ export function usePlantNavigation(
     // Lives as long as the router transition: a committed, superseded, restored or failed
     // navigation returns it to the displayed address.
     const [pending, setPending] = useOptimistic({ section: tab, address });
+    const navigating =
+        href(pending.section, pending.address) !== href(tab, address);
     // Controls belong to the displayed section; only a pending change of that section is their base.
     const base = pending.section === tab ? pending.address : address;
     // Controls only the outgoing view has rest until the pending view change commits. A disabled
@@ -41,13 +43,17 @@ export function usePlantNavigation(
         });
     return {
         base,
-        navigating:
-            href(pending.section, pending.address) !== href(tab, address),
+        navigating,
         leaving,
         selectTab: (next: PlantSection) =>
             navigate(next, next === tab ? base : {}, "push"),
         show: (next: PlantAddress) =>
             navigate(tab, { ...base, ...next }, "replace"),
+        replaceCurrent: (next: PlantAddress) => {
+            if (navigating) return false;
+            navigate(tab, { ...address, ...next }, "replace");
+            return true;
+        },
         // Unmounts nothing, so it may change the address while anything is registered.
         keep: (next: PlantAddress) =>
             replaceAddress(href(tab, { ...address, ...next })),

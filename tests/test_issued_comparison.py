@@ -90,9 +90,13 @@ def test_comparison_uses_the_series_of_each_past_day(series_reads: SeriesReads) 
 def test_comparison_fetches_publications_and_issues_once_per_range(
     series_reads: SeriesReads, period: int, chosen: str | None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    series_reads.snapshot(-2)
-    series_reads.issue(-1, issued_at=_slot(-2, 9))
-    series_reads.publish(-1)
+    series_reads.snapshot(-5)
+    series_reads.publish(-4)
+    for offset in range(-4, 0):
+        _meter_day(series_reads, offset, 20)
+        for clock in (time(8, 50), time(9, 50), time(9, 50, 30)):
+            slot = datetime.combine(local_day(offset - 1), clock, ZONE)
+            _issue(series_reads, offset, slot, 22, delay=7)
     comparison_queries = CaptureQueriesContext(connection)
 
     def measure(*args: Any, **kwargs: Any) -> dict[str, Any]:
@@ -215,6 +219,27 @@ def test_comparison_does_not_offer_update_times_for_saved_forecasts(
     assert answer["forecast_time"] is None
 
 
+def test_a_chosen_time_skips_saved_forecasts_without_reading_their_issuances(
+    series_reads: SeriesReads,
+) -> None:
+    read = series_reads
+    read.meter(-2)
+    read.meter(-1)
+    read.snapshot(-2)
+    read.issue(-1, issued_at=_slot(-2, 9))
+    read.publish(-1)
+
+    with CaptureQueriesContext(connection) as queries:
+        answer = _comparison(read, forecast_time="09:50")
+
+    saved, method = answer["days"]
+    assert answer["matched_days"] == 1
+    assert saved["reason"] == "no_forecast_at_time"
+    assert saved["predicted_energy_mwh"] is None
+    assert method["status"] == "matched"
+    assert not any("plants_forecastissuance" in query["sql"] for query in queries)
+
+
 def test_comparison_at_one_time_keeps_the_pick_when_production_changes(
     series_reads: SeriesReads, offered_issues: tuple[MethodIssue, MethodIssue, MethodIssue]
 ) -> None:
@@ -249,13 +274,15 @@ def test_comparison_at_one_time_keeps_the_pick_when_production_changes(
         ("08:50:00", "forecast"),
         ("25:00", "forecast"),
         ("08:50", "satellite"),
+        ("", "forecast"),
+        (["07:00", "08:50"], "forecast"),
     ],
 )
 def test_comparison_refuses_a_time_the_range_cannot_use(
     series_reads: SeriesReads,
     offered_issues: tuple[MethodIssue, MethodIssue, MethodIssue],
     language: str,
-    value: str,
+    value: str | list[str],
     source: str,
 ) -> None:
     response = series_reads.client.get(

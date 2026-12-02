@@ -5,7 +5,6 @@ import pytest
 from pytest_django.fixtures import DjangoAssertNumQueries
 
 from pyracast.forecasts.selection import day_total
-from pyracast.plants.method_outlook import method_result
 from pyracast.plants.models import ForecastSeries, MethodIssue, MethodIssueOrigin
 from tests.support.domain import NOW
 from tests.support.invariants import stored_again
@@ -84,9 +83,11 @@ def test_issue_options_and_pick_loading_use_a_statement_each(
         assert [option.forecast_id for option in options[target]] == [row.pk for row in rows]
         assert [option.fetched_at for option in options[target]] == [row.issued_at for row in rows]
         assert [option.slot_at for option in options[target]] == [row.slot_at for row in rows]
-        assert [option.total_mwh for option in options[target]] == [
-            day_total(method_result(row, 60)[0]) for row in rows
-        ]
+        expected_totals = []
+        for row in rows:
+            assert row.payloads is not None
+            expected_totals.append(day_total(row.payloads["60"]))
+        assert [option.total_mwh for option in options[target]] == expected_totals
     assert [option.day_ahead for option in options[day]] == [True, True, False]
     assert options[day][0].total_mwh is None
     assert polar_night.payloads is not None

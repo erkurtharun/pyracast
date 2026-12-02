@@ -526,14 +526,14 @@ forecast screen uses (`manual-over-settlement-over-provisional-hour-v2`, complet
 coverage required; a day resting on real-time readings is marked), and each day's figure is the
 one the forecast screen shows for that day and source, at 60 minutes:
 
-- `forecast` on Solcast: the best forecast (the screen's "Best forecast" choice): among every forecast saved
-  for the day before its sunrise, the approval fetch included, the one whose daylight total is
-  nearest to the actual production, the later fetch on a tie. A day without a saved forecast is
-  `forecast_not_available`; a day whose saved forecasts are all unreadable, or none has a complete
-  daylight total, is `invalid_forecast_data`. The screen's Automatic choice uses the day-ahead rule
-  (nearest among the forecasts fetched since the previous day's sunrise, not by the approval job).
-- `forecast` on a method series scores the Best forecast among the issues the day offers (`chosen_days`,
-  `mode="best"`) and names it in `issue`. The complete daylight total supplies the comparison figure.
+- `forecast` in Automatic scores the Forecast screen's pick for each day, including days with a saved
+  forecast outside the method series. The day-ahead rule picks the option closest to measured production
+  from the previous day's updates, with the Forecast screen's fallback when none qualifies.
+  Best forecast is a Forecast screen choice only.
+- At a chosen update time, `forecast` scores only eligible method issues at that time in the plant's
+  region zone. A day without one is `no_forecast_at_time`. A complete daylight total supplies the
+  unadjusted comparison figure, and an unreadable past issue or frozen outage scenario makes that day
+  `invalid_forecast_data`.
 - `satellite`: the satellite data of the day, calibrated with the activated calibration whose
   training period had begun by that day (as the forecast screen shows it).
 

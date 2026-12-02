@@ -39,7 +39,7 @@ async function openForecast(page: Page, language: "en" | "tr") {
 for (const language of ["en", "tr"] as const) {
     const words = labels[language];
 
-    test(`the published forecast shows its update time at both resolutions in ${language}`, async ({
+    test(`a forecast with one update shows figures at both resolutions without a time select in ${language}`, async ({
         page,
     }) => {
         await page.setViewportSize({ width: 390, height: 844 });

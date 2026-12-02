@@ -140,16 +140,18 @@ class LocationChangeOutput(serializers.ModelSerializer[RegionLocationChangeReque
         read_only_fields = fields
 
 
-class SingleChoice(serializers.ChoiceField):
-    """A query choice given explicitly is one non-blank value: DRF would read a blank one as
-    absent and Django would hand over the last of repeated ones."""
-
+class SingleQueryValue(serializers.Field[Any, Any, Any, Any]):
+    # DRF treats blank optional query values as absent, and Django returns the last repeated value.
     def get_value(self, dictionary: Any) -> Any:
         name = cast(str, self.field_name)
         if isinstance(dictionary, QueryDict) and name in dictionary:
             values = dictionary.getlist(name)
             return values[0] if len(values) == 1 else values
         return super().get_value(dictionary)
+
+
+class SingleChoice(SingleQueryValue, serializers.ChoiceField):
+    pass
 
 
 class ForecastQuery(InputSerializer):
@@ -298,6 +300,7 @@ class StaleReason(models.TextChoices):
 class ForecastOptionOutput(serializers.Serializer[Any]):
     forecast_id = serializers.IntegerField()
     fetched_at = serializers.DateTimeField()
+    slot_at = serializers.DateTimeField(allow_null=True)
 
 
 class ForecastSelectionOutput(serializers.Serializer[Any]):

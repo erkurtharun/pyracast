@@ -329,13 +329,86 @@ test("a past day shows only a forecast checked after the plant's midnight", asyn
     expect(pinned).not.toContain("Forecast data:");
 });
 
+test("the saved plant zone governs the ended day and its update time", async () => {
+    const date = "2026-11-10";
+    const address = plantAddress("forecast", date);
+    const now = Date.parse("2026-11-10T21:01:00Z");
+    const record = plant({ timezone: "Europe/Istanbul", readOn: "2026-11-11" });
+    const saved = (freshness: string) =>
+        copy({
+            plants: [record],
+            days: [
+                forecastDay(date, {
+                    timezone: "UTC",
+                    freshness,
+                    issue: {
+                        ...forecastIssue,
+                        slot_at: "2026-11-09T05:50:00Z",
+                        issued_at: "2026-11-09T05:57:00Z",
+                    },
+                }),
+            ],
+        });
+    const fresh = await savedPage(address, saved("fresh"), { now });
+    expect
+        .soft(fresh)
+        .toContain("Connect to the internet to check this day's forecast.");
+    expect.soft(fresh).not.toContain("Forecast data:");
+    const archived = await savedPage(address, saved("archived"), { now });
+    expect.soft(archived).toContain("Forecast data: Nov 9, 2026, 08:50");
+    expect(archived).toContain('<details class="interval-values" open>');
+    const upcoming = copy({
+        plants: [record],
+        days: ["2026-11-11", "2026-11-12"].map((day) =>
+            forecastDay(day, { timezone: "UTC" }),
+        ),
+    });
+    const defaultDay = await savedPage(plantAddress(), upcoming, { now });
+    expect(defaultDay).toContain('<h2><time datetime="2026-11-12">');
+});
+
+test("only valid forecast choices hold back the saved Automatic forecast", async () => {
+    const date = "2026-11-11";
+    const address = plantAddress("forecast", date);
+    for (const choice of [
+        "",
+        "zero",
+        "0",
+        "-1",
+        "01",
+        "1.5",
+        "9007199254740992",
+    ]) {
+        const body = await savedPage(
+            `${address}&forecast=${choice}`,
+            copy({ days: [forecastDay(date)] }),
+        );
+        expect(body).toContain("Forecast data:");
+    }
+    const body = await savedPage(
+        `${address}&forecast=42`,
+        copy({ days: [forecastDay(date)] }),
+    );
+    expect(body).toContain(
+        "Connect to the internet to check this day's forecast.",
+    );
+    expect(body).not.toContain("Forecast data:");
+});
+
 test("the offline copy names a missing past forecast only when its read checked the ended day", async () => {
     const date = "2026-11-10";
     const now = Date.parse("2026-11-10T21:00:00Z");
     const address = plantAddress("forecast", date);
-    for (const readOn of [undefined, "2026-11-09", date, "2026-11-11"]) {
+    for (const [readOn, timezone] of [
+        [undefined, "Europe/Istanbul"],
+        ["2026-11-09", "Europe/Istanbul"],
+        [date, "Europe/Istanbul"],
+        ["2026-11-11", undefined],
+        ["2026-11-11", "Mars/Olympus"],
+        ["2026-11-11", "Europe/Istanbul"],
+    ]) {
         const database = copy({
-            plants: [plant({ readOn, refreshedAt: now })],
+            plants: [plant({ readOn, timezone, refreshedAt: now })],
             days: [
                 forecastDay(date, {
                     timezone: "Europe/Istanbul",
@@ -349,7 +422,7 @@ test("the offline copy names a missing past forecast only when its read checked 
         });
         const body = await savedPage(address, database, { now: now + 1000 });
         expect(body).toContain(
-            readOn === "2026-11-11"
+            readOn === "2026-11-11" && timezone === "Europe/Istanbul"
                 ? "No forecast data for this day."
                 : "Connect to the internet to check this day's forecast.",
         );
@@ -1640,6 +1713,7 @@ if (workerState === "figures")
                     plant_id: KEY.plant,
                     name: "North field",
                     today: "2026-11-11",
+                    timezone: "Europe/Istanbul",
                     forecast: [
                         {
                             date: "2026-11-12",

@@ -4,7 +4,11 @@ import { accessibilityViolations } from "./support/accessibility";
 import { answer, mockApi, type Mock } from "./support/workspace";
 import type { components } from "../src/lib/schema";
 import { errorBody } from "./support/errors";
-import { methodComparison } from "./support/forecast-series";
+import {
+    methodComparison,
+    plantPath,
+    publishedForecast,
+} from "./support/forecast-series";
 
 type PerformanceDay = Mock<components["schemas"]["PerformanceDay"]>;
 
@@ -39,6 +43,7 @@ test("comparison keeps the published forecast beside actual production", async (
     page,
 }) => {
     await page.clock.setFixedTime(new Date("2026-11-12T12:00:00Z"));
+    await page.setViewportSize({ width: 390, height: 844 });
     await mockApi(page);
     await page.route("**/plants/21/performance/**", (route) =>
         route.fulfill({ json: methodComparison() }),
@@ -50,11 +55,28 @@ test("comparison keeps the published forecast beside actual production", async (
     const row = comparison.getByRole("row", { name: /^11 Nov 2026/ });
     await expect(row.getByRole("cell")).toHaveText([
         /11 Nov 2026.*10 Nov 2026, 09:00/s,
-        "Compared",
         "10.00",
         "12.00",
         "2.00",
     ]);
+    const table = comparison.getByRole("table");
+    await expect(table.getByRole("columnheader")).toHaveText([
+        "Date",
+        "Actual (MWh)",
+        "Forecast (MWh)",
+        "Forecast − actual (MWh)",
+    ]);
+    const scroll = table.locator("..");
+    const visible = await scroll.boundingBox();
+    for (const name of ["Forecast (MWh)", "Forecast − actual (MWh)"]) {
+        const header = await table
+            .getByRole("columnheader", { name, exact: true })
+            .boundingBox();
+        expect(header!.x + header!.width).toBeLessThanOrEqual(
+            visible!.x + visible!.width,
+        );
+    }
+    expect(await scroll.evaluate((element) => element.scrollLeft)).toBe(0);
     await expect(
         comparison.getByText("Closest to actual of recent forecasts", {
             exact: true,
@@ -139,10 +161,9 @@ test("available forecast days appear without empty grid rows", async ({
         }),
     ).toBeVisible();
     await expect(
-        comparison.getByRole("cell", {
-            name: "Real-time (EPİAŞ)",
-            exact: true,
-        }),
+        comparison
+            .getByRole("cell")
+            .filter({ hasText: /2026.*Real-time \(EPİAŞ\)/s }),
     ).toHaveCount(8);
     await expect(
         comparison.getByText("Includes EPİAŞ real-time production.", {
@@ -234,12 +255,69 @@ test("a completely unavailable comparison stays compact", async ({ page }) => {
     ).toBeVisible();
     await expect(comparison.getByRole("table")).toHaveCount(0);
     await expect(comparison.locator(".stat")).toHaveCount(0);
+    const notice = comparison.getByText(
+        "No day in this date range can be compared.",
+        { exact: true },
+    );
+    const reasons = comparison.getByRole("listitem").first();
+    const download = comparison.getByRole("button", { name: "Download CSV" });
+    expect((await notice.boundingBox())!.y).toBeLessThan(
+        (await download.boundingBox())!.y,
+    );
+    expect((await reasons.boundingBox())!.y).toBeLessThan(
+        (await download.boundingBox())!.y,
+    );
     await expect(comparison.getByRole("listitem")).toHaveText([
         `No forecast to compare for this day: ${Array.from(
             { length: 30 },
             (_, index) => shownDay(index),
         ).join(", ")}`,
     ]);
+});
+
+test("the forecast time select aligns with the date fields on desktop and fills its row on a phone", async ({
+    page,
+}) => {
+    await page.clock.setFixedTime(new Date("2026-11-12T12:00:00Z"));
+    await mockApi(page);
+    await page.route("**/plants/21/performance/**", (route) =>
+        route.fulfill({
+            json: { ...methodComparison(), forecast_times: ["09:50", "08:50"] },
+        }),
+    );
+    await page.route("**/plants/21/forecast/**", (route) => {
+        const forecast = publishedForecast(60);
+        const options = forecast.selection!.options!;
+        return route.fulfill({
+            json: {
+                ...forecast,
+                selection: {
+                    ...forecast.selection,
+                    options: [...options, { ...options[0], forecast_id: 2 }],
+                },
+            },
+        });
+    });
+    for (const [path, dateLabel, timeField] of [
+        ["production/?view=comparison", "Start date", ".comparison-time"],
+        [
+            "forecast/?date=2026-11-11",
+            "Forecast date",
+            ".plant-forecast-controls",
+        ],
+    ] as const) {
+        await page.setViewportSize({ width: 1280, height: 900 });
+        await page.goto(`${plantPath}/${path}`);
+        const date = page.getByLabel(dateLabel, { exact: true });
+        const select = page.getByLabel("Forecast time", { exact: true });
+        await expect(select).toBeVisible();
+        expect
+            .soft((await select.boundingBox())!.width)
+            .toBeCloseTo((await date.boundingBox())!.width, 0);
+        await page.setViewportSize({ width: 390, height: 844 });
+        const row = await page.locator(timeField).boundingBox();
+        expect((await select.boundingBox())!.width).toBeCloseTo(row!.width, 0);
+    }
 });
 
 test("a failed refresh on return keeps the comparison until a retry loads it", async ({
@@ -374,13 +452,13 @@ test("a forecast comparison signs the daily difference, counts no day not compar
         ).toBeVisible();
     await expect(
         comparison.getByRole("cell", { name: "Compared", exact: true }),
-    ).toHaveCount(1);
+    ).toHaveCount(0);
     await expect(
-        comparison.getByRole("cell", {
-            name: "Real-time (EPİAŞ)",
-            exact: true,
-        }),
-    ).toHaveCount(1);
+        comparison
+            .getByRole("row", { name: /^10 Nov 2026/ })
+            .getByRole("cell")
+            .first(),
+    ).toHaveText(/10 Nov 2026.*Real-time \(EPİAŞ\)/s);
     await expect(
         comparison.getByRole("img", { name: "Absolute error by day" }),
     ).toBeVisible();

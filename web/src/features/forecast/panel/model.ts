@@ -41,10 +41,15 @@ export function shownForecastTime(
     forecast: Pick<Forecast, "issue" | "selection">,
 ): string | undefined {
     const selection = forecast.selection;
-    const fetchedAt = selection?.options.find(
+    const option = selection?.options.find(
         (option) => option.forecast_id === selection.forecast_id,
-    )?.fetched_at;
-    return fetchedAt ?? forecast.issue?.issued_at;
+    );
+    return (
+        option?.slot_at ??
+        forecast.issue?.slot_at ??
+        option?.fetched_at ??
+        forecast.issue?.issued_at
+    );
 }
 
 export function forecastFetchedAt(

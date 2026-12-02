@@ -511,6 +511,11 @@ def test_the_comparison_keeps_its_access_rules_and_date_range(
     assert client.get(path).status_code == 403
     client.force_login(system.member)
     assert client.get(path).json()["requested_days"] == 30
+    refused = client.get(
+        path, {"start_date": (FIRST - timedelta(days=366)).isoformat(), "end_date": day}
+    )
+    assert refused.status_code == 400
+    assert set(refused.json()["fields"]) == {"start_date"}
     for query in (
         {"start_date": "bad"},
         {"data_source": ""},

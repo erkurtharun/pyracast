@@ -227,3 +227,17 @@ def test_a_damaged_method_record_is_refused_without_exposing_its_body(
     ] == [
         f"method_issue:{issue.pk} error={fault}",
     ]
+    if frozen:
+        series_reads.meter(-2)
+        series_reads.meter(-1)
+        series_reads.issue(-2)
+        comparison = series_reads.read(
+            "performance",
+            start_date=local_day(-2).isoformat(),
+            end_date=local_day(-1).isoformat(),
+        )
+        neighbour, damaged = comparison["days"]
+        assert comparison["matched_days"] == 1
+        assert neighbour["status"] == "matched"
+        assert damaged["reason"] == "invalid_forecast_data"
+        assert damaged["predicted_energy_mwh"] is None

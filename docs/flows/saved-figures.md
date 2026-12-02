@@ -72,15 +72,17 @@ sequenceDiagram
 The days response carries the hourly forecast figures. The worker shows an available day only when
 its `source_kind` is `forecast`, it has no row-level `sources`, and it carries an `issue` with a nonblank
 version and valid slot and update timestamps. This applies to interval rows, daily totals and outage
-totals. The page shows "Forecast data" with `issue.issued_at` in plant time and a plain stale notice when needed.
-The saved forecast is the Automatic pick. The optional `rule` adds "Closest to actual" beside the data
-time when it is `closest_to_production`.
-A day that has passed on the plant's clock shows figures only if the saved issue was made on an earlier
-plant-calendar day. The device has no cutoff timestamp to check and counts days in the saved day's `timezone`;
-after a location move to another zone, the online calendar counts in the new zone at once. It shows "No forecast data for this day."
-for a same-day issue until a successful refresh supplies the historical pick.
-A valid unavailable forecast day carries no issue or figures and shows its reason. Rejected days are omitted
-from the saved list while their neighbours stay available.
+totals. The page shows "Forecast data" with `issue.slot_at` in plant time and a plain stale notice when needed.
+The saved forecast is the Automatic pick. The optional `rule` adds "Closest to actual of recent forecasts"
+beside the data time when it is `closest_to_production`.
+
+A past day shows figures only with `archived` freshness. The days write stores the response's plant-local
+`today` as `readOn` with its region `timezone` in the same transaction. The worker accepts both together
+and uses that zone for the day boundary and the update time. It uses the saved day's zone when the pair is absent
+or invalid. A past unavailable day shows its reason when that read checked the ended day.
+An unconfirmed past day or an address with Best or a positive forecast ID shows "Connect to
+the internet to check this day's forecast." The offline Production page shows saved production for a
+Comparison address. Rejected days are omitted from the saved list while their neighbours stay available.
 
 The updated worker applies these rules on its first offline response. A device that stays offline keeps its
 previous copy until it goes online once, and a downloaded CSV or a delivered email cannot be recalled.
@@ -96,7 +98,7 @@ includes the intervals that overlap the plant's astronomical daylight windows an
 the first and last positive energy value, including any affected estimate. The days API carries the
 windows already calculated for that forecast or production day. With an older copy or no usable windows
 metadata, the page uses the positive span, or the span of known readings if there are no positive ones.
-The full plant-local day remains available. The chart uses elapsed time, and missing intervals carry
+The full plant-local day remains available. The forecast interval table opens by default. The chart uses elapsed time, and missing intervals carry
 no measured or forecast value. An invalid production reading keeps its value and quality in the
 interval table and is omitted from the chart. The display range never changes a saved total.
 
@@ -104,7 +106,7 @@ interval table and is omitted from the chart. The display range never changes a 
 | ------------------------------------------------ | ----------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `pyracast.savedChange` (`localStorage`)     | A committed creation, choice or sign-out record             | A random value; other windows read the setting, the cover and the refresh's state again. It never decides anything                                                                                                   |
 | `pyracast.sessionRevision` (`localStorage`) | Every change of the observed session tag                    | A random value; a session read is used only when tag and revision are what they were when it started                                                                                                                 |
-| `pyracast-saved` (IndexedDB, version 1)     | `store.ts`, the worker                                      | `holder` under the key `"holder"`: `{ user, language, session, active, confirmedAt, removal, retryAt }`; in the same store the marks `["off", user]` (this person turned keeping off here) and `["ended", at, session]` (a sign-out of that session began at `at`; marks older than 90 days are dropped when one is written); `plants` keyed `[tenant, site, plant]`: `{ name, workspace, openedAt, attemptedAt, refreshedAt }`; `days` keyed `[tenant, site, plant, kind, date]`: the day object of the days read unchanged. Times are `Date.now()` values or null |
+| `pyracast-saved` (IndexedDB, version 1)     | `store.ts`, the worker                                      | `holder` under the key `"holder"`: `{ user, language, session, active, confirmedAt, removal, retryAt }`; in the same store the marks `["off", user]` (this person turned keeping off here) and `["ended", at, session]` (a sign-out of that session began at `at`; marks older than 90 days are dropped when one is written); `plants` keyed `[tenant, site, plant]`: `{ name, workspace, openedAt, attemptedAt, refreshedAt, readOn, timezone }`; `days` keyed `[tenant, site, plant, kind, date]`: the day object of the days read unchanged. Times are `Date.now()` values or null |
 
 ## Rules and where they are implemented
 

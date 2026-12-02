@@ -252,32 +252,6 @@ export type Producers = Readonly<Record<string, readonly Producer[]>>;
 
 // Each code family's producers, from the repository root; a code no producer yields labels nothing.
 const PRODUCERS: Producers = {
-<<<<<<< HEAD
-    "ForecastPerformance.reasons": ["src/pyracast/plants/performance.py"],
-=======
-    "Calibrations.status_messages": [
-        { module: "src/pyracast/plants/numerics.py", call: "FitResult" },
-        {
-            module: "src/pyracast/plants/calibration_runs.py",
-            enumeration: "CalibrationStatus",
-            definedIn: "src/pyracast/plants/models.py",
-        },
-        {
-            module: "src/pyracast/plants/training.py",
-            enumeration: "CalibrationStatus",
-            definedIn: "src/pyracast/plants/models.py",
-        },
-    ],
-    "Calibrations.reasons": ["src/pyracast/plants/numerics.py"],
-    "CalibrationAutomation.reasons": [
-        "src/pyracast/plants/automation.py",
-        "src/pyracast/plants/calibration_runs.py",
-        {
-            module: "src/pyracast/plants/activation.py",
-            enumeration: "ErrorCode",
-            definedIn: "src/pyracast/errors.py",
-        },
-    ],
     "ForecastPerformance.reasons": [
         {
             module: "src/pyracast/plants/performance.py",
@@ -285,7 +259,6 @@ const PRODUCERS: Producers = {
             definedIn: "src/pyracast/plants/day_reason.py",
         },
     ],
->>>>>>> 2df51191 (Pin forecast update times across the customer reads)
     "Outages.proposalReasons": [
         {
             module: "src/pyracast/change_requests/policy.py",

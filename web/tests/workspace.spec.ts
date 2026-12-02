@@ -1212,7 +1212,7 @@ test("performance hides stale CSV while a selected range is loading", async ({
     await csv.click();
     const exported = await download;
     expect(exported.suggestedFilename()).toBe(
-        "pyracast-east-array-2026-11-01-2026-11-02-comparison.csv",
+        "pyracast-east-array-2026-11-01-2026-11-02-automatic-comparison.csv",
     );
     const parsed = Papa.parse<Record<string, string>>(
         await readFile(await exported.path(), "utf8"),

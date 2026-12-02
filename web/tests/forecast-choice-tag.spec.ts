@@ -141,6 +141,9 @@ for (const language of ["en", "tr"] as const) {
                 );
                 if (mode === "auto" || mode === "best") {
                     await expect.soft(tag).toBeVisible();
+                    expect(await tag.innerText()).toBe(
+                        mode === "best" ? words.best : words.closest,
+                    );
                     const file = page.waitForEvent("download");
                     await panel
                         .getByRole("button", { name: words.download })
@@ -194,8 +197,10 @@ for (const language of ["en", "tr"] as const) {
                     })
                     .locator("..")
                     .getByText(words.closest, { exact: true });
-                if (allClosest) await expect.soft(tag).toBeVisible();
-                else await expect(tag).toHaveCount(0);
+                if (allClosest) {
+                    await expect.soft(tag).toBeVisible();
+                    expect(await tag.innerText()).toBe(words.closest);
+                } else await expect(tag).toHaveCount(0);
                 const file = page.waitForEvent("download");
                 await panel
                     .getByRole("button", { name: words.download })

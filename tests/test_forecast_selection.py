@@ -12,6 +12,8 @@ from pyracast.forecasts.selection import (
     live_selection,
     manual_selection,
     offers_later_fetches,
+    timed_selection,
+    update_times,
 )
 from pyracast.forecasts.sources import supplying_fetches
 
@@ -122,8 +124,6 @@ def test_a_chosen_forecast_must_be_an_option() -> None:
 
 
 def test_update_times_use_day_ahead_slots_on_the_plant_clock() -> None:
-    from pyracast.forecasts.selection import update_times
-
     zone = ZoneInfo("Europe/Berlin")
     first = datetime(2026, 10, 25, 0, 50, 19, tzinfo=UTC)
     repeated = datetime(2026, 10, 25, 1, 50, tzinfo=UTC)
@@ -140,8 +140,6 @@ def test_update_times_use_day_ahead_slots_on_the_plant_clock() -> None:
 
 
 def test_a_chosen_update_time_names_the_first_matching_day_ahead_option() -> None:
-    from pyracast.forecasts.selection import timed_selection
-
     zone = ZoneInfo("Europe/Istanbul")
     slot = datetime(2026, 11, 7, 5, 50, tzinfo=UTC)
     older = slot - timedelta(days=1)

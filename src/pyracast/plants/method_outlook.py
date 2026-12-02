@@ -25,9 +25,13 @@ class Issue:
     issued_at: datetime
 
 
-def method_result(issue: MethodIssue, resolution_minutes: int) -> tuple[dict[str, Any], Issue]:
+def past_method_issue(
+    issue: MethodIssue, resolution_minutes: int
+) -> tuple[dict[str, Any], Issue, dict[str, Any] | None]:
+    resolution = str(resolution_minutes)
     with decoding("method_issue", issue.pk):
-        return _issue_result(issue, str(resolution_minutes))
+        result, provenance = _issue_result(issue, resolution)
+        return result, provenance, _frozen_scenario(issue.outage_scenarios, resolution)
 
 
 def _issue_result(issue: MethodIssue, resolution: str) -> tuple[dict[str, Any], Issue]:
@@ -58,11 +62,14 @@ def method_outlook(
 ) -> dict[str, Any]:
     if issue is None:
         return missing_forecast(plant, target_date, now) | {"selection": None, "issue": None}
-    resolution = str(resolution_minutes)
-    with decoding("method_issue", issue.pk):
-        stored, public_issue = _issue_result(issue, resolution)
-        scenario = _frozen_scenario(issue.outage_scenarios, resolution) if past else None
-        steps = None if past else _issue_steps(issue.steps)
+    if past:
+        stored, public_issue, scenario = past_method_issue(issue, resolution_minutes)
+        steps = None
+    else:
+        with decoding("method_issue", issue.pk):
+            stored, public_issue = _issue_result(issue, str(resolution_minutes))
+            steps = _issue_steps(issue.steps)
+        scenario = None
     result = deepcopy(stored)
     result["provenance"] = {
         "series": public_issue.version.value,

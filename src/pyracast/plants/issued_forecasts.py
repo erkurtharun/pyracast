@@ -76,6 +76,7 @@ def issue_options(
         )
         .only(
             "target_date",
+            "slot_at",
             "issued_at",
             "configuration__binding__timezone",
             "configuration__binding__latitude",
@@ -107,6 +108,7 @@ def issue_options(
                 issue.issued_at,
                 is_day_ahead(issue.issued_at, cutoffs[key], by_approval=False),
                 total,
+                slot_at=issue.slot_at,
             )
         )
     return {day: tuple(options) for day, options in by_day.items()}

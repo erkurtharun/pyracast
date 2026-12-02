@@ -237,22 +237,11 @@ export function answerSentAt(event: QueryCacheNotifyEvent) {
 export function useApiQuery<P extends PathFor<"get">>(
     path: P,
     options: RequestOptions<P, "get">,
-    {
-        onInvalidRequest,
-        ...polling
-    }: Polling & {
-        onInvalidRequest?: (fields: readonly string[]) => void;
-    } = {},
+    polling: Polling = {},
 ) {
     return useLoaded(path, options, polling, async (url) => {
-        try {
-            const value = await send<Answer<P, "get">>({ method: "GET", url });
-            return { value, requests: 1 };
-        } catch (error) {
-            const fields = invalidFields(error);
-            if (fields.length) onInvalidRequest?.(fields);
-            throw error;
-        }
+        const value = await send<Answer<P, "get">>({ method: "GET", url });
+        return { value, requests: 1 };
     });
 }
 

@@ -181,6 +181,9 @@ for (const language of ["en", "tr"] as const) {
         });
         await expect(table).toBeVisible();
         await expect(table.locator("tbody tr")).toHaveCount(2);
+        await expect(page.locator(".interval-details > summary")).toHaveText(
+            language === "tr" ? "Saatlik değerler" : "Hourly values",
+        );
         await page.locator(".interval-details > summary").click();
         await expect(table).toBeHidden();
     });
@@ -190,7 +193,14 @@ for (const language of ["en", "tr"] as const) {
     }) => {
         await page.setViewportSize({ width: 390, height: 844 });
         await openForecast(page, { language, unavailable: true });
-        await expect(panel(page).getByRole("heading")).toBeVisible();
+        await expect(
+            panel(page).getByText(
+                language === "tr"
+                    ? "Bu gün için tahmin verisi yok."
+                    : "No forecast data for this day.",
+                { exact: true },
+            ),
+        ).toBeVisible();
         await expect(page.locator(".interval-details")).toHaveCount(0);
     });
 }

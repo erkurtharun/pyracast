@@ -24,11 +24,7 @@ import { StatusTag } from "@/ui/vocabulary";
 import { useCanManageWorkspace } from "@/ui/workspace-access";
 import { ReviewNotice } from "./review-notice";
 import { ShownDays } from "./shown-days";
-import {
-    ForecastSection,
-    keptChoice,
-    type ForecastOptions,
-} from "./workspace/forecast-section";
+import { ForecastSection } from "./workspace/forecast-section";
 import { latestPlant } from "./workspace/latest-plant";
 import { usePlantNavigation } from "./workspace/navigation";
 import { SettingsSection } from "./workspace/settings-section";
@@ -92,10 +88,7 @@ export function PlantWorkspace({
     const navigate = useNavigate();
     const refresh = useRefresh();
     const navigation = usePlantNavigation(scope, tab, address);
-    const [forecastOptions, setForecastOptions] = useState<ForecastOptions>({
-        resolution: "60",
-        choice: { mode: "auto" },
-    });
+    const [resolution, setResolution] = useState<"30" | "60">("60");
     const [savedPlant, setSavedPlant] = useState<Plant>();
     const currentPlant = latestPlant(plant, savedPlant);
     if (savedPlant && currentPlant === plant) setSavedPlant(undefined);
@@ -105,13 +98,6 @@ export function PlantWorkspace({
     const awaitsFirstApproval = region.status === "pending" && !configuration;
     const [comparisonDays, setComparisonDays] = useState<PlantDays>();
     const forecastDate = address.date ?? plantDay(timezone, 1);
-    const choice = keptChoice(
-        forecastOptions.choice,
-        forecastDate,
-        plantDay(timezone),
-    );
-    if (choice !== forecastOptions.choice)
-        setForecastOptions({ ...forecastOptions, choice });
     const productionView = plantView("production", address);
     const yesterday = plantDay(timezone, -1);
     const productionDay =
@@ -181,9 +167,11 @@ export function PlantWorkspace({
                                 timezone={timezone}
                                 configurationId={configuration?.id}
                                 date={forecastDate}
-                                options={forecastOptions}
-                                onOptions={setForecastOptions}
+                                resolution={resolution}
+                                onResolution={setResolution}
+                                forecast={address.forecast}
                                 show={navigation.show}
+                                replaceCurrent={navigation.replaceCurrent}
                             />
                         )
                     ) : tab === "outages" ? (
@@ -215,11 +203,12 @@ export function PlantWorkspace({
                             timezone={timezone}
                             configurationId={configuration?.id}
                             view={productionView}
-                            day={address.date}
+                            address={address}
                             baseDay={navigation.base.date}
                             leaving={navigation.leaving("production")}
                             show={navigation.show}
                             keep={navigation.keep}
+                            replaceCurrent={navigation.replaceCurrent}
                             onSaved={changed}
                         />
                     )}

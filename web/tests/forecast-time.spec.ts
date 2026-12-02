@@ -1,8 +1,14 @@
 import type { Locator } from "@playwright/test";
 import { expect, test, type Page } from "./support/test";
-import { mockApi, region } from "./support/workspace";
+import {
+    mockApi,
+    paged,
+    region,
+    sessionIdentity,
+    tenantRow,
+} from "./support/workspace";
 import { messages } from "../src/i18n/messages";
-import { publishedForecast } from "./support/forecast-series";
+import { plantPath, publishedForecast } from "./support/forecast-series";
 
 const fetches = [
     {
@@ -415,6 +421,208 @@ test("a day with one offered forecast clears an explicit choice", async ({
     await expect
         .poll(() => new URL(page.url()).searchParams.has("forecast"))
         .toBe(false);
+});
+
+for (const language of ["en", "tr"] as const) {
+    for (const role of ["admin", "viewer"] as const) {
+        test(`forecast choices and update times follow the plant clock for ${role} in ${language}`, async ({
+            page,
+        }) => {
+            await page.setViewportSize({ width: 390, height: 844 });
+            await page.clock.setFixedTime(new Date("2026-11-10T21:01:00Z"));
+            const account = await mockApi(page);
+            await page.route("**/api/session/", (route) =>
+                route.fulfill({
+                    json: { ...sessionIdentity(account.current), language },
+                }),
+            );
+            await page.route("**/api/tenants/", (route) =>
+                route.fulfill({
+                    json: paged([
+                        tenantRow({ id: 1, name: "Sunfield Energy", role }),
+                    ]),
+                }),
+            );
+            const date = "2026-11-10";
+            const url = `${plantPath}/forecast/?date=${date}`;
+            await page.route("**/plants/21/forecast/**", (route) => {
+                const request = new URL(route.request().url());
+                if (request.searchParams.get("date") !== date)
+                    return route.fulfill({ json: publishedForecast(60) });
+                const response = answer(request);
+                return route.fulfill({
+                    ...response,
+                    json: { ...response.json, timezone: "UTC" },
+                });
+            });
+            const words = messages[language].DataSource;
+            await page.goto(url);
+            const select = page.getByLabel(words.forecast_time);
+            await expect(select.locator("option")).toHaveText([
+                words.automatic,
+                words.best,
+                /09:50$/,
+                /08:50$/,
+            ]);
+            const panel = page.locator("section.panel");
+            const line = panel.getByText(
+                language === "tr" ? /^Tahmin verisi:/ : /^Forecast data:/,
+            );
+            await expect.soft(line).toHaveText(/08:50$/);
+            await expect(
+                page.getByText(language === "tr" ? "Manuel" : "Manual", {
+                    exact: true,
+                }),
+            ).toHaveCount(0);
+            await expect(
+                page.getByRole("button", {
+                    name:
+                        language === "tr"
+                            ? "Otomatiğe dön"
+                            : "Back to automatic",
+                }),
+            ).toHaveCount(0);
+            const download = page.waitForEvent("download");
+            await panel
+                .getByRole("button", {
+                    name: language === "tr" ? "CSV indir" : "Download CSV",
+                })
+                .click();
+            expect((await download).suggestedFilename()).toContain("T0850");
+            for (const choice of ["11", "best"]) {
+                await select.selectOption(choice);
+                await expect(page).toHaveURL(new RegExp(`forecast=${choice}$`));
+                await page.reload();
+                await expect(select).toHaveValue(choice);
+            }
+            await page.goto(
+                `${plantPath}/forecast/?date=2026-11-09&forecast=1`,
+            );
+            await expect(page).toHaveURL(/date=2026-11-09$/);
+            await expect(select).toHaveCount(0);
+        });
+    }
+}
+
+for (const choice of ["best", "12"]) {
+    test(`a refused ${choice === "best" ? "Best" : "damaged"} forecast leaves a way to Automatic`, async ({
+        page,
+    }) => {
+        await page.clock.setFixedTime(new Date("2026-11-12T12:00:00Z"));
+        await mockApi(page);
+        await page.route("**/plants/21/forecast/**", (route) => {
+            const url = new URL(route.request().url());
+            if (url.searchParams.has("selection_mode"))
+                return route.fulfill({
+                    status: 400,
+                    json: {
+                        code: "invalid_request",
+                        message: "Check the highlighted values and try again.",
+                        fields: {
+                            selection_mode:
+                                "Choose one of this day's forecasts.",
+                        },
+                    },
+                });
+            if (url.searchParams.has("forecast_id"))
+                return route.fulfill({
+                    status: 400,
+                    json: {
+                        code: "calculation_out_of_range",
+                        message: "The forecast could not be calculated.",
+                    },
+                });
+            return route.fulfill(answer(url));
+        });
+        await page.goto(
+            `${plantPath}/forecast/?date=2026-11-11&forecast=${choice}`,
+        );
+        const select = page.getByLabel("Forecast time");
+        await expect(select.locator("option").first()).toHaveText("Automatic");
+        if (choice === "12") {
+            await expect(
+                page.getByRole("alert").filter({
+                    hasText: "The forecast could not be calculated.",
+                }),
+            ).toBeVisible();
+            await expect(select).toHaveValue(choice);
+            await select.selectOption("");
+        }
+        await expect(page).toHaveURL(/date=2026-11-11$/);
+        await expect(select).toHaveValue("");
+        await expect(page.locator("section.panel .stat strong")).toHaveText(
+            "12.50 MWh",
+        );
+    });
+}
+
+test("a late refusal leaves the newer pending forecast in the address", async ({
+    page,
+}) => {
+    await page.clock.setFixedTime(new Date("2026-11-12T12:00:00Z"));
+    await mockApi(page);
+    const earlierRead = Promise.withResolvers<void>();
+    const releaseRefusal = Promise.withResolvers<void>();
+    const newerNavigation = Promise.withResolvers<void>();
+    const releaseNavigation = Promise.withResolvers<void>();
+    const unexpected: string[] = [];
+    const message = "Choose one of this day's forecast times.";
+    await page.route(
+        (url) =>
+            url.pathname.endsWith("/forecast/") && url.searchParams.has("_rsc"),
+        async (route) => {
+            const url = new URL(route.request().url());
+            if (url.searchParams.get("forecast") === "11") {
+                newerNavigation.resolve();
+                await releaseNavigation.promise;
+            } else if (!url.searchParams.has("forecast")) {
+                unexpected.push(url.search);
+                await releaseNavigation.promise;
+            }
+            return route.fallback();
+        },
+    );
+    await page.route("**/plants/21/forecast/**", async (route) => {
+        const url = new URL(route.request().url());
+        if (url.searchParams.get("forecast_id") === "12") {
+            earlierRead.resolve();
+            await releaseRefusal.promise;
+            return route.fulfill({
+                status: 400,
+                json: {
+                    code: "invalid_request",
+                    message,
+                    fields: { forecast_id: message },
+                },
+            });
+        }
+        return route.fulfill(answer(url));
+    });
+    await page.goto(`${plantPath}/forecast/?date=2026-11-11`);
+    const time = page.getByLabel("Forecast time", { exact: true });
+    try {
+        await time.selectOption("12");
+        await earlierRead.promise;
+        await time.selectOption("11");
+        await newerNavigation.promise;
+        await expect(
+            page.getByRole("navigation", { name: "Plant sections" }),
+        ).toHaveAttribute("aria-busy", "true");
+        await expect(page).toHaveURL(/forecast=12$/);
+        releaseRefusal.resolve();
+        await expect(
+            page.getByRole("alert").filter({ hasText: message }),
+        ).toBeVisible();
+    } finally {
+        releaseRefusal.resolve();
+        releaseNavigation.resolve();
+    }
+    await expect(page).toHaveURL(/forecast=11$/);
+    await expect(time).toHaveValue("11");
+    await expect(page.locator("section.panel .stat strong")).toHaveText(
+        "12.50 MWh",
+    );
+    expect(unexpected).toEqual([]);
 });
 
 test("neither language names a data source the screen no longer offers", () => {

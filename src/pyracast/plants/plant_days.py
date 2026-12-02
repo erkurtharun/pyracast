@@ -95,6 +95,7 @@ class PlantDays:
     plant_id: int
     name: str
     today: date
+    timezone: str
     forecast: tuple[ForecastDay, ...]
     production: tuple[ProductionDay, ...]
 
@@ -116,6 +117,7 @@ def plant_days(actor: User, tenant_id: int, region_id: int, plant_id: int) -> Pl
             plant_id=plant.pk,
             name=plant.name,
             today=today,
+            timezone=region.timezone,
             forecast=tuple(
                 _forecast_day(plant, first + timedelta(days=offset), now, selections)
                 for offset in range((last - first).days + 1)

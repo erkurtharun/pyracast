@@ -100,11 +100,17 @@ export function Stat({
 export function Tag({
     children,
     tone = "neutral",
+    phrase = false,
 }: {
     children: ReactNode;
     tone?: Tone;
+    phrase?: boolean;
 }) {
-    return <span className={`tag tag-${tone}`}>{children}</span>;
+    return (
+        <span className={`tag tag-${tone}${phrase ? " tag-phrase" : ""}`}>
+            {children}
+        </span>
+    );
 }
 export function Empty({
     title,
