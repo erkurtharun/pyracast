@@ -1,0 +1,50 @@
+import { useTranslations } from "next-intl";
+import { retrospectiveExport } from "@/lib/exports";
+import { useFormat } from "@/lib/format/use-format";
+import { CsvDownload } from "@/ui/csv-download";
+import { useExportPlant } from "@/ui/export-plant";
+import type { ForecastInterval } from "../forecast-intervals";
+import { DayFigureNotice, DayTotal } from "./day-total";
+import { dayFigure, type RetrospectiveValue } from "./model";
+
+export function RetrospectiveSummary({
+    date,
+    value,
+    rows,
+}: {
+    date: string;
+    value: RetrospectiveValue;
+    rows: ForecastInterval[];
+}) {
+    const t = useTranslations("Forecast");
+    const format = useFormat();
+    const plant = useExportPlant();
+    const figure = dayFigure(value);
+    return (
+        <>
+            <div className="section-heading">
+                <div>
+                    <h2>{t("calculated_afterwards")}</h2>
+                    <p className="fine">{format.day(date)}</p>
+                </div>
+                <div className="button-group">
+                    <CsvDownload
+                        label={t("download_csv")}
+                        build={() =>
+                            retrospectiveExport(
+                                plant,
+                                date,
+                                rows,
+                                t("calculated_afterwards_file"),
+                            )
+                        }
+                    />
+                </div>
+            </div>
+            <DayFigureNotice {...figure} />
+            <div className="stats forecast-stats">
+                <DayTotal label={t("estimated_energy")} value={figure.energy} />
+            </div>
+        </>
+    );
+}

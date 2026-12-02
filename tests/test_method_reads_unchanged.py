@@ -138,7 +138,12 @@ def _unexpected_forecast_reads(relative: Path, source: str) -> set[str]:
     selector_modules = {"issued_forecasts", "issue_choice"}
     tree = ast.parse(source, filename=str(relative))
     allowed = {
-        "plants/history.py": {"issue_choice", "chosen_days"},
+        "plants/history.py": {
+            "issue_choice",
+            "chosen_days",
+            "issued_forecasts",
+            "retrospective_days",
+        },
         "plants/issue_choice.py": {
             "MethodIssue",
             "issued_forecasts",

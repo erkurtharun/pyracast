@@ -2172,6 +2172,7 @@ export interface components {
             result: components["schemas"]["PlantForecastResultOutput"] | null;
             outage_scenario?:
                 components["schemas"]["OutageScenarioOutput"] | null;
+            retrospective?: components["schemas"]["RetrospectiveOutput"] | null;
         };
         /** @description Energy in MWh and mean power in MW on the measurement basis of the plant. */
         PlantForecastResultOutput: {
@@ -2181,17 +2182,17 @@ export interface components {
             end?: string;
             resolution_minutes?: number;
             /** Format: double */
-            limit_mw?: number | null;
-            /** Format: double */
             energy_mwh?: number | null;
             /** Format: double */
             partial_energy_mwh?: number | null;
             /** Format: double */
             coverage_fraction?: number | null;
             complete?: boolean;
-            quality_flags?: string[];
             daylight?: components["schemas"]["DaylightOutput"];
             intervals?: components["schemas"]["PowerIntervalOutput"][];
+            /** Format: double */
+            limit_mw?: number | null;
+            quality_flags?: string[];
             configuration?: components["schemas"]["PlantResultConfigurationOutput"];
         };
         PlantInput: {
@@ -2694,6 +2695,37 @@ export interface components {
             "trash_retention_expired" | "location_already_exists";
         ResubmitInput: {
             expected_revision: number;
+        };
+        RetrospectiveIntervalOutput: {
+            /** Format: date-time */
+            start: string;
+            /** Format: date-time */
+            end: string;
+            /** Format: double */
+            mean_power_mw?: number | null;
+            /** Format: double */
+            energy_mwh?: number | null;
+            /** Format: double */
+            partial_energy_mwh?: number | null;
+            /** Format: double */
+            coverage_fraction?: number | null;
+            complete?: boolean;
+        };
+        RetrospectiveOutput: {
+            /** Format: date-time */
+            start?: string;
+            /** Format: date-time */
+            end?: string;
+            resolution_minutes?: number;
+            /** Format: double */
+            energy_mwh?: number | null;
+            /** Format: double */
+            partial_energy_mwh?: number | null;
+            /** Format: double */
+            coverage_fraction?: number | null;
+            complete?: boolean;
+            daylight?: components["schemas"]["DaylightOutput"];
+            intervals?: components["schemas"]["RetrospectiveIntervalOutput"][];
         };
         RevisionInput: {
             expected_revision: number;

@@ -485,7 +485,7 @@ class PlantForecastQuery(InputSerializer):
         return attrs
 
 
-class PowerIntervalOutput(serializers.Serializer[dict[str, Any]]):
+class RetrospectiveIntervalOutput(serializers.Serializer[dict[str, Any]]):
     start = serializers.DateTimeField()
     end = serializers.DateTimeField()
     mean_power_mw = serializers.FloatField(allow_null=True, required=False)
@@ -493,6 +493,9 @@ class PowerIntervalOutput(serializers.Serializer[dict[str, Any]]):
     partial_energy_mwh = serializers.FloatField(allow_null=True, required=False)
     coverage_fraction = serializers.FloatField(allow_null=True, required=False)
     complete = serializers.BooleanField(required=False)
+
+
+class PowerIntervalOutput(RetrospectiveIntervalOutput):
     quality_flags = serializers.ListField(child=serializers.CharField(), required=False)
 
 
@@ -505,19 +508,23 @@ class PlantResultConfigurationOutput(serializers.Serializer[dict[str, Any]]):
     measurement_basis = serializers.CharField()
 
 
-class PlantForecastResultOutput(serializers.Serializer[dict[str, Any]]):
-    """Energy in MWh and mean power in MW on the measurement basis of the plant."""
-
+class RetrospectiveOutput(serializers.Serializer[dict[str, Any]]):
     start = serializers.DateTimeField(required=False)
     end = serializers.DateTimeField(required=False)
     resolution_minutes = serializers.IntegerField(required=False)
-    limit_mw = serializers.FloatField(allow_null=True, required=False)
     energy_mwh = serializers.FloatField(allow_null=True, required=False)
     partial_energy_mwh = serializers.FloatField(allow_null=True, required=False)
     coverage_fraction = serializers.FloatField(allow_null=True, required=False)
     complete = serializers.BooleanField(required=False)
-    quality_flags = serializers.ListField(child=serializers.CharField(), required=False)
     daylight = DaylightOutput(required=False)
+    intervals = RetrospectiveIntervalOutput(many=True, required=False)
+
+
+class PlantForecastResultOutput(RetrospectiveOutput):
+    """Energy in MWh and mean power in MW on the measurement basis of the plant."""
+
+    limit_mw = serializers.FloatField(allow_null=True, required=False)
+    quality_flags = serializers.ListField(child=serializers.CharField(), required=False)
     intervals = PowerIntervalOutput(many=True, required=False)
     configuration = PlantResultConfigurationOutput(required=False)
 
@@ -530,20 +537,30 @@ class OutageScenarioOutput(serializers.Serializer[dict[str, Any]]):
     result = PlantForecastResultOutput()
 
 
-RESULT_KEYS: Allowlist = {
-    **dict.fromkeys(
-        (
-            "start",
-            "end",
-            "resolution_minutes",
-            "limit_mw",
-            "energy_mwh",
-            "partial_energy_mwh",
-            "coverage_fraction",
-            "complete",
-            "quality_flags",
-        )
-    ),
+FIGURE_KEYS: Allowlist = dict.fromkeys(
+    (
+        "start",
+        "end",
+        "resolution_minutes",
+        "energy_mwh",
+        "partial_energy_mwh",
+        "coverage_fraction",
+        "complete",
+    )
+)
+INTERVAL_KEYS: Allowlist = dict.fromkeys(
+    (
+        "start",
+        "end",
+        "mean_power_mw",
+        "energy_mwh",
+        "partial_energy_mwh",
+        "coverage_fraction",
+        "complete",
+    )
+)
+RETROSPECTIVE_KEYS: Allowlist = {
+    **FIGURE_KEYS,
     "daylight": {
         **dict.fromkeys(
             (
@@ -563,18 +580,12 @@ RESULT_KEYS: Allowlist = {
         ),
         "windows": dict.fromkeys(("start", "end")),
     },
-    "intervals": dict.fromkeys(
-        (
-            "start",
-            "end",
-            "mean_power_mw",
-            "energy_mwh",
-            "partial_energy_mwh",
-            "coverage_fraction",
-            "complete",
-            "quality_flags",
-        )
-    ),
+    "intervals": INTERVAL_KEYS,
+}
+RESULT_KEYS: Allowlist = {
+    **RETROSPECTIVE_KEYS,
+    **dict.fromkeys(("limit_mw", "quality_flags")),
+    "intervals": {**INTERVAL_KEYS, "quality_flags": None},
     "configuration": dict.fromkeys(
         (
             "id",
@@ -610,11 +621,16 @@ SCENARIO_KEYS: Allowlist = {
 }
 
 
-def _forecast_result(value: Any) -> dict[str, Any]:
-    result: dict[str, Any] = projected(value, RESULT_KEYS)
+def _project_figure(value: Any, keys: Allowlist) -> dict[str, Any]:
+    result: dict[str, Any] = projected(value, keys)
     if (daylight := result.get("daylight")) is not None:
         daylight.setdefault("input_coverage_seconds", None)
         daylight.setdefault("input_coverage_fraction", None)
+    return result
+
+
+def _forecast_result(value: Any) -> dict[str, Any]:
+    result = _project_figure(value, RESULT_KEYS)
     for interval in result["intervals"]:
         interval.setdefault("quality_flags", [])
     return result
@@ -624,6 +640,12 @@ def _forecast_result(value: Any) -> dict[str, Any]:
 class PlantForecastResultField(serializers.JSONField):
     def to_representation(self, value: Any) -> Any:
         return _forecast_result(super().to_representation(value))
+
+
+@extend_schema_field(RetrospectiveOutput(allow_null=True))
+class RetrospectiveField(serializers.JSONField):
+    def to_representation(self, value: Any) -> Any:
+        return _project_figure(super().to_representation(value), RETROSPECTIVE_KEYS)
 
 
 @extend_schema_field(OutageScenarioOutput(allow_null=True))
@@ -641,6 +663,7 @@ class PlantForecastOutput(SelectedForecastEnvelope):
     issue = IssueOutput(allow_null=True, default=None)
     result = PlantForecastResultField(allow_null=True)
     outage_scenario = OutageScenarioField(allow_null=True, default=None)
+    retrospective = RetrospectiveField(allow_null=True, default=None)
 
 
 ROWS_PER_DAY_LIMIT = 52

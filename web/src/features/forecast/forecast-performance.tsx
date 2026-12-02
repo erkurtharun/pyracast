@@ -309,7 +309,15 @@ function PerformanceResults({
                         {data.matched_days === 0 && (
                             <Notice>
                                 {t(
-                                    "no_complete_production_and_reference_pairs_are",
+                                    data.forecast_time == null &&
+                                        !data.days.some(
+                                            (day) =>
+                                                day.issue ||
+                                                day.reason ===
+                                                    "invalid_forecast_data",
+                                        )
+                                        ? "no_forecast_to_compare"
+                                        : "no_complete_production_and_reference_pairs_are",
                                 )}
                             </Notice>
                         )}

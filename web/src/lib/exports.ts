@@ -28,6 +28,8 @@ export type ForecastRow = {
     affected_energy_mwh?: number | null;
 };
 
+type RetrospectiveRow = Schemas["RetrospectiveIntervalOutput"];
+
 function table<Row>(
     filename: string,
     columns: readonly Column<Row>[],
@@ -318,6 +320,28 @@ export function forecastExport(
                 (row) => row.end,
             ),
             ...forecastValues(scenario),
+        ],
+        rows,
+    );
+}
+
+export function retrospectiveExport(
+    plant: PlantRef,
+    date: string,
+    rows: readonly RetrospectiveRow[],
+    file: string,
+): CsvExport {
+    return table<RetrospectiveRow>(
+        plantFilename(plant.name, file, date),
+        [
+            plantColumn(plant),
+            ...timeColumns<RetrospectiveRow>(
+                plant,
+                (row) => row.start,
+                (row) => row.end,
+            ),
+            ["calculated_afterwards_mwh", (row) => row.energy_mwh ?? null],
+            ["power_mw", (row) => row.mean_power_mw ?? null],
         ],
         rows,
     );

@@ -7,9 +7,33 @@ type Schemas = components["schemas"];
 
 export type OutageScenario = Schemas["OutageScenarioOutput"];
 export type ForecastResult = Schemas["PlantForecastResultOutput"];
+export type RetrospectiveValue = Schemas["RetrospectiveOutput"];
 
-export function dayEnergy(summary: { energy_mwh?: number | null } | undefined) {
-    return summary?.energy_mwh;
+type ShownDay =
+    | { kind: "issued"; result: ForecastResult }
+    | { kind: "retrospective"; value: RetrospectiveValue }
+    | { kind: "none" };
+
+export function shownDay(forecast: Forecast): ShownDay {
+    if (forecast.result) return { kind: "issued", result: forecast.result };
+    if (forecast.retrospective)
+        return { kind: "retrospective", value: forecast.retrospective };
+    return { kind: "none" };
+}
+
+export function dayFigure(
+    value:
+        | Pick<RetrospectiveValue, "daylight" | "complete" | "energy_mwh">
+        | undefined,
+) {
+    const summary = value?.daylight ?? value;
+    const noDaylight = value?.daylight?.status === "polar_night";
+    const partial = summary?.complete !== true && !noDaylight;
+    return {
+        noDaylight,
+        partial,
+        energy: partial ? undefined : summary?.energy_mwh,
+    };
 }
 
 export function hasFlag(result: ForecastResult, flag: string) {
@@ -31,7 +55,10 @@ export function shownForecastTime(
     );
 }
 
-export function hourly(result: ForecastResult, rows: Interval[]): boolean {
+export function hourly(
+    result: Pick<RetrospectiveValue, "resolution_minutes">,
+    rows: Interval[],
+): boolean {
     if (result.resolution_minutes) return result.resolution_minutes >= 60;
     const steps = rows.map(
         (row) => Date.parse(row.end) - Date.parse(row.start),
@@ -88,7 +115,7 @@ export function scenarioIntervals(
 export function chartIntervals(
     rows: Interval[],
     showFullDay: boolean,
-    day: { start?: unknown; end?: unknown },
+    day: Pick<RetrospectiveValue, "start" | "end">,
 ): Interval[] {
     if (showFullDay) return fullDayIntervals(rows, day.start, day.end);
     const positive = dataIntervalRange(

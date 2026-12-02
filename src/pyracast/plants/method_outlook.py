@@ -34,6 +34,15 @@ def past_method_issue(
 
 
 def _issue_result(issue: MethodIssue, resolution: str) -> tuple[dict[str, Any], Issue]:
+    return _decode_issue_result(issue, resolution), Issue(issue.slot_at, issue.issued_at)
+
+
+def retrospective_value(issue: MethodIssue, resolution_minutes: int) -> dict[str, Any]:
+    with decoding("method_issue", issue.pk):
+        return _decode_issue_result(issue, str(resolution_minutes))
+
+
+def _decode_issue_result(issue: MethodIssue, resolution: str) -> dict[str, Any]:
     payloads = cast(dict[str, object], issue.payloads)
     result = stored_result(payloads[resolution])
     finite_numbers(result)
@@ -42,7 +51,7 @@ def _issue_result(issue: MethodIssue, resolution: str) -> tuple[dict[str, Any], 
         raise ValueError("Stored issue limit must be positive.")
     if not isinstance(result["configuration"], dict):
         raise TypeError("Stored issue has an invalid configuration.")
-    return result, Issue(issue.slot_at, issue.issued_at)
+    return result
 
 
 def method_outlook(

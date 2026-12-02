@@ -9,8 +9,9 @@ import { Notice, Tag } from "@/ui/ui";
 import { useCanManageWorkspace } from "@/ui/workspace-access";
 import type { ForecastInterval as Interval } from "../forecast-intervals";
 import { useFormat } from "@/lib/format/use-format";
+import { DayFigureNotice, DayTotal } from "./day-total";
 import {
-    dayEnergy,
+    dayFigure,
     hasFlag,
     shownForecastTime,
     type ForecastResult,
@@ -58,15 +59,8 @@ export function ForecastSummary({
     const format = useFormat();
     const plant = useExportPlant();
     const canManage = useCanManageWorkspace();
-    const daylight = result.daylight;
-    const primary = daylight ?? result;
-    const affectedDaylight = scenario?.result.daylight;
-    const affectedSummary = affectedDaylight ?? scenario?.result;
-    const noDaylight = daylight?.status === "polar_night";
-    const partial = primary.complete !== true && !noDaylight;
-    const affectedPartial =
-        affectedSummary?.complete !== true &&
-        affectedDaylight?.status !== "polar_night";
+    const figure = dayFigure(result);
+    const affected = dayFigure(scenario?.result);
     const collected = shownForecastTime(forecast);
     const tag =
         forecast.selection?.rule === "closest_to_production"
@@ -119,26 +113,18 @@ export function ForecastSummary({
                     canManage={canManage}
                 />
             )}
-            {noDaylight ? (
-                <p className="fine">{t("no_daylight_on_this_date")}</p>
-            ) : (
-                partial && <Notice>{t("some_forecast_data_is_missing")}</Notice>
-            )}
+            <DayFigureNotice {...figure} />
             <div className="stats forecast-stats">
                 <DayTotal
                     label={
                         scenario ? t("normal_capacity") : t("estimated_energy")
                     }
-                    value={partial ? undefined : dayEnergy(primary)}
+                    value={figure.energy}
                 />
                 {scenario && (
                     <DayTotal
                         label={t("with_outages_title")}
-                        value={
-                            affectedPartial
-                                ? undefined
-                                : dayEnergy(affectedSummary)
-                        }
+                        value={affected.energy}
                     />
                 )}
             </div>
@@ -182,25 +168,5 @@ function OutageNotice({
                 .filter(Boolean)
                 .join(" ")}
         </Notice>
-    );
-}
-
-function DayTotal({
-    label,
-    value,
-}: {
-    label: string;
-    value: number | null | undefined;
-}) {
-    const format = useFormat();
-    return (
-        <div className="stat">
-            <span>{label}</span>
-            <strong>
-                {format.rounded(value, "MWh")}
-                {"\u00a0"}
-                <small>MWh</small>
-            </strong>
-        </div>
     );
 }

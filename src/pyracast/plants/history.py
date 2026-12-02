@@ -7,11 +7,12 @@ from django.utils import timezone
 from pyracast.accounts.authorization import tenant_membership
 from pyracast.db import read_snapshot
 from pyracast.errors import UNEXPECTED, DomainError, ErrorCode
-from pyracast.forecasts.faults import stored_data
+from pyracast.forecasts.faults import DamagedStoredDataError, log_fault, stored_data
 from pyracast.forecasts.selection import RequestedMode
 from pyracast.plants.forecasting import require_resolution
 from pyracast.plants.issue_choice import Chosen, chosen_days
-from pyracast.plants.method_outlook import method_outlook
+from pyracast.plants.issued_forecasts import retrospective_days
+from pyracast.plants.method_outlook import method_outlook, retrospective_value
 from pyracast.plants.models import Plant
 from pyracast.plants.production import plant_today, production_total
 from pyracast.regions.models import Region
@@ -52,9 +53,26 @@ def plant_outlook(
                 mode=mode,
                 forecast_id=forecast_id,
             )
-            return day_outlook(
-                plant, target_date, resolution_minutes, now, chosen=selections[target_date]
-            )
+            chosen = selections[target_date]
+            outlook = day_outlook(plant, target_date, resolution_minutes, now, chosen=chosen)
+            outlook["retrospective"] = None
+            if (
+                mode == "auto"
+                and forecast_id is None
+                and target_date < today
+                and chosen.issue is None
+            ):
+                issue = retrospective_days(plant.pk, target_date, target_date, today).get(
+                    target_date
+                )
+                if issue is not None:
+                    try:
+                        outlook["retrospective"] = retrospective_value(issue, resolution_minutes)
+                    except DamagedStoredDataError as damage:
+                        log_fault("plant", plant.pk, target_date, "retrospective", damage)
+                    else:
+                        outlook["unavailable_reason"] = "forecast_unavailable"
+            return outlook
 
 
 def day_outlook(

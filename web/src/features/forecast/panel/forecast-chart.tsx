@@ -5,11 +5,13 @@ import { useFormat } from "@/lib/format/use-format";
 
 export function ForecastChart({
     rows,
+    outlined,
     scenario,
     scenarioLabel,
     time,
 }: {
     rows: Interval[];
+    outlined?: boolean;
     scenario: boolean;
     scenarioLabel: string;
     time: (value: string) => string;
@@ -43,7 +45,11 @@ export function ForecastChart({
                     </span>
                 </div>
             )}
-            <div className="chart" role="img" aria-label={title}>
+            <div
+                className={outlined ? "chart outlined" : "chart"}
+                role="img"
+                aria-label={title}
+            >
                 {rows.map((row, index) => (
                     <div
                         className={`chart-column ${row.mean_power_mw == null ? "missing" : ""}`}
@@ -71,6 +77,11 @@ export function ForecastChart({
                         }
                     >
                         <div
+                            className={
+                                outlined && (row.mean_power_mw ?? 0) > 0
+                                    ? "positive"
+                                    : undefined
+                            }
                             style={{
                                 height: `${typeof row.mean_power_mw === "number" ? (row.mean_power_mw / max) * 100 : 0}%`,
                             }}

@@ -8,6 +8,7 @@ export type CsvColumn =
     | "start"
     | "end"
     | "forecast_mwh"
+    | "calculated_afterwards_mwh"
     | "forecast_time"
     | "power_mw"
     | "without_outage_mwh"

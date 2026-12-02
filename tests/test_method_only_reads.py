@@ -37,6 +37,7 @@ FORECAST_KEYS = {
     "stale_reason",
     "unavailable_reason",
     "result",
+    "retrospective",
     "outage_scenario",
     "issue",
     "selection",
@@ -398,6 +399,7 @@ def test_forecast_projects_the_public_figure_and_outage(
     assert outlook["result"] is not None
     assert datetime.fromisoformat(outlook["issue"]["issued_at"]) == issue.issued_at
     assert set(outlook) == FORECAST_KEYS
+    assert outlook["retrospective"] is None
     assert set(outlook["issue"]) == {"slot_at", "issued_at"}
     _assert_result_keys(outlook["result"])
     scenario = outlook["outage_scenario"]

@@ -74,6 +74,8 @@ per row. The worker requires an `issue` with valid slot and update timestamps be
 interval, daily total or outage figure. For an older saved day, the worker ignores `collected_at`,
 requires a present `source_kind` to be `forecast` and accepts only absent or null row `sources`.
 The page shows "Forecast data" with `issue.slot_at` in plant time and a plain stale notice when needed.
+The days response and the saved Forecast page use issued forecasts only. A checked past day with
+an estimate available on the online day view still shows the usual missing forecast notice offline.
 The saved forecast is the Automatic pick. The optional `rule` adds "Closest to actual of recent forecasts"
 beside the data time when it is `closest_to_production`.
 

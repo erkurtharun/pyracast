@@ -7929,6 +7929,14 @@
                             }
                         ],
                         "nullable": true
+                    },
+                    "retrospective": {
+                        "allOf": [
+                            {
+                                "$ref": "#/components/schemas/RetrospectiveOutput"
+                            }
+                        ],
+                        "nullable": true
                     }
                 },
                 "required": [
@@ -7959,11 +7967,6 @@
                     "resolution_minutes": {
                         "type": "integer"
                     },
-                    "limit_mw": {
-                        "type": "number",
-                        "format": "double",
-                        "nullable": true
-                    },
                     "energy_mwh": {
                         "type": "number",
                         "format": "double",
@@ -7982,12 +7985,6 @@
                     "complete": {
                         "type": "boolean"
                     },
-                    "quality_flags": {
-                        "type": "array",
-                        "items": {
-                            "type": "string"
-                        }
-                    },
                     "daylight": {
                         "$ref": "#/components/schemas/DaylightOutput"
                     },
@@ -7995,6 +7992,17 @@
                         "type": "array",
                         "items": {
                             "$ref": "#/components/schemas/PowerIntervalOutput"
+                        }
+                    },
+                    "limit_mw": {
+                        "type": "number",
+                        "format": "double",
+                        "nullable": true
+                    },
+                    "quality_flags": {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
                         }
                     },
                     "configuration": {
@@ -9549,6 +9557,86 @@
                     }
                 },
                 "required": ["expected_revision"]
+            },
+            "RetrospectiveIntervalOutput": {
+                "type": "object",
+                "properties": {
+                    "start": {
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    "end": {
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    "mean_power_mw": {
+                        "type": "number",
+                        "format": "double",
+                        "nullable": true
+                    },
+                    "energy_mwh": {
+                        "type": "number",
+                        "format": "double",
+                        "nullable": true
+                    },
+                    "partial_energy_mwh": {
+                        "type": "number",
+                        "format": "double",
+                        "nullable": true
+                    },
+                    "coverage_fraction": {
+                        "type": "number",
+                        "format": "double",
+                        "nullable": true
+                    },
+                    "complete": {
+                        "type": "boolean"
+                    }
+                },
+                "required": ["end", "start"]
+            },
+            "RetrospectiveOutput": {
+                "type": "object",
+                "properties": {
+                    "start": {
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    "end": {
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    "resolution_minutes": {
+                        "type": "integer"
+                    },
+                    "energy_mwh": {
+                        "type": "number",
+                        "format": "double",
+                        "nullable": true
+                    },
+                    "partial_energy_mwh": {
+                        "type": "number",
+                        "format": "double",
+                        "nullable": true
+                    },
+                    "coverage_fraction": {
+                        "type": "number",
+                        "format": "double",
+                        "nullable": true
+                    },
+                    "complete": {
+                        "type": "boolean"
+                    },
+                    "daylight": {
+                        "$ref": "#/components/schemas/DaylightOutput"
+                    },
+                    "intervals": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/RetrospectiveIntervalOutput"
+                        }
+                    }
+                }
             },
             "RevisionInput": {
                 "type": "object",

@@ -4,8 +4,9 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from typing import TYPE_CHECKING, TypedDict, cast
 
-from django.db.models import F, Q, QuerySet
+from django.db.models import F, Q, QuerySet, Subquery, Value
 from django.db.models.fields.json import KeyTransform
+from django.db.models.functions import Coalesce
 
 from pyracast.forecasts.faults import DamagedStoredDataError, decoding, log_fault
 from pyracast.forecasts.selection import ForecastOption, day_total, is_day_ahead
@@ -155,15 +156,24 @@ def issues_by_id(plant_id: int, ids: Collection[int]) -> dict[int, MethodIssue]:
 def retrospective_days(
     plant_id: int, first: date, last: date, today: date
 ) -> dict[date, MethodIssue]:
+    paid_issues = MethodIssue.objects.filter(
+        plant_id=plant_id,
+        status=MethodIssueStatus.ISSUED,
+        mode="paid",
+        version=ForecastSeries.OPEN_BLEND_V2,
+    )
+    first_live_day = (
+        paid_issues.filter(origin=MethodIssueOrigin.LIVE, issued_at__lt=F("cutoff_at"))
+        .order_by("target_date")
+        .values("target_date")[:1]
+    )
     issues = (
-        MethodIssue.objects.filter(
-            plant_id=plant_id,
+        paid_issues.filter(
             origin=MethodIssueOrigin.RETROSPECTIVE,
-            status=MethodIssueStatus.ISSUED,
-            mode="paid",
-            version=ForecastSeries.OPEN_BLEND_V2,
             target_date__range=(first, min(last, today - timedelta(days=1))),
+            target_date__lt=Coalesce(Subquery(first_live_day), Value(today)),
         )
+        .only("target_date", "slot_at", "issued_at", "payloads")
         .order_by("target_date", "-slot_at", "-issued_at", "-pk")
         .distinct("target_date")
     )

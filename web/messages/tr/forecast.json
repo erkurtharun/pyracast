@@ -2,6 +2,8 @@
     "Forecast": {
         "no_forecast_for_this_day_yet": "Bu gün için tahmin verisi yok.",
         "electrical_generation": "Üretim tahmini",
+        "calculated_afterwards": "Sonradan hesaplanan üretim tahmini",
+        "calculated_afterwards_file": "sonradan-hesaplanan-uretim-tahmini",
         "download_csv": "CSV indir",
         "generation_file": "uretim",
         "outage_impact_is_unknown_for_some_intervals": "Kesintinin üretime etkisi bilinmiyor.",
@@ -25,6 +27,7 @@
         }
     },
     "ForecastIntervals": {
+        "calculated_afterwards": "Sonradan hesaplanan tahmin",
         "data_unavailable": "Değer yok.",
         "_average_power_unavailable": " Ortalama güç: değer yok.",
         "time_interval": "Saat",
@@ -48,6 +51,7 @@
         "difference_meaning": "{direction, select, high {Tahmin yüksek} other {Tahmin düşük}}",
         "_includes_provisional_reported_production_meter_boundary": "Geçici üretim değerleri içerir.",
         "no_complete_production_and_reference_pairs_are": "Bu tarih aralığında karşılaştırılabilen gün yok.",
+        "no_forecast_to_compare": "Bu tarihler için karşılaştırılacak tahmin yok.",
         "date": "Tarih",
         "measured_mwh": "Gerçekleşen (MWh)",
         "shown_mwh": "Tahmin (MWh)",
