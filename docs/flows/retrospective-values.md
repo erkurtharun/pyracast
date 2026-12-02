@@ -132,10 +132,14 @@ When a refresh fails, the last results stay visible with a link to reload the pa
 - Each plant can have one open request. The last unit and its request finish in the same
   transaction. A request with no work left at creation is finished immediately.
 - The plant, version, slot and target-day key can hold a live or a retrospective row. The
-  console shows progress, outcomes and reasons. Customer screens, APIs, email, CSV and offline
-  data use live results until retrospective publication is enabled after lab verification.
-- `retrospective_days` selects the paid retrospective issue with the latest update time for
-  each past local day in the requested range. It has no caller yet.
+  console shows progress, outcomes and reasons.
+- The customer day forecast calls `retrospective_days` for a past Automatic read without a chosen
+  issue. The selector returns the newest paid, issued `open-blend-v2` retrospective row by slot,
+  issue time and ID for each requested day strictly before the first qualifying live day.
+  That boundary is the earliest date of a live issue with the same version, mode and status, made
+  strictly before its cutoff. With no qualifying live issue the boundary is plant-local today.
+- The estimate is visible on the Forecast day view and its own CSV. Comparison and its files,
+  email, the days response, the offline copy and forecast-time options use issued figures only.
 
 ## Running in the background
 

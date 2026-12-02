@@ -347,18 +347,16 @@ Daylight flags and positions of missing values must match exactly.
 
 ### Composition and outages
 
-`latest-forecast-coverage-v2` composes forecasts: the newest acquisition owns its coverage
-window, internal missing values included, and older acquisitions fill only the remaining windows.
-Native intervals split at ownership boundaries before calibration, clipping and aggregation keep
-their mean and original bounds and flag `uniform_mean_proration`; every contributor is retained
-and the same pieces feed the normal and outage scenarios. Estimated actuals compose the same way
-under `native-estimated-actuals-coverage-v1`; nulls and gaps inside newer coverage never recover
-older values, and native, capacity-scaled and imported products are not mixed. Today's automatic
-view uses `estimated-actuals-then-forecast-v1`: valid actuals whose original native end has
-elapsed replace forecasts (`mixed` source), and actuals alone once they cover daylight and its
-whole native boundary intervals. These actuals are model estimates, not metered production. Which
-source each screen selects is in [forecast-view](flows/forecast-view.md) and
-[irradiance-forecast-view](flows/irradiance-forecast-view.md).
+Estimated actuals serve the reference and calibration archive. Under
+`native-estimated-actuals-coverage-v1`, the newest acquisition owns its coverage window, internal
+missing values included. Older acquisitions fill the remaining windows. Native intervals split at
+ownership boundaries keep their mean and original bounds and flag `uniform_mean_proration`.
+Native, capacity-scaled and imported products are kept separate.
+
+An issuance prepared from a forecast snapshot uses that snapshot's native intervals for both the
+normal result and the outage scenario. The [Forecast screen](flows/forecast-view.md), saved days
+and Comparison display issued generation forecasts. Today and later forecast views apply current
+reported outage limits to the issued steps when applicable.
 
 The outage scenario (`reported-operating-limits-v2`) splits native intervals at reported
 boundaries, scales the uncapped transfer by remaining DC over nameplate DC (at most 1), applies the
@@ -509,51 +507,22 @@ The latest matched day's status and ratio are reported separately; without enoug
 `insufficient`, not evidence of recovery. The median is not total production loss, a fault
 diagnosis or a capacity estimate; the thresholds are engineering guards.
 
-A plant outlook carries it as `production_diagnostic` only for a `forecast` result without
-a frozen scenario, on a day not yet ended, when the run's configuration, production identity,
-factor and transfer model still apply and the excluded periods in its window are unchanged.
-Its latest matched day must be before today, and the diagnostic is `stale` when that day is more
-than two days before today. The diagnostic changes
-neither forecast power nor any capacity; only reported operating limits drive the outage scenario.
-
 ## Forecast evaluation
 
 The comparison endpoint ([forecast-performance](flows/forecast-performance.md)) compares 1 to 90
-past days within the past year; like the forecast read it counts a plant's past days from its
-day in the region's zone (`plants.production.plant_today`), while each saved interval is read in
-the zone of the location that owns it. Each day's actual production is the day total the
-forecast screen uses (`manual-over-settlement-over-provisional-hour-v2`, complete daylight
-coverage required; a day resting on real-time readings is marked), and each day's figure is the
-one the forecast screen shows for that day and source, at 60 minutes:
+past days within the past year. Actual production uses the same native day totals as the production
+screen and requires complete coverage of the plant's daylight. Forecast figures come from issued
+forecasts at 60 minutes, before outage adjustments.
 
-- `forecast` in Automatic scores the Forecast screen's pick for each day. For saved forecasts outside
-  the method series, it picks the total closest to measured production among forecasts fetched since
-  the previous day's sunrise, excluding approval-job fetches from that comparison. The later fetch
-  wins a tie. If no eligible total can be compared, it takes the latest readable day-ahead forecast,
-  or the newest readable saved forecast if there is no day-ahead option. A day without a saved forecast
-  is `forecast_not_available`. If all saved forecasts are unreadable or the pick has no complete
-  daylight total, the day is `invalid_forecast_data`.
-- For method days, Automatic takes the day-ahead issue closest to measured production, else the latest
-  day-ahead issue, else the newest offered issue. Best forecast is a Forecast screen choice only.
-- At a chosen update time, `forecast` scores only eligible method issues at that time in the plant's
-  region zone. A day without one is `no_forecast_at_time`. A complete daylight total supplies the
-  unadjusted comparison figure, and an unreadable past issue or frozen outage scenario makes that day
-  `invalid_forecast_data`.
-- `satellite`: the satellite data of the day, calibrated with the activated calibration whose
-  training period had begun by that day (as the forecast screen shows it).
+Automatic selects the day-ahead issue closest to measured production. Without a comparable total
+it uses the latest day-ahead issue or newest offered issue. A selected update time uses only an
+eligible issue of that day and time. A missing issue leaves the day unscored. Days with both values
+contribute to daily MAE, signed bias and absolute error over actual production.
 
-Missing days never become zero errors. Results give daily actual and shown MWh, the signed
-difference, the forecast and calibration used, reasons for days not compared, mean absolute and
-mean signed daily difference, and absolute difference over actual production. Nothing is trained
-or activated, and no confidence intervals are produced.
-
-Matched issue days list one-hour intervals overlapping the plant's daylight windows.
-An hour's forecast is its energy before outage adjustments. Its actual is the sum of effective
-native meter slots when they tile the entire hour and none is invalid. A zero is a value.
-An actual backed by a provisional slot marks the hour as provisional. Hours with missing energy
-on either side have no difference. `matched_hours` counts hours with both values, including outage
-and provisional readings. `hourly_mae_mwh` is their mean absolute difference in MWh over the range,
-or null when no hour has both values. Saved forecasts, satellite figures and unmatched days have no hours.
+For a matched day, one-hour intervals overlapping daylight have a forecast figure and an actual
+figure when native meter slots tile the hour and none is invalid. Provisional slots mark the hour
+as provisional. Zero production is a value. Errors with both values count toward `matched_hours`
+and `hourly_mae_mwh`, the mean absolute hour-level difference.
 
 ## Measured production
 

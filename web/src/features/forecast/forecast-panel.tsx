@@ -9,27 +9,34 @@ import {
     type ForecastInterval as Interval,
 } from "./forecast-intervals";
 import { ForecastChart } from "./panel/forecast-chart";
-import { ForecastSummary } from "./panel/forecast-summary";
-import { ForecastUnavailable } from "./panel/forecast-unavailable";
+import { ForecastHeading, ForecastSummary } from "./panel/forecast-summary";
+import { RetrospectiveSummary } from "./panel/retrospective-summary";
 import {
     chartIntervals,
     hourly,
     scenarioIntervals,
-    type ForecastResult,
+    shownDay,
 } from "./panel/model";
 
 export function ForecastPanel({ forecast }: { forecast: Forecast }) {
     const t = useTranslations("Forecast");
+    const intervalText = useTranslations("ForecastIntervals");
     const format = useFormat();
     const [showFullDay, setShowFullDay] = useState(false);
-    if (!forecast.result) return <ForecastUnavailable forecast={forecast} />;
-    const scenario = forecast.outage_scenario ?? null;
-    const diagnostic = forecast.production_diagnostic;
-    const result: ForecastResult = forecast.result;
+    const day = shownDay(forecast);
+    if (day.kind === "none")
+        return (
+            <ForecastHeading date={forecast.date}>
+                <p>{t("no_forecast_for_this_day_yet")}</p>
+            </ForecastHeading>
+        );
+    const figure = day.kind === "issued" ? day.result : day.value;
+    const scenario =
+        day.kind === "issued" ? (forecast.outage_scenario ?? null) : null;
     const affectedRows: Interval[] = scenario?.result.intervals ?? [];
-    const intervals: Interval[] = result.intervals ?? [];
+    const intervals: Interval[] = figure.intervals ?? [];
     const allRows = scenarioIntervals(intervals, scenario && affectedRows);
-    const rows = chartIntervals(allRows, showFullDay, result);
+    const rows = chartIntervals(allRows, showFullDay, figure);
     const time = format.intervals(
         forecast.timezone,
         rows.map((row) => [row.start, row.end] as const),
@@ -37,14 +44,21 @@ export function ForecastPanel({ forecast }: { forecast: Forecast }) {
     const scenarioLabel = t("with_outages_title");
     return (
         <>
-            <ForecastSummary
-                forecast={forecast}
-                result={result}
-                scenario={scenario}
-                diagnostic={diagnostic}
-                affectedRows={affectedRows}
-                rows={allRows}
-            />
+            {day.kind === "issued" ? (
+                <ForecastSummary
+                    forecast={forecast}
+                    result={day.result}
+                    scenario={scenario}
+                    affectedRows={affectedRows}
+                    rows={allRows}
+                />
+            ) : (
+                <RetrospectiveSummary
+                    date={forecast.date}
+                    value={day.value}
+                    rows={day.value.intervals ?? []}
+                />
+            )}
             <CheckboxField
                 label={t("show_full_day")}
                 checked={showFullDay}
@@ -54,6 +68,7 @@ export function ForecastPanel({ forecast }: { forecast: Forecast }) {
                 <>
                     <ForecastChart
                         rows={rows}
+                        outlined={day.kind === "retrospective"}
                         scenario={Boolean(scenario)}
                         scenarioLabel={scenarioLabel}
                         time={time}
@@ -61,8 +76,13 @@ export function ForecastPanel({ forecast }: { forecast: Forecast }) {
                     <ForecastIntervals
                         rows={rows}
                         scenarioLabel={scenario ? scenarioLabel : undefined}
+                        valueLabel={
+                            day.kind === "retrospective"
+                                ? intervalText("calculated_afterwards")
+                                : undefined
+                        }
                         label={
-                            hourly(result, intervals)
+                            hourly(figure, intervals)
                                 ? t("hourly_values")
                                 : t("half_hourly_values")
                         }

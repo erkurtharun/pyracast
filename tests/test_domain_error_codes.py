@@ -155,10 +155,12 @@ def test_site_input_errors_name_the_rejected_field(updates: dict[str, Any], fiel
     assert list(response.json()["fields"]) == [field]
 
 
-def test_regional_forecast_outside_its_range_is_coded() -> None:
-    system = make_system(approved=True)
+def test_plant_forecast_outside_its_range_is_coded(monkeypatch: pytest.MonkeyPatch) -> None:
+    from tests.support.plant_operations import make_plant
+
+    system, plant = make_plant(monkeypatch)
     response = signed_in(system.member).get(
-        f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}/forecast/?date=2000-01-01",
+        f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}/plants/{plant.pk}/forecast/?date=2000-01-01",
         headers={"Accept-Language": "tr"},
     )
     assert response.status_code == 400

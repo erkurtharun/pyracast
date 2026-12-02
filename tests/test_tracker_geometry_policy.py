@@ -6,21 +6,17 @@ import pytest
 from pyracast.connections.models import SiteBinding
 from pyracast.forecasts.models import ForecastSnapshot
 from pyracast.irradiance import local_day_bounds
-from pyracast.metering.models import EpiasConnection
 from pyracast.plants import tracking
 from pyracast.plants.activation import activate_calibration
 from pyracast.plants.calibration_data import build_calibration_dataset
 from pyracast.plants.forecasting import forecast_payload, power_limit
-from pyracast.plants.history import plant_outlook
 from pyracast.plants.incident_forecasts import incident_scenario
 from pyracast.plants.models import CalibrationRun, ForecastIssuance, Plant, PlantConfiguration
-from pyracast.plants.numerics import DERATING_POLICY, MODEL_VERSION
-from pyracast.plants.performance import production_comparison
+from pyracast.plants.numerics import MODEL_VERSION
 from pyracast.plants.tracking import MODEL_V1, MODEL_V2
 from pyracast.plants.training import run_calibration
 from pyracast.plants.transfer import reference_power_mw, transfer_model
 from tests.support.domain import NOW, System
-from tests.support.forecast_performance import selected_factor
 from tests.support.incident_calibration import incident
 from tests.support.plant_operations import (
     make_plant,
@@ -29,9 +25,7 @@ from tests.support.plant_operations import (
     request_run,
     snapshot_for,
 )
-from tests.support.plant_training import actual_snapshot_for, history
-from tests.support.provisional_measurements import DAY as MEASURED_DAY
-from tests.support.provisional_measurements import acquisition
+from tests.support.plant_training import history
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -63,18 +57,6 @@ def _calibration(system: System, plant: Plant, model: str) -> CalibrationRun:
 
 def _activate(system: System, plant: Plant, run: CalibrationRun) -> None:
     activate_calibration(system.admin, system.tenant.pk, system.region.pk, plant.pk, run.pk)
-
-
-def _outlook(system: System, plant: Plant, target_date: date, **options: Any) -> dict[str, Any]:
-    return plant_outlook(
-        system.member,
-        system.tenant.pk,
-        system.region.pk,
-        plant.pk,
-        target_date=target_date,
-        resolution_minutes=60,
-        **options,
-    )
 
 
 def _new_payload(
@@ -158,22 +140,6 @@ def test_the_two_versions_give_tracking_plants_different_numbers(
     assert _powers(payloads[MODEL_V1]) != _powers(payloads[MODEL_V2])
     assert payloads[MODEL_V1]["model_version"] == MODEL_V1
     assert payloads[MODEL_V2]["model_version"] == MODEL_V2
-
-
-def test_a_stored_v1_issuance_and_its_outage_scenario_replay_unchanged_under_the_v2_default(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    system, plant, _ = _tracking_plant(monkeypatch)
-    _default(monkeypatch, MODEL_V1)
-    incident(system, plant, NOW - timedelta(hours=1), None)
-    saved = publish_snapshot(snapshot_for(system, DAY, collected_at=NOW))
-    stored = _outlook(system, plant, DAY, forecast_id=saved.pk)
-    normal = cast(dict[str, Any], stored["result"])
-    scenario = cast(dict[str, Any], stored["outage_scenario"])["result"]
-    assert normal["model_version"] == scenario["model_version"] == MODEL_V1
-    _default(monkeypatch, MODEL_V2)
-    assert _outlook(system, plant, DAY, forecast_id=saved.pk) == stored
-    assert ForecastIssuance.objects.get().model_version == MODEL_V1
 
 
 def test_an_outage_scenario_replays_the_version_recorded_in_its_forecast(
@@ -300,66 +266,3 @@ def test_fixed_plants_are_identical_under_both_default_versions(
             )
         )
     assert results[0] == results[1]
-
-
-def test_production_diagnostic_needs_evidence_fitted_under_the_forecast_version(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    system, plant, _ = _tracking_plant(monkeypatch)
-    PlantConfiguration.objects.filter(plant=plant).update(created_at=NOW)
-    _default(monkeypatch, MODEL_V1)
-    first = _calibration(system, plant, MODEL_V1)
-    _activate(system, plant, first)
-    publish_snapshot(snapshot_for(system, NOW.date(), collected_at=NOW))
-    evidence = {
-        "policy": DERATING_POLICY,
-        "status": "suspected",
-        "baseline_factor": 0.5,
-        "latest_matched_day": "2026-11-08",
-    }
-    first.result["derating"] = evidence
-    first.save(update_fields=("result",))
-    _default(monkeypatch, MODEL_V2)
-    outlook = _outlook(system, plant, NOW.date())
-    assert cast(dict[str, Any], outlook["result"])["model_version"] == MODEL_V1
-    assert cast(dict[str, Any], outlook["production_diagnostic"])["calibration_id"] == first.pk
-    other = _calibration(system, plant, MODEL_V2)
-    other.result["derating"] = evidence
-    other.save(update_fields=("result",))
-    assert _outlook(system, plant, NOW.date())["production_diagnostic"] is None
-
-
-def test_a_compared_satellite_day_uses_the_version_of_its_calibration(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    system, plant, configuration = _tracking_plant(monkeypatch)
-    actual_snapshot_for(system, MEASURED_DAY, power_kw=0.2)
-    connection = EpiasConnection.objects.create(
-        plant=plant,
-        provider_plant_id=2,
-        settlement_plant_id=77,
-        eic="EIC",
-        name="Plant",
-        connected_by=system.member,
-    )
-    acquisition((configuration, connection))
-    selected_factor(system, configuration, NOW - timedelta(days=20))
-    run = CalibrationRun.objects.get()
-    figures: dict[tuple[str, str], float] = {}
-    for calibrated in VERSIONS:
-        run.result = {
-            "training_day_dates": [MEASURED_DAY.isoformat()],
-            "transfer_model": calibrated,
-        }
-        run.save(update_fields=("result",))
-        for default in VERSIONS:
-            _default(monkeypatch, default)
-            day = production_comparison(
-                plant, start_date=MEASURED_DAY, end_date=MEASURED_DAY, data_source="satellite"
-            )["days"][0]
-            assert day["calibration_id"] == run.pk
-            figures[calibrated, default] = day["predicted_energy_mwh"]
-
-    for calibrated in VERSIONS:
-        assert figures[calibrated, MODEL_V1] == figures[calibrated, MODEL_V2]
-    assert figures[MODEL_V1, MODEL_V1] != figures[MODEL_V2, MODEL_V1]

@@ -1,9 +1,25 @@
 import pytest
+from django.contrib.auth.models import User
+from django.utils import timezone
 
-from pyracast.forecasts.models import CollectionSchedule
+from pyracast.forecasts.models import CollectionSchedule, ForecastSnapshot
 from pyracast.notifications.models import ReminderSchedule
-from pyracast.plants.models import CalibrationRun, Plant, ProductionObservation
+from pyracast.plants import operations
+from pyracast.plants.forecast_archive import forecast_cutoff
+from pyracast.plants.forecasting import forecast_payload, power_intervals
+from pyracast.plants.models import (
+    CalibrationRun,
+    ForecastSeries,
+    MethodIssue,
+    MethodIssueStatus,
+    Plant,
+    PlantMethodFacts,
+    ProductionObservation,
+)
+from pyracast.plants.parameters import PlantParameters
+from pyracast.plants.transfer import transfer_model
 from tests.support.browser import (
+    ForecastDays,
     Gateway,
     run_spec,
     seed_accounts,
@@ -15,11 +31,74 @@ from tests.support.notifications import schedule_addresses
 pytestmark = pytest.mark.django_db(transaction=True, databases=["default", "auth_cache"])
 
 
-def test_a_member_configures_plants_production_and_forecast_mail(web_gateway: Gateway) -> None:
+def issue_forecast_days(plant: Plant, days: ForecastDays, actor: User) -> None:
+    configuration = plant.current_configuration
+    assert configuration is not None
+    now = timezone.now()
+    series = ForecastSeries.OPEN_BLEND_V2
+    facts = PlantMethodFacts.objects.create(
+        plant=plant,
+        revision=1,
+        altitude_m=100,
+        history_from=days.history,
+        facts=[{"first_day": days.history.isoformat(), "dc_mw": 130, "export_limit_mw": 100}],
+        recorded_at=now,
+        actor=actor,
+        reason="Use the declared plant capacity",
+    )
+    model = transfer_model(configuration, None)
+    for day in (days.today, days.target):
+        snapshot = ForecastSnapshot.objects.get(
+            binding=configuration.binding, job__target_date=day, source_kind="forecast"
+        )
+        payloads = {
+            str(resolution): forecast_payload(
+                configuration, snapshot, None, day, resolution, model_version=model
+            )
+            for resolution in (30, 60)
+        }
+        steps = power_intervals(snapshot, configuration, model_version=model)
+        MethodIssue.objects.create(
+            plant=plant,
+            facts=facts,
+            configuration=configuration,
+            version=series,
+            slot_at=now,
+            issued_at=now,
+            target_date=day,
+            cutoff_at=forecast_cutoff(day, configuration.binding),
+            mode="paid",
+            status=MethodIssueStatus.ISSUED,
+            payloads=payloads,
+            outage_scenarios={"30": None, "60": None},
+            steps=[
+                {
+                    "start": row.start.isoformat(),
+                    "end": row.end.isoformat(),
+                    "power_mw": row.power_mw,
+                }
+                for row in steps
+            ],
+        )
+
+
+def test_a_member_configures_plants_production_and_forecast_mail(
+    web_gateway: Gateway, monkeypatch: pytest.MonkeyPatch
+) -> None:
     accounts = seed_accounts()
     system = accounts.system
     days = seed_forecast_days(system)
     other = seed_other_workspace()
+    create_plant = operations.create_plant
+
+    def create_with_issues(
+        actor: User, tenant_id: int, region_id: int, parameters: PlantParameters
+    ) -> Plant:
+        plant = create_plant(actor, tenant_id, region_id, parameters)
+        issue_forecast_days(plant, days, system.admin)
+        return plant
+
+    monkeypatch.setattr(operations, "create_plant", create_with_issues)
 
     run_spec(
         "workspace.spec.ts",

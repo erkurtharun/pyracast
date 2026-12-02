@@ -4,7 +4,7 @@ from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from django.conf import settings
-from django.db.models import OuterRef, QuerySet, Subquery
+from django.db.models import QuerySet
 
 from pyracast.collection_window import SLOT_SEARCH_DAYS
 from pyracast.connections.currency import region_is_current
@@ -53,10 +53,6 @@ def approval_job(binding_id: int) -> tuple[int, datetime] | None:
         .values_list("pk", "scheduled_for")
         .first()
     )
-
-
-def approval_job_id(binding: OuterRef) -> Subquery:
-    return Subquery(_forecast_jobs_by_creation().filter(binding_id=binding).values("pk")[:1])
 
 
 def latest_forecast_job(binding_id: int, moment: datetime) -> QuerySet[CollectionJob]:

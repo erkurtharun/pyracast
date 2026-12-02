@@ -4,23 +4,18 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 import pytest
-from django.db.models import QuerySet
-from django.test import Client
+from django.contrib.auth.models import User
 from django.utils import timezone
 
+from pyracast.accounts.models import Membership, WorkspaceRole
 from pyracast.forecasts.models import CollectionSchedule
 from pyracast.notifications.models import NotificationDelivery
 from pyracast.notifications.operations import configure_reminders
-from pyracast.notifications.preparation import prepare_delivery
 from pyracast.notifications.scheduler import enqueue_due
-from pyracast.plants import issued_forecasts
-from pyracast.plants.models import MethodIssue, Plant, PlantMethodFacts
-from tests.support.domain import NOW, System
-from tests.support.method_email import TOMORROW, issue, prepared_message, publish
-from tests.support.method_email import local_mail as local_mail
-from tests.support.method_email import method_email as method_email
+from pyracast.plants.models import ForecastSeries, PublishedSeries
+from tests.support.domain import NOW
+from tests.support.method_email import prepared_message
 from tests.support.method_email import stable_workbook as stable_workbook
-from tests.support.notifications import SLOT
 from tests.support.series_reads import SeriesReads, days_by_date, local_day
 from tests.support.series_reads import series_reads_fixture as series_reads_fixture
 
@@ -31,45 +26,16 @@ def hourly(rows: list[dict[str, Any]]) -> list[tuple[datetime, float]]:
     return [(datetime.fromisoformat(row["start"]), row["energy_mwh"]) for row in rows]
 
 
-def test_forecast_email_and_forecast_read_show_the_same_hourly_issue_for_tomorrow(
-    method_email: tuple[System, Plant, NotificationDelivery, PlantMethodFacts],
-    monkeypatch: pytest.MonkeyPatch,
-    client: Client,
-) -> None:
-    system, plant, delivery, facts = method_email
-    publish(system, plant, TOMORROW)
-    selected = issue(facts, TOMORROW, SLOT - timedelta(hours=3), 20)
-    bypassed = issue(facts, TOMORROW, SLOT - timedelta(hours=2), 30)
-    shared = issued_forecasts._eligible_issues
-
-    def eligible(plant_id: int, known_by: datetime) -> QuerySet[MethodIssue]:
-        return shared(plant_id, known_by).exclude(pk=bypassed.pk)
-
-    monkeypatch.setattr(issued_forecasts, "_eligible_issues", eligible)
-    monkeypatch.setattr(timezone, "now", lambda: SLOT)
-
-    assert prepare_delivery(delivery, SLOT)
-    assert delivery.prepared_message is not None
-    email_day = delivery.prepared_message["report_context"]["days"][1]
-    client.force_login(system.member)
-    response = client.get(
-        f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}/plants/{plant.pk}/forecast/",
-        {"date": TOMORROW.isoformat(), "resolution_minutes": "60"},
-    )
-
-    assert response.status_code == 200
-    assert email_day["date"] == TOMORROW.isoformat()
-    assert email_day["issue_id"] == selected.pk
-    assert selected.payloads is not None
-    expected = hourly(selected.payloads["60"]["intervals"])
-    assert hourly(email_day["normal"]["intervals"]) == expected
-    assert hourly(response.json()["result"]["intervals"]) == expected
-
-
+@pytest.mark.parametrize("role", [WorkspaceRole.ADMIN, WorkspaceRole.VIEWER])
+@pytest.mark.parametrize(
+    "starts_tomorrow", [False, True], ids=["no-record", "record-from-tomorrow"]
+)
 def test_both_morning_emails_and_customer_reads_agree_on_the_issued_day(
     series_reads: SeriesReads,
     monkeypatch: pytest.MonkeyPatch,
     stable_workbook: None,
+    role: WorkspaceRole,
+    starts_tomorrow: bool,
 ) -> None:
     system, plant = series_reads.system, series_reads.plant
     day = date(2026, 12, 2)
@@ -103,46 +69,59 @@ def test_both_morning_emails_and_customer_reads_agree_on_the_issued_day(
     tomorrow = [series_reads.issue(offset + 1, issued_at=clock(0, hour, 50)) for hour in (8, 9)]
     sends = (clock(0, 9), clock(0, 10))
     enqueue_due(sends[-1])
-    deliveries = [
-        NotificationDelivery.objects.get(schedule=schedule, scheduled_for=send) for send in sends
-    ]
-    without_rows = [
-        prepared_message(delivery.pk, send)
-        for delivery, send in zip(deliveries, sends, strict=True)
-    ]
+    if starts_tomorrow:
+        PublishedSeries.objects.create(
+            plant=plant,
+            first_day=day + timedelta(days=1),
+            series=ForecastSeries.OPEN_BLEND_V2,
+            recorded_at=clock(-1, 15),
+            actor=system.admin,
+            reason="Select the published series",
+        )
+    actor = system.member
+    if role == WorkspaceRole.VIEWER:
+        actor = User.objects.create_user("viewer")
+        Membership.objects.create(user=actor, tenant=system.tenant, role=role)
 
-    series_reads.publish(offset + 1, at=clock(-1, 15))
-    publish(system, plant, date(2025, 1, 1), at=clock(-1, 18))
-    monkeypatch.setattr(timezone, "now", lambda: sends[-1])
     assert today.payloads is not None
-    expected = hourly(today.payloads["60"]["intervals"])
-    forecast = series_reads.forecast(offset)
-    assert hourly(forecast["result"]["intervals"]) == expected
-    saved = days_by_date(series_reads)[day.isoformat()]
-    assert [(datetime.fromisoformat(row["start"]), row["mwh"]) for row in saved["rows"]] == expected
+    issued_result = today.payloads["60"]
+    expected = hourly(issued_result["intervals"])
+    expected_total = issued_result["daylight"]["energy_mwh"]
+    for send, next_issue in zip(sends, tomorrow, strict=True):
+        delivery = NotificationDelivery.objects.get(schedule=schedule, scheduled_for=send)
+        first, second = json.loads(prepared_message(delivery.pk, send))["report_context"]["days"]
+        assert first["issue_id"] == today.pk
+        assert hourly(first["normal"]["intervals"]) == expected
+        assert first["normal"]["daylight"]["energy_mwh"] == expected_total
+        assert second["issue_id"] == next_issue.pk
+        assert next_issue.payloads is not None
+        next_hours = hourly(next_issue.payloads["60"]["intervals"])
+        assert hourly(second["normal"]["intervals"]) == next_hours
+
+        with monkeypatch.context() as clock_at_send:
+            clock_at_send.setattr(timezone, "now", lambda moment=send: moment)
+            series_reads.client.force_login(actor)
+            forecast = series_reads.forecast(offset)
+            assert forecast["issue"] is not None, forecast
+            assert datetime.fromisoformat(forecast["issue"]["slot_at"]) == today.slot_at
+            assert hourly(forecast["result"]["intervals"]) == expected
+            assert forecast["result"]["daylight"]["energy_mwh"] == expected_total
+            saved = days_by_date(series_reads)[day.isoformat()]
+            assert saved["issue"] == forecast["issue"]
+            assert saved["total_mwh"] == expected_total
+            assert [
+                (datetime.fromisoformat(row["start"]), row["mwh"]) for row in saved["rows"]
+            ] == expected
+            next_forecast = series_reads.forecast(offset + 1)
+            assert next_forecast["issue"] is not None, next_forecast
+            assert datetime.fromisoformat(next_forecast["issue"]["slot_at"]) == next_issue.slot_at
+            assert hourly(next_forecast["result"]["intervals"]) == next_hours
 
     monkeypatch.setattr(timezone, "now", lambda: clock(1, 10))
     (comparison,) = series_reads.compare(offset, offset)
-    assert comparison["issue"] == forecast["issue"]
+    assert datetime.fromisoformat(comparison["issue"]["slot_at"]) == today.slot_at
     assert comparison["status"] == "matched"
-    assert comparison["predicted_energy_mwh"] == today.payloads["60"]["daylight"]["energy_mwh"]
+    assert comparison["predicted_energy_mwh"] == expected_total
     assert comparison["error_mwh"] == (
         comparison["predicted_energy_mwh"] - comparison["measured_energy_mwh"]
     )
-
-    with_rows = []
-    for delivery, send, next_issue in zip(deliveries, sends, tomorrow, strict=True):
-        payload = prepared_message(delivery.pk, send)
-        with_rows.append(payload)
-        first, second = json.loads(payload)["report_context"]["days"]
-        assert first["issue_id"] == today.pk
-        assert hourly(first["normal"]["intervals"]) == expected
-        assert second["issue_id"] == next_issue.pk
-        assert next_issue.payloads is not None
-        assert hourly(second["normal"]["intervals"]) == hourly(
-            next_issue.payloads["60"]["intervals"]
-        )
-    assert [
-        json.loads(message)["report_context"]["days"][0].get("issue_id") for message in without_rows
-    ] == [today.pk, today.pk]
-    assert without_rows == with_rows

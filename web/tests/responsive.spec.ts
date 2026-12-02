@@ -78,7 +78,6 @@ async function setup(page: Page) {
             json: {
                 date: target,
                 timezone: region.timezone,
-                source_kind: "forecast",
                 freshness: "fresh",
                 selection: {
                     mode: chosen ? "manual" : "auto",
@@ -99,13 +98,7 @@ async function setup(page: Page) {
                         "unvalidated_reference_transfer",
                         "provisional_production_calibration",
                     ],
-                    factor: 1,
-                    model_version: "reference-power-transfer-v1",
                     configuration: { revision: 1 },
-                    provenance: {
-                        snapshot_id: 1,
-                        collected_at: "2026-01-08T10:00:00Z",
-                    },
                     intervals: [
                         {
                             start: `${target}T06:00:00Z`,
@@ -312,6 +305,50 @@ async function fits(page: Page, name: string, audit: boolean) {
             });
         }, openStates);
     }
+}
+
+for (const language of ["en", "tr"] as const) {
+    test(`the empty forecast names its day and fits ${language} at 390px`, async ({
+        page,
+    }) => {
+        const tr = language === "tr";
+        await page.setViewportSize({ width: 390, height: 844 });
+        await page.clock.setFixedTime(new Date("2026-11-12T12:00:00Z"));
+        await mockPublishedForecast(page, language);
+        await page.route("**/plants/21/forecast/**", (route) =>
+            route.fulfill({
+                json: {
+                    date: methodDate,
+                    timezone: region.timezone,
+                    freshness: "missing",
+                    result: null,
+                    unavailable_reason: "forecast_unavailable",
+                },
+            }),
+        );
+        await page.goto(`${plantPath}/forecast/?date=${methodDate}`);
+        const panel = page.locator("section.panel");
+        await expect(
+            panel.getByRole("heading", {
+                level: 2,
+                name: tr ? "Üretim tahmini" : "Generation forecast",
+            }),
+        ).toBeVisible();
+        await expect(panel.locator(".section-heading")).toContainText(
+            tr ? "11 Kasım 2026" : "11 Nov 2026",
+        );
+        await expect(
+            panel
+                .locator("p")
+                .getByText(
+                    tr
+                        ? "Bu gün için tahmin verisi yok."
+                        : "No forecast data for this day.",
+                    { exact: true },
+                ),
+        ).toBeVisible();
+        await fits(page, "Empty forecast", true);
+    });
 }
 
 for (const width of [320, 390, 768, 1440]) {

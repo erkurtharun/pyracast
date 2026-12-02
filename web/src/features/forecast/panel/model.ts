@@ -6,35 +6,38 @@ import type { ForecastInterval as Interval } from "../forecast-intervals";
 type Schemas = components["schemas"];
 
 export type OutageScenario = Schemas["OutageScenarioOutput"];
-export type ProductionDiagnostic = Schemas["ProductionDiagnosticOutput"];
 export type ForecastResult = Schemas["PlantForecastResultOutput"];
+export type RetrospectiveValue = Schemas["RetrospectiveOutput"];
 
-export function dayEnergy(summary: { energy_mwh?: number | null } | undefined) {
-    return summary?.energy_mwh;
+type ShownDay =
+    | { kind: "issued"; result: ForecastResult }
+    | { kind: "retrospective"; value: RetrospectiveValue }
+    | { kind: "none" };
+
+export function shownDay(forecast: Forecast): ShownDay {
+    if (forecast.result) return { kind: "issued", result: forecast.result };
+    if (forecast.retrospective)
+        return { kind: "retrospective", value: forecast.retrospective };
+    return { kind: "none" };
+}
+
+export function dayFigure(
+    value:
+        | Pick<RetrospectiveValue, "daylight" | "complete" | "energy_mwh">
+        | undefined,
+) {
+    const summary = value?.daylight ?? value;
+    const noDaylight = value?.daylight?.status === "polar_night";
+    const partial = summary?.complete !== true && !noDaylight;
+    return {
+        noDaylight,
+        partial,
+        energy: partial ? undefined : summary?.energy_mwh,
+    };
 }
 
 export function hasFlag(result: ForecastResult, flag: string) {
     return result.quality_flags?.includes(flag) ?? false;
-}
-
-function collectedAt(result: ForecastResult): string | undefined {
-    const provenance = result.provenance;
-    const times = [
-        provenance?.collected_at,
-        ...(provenance?.source_snapshots ?? []).map(
-            (source) => source.collected_at,
-        ),
-    ].filter(
-        (time): time is string =>
-            typeof time === "string" && Number.isFinite(Date.parse(time)),
-    );
-    return times.reduce<string | undefined>(
-        (latest, time) =>
-            latest === undefined || Date.parse(time) > Date.parse(latest)
-                ? time
-                : latest,
-        undefined,
-    );
 }
 
 export function shownForecastTime(
@@ -52,14 +55,10 @@ export function shownForecastTime(
     );
 }
 
-export function forecastFetchedAt(
-    forecast: Pick<Forecast, "issue" | "selection">,
-    result: ForecastResult,
-): string | undefined {
-    return shownForecastTime(forecast) ?? collectedAt(result);
-}
-
-export function hourly(result: ForecastResult, rows: Interval[]): boolean {
+export function hourly(
+    result: Pick<RetrospectiveValue, "resolution_minutes">,
+    rows: Interval[],
+): boolean {
     if (result.resolution_minutes) return result.resolution_minutes >= 60;
     const steps = rows.map(
         (row) => Date.parse(row.end) - Date.parse(row.start),
@@ -116,7 +115,7 @@ export function scenarioIntervals(
 export function chartIntervals(
     rows: Interval[],
     showFullDay: boolean,
-    day: { start?: unknown; end?: unknown },
+    day: Pick<RetrospectiveValue, "start" | "end">,
 ): Interval[] {
     if (showFullDay) return fullDayIntervals(rows, day.start, day.end);
     const positive = dataIntervalRange(

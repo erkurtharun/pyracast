@@ -1,14 +1,17 @@
 from dataclasses import replace
-from datetime import UTC, datetime, time
+from datetime import UTC, datetime, time, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
 import pytest
+from django.contrib.auth.models import User
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
 
+from pyracast.accounts.models import Membership, WorkspaceRole
 from pyracast.forecasts.faults import DamagedStoredDataError
-from pyracast.plants.models import ForecastSeries, MethodIssue, MethodIssueStatus
+from pyracast.plants.models import ForecastSeries, MethodIssue, MethodIssueStatus, PublishedSeries
+from tests.support.domain import NOW
 from tests.support.invariants import stored_again
 from tests.support.method_issues import enroll
 from tests.support.series_reads import SeriesReads, days_by_date, local_day
@@ -55,9 +58,66 @@ def assert_refused(read: SeriesReads, offset: int, forecast_id: int) -> None:
     assert set(refusal.json()["fields"]) == {"forecast_id"}
 
 
+@pytest.mark.parametrize("role", [WorkspaceRole.ADMIN, WorkspaceRole.VIEWER])
+@pytest.mark.parametrize(
+    "series",
+    [None, ForecastSeries.OPEN_BLEND_V2, ForecastSeries.SOLCAST],
+    ids=["no-record", "method-record", "later-legacy-record"],
+)
+def test_forecast_choices_follow_issued_options_for_every_plant(
+    series_reads: SeriesReads, role: WorkspaceRole, series: ForecastSeries | None
+) -> None:
+    read = series_reads
+    records = {
+        None: (),
+        ForecastSeries.OPEN_BLEND_V2: (ForecastSeries.OPEN_BLEND_V2,),
+        ForecastSeries.SOLCAST: (ForecastSeries.OPEN_BLEND_V2, ForecastSeries.SOLCAST),
+    }
+    for order, recorded in enumerate(records[series]):
+        PublishedSeries.objects.create(
+            plant=read.plant,
+            first_day=local_day(-1),
+            series=recorded,
+            actor=read.system.admin,
+            recorded_at=NOW - timedelta(seconds=2 - order),
+            reason="Record the forecast series",
+        )
+    if role == WorkspaceRole.VIEWER:
+        viewer = User.objects.create_user("viewer")
+        Membership.objects.create(user=viewer, tenant=read.system.tenant, role=role)
+        read.client.force_login(viewer)
+    read.meter(-1, 8)
+    early = read.issue(-1, issued_at=local_time(-3, 8, 50), power_mw=20)
+    older = read.issue(-1, issued_at=local_time(-2, 8, 50), power_mw=21)
+    newer = read.issue(-1, issued_at=local_time(-2, 9, 50), power_mw=40)
+    first_today = read.issue(0, issued_at=local_time(0, 8, 50))
+    newest_today = read.issue(0, issued_at=local_time(0, 9, 50))
+    options = (newer, older, early)
+
+    automatic = read.forecast(-1)
+    selection(automatic, "auto", "closest_to_production", older, *options)
+    selection(
+        read.forecast(-1, selection_mode="best"), "best", "closest_to_production", early, *options
+    )
+    manual = read.forecast(-1, forecast_id=newer.pk)
+    selection(manual, "manual", None, newer, *options)
+    selection(read.forecast(0), "auto", "latest", newest_today, newest_today, first_today)
+    saved = days_by_date(read)[local_day(-1).isoformat()]
+    assert saved["issue"] == automatic["issue"]
+    assert saved["rule"] == automatic["selection"]["rule"]
+
+    day = local_day(-1).isoformat()
+    default = read.read("performance", start_date=day, end_date=day)
+    timed = read.read("performance", start_date=day, end_date=day, forecast_time="09:50")
+    assert default["forecast_times"] == timed["forecast_times"] == ["09:50", "08:50"]
+    assert default["days"][0]["issue"] == automatic["issue"]
+    assert default["days"][0]["rule"] == saved["rule"]
+    assert timed["days"][0]["issue"] == manual["issue"]
+    assert timed["forecast_time"] == "09:50"
+
+
 def test_past_options_observe_the_stored_cutoff(series_reads: SeriesReads) -> None:
     read = series_reads
-    read.publish(-1)
     cutoff = local_time(-1, 6, 0)
     early, first, second = (
         read.issue(-1, issued_at=local_time(day, hour, 50), cutoff_at=cutoff)
@@ -91,7 +151,6 @@ def test_past_options_observe_the_stored_cutoff(series_reads: SeriesReads) -> No
 
 def test_today_shows_the_newest_issue_after_its_cutoff(series_reads: SeriesReads) -> None:
     read = series_reads
-    read.publish(0)
     earlier, morning, newest = (
         read.issue(0, issued_at=local_time(day, hour, 50))
         for day, hour in ((-1, 9), (0, 8), (0, 9))
@@ -120,7 +179,6 @@ def test_automatic_picks_a_day_ahead_forecast(
     rule: str,
 ) -> None:
     read = series_reads
-    read.publish(-1)
     early = read.issue(-1, issued_at=local_time(-3, 9, 50), power_mw=0 if meter == 0 else 20)
     older = read.issue(
         -1, slot_at=local_time(-2, 8, 50), issued_at=local_time(-2, 10, 10), power_mw=older_power
@@ -148,18 +206,29 @@ def test_automatic_uses_the_latest_option_without_day_ahead_forecasts(
     series_reads: SeriesReads,
 ) -> None:
     read = series_reads
-    read.publish(-1)
     read.meter(-1, 20)
     close = read.issue(-1, issued_at=local_time(-3, 8, 50), power_mw=20)
     newest = read.issue(-1, issued_at=local_time(-3, 9, 50), power_mw=40)
     selection(read.forecast(-1), "auto", "latest", newest, newest, close)
 
 
+def test_best_uses_the_newest_eligible_issue_without_a_meter_total(
+    series_reads: SeriesReads,
+) -> None:
+    older = series_reads.issue(-1, issued_at=local_time(-2, 9, 50))
+    newest = series_reads.issue(-1, issued_at=local_time(-1, 1, 50))
+    series_reads.issue(-1, issued_at=local_time(-1, 6, 50))
+
+    shown = series_reads.forecast(-1, selection_mode="best")
+
+    assert shown["issue"]["issued_at"] == issue_time(newest)
+    selection(shown, "best", "latest", newest, newest, older)
+
+
 def test_manual_choice_does_not_read_production(
     series_reads: SeriesReads, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     read = series_reads
-    read.publish(-1)
     early = read.issue(-1, issued_at=local_time(-3, 9, 50))
     latest = read.issue(-1, issued_at=local_time(-2, 9, 50))
     read.meter(-1)
@@ -181,7 +250,6 @@ def test_manual_choice_does_not_read_production(
 @pytest.mark.parametrize("offset", [0, 1], ids=["today", "tomorrow"])
 def test_manual_choice_can_show_an_older_live_issue(series_reads: SeriesReads, offset: int) -> None:
     read = series_reads
-    read.publish(0)
     old = read.issue(offset, issued_at=local_time(-1, 8, 50))
     newest = read.issue(offset, issued_at=local_time(0, 8, 50))
     selection(read.forecast(offset, forecast_id=old.pk), "manual", None, old, newest, old)
@@ -194,7 +262,6 @@ def test_manual_choice_is_scoped_to_the_offered_issues(
     series_reads: SeriesReads, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     read = series_reads
-    read.publish(-1)
     own = read.issue(-1, issued_at=local_time(-2, 8, 50))
     another_day = read.issue(0)
     free = read.issue(-1, issued_at=local_time(-2, 9, 50), mode="free")
@@ -236,7 +303,6 @@ def test_a_damaged_summary_leaves_only_the_sound_option(
     series_reads: SeriesReads, caplog: pytest.LogCaptureFixture, field: str, value: object
 ) -> None:
     read = series_reads
-    read.publish(-1)
     damaged = read.issue(-1, issued_at=local_time(-2, 8, 50))
     damage_summary(damaged, field, value)
     good = read.issue(-1, issued_at=local_time(-2, 9, 50))
@@ -246,7 +312,6 @@ def test_a_damaged_summary_leaves_only_the_sound_option(
 
 def test_a_day_with_only_damaged_summaries_is_missing(series_reads: SeriesReads) -> None:
     read = series_reads
-    read.publish(-2)
     damaged = read.issue(-2)
     damage_summary(damaged)
     good = read.issue(-1)
@@ -260,7 +325,7 @@ def test_a_day_with_only_damaged_summaries_is_missing(series_reads: SeriesReads)
     assert_refused(read, -2, damaged.pk)
 
 
-def test_comparison_ignores_damaged_shadow_issues_before_method_days(
+def test_comparison_omits_a_damaged_issue_before_an_available_day(
     series_reads: SeriesReads, caplog: pytest.LogCaptureFixture
 ) -> None:
     read = series_reads
@@ -269,24 +334,21 @@ def test_comparison_ignores_damaged_shadow_issues_before_method_days(
     read.meter(-1)
     damaged = read.issue(-2)
     damage_summary(damaged)
-    read.publish(-1)
     good = read.issue(-1)
 
-    solcast, method = read.compare(-2, -1)
+    missing, matched = read.compare(-2, -1)
 
-    assert solcast["issue"] is None
-    assert method["status"] == "matched"
-    assert method["issue"]["issued_at"] == issue_time(good)
-    assert f"step=options record=method_issue:{damaged.pk} " not in caplog.text
+    assert missing["issue"] is None
+    assert missing["reason"] == "forecast_not_available"
+    assert matched["status"] == "matched"
+    assert matched["issue"]["issued_at"] == issue_time(good)
+    assert caplog.text.count(f"step=options record=method_issue:{damaged.pk} ") == 1
 
 
-def test_comparison_ignores_damaged_shadow_issues_between_method_days(
+def test_comparison_omits_a_damaged_issue_between_available_days(
     series_reads: SeriesReads, caplog: pytest.LogCaptureFixture
 ) -> None:
     read = series_reads
-    read.publish(-3)
-    read.publish(-2, ForecastSeries.SOLCAST)
-    read.publish(-1)
     read.snapshot(-2)
     for offset in (-3, -2, -1):
         read.meter(offset)
@@ -295,26 +357,26 @@ def test_comparison_ignores_damaged_shadow_issues_between_method_days(
     last = read.issue(-1)
     damage_summary(damaged)
 
-    first_forecast, solcast_forecast, last_forecast = (
+    first_forecast, missing_forecast, last_forecast = (
         read.forecast(offset) for offset in (-3, -2, -1)
     )
-    first_day, solcast_day, last_day = read.compare(-3, -1)
+    first_day, missing_day, last_day = read.compare(-3, -1)
 
     selection(first_forecast, "auto", "closest_to_production", first, first)
     selection(last_forecast, "auto", "closest_to_production", last, last)
-    assert solcast_forecast["issue"] is None
-    assert solcast_day["issue"] is None
+    assert missing_forecast["issue"] is None
+    assert missing_day["issue"] is None
+    assert missing_day["reason"] == "forecast_not_available"
     assert first_day["status"] == last_day["status"] == "matched"
     assert first_day["issue"] == first_forecast["issue"]
     assert last_day["issue"] == last_forecast["issue"]
-    assert f"step=options record=method_issue:{damaged.pk} " not in caplog.text
+    assert caplog.text.count(f"step=options record=method_issue:{damaged.pk} ") == 2
 
 
 def test_unreadable_intervals_on_the_pick_do_not_fall_back(
     series_reads: SeriesReads, caplog: pytest.LogCaptureFixture
 ) -> None:
     read = series_reads
-    read.publish(-1)
     read.issue(-1, issued_at=local_time(-2, 8, 50))
     damaged = read.issue(-1, issued_at=local_time(-2, 9, 50), damage=True)
     read.meter(-1)
@@ -330,7 +392,6 @@ def test_unreadable_intervals_on_the_pick_do_not_fall_back(
 
 def test_a_retrospective_issue_is_never_offered_or_scored(series_reads: SeriesReads) -> None:
     read = series_reads
-    read.publish(-2)
     read.retrospective(-2, time(9, 50))
     retrospective = read.retrospective(-1, time(9, 50))
     live = read.issue(-1, issued_at=local_time(-2, 8, 50))

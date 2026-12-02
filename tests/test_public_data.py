@@ -8,7 +8,7 @@ import pytest
 from rest_framework.request import Request
 from rest_framework.test import APIRequestFactory
 
-from pyracast.api.public import public_source_data
+from pyracast.api.public import projected, public_source_data
 from pyracast.api.renderers import CustomerJSONRenderer
 from pyracast.connections.models import ProviderAccount
 from pyracast.connections.secrets import encrypt_secret
@@ -19,6 +19,13 @@ from pyracast.notifications.scheduler import enqueue_due
 from tests.support.domain import NOW
 from tests.support.method_email import TOMORROW, enroll_reminder, issue
 from tests.support.notifications import SLOT, attached_sheet, configured
+
+
+def test_projection_applies_the_allowlist_to_each_tuple_item() -> None:
+    assert projected(({"value": 1, "private": "hidden"}, {"value": 2}), {"value": None}) == [
+        {"value": 1},
+        {"value": 2},
+    ]
 
 
 def test_public_projection_preserves_customer_text_and_production_attribution() -> None:
@@ -129,7 +136,6 @@ def test_operator_provenance_reaches_customers_as_an_allowlist() -> None:
             "source_binding_id": 5,
             "raw_payload_capacity_kw": 1.0,
         },
-        "reference_capacity_normalization": None,
         "reference_import": {
             "id": 1,
             "source_name": "private.json",
@@ -142,12 +148,17 @@ def test_operator_provenance_reaches_customers_as_an_allowlist() -> None:
     }
     assert public_source_data(stored) == {
         "capacity_normalization": {"policy": "capacity-ratio-v1", "factor": 2.0},
-        "reference_capacity_normalization": None,
         "reference_import": {
             "id": 1,
             "source_settings": {"unit": "kW", "upload_provenance": {"warnings": []}},
         },
     }
+
+
+def test_missing_source_provenance_is_rendered_as_null() -> None:
+    data = {"provenance": {"reference_import": None, "capacity_normalization": None}}
+
+    assert json.loads(CustomerJSONRenderer().render(data)) == data
 
 
 @pytest.mark.django_db(transaction=True)

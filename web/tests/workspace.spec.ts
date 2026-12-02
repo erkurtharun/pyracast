@@ -37,7 +37,7 @@ test("mock contract: signs in with CSRF, selects region, and signs out", async (
         .getByRole("button", { name: /East array|Antalya solar park/ })
         .click();
     await expect(
-        page.getByRole("heading", { name: "No forecast data for this day." }),
+        page.getByText("No forecast data for this day.", { exact: true }),
     ).toBeVisible();
     await page.getByRole("button", { name: "Sign out" }).click();
     await expect(
@@ -231,7 +231,7 @@ test("plant configuration saves fixed angles and clears them when tracking", asy
     });
 });
 
-test("missing plant configuration explains the selected day", async ({
+test("a day without plant configuration shows the empty forecast", async ({
     page,
 }) => {
     await mockApi(page);
@@ -251,13 +251,11 @@ test("missing plant configuration explains the selected day", async ({
         .getByRole("button", { name: /East array|Antalya solar park/ })
         .click();
     await expect(
-        page.getByRole("heading", {
-            name: "No technical details for this day.",
-        }),
+        page.getByText("No forecast data for this day.", { exact: true }),
     ).toBeVisible();
     await expect(
         page.getByText("Choose a later date.", { exact: true }),
-    ).toBeVisible();
+    ).toHaveCount(0);
     await expect(page.getByText("configuration_unavailable")).toHaveCount(0);
 });
 
@@ -448,7 +446,7 @@ test("an open plant forecast refreshes after new data arrives", async ({
     );
     await page.goto("/app/w/1/plants/11/forecast/");
     await expect(
-        page.getByRole("heading", { name: "No forecast data for this day." }),
+        page.getByText("No forecast data for this day.", { exact: true }),
     ).toBeVisible();
     available = true;
     await page.clock.fastForward(30_000);
@@ -823,7 +821,15 @@ test("a forecast recovers from a read failure through an empty day", async ({
     answer = "empty";
     await panel.getByRole("button", { name: "Try again" }).click();
     await expect(
-        panel.getByRole("heading", { name: "No forecast data for this day." }),
+        panel.getByRole("heading", { name: "Generation forecast", level: 2 }),
+    ).toBeVisible();
+    await expect(panel.locator(".section-heading")).toContainText(
+        "27 Mar 2026",
+    );
+    await expect(
+        panel
+            .locator("p")
+            .getByText("No forecast data for this day.", { exact: true }),
     ).toBeVisible();
     answer = "forecast";
     await page.clock.fastForward(30_000);
@@ -1083,13 +1089,15 @@ test("mock contract: follows tenant pagination and keeps missing intervals visib
             json: {
                 timezone: region.timezone,
                 freshness: "fresh",
+                issue: {
+                    slot_at: "2026-01-01T07:00:00Z",
+                    issued_at: "2026-01-01T07:00:00Z",
+                },
                 result: {
                     energy_mwh: null,
                     partial_energy_mwh: 0.75,
                     coverage_fraction: 0.5,
                     complete: false,
-                    provenance: { collected_at: "2026-01-01T07:00:00Z" },
-                    model_version: "fixture-model",
                     quality_flags: ["synthetic_fixture"],
                     intervals: [
                         {
@@ -1168,7 +1176,6 @@ test("performance hides stale CSV while a selected range is loading", async ({
             json: answer("PerformanceOutput", {
                 start_date: dates[0],
                 end_date: dates[1],
-                data_source: "forecast",
                 matched_days: 0,
                 matched_hours: 0,
                 hourly_mae_mwh: null,
@@ -1254,7 +1261,6 @@ test("the forecast comparison shows its metrics, days not compared and the selec
         lastQuery = new URL(route.request().url()).search;
         await route.fulfill({
             json: answer("PerformanceOutput", {
-                data_source: "forecast",
                 start_date: "2026-11-01",
                 end_date: "2026-11-02",
                 matched_days: 1,

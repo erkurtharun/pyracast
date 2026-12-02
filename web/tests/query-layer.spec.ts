@@ -9,14 +9,16 @@ function forecast(energy: number) {
         date: "2026-11-20",
         timezone: region.timezone,
         freshness: "fresh",
-        source_kind: "forecast",
         configuration_id: 31,
+        issue: {
+            slot_at: "2026-11-19T18:00:00Z",
+            issued_at: "2026-11-19T18:10:00Z",
+        },
         result: {
             complete: true,
             energy_mwh: energy,
             coverage_fraction: 1,
             quality_flags: [],
-            provenance: {},
             intervals: [
                 {
                     start: "2026-11-20T09:00:00Z",

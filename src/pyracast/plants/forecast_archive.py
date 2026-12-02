@@ -1,16 +1,14 @@
-from collections import defaultdict
 from copy import deepcopy
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from typing import cast
 from zoneinfo import ZoneInfo
 
-from django.db.models import F, OuterRef
+from django.db.models import F
 
 from pyracast.connections.models import SiteBinding
 from pyracast.forecasts.models import ForecastSnapshot
 from pyracast.forecasts.sources import snapshot_rows
-from pyracast.forecasts.timing import approval_job_id
 from pyracast.irradiance import local_day_bounds
 from pyracast.plants.forecasting import (
     calibration_at,
@@ -212,40 +210,3 @@ def save_forecast_issuances(
                 "outage_scenarios": scenarios,
             },
         )
-
-
-def select_forecast_issuance(
-    plant: Plant, day: date, *, as_of: datetime | None = None, binding_id: int | None = None
-) -> ForecastIssuance | None:
-    """The latest collected forecast saved for the day, as known at `as_of`."""
-    issuances = ForecastIssuance.objects.select_related(
-        "configuration__binding", "snapshot__job", "calibration"
-    ).filter(plant=plant, target_date=day)
-    if as_of is not None:
-        if as_of.utcoffset() is None:
-            raise ValueError("The selection cutoff must be timezone-aware.")
-        issuances = issuances.filter(published_at__lte=as_of, snapshot__collected_at__lte=as_of)
-        issuances = issuances.exclude(snapshot__issued_at__gt=as_of)
-    if binding_id is not None:
-        issuances = issuances.filter(snapshot__binding_id=binding_id)
-    return (
-        issuances.defer("snapshot__raw_payload").order_by("-snapshot__collected_at", "-pk").first()
-    )
-
-
-def saved_issuances(
-    plant: Plant, first: date, last: date, now: datetime
-) -> dict[date, list[tuple[ForecastIssuance, bool]]]:
-    """By day from `first` to `last`: every forecast the plant saved for it, newest fetch first,
-    each with whether it is the fetch of the job approval made first."""
-    rows = (
-        ForecastIssuance.objects.select_related("configuration__binding", "snapshot__binding")
-        .defer("snapshot__raw_payload", "snapshot__normalized_intervals")
-        .filter(plant=plant, target_date__range=(first, last), published_at__lte=now)
-        .annotate(approval_job=approval_job_id(OuterRef("snapshot__binding_id")))
-        .order_by("target_date", "-snapshot__collected_at", "-pk")
-    )
-    days: defaultdict[date, list[tuple[ForecastIssuance, bool]]] = defaultdict(list)
-    for row in rows:
-        days[row.target_date].append((row, row.snapshot.job_id == row.approval_job))
-    return dict(days)

@@ -3,7 +3,6 @@ from typing import Any, cast
 from django.contrib.auth.models import User
 from django.db.models import QuerySet
 from django.shortcuts import get_object_or_404
-from django.utils import timezone
 from drf_spectacular.utils import extend_schema
 from rest_framework.generics import GenericAPIView
 from rest_framework.request import Request
@@ -14,8 +13,6 @@ from pyracast import trash
 from pyracast.accounts.models import Membership
 from pyracast.api.schema import LOCATION_REFUSAL
 from pyracast.api.serializers import (
-    ForecastOutput,
-    ForecastQuery,
     LocationChangeInput,
     LocationChangeOutput,
     RegionOutput,
@@ -23,8 +20,6 @@ from pyracast.api.serializers import (
     TenantOutput,
 )
 from pyracast.change_requests.policy import workspace_counters
-from pyracast.db import read_snapshot
-from pyracast.forecasts.outlook import regional_outlook
 from pyracast.plants.approval import resubmit_region
 from pyracast.plants.serializers import EmptyInput
 from pyracast.regions.models import Region, RegionLocationChangeRequest
@@ -116,21 +111,3 @@ class LocationChangeWithdrawView(APIView):
             cast(User, request.user), tenant_id, region_id, request_id
         )
         return Response(LocationChangeOutput(change).data)
-
-
-class RegionForecastView(APIView):
-    @extend_schema(parameters=[ForecastQuery], responses=ForecastOutput)
-    def get(self, request: Request, tenant_id: int, region_id: int) -> Response:
-        with read_snapshot():
-            region = tenant_region(tenant_id, region_id)
-            query = ForecastQuery(data=request.query_params)
-            query.is_valid(raise_exception=True)
-            values = query.validated_data
-            result = regional_outlook(
-                region,
-                values["date"],
-                values["data_source"],
-                values.get("forecast_id"),
-                timezone.now(),
-            )
-        return Response(ForecastOutput(result).data)

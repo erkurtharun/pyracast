@@ -284,7 +284,6 @@ SPECTACULAR_SETTINGS = {
         "CollectionJobErrorEnum": "pyracast.forecasts.models.CollectionJobError",
         "CollectionStateEnum": "pyracast.forecasts.models.CollectionState",
         "CollectionInactiveReasonEnum": "pyracast.forecasts.models.UpdateInactiveReason",
-        "ForecastSourceKindEnum": ["forecast", "estimated_actuals", "mixed"],
         "EpiasSourceKindEnum": "pyracast.metering.models.EpiasSourceKind",
         "EpiasJobStatusEnum": "pyracast.metering.models.EpiasJobStatus",
         "EpiasJobErrorEnum": "pyracast.metering.models.EpiasJobError",
@@ -315,13 +314,10 @@ SPECTACULAR_SETTINGS = {
         "UnavailableReasonEnum": [
             "configuration_unavailable",
             "forecast_unavailable",
-            "estimated_actuals_unavailable",
         ],
         "DayUnavailableReasonEnum": "pyracast.plants.serializers.DayUnavailableReason",
         "SelectionModeEnum": "pyracast.forecasts.selection.SELECTION_MODES",
         "SelectionRuleEnum": "pyracast.forecasts.selection.SELECTION_RULES",
-        "DiagnosticStatusEnum": ["suspected", "normal", "insufficient"],
-        "DiagnosticDayStatusEnum": ["shortfall", "within_threshold"],
     },
 }
 LANGUAGE_CODE = "en"

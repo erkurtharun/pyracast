@@ -43,7 +43,7 @@ test("a customer manages one plant site through the real API", async ({
     const forbidden = await page.evaluate(
         async ({ tenant, region }) => {
             const response = await fetch(
-                `/api/tenants/${tenant}/regions/${region}/forecast/`,
+                `/api/tenants/${tenant}/regions/${region}/collection-schedule/`,
                 {
                     credentials: "same-origin",
                     cache: "no-store",
@@ -355,9 +355,7 @@ test("a customer manages one plant site through the real API", async ({
     await expect(page.getByText(/^Model: /)).toHaveCount(0);
     await expectTableRows(process.env.BROWSER_TODAY!, "Half-hourly values", 48);
     await expect(
-        page.getByRole("heading", {
-            name: "No technical details for this day.",
-        }),
+        page.getByText("No forecast data for this day.", { exact: true }),
     ).toHaveCount(0);
     await expect(page.getByText("configuration_unavailable")).toHaveCount(0);
     await page.getByLabel("Forecast date").fill(process.env.BROWSER_DATE!);

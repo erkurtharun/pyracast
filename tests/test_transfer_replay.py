@@ -1,12 +1,10 @@
 from datetime import date, timedelta
-from typing import Any, cast
 
 import pytest
 
 from pyracast.connections.models import SiteBinding
 from pyracast.forecasts.models import ForecastSnapshot
 from pyracast.plants.activation import activate_calibration
-from pyracast.plants.history import plant_outlook
 from pyracast.plants.models import ForecastIssuance, Plant, PlantConfiguration
 from pyracast.plants.numerics import MODEL_VERSION
 from tests.support.domain import NOW, System
@@ -23,18 +21,8 @@ def _declare_tracking(system: System, plant: Plant) -> None:
     PlantConfiguration.objects.filter(plant=plant).update(mounting_type="tracking")
 
 
-def _replay(
-    system: System, plant: Plant, resolution_minutes: int, saved: ForecastSnapshot
-) -> dict[str, Any]:
-    return plant_outlook(
-        system.member,
-        system.tenant.pk,
-        system.region.pk,
-        plant.pk,
-        target_date=DAY,
-        resolution_minutes=resolution_minutes,
-        forecast_id=saved.pk,
-    )
+def _stored(plant: Plant, snapshot: ForecastSnapshot) -> ForecastIssuance:
+    return ForecastIssuance.objects.get(plant=plant, snapshot=snapshot, target_date=DAY)
 
 
 def test_saved_forecast_keeps_its_calibration_after_the_transfer_model_changes(
@@ -44,19 +32,19 @@ def test_saved_forecast_keeps_its_calibration_after_the_transfer_model_changes(
     run = ready_run(system, plant)
     activate_calibration(system.admin, system.tenant.pk, system.region.pk, plant.pk, run.pk)
     source = publish_snapshot(snapshot_for(system, DAY, collected_at=NOW))
-    saved = _replay(system, plant, 60, source)
-    assert saved["calibration_id"] == run.pk
-    assert cast(dict[str, Any], saved["result"])["model_version"] == MODEL_VERSION
+    saved = _stored(plant, source)
+    assert saved.calibration_id == run.pk
+    assert saved.payloads["60"]["model_version"] == MODEL_VERSION
     _declare_tracking(system, plant)
-    assert _replay(system, plant, 60, source) == saved
+    assert _stored(plant, source).payloads == saved.payloads
     assert ForecastIssuance.objects.count() == 1
-    fresh = _replay(system, plant, 30, source)
-    payload = cast(dict[str, Any], fresh["result"])
-    assert fresh["calibration_id"] == run.pk
+    fresh = _stored(plant, source)
+    payload = fresh.payloads["30"]
+    assert fresh.calibration_id == run.pk
     assert payload["factor"] == 0.5
     assert payload["model_version"] == MODEL_VERSION
     assert "uncalibrated" not in payload["quality_flags"]
-    assert _replay(system, plant, 30, source) == fresh
+    assert fresh.payloads == saved.payloads
     assert ForecastIssuance.objects.count() == 1
 
 
@@ -66,11 +54,9 @@ def test_outage_scenario_replays_the_transfer_model_of_its_saved_forecast(
     system, plant = make_plant(monkeypatch)
     incident(system, plant, NOW - timedelta(hours=1), None)
     source = publish_snapshot(snapshot_for(system, DAY, collected_at=NOW))
-    _replay(system, plant, 60, source)
     _declare_tracking(system, plant)
-    result = _replay(system, plant, 60, source)
-    normal = cast(dict[str, Any], result["result"])
-    scenario = cast(dict[str, Any], result["outage_scenario"])["result"]
+    result = _stored(plant, source)
+    normal = result.payloads["60"]
+    scenario = result.outage_scenarios["60"]["result"]
     assert normal["model_version"] == scenario["model_version"] == MODEL_VERSION
     assert scenario["partial_energy_mwh"] == pytest.approx(0.5 * normal["partial_energy_mwh"])
-    assert result["production_diagnostic"] is None

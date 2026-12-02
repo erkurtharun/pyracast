@@ -45,11 +45,9 @@ const forecastDay = (date: string) => {
         kind: "forecast",
         date,
         timezone: "Europe/Istanbul",
-        source_kind: "forecast",
         freshness: "archived",
         stale_reason: null,
         unavailable_reason: null,
-        collected_at: `${previous}T03:00:00+03:00`,
         issue: {
             version: "open-blend-v2",
             slot_at: `${previous}T02:45:00+03:00`,
@@ -58,7 +56,7 @@ const forecastDay = (date: string) => {
         total_mwh: 2,
         partial: false,
         affected: null,
-        rows: rows(date, { affected_mwh: null, sources: null }),
+        rows: rows(date, { affected_mwh: null }),
     };
 };
 
@@ -100,6 +98,8 @@ async function seed(page: Page, seeded: Seed) {
             openedAt: null,
             attemptedAt: null,
             refreshedAt: now - 2 * HOUR,
+            timezone: "Europe/Istanbul",
+            readOn: "2026-11-12",
         },
         days: [
             ...seeded.dates.map(forecastDay),

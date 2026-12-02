@@ -107,8 +107,7 @@ def test_only_applicable_paid_issues_visible_before_cutoff_are_selected(
     monkeypatch: pytest.MonkeyPatch,
     django_assert_num_queries: DjangoAssertNumQueries,
 ) -> None:
-    from pyracast.plants.issue_choice import chosen_days
-    from pyracast.plants.models import PublishedSeries
+    from pyracast.plants.issue_choice import Chosen, chosen_days
 
     system, plant = neutral_plant(monkeypatch)
     facts = enroll(system, plant, monkeypatch)
@@ -118,18 +117,12 @@ def test_only_applicable_paid_issues_visible_before_cutoff_are_selected(
     cutoff = datetime.combine(tomorrow, time(6), ZoneInfo(system.region.timezone))
     early, good, free, failed, cutoff_slot = (SLOT + timedelta(hours=offset) for offset in range(5))
     with django_assert_num_queries(1):
-        assert chosen_days(plant, today, missing_day, now=now, production=lambda _: None) == {}
+        empty = chosen_days(plant, today, missing_day, now=now, production=lambda _: None)
+        assert empty == dict.fromkeys((today, tomorrow, other_day, missing_day), Chosen(None, None))
     with django_assert_num_queries(1):
-        assert chosen_days(plant, today, today, now=now, production=lambda _: None) == {}
-
-    PublishedSeries.objects.create(
-        plant=plant,
-        series=METHOD,
-        first_day=tomorrow,
-        recorded_at=SLOT,
-        actor=system.admin,
-        reason="Use the new series",
-    )
+        assert chosen_days(plant, today, today, now=now, production=lambda _: None) == {
+            today: Chosen(None, None)
+        }
     data = {
         "plant": plant,
         "facts": facts,
@@ -185,14 +178,6 @@ def test_only_applicable_paid_issues_visible_before_cutoff_are_selected(
     )
     sibling = sibling_plant(system)
     sibling_facts = enroll(system, sibling, monkeypatch)
-    PublishedSeries.objects.create(
-        plant=sibling,
-        series=METHOD,
-        first_day=tomorrow,
-        recorded_at=SLOT,
-        actor=system.admin,
-        reason="Use the method series for the second plant",
-    )
     sibling_slot = good + timedelta(minutes=30)
     MethodIssue.objects.create(
         **(
@@ -225,11 +210,12 @@ def test_only_applicable_paid_issues_visible_before_cutoff_are_selected(
         mode="paid",
         status="issued",
     )
-    with django_assert_num_queries(3):
+    with django_assert_num_queries(2):
         days = chosen_days(
             plant, today, missing_day, now=cutoff + timedelta(days=1), production=lambda _: None
         )
-        assert set(days) == {tomorrow, other_day, missing_day}
+        assert set(days) == {today, tomorrow, other_day, missing_day}
+        assert days[today] == Chosen(None, None)
         selected = days[tomorrow].issue
         assert selected == latest
         assert selected is not None
@@ -242,7 +228,7 @@ def test_only_applicable_paid_issues_visible_before_cutoff_are_selected(
         assert chosen_days(plant, day, day, now=now, production=lambda _: None).get(
             day
         ) == days.get(day)
-    with django_assert_num_queries(3):
+    with django_assert_num_queries(2):
         earlier_days = chosen_days(
             plant, today, other_day, now=good - timedelta(seconds=1), production=lambda _: None
         )
@@ -352,7 +338,6 @@ def test_yesterdays_forecast_stays_fresh_while_todays_only_update_is_running(
     zone = ZoneInfo(read.system.region.timezone)
     slot = datetime.combine(local_day(0), time(9, 50), zone)
     yesterday = slot - timedelta(days=1)
-    read.publish(0, at=yesterday)
     previous = read.issue(0, issued_at=yesterday)
     CollectionSchedule.objects.create(
         region=read.system.region, times=["09:50"], enabled=True, effective_from=yesterday

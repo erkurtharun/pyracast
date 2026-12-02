@@ -25,13 +25,12 @@ async function openForecast(
         scenario?: "outage";
         missing?: boolean;
         flagged?: boolean;
-        mixed?: boolean;
         language?: "en" | "tr";
         unavailable?: boolean;
         qualityFlags?: string[];
     } = {},
 ) {
-    const { scenario, missing, flagged, mixed } = options;
+    const { scenario, missing, flagged } = options;
     const account = await mockApi(page);
     if (options.language === "tr") {
         account.current = accountWith({ language_preference: "tr" });
@@ -48,7 +47,6 @@ async function openForecast(
                     date: "2026-11-14",
                     timezone: region.timezone,
                     freshness: "missing",
-                    source_kind: "forecast",
                     result: null,
                 },
             });
@@ -66,17 +64,6 @@ async function openForecast(
                 : row.mean_power_mw,
             energy_mwh: missing ? (index === 0 ? 0 : null) : row.energy_mwh,
             quality_flags: flagged && index === 0 ? ["normal_test_flag"] : [],
-            ...(mixed
-                ? {
-                      source_kinds:
-                          index === 0
-                              ? ["estimated_actuals"]
-                              : index === 2
-                                ? ["estimated_actuals", "forecast"]
-                                : ["forecast"],
-                      source_snapshot_ids: [index + 1],
-                  }
-                : {}),
         }));
         if (missing) {
             const [template] = rows;
@@ -96,46 +83,16 @@ async function openForecast(
             partial_energy_mwh: missing ? 0 : 4,
             quality_flags: options.qualityFlags ?? [],
             intervals: rows,
-            ...(mixed
-                ? {
-                      provenance: {
-                          source_snapshots: [
-                              {
-                                  snapshot_id: 1,
-                                  collected_at: "2026-11-14T10:00:00Z",
-                                  source_kind: "estimated_actuals",
-                              },
-                              {
-                                  snapshot_id: 2,
-                                  collected_at: "2026-11-13T18:00:00Z",
-                                  source_kind: "forecast",
-                              },
-                          ],
-                      },
-                  }
-                : {}),
         };
         return route.fulfill({
             json: {
                 date: "2026-11-14",
                 timezone: region.timezone,
                 freshness: "fresh",
-                source_kind: mixed ? "mixed" : "forecast",
-                ...(mixed
-                    ? {
-                          selection: {
-                              mode: "auto",
-                              rule: "latest",
-                              forecast_id: 2,
-                              options: [
-                                  {
-                                      forecast_id: 2,
-                                      fetched_at: "2026-11-13T18:00:00Z",
-                                  },
-                              ],
-                          },
-                      }
-                    : {}),
+                issue: {
+                    slot_at: "2026-11-13T18:00:00Z",
+                    issued_at: "2026-11-13T18:10:00Z",
+                },
                 result,
                 ...(scenario
                     ? {
@@ -205,11 +162,11 @@ for (const language of ["en", "tr"] as const) {
     });
 }
 
-test("a Turkish mixed day stays readable on mobile with only the time and forecast columns", async ({
+test("an issued forecast in Turkish stays readable on mobile with only the time and forecast columns", async ({
     page,
 }, testInfo) => {
     await page.setViewportSize({ width: 390, height: 844 });
-    await openForecast(page, { mixed: true, language: "tr" });
+    await openForecast(page, { language: "tr" });
     await expect(
         panel(page).getByRole("heading", { name: "Üretim tahmini" }),
     ).toBeVisible();
@@ -226,7 +183,7 @@ test("a Turkish mixed day stays readable on mobile with only the time and foreca
         ),
     ).toBe(true);
     await page.screenshot({
-        path: testInfo.outputPath("mixed-sources-tr-mobile.png"),
+        path: testInfo.outputPath("forecast-tr-mobile.png"),
         fullPage: true,
     });
 });
@@ -262,10 +219,10 @@ for (const language of ["en", "tr"] as const) {
     });
 }
 
-test("generation shows a mixed day with forecast columns and hides row sources in the CSV", async ({
+test("an issued forecast uses its update time in the CSV filename", async ({
     page,
 }, testInfo) => {
-    await openForecast(page, { mixed: true });
+    await openForecast(page);
     await expect(
         panel(page).getByRole("heading", {
             name: "Generation forecast",
@@ -312,7 +269,7 @@ test("generation shows a mixed day with forecast columns and hides row sources i
         "1",
     ]);
     await page.screenshot({
-        path: testInfo.outputPath("mixed-sources.png"),
+        path: testInfo.outputPath("forecast-intervals.png"),
         fullPage: true,
     });
 });

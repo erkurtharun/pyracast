@@ -15,7 +15,7 @@ from pyracast.plants.activation import activate_calibration
 from pyracast.plants.automation import set_calibration_automation
 from pyracast.plants.calibration_data import build_calibration_dataset
 from pyracast.plants.calibration_runs import pin_inputs
-from pyracast.plants.history import automatic_outlook, plant_outlook
+from pyracast.plants.forecast_archive import prepare_forecast_issuances
 from pyracast.plants.incident_policy import exclusions_changed
 from pyracast.plants.measurements import select_measurements
 from pyracast.plants.models import (
@@ -27,9 +27,7 @@ from pyracast.plants.models import (
     ProductionObservation,
 )
 from pyracast.plants.numerics import POLICY_VERSION, FitResult, fit_calibration
-from pyracast.plants.operations import request_calibration, revise_plant
-from pyracast.plants.parameters import PlantParameters
-from pyracast.plants.plant_days import plant_days
+from pyracast.plants.operations import request_calibration
 from pyracast.plants.preparation import prepare_calibration
 from tests.support.calibration_automation import evaluated_run
 from tests.support.concurrency import paused_in
@@ -42,7 +40,7 @@ from tests.support.plant_operations import (
     request_run,
     snapshot_for,
 )
-from tests.support.plant_training import actual_snapshot_for, history
+from tests.support.plant_training import history
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -315,7 +313,7 @@ def test_fit_pins_night_outage_and_ignores_changes_outside_its_window(
     assert run.result["selection"]["unmatched_days"] == []
 
 
-def test_live_and_automatic_outlooks_keep_the_calibration_when_outage_evidence_changes(
+def test_preparing_an_issuance_keeps_the_calibration_when_outage_evidence_changes(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     system, plant = make_plant(monkeypatch)
@@ -327,27 +325,23 @@ def test_live_and_automatic_outlooks_keep_the_calibration_when_outage_evidence_c
     assert not CalibrationRun.objects.filter(plant=plant, status="pending").exists()
     monkeypatch.setattr(timezone, "now", lambda: NOW + timedelta(days=1))
     target = date(2026, 11, 11)
-    publish_snapshot(snapshot_for(system, target, collected_at=timezone.now()))
-    original = plant_outlook(*scope, target_date=target, resolution_minutes=60)
-    original_payload = cast(dict[str, Any], original["result"])
+    source = publish_snapshot(snapshot_for(system, target, collected_at=timezone.now()))
+    saved = ForecastIssuance.objects.get(plant=plant, snapshot=source)
+    original_payload = saved.payloads["60"]
     assert original_payload["factor"] == 0.5
     start = _training_night(system)
     incident(system, plant, start, start + timedelta(hours=1))
 
     assert CalibrationRun.objects.get(plant=plant, status="pending").pk != ready.pk
-    for outlook in (
-        plant_outlook(*scope, target_date=target, resolution_minutes=60),
-        automatic_outlook(plant, target, 60, timezone.now()),
-    ):
-        normal = cast(dict[str, Any], outlook["result"])
-        assert normal["factor"] == 0.5
-        assert outlook["calibration_id"] == ready.pk
-        assert normal["energy_mwh"] == original_payload["energy_mwh"]
-        assert "calibration_evidence_changed" in normal["quality_flags"]
-        assert "uncalibrated" not in normal["quality_flags"]
-    day = next(day for day in plant_days(*scope).forecast if day.date == target)
-    assert day.total_mwh is not None
-    assert day.total_mwh == original_payload["daylight"]["energy_mwh"]
+    prepared = prepare_forecast_issuances(source)[0]
+    normal = cast(dict[str, Any], prepared.payloads["60"])
+    assert prepared.calibration_id == ready.pk
+    assert normal["factor"] == 0.5
+    assert normal["energy_mwh"] == original_payload["energy_mwh"]
+    assert "calibration_evidence_changed" in normal["quality_flags"]
+    assert "uncalibrated" not in normal["quality_flags"]
+    saved.refresh_from_db()
+    assert saved.payloads["60"] == original_payload
 
 
 def test_replacing_the_calibration_clears_the_changed_evidence_flag(
@@ -357,22 +351,21 @@ def test_replacing_the_calibration_clears_the_changed_evidence_flag(
     scope = _scope(system, plant)
     activate_calibration(system.admin, *scope[1:], ready_run(system, plant).pk)
     target = date(2026, 11, 10)
-    publish_snapshot(snapshot_for(system, target, collected_at=NOW))
+    source = publish_snapshot(snapshot_for(system, target, collected_at=NOW))
     start = _training_night(system)
     incident(system, plant, start, start + timedelta(hours=1))
-    previous = plant_outlook(*scope, target_date=target, resolution_minutes=60)
-    assert (
-        "calibration_evidence_changed" in cast(dict[str, Any], previous["result"])["quality_flags"]
+    previous = prepare_forecast_issuances(source)[0]
+    assert "calibration_evidence_changed" in cast(
+        list[str], previous.payloads["60"]["quality_flags"]
     )
 
     successor = ready_run(system, plant)
     activate_calibration(system.admin, *scope[1:], successor.pk)
 
-    outlook = plant_outlook(*scope, target_date=target, resolution_minutes=60)
-    assert outlook["calibration_id"] == successor.pk
-    assert (
-        "calibration_evidence_changed"
-        not in cast(dict[str, Any], outlook["result"])["quality_flags"]
+    outlook = prepare_forecast_issuances(source)[0]
+    assert outlook.calibration_id == successor.pk
+    assert "calibration_evidence_changed" not in cast(
+        list[str], outlook.payloads["60"]["quality_flags"]
     )
 
 
@@ -403,27 +396,6 @@ def test_a_successor_compares_against_the_factor_still_in_use(
     assert build_calibration_dataset(successor, successor.configuration).incumbent_factor == 0.5
 
 
-def test_past_satellite_data_keeps_the_calibration_after_outage_evidence_changes(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    system, plant = make_plant(monkeypatch)
-    run = ready_run(system, plant)
-    run.result["training_day_dates"] = ["2026-11-02"]
-    run.save(update_fields=("result",))
-    scope = _scope(system, plant)
-    activate_calibration(system.admin, *scope[1:], run.pk)
-    target = date(2026, 11, 5)
-    actual_snapshot_for(system, target)
-    original = plant_outlook(*scope, target_date=target, resolution_minutes=60, source="satellite")
-    assert original["calibration_id"] == run.pk
-    start = _training_night(system)
-    incident(system, plant, start, start + timedelta(hours=1))
-
-    outlook = plant_outlook(*scope, target_date=target, resolution_minutes=60, source="satellite")
-    assert outlook["calibration_id"] == run.pk
-    assert cast(dict[str, Any], outlook["result"])["factor"] == 0.5
-
-
 def test_an_issuance_keeps_its_payload_and_scenario_after_later_outage_edits(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -434,10 +406,7 @@ def test_an_issuance_keeps_its_payload_and_scenario_after_later_outage_edits(
     target = date(2026, 11, 10)
     outage = incident(system, plant, NOW - timedelta(hours=1), None)
     source = publish_snapshot(snapshot_for(system, target, collected_at=NOW))
-    archived = plant_outlook(
-        *scope, target_date=target, resolution_minutes=60, forecast_id=source.pk
-    )
-    saved = ForecastIssuance.objects.get()
+    saved = ForecastIssuance.objects.get(snapshot=source)
     assert saved.outage_scenarios["60"] is not None
     frozen = ForecastIssuance.objects.values().get(pk=saved.pk)
     monkeypatch.setattr(timezone, "now", lambda: NOW + timedelta(days=2))
@@ -448,13 +417,10 @@ def test_an_issuance_keeps_its_payload_and_scenario_after_later_outage_edits(
     incident(system, plant, start, start + timedelta(hours=1))
     assert exclusions_changed(ready, timezone.now())
 
-    past = plant_outlook(*scope, target_date=target, resolution_minutes=60)
-    past_payload = cast(dict[str, Any], past["result"])
-    assert past_payload["factor"] == 0.5
-    assert past["calibration_id"] == ready.pk
-    assert "calibration_evidence_changed" not in past_payload["quality_flags"]
-    assert past_payload == archived["result"]
-    assert past["outage_scenario"] == archived["outage_scenario"]
+    saved.refresh_from_db()
+    assert saved.factor == 0.5
+    assert saved.calibration_id == ready.pk
+    assert "calibration_evidence_changed" not in saved.payloads["60"]["quality_flags"]
     assert ForecastIssuance.objects.values().get(pk=saved.pk) == frozen
 
 
@@ -498,9 +464,9 @@ def test_editing_outage_details_keeps_the_open_run_and_the_factor_in_use(
     ready = _settled_calibration(system, plant, monkeypatch)
     pending = request_run(system, plant)
     target = date(2026, 11, 10)
-    publish_snapshot(snapshot_for(system, target, collected_at=NOW))
-    scope = _scope(system, plant)
-    previous = plant_outlook(*scope, target_date=target, resolution_minutes=60)
+    source = publish_snapshot(snapshot_for(system, target, collected_at=timezone.now()))
+    previous = prepare_forecast_issuances(source)[0]
+    assert previous.calibration_id == ready.pk
     events = _calibration_events(plant)
 
     updated = _edit(system, plant, outage, **changes)
@@ -510,9 +476,9 @@ def test_editing_outage_details_keeps_the_open_run_and_the_factor_in_use(
     assert pending.status == "pending"
     assert CalibrationRun.objects.filter(plant=plant).count() == 2
     assert _calibration_events(plant) == events
-    outlook = plant_outlook(*scope, target_date=target, resolution_minutes=60)
-    assert outlook["calibration_id"] == ready.pk
-    assert outlook["result"] == previous["result"]
+    outlook = prepare_forecast_issuances(source)[0]
+    assert outlook.calibration_id == ready.pk
+    assert outlook.payloads["60"] == previous.payloads["60"]
 
 
 @pytest.mark.parametrize("empty_digest", [False, True])
@@ -658,53 +624,3 @@ def test_a_fit_waits_for_the_outage_revision_before_checking_its_evidence(
     else:
         assert run.status == "ready"
         assert published
-
-
-def test_outlook_shows_partial_outage_then_single_forecast_after_resolution(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    system, plant = make_plant(monkeypatch)
-    day = date(2026, 11, 9)
-    start, _ = local_day_bounds(day, system.binding.timezone)
-    publish_snapshot(snapshot_for(system, day))
-    scope = (system.member, system.tenant.pk, system.region.pk, plant.pk)
-    outage = incident(system, plant, start + timedelta(hours=9, minutes=15), None)
-    outlook = plant_outlook(*scope, target_date=day, resolution_minutes=60)
-    scenario = cast(dict[str, Any], outlook["outage_scenario"])
-    assert scenario["status"] == "estimated"
-    assert scenario["result"]["intervals"][9]["mean_power_mw"] == 32.5
-    assert scenario["result"]["intervals"][10]["mean_power_mw"] == 26
-    finish_incident(
-        *scope,
-        incident_id=outage.pk,
-        expected_revision=1,
-        ends_at=start + timedelta(hours=10, minutes=15),
-    )
-    assert plant_outlook(*scope, target_date=day, resolution_minutes=60)["outage_scenario"] is None
-    monkeypatch.setattr(timezone, "now", lambda: NOW + timedelta(days=1))
-    actual_snapshot_for(system, day)
-    retrospective = plant_outlook(
-        *scope, target_date=day, resolution_minutes=60, source="satellite"
-    )
-    assert cast(dict[str, Any], retrospective["outage_scenario"])["result"]["energy_mwh"] == 1222
-
-
-def test_unknown_or_changed_configuration_never_invents_affected_power(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    system, plant = make_plant(monkeypatch)
-    day = date(2026, 11, 10)
-    publish_snapshot(snapshot_for(system, day, collected_at=NOW))
-    scope = (system.member, system.tenant.pk, system.region.pk, plant.pk)
-    incident(system, plant, NOW - timedelta(hours=1), None, available_dc_mw=None)
-    unknown = plant_outlook(*scope, target_date=day, resolution_minutes=30)
-    scenario = cast(dict[str, Any], unknown["outage_scenario"])
-    assert scenario["status"] == "unknown_impact"
-    assert scenario["result"]["energy_mwh"] is None
-    assert scenario["result"]["intervals"][20]["mean_power_mw"] is None
-    revise_plant(*scope, PlantParameters(name="Rebuilt", dc_capacity_mw=100, export_limit_mw=80))
-    changed = plant_outlook(*scope, target_date=day, resolution_minutes=30)
-    assert (
-        "outage_configuration_changed"
-        in cast(dict[str, Any], changed["outage_scenario"])["result"]["quality_flags"]
-    )

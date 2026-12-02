@@ -143,9 +143,6 @@ msgstr "Üretim dağıtıcısını ve işçisini denetleyin."
 msgid "Check the value and messages below."
 msgstr "Değeri ve aşağıdaki mesajları denetleyin."
 
-msgid "Choose today or an earlier day."
-msgstr "Bugünü veya daha önceki bir günü seçin."
-
 msgid ""
 "The selected data is not available for this date. Choose another date."
 msgstr "Seçilen veri bu tarih için yok. Başka bir tarih seçin."
@@ -299,9 +296,6 @@ msgstr "EPİAŞ sağlayıcı hatası"
 
 msgid "Error"
 msgstr "Hata"
-
-msgid "Choose a day before today and within the past year."
-msgstr "Bugünden önce ve son bir yıl içinde kalan bir gün seçin."
 
 msgid "Choose one of this day's forecast times."
 msgstr "Bu günün tahmin saatlerinden birini seçin."

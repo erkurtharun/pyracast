@@ -55,7 +55,6 @@ def _meter_day(read: SeriesReads, offset: int, total: float) -> None:
 @pytest.fixture
 def offered_issues(series_reads: SeriesReads) -> tuple[MethodIssue, MethodIssue, MethodIssue]:
     read = series_reads
-    read.publish(-2)
     _meter_day(read, -2, 20)
     _meter_day(read, -1, 30)
     earlier = _issue(read, -2, _slot(-3, 8), 26, delay=7)
@@ -65,19 +64,18 @@ def offered_issues(series_reads: SeriesReads) -> tuple[MethodIssue, MethodIssue,
     return earlier, latest, tomorrow
 
 
-def test_comparison_uses_the_series_of_each_past_day(series_reads: SeriesReads) -> None:
+def test_comparison_uses_only_issued_forecasts_for_each_past_day(series_reads: SeriesReads) -> None:
     for offset in range(-5, 0):
         series_reads.meter(offset)
         series_reads.snapshot(offset)
     series_reads.issue(-4)
     series_reads.issue(-2, damage=True)
     series_reads.issue(-1, partial=True)
-    series_reads.publish(-4)
 
-    solcast, issued, missing, damaged, partial = series_reads.compare(-5, -1)
-    assert solcast["forecast_id"] is not None
-    assert issued["forecast_id"] is issued["calibration_id"] is None
-    assert solcast["issue"] is None
+    legacy_only, issued, missing, damaged, partial = series_reads.compare(-5, -1)
+    assert legacy_only["reason"] == "forecast_not_available"
+    assert legacy_only["predicted_energy_mwh"] is None
+    assert legacy_only["issue"] is None
     automatic = series_reads.forecast(-4)
     assert issued["issue"] == automatic["issue"]
     assert issued["predicted_energy_mwh"] == automatic["result"]["daylight"]["energy_mwh"]
@@ -88,11 +86,10 @@ def test_comparison_uses_the_series_of_each_past_day(series_reads: SeriesReads) 
 
 @pytest.mark.parametrize("period", [10, 90])
 @pytest.mark.parametrize("chosen", [None, "09:50"], ids=["automatic", "update-time"])
-def test_comparison_fetches_publications_and_issues_once_per_range(
+def test_comparison_fetches_issued_options_and_picks_once_per_range(
     series_reads: SeriesReads, period: int, chosen: str | None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     series_reads.snapshot(-5)
-    series_reads.publish(-4)
     for offset in range(-4, 0):
         _meter_day(series_reads, offset, 20)
         for clock in (time(8, 50), time(9, 50), time(9, 50, 30)):
@@ -114,9 +111,20 @@ def test_comparison_fetches_publications_and_issues_once_per_range(
         monkeypatch.setattr(performance, "production_comparison", measure)
         with CaptureQueriesContext(connection) as queries:
             result = _comparison(series_reads, first=-period, forecast_time=chosen)
-    assert sum('FROM "plants_publishedseries"' in query["sql"] for query in queries) == 1
+    assert not [
+        query["sql"]
+        for query in queries
+        if any(
+            table in query["sql"]
+            for table in (
+                "plants_publishedseries",
+                "plants_forecastissuance",
+                "forecasts_forecastsnapshot",
+            )
+        )
+    ]
     assert sum('FROM "plants_methodissue"' in query["sql"] for query in queries) == 2
-    assert len(comparison_queries) <= 8
+    assert len(comparison_queries) <= 6
     assert result["matched_hours"] > 0
 
 
@@ -143,7 +151,6 @@ def test_comparison_returns_daylight_errors_for_the_scored_forecast(
     series_reads: SeriesReads, outage: bool
 ) -> None:
     read = series_reads
-    read.publish(-1)
     power_mw = 40 if outage else 5
     if outage:
         read.outage(export_mw=35)
@@ -175,7 +182,6 @@ def test_comparison_omits_hours_for_a_stored_forecast_without_an_interval_start(
     series_reads: SeriesReads,
 ) -> None:
     read = series_reads
-    read.publish(-2)
     read.issue(-2, power_mw=5, missing_interval_start=True)
     read.issue(-1, power_mw=6)
     for offset in (-2, -1):
@@ -195,7 +201,6 @@ def test_comparison_keeps_daily_scores_when_issued_hours_overlap(
     series_reads: SeriesReads, caplog: pytest.LogCaptureFixture
 ) -> None:
     read = series_reads
-    read.publish(-2)
     issue = read.issue(-2, power_mw=5, repeated_hour=12)
     read.issue(-1, power_mw=6)
     read.meter(-2, 4)
@@ -235,7 +240,6 @@ def test_comparison_keeps_daily_scores_when_issued_hours_overlap(
 
 def test_comparison_weights_each_compared_hour_equally(series_reads: SeriesReads) -> None:
     read = series_reads
-    read.publish(-2)
     read.issue(-2, power_mw=5, missing_hour_energy=12)
     read.issue(-1, power_mw=8)
     read.meter(-2, 4)
@@ -284,7 +288,6 @@ def test_comparison_uses_the_hours_of_each_selected_update(
 
 def test_comparison_omits_hours_for_unmatched_days(series_reads: SeriesReads) -> None:
     read = series_reads
-    read.publish(-2)
     read.meter(-2)
     read.issue(-2, damage=True)
     read.issue(-1)
@@ -292,16 +295,6 @@ def test_comparison_omits_hours_for_unmatched_days(series_reads: SeriesReads) ->
     assert damaged["reason"] == "invalid_forecast_data"
     assert missing["reason"] == "incomplete_or_invalid_day"
     assert [day["hours"] for day in (damaged, missing)] == [[], []]
-
-
-def test_satellite_comparison_omits_hours(series_reads: SeriesReads) -> None:
-    read = series_reads
-    read.seed_readings()
-    answer = _comparison(read, data_source="satellite")
-    assert answer["matched_days"] > 0
-    assert all(day["hours"] == [] for day in answer["days"])
-    assert answer["matched_hours"] == 0
-    assert answer["hourly_mae_mwh"] is None
 
 
 def test_automatic_comparison_scores_the_same_forecasts_as_the_forecast_read(
@@ -321,7 +314,6 @@ def test_automatic_comparison_scores_the_same_forecasts_as_the_forecast_read(
 
 def test_comparison_breaks_equal_distances_by_the_newer_slot(series_reads: SeriesReads) -> None:
     read = series_reads
-    read.publish(-1)
     _meter_day(read, -1, 20)
     _issue(read, -1, _slot(-2, 8), 22, delay=67)
     newest = _issue(read, -1, _slot(-2, 9), 22.000000001)
@@ -334,7 +326,6 @@ def test_automatic_comparison_scores_the_same_older_fallback_as_the_forecast_rea
     series_reads: SeriesReads,
 ) -> None:
     read = series_reads
-    read.publish(-1)
     _meter_day(read, -1, 20)
     older = _issue(read, -1, _slot(-3, 9), 22)
     [compared] = read.compare(-1, -1)
@@ -345,7 +336,6 @@ def test_automatic_comparison_scores_the_same_older_fallback_as_the_forecast_rea
 
 def test_a_day_without_production_does_not_count_in_comparison(series_reads: SeriesReads) -> None:
     read = series_reads
-    read.publish(-1)
     _issue(read, -1, _slot(-2, 9), 22)
     answer = _comparison(read, first=-1)
     assert answer["matched_days"] == 0
@@ -354,7 +344,6 @@ def test_a_day_without_production_does_not_count_in_comparison(series_reads: Ser
 
 def test_comparison_scores_the_forecast_without_the_outage(series_reads: SeriesReads) -> None:
     read = series_reads
-    read.publish(-1)
     _meter_day(read, -1, 20)
     read.outage(export_mw=1)
     read.issue(-1, issued_at=_slot(-2, 9), frozen=True)
@@ -413,7 +402,6 @@ def test_a_chosen_time_skips_saved_forecasts_without_reading_their_issuances(
     read.meter(-1)
     read.snapshot(-2)
     read.issue(-1, issued_at=_slot(-2, 9))
-    read.publish(-1)
 
     with CaptureQueriesContext(connection) as queries:
         answer = _comparison(read, forecast_time="09:50")
@@ -452,31 +440,18 @@ def test_comparison_at_one_time_keeps_the_pick_when_production_changes(
 
 
 @pytest.mark.parametrize("language", ["en", "tr"])
-@pytest.mark.parametrize(
-    ("value", "source"),
-    [
-        ("07:00", "forecast"),
-        ("8:50", "forecast"),
-        ("08:50:00", "forecast"),
-        ("25:00", "forecast"),
-        ("08:50", "satellite"),
-        ("", "forecast"),
-        (["07:00", "08:50"], "forecast"),
-    ],
-)
+@pytest.mark.parametrize("value", ["07:00", "8:50", "08:50:00", "25:00", "", ["07:00", "08:50"]])
 def test_comparison_refuses_a_time_the_range_cannot_use(
     series_reads: SeriesReads,
     offered_issues: tuple[MethodIssue, MethodIssue, MethodIssue],
     language: str,
     value: str | list[str],
-    source: str,
 ) -> None:
     response = series_reads.client.get(
         series_reads.path("performance"),
         {
             "start_date": local_day(-2).isoformat(),
             "end_date": local_day(-1).isoformat(),
-            "data_source": source,
             "forecast_time": value,
         },
         HTTP_ACCEPT_LANGUAGE=language,

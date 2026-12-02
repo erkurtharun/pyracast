@@ -17,6 +17,7 @@ from pyracast.plants.models import (
     ForecastSeries,
     Plant,
     PlantMethodFacts,
+    PublishedSeries,
 )
 from tests.support.domain import NOW, System
 from tests.support.method_email import (
@@ -27,7 +28,6 @@ from tests.support.method_email import (
     issue,
     morning_sends,
     prepared_message,
-    publish,
 )
 from tests.support.method_email import local_mail as local_mail
 from tests.support.method_email import stable_workbook as stable_workbook
@@ -110,7 +110,14 @@ def test_both_messages_depend_only_on_live_issues(
     add_provider_data(system, plant)
     retrospective = SeriesReads(system, plant, facts, Client())
     retrospective.retrospective((TODAY - local_day(0)).days, time(10, 50), calculated_at=SENDS[0])
-    publish(system, plant, TODAY, ForecastSeries.SOLCAST, at=SENDS[1])
+    PublishedSeries.objects.create(
+        plant=plant,
+        series=ForecastSeries.SOLCAST,
+        first_day=TODAY,
+        recorded_at=SENDS[1],
+        actor=system.admin,
+        reason="Record the legacy series",
+    )
 
     after = [prepared_message(delivery.pk, delivery.scheduled_for) for delivery in deliveries]
     assert after == before

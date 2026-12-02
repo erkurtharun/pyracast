@@ -64,7 +64,6 @@ function daysWithDaylight() {
                     .replace(".000Z", "Z"),
                 mwh,
                 affected_mwh: null,
-                sources: null,
             })),
         })),
     };

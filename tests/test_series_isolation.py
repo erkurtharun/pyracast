@@ -17,7 +17,6 @@ def test_only_an_offered_issue_id_is_accepted_on_a_method_day(
     issuance = series_reads.plant.forecastissuance_set.get(snapshot=snapshot)
     unoffered = {snapshot.pk, issuance.pk}
     issue = series_reads.issue(1, pk=min({1, 2, 3} - unoffered))
-    series_reads.publish(1)
     assert issue.pk not in unoffered
     for identifier in unoffered:
         response = series_reads.client.get(
@@ -31,17 +30,13 @@ def test_only_an_offered_issue_id_is_accepted_on_a_method_day(
     assert shown["selection"]["forecast_id"] == issue.pk
 
 
-def test_active_calibration_does_not_change_an_issue_and_satellite_uses_its_own_answer(
+def test_active_calibration_does_not_change_the_issued_figures(
     series_reads: SeriesReads,
 ) -> None:
     series_reads.seed_readings()
     series_reads.issue(-1)
-    satellite = series_reads.forecast(-1, data_source="satellite")
-    series_reads.publish(-1)
     forecast = series_reads.forecast(-1)
     assert forecast.get("issue") is not None
-    assert forecast["calibration_id"] is None
-    assert series_reads.forecast(-1, data_source="satellite") == satellite
     comparison = series_reads.compare(-1, -1)
     days = days_by_date(series_reads)
 
@@ -57,12 +52,10 @@ def test_active_calibration_leaves_a_live_issue_and_its_outage_scenario_unchange
     series_reads: SeriesReads,
 ) -> None:
     series_reads.issue(1)
-    series_reads.publish(1)
     series_reads.outage()
     forecast = series_reads.forecast(1)
     assert forecast["issue"] is not None
     assert forecast["outage_scenario"]["status"] == "estimated"
-    assert forecast["calibration_id"] is None
 
     configuration = series_reads.plant.current_configuration
     assert configuration is not None
@@ -70,14 +63,12 @@ def test_active_calibration_leaves_a_live_issue_and_its_outage_scenario_unchange
     updated = series_reads.forecast(1)
     assert updated["result"] == forecast["result"]
     assert updated["outage_scenario"] == forecast["outage_scenario"]
-    assert updated["calibration_id"] is None
 
 
 def test_customer_answers_never_name_the_weather_models(series_reads: SeriesReads) -> None:
     series_reads.issue(-1, frozen=True)
     series_reads.issue(0)
     series_reads.issue(1)
-    series_reads.publish(-3)
     series_reads.outage()
     series_reads.meter(-1)
 
@@ -98,14 +89,13 @@ def test_customer_answers_never_name_the_weather_models(series_reads: SeriesRead
     assert [name for name in MEMBERS if name in body] == []
 
 
-def test_free_issue_never_fills_a_published_day(series_reads: SeriesReads) -> None:
+def test_a_free_issue_supplies_no_customer_forecast(series_reads: SeriesReads) -> None:
     series_reads.snapshot(1)
     series_reads.issue(1, mode="free")
-    series_reads.publish(1)
 
     forecast = series_reads.forecast(1)
     assert forecast["result"] is None
     assert forecast["issue"] is None
     day = days_by_date(series_reads)[local_day(1).isoformat()]
     assert day["rows"] == []
-    assert day["collected_at"] is None
+    assert day["issue"] is None

@@ -632,10 +632,10 @@ test("coded forecast errors are explained in the selected language", async ({
         await route.fulfill({
             status: 400,
             json: errorBody(
-                "completed_day_required",
+                "date_out_of_range",
                 cookie.includes("pyracast_language=en")
-                    ? "Choose today or an earlier day."
-                    : "Bugünü veya daha önceki bir günü seçin.",
+                    ? "The selected data is not available for this date. Choose another date."
+                    : "Seçilen veri bu tarih için yok. Başka bir tarih seçin.",
             ),
         });
     });
@@ -643,12 +643,12 @@ test("coded forecast errors are explained in the selected language", async ({
     await page.getByRole("button", { name: /East array/ }).click();
     const failure = page.getByRole("main").getByRole("alert");
     await expect(failure.locator("p")).toHaveText(
-        "Bugünü veya daha önceki bir günü seçin.",
+        "Seçilen veri bu tarih için yok. Başka bir tarih seçin.",
     );
     await expect(failure.getByRole("button")).toHaveText("Tekrar dene");
     await page.getByLabel("Dil", { exact: true }).selectOption("en");
     await expect(failure.locator("p")).toHaveText(
-        "Choose today or an earlier day.",
+        "The selected data is not available for this date. Choose another date.",
     );
     await expect(failure.getByRole("button")).toHaveText("Try again");
 });

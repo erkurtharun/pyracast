@@ -278,6 +278,7 @@
             "start": "Başlangıç",
             "end": "Bitiş",
             "forecast_mwh": "Tahmin (MWh)",
+            "calculated_afterwards_mwh": "Sonradan hesaplanan tahmin (MWh)",
             "forecast_time": "Tahmin saati",
             "power_mw": "Ortalama güç (MW)",
             "without_outage_mwh": "Kesinti olmadan (MWh)",

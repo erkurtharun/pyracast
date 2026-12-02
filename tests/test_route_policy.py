@@ -58,7 +58,6 @@ POLICIES: dict[str, dict[str, tuple[str, str | None]]] = {
     TENANT + "trash/regions/": {"GET": (MEMBER, None)},
     REGION: {"DELETE": (ADMIN, None)},
     REGION + "collection-schedule/": {"GET": (MEMBER, None), "PUT": (ADMIN, None)},
-    REGION + "forecast/": {"GET": (MEMBER, FORECAST)},
     REGION + "location-change-requests/": {
         "GET": (MEMBER, None),
         "POST": (ADMIN, SUBMISSION),
@@ -123,7 +122,6 @@ ANSWERS: dict[str, dict[str, tuple[int, str | None]]] = {
     TENANT + "trash/regions/": {"GET": OK},
     REGION: {"DELETE": NO_CONTENT},
     REGION + "collection-schedule/": {"GET": OK, "PUT": INVALID},
-    REGION + "forecast/": {"GET": OK},
     REGION + "location-change-requests/": {"GET": OK, "POST": INVALID},
     REGION + "location-change-requests/<int:request_id>/withdraw/": {"POST": NOT_FOUND},
     REGION + "plants/": {"GET": OK, "POST": INVALID},
@@ -333,7 +331,9 @@ def test_operations_document_the_refusals_their_policy_allows() -> None:
     ]
     for operation in ((reminders, "put"), (f"{reminders}preview/", "post")):
         assert documented[operation] == ["400", "401", "403", "404", "409", "415"]
-    forecast = schema["paths"]["/api/tenants/{tenant_id}/regions/{region_id}/forecast/"]["get"]
+    forecast = schema["paths"][
+        "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/forecast/"
+    ]["get"]
     refusals = ("400", "401", "403", "404", "429")
     assert sorted(forecast["responses"]) == ["200", *refusals, "default"]
     assert all(forecast["responses"][status]["content"] == error for status in refusals)

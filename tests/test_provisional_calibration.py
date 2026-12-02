@@ -18,9 +18,15 @@ from pyracast.irradiance import local_day_bounds
 from pyracast.metering.jobs import run_epias_job
 from pyracast.metering.models import EpiasCollectionJob, EpiasConnection, EpiasSnapshot
 from pyracast.plants.activation import activate_calibration
-from pyracast.plants.history import plant_outlook
+from pyracast.plants.forecast_archive import prepare_forecast_issuances
 from pyracast.plants.measurement_policy import MEASUREMENT_POLICY
-from pyracast.plants.models import CalibrationActivation, CalibrationRun, Plant, PlantConfiguration
+from pyracast.plants.models import (
+    CalibrationActivation,
+    CalibrationRun,
+    ForecastIssuance,
+    Plant,
+    PlantConfiguration,
+)
 from pyracast.plants.preparation import prepare_calibration
 from pyracast.plants.training import run_calibration
 from tests.support.domain import NOW, System
@@ -112,17 +118,9 @@ def test_provisional_fit_freezes_sources_then_settlement_prepares_a_new_candidat
     monkeypatch.setattr(timezone, "now", lambda: moment)
     activate_calibration(system.admin, system.tenant.pk, system.region.pk, plant.pk, run.pk)
     saved = publish_snapshot(snapshot_for(system, date(2026, 11, 10), collected_at=moment))
-    outlook = plant_outlook(
-        system.member,
-        system.tenant.pk,
-        system.region.pk,
-        plant.pk,
-        target_date=date(2026, 11, 10),
-        resolution_minutes=60,
-        forecast_id=saved.pk,
-    )
-    numerical = cast(dict[str, Any], outlook["result"])
-    assert outlook["calibration_id"] == run.pk
+    issuance = ForecastIssuance.objects.get(plant=plant, snapshot=saved)
+    numerical = issuance.payloads["60"]
+    assert issuance.calibration_id == run.pk
     assert "provisional_production_calibration" in numerical["quality_flags"]
     assert numerical["provenance"]["calibration_dataset_sha256"] == digest
 
@@ -323,25 +321,25 @@ def test_changed_production_identity_uses_baseline_and_preserves_archived_foreca
     )
     target = date(2026, 11, 10)
     saved = publish_snapshot(snapshot_for(system, target, collected_at=moment))
-    args = (system.member, system.tenant.pk, system.region.pk, plant.pk)
-    archived = plant_outlook(*args, target_date=target, resolution_minutes=60, forecast_id=saved.pk)
-    live = plant_outlook(*args, target_date=target, resolution_minutes=60)
-    assert archived["calibration_id"] == run.pk
-    assert live["calibration_id"] == run.pk
-    assert cast(dict[str, Any], live["result"])["factor"] == run.factor
+    archived = ForecastIssuance.objects.get(plant=plant, snapshot=saved)
+    original = deepcopy(archived.payloads)
+    assert archived.calibration_id == run.pk
+    assert original["60"]["factor"] == run.factor
 
     setattr(connection, changed_identity, "OTHER" if changed_identity == "eic" else 3)
-    connection.save(update_fields=(changed_identity,))
+    connection.revision += 1
     moment = NOW + timedelta(minutes=2)
-    baseline = plant_outlook(*args, target_date=target, resolution_minutes=60)
-    numerical = cast(dict[str, Any], baseline["result"])
-    assert baseline["calibration_id"] is None
+    record_identity(monkeypatch, connection, moment)
+    next_source = snapshot_for(system, target, collected_at=moment)
+    [baseline] = prepare_forecast_issuances(next_source)
+    numerical = cast(dict[str, Any], baseline.payloads["60"])
+    assert baseline.calibration_id is None
     assert numerical["factor"] == 1
     assert numerical["energy_mwh"] == 1248
     assert "uncalibrated" in numerical["quality_flags"]
     assert "provisional_production_calibration" not in numerical["quality_flags"]
-    replay = plant_outlook(*args, target_date=target, resolution_minutes=60, forecast_id=saved.pk)
-    assert {**replay, "as_of": archived["as_of"]} == archived
+    archived.refresh_from_db()
+    assert archived.payloads == original
     for offset in range(8):
         reported(connection, configuration, FIRST_DAY + timedelta(days=offset), minute=2)
     replacement = prepare_calibration(plant.pk)

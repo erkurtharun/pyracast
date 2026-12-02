@@ -1,212 +1,277 @@
 import ast
-from datetime import time, timedelta
+import re
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
-from django.test import Client
-from django.utils import timezone
 
-from pyracast.incidents.operations import save_incident
-from tests.support.console_records import meter_and_calibration
-from tests.support.method_issues import VERSION, enroll
-from tests.support.notification_report_data import report_delivery
-from tests.support.notifications import SLOT
-from tests.support.plant_operations import publish_snapshot, snapshot_for
-from tests.support.series_reads import SeriesReads, local_day
-
-pytestmark = pytest.mark.django_db(transaction=True)
-
-
-def customer_results(client: Client, path: str) -> tuple[bytes, ...]:
-    outcomes = [
-        client.get(
-            f"{path}/forecast/",
-            {
-                "date": (SLOT.date() + timedelta(days=offset)).isoformat(),
-                "resolution_minutes": size,
-            },
-        )
-        for offset in (-1, 0, 1)
-        for size in (30, 60)
-    ]
-    outcomes += [client.get(f"{path}/days/"), client.get(f"{path}/performance/")]
-    assert [response.status_code for response in outcomes] == [200] * len(outcomes)
-    assert all(response.json() for response in outcomes)
-    return tuple(response.content for response in outcomes)
-
-
-@pytest.mark.parametrize(
-    ("store_shadow_issues", "store_retrospective_issues"),
-    [
-        (False, False),
-        (True, False),
-        (True, True),
-    ],
-    ids=[
-        "existing-reads",
-        "shadow-issues",
-        "retrospective-issues",
-    ],
+PACKAGE = Path(__file__).resolve().parents[1] / "src" / "pyracast"
+SERIES_REFERENCE = re.compile(
+    r"\b(?:PublishedSeries(?:_set)?|plants_publishedseries|"
+    r"published_series(?:_by_day)?|publication_history)\b",
+    re.IGNORECASE,
 )
-def test_unpublished_issues_leave_customer_reads_unchanged(
-    client: Client,
-    monkeypatch: pytest.MonkeyPatch,
-    store_shadow_issues: bool,
-    store_retrospective_issues: bool,
-) -> None:
-    if store_shadow_issues:
-        from pyracast.plants.models import MethodIssue
+RETIRED_SELECTORS = {"MethodDay", "method_day", "method_days", "day_issue"}
+CUSTOMER_READ_MODULES = {
+    "plants/history.py",
+    "plants/plant_days.py",
+    "plants/performance.py",
+    "plants/method_outlook.py",
+    "plants/issue_choice.py",
+    "plants/serializers.py",
+    "api/serializers.py",
+}
+LEGACY_READ_MODULES = {
+    "forecasts.actuals",
+    "forecasts.intraday",
+    "forecasts.projections",
+    "forecasts.history",
+    "forecasts.sources",
+    "plants.forecast_archive",
+    "plants.forecast_choice",
+    "plants.automatic_forecast",
+    "plants.current_forecast",
+    "plants.satellite_data",
+    "plants.automation",
+    "plants.activation",
+    "plants.forecasting.calibration_at",
+}
+LEGACY_READ_SYMBOLS = {
+    "ForecastSnapshot",
+    "ForecastResult",
+    "ForecastIssuance",
+    "CalibrationRun",
+    "CalibrationActivation",
+    "calibration_at",
+}
 
-    system, plant, _ = report_delivery(monkeypatch)
-    meter_and_calibration(system, plant)
-    for offset in (-1, 0, 1):
-        day = SLOT.date() + timedelta(days=offset)
-        publish_snapshot(snapshot_for(system, day, power_kw=0.4))
-    save_incident(
-        system.member,
-        system.tenant.pk,
-        system.region.pk,
-        plant.pk,
-        kind="grid",
-        title="Export limited",
-        notes="",
-        starts_at=SLOT - timedelta(days=1),
-        ends_at=None,
-        available_dc_mw=None,
-        available_inverter_mw=None,
-        available_export_mw=50,
-    )
-    monkeypatch.setattr(timezone, "now", lambda: SLOT)
-    client.force_login(system.member)
-    path = f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}/plants/{plant.pk}"
-    before = customer_results(client, path)
 
-    if store_shadow_issues:
-        facts = enroll(system, plant, monkeypatch, at=SLOT - timedelta(days=1))
-        data = {
-            "plant": plant,
-            "configuration_id": plant.current_configuration_id,
-            "facts": facts,
-            "version": VERSION,
-            "slot_at": SLOT,
-            "issued_at": SLOT,
-            "mode": "paid",
-            "cutoff_at": SLOT + timedelta(days=1),
-        }
-        MethodIssue.objects.create(
-            **data,
-            target_date=SLOT.date() + timedelta(days=1),
-            status="issued",
-            payloads={"60": {"energy_mwh": 12345}},
-            steps=[],
-            outage_scenarios={},
+def _publication_references(relative: Path, source: str) -> set[str]:
+    if "migrations" in relative.parts or relative.as_posix() in {
+        "plants/models.py",
+        "trash.py",
+        "schema_objects.py",
+    }:
+        return set()
+    return set(SERIES_REFERENCE.findall(source))
+
+
+def test_stored_publication_records_have_no_application_readers() -> None:
+    readers = {
+        relative.as_posix()
+        for source in PACKAGE.rglob("*.py")
+        if _publication_references(
+            relative := source.relative_to(PACKAGE), source.read_text(encoding="utf-8")
         )
-        MethodIssue.objects.create(
-            **data,
-            target_date=SLOT.date() + timedelta(days=2),
-            status="too_few_members",
-        )
-        if store_retrospective_issues:
-            read = SeriesReads(system, plant, facts, client)
-            today = (SLOT.date() - local_day(0)).days
-            for offset in (today - 1, today):
-                for clock in (time(8, 50), time(9, 50)):
-                    read.retrospective(offset, clock, calculated_at=SLOT)
-
-    assert customer_results(client, path) == before
+    }
+    assert readers == set()
 
 
-def test_customer_reads_and_forecast_email_use_only_the_shared_forecast_selector() -> None:
+def _retired_forecast_references(relative: Path, source: str) -> set[str]:
+    module = relative.as_posix()
+    customer_read = module in CUSTOMER_READ_MODULES
+    names = LEGACY_READ_SYMBOLS if customer_read else set()
+    retired = set() if "migrations" in relative.parts else RETIRED_SELECTORS
+    if module != "plants/issued_forecasts.py":
+        retired = retired | {"retrospective_days"}
+        names = names | {"retrospective_days"}
+    tree = ast.parse(source, filename=str(relative))
+    estimate_imports = {
+        alias
+        for node in tree.body
+        if module == "plants/history.py"
+        and isinstance(node, ast.ImportFrom)
+        and node.level == 0
+        and node.module == "pyracast.plants.issued_forecasts"
+        for alias in node.names
+        if alias.name == "retrospective_days" and alias.asname is None
+    }
+    load_names = names - {"retrospective_days"} if estimate_imports else names
+    forbidden = set()
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            forbidden.update({node.name} & retired)
+        elif isinstance(node, ast.alias) and node not in estimate_imports:
+            forbidden.update({node.name.rsplit(".", 1)[-1]} & retired)
+        elif isinstance(node, ast.Name):
+            forbidden.update({node.id} & (load_names if isinstance(node.ctx, ast.Load) else names))
+        elif isinstance(node, ast.Attribute):
+            forbidden.update({node.attr} & names)
+        elif customer_read and isinstance(node, (ast.Import, ast.ImportFrom)):
+            forbidden.update(_legacy_imports(relative, node))
+    return forbidden
+
+
+def test_customer_reads_do_not_reference_retired_forecast_readers() -> None:
+    violations = {}
+    for source in PACKAGE.rglob("*.py"):
+        relative = source.relative_to(PACKAGE)
+        if forbidden := _retired_forecast_references(relative, source.read_text(encoding="utf-8")):
+            violations[relative.as_posix()] = forbidden
+    assert violations == {}
+
+
+def _legacy_imports(relative: Path, node: ast.Import | ast.ImportFrom) -> set[str]:
+    imports = {alias.name for alias in node.names}
+    imported_symbols = {name.rsplit(".", 1)[-1] for name in imports} & LEGACY_READ_SYMBOLS
+    if isinstance(node, ast.ImportFrom):
+        base = ("pyracast", *relative.parts[:-1]) if node.level else ()
+        if node.level > 1:
+            base = base[: 1 - node.level]
+        module = ".".join((*base, node.module or "")).strip(".")
+        imports = {module, *(f"{module}.{name}" for name in imports)}
+    return imported_symbols | {
+        name
+        for name in (imported.removeprefix("pyracast.") for imported in imports)
+        if any(name == module or name.startswith(f"{module}.") for module in LEGACY_READ_MODULES)
+    }
+
+
+def _unexpected_forecast_reads(relative: Path, source: str) -> set[str]:
     from pyracast.plants.models import MethodIssue, PlantMethodFacts
 
-    package = Path(__file__).resolve().parents[1] / "src" / "pyracast"
-    models = {
-        MethodIssue.__name__,
-        PlantMethodFacts.__name__,
-        "PublishedSeries",
-    }
-    tables = {"plants_methodissue", "plants_plantmethodfacts", "plants_publishedseries"}
+    if relative.as_posix() in {"plants/models.py", "trash.py"} or (
+        relative.parts[0] == "method_forecasts" or "migrations" in relative.parts
+    ):
+        return set()
+    models = {MethodIssue.__name__, PlantMethodFacts.__name__}
+    tables = {"plants_methodissue", "plants_plantmethodfacts"}
     reverse_relations = {f"{name.lower()}_set" for name in models}
     model_symbols = models | {"MethodIssueOrigin"}
     selectors = {
-        "published_series",
-        "published_series_by_day",
         "chosen_days",
         "issue_options",
         "issues_by_id",
         "issued_days",
         "last_issued_at",
         "issue_is_stale",
-        "retrospective_days",
     }
     selector_modules = {"issued_forecasts", "issue_choice"}
-    for source in package.rglob("*.py"):
-        relative = source.relative_to(package)
-        if relative.as_posix() in {"plants/models.py", "trash.py"} or (
-            relative.parts[0] == "method_forecasts" or "migrations" in relative.parts
-        ):
-            continue
-        tree = ast.parse(source.read_bytes(), filename=str(relative))
-        allowed = {
-            "plants/history.py": {"issue_choice", "chosen_days"},
-            "plants/issue_choice.py": {
-                "MethodIssue",
-                "issued_forecasts",
-                "issue_options",
-                "issues_by_id",
-                "published_series_by_day",
-            },
-            "plants/method_outlook.py": {"issued_forecasts", "issue_is_stale", "MethodIssue"},
-            "plants/performance.py": {"issue_choice", "chosen_days"},
-            "plants/plant_days.py": {"issue_choice", "chosen_days"},
-            "plants/update_times.py": {"issued_forecasts", "last_issued_at"},
-            "plants/issued_forecasts.py": {
-                "MethodIssue",
-                "MethodIssue.objects",
-                "MethodIssueOrigin",
-            }
-            | selectors,
-            "plants/published_series.py": {
-                "PublishedSeries",
-                "PublishedSeries.objects",
-                "published_series_by_day",
-            },
-            "notifications/models.py": {"MethodIssue"},
-            "notifications/preparation.py": {
-                "MethodIssue",
-                "issued_days",
-                "issued_forecasts",
-            },
-            "notifications/report_data.py": {"issued_forecasts"},
-            "schema_objects.py": tables,
-        }.get(relative.as_posix(), set())
-        reads = set()
-        for node in ast.walk(tree):
-            if isinstance(node, ast.alias):
-                imported = node.name.rsplit(".", 1)[-1]
-                reads.update({imported} & (model_symbols | selectors | selector_modules))
-            elif isinstance(node, ast.ImportFrom) and node.module is not None:
-                reads.update(
-                    {node.module.rsplit(".", 1)[-1]} & (selector_modules | {"published_series"})
-                )
-            elif isinstance(node, ast.Name):
-                reads.update({node.id} & model_symbols)
-            elif isinstance(node, ast.Attribute):
-                reads.update({node.attr} & (model_symbols | reverse_relations))
-                if (
-                    node.attr == "objects"
-                    and isinstance(node.value, ast.Name)
-                    and node.value.id in models
-                ):
-                    reads.add(f"{node.value.id}.objects")
-            elif isinstance(node, ast.Call):
-                if isinstance(node.func, ast.Name):
-                    reads.update({node.func.id} & selectors)
-                elif isinstance(node.func, ast.Attribute):
-                    reads.update({node.func.attr} & selectors)
-            elif isinstance(node, ast.Constant) and isinstance(node.value, str):
-                reads.update(table for table in tables if table in node.value.lower())
-        assert not reads - allowed, (relative, reads - allowed)
+    tree = ast.parse(source, filename=str(relative))
+    allowed = {
+        "plants/history.py": {
+            "issue_choice",
+            "chosen_days",
+            "issued_forecasts",
+            "retrospective_days",
+        },
+        "plants/issue_choice.py": {
+            "MethodIssue",
+            "issued_forecasts",
+            "issue_options",
+            "issues_by_id",
+        },
+        "plants/method_outlook.py": {"issued_forecasts", "issue_is_stale", "MethodIssue"},
+        "plants/performance.py": {"issue_choice", "chosen_days"},
+        "plants/plant_days.py": {"issue_choice", "chosen_days"},
+        "plants/update_times.py": {"issued_forecasts", "last_issued_at"},
+        "plants/issued_forecasts.py": {
+            "MethodIssue",
+            "MethodIssue.objects",
+            "MethodIssueOrigin",
+        }
+        | selectors,
+        "notifications/models.py": {"MethodIssue"},
+        "notifications/preparation.py": {
+            "MethodIssue",
+            "issued_days",
+            "issued_forecasts",
+        },
+        "notifications/report_data.py": {"issued_forecasts"},
+        "schema_objects.py": tables,
+    }.get(relative.as_posix(), set())
+    reads = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.alias):
+            imported = node.name.rsplit(".", 1)[-1]
+            reads.update({imported} & (model_symbols | selectors | selector_modules))
+        elif isinstance(node, ast.ImportFrom) and node.module is not None:
+            reads.update({node.module.rsplit(".", 1)[-1]} & selector_modules)
+        elif isinstance(node, ast.Name):
+            reads.update({node.id} & model_symbols)
+        elif isinstance(node, ast.Attribute):
+            reads.update({node.attr} & (model_symbols | reverse_relations))
+            if (
+                node.attr == "objects"
+                and isinstance(node.value, ast.Name)
+                and node.value.id in models
+            ):
+                reads.add(f"{node.value.id}.objects")
+        elif isinstance(node, ast.Call):
+            if isinstance(node.func, ast.Name):
+                reads.update({node.func.id} & selectors)
+            elif isinstance(node.func, ast.Attribute):
+                reads.update({node.func.attr} & selectors)
+        elif isinstance(node, ast.Constant) and isinstance(node.value, str):
+            reads.update(table for table in tables if table in node.value.lower())
+    return reads - allowed
+
+
+def test_customer_reads_and_forecast_email_use_only_the_shared_forecast_selector() -> None:
+    violations = {}
+    for source in PACKAGE.rglob("*.py"):
+        relative = source.relative_to(PACKAGE)
+        if unexpected := _unexpected_forecast_reads(relative, source.read_text(encoding="utf-8")):
+            violations[relative.as_posix()] = unexpected
+    assert violations == {}
+
+
+@pytest.mark.parametrize(
+    ("detector", "path", "source", "expected"),
+    [
+        (
+            _publication_references,
+            "method_forecasts/status.py",
+            "plant.publishedseries_set.exists()",
+            "publishedseries_set",
+        ),
+        (
+            _publication_references,
+            "plants/history.py",
+            "PublishedSeries.objects",
+            "PublishedSeries",
+        ),
+        (
+            _publication_references,
+            "plants/issued_forecasts.py",
+            '"plants_publishedseries"',
+            "plants_publishedseries",
+        ),
+        (
+            _retired_forecast_references,
+            "method_forecasts/status.py",
+            "retrospective_days()",
+            "retrospective_days",
+        ),
+        (
+            _retired_forecast_references,
+            "plants/plant_days.py",
+            "from pyracast.plants.issued_forecasts import retrospective_days",
+            "retrospective_days",
+        ),
+        (
+            _retired_forecast_references,
+            "plants/history.py",
+            "from pyracast.plants.forecasting import retrospective_days",
+            "retrospective_days",
+        ),
+        (
+            _retired_forecast_references,
+            "plants/history.py",
+            "from pyracast.plants import forecasting\nforecasting.calibration_at()",
+            "calibration_at",
+        ),
+    ],
+)
+def test_forecast_read_scans_detect_forbidden_references(
+    detector: Callable[[Path, str], set[str]], path: str, source: str, expected: str
+) -> None:
+    assert expected in detector(Path(path), source)
+
+
+def test_the_day_forecast_read_can_use_the_shared_estimate_selector() -> None:
+    source = "from pyracast.plants.issued_forecasts import retrospective_days\nretrospective_days()"
+    assert _retired_forecast_references(Path("plants/history.py"), source) == set()
 
 
 FORECAST_EMAIL_COMPOSITION = {
@@ -231,7 +296,6 @@ def _forecast_email_import_violations(relative: Path, tree: ast.Module) -> set[s
         "ForecastIssuance",
         "CalibrationRun",
         "CalibrationActivation",
-        "PublishedSeries",
         "CollectionJob",
     }
     modules = {
@@ -255,7 +319,6 @@ def _forecast_email_import_violations(relative: Path, tree: ast.Module) -> set[s
                 "satellite_data",
                 "automation",
                 "activation",
-                "published_series",
             )
         ),
     }
@@ -348,3 +411,13 @@ def test_notifications_do_not_use_the_customer_forecast_choice() -> None:
                 imports.add(node.module)
                 imports.update(f"{node.module}.{alias.name}" for alias in node.names)
         assert not {name.removeprefix("pyracast.") for name in imports} & forbidden, source
+
+
+def test_only_the_day_forecast_read_uses_the_past_estimate_selector() -> None:
+    selector = re.compile(r"\bretrospective_days\b")
+    readers = {
+        source.relative_to(PACKAGE).as_posix()
+        for source in PACKAGE.rglob("*.py")
+        if selector.search(source.read_text(encoding="utf-8"))
+    }
+    assert readers == {"plants/issued_forecasts.py", "plants/history.py"}

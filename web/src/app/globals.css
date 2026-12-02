@@ -981,6 +981,13 @@ fieldset {
     background: var(--green-545);
     border-radius: 3px 3px 0 0;
 }
+.chart.outlined .chart-column > div {
+    background: transparent;
+}
+.chart.outlined .chart-column > .positive {
+    border: 2px solid var(--green-545);
+    border-bottom: 0;
+}
 .chart-column.missing {
     background: linear-gradient(
         to top,
@@ -1922,6 +1929,9 @@ details details {
     .chart {
         height: 180px;
         gap: var(--space-0-5);
+    }
+    .chart.outlined {
+        gap: var(--space-0-25);
     }
     .chart-axis {
         font-size: 11px;

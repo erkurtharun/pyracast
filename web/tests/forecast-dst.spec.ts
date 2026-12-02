@@ -20,7 +20,6 @@ async function openDay(page: Page, date: string, starts: string[]) {
                 date,
                 timezone: zone,
                 freshness: "fresh",
-                source_kind: "forecast",
                 configuration_id: 31,
                 result: {
                     complete: true,

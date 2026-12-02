@@ -30,10 +30,9 @@ POLLED = {
     "api/tenants/": ("", 18),
     "api/tenants/<int:tenant_id>/sites/": ("", 19),
     "api/tenants/<int:tenant_id>/change-requests/": ("scope=pending&plant_id={plant}", 19),
-    f"{REGION}forecast/": (f"date={DAY}&data_source=forecast", 24),
     f"{REGION}collection-schedule/": ("", 12),
     f"{REGION}plants/": ("", 19),
-    f"{PLANT}forecast/": (f"date={DAY}&resolution_minutes=60&data_source=forecast", 29),
+    f"{PLANT}forecast/": (f"date={DAY}&resolution_minutes=60", 19),
     f"{PLANT}production/": (f"start_date={DAY}&end_date={DAY}&native_intervals=true", 31),
 }
 NOT_POLLED = frozenset(
@@ -112,6 +111,25 @@ def test_polled_reads_stay_within_their_statement_budget(workspace: Workspace, r
 
     assert response.status_code == 200, response.content
     assert not [statement for statement in captured if "FOR UPDATE" in statement]
+    if route == f"{PLANT}forecast/":
+        assert not [sql for sql in captured if 'FROM "plants_publishedseries"' in sql]
+
+
+def test_an_empty_past_automatic_forecast_has_one_additional_statement(
+    workspace: Workspace,
+) -> None:
+    route = f"{PLANT}forecast/"
+    past = (NOW.date() - timedelta(days=4)).isoformat()
+    today_url = workspace.url(route, f"date={DAY}&resolution_minutes=60")
+    past_url = workspace.url(route, f"date={past}&resolution_minutes=60")
+    workspace.client.get(today_url)
+    today_count = count_queries(lambda: workspace.client.get(today_url))
+
+    with query_budget(today_count + 1) as statements:
+        response = workspace.client.get(past_url)
+
+    assert response.status_code == 200, response.content
+    assert len(statements) == today_count + 1
 
 
 def test_a_saved_collection_schedule_reads_as_many_statements_as_the_default_one(

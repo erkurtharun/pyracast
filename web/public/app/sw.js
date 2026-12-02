@@ -69,7 +69,7 @@ const TEXTS = {
         checkOnline: "Connect to the internet to check this day's forecast.",
         forecastOverdue: "Newer forecast data was not available.",
         reasons: {
-            configuration_unavailable: "No configuration for this day.",
+            configuration_unavailable: "No forecast data for this day.",
             forecast_unavailable: "No forecast data for this day.",
             calculation_out_of_range: "This forecast could not be calculated.",
         },
@@ -146,7 +146,7 @@ const TEXTS = {
             "Bu günün tahminini kontrol etmek için internete bağlanın.",
         forecastOverdue: "Daha yeni tahmin verisi alınamadı.",
         reasons: {
-            configuration_unavailable: "Bu güne ait yapılandırma yok.",
+            configuration_unavailable: "Bu gün için tahmin verisi yok.",
             forecast_unavailable: "Bu gün için tahmin verisi yok.",
             calculation_out_of_range: "Bu tahmin hesaplanamadı.",
         },
@@ -724,9 +724,12 @@ function plantOf(value, key) {
         !sameKey(key, [value.tenant, value.site, value.plant])
     )
         return undefined;
-    return isDate(value.readOn) && isZone(value.timezone)
-        ? value
-        : { ...value, readOn: null, timezone: null };
+    const timezone = isZone(value.timezone) ? value.timezone : null;
+    return {
+        ...value,
+        timezone,
+        readOn: timezone && isDate(value.readOn) ? value.readOn : null,
+    };
 }
 
 const rowsOf = (check, figured) => (rows) =>
@@ -737,17 +740,14 @@ const rowsOf = (check, figured) => (rows) =>
     ordered(rows);
 
 const FORECAST_DAY = {
-    source_kind: isText,
     freshness: isText,
     stale_reason: orNull(isText),
     unavailable_reason: orNull(isText),
-    collected_at: orNull(isInstant),
     rule: (value) => value == null || isText(value),
     issue: (value) =>
         value === undefined ||
         value === null ||
         matches(value, {
-            version: (version) => isText(version) && version.trim() !== "",
             slot_at: isInstant,
             issued_at: isInstant,
         }),
@@ -767,9 +767,6 @@ const FORECAST_DAY = {
                 end: isBoundary,
                 mwh: isEnergy,
                 affected_mwh: isEnergy,
-                sources: orNull(
-                    (sources) => isList(sources) && sources.every(isText),
-                ),
             }),
         (row) => row.mwh !== null || row.affected_mwh !== null,
     ),
@@ -796,18 +793,17 @@ const PRODUCTION_DAY = {
 };
 
 function forecastFits(day) {
-    if (day.source_kind !== "forecast") return false;
+    if ("source_kind" in day && day.source_kind !== "forecast") return false;
     if (day.unavailable_reason === null)
         return (
             day.issue != null &&
-            day.rows.every((row) => row.sources === null) &&
+            day.rows.every((row) => row.sources == null) &&
             (day.affected !== null ||
                 day.rows.every((row) => row.affected_mwh === null))
         );
     return (
         day.freshness === "missing" &&
         day.stale_reason === null &&
-        day.collected_at === null &&
         day.issue == null &&
         day.total_mwh === null &&
         day.partial === false &&
@@ -980,9 +976,27 @@ function plantDay(timeZone, offset, now) {
     return new Date(today + offset * DAY_MS).toISOString().slice(0, 10);
 }
 
-function plantPage(language, plant, address, days, format) {
+function forecastWindow(plant, days, now) {
+    const zone = plant.timezone ?? days.at(-1)?.timezone;
+    if (!zone) return null;
+    const anchor = Date.parse(plant.readOn ?? localDate(zone)(now));
+    return (date) => {
+        const offset = (Date.parse(date) - anchor) / DAY_MS;
+        return offset >= -7 && offset <= 2;
+    };
+}
+
+function plantPage(language, plant, address, storedDays, format) {
     const text = TEXTS[language];
     const { kind } = address;
+    const inWindow =
+        kind === "forecast"
+            ? forecastWindow(plant, storedDays, format.now)
+            : null;
+    const days = inWindow
+        ? storedDays.filter((day) => inWindow(day.date))
+        : storedDays;
+    const outside = address.date && inWindow && !inWindow(address.date);
     const day = chosenDay(days, address, format.now, plant.timezone);
     const index = day ? days.indexOf(day) : -1;
     const neighbours = [
@@ -998,7 +1012,7 @@ function plantPage(language, plant, address, days, format) {
             : link(plantLink(plant, view), text.kinds[view]),
     );
     const content =
-        kind === "forecast" && address.forecast
+        kind === "forecast" && address.forecast && !outside
             ? forecastMark(text.checkOnline)
             : day
               ? kind === "forecast"
@@ -1006,7 +1020,7 @@ function plantPage(language, plant, address, days, format) {
                   : productionDay(text, plant, day, format, language)
               : days.length > 0
                 ? heldDays(text, plant, kind, days, format)
-                : `<p>${escape(text.noDays)}</p>\n`;
+                : `<p>${escape(outside ? text.dayNotSaved : text.noDays)}</p>\n`;
     return `<!doctype html>
 <html lang="${language}">
 <head>

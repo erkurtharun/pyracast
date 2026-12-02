@@ -74,7 +74,6 @@ const energyRows = (
         ...times[index]!,
         mwh,
         affected_mwh: null,
-        sources: null,
     }));
 };
 
@@ -89,18 +88,15 @@ function forecastDay(date: string, overrides: Row = {}) {
         ...interval,
         mwh: [0.5, 1.23456, null][index],
         affected_mwh: null,
-        sources: null,
     }));
     return {
         ...KEY,
         kind: "forecast",
         date,
         timezone: "UTC",
-        source_kind: "forecast",
         freshness: date < emitted(NOW).slice(0, 10) ? "archived" : "fresh",
         stale_reason: null,
         unavailable_reason: null,
-        collected_at: issue.issued_at,
         issue: overrides.unavailable_reason ? null : issue,
         total_mwh: 1.73456,
         partial: false,
@@ -258,6 +254,169 @@ for (const language of ["en", "tr"] as const) {
     }
 }
 
+for (const extra of [{}, { version: "open-blend-v2" }]) {
+    test(`a saved forecast shows its issue time with ${"version" in extra ? "an extra field" : "only the issue times"}`, async () => {
+        const date = "2026-11-11";
+        const day = forecastDay(date, {
+            issue: {
+                slot_at: "2026-11-10T06:00:00Z",
+                issued_at: "2026-11-10T06:15:00Z",
+                ...extra,
+            },
+        });
+
+        const body = await savedPage(
+            plantAddress("forecast", date),
+            copy({ days: [day] }),
+        );
+
+        expect(body).toContain("Forecast data: Nov 10, 2026, 06:00");
+    });
+}
+
+for (const readOn of ["2026-11-11", null]) {
+    test(`an older copy shows only forecast days in its window (${readOn ?? "plant-local today"})`, async () => {
+        const last = "2026-11-13";
+        const outside = "2026-11-14";
+        const database = copy({
+            plants: [plant({ readOn, timezone: "Europe/Istanbul" })],
+            days: [
+                forecastDay("2026-11-03"),
+                forecastDay("2026-11-04"),
+                forecastDay(last, {
+                    issue: { ...forecastIssue, version: "open-blend-v2" },
+                }),
+                forecastDay(outside),
+            ],
+        });
+        const options = {
+            now: Date.parse(
+                readOn ? "2026-11-12T20:30:00Z" : "2026-11-10T21:30:00Z",
+            ),
+        };
+        const saved = await savedPage(
+            plantAddress("forecast", last),
+            database,
+            options,
+        );
+        expect(shownDay(saved)).toBe(last);
+        expect(saved).toContain("Forecast data:");
+        expect(links(saved).map(([href]) => href)).not.toContain(
+            plantAddress("forecast", outside),
+        );
+
+        const absent = await savedPage(
+            plantAddress("forecast", outside),
+            database,
+            options,
+        );
+        expect(absent).toContain("This day is not saved on this device.");
+        expect(heldDates(absent)).toEqual(["2026-11-04", last]);
+        const before = await savedPage(
+            plantAddress("forecast", "2026-11-04"),
+            database,
+            options,
+        );
+        expect(links(before).map(([href]) => href)).not.toContain(
+            plantAddress("forecast", "2026-11-03"),
+        );
+    });
+}
+
+test("an issued forecast without provider metadata shows its total, bars and data time", async () => {
+    const date = "2026-11-11";
+    const issued = forecastDay(date);
+    const legacy = {
+        ...issued,
+        source_kind: "forecast",
+        collected_at: issued.issue?.issued_at,
+        rows: issued.rows.map((row) => ({ ...row, sources: null })),
+    };
+    const address = plantAddress("forecast", date);
+    const saved = await savedPage(address, copy({ days: [issued] }));
+    expect(saved).toContain("Forecast data: Nov 10, 2026, 06:00");
+    expect(saved).toContain('class="totals"');
+    expect(saved).toContain('<svg role="img"');
+    expect(saved).toEqual(await savedPage(address, copy({ days: [legacy] })));
+    expect(saved).toEqual(
+        await savedPage(
+            address,
+            copy({
+                days: [
+                    { ...legacy, collected_at: "2026-02-30T06:00:00+00:00" },
+                ],
+            }),
+        ),
+    );
+});
+
+test("a saved missing forecast without provider metadata shows only the empty state", async () => {
+    const date = "2026-11-11";
+    const missing = forecastDay(date, {
+        freshness: "missing",
+        unavailable_reason: "forecast_unavailable",
+        issue: null,
+        total_mwh: null,
+        rows: [],
+    });
+    const address = plantAddress("forecast", date);
+    const saved = await savedPage(address, copy({ days: [missing] }));
+    expect(saved.match(/<p class="mark">[^<]+<\/p>/g)).toEqual([
+        '<p class="mark">No forecast data for this day.</p>',
+    ]);
+    expect(saved).not.toMatch(/class="totals"|<svg role="img"|Forecast data:/);
+    const legacy = { ...missing, source_kind: "forecast", collected_at: null };
+    expect(await savedPage(address, copy({ days: [legacy] }))).toEqual(saved);
+});
+
+test("a stored past estimate without an issue shows the offline empty state", async () => {
+    const date = "2026-11-09";
+    const missing = forecastDay(date, {
+        freshness: "missing",
+        unavailable_reason: "forecast_unavailable",
+        issue: null,
+        total_mwh: null,
+        rows: [],
+    });
+    const address = plantAddress("forecast", date);
+    const stored = {
+        ...missing,
+        retrospective: {
+            energy_mwh: 22,
+            complete: true,
+            intervals: hours(date, 1).map((hour) => ({
+                ...hour,
+                mean_power_mw: 22,
+                energy_mwh: 22,
+            })),
+        },
+    };
+    for (const [savedPlant, line] of [
+        [plant(), "Connect to the internet to check this day's forecast."],
+        [
+            plant({ readOn: "2026-11-11", timezone: "UTC" }),
+            "No forecast data for this day.",
+        ],
+    ] as const) {
+        const saved = await savedPage(
+            address,
+            copy({ plants: [savedPlant], days: [stored] }),
+        );
+        expect(saved).toEqual(
+            await savedPage(
+                address,
+                copy({ plants: [savedPlant], days: [missing] }),
+            ),
+        );
+        expect(saved.match(/<p class="mark">[^<]+<\/p>/g)).toEqual([
+            `<p class="mark">${line}</p>`,
+        ]);
+        expect(saved).not.toMatch(
+            /calculated afterwards|sonradan hesaplanan|class="totals"|<svg role="img"/i,
+        );
+    }
+});
+
 test("a past day shows only a forecast checked after the plant's midnight", async () => {
     const date = "2026-11-10";
     const beforeMidnight = Date.parse(`${date}T20:59:59Z`);
@@ -276,7 +435,6 @@ test("a past day shows only a forecast checked after the plant's midnight", asyn
                     timezone: "Europe/Istanbul",
                     issue: issue(at),
                     freshness,
-                    collected_at: emitted(at),
                     affected: {
                         status: "estimated",
                         total_mwh: 1,
@@ -414,7 +572,6 @@ test("the offline copy names a missing past forecast only when its read checked 
                     timezone: "Europe/Istanbul",
                     freshness: "missing",
                     unavailable_reason: "forecast_unavailable",
-                    collected_at: null,
                     total_mwh: null,
                     rows: [],
                 }),
@@ -496,7 +653,6 @@ if (workerState === "figures")
                 delete unissued.issue;
                 const absent = {
                     freshness: "missing",
-                    collected_at: null,
                     total_mwh: null,
                     rows: [],
                 };
@@ -629,10 +785,7 @@ if (workerState === "figures")
                     expect(bars(body, "energy")).toBe(2);
                 });
 
-                for (const staleReason of [
-                    "collection_overdue",
-                    "connection_inactive",
-                ]) {
+                for (const staleReason of ["collection_overdue"]) {
                     test(`a saved forecast shows its update time and stale figures after ${staleReason} in ${language}`, async () => {
                         const body = await savedPage(
                             plantAddress("forecast", "2026-11-11"),
@@ -670,8 +823,6 @@ if (workerState === "figures")
 
             for (const [field, issue] of Object.entries({
                 structure: [],
-                version: { ...forecastIssue, version: "" },
-                "version type": { ...forecastIssue, version: 1 },
                 slot: { ...forecastIssue, slot_at: "soon" },
                 update: { ...forecastIssue, issued_at: null },
             })) {
@@ -698,7 +849,6 @@ if (workerState === "figures")
                             forecastDay("2026-11-11", {
                                 freshness: "missing",
                                 unavailable_reason: "forecast_unavailable",
-                                collected_at: null,
                                 total_mwh: null,
                                 rows: [],
                                 affected: null,
@@ -770,7 +920,6 @@ if (workerState === "figures")
                     ...interval,
                     mwh: [1, null, 2, 3][index],
                     affected_mwh: [0.5, 1, null, 3][index],
-                    sources: null,
                 }));
                 const body = await savedPage(
                     plantAddress("forecast", "2026-11-11"),
@@ -862,6 +1011,7 @@ if (workerState === "figures")
                                 }),
                             ],
                         }),
+                        { now: Date.parse("2026-12-20T12:00:00Z") },
                     );
                 const polar = await render({ daylight_windows: [] });
                 expect(polar).toContain("No daylight on this plant day.");
@@ -888,7 +1038,6 @@ if (workerState === "figures")
                     ...interval,
                     mwh: 1,
                     affected_mwh: null,
-                    sources: null,
                 }));
                 const body = await savedPage(
                     plantAddress("forecast", "2026-11-11"),
@@ -912,8 +1061,8 @@ if (workerState === "figures")
             const REASONS: [string, string, string][] = [
                 [
                     "configuration_unavailable",
-                    "No configuration for this day.",
-                    "Bu güne ait yapılandırma yok.",
+                    "No forecast data for this day.",
+                    "Bu gün için tahmin verisi yok.",
                 ],
                 [
                     "calculation_out_of_range",
@@ -935,7 +1084,6 @@ if (workerState === "figures")
                                     forecastDay("2026-11-11", {
                                         freshness: "missing",
                                         unavailable_reason: reason,
-                                        collected_at: null,
                                         total_mwh: null,
                                         rows: [],
                                     }),
@@ -986,12 +1134,24 @@ if (workerState === "figures")
                 const short = await savedPage(
                     plantAddress("forecast", "2026-03-29"),
                     copy({
+                        plants: [
+                            plant({
+                                readOn: "2026-03-30",
+                                timezone: "Europe/Berlin",
+                            }),
+                        ],
                         days: [day("2026-03-29", "2026-03-28T23:00:00Z", 23)],
                     }),
                 );
                 const long = await savedPage(
                     plantAddress("forecast", "2026-10-25"),
                     copy({
+                        plants: [
+                            plant({
+                                readOn: "2026-10-26",
+                                timezone: "Europe/Berlin",
+                            }),
+                        ],
                         days: [day("2026-10-25", "2026-10-24T22:00:00Z", 25)],
                     }),
                 );
@@ -1018,6 +1178,12 @@ if (workerState === "figures")
                 const body = await savedPage(
                     plantAddress("forecast", "2026-09-05"),
                     copy({
+                        plants: [
+                            plant({
+                                readOn: "2026-09-06",
+                                timezone: "America/Santiago",
+                            }),
+                        ],
                         days: [
                             forecastDay("2026-09-05", {
                                 timezone: "America/Santiago",
@@ -1146,14 +1312,14 @@ if (workerState === "figures")
                             plantAddress("forecast"),
                             copy({
                                 days: forecastDays(
-                                    "2026-10-01",
-                                    "2026-10-20",
-                                    "2026-10-21",
+                                    "2026-11-04",
+                                    "2026-11-05",
+                                    "2026-11-06",
                                 ),
                             }),
                         ),
                     ),
-                ).toBe("2026-10-21");
+                ).toBe("2026-11-06");
             });
 
             test("is the earliest held day when every held day is later", async () => {
@@ -1439,21 +1605,21 @@ if (workerState === "figures")
             });
 
             test("leaves out a day stored under a key that disagrees with it and keeps its neighbours", async () => {
-                const database = copy({ days: [forecastDay("2026-11-13")] });
-                database.put("days", forecastDay("2026-11-12"), [
+                const database = copy({ days: [forecastDay("2026-11-12")] });
+                database.put("days", forecastDay("2026-11-11"), [
                     KEY.tenant,
                     KEY.site,
                     KEY.plant,
                     "forecast",
-                    "2026-11-11",
+                    "2026-11-10",
                 ]);
-                for (const date of ["2026-11-11", "2026-11-12"]) {
+                for (const date of ["2026-11-10", "2026-11-11"]) {
                     const body = await savedPage(
                         plantAddress("forecast", date),
                         database,
                     );
                     expect(shownDay(body), date).toBeUndefined();
-                    expect(heldDates(body), date).toEqual(["2026-11-13"]);
+                    expect(heldDates(body), date).toEqual(["2026-11-12"]);
                 }
             });
 
@@ -1485,17 +1651,10 @@ if (workerState === "figures")
                     }),
                 ],
                 [
-                    "with an impossible collection date",
-                    forecastDay("2026-11-11", {
-                        collected_at: "2026-02-30T06:00:00+00:00",
-                    }),
-                ],
-                [
                     "with a reason and figures",
                     forecastDay("2026-11-11", {
                         freshness: "missing",
                         unavailable_reason: "forecast_unavailable",
-                        collected_at: null,
                     }),
                 ],
                 [
@@ -1675,7 +1834,7 @@ if (workerState === "figures")
 
             test("does not show a day record that does not match the format", async () => {
                 const missing: Row = forecastDay("2026-11-11");
-                delete missing.collected_at;
+                delete missing.freshness;
                 const broken = [
                     missing,
                     forecastDay("2026-11-11", { total_mwh: "1" }),
@@ -1718,11 +1877,9 @@ if (workerState === "figures")
                         {
                             date: "2026-11-12",
                             timezone: "Europe/Istanbul",
-                            source_kind: "forecast",
                             freshness: "fresh",
                             stale_reason: null,
                             unavailable_reason: null,
-                            collected_at: "2026-11-11T06:00:00.123456Z",
                             issue: forecastIssue,
                             rule: "latest",
                             total_mwh: 1.5,
@@ -1800,6 +1957,12 @@ if (workerState === "figures")
                 const body = await savedPage(
                     plantAddress("forecast", "2026-10-25"),
                     copy({
+                        plants: [
+                            plant({
+                                readOn: "2026-10-26",
+                                timezone: "Antarctica/Troll",
+                            }),
+                        ],
                         days: [
                             forecastDay("2026-10-25", {
                                 timezone: "Antarctica/Troll",
@@ -1846,7 +2009,6 @@ if (workerState === "figures")
                                 end: "2026-11-11T13:00:00+03:00",
                                 mwh: 1,
                                 affected_mwh: null,
-                                sources: null,
                             },
                         ],
                     }),

@@ -1,6 +1,6 @@
 # Create a synthetic demo plant locally
 
-A developer runs `pyracast fixture_demo --username <administrator>` against a local debug database. The command creates, or resumes, the operator's demo workspace with a location, a plant, a fixture provider account and binding, validates and approves them and runs the first forecast collection in the same process, with no RabbitMQ and no provider request. The outcome is an approved location with one published forecast for tomorrow, the plant's archived forecast and a printed API path to read it.
+A developer runs `pyracast fixture_demo --username <administrator>` against a local debug database. The command creates, or resumes, the operator's demo workspace with a location, a plant, a fixture provider account and binding, validates and approves them and runs the first forecast collection in the same process, with no RabbitMQ and no provider request. The outcome is an approved location with one stored fixture forecast for tomorrow, the plant's archived forecast and a printed plant forecast API path. The path answers with an empty forecast until the plant has an eligible issue.
 
 ## Entry points
 
@@ -82,13 +82,15 @@ sequenceDiagram
 
 - Every operation commits on its own: no command transaction and no cleanup. A rerun finds the workspace by the user's identity and its admin membership, then the region, plant, binding and job of an earlier run, completes what is missing and prints the same path. Another workspace with the same name is never joined, because the lookup requires the actor's admin membership, and concurrent runs for one operator serialize on the user row.
 - `approve_region` sets `target_date` to tomorrow in the region zone, so the printed path reads tomorrow.
+- The printed Forecast path returns 200 with `freshness: missing`, `result: null` and `issue: null`
+  because the fixture collects synthetic snapshots and does not create method issues.
 - The job's `scheduled_for` is the approval time. `claim` accepts it because `available_at` is not in the future and no schedule row exists, so no later slot supersedes it unless a default collection time passes between approval and collection.
 - The result is an ordinary approved region: `enqueue_due` (flow `forecast-collection-scheduling`) schedules it and `adapter_for` returns `FixtureProvider`, so a running dispatcher keeps producing fixture forecast and nightly `estimated_actuals` jobs, spending the account's quota of 10 per UTC day.
 
 ## Tests
 
-- `tests/test_fixture_demo.py`: the debug gate and staff superuser requirement, the printed path, one complete `ForecastResult`, the plant's `ForecastIssuance`, reruns and interrupted runs resuming one workspace, refused steps reported as `CommandError`.
+- `tests/test_fixture_demo.py`: the debug gate and staff superuser requirement, the printed forecast path returning 200 with an empty answer, one complete `ForecastResult`, the plant's `ForecastIssuance`, reruns and interrupted runs resuming one workspace, refused steps reported as `CommandError`.
 - `tests/test_fixture_demo_concurrency.py`: concurrent workspace creation reuses one workspace.
 - `tests/test_fixture_provider_gate.py`: the gate on account creation and on `adapter_for`; `tests/test_deployment_checks.py` and `tests/test_host_contract.py`: `accounts.E006` and the compose pins.
 - `test_fixture_workflow_and_freshness` in `tests/test_api.py` pins the equivalent API route with `FixtureProvider`.
-- Gaps: no viewer-membership or disabled-account case; nothing asserts the audit events, the approval mail intent or that the path returns 200. No Playwright test.
+- Gaps: viewer membership, disabled accounts, audit events, the approval mail intent and a browser scenario.

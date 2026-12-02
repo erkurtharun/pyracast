@@ -130,7 +130,6 @@ def test_live_selection_excludes_otherwise_eligible_retrospective_issues(
     older = datetime.combine(local_day(-3), time(8), ZoneInfo(zone))
     first_start, last_start = local_day_bounds(first, zone)
     live = series_reads.issue(-2, issued_at=older)
-    series_reads.publish(-2)
 
     with transaction.atomic():
         with connection.cursor() as cursor:
@@ -174,28 +173,29 @@ def test_retrospective_selection_uses_the_latest_paid_update_on_each_past_day(
         expected[local_day(offset)] = series_reads.retrospective(offset, LATE)
         series_reads.retrospective(offset, EARLY, calculated_at=NOW + timedelta(seconds=1))
     series_reads.retrospective(-8, LATE)
-    yesterday = series_reads.retrospective(-1, LATE)
+    series_reads.retrospective(-1, LATE)
     for offset in (0, 1):
         series_reads.retrospective(offset, LATE, calculated_at=NOW + timedelta(days=2))
     series_reads.issue(-3)
     series_reads.issue(-2, issued_at=NOW)
 
-    free = series_reads.issue(-4)
+    series_reads.issue(-4)
+    paid = expected[local_day(-6)]
     MethodIssue.objects.create(
-        plant=free.plant,
-        configuration=free.configuration,
-        facts=free.facts,
-        version=free.version,
-        target_date=free.target_date,
-        slot_at=free.slot_at + timedelta(minutes=1),
-        cutoff_at=free.cutoff_at,
+        plant=paid.plant,
+        configuration=paid.configuration,
+        facts=paid.facts,
+        version=paid.version,
+        target_date=paid.target_date,
+        slot_at=paid.slot_at + timedelta(minutes=1),
+        cutoff_at=paid.cutoff_at,
         issued_at=NOW,
         mode="free",
         origin=MethodIssueOrigin.RETROSPECTIVE,
         status=MethodIssueStatus.ISSUED,
-        payloads=free.payloads,
-        outage_scenarios=free.outage_scenarios,
-        steps=free.steps,
+        payloads=paid.payloads,
+        outage_scenarios=paid.outage_scenarios,
+        steps=paid.steps,
     )
     sibling = sibling_plant(series_reads.system)
     sibling_reads = SeriesReads(
@@ -210,9 +210,7 @@ def test_retrospective_selection_uses_the_latest_paid_update_on_each_past_day(
     with django_assert_num_queries(1):
         assert retrospective_days(plant_id, local_day(-7), local_day(-2), local_day(0)) == expected
     with django_assert_num_queries(1):
-        assert retrospective_days(plant_id, local_day(-7), local_day(1), local_day(0)) == (
-            expected | {local_day(-1): yesterday}
-        )
+        assert retrospective_days(plant_id, local_day(-7), local_day(1), local_day(0)) == expected
     with django_assert_num_queries(1):
         assert retrospective_days(plant_id, local_day(0), local_day(1), local_day(0)) == {}
 
@@ -242,22 +240,23 @@ def test_status_lists_no_retrospective_issue_under_a_live_job(series_reads: Seri
     assert slots[0]["issues"] == []
 
 
-@pytest.mark.parametrize("published", [False, True], ids=["unpublished", "published"])
-def test_retrospective_issues_leave_past_customer_answers_unchanged(
-    series_reads: SeriesReads, published: bool
+def test_retrospective_issues_only_add_the_estimate_to_eligible_automatic_reads(
+    series_reads: SeriesReads,
 ) -> None:
     series_reads.seed_readings()
     for offset in range(-2, 3):
         series_reads.issue(offset)
-    if published:
-        series_reads.publish(-3)
-        day = local_day(-3)
-        selection = chosen_days(series_reads.plant, day, day, now=NOW, production=lambda _: None)[
-            day
-        ]
-        assert selection.issue is None
+    day = local_day(-3)
+    selection = chosen_days(series_reads.plant, day, day, now=NOW, production=lambda _: None)[day]
+    assert selection.issue is None
     before = answers(series_reads)
     for offset in range(-10, 0):
         for clock in (EARLY, LATE):
             series_reads.retrospective(offset, clock)
-    assert answers(series_reads) == before
+    after = answers(series_reads)
+    for resolution in (30, 60):
+        key = f"-3/{resolution}/auto"
+        value = after["forecast"][key]["retrospective"]
+        assert value["resolution_minutes"] == resolution
+        after["forecast"][key]["retrospective"] = None
+    assert after == before

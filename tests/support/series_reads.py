@@ -1,4 +1,4 @@
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 from itertools import product
@@ -15,7 +15,6 @@ from pyracast.incidents.operations import save_incident
 from pyracast.irradiance import local_day_bounds
 from pyracast.plants.forecasting import configuration_payload
 from pyracast.plants.models import (
-    CalibrationActivation,
     ForecastSeries,
     MethodIssue,
     MethodIssueOrigin,
@@ -23,7 +22,6 @@ from pyracast.plants.models import (
     Plant,
     PlantMethodFacts,
     ProductionObservation,
-    PublishedSeries,
 )
 from pyracast.plants.numerics import PowerInterval, forecast
 from pyracast.solar import daylight_window
@@ -36,6 +34,21 @@ TODAY = NOW.date()
 HOUR = timedelta(hours=1)
 METHOD = ForecastSeries.OPEN_BLEND_V2
 MEMBERS = [member.value for member in Member]
+
+
+def add_method_history(read: SeriesReads, offsets: Sequence[int], copies: range) -> None:
+    for copy in copies:
+        for offset in offsets:
+            start, _ = local_day_bounds(local_day(offset), read.system.binding.timezone)
+            latest = min(NOW - HOUR, start - HOUR)
+            older = latest - timedelta(minutes=copy + 1)
+            read.issue(offset, slot_at=older, issued_at=older)
+            skipped = older - HOUR
+            read.issue(
+                offset, slot_at=skipped, issued_at=skipped, status=MethodIssueStatus.MISSING_HOURS
+            )
+            if offset < 0:
+                read.retrospective(offset, time(1, copy))
 
 
 def local_day(offset: int) -> date:
@@ -66,27 +79,14 @@ class SeriesReads:
             "forecast", date=local_day(offset).isoformat(), resolution_minutes=resolution, **query
         )
 
-    def compare(
-        self, first: int, last: int, source: str = "forecast", **query: str | int
-    ) -> list[dict[str, Any]]:
+    def compare(self, first: int, last: int, **query: str | int) -> list[dict[str, Any]]:
         days: list[dict[str, Any]] = self.read(
             "performance",
             start_date=local_day(first).isoformat(),
             end_date=local_day(last).isoformat(),
-            data_source=source,
             **query,
         )["days"]
         return days
-
-    def publish(self, first: int, series: ForecastSeries = METHOD, at: datetime = NOW) -> None:
-        PublishedSeries.objects.create(
-            plant=self.plant,
-            series=series,
-            first_day=local_day(first),
-            recorded_at=at,
-            actor=self.system.admin,
-            reason="Select the published series",
-        )
 
     def snapshot(self, offset: int) -> ForecastSnapshot:
         day = local_day(offset)
@@ -111,35 +111,17 @@ class SeriesReads:
             available_export_mw=export_mw,
         )
 
-    def seed_readings(self) -> dict[str, dict[int, str]]:
-        snapshots = {self.snapshot(offset).pk: f"forecast-{offset}" for offset in (-2, -1, 0, 1, 2)}
+    def seed_readings(self) -> None:
+        for offset in (-2, -1, 0, 1, 2):
+            self.snapshot(offset)
         configuration = self.plant.current_configuration
         assert configuration is not None
-        calibration = activated_calibration(
+        activated_calibration(
             self.system, configuration, 0.8, local_day(-20), NOW - timedelta(days=10)
         )
-        actuals = estimated_actuals(self.system, local_day(-1), 0.25, NOW - HOUR)
-        snapshots[actuals.pk] = "satellite-yesterday"
+        estimated_actuals(self.system, local_day(-1), 0.25, NOW - HOUR)
         for offset in (-4, -3, -2, -1):
             self.meter(offset)
-        activation = CalibrationActivation.objects.get(plant=self.plant, calibration=calibration)
-        return {
-            "plant_id": {self.plant.pk: "plant"},
-            "region_id": {self.system.region.pk: "region"},
-            "binding_id": {self.system.binding.pk: "binding"},
-            "configuration_id": {configuration.pk: "configuration"},
-            "declared_configuration_id": {configuration.pk: "configuration"},
-            "snapshot_id": snapshots,
-            "forecast_id": snapshots,
-            "source_snapshot_id": snapshots,
-            "issuance_id": {
-                pk: snapshots[snapshot]
-                for pk, snapshot in self.plant.forecastissuance_set.values_list("pk", "snapshot_id")
-            },
-            "calibration_id": {calibration.pk: "calibration"},
-            "activation_id": {activation.pk: "activation"},
-            "actor_id": {self.system.member.pk: "member"},
-        }
 
     def meter(
         self, offset: int, energy_mwh: float = 20, *, by_hour: Mapping[int, float] | None = None
@@ -227,7 +209,14 @@ class SeriesReads:
         )
 
     def retrospective(
-        self, offset: int, clock: time, *, calculated_at: datetime | None = None
+        self,
+        offset: int,
+        clock: time,
+        *,
+        calculated_at: datetime | None = None,
+        power_mw: float = 120,
+        damage: bool = False,
+        edit_hourly_result: Callable[[dict[str, Any]], None] | None = None,
     ) -> MethodIssue:
         day = local_day(offset)
         configuration = self.plant.current_configuration
@@ -237,8 +226,16 @@ class SeriesReads:
         start, _ = local_day_bounds(day, zone)
         issued_at = calculated_at or NOW
         payloads, scenarios, steps = self._payloads(
-            day, slot_at=slot, issued_at=issued_at, damage=False, partial=False, frozen=False
+            day,
+            slot_at=slot,
+            issued_at=issued_at,
+            damage=damage,
+            partial=False,
+            frozen=False,
+            power_mw=power_mw,
         )
+        if edit_hourly_result is not None:
+            edit_hourly_result(payloads["60"])
         return MethodIssue.objects.create(
             plant=self.plant,
             facts=self.facts,
@@ -366,12 +363,10 @@ def answers(read: SeriesReads) -> dict[str, Any]:
         "forecast": forecast_answers,
         "days": read.read("days"),
         "comparison": {
-            source: read.read(
+            "forecast": read.read(
                 "performance",
                 start_date=local_day(-10).isoformat(),
                 end_date=local_day(-1).isoformat(),
-                data_source=source,
-            )
-            for source in ("forecast", "satellite")
+            ),
         },
     }

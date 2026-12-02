@@ -10,8 +10,10 @@ import {
 import type { components } from "../src/lib/schema";
 import { errorBody } from "./support/errors";
 import {
+    forecastIssue,
     hourlyComparison,
     methodComparison,
+    mockHourlyComparison,
     plantPath,
     publishedForecast,
 } from "./support/forecast-series";
@@ -101,7 +103,6 @@ test("available forecast days appear without empty grid rows", async ({
         query = new URL(route.request().url()).search;
         await route.fulfill({
             json: answer("PerformanceOutput", {
-                data_source: "forecast",
                 start_date: "2026-10-12",
                 end_date: "2026-11-10",
                 matched_days: 8,
@@ -232,7 +233,6 @@ test("a completely unavailable comparison stays compact", async ({ page }) => {
     await page.route("**/plants/21/performance/**", async (route) => {
         await route.fulfill({
             json: answer("PerformanceOutput", {
-                data_source: "forecast",
                 start_date: "2026-10-12",
                 end_date: "2026-11-10",
                 matched_days: 0,
@@ -259,14 +259,14 @@ test("a completely unavailable comparison stays compact", async ({ page }) => {
     });
     const comparison = await openComparison(page);
     await expect(
-        comparison.getByText("No day in this date range can be compared.", {
+        comparison.getByText("No forecast to compare for these dates.", {
             exact: true,
         }),
     ).toBeVisible();
     await expect(comparison.getByRole("table")).toHaveCount(0);
     await expect(comparison.locator(".stat")).toHaveCount(0);
     const notice = comparison.getByText(
-        "No day in this date range can be compared.",
+        "No forecast to compare for these dates.",
         { exact: true },
     );
     const reasons = comparison.getByRole("listitem").first();
@@ -349,7 +349,6 @@ test("a failed refresh on return keeps the comparison until a retry loads it", a
               })
             : route.fulfill({
                   json: answer("PerformanceOutput", {
-                      data_source: "forecast",
                       start_date: "2026-11-09",
                       end_date: "2026-11-10",
                       matched_days: 1,
@@ -432,7 +431,6 @@ test("a fully compared range hides days not compared and marks only a provisiona
     await page.route("**/plants/21/performance/**", (route) =>
         route.fulfill({
             json: answer("PerformanceOutput", {
-                data_source: "forecast",
                 start_date: "2026-11-09",
                 end_date: "2026-11-10",
                 matched_days: 2,
@@ -498,7 +496,6 @@ test("a range with requested days and none compared counts the days not compared
     await page.route("**/plants/21/performance/**", (route) =>
         route.fulfill({
             json: answer("PerformanceOutput", {
-                data_source: "forecast",
                 start_date: "2026-10-12",
                 end_date: "2026-11-10",
                 matched_days: 0,
@@ -516,7 +513,7 @@ test("a range with requested days and none compared counts the days not compared
     );
     const comparison = await openComparison(page);
     await expect(
-        comparison.getByText("No day in this date range can be compared.", {
+        comparison.getByText("No forecast to compare for these dates.", {
             exact: true,
         }),
     ).toBeVisible();
@@ -524,3 +521,73 @@ test("a range with requested days and none compared counts the days not compared
         comparison.getByText("Days not compared (30)", { exact: true }),
     ).toBeVisible();
 });
+
+for (const language of ["en", "tr"] as const) {
+    const tr = language === "tr";
+    const noForecast = tr
+        ? "Bu tarihler için karşılaştırılacak tahmin yok."
+        : "No forecast to compare for these dates.";
+    const noComparison = tr
+        ? "Bu tarih aralığında karşılaştırılabilen gün yok."
+        : "No day in this date range can be compared.";
+    for (const kind of [
+        "no forecast",
+        "issue without a meter",
+        "invalid forecast data",
+        "chosen time",
+    ] as const) {
+        test(`comparison describes a range with ${kind} in ${language}`, async ({
+            page,
+        }) => {
+            const date = "2026-11-09";
+            await mockHourlyComparison(page, language, "viewer", () => ({
+                ...hourlyComparison(),
+                start_date: date,
+                end_date: date,
+                requested_days: 1,
+                matched_days: 0,
+                matched_hours: 0,
+                hourly_mae_mwh: null,
+                daily_mae_mwh: null,
+                daily_bias_mwh: null,
+                relative_error: null,
+                days: [
+                    {
+                        ...missingPerformanceDay(date),
+                        issue:
+                            kind === "issue without a meter"
+                                ? forecastIssue
+                                : null,
+                        reason:
+                            kind === "chosen time"
+                                ? "no_forecast_at_time"
+                                : kind === "invalid forecast data"
+                                  ? "invalid_forecast_data"
+                                  : kind === "issue without a meter"
+                                    ? "incomplete_or_invalid_day"
+                                    : "forecast_not_available",
+                    },
+                ],
+            }));
+            const query = kind === "chosen time" ? "&time=09%3A50" : "";
+            await page.goto(
+                `${plantPath}/production/?view=comparison&start=${date}&end=${date}${query}`,
+            );
+            await expect(
+                page.getByText(
+                    kind === "no forecast" ? noForecast : noComparison,
+                    { exact: true },
+                ),
+            ).toBeVisible();
+            if (kind === "chosen time") {
+                await expect(
+                    page.getByRole("listitem").filter({
+                        hasText: tr
+                            ? "Seçilen saatte tahmin yok"
+                            : "No forecast at the chosen time",
+                    }),
+                ).toBeVisible();
+            }
+        });
+    }
+}

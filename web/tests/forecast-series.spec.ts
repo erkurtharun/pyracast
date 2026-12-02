@@ -102,11 +102,16 @@ for (const language of ["en", "tr"] as const) {
                 }),
             );
             await page.goto(`${plantPath}/forecast/?date=${date}`);
-            await expect(page.locator(".panel .empty:visible")).toHaveText(
-                language === "tr"
-                    ? "Bu gün için tahmin verisi yok."
-                    : "No forecast data for this day.",
-            );
+            await expect(
+                page
+                    .locator(".panel")
+                    .getByText(
+                        language === "tr"
+                            ? "Bu gün için tahmin verisi yok."
+                            : "No forecast data for this day.",
+                        { exact: true },
+                    ),
+            ).toBeVisible();
             await expect(
                 page.getByLabel(words.time, { exact: true }),
             ).toHaveCount(0);

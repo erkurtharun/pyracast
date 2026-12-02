@@ -25,6 +25,8 @@ from pyracast.forecasts.models import ForecastResult
 from pyracast.forecasts.quota import QuotaExceededError
 from pyracast.forecasts.validation import validate_binding
 from pyracast.plants.approval import ReviewDecision, approve_region, decide_review
+from pyracast.plants.operations import create_plant
+from pyracast.plants.parameters import PlantParameters
 from pyracast.platform_admin.records import ReadOnlyAdmin
 from pyracast.platform_admin.site import site
 from pyracast.providers import FixtureProvider, adapter_for
@@ -65,25 +67,24 @@ def setup_binding(operator: User, region_id: int) -> SiteBinding:
     )
 
 
-# The region forecast opens its own read-only snapshot transaction.
 @pytest.mark.django_db(transaction=True)
 def test_tenant_isolation_and_read_only_ownership(customer: tuple[Client, User, Tenant]) -> None:
     client, user, tenant = customer
     region = submit_region(user, tenant.pk, **region_input())
     own = f"/api/tenants/{tenant.pk}/regions/{region.pk}/"
-    forecast = f"forecast/?date={date.today()}"
+    schedule = "collection-schedule/"
     assert client.get(f"{own}location-change-requests/").json()["count"] == 0
     other = Tenant.objects.create(name="Other")
     other_user = User.objects.create_user(username="other")
     Membership.objects.create(user=other_user, tenant=other, role=WorkspaceRole.ADMIN)
     client.force_login(other_user)
     assert client.get(f"{own}location-change-requests/").status_code == 403
-    assert client.get(own + forecast).status_code == 403
+    assert client.get(own + schedule).status_code == 403
     assert client.delete(own).status_code == 403
     foreign = f"/api/tenants/{other.pk}/regions/{region.pk}/"
     assert client.get(f"{foreign}location-change-requests/").status_code == 404
-    assert client.get(foreign + forecast).status_code == 404
-    assert Client().get(own + forecast).status_code == 401
+    assert client.get(foreign + schedule).status_code == 404
+    assert Client().get(own + schedule).status_code == 401
     csrf = Client(enforce_csrf_checks=True)
     csrf.force_login(user)
     assert csrf.delete(own).status_code == 403
@@ -99,36 +100,37 @@ def test_tenant_isolation_and_read_only_ownership(customer: tuple[Client, User, 
     assert region.deleted_at is None
 
 
-# The region forecast opens its own read-only snapshot transaction.
 @pytest.mark.django_db(transaction=True)
 def test_fixture_workflow_and_freshness(customer: tuple[Client, User, Tenant]) -> None:
     client, user, tenant = customer
     region = submit_region(user, tenant.pk, **region_input())
     admin_client, operator = verified_admin()
+    plant = create_plant(
+        user, tenant.pk, region.pk, PlantParameters(name="Plant", dc_capacity_mw=130)
+    )
     binding = setup_binding(operator, region.pk)
     with pytest.raises(ValidationError):
         approve_region(operator, region.pk, binding.pk, timezone.now())
     validate_binding(operator, binding.pk, adapter_for(binding), timezone.now())
     job = approve_region(operator, region.pk, binding.pk, timezone.now()).job
-    path = f"/api/tenants/{tenant.pk}/regions/{region.pk}/forecast/?date={job.target_date}"
+    path = (
+        f"/api/tenants/{tenant.pk}/regions/{region.pk}/plants/{plant.pk}/"
+        f"forecast/?date={job.target_date}"
+    )
     assert client.get(path).json()["freshness"] == "missing"
     assert collect(job.pk, FixtureProvider(), calculate, timezone.now())
     response = client.get(path)
     assert response.status_code == 200
     data = response.json()
-    assert data["freshness"] == "fresh"
-    assert data["issued_at"] is None
-    assert data["result"]["energy_kwh_m2"] == pytest.approx(7.2)
-    assert data["result"]["complete"] is True
-    assert "unvalidated" in data["result"]["quality_flags"]
+    assert data["freshness"] == "missing"
+    assert data["result"] is data["issue"] is None
+    stored = ForecastResult.objects.get().payload
+    assert stored["energy_kwh_m2"] == pytest.approx(7.2)
+    assert stored["complete"] is True
+    assert "unvalidated" in stored["quality_flags"]
     assert not collect(job.pk, FixtureProvider(), calculate, timezone.now())
     assert ForecastResult.objects.count() == 1
     decide_review(operator, region.pk, ReviewDecision.SUSPEND, reason="Paused for review.")
-    assert client.get(path).json()["freshness"] == "stale"
-    region.timezone = "America/New_York"
-    region.save(update_fields=["timezone"])
-    assert client.get(path).json()["timezone"] == "Europe/Istanbul"
-    assert client.get(path).json()["binding_id"] == binding.pk
     assert client.get(path.replace(str(job.target_date), "1900-01-01")).status_code == 400
     assert client.get(path.replace(str(job.target_date), "invalid")).status_code == 400
     assert admin_client.get("/admin/").status_code == 200

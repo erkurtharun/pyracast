@@ -9,7 +9,6 @@ from pyracast.api.trash import RestoreRegionView, TrashedRegionsView
 from pyracast.api.views import (
     LocationChangeRequestsView,
     LocationChangeWithdrawView,
-    RegionForecastView,
     RegionResubmitView,
     RegionView,
     TenantsView,
@@ -87,10 +86,6 @@ urlpatterns = [
     path(
         "api/tenants/<int:tenant_id>/regions/<int:region_id>/resubmit/",
         RegionResubmitView.as_view(),
-    ),
-    path(
-        "api/tenants/<int:tenant_id>/regions/<int:region_id>/forecast/",
-        RegionForecastView.as_view(),
     ),
     path(
         "api/tenants/<int:tenant_id>/regions/<int:region_id>/collection-schedule/",

@@ -20,7 +20,6 @@ from pyracast.forecasts.models import (
     ForecastSnapshot,
     ReferenceCapacityNormalization,
 )
-from pyracast.forecasts.projections import saved_day_payload
 from pyracast.irradiance import local_day_bounds
 from pyracast.regions.models import AuditEvent, Region
 from tests.support.capacity_normalization import normalize, scaled_system
@@ -237,6 +236,6 @@ def test_every_saved_day_of_a_forecast_copy_names_its_normalization(
     assert provenance is not None
     assert set(copy.forecastresult.daily_payloads) == {saved.isoformat() for saved in days}
     for saved in days:
-        payload = saved_day_payload(copy, saved)
+        payload = copy.forecastresult.daily_payloads[saved.isoformat()]
         assert payload is not None
         assert payload["reference_capacity_normalization"] == provenance

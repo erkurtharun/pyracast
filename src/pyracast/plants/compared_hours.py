@@ -82,12 +82,16 @@ def compared_hours(
     return tuple(hours)
 
 
+def finite_mean(values: Sequence[float]) -> float | None:
+    if not values:
+        return None
+    try:
+        return fsum(values) / len(values)
+    except OverflowError:
+        largest = max(map(abs, values))
+        return largest * (fsum(value / largest for value in values) / len(values))
+
+
 def hourly_accuracy(hours: Iterable[ComparedHour]) -> dict[str, int | float | None]:
     errors = [abs(error) for hour in hours if (error := hour.error_mwh) is not None]
-    count = len(errors)
-    try:
-        average = fsum(errors) / count if count else None
-    except OverflowError:
-        largest = max(errors)
-        average = largest * (fsum(error / largest for error in errors) / count)
-    return {"matched_hours": count, "hourly_mae_mwh": average}
+    return {"matched_hours": len(errors), "hourly_mae_mwh": finite_mean(errors)}

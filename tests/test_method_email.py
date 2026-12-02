@@ -16,7 +16,7 @@ from pyracast.notifications.preparation import prepare_delivery
 from pyracast.plants.models import Plant, PlantMethodFacts
 from tests.support.console_records import meter_and_calibration
 from tests.support.domain import NOW, System
-from tests.support.method_email import TODAY, TOMORROW, UPDATE_LEAD, issue, morning_sends, publish
+from tests.support.method_email import TODAY, TOMORROW, UPDATE_LEAD, issue, morning_sends
 from tests.support.method_email import local_mail as local_mail
 from tests.support.method_email import method_email as method_email
 from tests.support.notifications import SLOT, attached_sheet, reminder_schedule_payload
@@ -33,7 +33,6 @@ def test_method_email_uses_issued_figures_and_only_applies_known_outage_limits(
     system, plant, delivery, facts = method_email
     _, calibration = meter_and_calibration(system, plant)
     assert calibration.factor == 0.5
-    publish(system, plant, TODAY)
     today = issue(facts, TODAY, SLOT - timedelta(hours=24), 80)
     tomorrow = issue(facts, TOMORROW, SLOT - timedelta(hours=1), 70)
     monkeypatch.setattr(timezone, "now", lambda: SLOT - timedelta(minutes=5))
@@ -83,8 +82,7 @@ def test_failed_and_free_issues_leave_method_days_missing(
     method_email: tuple[System, Plant, NotificationDelivery, PlantMethodFacts],
     today_available: bool,
 ) -> None:
-    system, plant, delivery, facts = method_email
-    publish(system, plant, TODAY)
+    _, _, delivery, facts = method_email
     issue(facts, TOMORROW, SLOT - timedelta(hours=2), 60, status="too_few_members")
     issue(facts, TOMORROW, SLOT - timedelta(hours=1), 70, mode="free")
     if today_available:

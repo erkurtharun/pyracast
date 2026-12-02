@@ -1,29 +1,20 @@
-from copy import deepcopy
-from dataclasses import dataclass
+from collections.abc import Iterator
 from datetime import UTC, date, datetime
 from math import isfinite
-from typing import Any, cast
+from typing import Any
 
 from django.core.exceptions import ValidationError
 
 from pyracast.errors import UNEXPECTED
 from pyracast.forecasts.capacity_normalization import normalization_provenance
-from pyracast.forecasts.faults import (
-    decoding,
-    finite_numbers,
-    snapshot_row,
-    stored_data,
-)
-from pyracast.forecasts.history import HISTORY_SELECTION_POLICY
+from pyracast.forecasts.faults import snapshot_row
 from pyracast.forecasts.models import ForecastSnapshot
-from pyracast.forecasts.projections import saved_day_payload
 from pyracast.forecasts.sources import snapshot_rows
 from pyracast.irradiance import local_day_bounds
 from pyracast.plants.models import (
     CalibrationActivation,
     CalibrationRun,
     CalibrationStatus,
-    ForecastIssuance,
     Plant,
     PlantConfiguration,
 )
@@ -35,7 +26,6 @@ from pyracast.plants.transfer import (
 )
 from pyracast.solar import Daylight, TimeWindows, daylight_energy_windows, daylight_window
 
-RETROSPECTIVE_ACTIVATIONS = 60
 SCENARIO_STATUSES = ("estimated", "unknown_impact")
 SUMMARY_FIGURES = ("energy_mwh", "partial_energy_mwh", "coverage_fraction")
 
@@ -124,47 +114,6 @@ def calibration_at(configuration: PlantConfiguration, as_of: datetime) -> Calibr
     return run if _fits(run, configuration, as_of) else None
 
 
-def _fitted_start(run: CalibrationRun) -> date | None:
-    days = run.result.get("training_day_dates")
-    if not isinstance(days, list) or not days or not isinstance(days[0], str):
-        return None
-    try:
-        return date.fromisoformat(days[0])
-    except ValueError:
-        return None
-
-
-@dataclass(frozen=True)
-class CalibrationTimeline:
-    """Usable activated runs, newest activation first, up to the newest baseline reset."""
-
-    runs: tuple[tuple[date, CalibrationRun], ...]
-
-    def for_day(self, day: date) -> CalibrationRun | None:
-        """A factor describes its training period onward, not earlier seasons."""
-        return next((run for start, run in self.runs if start <= day), None)
-
-
-def calibration_timeline(configuration: PlantConfiguration, as_of: datetime) -> CalibrationTimeline:
-    activations = (
-        CalibrationActivation.objects.select_related(
-            "calibration__binding", "calibration__configuration"
-        )
-        .defer("calibration__dataset_manifest")
-        .filter(configuration=configuration, created_at__lte=as_of)
-        .order_by("-created_at", "-pk")[:RETROSPECTIVE_ACTIVATIONS]
-    )
-    fitted: list[tuple[date, CalibrationRun]] = []
-    for activation in activations:
-        run = activation.calibration
-        if run is None:
-            break
-        start = _fitted_start(run)
-        if start is not None and _fits(run, configuration, as_of):
-            fitted.append((start, run))
-    return CalibrationTimeline(tuple(fitted))
-
-
 def forecast_daylight(
     configuration: PlantConfiguration,
     target_date: date,
@@ -204,12 +153,9 @@ def forecast_payload(
     resolution_minutes: int,
     *,
     model_version: str,
-    source_intervals: tuple[dict[str, Any], ...] | None = None,
 ) -> dict[str, object]:
-    """`model_version` is the transfer the result is computed under and records: a new result
-    takes `transfer_model(configuration, calibration)`, a recomputation the stored version."""
     start, end = local_day_bounds(target_date, configuration.binding.timezone)
-    selected = snapshot_rows(snapshot) if source_intervals is None else source_intervals
+    selected = snapshot_rows(snapshot)
     intervals = power_intervals(
         snapshot, configuration, model_version=model_version, source_intervals=selected
     )
@@ -236,16 +182,6 @@ def forecast_payload(
             else "geometry_not_modeled",
         )
     )
-    if snapshot.source_kind == "estimated_actuals":
-        flags.append("estimated_actuals_not_metered")
-        if configuration.created_at > start and any(
-            row.get("source_kind", snapshot.source_kind) == "estimated_actuals"
-            and datetime.fromisoformat(row.get("original_start", row["start"]))
-            < min(configuration.created_at, end)
-            and datetime.fromisoformat(row.get("original_end", row["end"])) > start
-            for row in selected
-        ):
-            flags.append("historical_configuration_assumed")
     if calibration is None:
         flags.append("uncalibrated")
     elif calibration.result.get("provisional_production"):
@@ -255,9 +191,7 @@ def forecast_payload(
     result["quality_flags"] = flags
     result["configuration"] = configuration_payload(configuration)
     result["provenance"] = {
-        "selection_policy": HISTORY_SELECTION_POLICY
-        if snapshot.source_kind == "estimated_actuals"
-        else "single-snapshot-forecast-projection-v1",
+        "selection_policy": "single-snapshot-forecast-projection-v1",
         "snapshot_id": snapshot.pk,
         "binding_id": configuration.binding_id,
         "capacity_normalization": normalization_provenance(snapshot),
@@ -278,53 +212,101 @@ def require_resolution(resolution_minutes: int) -> None:
         raise ValidationError(UNEXPECTED)
 
 
-def decoded_issuance(
-    issuance: ForecastIssuance, resolution: str
-) -> tuple[dict[str, Any], dict[str, Any] | None]:
-    """The stored result and outage scenario as the reads answer and project them: objects
-    whose numbers are finite, since the answer is JSON. They are the stored objects, not
-    copies."""
-    with decoding("forecast_issuance", issuance.pk):
-        payloads, scenarios = issuance.payloads, issuance.outage_scenarios
-        if not isinstance(payloads, dict) or not isinstance(scenarios, dict):
-            raise TypeError("Stored issuance payloads are not objects.")
-        result, scenario = stored_result(payloads[resolution]), scenarios.get(resolution)
-        if scenario is not None:
-            stored_scenario(scenario)
-        finite_numbers(result)
-        finite_numbers(scenario)
-    return result, scenario
-
-
 def stored_scenario(scenario: object) -> None:
-    if not isinstance(scenario, dict):
-        raise TypeError("A stored outage scenario is not an object.")
+    scenario = _stored_object(scenario)
     if scenario["status"] not in SCENARIO_STATUSES:
         raise ValueError("A stored outage scenario has no known status.")
+    _stored_instant(scenario["evaluated_at"])
+    revisions = scenario["incident_revision_ids"]
+    if not isinstance(revisions, list) or any(type(revision) is not int for revision in revisions):
+        raise TypeError("Stored outage revision IDs are not an array of integers.")
+    for incident in _stored_rows(scenario["incidents"]):
+        _stored_fields(
+            incident,
+            (int,),
+            "id",
+            "incident_id",
+            "revision_id",
+            "revision",
+            "declared_configuration_id",
+        )
+        _stored_fields(incident, (str,), "kind", "title", "notes", "recorded_at", "starts_at")
+        _stored_fields(incident, (str, type(None)), "ends_at", "cancelled_at")
+        _stored_figures(incident, "available_dc_mw", "available_inverter_mw", "available_export_mw")
     stored_result(scenario["result"])
 
 
 def stored_result(result: object) -> dict[str, Any]:
-    if not isinstance(result, dict) or not isinstance(result["quality_flags"], list):
-        raise TypeError("A stored result is not an object with quality flags.")
-    intervals, provenance = result["intervals"], result["provenance"]
-    daylight = result.get("daylight")
-    if not isinstance(intervals, list) or not isinstance(provenance, dict):
-        raise TypeError("A stored result has no interval array or provenance object.")
-    if daylight is not None and not isinstance(daylight, dict):
-        raise TypeError("A stored daylight summary is not an object.")
-    for summary in (result, daylight or {}):
-        for key in SUMMARY_FIGURES:
-            stored_figure(summary.get(key))
-    if provenance.get("collected_at") is not None:
-        _stored_instant(provenance["collected_at"])
-    for row in intervals:
-        if not isinstance(row, dict):
-            raise TypeError("A stored interval is not an object.")
+    result = _stored_object(result)
+    _stored_flags(result["quality_flags"])
+    _stored_fields(result, (bool,), "complete")
+    _stored_fields(result, (int,), "resolution_minutes")
+    _stored_figures(result, *SUMMARY_FIGURES, "limit_mw")
+    for key in ("start", "end"):
+        if key in result:
+            _stored_instant(result[key])
+    if "daylight" in result:
+        _stored_daylight(result["daylight"])
+    if "configuration" in result:
+        configuration = _stored_object(result["configuration"])
+        _stored_fields(configuration, (int,), "id", "revision")
+        _stored_fields(configuration, (str,), "measurement_basis")
+        _stored_figures(configuration, "dc_capacity_mw", "inverter_capacity_mw", "export_limit_mw")
+    for row in _stored_rows(result["intervals"]):
         _stored_instant(row["start"])
         _stored_instant(row["end"])
-        stored_figure(row.get("energy_mwh"))
+        _stored_fields(row, (bool,), "complete")
+        _stored_figures(row, *SUMMARY_FIGURES, "mean_power_mw")
+        if "quality_flags" in row:
+            _stored_flags(row["quality_flags"])
     return result
+
+
+def _stored_daylight(value: object) -> None:
+    daylight = _stored_object(value)
+    _stored_fields(daylight, (str,), "status")
+    _stored_fields(daylight, (str, type(None)), "sunrise", "sunset")
+    _stored_fields(daylight, (bool,), "complete")
+    _stored_figures(
+        daylight,
+        *SUMMARY_FIGURES,
+        "duration_seconds",
+        "coverage_seconds",
+        "valid_coverage_seconds",
+        "input_coverage_seconds",
+        "input_coverage_fraction",
+    )
+    if "windows" in daylight:
+        for row in _stored_rows(daylight["windows"]):
+            if _stored_instant(row["end"]) <= _stored_instant(row["start"]):
+                raise ValueError("A stored daylight window does not end after it starts.")
+
+
+def _stored_object(value: object) -> dict[str, Any]:
+    if not isinstance(value, dict):
+        raise TypeError("A stored record is not an object.")
+    return value
+
+
+def _stored_rows(value: object) -> Iterator[dict[str, Any]]:
+    if not isinstance(value, list):
+        raise TypeError("Stored rows are not an array.")
+    return (_stored_object(row) for row in value)
+
+
+def _stored_flags(value: object) -> None:
+    if not isinstance(value, list) or any(not isinstance(flag, str) for flag in value):
+        raise TypeError("Stored quality flags are not an array of strings.")
+
+
+def _stored_fields(row: dict[str, Any], allowed: tuple[type, ...], *keys: str) -> None:
+    if any(key in row and type(row[key]) not in allowed for key in keys):
+        raise TypeError("A stored field has an invalid type.")
+
+
+def _stored_figures(row: dict[str, Any], *keys: str) -> None:
+    for key in keys:
+        stored_figure(row.get(key))
 
 
 def stored_figure(value: object) -> float | None:
@@ -338,34 +320,16 @@ def stored_figure(value: object) -> float | None:
     return number
 
 
-def _stored_instant(value: object) -> None:
+def _stored_instant(value: object) -> datetime:
     if not isinstance(value, str):
         raise TypeError("A stored instant is not text.")
     moment = datetime.fromisoformat(value)
     if moment.utcoffset() is None:
         raise ValueError("A stored instant has no UTC offset.")
-    moment.astimezone(UTC)
+    return moment.astimezone(UTC)
 
 
-def issued_forecast(
-    plant: Plant,
-    target_date: date,
-    resolution_minutes: int,
-    now: datetime,
-    *,
-    binding_id: int | None = None,
-) -> dict[str, object]:
-    from pyracast.plants.forecast_archive import select_forecast_issuance
-
-    issuance = select_forecast_issuance(plant, target_date, as_of=now, binding_id=binding_id)
-    if issuance is None:
-        return missing_forecast(plant, target_date, now, binding_id=binding_id)
-    return issuance_outlook(plant, issuance, target_date, resolution_minutes, now)
-
-
-def missing_forecast(
-    plant: Plant, target_date: date, now: datetime, *, binding_id: int | None = None
-) -> dict[str, object]:
+def missing_forecast(plant: Plant, target_date: date, now: datetime) -> dict[str, object]:
     from pyracast.plants.forecast_archive import forecast_cutoff
 
     configuration = next(
@@ -375,7 +339,6 @@ def missing_forecast(
             .filter(plant=plant, created_at__lte=now)
             .order_by("-created_at", "-pk")
             if candidate.created_at < forecast_cutoff(target_date, candidate.binding)
-            and (binding_id is None or candidate.binding_id == binding_id)
         ),
         None,
     )
@@ -385,56 +348,13 @@ def missing_forecast(
         "timezone": plant.region.timezone,
         "as_of": now.astimezone(UTC).isoformat(),
         "configuration_id": configuration.pk if configuration else None,
-        "snapshot_id": None,
-        "issuance_id": None,
-        "calibration_id": None,
-        "source_kind": "forecast",
         "freshness": "missing",
         "stale_reason": None,
         "unavailable_reason": "forecast_unavailable"
         if configuration is not None
         else "configuration_unavailable",
         "result": None,
-        "regional_irradiance": None,
         "outage_scenario": None,
-    }
-
-
-def issuance_outlook(
-    plant: Plant,
-    issuance: ForecastIssuance,
-    target_date: date,
-    resolution_minutes: int,
-    now: datetime,
-) -> dict[str, object]:
-    configuration, snapshot = issuance.configuration, issuance.snapshot
-    with stored_data("plant", plant.pk, target_date, "archived_forecast"):
-        stored, stored_scenario = decoded_issuance(issuance, str(resolution_minutes))
-    result, scenario = deepcopy(stored), deepcopy(stored_scenario)
-    flags = cast(list[str], result["quality_flags"])
-    flags.append("archived_forecast")
-    if configuration.pk != plant.current_configuration_id:
-        flags.append("previous_configuration")
-    regional = saved_day_payload(snapshot, target_date)
-    return {
-        "plant_id": plant.pk,
-        "date": target_date.isoformat(),
-        "timezone": configuration.binding.timezone,
-        "as_of": min(now, issuance.cutoff_at).astimezone(UTC).isoformat(),
-        "configuration_id": configuration.pk,
-        "snapshot_id": snapshot.pk,
-        "issuance_id": issuance.pk,
-        "calibration_id": issuance.calibration_id,
-        "source_kind": "forecast",
-        "freshness": "archived",
-        "stale_reason": None,
-        "unavailable_reason": None,
-        "result": result,
-        "regional_irradiance": {
-            key: regional.get(key)
-            for key in ("energy_kwh_m2", "partial_energy_kwh_m2", "complete", "quality_flags")
-        }
-        if regional is not None
-        else None,
-        "outage_scenario": scenario,
+        "issue": None,
+        "selection": None,
     }
