@@ -170,7 +170,7 @@ def test_forecasts_do_not_change_when_provider_archives_are_stored(
     assert changed_forecasts == [], {
         "other_reads": [name for name in other_before if other_before[name] != other_after[name]],
     }
-    for name in ("days", "performance", "sites", "reminders"):
+    for name in ("days", "performance", "sites", "schedule", "reminders"):
         assert other_after[name] == other_before[name], name
 
 
