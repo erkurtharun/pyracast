@@ -76,14 +76,25 @@ def _retired_forecast_references(relative: Path, source: str) -> set[str]:
         retired = retired | {"retrospective_days"}
         names = names | {"retrospective_days"}
     tree = ast.parse(source, filename=str(relative))
+    estimate_imports = {
+        alias
+        for node in tree.body
+        if module == "plants/history.py"
+        and isinstance(node, ast.ImportFrom)
+        and node.level == 0
+        and node.module == "pyracast.plants.issued_forecasts"
+        for alias in node.names
+        if alias.name == "retrospective_days" and alias.asname is None
+    }
+    load_names = names - {"retrospective_days"} if estimate_imports else names
     forbidden = set()
     for node in ast.walk(tree):
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
             forbidden.update({node.name} & retired)
-        elif isinstance(node, ast.alias):
+        elif isinstance(node, ast.alias) and node not in estimate_imports:
             forbidden.update({node.name.rsplit(".", 1)[-1]} & retired)
         elif isinstance(node, ast.Name):
-            forbidden.update({node.id} & names)
+            forbidden.update({node.id} & (load_names if isinstance(node.ctx, ast.Load) else names))
         elif isinstance(node, ast.Attribute):
             forbidden.update({node.attr} & names)
         elif customer_read and isinstance(node, (ast.Import, ast.ImportFrom)):
@@ -234,6 +245,18 @@ def test_customer_reads_and_forecast_email_use_only_the_shared_forecast_selector
         ),
         (
             _retired_forecast_references,
+            "plants/plant_days.py",
+            "from pyracast.plants.issued_forecasts import retrospective_days",
+            "retrospective_days",
+        ),
+        (
+            _retired_forecast_references,
+            "plants/history.py",
+            "from pyracast.plants.forecasting import retrospective_days",
+            "retrospective_days",
+        ),
+        (
+            _retired_forecast_references,
             "plants/history.py",
             "from pyracast.plants import forecasting\nforecasting.calibration_at()",
             "calibration_at",
@@ -244,6 +267,11 @@ def test_forecast_read_scans_detect_forbidden_references(
     detector: Callable[[Path, str], set[str]], path: str, source: str, expected: str
 ) -> None:
     assert expected in detector(Path(path), source)
+
+
+def test_the_day_forecast_read_can_use_the_shared_estimate_selector() -> None:
+    source = "from pyracast.plants.issued_forecasts import retrospective_days\nretrospective_days()"
+    assert _retired_forecast_references(Path("plants/history.py"), source) == set()
 
 
 FORECAST_EMAIL_COMPOSITION = {
