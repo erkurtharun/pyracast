@@ -857,7 +857,7 @@ test("the comparison file names each day's status and the reason a day was not c
     ]);
 });
 
-test("the hourly file shows production intervals and the scored update on their clocks", () => {
+test("the hourly file shows production intervals and the scored update on the clock of the answer", () => {
     const file = hourlyPerformanceExport(
         plant,
         {
@@ -884,7 +884,7 @@ test("the hourly file shows production intervals and the scored update on their 
         { mode: "Automatic" },
     );
     expect(lines(file)[1]).toBe(
-        '"Doğu: array","2026-11-01T09:00:00+01:00","2026-11-01T10:00:00+01:00",0,2,2,"2026-10-31T09:00:00+03:00","No"',
+        '"Doğu: array","2026-11-01T09:00:00+01:00","2026-11-01T10:00:00+01:00",0,2,2,"2026-10-31T07:00:00+01:00","No"',
     );
 });
 

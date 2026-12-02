@@ -255,7 +255,7 @@ export function hourlyPerformanceExport(
             ["forecast_difference_mwh", ({ hour }) => hour.error_mwh],
             [
                 "forecast_time",
-                ({ slot }) => plantTimestamp(slot, plant.timezone),
+                ({ slot }) => plantTimestamp(slot, performance.timezone),
             ],
             [
                 "realtime",
