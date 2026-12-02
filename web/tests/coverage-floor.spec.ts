@@ -45,6 +45,36 @@ test("coverage at the floor passes and coverage below it names each metric", () 
     ]);
 });
 
+const consoleRecord = (hit: boolean) =>
+    [
+        "SF:src/pyracast/regions/static/pyracast/admin-sample.js",
+        "FNF:4",
+        `FNH:${hit ? 4 : 0}`,
+        "LF:90",
+        `LH:${hit ? 90 : 0}`,
+        "BRF:10",
+        `BRH:${hit ? 10 : 0}`,
+        "end_of_record",
+    ].join("\n");
+
+test("uncovered console code does not lower frontend coverage at the floor", () => {
+    const report = [record([20, 19], [10, 9]), consoleRecord(false), ""]
+        .join("\n")
+        .replaceAll("\n", "\r\n");
+    expect(
+        coverageShortfalls(report, { lines: 95, branches: 90, functions: 75 }),
+    ).toEqual([]);
+});
+
+test("fully covered console code cannot mask a frontend shortfall", () => {
+    const report = [consoleRecord(true), record([10, 8], [10, 9]), ""].join(
+        "\n",
+    );
+    expect(
+        coverageShortfalls(report, { lines: 95, branches: 90, functions: 75 }),
+    ).toEqual(["lines 80% is below the floor of 95%"]);
+});
+
 test("an LCOV report without measured lines does not pass the floor", () => {
     expect(
         coverageShortfalls("SF:web/src/lib/example.ts\nend_of_record\n", {
