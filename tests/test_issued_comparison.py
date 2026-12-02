@@ -1,3 +1,4 @@
+import logging
 from datetime import UTC, datetime, time, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -190,7 +191,9 @@ def test_comparison_omits_hours_for_a_stored_forecast_without_an_interval_start(
     ]
 
 
-def test_comparison_keeps_daily_scores_when_issued_hours_overlap(series_reads: SeriesReads) -> None:
+def test_comparison_keeps_daily_scores_when_issued_hours_overlap(
+    series_reads: SeriesReads, caplog: pytest.LogCaptureFixture
+) -> None:
     read = series_reads
     read.publish(-2)
     issue = read.issue(-2, power_mw=5, repeated_hour=12)
@@ -198,7 +201,20 @@ def test_comparison_keeps_daily_scores_when_issued_hours_overlap(series_reads: S
     read.meter(-2, 4)
     read.meter(-1, 4)
 
-    answer = _comparison(read)
+    logger = "pyracast.forecasts.faults"
+    with caplog.at_level(logging.WARNING, logger=logger):
+        answer = _comparison(read)
+    assert [
+        (level, message)
+        for name, level, message in caplog.record_tuples
+        if name == logger and message.startswith("forecast_read_fault ")
+    ] == [
+        (
+            logging.WARNING,
+            f"forecast_read_fault plant {read.plant.pk} day={local_day(-2)} "
+            "step=performance record=None error=ValueError",
+        )
+    ]
     affected, intact = answer["days"]
     assert answer["matched_days"] == 2
     assert affected["status"] == intact["status"] == "matched"

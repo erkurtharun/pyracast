@@ -1304,34 +1304,19 @@ details details {
 }
 .comparison-values {
     min-width: 0;
-    table-layout: fixed;
 }
 .comparison-values th,
 .comparison-values td {
-    padding-inline: var(--space-2-5);
+    padding-inline: var(--space-2);
     white-space: normal;
-    overflow-wrap: anywhere;
     text-align: right;
 }
 .comparison-values th:first-child,
 .comparison-values td:first-child {
-    width: 31%;
     text-align: left;
 }
-.hourly-comparison-table {
-    min-width: 0;
-}
-.hourly-comparison-table th,
-.hourly-comparison-table td {
-    padding: var(--space-3) var(--space-2);
-    white-space: normal;
-}
-.hourly-comparison-table time {
+.comparison-values time {
     white-space: nowrap;
-}
-.hourly-comparison-table th:not(:first-child),
-.hourly-comparison-table td {
-    text-align: right;
 }
 .production-table th,
 .production-table td {

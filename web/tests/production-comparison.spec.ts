@@ -270,7 +270,9 @@ test("a completely unavailable comparison stays compact", async ({ page }) => {
         { exact: true },
     );
     const reasons = comparison.getByRole("listitem").first();
-    const download = comparison.getByRole("button", { name: "Download daily CSV" });
+    const download = comparison.getByRole("button", {
+        name: "Download daily CSV",
+    });
     expect((await notice.boundingBox())!.y).toBeLessThan(
         (await download.boundingBox())!.y,
     );

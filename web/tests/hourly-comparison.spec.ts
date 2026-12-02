@@ -389,35 +389,61 @@ test("a refused comparison range clears the range and hourly day from the addres
     ).toBeVisible();
 });
 
-test("Turkish hourly column headings keep whole words at phone width", async ({
-    page,
-}) => {
-    await page.setViewportSize({ width: 390, height: 844 });
-    await mockHourlyComparison(page, "tr", "viewer");
-    await page.goto(address);
-    const table = page.locator(".hourly-comparison-table");
-    await expect(table.getByRole("columnheader")).toHaveCount(4);
-    const splitWords = await table
-        .getByRole("columnheader")
-        .evaluateAll((headers) =>
-            headers.flatMap((header) => {
-                const text = header.firstChild;
-                if (!(text instanceof Text))
-                    throw new Error("Expected a text heading.");
-                const range = document.createRange();
-                return [...text.data.matchAll(/\S+/g)].flatMap(
-                    ({ 0: word, index }) => {
-                        range.setStart(text, index);
-                        range.setEnd(text, index + word.length);
-                        return range.getClientRects().length === 1
-                            ? []
-                            : [word];
-                    },
+for (const language of ["en", "tr"] as const) {
+    test(`comparison column headings keep whole words at phone width in ${language}`, async ({
+        page,
+    }) => {
+        const words = labels[language];
+        await page.setViewportSize({ width: 390, height: 844 });
+        await mockHourlyComparison(page, language, "viewer");
+        await page.goto(address);
+        for (const summary of [words.hourly, `${words.compared} (3)`]) {
+            const table = page
+                .locator("details", {
+                    has: page.locator("summary", { hasText: summary }),
+                })
+                .getByRole("table");
+            const headers = table.getByRole("columnheader");
+            await expect(headers).toHaveCount(4);
+            const splitWords = await headers.evaluateAll((elements) =>
+                elements.flatMap((header) => {
+                    const text = header.firstChild;
+                    if (!(text instanceof Text))
+                        throw new Error("Expected a text heading.");
+                    const range = document.createRange();
+                    return [...text.data.matchAll(/\S+/g)].flatMap(
+                        ({ 0: word, index }) => {
+                            range.setStart(text, index);
+                            range.setEnd(text, index + word.length);
+                            return range.getClientRects().length === 1
+                                ? []
+                                : [word];
+                        },
+                    );
+                }),
+            );
+            expect(splitWords, summary).toEqual([]);
+            const cells = await table
+                .locator("tbody tr")
+                .first()
+                .locator("th, td")
+                .evaluateAll((elements) =>
+                    elements.map((cell) => {
+                        const { left, right } = cell.getBoundingClientRect();
+                        return left >= 0 && right <= window.innerWidth;
+                    }),
                 );
-            }),
-        );
-    expect(splitWords).toEqual([]);
-});
+            expect(cells, summary).toEqual([true, true, true, true]);
+            expect(
+                await table.evaluate((element) => {
+                    const region = element.parentElement!;
+                    return region.scrollWidth - region.clientWidth;
+                }),
+                summary,
+            ).toBe(0);
+        }
+    });
+}
 
 test("comparison downloads stay together at desktop width", async ({
     page,

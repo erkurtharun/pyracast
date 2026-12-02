@@ -106,7 +106,7 @@ function HourlyTable({
         <>
             <ScrollRegion label={t("hourly_comparison")}>
                 <table
-                    className="hourly-comparison-table"
+                    className="comparison-values"
                     ref={tableRef}
                     tabIndex={-1}
                 >
