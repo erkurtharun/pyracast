@@ -111,6 +111,9 @@ worker locks the tenant, region, plant and job before claiming or writing an iss
 | Insufficient inputs or a method calculation error | Keep `too_few_members`, `short_meter_history`, `short_analog_history`, `missing_hours` or `method_error` without figures. Other versions can still issue. |
 | Lost lease | Redelivery completes the missing day with the slot's committed site and provider outcomes, or records `attempts_exhausted` for that day at the attempt limit. |
 
+Same-day failure rows written without a prepared input manifest carry only
+`provider_outcomes` in their inputs on every delivery path.
+
 ## Rules and invariants
 
 - The newest eligible slot follows the plant's collection times, bounded by the first facts

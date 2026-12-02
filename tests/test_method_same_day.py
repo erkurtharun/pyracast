@@ -472,9 +472,13 @@ def test_redelivery_uses_the_original_site_and_dates_after_a_location_change(
     ]
     today = rows[0]
     assert [saved_columns(row) for row in rows[1:]] == [saved_columns(row) for row in day_ahead]
-    assert today.inputs["site"] == committed_site
-    assert today.inputs["target_days"] == [day.isoformat()]
-    assert today.status == ("attempts_exhausted" if attempts else "issued")
+    if attempts == 0:
+        assert today.inputs["site"] == committed_site
+        assert today.inputs["target_days"] == [day.isoformat()]
+        assert today.status == "issued"
+    else:
+        assert (today.target_date, today.status) == (day, "attempts_exhausted")
+        assert today.inputs == {"provider_outcomes": day_ahead[0].inputs["provider_outcomes"]}
     assert [received.target_days for received in calls] == ([] if attempts else [(day,)])
     job.refresh_from_db()
     assert (job.status, job.attempts) == ("succeeded", min(attempts + 2, 5))

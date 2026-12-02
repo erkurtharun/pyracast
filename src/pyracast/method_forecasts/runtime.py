@@ -322,11 +322,7 @@ def _same_day(
     except Exception as error:
         log_failure(logger, "method_same_day_failed", error, plant_id=facts.plant_id)
         status = MethodIssueStatus.METHOD_ERROR
-    rows = issue.failure_rows(site, lease.configuration, status, outcomes, days=(today,))
-    if isinstance(previous, MethodIssue):
-        for row in rows:
-            row.inputs.update(site=previous.inputs["site"], target_days=[today.isoformat()])
-    return rows
+    return issue.failure_rows(site, lease.configuration, status, outcomes, days=(today,))
 
 
 def _deliver(lease: Lease, elapsed: Callable[[], float]) -> None:
