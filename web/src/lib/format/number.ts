@@ -84,10 +84,14 @@ export function formatSigned(
     }).replace("-", "−");
 }
 
-export function formatPercent(locale: string, fraction: unknown): string {
+export function formatPercent(
+    locale: string,
+    fraction: unknown,
+    maximumFractionDigits = 0,
+): string {
     return numberText(locale, fraction, {
         style: "percent",
-        maximumFractionDigits: 0,
+        maximumFractionDigits,
     });
 }
 

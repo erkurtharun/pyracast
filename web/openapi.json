@@ -7578,6 +7578,14 @@
                         "nullable": true,
                         "description": "Sum of absolute daily errors over actual production."
                     },
+                    "daily_energy_difference_ratio": {
+                        "type": "number",
+                        "format": "double",
+                        "maximum": 1,
+                        "minimum": 0,
+                        "nullable": true,
+                        "description": "Sum of absolute daily errors divided by the sum of the larger actual or forecast energy for each matched day. Null when the denominator is zero."
+                    },
                     "daily_mae_mwh": {
                         "type": "number",
                         "format": "double",
@@ -7607,6 +7615,7 @@
                 "required": [
                     "configuration_id",
                     "daily_bias_mwh",
+                    "daily_energy_difference_ratio",
                     "daily_mae_mwh",
                     "days",
                     "end_date",

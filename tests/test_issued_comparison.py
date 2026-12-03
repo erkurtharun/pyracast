@@ -175,6 +175,7 @@ def test_comparison_scores_hours_even_when_a_day_has_a_meter_gap(
     assert gap["measured_energy_mwh"] is gap["error_mwh"] is None
     assert result["matched_days"] == 0
     assert result["daily_mae_mwh"] is result["daily_bias_mwh"] is result["relative_error"] is None
+    assert result["daily_energy_difference_ratio"] is None
     assert result["matched_hours"] == len(day["hours"]) - 1 > 0
     assert result["hourly_mae_mwh"] == pytest.approx(1)
 

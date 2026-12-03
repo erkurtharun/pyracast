@@ -378,6 +378,15 @@ class PerformanceOutput(serializers.Serializer[dict[str, Any]]):
     relative_error = serializers.FloatField(
         allow_null=True, help_text="Sum of absolute daily errors over actual production."
     )
+    daily_energy_difference_ratio = serializers.FloatField(
+        allow_null=True,
+        min_value=0,
+        max_value=1,
+        help_text=(
+            "Sum of absolute daily errors divided by the sum of the larger actual or forecast "
+            "energy for each matched day. Null when the denominator is zero."
+        ),
+    )
     daily_mae_mwh = serializers.FloatField(allow_null=True)
     daily_bias_mwh = serializers.FloatField(allow_null=True)
     matched_hours = serializers.IntegerField()

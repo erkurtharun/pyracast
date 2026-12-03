@@ -2036,6 +2036,11 @@ export interface components {
              * @description Sum of absolute daily errors over actual production.
              */
             relative_error: number | null;
+            /**
+             * Format: double
+             * @description Sum of absolute daily errors divided by the sum of the larger actual or forecast energy for each matched day. Null when the denominator is zero.
+             */
+            daily_energy_difference_ratio: number | null;
             /** Format: double */
             daily_mae_mwh: number | null;
             /** Format: double */

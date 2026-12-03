@@ -63,6 +63,14 @@ test("comparison keeps the published forecast beside actual production", async (
     await expect(comparison.getByRole("table").locator("tbody tr")).toHaveCount(
         2,
     );
+    await expect(
+        comparison.getByText("Relative energy difference", { exact: true }),
+    ).toHaveCount(0);
+    await expect(
+        comparison.getByText("Absolute error as % of production", {
+            exact: true,
+        }),
+    ).toHaveCount(0);
     const row = comparison.getByRole("row", { name: /^11 Nov 2026/ });
     await expect(row.locator("th, td")).toHaveText([
         /11 Nov 2026.*10 Nov 2026, 09:00/s,
@@ -118,6 +126,68 @@ test("comparison keeps the published forecast beside actual production", async (
     );
 });
 
+for (const { actual, forecast, ratio, shown } of [
+    { actual: 10, forecast: 15, ratio: 1 / 3, shown: "%33,3" },
+    { actual: 10, forecast: 9.995, ratio: 0.0005, shown: "<%0,1" },
+    { actual: 10, forecast: 10, ratio: 0, shown: "%0" },
+    { actual: 0.005, forecast: 10, ratio: 0.9995, shown: ">%99,9" },
+    { actual: 0, forecast: 10, ratio: 1, shown: "%100" },
+    { actual: 0, forecast: 0, ratio: null, shown: "—" },
+]) {
+    test(`the Turkish single-day comparison shows ${shown}`, async ({
+        page,
+    }) => {
+        const date = "2026-11-11";
+        await page.clock.setFixedTime(new Date("2026-11-12T12:00:00Z"));
+        await page.setViewportSize({ width: 320, height: 844 });
+        await mockApi(page);
+        await page.route("**/api/session/", (route) =>
+            route.fulfill({
+                json: { ...sessionIdentity(firstAccount), language: "tr" },
+            }),
+        );
+        await page.route("**/plants/21/performance/**", (route) =>
+            route.fulfill({
+                json: answer("PerformanceOutput", {
+                    ...methodComparison(),
+                    start_date: date,
+                    end_date: date,
+                    requested_days: 1,
+                    matched_days: 1,
+                    daily_energy_difference_ratio: ratio,
+                    days: [
+                        {
+                            date,
+                            status: "matched",
+                            measured_energy_mwh: actual,
+                            predicted_energy_mwh: forecast,
+                            error_mwh: forecast - actual,
+                            hours: [],
+                        },
+                    ],
+                }),
+            }),
+        );
+        await page.goto(`${plantPath}/production/?view=comparison`);
+        await expect(
+            page
+                .locator(".stat")
+                .filter({ hasText: "Göreli enerji farkı" })
+                .locator("strong"),
+        ).toHaveText(shown);
+        if (ratio === null)
+            await expect(
+                page.getByText(
+                    "Karşılaştırılan tüm günlerde gerçekleşen üretim ve tahmin sıfır.",
+                    { exact: true },
+                ),
+            ).toBeVisible();
+        expect(
+            await page.evaluate(() => document.documentElement.scrollWidth),
+        ).toBeLessThanOrEqual(320);
+    });
+}
+
 test("the quick periods end yesterday in the plant's time zone", async ({
     page,
 }) => {
@@ -137,6 +207,7 @@ test("the quick periods end yesterday in the plant's time zone", async ({
                     days: [{ ...response.days![1], date: "2026-11-12" }],
                     requested_days: 1,
                     matched_days: 1,
+                    daily_energy_difference_ratio: 1 / 6,
                 }),
             },
         });
@@ -157,6 +228,7 @@ test("the quick periods end yesterday in the plant's time zone", async ({
         "Actual production10.00 MWh",
         "Forecast12.00 MWh",
         "Forecast − actual+2.00 MWh",
+        "Relative energy difference16.7%",
     ]);
     expect(requests).toEqual([""]);
     await expect(comparison.getByLabel("Start date")).toHaveCount(0);
@@ -391,6 +463,7 @@ test("available forecast days appear without empty grid rows", async ({
                 hourly_mae_mwh: null,
                 requested_days: 30,
                 relative_error: 0.2,
+                daily_energy_difference_ratio: 1 / 6,
                 daily_mae_mwh: 2,
                 daily_bias_mwh: 2,
                 days: Array.from(
@@ -430,8 +503,20 @@ test("available forecast days appear without empty grid rows", async ({
     await expect(
         comparison
             .locator(".stat")
-            .filter({ hasText: "Absolute error as % of production" }),
-    ).toContainText("20%");
+            .filter({ hasText: "Relative energy difference" }),
+    ).toContainText("16.7%");
+    await comparison
+        .locator("summary")
+        .getByText("How relative energy difference is calculated", {
+            exact: true,
+        })
+        .press("Enter");
+    await expect(
+        comparison.getByText(
+            "For the days compared, divide the sum of absolute differences by the sum of each day’s larger value (actual or forecast).",
+            { exact: true },
+        ),
+    ).toBeVisible();
     await expect(comparison.locator(".stat")).toHaveCount(4);
     await expect(comparison.getByText(/Days not compared/)).toHaveText([
         "Days not compared (22)",

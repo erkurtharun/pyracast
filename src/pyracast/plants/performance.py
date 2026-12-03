@@ -1,5 +1,6 @@
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
+from math import fsum, isfinite
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -165,6 +166,8 @@ def _method_figure(issue: MethodIssue) -> Figure:
         else:
             result, public_issue, _ = past_method_issue(issue, RESOLUTION_MINUTES)
         total = day_total(result)
+        if total is not None and total < 0:
+            raise ValueError("Stored forecast energy must be nonnegative.")
     except CALCULATION_FAULTS as error:
         log_fault("plant", issue.plant_id, issue.target_date, "performance", error)
         return Figure(None, DayReason.INVALID_FORECAST_DATA)
@@ -210,14 +213,36 @@ def _day(plant_id: int, production: NativeProductionDay, figure: Figure) -> dict
     }
 
 
+def _energy_difference_ratio(
+    absolute_errors: list[float], daily_maxima: list[float]
+) -> float | None:
+    try:
+        total = fsum(daily_maxima)
+    except OverflowError:
+        # Scaling both sums by a power of two above the term count prevents overflow.
+        scale = 1 << len(daily_maxima).bit_length()
+        return fsum(error / scale for error in absolute_errors) / fsum(
+            energy / scale for energy in daily_maxima
+        )
+    return fsum(absolute_errors) / total if total else None
+
+
 def _accuracy(days: list[dict[str, Any]]) -> dict[str, Any]:
     matched = [day for day in days if day["status"] == "matched"]
     errors: list[float] = [day["error_mwh"] for day in matched]
+    absolute_errors = [abs(error) for error in errors]
+    daily_maxima: list[float] = [
+        max(day["measured_energy_mwh"], day["predicted_energy_mwh"]) for day in matched
+    ]
     measured = finite_mean([day["measured_energy_mwh"] for day in matched])
-    mae = finite_mean([abs(error) for error in errors])
+    mae = finite_mean(absolute_errors)
+    relative_error = mae / measured if mae is not None and measured else None
+    if relative_error is not None and not isfinite(relative_error):
+        relative_error = None
     return {
         "matched_days": len(matched),
-        "relative_error": mae / measured if mae is not None and measured else None,
+        "relative_error": relative_error,
+        "daily_energy_difference_ratio": _energy_difference_ratio(absolute_errors, daily_maxima),
         "daily_mae_mwh": mae,
         "daily_bias_mwh": finite_mean(errors),
         **hourly_accuracy(hour for day in days for hour in day["hours"]),

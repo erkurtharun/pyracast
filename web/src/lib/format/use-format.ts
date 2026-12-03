@@ -38,7 +38,8 @@ export function useFormat() {
                 formatRounded(locale, value, unit),
             signed: (value: unknown, digits: number) =>
                 formatSigned(locale, value, digits),
-            percent: (fraction: unknown) => formatPercent(locale, fraction),
+            percent: (fraction: unknown, digits?: number) =>
+                formatPercent(locale, fraction, digits),
             day: (day: string) => formatDay(locale, day),
             date: (value: Instant, timeZone: string) =>
                 formatDate(locale, value, timeZone),

@@ -85,7 +85,10 @@
             "incomplete_or_invalid_day": "Production values are missing or not usable",
             "invalid_forecast_data": "The data to compare with cannot be used"
         },
-        "relative_error": "Absolute error as % of production",
+        "relative_energy_difference": "Relative energy difference",
+        "relative_energy_difference_help": "How relative energy difference is calculated",
+        "relative_energy_difference_formula": "For the days compared, divide the sum of absolute differences by the sum of each day’s larger value (actual or forecast).",
+        "relative_energy_difference_zero": "Actual and forecast are both zero on every day compared.",
         "reason_dates": "{reason}: {dates}",
         "daily_error_title": "Absolute error by day",
         "daily_error_tooltip": "{date}: {error} MWh",

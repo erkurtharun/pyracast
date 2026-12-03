@@ -84,6 +84,7 @@ CUSTOMER_FIELDS = {
     "current_configuration",
     "current_energy_mwh",
     "daily_bias_mwh",
+    "daily_energy_difference_ratio",
     "daily_mae_mwh",
     "daily_reminder_limit",
     "date",
