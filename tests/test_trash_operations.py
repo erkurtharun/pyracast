@@ -248,6 +248,34 @@ def test_restore_allows_the_next_morning_collection(
     ).exists()
 
 
+def test_restore_after_the_morning_slot_schedules_that_days_forecast_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, _ = make_plant(monkeypatch)
+    args = (system.member, system.tenant.pk, system.region.pk)
+    morning = NOW.replace(hour=5, minute=40) + timedelta(days=2)
+    trashed_at = morning - timedelta(minutes=1)
+    restored_at = morning + timedelta(minutes=20)
+    jobs = CollectionJob.objects.filter(binding=system.binding)
+    forecasts = jobs.filter(endpoint="forecasts")
+    approval = forecasts.get()
+    assert approval.scheduled_for < morning - timedelta(days=1)
+
+    monkeypatch.setattr(timezone, "now", lambda: trashed_at)
+    trash_region(*args)
+    monkeypatch.setattr(timezone, "now", lambda: restored_at)
+    assert restore_region(*args).deleted_at is None
+
+    scheduled_forecasts = forecasts.exclude(pk=approval.pk)
+    assert not scheduled_forecasts.exists()
+
+    enqueue_due(restored_at)
+    assert list(scheduled_forecasts.values_list("scheduled_for", flat=True)) == [morning]
+    scheduled = set(jobs.values_list("pk", flat=True))
+    enqueue_due(restored_at + timedelta(minutes=1))
+    assert set(jobs.values_list("pk", flat=True)) == scheduled
+
+
 def test_restore_deadline_is_strict_and_purge_boundary_is_inclusive(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

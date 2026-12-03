@@ -21,8 +21,8 @@ from pyracast.forecasts.models import (
 from pyracast.forecasts.scheduler import enqueue_due
 from pyracast.irradiance import local_day_bounds
 from pyracast.providers import SolcastProvider
-from tests.support.collection_schedule import HistoricalFixture, no_calculation
 from tests.support.domain import NOW, FakeAdapter, make_system
+from tests.support.history_provider import HistoricalFixture, no_calculation
 from tests.support.jobs import calculate, collect
 from tests.support.providers import binding_for, replace_key
 

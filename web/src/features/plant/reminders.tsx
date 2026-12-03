@@ -49,33 +49,30 @@ const START: Panel = { draft: EMPTY, outcome: "none", dropped: [] };
 
 function ReminderView({ answer }: { answer: Answer }) {
     const t = useTranslations("Reminders");
+    if (!answer.enabled) return null;
     return (
         <dl className={styles.summary}>
-            {answer.enabled && (
-                <div>
-                    <dt>{t("deliveryTimes")}</dt>
-                    <dd>
-                        <ul>
-                            {answer.times.map((time) => (
-                                <li key={time}>
-                                    <span>{time}</span>
-                                    {answer.morning_update &&
-                                        sendsPreviousDay(
-                                            time,
-                                            answer.morning_update,
-                                        ) && (
-                                            <p className="field-hint reminder-update-line">
-                                                {t(
-                                                    "sendsForecastMadeYesterday",
-                                                )}
-                                            </p>
-                                        )}
-                                </li>
-                            ))}
-                        </ul>
-                    </dd>
-                </div>
-            )}
+            <div>
+                <dt>{t("deliveryTimes")}</dt>
+                <dd>
+                    <ul>
+                        {answer.times.map((time) => (
+                            <li key={time}>
+                                <span>{time}</span>
+                                {answer.morning_update &&
+                                    sendsPreviousDay(
+                                        time,
+                                        answer.morning_update,
+                                    ) && (
+                                        <p className="field-hint reminder-update-line">
+                                            {t("sendsForecastMadeYesterday")}
+                                        </p>
+                                    )}
+                            </li>
+                        ))}
+                    </ul>
+                </dd>
+            </div>
             <div>
                 <dt>{t("emailLanguage")}</dt>
                 <dd>{answer.language === "tr" ? "Türkçe" : "English"}</dd>

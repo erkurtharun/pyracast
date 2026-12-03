@@ -52,7 +52,10 @@ def test_the_email_reference_uses_yesterday_only_before_the_morning_update(
 ) -> None:
     system, _ = neutral_plant(monkeypatch)
     binding = SiteBinding.objects.select_related("region").get(pk=system.binding.pk)
-    delivery = NotificationDelivery(binding=binding, scheduled_for=at(case["send"]))
+    schedule = ReminderSchedule(region=binding.region)
+    delivery = NotificationDelivery(
+        binding=binding, schedule=schedule, scheduled_for=at(case["send"])
+    )
     expected = at("08:40", YESTERDAY if case["previous"] else DAY)
     assert update_slot(delivery) == expected
 
@@ -143,9 +146,9 @@ def test_email_just_before_the_update_carries_both_days_from_yesterdays_forecast
     facts = enroll(system, plant, monkeypatch)
     slot = at("08:40", YESTERDAY)
     shown = [issue(facts, day, slot, 31) for day in (DAY, TOMORROW)]
-    schedule = ReminderSchedule(region=system.region, effective_from=slot)
     sent = at("08:39")
     binding = SiteBinding.objects.select_related("region").get(pk=system.binding.pk)
+    schedule = ReminderSchedule(region=binding.region, effective_from=slot)
     delivery = NotificationDelivery(
         binding=binding, schedule=schedule, scheduled_for=sent, preparation_deadline=sent
     )
@@ -191,7 +194,7 @@ def test_email_after_an_approved_move_uses_only_the_new_locations_forecasts(
     binding.refresh_from_db()
     plant.refresh_from_db()
     facts.refresh_from_db()
-    schedule = ReminderSchedule.objects.create(region=system.region, effective_from=moved)
+    schedule = ReminderSchedule.objects.create(region=plant.region, effective_from=moved)
     early = NotificationDelivery.objects.create(
         binding=binding,
         schedule=schedule,

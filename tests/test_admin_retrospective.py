@@ -766,11 +766,12 @@ def test_selection_reads_the_latest_facts_and_period_once(
     with CaptureQueriesContext(connection) as queries:
         response = client.get(url, body(facts=facts.pk))
     assert "To calculate: 1" in response.content.decode()
-    for table, count in (("plants_plantmethodfacts", 1), ("forecasts_collectionschedule", 0)):
-        reads = [
-            query["sql"] for query in queries.captured_queries if f'FROM "{table}"' in query["sql"]
-        ]
-        assert len(reads) == count
+    facts_reads = [
+        query["sql"]
+        for query in queries.captured_queries
+        if 'FROM "plants_plantmethodfacts"' in query["sql"]
+    ]
+    assert len(facts_reads) == 1
 
 
 @pytest.mark.parametrize("missing", ["plant", "facts", "period"])

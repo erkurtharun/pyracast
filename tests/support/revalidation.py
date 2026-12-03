@@ -16,8 +16,8 @@ from pyracast.forecasts.validation import validate_binding
 from pyracast.plants.approval import approve_region
 from pyracast.regions.models import Region
 from pyracast.regions.operations import configure_binding, submit_region
-from tests.support.collection_schedule import HistoricalFixture
 from tests.support.domain import NOW, FakeAdapter, System, make_system, provider_key
+from tests.support.history_provider import HistoricalFixture
 from tests.support.jobs import calculate, collect
 from tests.support.providers import replace_key
 

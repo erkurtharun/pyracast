@@ -43,7 +43,7 @@ test("a customer manages one plant site through the real API", async ({
     const forbidden = await page.evaluate(
         async ({ tenant, region }) => {
             const response = await fetch(
-                `/api/tenants/${tenant}/regions/${region}/collection-schedule/`,
+                `/api/tenants/${tenant}/regions/${region}/reminders/`,
                 {
                     credentials: "same-origin",
                     cache: "no-store",

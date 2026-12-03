@@ -488,7 +488,7 @@ def test_every_customer_get_keeps_provider_internals_private(
     client = Client()
     client.force_login(system.member)
     routes = sorted(_get_routes(get_resolver().url_patterns))
-    assert len(routes) == 18
+    assert len(routes) == 17
     for route in routes:
         path = "/" + route
         for name, value in values.items():

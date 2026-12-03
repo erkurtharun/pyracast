@@ -136,7 +136,7 @@ def test_the_previous_days_due_slot_counts_against_its_day_and_leaves_the_next_i
     system, (waiting,) = collecting_account(1)
     start = utc(D2, 0)
 
-    # The validation, the due slot of D1 13:00 against D1's start and D2 13:00 against D2's.
+    # At D2 midnight the reserve covers validation and both days' 05:40 UTC slots.
     assert remaining_forecast_requests(account(system), start) == 3
     runs = run_revalidations(system, [morning(day) for day in [D2]], start, utc(D3, 0))
 
@@ -217,9 +217,9 @@ def test_a_plant_refused_for_the_old_key_before_a_passed_slot_is_revalidated_on_
         system, [morning(day) for day in [D2, D3]], morning(D2, -5), utc(D4, 0)
     )
 
-    # D2 12:00: 1 + 1 + 2 > 2, the refused job is the due slot's and comes back; after D2 13:00
-    # 1 + 1 + 1 > 2 with only the due slot of D2 13:00; D3 00:00: 0 + 1 + 2 > 2, that due slot
-    # against D2's start and D3 13:00 against D3's; after D3 13:00: 0 + 1 + 1 = 2.
+    # At 05:35 UTC on D2, spent + validation + forecast reserve is 1 + 1 + 2 > 2.
+    # After D2's 05:40 slot it is 1 + 1 + 1 > 2. At midnight on D3 it is 0 + 1 + 2 > 2.
+    # After D3's 05:40 slot it is 0 + 1 + 1 = 2.
     assert [(run.outcome, run.current) for run in runs] == [
         (WAITING, 0),
         (WAITING, 0),
@@ -521,8 +521,8 @@ def test_a_run_refused_for_the_reserve_is_due_after_the_slot_following_its_first
     ticks = [0.0]
     monkeypatch.setattr(monotonic_clock, "time", SimpleNamespace(monotonic=lambda: ticks[0]))
 
-    # The first waiting plant is refused at 12:59:55 (0 + 1 + 9 + 1 = 11 > 10); the second ends
-    # at 13:00:01 without a request, after the slot of 13:00 UTC.
+    # The first refusal is at 05:39:55 UTC (0 + 1 + 9 + 1 = 11 > 10).
+    # The second preparation ends at 05:40:01 UTC without a request.
     outcome = revalidate_account(
         system.account.pk,
         morning(D1) - timedelta(seconds=5),

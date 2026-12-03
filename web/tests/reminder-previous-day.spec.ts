@@ -179,9 +179,6 @@ for (const language of ["en", "tr"] as const) {
         for (const value of [
             words.on,
             words.times,
-            "08:00",
-            "09:00",
-            words.line,
             words.language,
             "English",
             words.recipients,
@@ -189,6 +186,20 @@ for (const language of ["en", "tr"] as const) {
         ]) {
             await expect(panel.getByText(value, { exact: true })).toBeVisible();
         }
+        const early = panel.getByRole("listitem").filter({
+            has: page.getByText("08:00", { exact: true }),
+        });
+        const later = panel.getByRole("listitem").filter({
+            has: page.getByText("09:00", { exact: true }),
+        });
+        await expect(early.getByText("08:00", { exact: true })).toBeVisible();
+        await expect(
+            early.getByText(words.line, { exact: true }),
+        ).toBeVisible();
+        await expect(later.getByText("09:00", { exact: true })).toBeVisible();
+        await expect(later.getByText(words.line, { exact: true })).toHaveCount(
+            0,
+        );
         await expect(panel.locator("input, select, button")).toHaveCount(0);
         await expect(panel.getByText(words.line).getByRole("link")).toHaveCount(
             0,
@@ -253,7 +264,7 @@ for (const [state, times] of [
     ["saved empty", []],
     ["saved off", ["08:00"]],
 ] as const) {
-    test(`a member sees no send times with email ${state}`, async ({
+    test(`a member sees no settings summary with email ${state}`, async ({
         page,
     }) => {
         await reminderApi(page, {
@@ -273,11 +284,31 @@ for (const [state, times] of [
             }),
         );
         await page.goto(`${plantPath}/settings/?view=reminders`);
+        const email = page.getByRole("region", {
+            name: labels.en.email,
+            exact: true,
+        });
+        await expect(email.getByRole("status")).toHaveText(
+            times === undefined
+                ? "No email has been scheduled yet."
+                : /^Last email: Sent /,
+        );
         await expect(
-            page.getByRole("heading", { name: labels.en.email, exact: true }),
+            email.getByRole("heading", { name: labels.en.email, exact: true }),
         ).toBeVisible();
+        await expect(email.getByText("Off", { exact: true })).toBeVisible();
         await expect(
-            page.getByText(labels.en.times, { exact: true }),
-        ).toHaveCount(0);
+            page.locator("summary", { hasText: /^Forecast email history$/ }),
+        ).toBeVisible();
+        for (const label of [
+            labels.en.times,
+            labels.en.language,
+            labels.en.recipients,
+        ]) {
+            await expect(email.getByText(label, { exact: true })).toHaveCount(
+                0,
+            );
+        }
+        await expect(email.locator("input, select, button")).toHaveCount(0);
     });
 }

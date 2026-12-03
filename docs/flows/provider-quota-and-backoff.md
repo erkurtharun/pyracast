@@ -79,7 +79,7 @@ sequenceDiagram
 - Worker path has no user: admission relies on `claim` -> `binding_is_current` (approved region at the binding's revision, enabled and authorized account, binding validated at the current credential revision; `connections/currency.py`), and `reserve_account_request` rechecks `enabled` and `authorized_at` under the lock.
 - Console: the console gate (`admin-console-access`): an active staff superuser with MFA evidence, a proof by the authenticator within the last hour for every request and a recent confirmation for every unsafe one. `validate_binding` and `clear_provider_cooldown` call `require_platform_admin`. `BindingActionForm.current_binding` rejects stale region or credential revisions; the validate form also names the validation it saw, so a repeated submit spends no second request. The "provider recovered" checkbox is enforced only by the form.
 - Script: shell, database and encryption-key access only, gated by the explicit `--live` flag; no application identity and no audit event. `fixture_demo` needs `DEBUG` and an active staff superuser name.
-- The request ledger and provider state are platform-operator data. The customer update-times answer uses the plant schedule and issued forecasts.
+- The request ledger and provider state are platform-operator data.
 
 ## Failure paths
 

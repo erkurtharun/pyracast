@@ -20,18 +20,18 @@ sequenceDiagram
     C->>R: "collection phase"
     R->>S: "enqueue_due(now)"
     loop "each approved, not trashed region"
-        S->>D: "BEGIN, lock region row, read binding and schedule"
+        S->>D: "BEGIN, lock region row, read binding and its approval job"
         alt "collection_gate refuses: ineligible binding or missing approval job"
             S->>D: "COMMIT, nothing created"
         else "collecting"
             opt "now inside local 00:00 to 09:00"
                 S->>D: "get or create history job, revive stale ones"
             end
-            opt "a clock slot is due since effective_from"
+            opt "the 05:40 UTC slot is due since approval and allowed by the quota"
                 S->>D: "mark older pending and retry forecast jobs stale"
                 S->>D: "get or create latest slot job, revive if stale"
-                opt "now within 15 min of slot"
-                    S->>D: "get or create paired estimated_actuals job (a 00:00 slot reuses the history job)"
+                opt "now within 30 min of the slot"
+                    S->>D: "get or create paired estimated_actuals job"
                 end
             end
             S->>D: "COMMIT"

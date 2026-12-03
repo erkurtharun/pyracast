@@ -13,8 +13,8 @@ from pyracast.forecasts.models import CollectionJob, RequestAttempt, RequestPurp
 from pyracast.forecasts.quota import RequestDeferredError, reserve_request
 from pyracast.forecasts.scheduler import enqueue_due
 from pyracast.trash import restore_region, trash_region
-from tests.support.collection_schedule import HistoricalFixture, no_calculation
 from tests.support.domain import NOW, System, make_system
+from tests.support.history_provider import HistoricalFixture, no_calculation
 from tests.support.jobs import collect
 from tests.support.providers import replace_key
 

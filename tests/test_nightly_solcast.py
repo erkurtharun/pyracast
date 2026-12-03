@@ -24,8 +24,8 @@ from pyracast.forecasts.models import (
 )
 from pyracast.forecasts.scheduler import enqueue_due
 from pyracast.regions.models import Region
-from tests.support.collection_schedule import HistoricalFixture, no_calculation
 from tests.support.domain import NOW, make_system
+from tests.support.history_provider import HistoricalFixture, no_calculation
 from tests.support.jobs import calculate, collect
 
 pytestmark = pytest.mark.django_db(transaction=True)

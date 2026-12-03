@@ -46,10 +46,6 @@ const DEPARTURE =
 const OUTSIDE_MARK = "Not a member address";
 const DROPPED = (role: string, address: string) =>
     `Your choice ${role} for ${address} was removed because the saved recipients or the workspace members changed.`;
-const COUNT_ONLY = (count: number) =>
-    `${count} recipient${count === 1 ? "" : "s"} of at most 5.`;
-const COUNT_ONLY_TR = (count: number) => `En fazla 5 alıcıdan ${count} alıcı.`;
-
 const group = (page: Page, address: string) =>
     page.getByRole("group", {
         name: `How ${address} receives the email`,
@@ -61,6 +57,13 @@ const line = (page: Page | Locator, text: string) =>
     page.getByText(text, { exact: true });
 const panel = (page: Page) =>
     page.getByRole("region", { name: "Forecast email", exact: true });
+async function expectEmailOff(page: Page) {
+    const email = panel(page);
+    await expect(line(email, "Off")).toBeVisible();
+    await expect(email.locator("input, select, button")).toHaveCount(0);
+    await expect(line(email, "Recipients")).toHaveCount(0);
+}
+
 const panelHeading = (page: Page) =>
     page.getByRole("heading", {
         name: "Forecast email",
@@ -379,13 +382,13 @@ test("address data stays hidden after administration moves, through two language
             window.dispatchEvent(new Event("visibilitychange")),
         );
         await (await tenants).response();
-        await expect(line(page, COUNT_ONLY(3))).toBeVisible();
+        await expectEmailOff(page);
         await expect(typedFields(page)).toHaveCount(0);
         expect(await seen()).toEqual([]);
         const fresh = answerTo(page, await english.request);
         english.release();
         await fresh;
-        await expect(line(page, COUNT_ONLY(3))).toBeVisible();
+        await expectEmailOff(page);
         expect(await seen()).toEqual([]);
         await expect(saveButton(page)).toHaveCount(0);
     } finally {
@@ -430,7 +433,7 @@ test("losing administration while the review is open closes it, sends nothing an
     await readsApplied(page, "/api/tenants/");
     await expect(dialog(page)).toHaveCount(0);
     await expect(typedFields(page)).toHaveCount(0);
-    await expect(line(page, COUNT_ONLY(3))).toBeVisible();
+    await expectEmailOff(page);
     expect(writes).toEqual([]);
     await replacement;
     await readsApplied(page, reminders);
@@ -485,7 +488,7 @@ test("a save the server refuses because administration moved, after the review, 
         const answered = answerTo(page, held);
         following.release();
         await answered;
-        await expect(line(page, COUNT_ONLY(3))).toBeVisible();
+        await expectEmailOff(page);
         const tenants = await tenantsRead;
         expect(after(write, isTenants)).toContain(tenants);
         await tenants.response();
@@ -538,7 +541,7 @@ for (const visible of [true, false])
             const answered = answerTo(page, held);
             following.release();
             await answered;
-            await expect(line(page, COUNT_ONLY(3))).toBeVisible();
+            await expectEmailOff(page);
             expect(after(request, isRead)[0]).toBe(held);
             const tenants = await tenantsRead;
             expect(after(request, isTenants)).toContain(tenants);
@@ -1327,7 +1330,7 @@ for (const reviewing of [false, true])
                 (request) => isPanelRead(request) && ++reads === 2,
             );
             await refetch(page);
-            await expect(line(page, COUNT_ONLY(3))).toBeVisible();
+            await expectEmailOff(page);
             await expect(typedFields(page)).toHaveCount(0);
             await saveElsewhere(page, { ...SAVED, times: ["10:00"] });
             await replacement;
@@ -1416,7 +1419,7 @@ test("a save refused because administration moved, after a read dropped a review
     revoked = true;
     role = "viewer";
     await confirmButton(page).click();
-    await expect(line(page, COUNT_ONLY(2))).toBeVisible();
+    await expectEmailOff(page);
     revoked = false;
     role = "admin";
     await tenantsAgain(page);
@@ -1555,6 +1558,7 @@ for (const cached of [true, false])
         let role: "admin" | "viewer" = cached ? "admin" : "viewer";
         const addresses = [OUTSIDE, THIRD, MEMBER, JOINER, DELIVERED];
         const { persons } = await reminderApi(page, {
+            enabled: true,
             recipients: [OUTSIDE],
             deliveries: [
                 {
@@ -1595,8 +1599,8 @@ for (const cached of [true, false])
             await located;
             seen = await watchFor(page, [
                 ...addresses,
-                COUNT_ONLY(4),
-                COUNT_ONLY_TR(4),
+                "4 recipients",
+                "4 alıcı",
             ]);
             role = "viewer";
             await tenantsAgain(page);
@@ -1605,6 +1609,7 @@ for (const cached of [true, false])
             ).toBeVisible();
             await saveElsewhere(page, {
                 ...SAVED,
+                enabled: true,
                 recipients: [OUTSIDE, THIRD],
             });
             opened = reads.length;
@@ -1619,7 +1624,7 @@ for (const cached of [true, false])
                 const held = await stale.request;
                 await expect.poll(() => reads.length - opened).toBe(2);
                 await reads.at(-1)!.response();
-                await expect(line(page, COUNT_ONLY(3))).toBeVisible();
+                await expect(line(panel(page), "3 recipients")).toBeVisible();
                 persons[1]!.active = true;
                 const late = answerTo(page, held);
                 stale.release();
@@ -1633,7 +1638,7 @@ for (const cached of [true, false])
             await expect.poll(() => reads.length).toBe(2);
             await reads.at(-1)!.response();
         }
-        await expect(line(page, COUNT_ONLY(3))).toBeVisible();
+        await expect(line(panel(page), "3 recipients")).toBeVisible();
         persons[2]!.active = true;
         const switched = nextRequest(
             page,
@@ -1644,7 +1649,15 @@ for (const cached of [true, false])
         await speak(page, "tr");
         const post = await switched;
         await (await read).response();
-        await expect(line(page, COUNT_ONLY_TR(cached ? 5 : 4))).toBeVisible();
+        await expect(
+            line(
+                page.getByRole("region", {
+                    name: "Tahmin e-postası",
+                    exact: true,
+                }),
+                cached ? "5 alıcı" : "4 alıcı",
+            ),
+        ).toBeVisible();
         expect(after(post, isRead)).toEqual([await read]);
         expect(reads.length - opened).toBe(3);
         expect(await seen()).toEqual([]);
@@ -1916,7 +1929,7 @@ test("a save whose outcome is unknown and whose following read carries no addres
     const reading = nextRequest(page, isRead);
     await confirmButton(page).click();
     await (await reading).response();
-    await expect(line(page, COUNT_ONLY(3))).toBeVisible();
+    await expectEmailOff(page);
     await expect(line(page, UNKNOWN)).toBeFocused();
     await expect(line(page, KEPT(UNKNOWN))).toHaveCount(0);
 });
@@ -2085,7 +2098,7 @@ test("focus on Forecast email history goes to the panel heading when a loss disc
     await expect(summary).toBeFocused();
     revoked = true;
     await refetch(page);
-    await expect(line(page, COUNT_ONLY(3))).toBeVisible();
+    await expectEmailOff(page);
     await expect(panelHeading(page)).toBeFocused();
 });
 
@@ -2678,6 +2691,7 @@ for (const hidden of [true, false]) {
         page,
     }) => {
         await reminderApi(page, {
+            enabled: true,
             recipients: [],
             members: TEAM,
             includeMembers: true,
@@ -2706,7 +2720,7 @@ for (const hidden of [true, false]) {
             }),
         );
         await openReminders(page);
-        await expect(line(page, COUNT_ONLY(2))).toBeVisible();
+        await expect(line(panel(page), "2 recipients")).toBeVisible();
         await expect(page.getByRole("radio")).toHaveCount(0);
         await expect(heading(page)).toHaveCount(0);
         await page

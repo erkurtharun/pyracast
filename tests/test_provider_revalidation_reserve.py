@@ -635,8 +635,7 @@ def test_a_job_whose_worker_died_on_its_last_attempt_holds_back_no_history_reque
 
 
 def retrying_older_job(waiting: SiteBinding) -> CollectionJob:
-    """The state a server error with a long Retry-After leaves on the waiting plant's job of
-    DAY 13:00 UTC: sent that day and retried late on the next."""
+    """A server error at 05:40 UTC carries the retry to 23:00 UTC the next day."""
     job = CollectionJob.objects.create(
         binding=waiting,
         endpoint="forecasts",

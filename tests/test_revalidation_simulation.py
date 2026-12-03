@@ -16,8 +16,8 @@ from pyracast.forecasts.models import CollectionJob, RequestAttempt
 from pyracast.forecasts.revalidation import revalidate_account, stale_bindings
 from pyracast.forecasts.timing import forecast_timing
 from pyracast.provider_retry import next_provider_day
-from tests.support.collection_schedule import HistoricalFixture
 from tests.support.domain import NOW, FakeAdapter, System, provider_key
+from tests.support.history_provider import HistoricalFixture
 from tests.support.providers import replace_key
 from tests.support.revalidation import (
     ROUND_OFFSETS,

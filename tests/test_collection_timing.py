@@ -34,8 +34,8 @@ from pyracast.method_forecasts.scheduler import awaiting_method_issue
 from pyracast.provider_retry import next_provider_day
 from pyracast.regions.models import Region
 from tests.support.budget_reference import reference_forecast_requests
-from tests.support.collection_schedule import HistoricalFixture
 from tests.support.domain import NOW, FakeAdapter, System, make_system, provider_key
+from tests.support.history_provider import HistoricalFixture
 from tests.support.jobs import calculate, collect
 from tests.support.method_issues import enroll, neutral_plant
 from tests.support.providers import replace_key
@@ -163,11 +163,6 @@ MOMENTS = (
 
 @dataclass(frozen=True)
 class JobState:
-    """The planned job at a moment: an attempt made then or `attempted` earlier, a stored
-    answer, a lease ending `lease` after the moment, available only after the UTC day, its claims,
-    the account's key recorded as rejected, a saved schedule taking effect after its slot, carried
-    to the provider day after its slot, another job of its slot's UTC day sent."""
-
     status: str
     last_error: str = ""
     attempt: str | None = None
