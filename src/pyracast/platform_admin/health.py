@@ -74,6 +74,13 @@ PRESENTATION: Mapping[str, Presentation] = {
         "review",
         recent=False,
     ),
+    "weather_unreadable": Presentation(
+        gettext_lazy("Weather data unreadable"),
+        gettext_lazy("The weather service sent data that could not be read."),
+        PLANTS,
+        "review",
+        recent=False,
+    ),
     "weather_grid_cell_changed": Presentation(
         gettext_lazy("Weather grid cell or height changed"),
         gettext_lazy(

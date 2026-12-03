@@ -13,6 +13,7 @@ COUNTERS = [
     ("invalid_reminder_recipients", "action", "plants"),
     ("tomorrow_missing", "action", "plants"),
     ("morning_weather_late", "review", "plants"),
+    ("weather_unreadable", "review", "plants"),
     ("weather_grid_cell_changed", "review", "plants"),
     ("unvalidated_provider_credentials", "action", "plants"),
     ("blocked_provider_credentials", "action", "plants"),
@@ -150,6 +151,7 @@ def test_summary_orders_action_then_delay_then_review_in_presentation_order() ->
         healthy_report(
             tomorrow_missing=1,
             morning_weather_late=1,
+            weather_unreadable=1,
             weather_grid_cell_changed=1,
             provider_cooldowns=1,
             overdue_notifications=1,
@@ -161,5 +163,6 @@ def test_summary_orders_action_then_delay_then_review_in_presentation_order() ->
         "overdue_notifications",
         "provider_cooldowns",
         "morning_weather_late",
+        "weather_unreadable",
         "weather_grid_cell_changed",
     ]

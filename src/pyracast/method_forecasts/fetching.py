@@ -44,6 +44,7 @@ class RunOutcome(StrEnum):
 
 COMPLETE = (RunOutcome.COMPLETE, RunOutcome.HELD)
 SETTLED = (*COMPLETE, RunOutcome.PERMANENT_GAP)
+LATE = (RunOutcome.REFUSED, RunOutcome.PARTIAL, RunOutcome.EMPTY)
 SCHEMA_OUTCOMES = {
     "provider_run_empty": RunOutcome.EMPTY,
     "invalid_provider_schema": RunOutcome.INVALID,
