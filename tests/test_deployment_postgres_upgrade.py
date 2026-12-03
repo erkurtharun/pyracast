@@ -1,3 +1,4 @@
+import hashlib
 import json
 import os
 import shutil
@@ -18,6 +19,7 @@ from deploy import postgres_upgrade as upgrade
 COUNTS = {"django_migrations": 10, "plants_plant": 4}
 IMAGE = "postgres@sha256:new"
 OLD_IMAGE = "postgres@sha256:old"
+BLOCK_FINGERPRINT = hashlib.sha256(b"").hexdigest()
 
 
 def create_cluster(root: Path, directory: int, version: int | None = None) -> Path:
@@ -28,7 +30,7 @@ def create_cluster(root: Path, directory: int, version: int | None = None) -> Pa
 
 
 def checkpoint(root: Path, value: str) -> None:
-    (root / cutover.WRITE_STATE).write_text(value)
+    (root / cutover.WRITE_STATE).write_text(f"{value} {BLOCK_FINGERPRINT}")
 
 
 @pytest.mark.parametrize(
@@ -41,7 +43,7 @@ def checkpoint(root: Path, value: str) -> None:
         (True, False, "preparing", 18, True, 19, "retry-upgrade"),
         (True, True, "preparing", 18, True, 19, "retry-upgrade"),
         (True, True, "accepted", 18, True, 19, "resume-19"),
-        (True, True, "accepted", 19, True, 19, "same"),
+        (True, True, "accepted", 19, True, 19, "resume-19"),
         (True, True, "accepted", 19, False, 19, "same"),
         (True, False, "", 18, False, 18, "same"),
         (True, False, "accepted", 18, True, 18, "!cannot replace"),
@@ -70,11 +72,12 @@ def test_cutover_plan(
         create_cluster(tmp_path, 19)
     if state:
         checkpoint(tmp_path, state)
+    block = BLOCK_FINGERPRINT if blocked else ""
     if outcome.startswith("!"):
         with pytest.raises(ValueError, match=outcome[1:]):
-            cutover.plan(tmp_path, target, previous, blocked)
+            cutover.plan(tmp_path, target, previous, block)
     else:
-        assert cutover.plan(tmp_path, target, previous, blocked) == outcome
+        assert cutover.plan(tmp_path, target, previous, block) == outcome
 
 
 @pytest.mark.parametrize("location", ["PG_VERSION", "data/PG_VERSION", "19/docker/PG_VERSION"])
@@ -83,7 +86,7 @@ def test_unknown_data_layout_is_never_initialized(tmp_path: Path, location: str)
     marker.parent.mkdir(parents=True, exist_ok=True)
     marker.write_text("16")
     with pytest.raises(ValueError, match=r"legacy directory layout|do not match"):
-        cutover.plan(tmp_path, 19, None, False)
+        cutover.plan(tmp_path, 19, None, "")
 
 
 @pytest.mark.parametrize("error", ["", "interrupted", "wrong version"])
@@ -273,25 +276,33 @@ def test_retries_do_not_inherit_postgresql_18_recovery(
     assert capsys.readouterr().out.strip() == "upgrade"
     host.RELEASE_BLOCKED.touch()
     cutover.run("begin", release, IMAGE, previous)
-    assert cutover.write_state(data) == "preparing"
+    assert cutover.read_checkpoint(data) == ("preparing", BLOCK_FINGERPRINT)
     create_cluster(data, 19)
     cutover.run("plan", release, IMAGE, previous)
     assert capsys.readouterr().out.strip() == "retry-upgrade"
     monkeypatch.setattr(cutover, "server_major", lambda query: 19)
+    monkeypatch.setattr(reset_database, "capture", lambda command, *, timeout: "")
     cutover.run("accept", release, IMAGE, previous)
-    assert cutover.write_state(data) == "accepted"
+    assert cutover.read_checkpoint(data) == ("accepted", BLOCK_FINGERPRINT)
     with pytest.raises(ValueError, match="unpublished PostgreSQL 19 upgrade"):
         cutover.run("move-aside", release, IMAGE, previous)
     cutover.run("plan", release, IMAGE, previous)
     assert capsys.readouterr().out.strip() == "resume-19"
     cutover.run("plan", release, IMAGE, release)
+    assert capsys.readouterr().out.strip() == "resume-19"
+    host.RELEASE_BLOCKED.write_text("a later maintenance")
+    cutover.run("plan", release, IMAGE, release)
     assert capsys.readouterr().out.strip() == "same"
+    with pytest.raises(ValueError, match="matching maintenance block"):
+        cutover.run("plan", release, IMAGE, previous)
     host.RELEASE_BLOCKED.unlink()
     cutover.run("plan", release, IMAGE, release)
     assert capsys.readouterr().out.strip() == "same"
 
 
-@pytest.mark.parametrize("services", ["api\npostgres\n", "dispatcher\n", "postgres\n", ""])
+@pytest.mark.parametrize(
+    "services", ["api\npostgres\n", "dispatcher\n", "unexpected\n", "postgres\n", ""]
+)
 def test_only_an_unpublished_cluster_can_be_moved_aside_with_writers_stopped(
     local_deployment: tuple[Path, Path, Path], monkeypatch: pytest.MonkeyPatch, services: str
 ) -> None:
@@ -310,7 +321,7 @@ def test_only_an_unpublished_cluster_can_be_moved_aside_with_writers_stopped(
         return services if "--services" in command else ""
 
     monkeypatch.setattr(reset_database, "capture", capture)
-    if services.startswith(("api", "dispatcher")):
+    if services.startswith(("api", "dispatcher", "unexpected")):
         with pytest.raises(ValueError, match="stopped writers"):
             cutover.move_aside(release, data)
         assert (data / "19").is_dir()
@@ -519,7 +530,10 @@ def test_staged_18_data_can_never_be_reused_as_the_19_service(
     assert (data / "19/docker/PG_VERSION").read_text() == "18"
     checkpoint(data, "corrupt")
     with pytest.raises(ValueError, match="checkpoint is invalid"):
-        cutover.write_state(data)
+        cutover.read_checkpoint(data)
+    (data / cutover.WRITE_STATE).write_text("preparing")
+    with pytest.raises(ValueError, match="checkpoint is invalid"):
+        cutover.read_checkpoint(data)
 
 
 def test_main_requires_the_held_release_lock_and_handles_expected_failures(
@@ -559,7 +573,7 @@ def test_data_directory_and_its_checkpoint_must_not_follow_symbolic_links(
     with pytest.raises(ValueError, match="Unexpected symlink"):
         upgrade.cluster_version(tmp_path / "18")
     with pytest.raises(ValueError, match="checkpoint is a symlink"):
-        cutover.write_state(tmp_path)
+        cutover.read_checkpoint(tmp_path)
 
 
 def test_terminal_publish_flushes_the_parent_directory(
@@ -586,3 +600,18 @@ def test_fresh_plan_ignores_an_unrelated_recovery_file(
     (host.RECOVERY_STATE / "session.json").touch()
     cutover.run("plan", release, IMAGE, None)
     assert capsys.readouterr().out.strip() == "same"
+
+
+def test_a_foreign_maintenance_cannot_retry_or_roll_back_an_unpublished_cluster(
+    local_deployment: tuple[Path, Path, Path],
+) -> None:
+    release, previous, data = local_deployment
+    create_cluster(data, 18)
+    create_cluster(data, 19)
+    checkpoint(data, "preparing")
+    host.RELEASE_BLOCKED.write_text("an unrelated maintenance")
+    with pytest.raises(ValueError, match="existing maintenance"):
+        cutover.run("plan", release, IMAGE, previous)
+    with pytest.raises(ValueError, match="no unpublished PostgreSQL"):
+        cutover.move_aside(release, data)
+    assert (data / "19").exists()

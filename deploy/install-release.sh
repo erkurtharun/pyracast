@@ -106,6 +106,49 @@ stop_application() {
     "${compose[@]}" stop -t 100 gateway maintenance api web || stopped=0
   fi
 }
+
+prepare_retry() {
+  # A reboot clears the previous release's Compose environment files.
+  if [[ -n $previous && $previous != "$release" ]]; then
+    python3 "$previous/deploy/runtime_secrets.py" /etc/pyracast/host.json
+  fi
+  begin_maintenance
+  stopped=1
+  noticed=1
+  notice=1
+  stop_application
+  (( stopped == 1 && noticed == 1 ))
+  postgres_release ensure-stopped
+}
+finish_maintenance() {
+  rm -f /var/lib/pyracast/release-blocked
+  sync -f /var/lib/pyracast
+  systemctl start pyracast.service
+  python3 "$release/deploy/release_record.py" /etc/pyracast/host.json end \
+    || echo 'WARNING: the pre-release archives and the session in /var/lib/pyracast/reset were not removed; see the line above.' >&2
+}
+finish_promoted_upgrade() {
+  site_address=$(sed -n 's/^SITE_ADDRESS=//p' "$release/deploy/release.env")
+  compose=("${old[@]}")
+  bash "$release/deploy/install-units.sh" verify "$release"
+  python3 "$release/deploy/runtime_secrets.py" /etc/pyracast/host.json
+  python3 "$release/deploy/runtime_secrets.py" /etc/pyracast/host.json --migration "$migration"
+  prepare_retry
+  "${compose[@]}" up -d --wait --wait-timeout 180 postgres
+  postgres_release verify
+  python3 "$release/deploy/bootstrap_database.py" converge "$release" "$secrets"
+  switch_runtime
+  switched=1
+  "${compose[@]}" run --rm --no-deps migrate pyracast check_secrets
+  rm -f "$secrets/migration.env"
+  "${compose[@]}" up -d --wait --wait-timeout 180
+  ready "$release"
+  edge_answers
+  bash "$release/deploy/install-units.sh" install "$release"
+  promoted=1
+  finish_maintenance
+  echo "Release $revision is healthy."
+}
 cleanup() {
   result=$?
   trap - EXIT
@@ -184,7 +227,16 @@ trap cleanup EXIT
 references=$(printf '%s\n' "$backend" "$web" "$gateway" "$postgres" "$rabbitmq" | sha256sum)
 release="/opt/pyracast/releases/$revision-${references:0:12}"
 if [[ $previous == "$release" ]]; then
-  refuse "Release $revision with these images is already live; nothing was changed."
+  if (( blocked_before == 0 )); then
+    refuse "Release $revision with these images is already live; nothing was changed."
+  fi
+  postgres_plan=$(postgres_release plan)
+  if [[ $postgres_plan != resume-19 ]]; then
+    refuse "Release $revision with these images is already live; nothing was changed."
+  fi
+  secrets="/run/pyracast/releases/${release##*/}"
+  finish_promoted_upgrade
+  exit 0
 fi
 secrets="/run/pyracast/releases/${release##*/}"
 mkdir -p "$release"
@@ -226,19 +278,12 @@ wait_for_database() {
     sleep 5
   done
 }
-if [[ $postgres_plan == retry-upgrade || $postgres_plan == resume-19 ]]; then
-  # A reboot clears the previous release's Compose environment files.
-  python3 "$previous/deploy/runtime_secrets.py" /etc/pyracast/host.json
-fi
+if [[ $postgres_plan == retry-upgrade || $postgres_plan == resume-19 ]]; then prepare_retry; fi
 if [[ $postgres_plan == retry-upgrade ]]; then
-  begin_maintenance
-  postgres_release ensure-stopped
   postgres_release move-aside
   "${old[@]}" up -d --wait --wait-timeout 180 postgres
   postgres_plan=upgrade
 elif [[ $postgres_plan == resume-19 ]]; then
-  begin_maintenance
-  postgres_release ensure-stopped
   "${compose[@]}" up -d --wait --wait-timeout 180 postgres
   postgres_release verify
   switch_runtime
@@ -323,11 +368,7 @@ promoted=1
 sync -f /opt/pyracast
 # The marker keeps the old units from starting until the new ones match the promoted scripts.
 bash "$release/deploy/install-units.sh" install "$release"
-rm -f /var/lib/pyracast/release-blocked
-sync -f /var/lib/pyracast
-systemctl start pyracast.service
-python3 "$release/deploy/release_record.py" /etc/pyracast/host.json end \
-  || echo 'WARNING: the pre-release archives and the session in /var/lib/pyracast/reset were not removed; see the line above.' >&2
+finish_maintenance
 if python3 "$release/deploy/release_state.py" record "$release" ${previous:+"$previous"}; then
   python3 "$release/deploy/release_state.py" prune || echo "WARNING: some old releases or images were not removed; see the lines above." >&2
 else

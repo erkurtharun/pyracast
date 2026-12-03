@@ -627,7 +627,8 @@ directory and the verified off-host pre-release archive are kept separately from
 restore session. Before that checkpoint says `accepted`, fix the failure and retry the release;
 the installer can return to the retained PostgreSQL 18 cluster before allowing new writes.
 Once it says `accepted`, the PostgreSQL 19 cluster may contain accepted writes: retry a
-PostgreSQL 19 release and follow the major-upgrade procedure. Do not use the old release's
+PostgreSQL 19 release in the Release workflow. Retry the same verified release if it already
+moved `current` but stopped before clearing its maintenance marker. Do not use the old release's
 `abort` or restore the PostgreSQL 18 archive as live data after that point.
 
 For an ordinary same-major release:
