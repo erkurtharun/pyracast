@@ -284,6 +284,12 @@ case "$*" in
   *'FROM pg_roles WHERE rolname IN'*) printf '2\n' ;;
 esac
 SH
+cat >/mock-bin/sync <<'SH'
+#!/bin/bash
+printf 'sync %s\n' "$*" >>/calls
+if [[ $MODE == pg19-resume-sync-fails && "$*" == '-f /opt/pyracast' ]]; then exit 64; fi
+exec /usr/bin/sync "$@"
+SH
 chmod 755 /mock-bin/*
 export PATH=/mock-bin:$PATH
 revision=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
@@ -468,7 +474,7 @@ began = datetime.datetime.fromisoformat(record['started_at'])
 assert began.utcoffset() == datetime.timedelta(0), record
 PY
 }
-for MODE in pg19-success pg19-stage-fails pg19-write-fails pg19-retry pg19-resume-promoted pg19-resume-same pg19-foreign-marker preflight deploy-check plan secrets units-invalid metadata check-secrets image public-broker live-artifact redeploy-preflight drain backup support-postgres support-rabbit resume-failed resume-unready stop-failed switch maintenance-backup migration legacy-migration health tls response success prune first-success redeploy final-start first-backup killed-backup killed lock-wait lock-timeout maintenance-success maintenance-migration maintenance-replaced maintenance-prepared maintenance-record-invalid record-invalid retry-migration retry-backup recovered cancelled origin-pull origin-pull-edge origin-pull-challenge first-origin-pull first-origin-pull-edge; do
+for MODE in pg19-success pg19-stage-fails pg19-write-fails pg19-retry pg19-resume-promoted pg19-resume-same pg19-resume-sync-fails pg19-foreign-marker preflight deploy-check plan secrets units-invalid metadata check-secrets image public-broker live-artifact redeploy-preflight drain backup support-postgres support-rabbit resume-failed resume-unready stop-failed switch maintenance-backup migration legacy-migration health tls response success prune first-success redeploy final-start first-backup killed-backup killed lock-wait lock-timeout maintenance-success maintenance-migration maintenance-replaced maintenance-prepared maintenance-record-invalid record-invalid retry-migration retry-backup recovered cancelled origin-pull origin-pull-edge origin-pull-challenge first-origin-pull first-origin-pull-edge; do
   export MODE RUN=1
   cp /host.json /etc/pyracast/host.json
   if [[ $MODE == *origin-pull* ]]; then
@@ -506,7 +512,7 @@ PY
   case "$MODE" in
     first-*) live= ;;
     redeploy*|pg19-resume-promoted) live=$previous_build ;;
-    live-artifact|pg19-resume-same|pg19-foreign-marker) live=$new_release ;;
+    live-artifact|pg19-resume-same|pg19-resume-sync-fails|pg19-foreign-marker) live=$new_release ;;
   esac
   export RELEASE_SECRETS=/run/pyracast/releases/${new_release##*/}
   export PREVIOUS_SECRETS=/run/pyracast/releases/${live##*/}
@@ -559,7 +565,7 @@ PY
       rm -f /app-running
       touch /pg19-accepted
     fi
-    if [[ $MODE == pg19-resume-same || $MODE == pg19-foreign-marker ]]; then
+    if [[ $MODE == pg19-resume-same || $MODE == pg19-resume-sync-fails || $MODE == pg19-foreign-marker ]]; then
       cp -a /fixture/deploy/. "$live/deploy/"
     fi
   fi
@@ -588,6 +594,13 @@ PY
       else
         grep -Fq 'release_record.py /etc/pyracast/host.json record' /calls
       fi
+      continue
+      ;;
+    pg19-resume-sync-fails)
+      [[ "$result" == 64 && "$(readlink /opt/pyracast/current)" == "$new_release" ]]
+      [[ -e /pg19-accepted && -e /var/lib/pyracast/release-blocked && ! -e /app-running ]]
+      grep -Fqx 'sync -f /opt/pyracast' /calls
+      absent 'systemctl start pyracast.service'
       continue
       ;;
     pg19-foreign-marker)
