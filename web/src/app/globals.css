@@ -992,6 +992,55 @@ fieldset {
 .comparison-hourly-metrics {
     margin-bottom: var(--space-4);
 }
+.comparison-error-rate {
+    position: relative;
+}
+.comparison-error-rate > span {
+    padding-inline-end: var(--space-5);
+}
+.comparison-error-rate-help {
+    anchor-name: --forecast-error-rate-help;
+    position: absolute;
+    inset-block-start: var(--space-2-5);
+    inset-inline-end: var(--space-2);
+    display: grid;
+    place-items: center;
+    inline-size: 44px;
+    block-size: 44px;
+    border: 0;
+    border-radius: var(--radius);
+    background: transparent;
+    color: var(--teal-753);
+    cursor: pointer;
+}
+.comparison-error-rate-help > span {
+    display: grid;
+    place-items: center;
+    inline-size: 16px;
+    block-size: 16px;
+    border: 1px solid currentColor;
+    border-radius: 50%;
+    font-size: 11px;
+    font-weight: 650;
+    line-height: 1;
+}
+.comparison-error-rate-description {
+    inline-size: min(16rem, calc(100vw - 2 * var(--space-4)));
+    padding: var(--space-3);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: var(--white);
+    box-shadow: var(--shadow);
+}
+@supports (position-area: block-end span-all) {
+    .comparison-error-rate-description {
+        position-anchor: --forecast-error-rate-help;
+        position-area: block-end span-all;
+        position-try-fallbacks: flip-block;
+        inset: auto;
+        margin: 0;
+    }
+}
 @media (width >= 1000px) {
     .comparison-metrics {
         grid-template-columns: repeat(4, minmax(0, 1fr));

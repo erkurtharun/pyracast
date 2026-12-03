@@ -1,6 +1,6 @@
 "use client";
 import { useTranslations } from "next-intl";
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useId, useRef, useState } from "react";
 import type { PlantScope } from "@/lib/api";
 import { useApiQuery, type Loaded } from "@/lib/api/query";
 import { plantDay } from "@/lib/format/time";
@@ -157,15 +157,7 @@ function PerformanceResults({
         ? data.daily_energy_difference_ratio
         : undefined;
     const ratioStat = ratio !== undefined && (
-        <Stat
-            label={t("relative_energy_difference")}
-            value={energyDifferencePercent(ratio, format.percent)}
-            note={
-                ratio === null
-                    ? t("relative_energy_difference_zero")
-                    : undefined
-            }
-        />
+        <ForecastErrorRate ratio={ratio} />
     );
     const energy = (value: number | null | undefined) =>
         format.rounded(value, "MWh");
@@ -274,16 +266,6 @@ function PerformanceResults({
                                 />
                             </div>
                         )}
-                        {typeof ratio === "number" && (
-                            <details>
-                                <summary>
-                                    {t("relative_energy_difference_help")}
-                                </summary>
-                                <p className="fine">
-                                    {t("relative_energy_difference_formula")}
-                                </p>
-                            </details>
-                        )}
                         {data.matched_days === 0 && (
                             <Notice>
                                 {t(
@@ -352,6 +334,40 @@ function PerformanceResults({
                 )}
             </Resource>
         </>
+    );
+}
+
+function ForecastErrorRate({ ratio }: { ratio: number | null }) {
+    const t = useTranslations("ForecastPerformance");
+    const format = useFormat();
+    const descriptionId = useId();
+    const [expanded, setExpanded] = useState(false);
+    return (
+        <div className="stat comparison-error-rate">
+            <span>{t("forecast_error_rate")}</span>
+            <strong>{energyDifferencePercent(ratio, format.percent)}</strong>
+            <button
+                type="button"
+                className="comparison-error-rate-help"
+                aria-label={t("forecast_error_rate_help")}
+                aria-describedby={expanded ? descriptionId : undefined}
+                popoverTarget={descriptionId}
+            >
+                <span aria-hidden="true">i</span>
+            </button>
+            <p
+                className="fine comparison-error-rate-description"
+                id={descriptionId}
+                popover="auto"
+                onToggle={(event) => setExpanded(event.newState === "open")}
+            >
+                {t(
+                    ratio === null
+                        ? "forecast_error_rate_zero"
+                        : "forecast_error_rate_formula",
+                )}
+            </p>
+        </div>
     );
 }
 

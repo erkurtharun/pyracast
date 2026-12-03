@@ -518,7 +518,7 @@ come from live issues and eligible past-day estimates at 60 minutes, before outa
 Automatic selects the latest eligible day-ahead issue, with the newest offered issue as a
 fallback. Days before the first eligible live issue use the newest eligible past-day estimate
 for their date. A selected update time uses only an eligible forecast at that time. Days with
-both values contribute to daily MAE, signed bias and relative energy difference.
+both values contribute to daily MAE, signed bias and the forecast error rate.
 
 For each matched day, let A be actual energy and F forecast energy in MWh. The displayed
 percentage is `100 × Σ|F − A| / Σmax(A, F)`. Taking absolute differences before adding them

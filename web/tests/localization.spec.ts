@@ -528,12 +528,6 @@ test("a count in a sentence is grouped as the language groups numbers", () => {
             "Satır 1.284 ile satır 2.391 aynı saati kapsıyor. Birini kaldırın veya saatini düzeltin.",
         ],
         [
-            "ForecastPerformance.daily_comparison",
-            count,
-            "Days compared (1,284)",
-            "Karşılaştırılan günler (1.284)",
-        ],
-        [
             "ForecastPerformance.unavailable_dates",
             count,
             "Days not compared (1,284)",

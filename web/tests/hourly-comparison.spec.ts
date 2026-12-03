@@ -505,11 +505,19 @@ for (const language of ["en", "tr"] as const) {
         await page.setViewportSize({ width: 390, height: 844 });
         await mockHourlyComparison(page, language, "viewer");
         await page.goto(address);
+        await expect(
+            page.locator(".stat").filter({ hasText: words.compared }),
+        ).toContainText("3");
+        await expect(
+            page
+                .locator("summary")
+                .getByText(words.dailyOverview, { exact: true }),
+        ).toBeVisible();
         await page
             .locator("summary")
             .getByText(words.hourly, { exact: true })
             .click();
-        for (const summary of [words.hourly, `${words.compared} (3)`]) {
+        for (const summary of [words.hourly, words.dailyOverview]) {
             const table = page
                 .locator("details", {
                     has: page.locator("summary", { hasText: summary }),

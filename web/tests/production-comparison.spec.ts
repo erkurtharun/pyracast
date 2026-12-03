@@ -64,7 +64,7 @@ test("comparison keeps the published forecast beside actual production", async (
         2,
     );
     await expect(
-        comparison.getByText("Relative energy difference", { exact: true }),
+        comparison.getByText("Forecast error rate", { exact: true }),
     ).toHaveCount(0);
     await expect(
         comparison.getByText("Absolute error as % of production", {
@@ -126,67 +126,87 @@ test("comparison keeps the published forecast beside actual production", async (
     );
 });
 
-for (const { actual, forecast, ratio, shown } of [
-    { actual: 10, forecast: 15, ratio: 1 / 3, shown: "%33,3" },
-    { actual: 10, forecast: 9.995, ratio: 0.0005, shown: "<%0,1" },
-    { actual: 10, forecast: 10, ratio: 0, shown: "%0" },
-    { actual: 0.005, forecast: 10, ratio: 0.9995, shown: ">%99,9" },
-    { actual: 0, forecast: 10, ratio: 1, shown: "%100" },
-    { actual: 0, forecast: 0, ratio: null, shown: "—" },
-]) {
-    test(`the Turkish single-day comparison shows ${shown}`, async ({
-        page,
-    }) => {
-        const date = "2026-11-11";
-        await page.clock.setFixedTime(new Date("2026-11-12T12:00:00Z"));
-        await page.setViewportSize({ width: 320, height: 844 });
-        await mockApi(page);
-        await page.route("**/api/session/", (route) =>
-            route.fulfill({
-                json: { ...sessionIdentity(firstAccount), language: "tr" },
-            }),
-        );
-        await page.route("**/plants/21/performance/**", (route) =>
-            route.fulfill({
-                json: answer("PerformanceOutput", {
-                    ...methodComparison(),
-                    start_date: date,
-                    end_date: date,
-                    requested_days: 1,
-                    matched_days: 1,
-                    daily_energy_difference_ratio: ratio,
-                    days: [
-                        {
-                            date,
-                            status: "matched",
-                            measured_energy_mwh: actual,
-                            predicted_energy_mwh: forecast,
-                            error_mwh: forecast - actual,
-                            hours: [],
-                        },
-                    ],
+test.describe("forecast error rate on a touch device", () => {
+    test.use({ hasTouch: true });
+    for (const { actual, forecast, ratio, shown } of [
+        { actual: 10, forecast: 15, ratio: 1 / 3, shown: "%33,3" },
+        { actual: 10, forecast: 9.995, ratio: 0.0005, shown: "<%0,1" },
+        { actual: 10, forecast: 10, ratio: 0, shown: "%0" },
+        { actual: 0.005, forecast: 10, ratio: 0.9995, shown: ">%99,9" },
+        { actual: 0, forecast: 10, ratio: 1, shown: "%100" },
+        { actual: 0, forecast: 0, ratio: null, shown: "—" },
+    ]) {
+        test(`the Turkish single-day comparison shows ${shown}`, async ({
+            page,
+        }) => {
+            const date = "2026-11-11";
+            await page.clock.setFixedTime(new Date("2026-11-12T12:00:00Z"));
+            await page.setViewportSize({ width: 320, height: 844 });
+            await mockApi(page);
+            await page.route("**/api/session/", (route) =>
+                route.fulfill({
+                    json: { ...sessionIdentity(firstAccount), language: "tr" },
                 }),
-            }),
-        );
-        await page.goto(`${plantPath}/production/?view=comparison`);
-        await expect(
-            page
-                .locator(".stat")
-                .filter({ hasText: "Göreli enerji farkı" })
-                .locator("strong"),
-        ).toHaveText(shown);
-        if (ratio === null)
+            );
+            await page.route("**/plants/21/performance/**", (route) =>
+                route.fulfill({
+                    json: answer("PerformanceOutput", {
+                        ...methodComparison(),
+                        start_date: date,
+                        end_date: date,
+                        requested_days: 1,
+                        matched_days: 1,
+                        daily_energy_difference_ratio: ratio,
+                        days: [
+                            {
+                                date,
+                                status: "matched",
+                                measured_energy_mwh: actual,
+                                predicted_energy_mwh: forecast,
+                                error_mwh: forecast - actual,
+                                hours: [],
+                            },
+                        ],
+                    }),
+                }),
+            );
+            await page.goto(`${plantPath}/production/?view=comparison`);
             await expect(
-                page.getByText(
-                    "Karşılaştırılan tüm günlerde gerçekleşen üretim ve tahmin sıfır.",
-                    { exact: true },
-                ),
-            ).toBeVisible();
-        expect(
-            await page.evaluate(() => document.documentElement.scrollWidth),
-        ).toBeLessThanOrEqual(320);
-    });
-}
+                page
+                    .locator(".stat")
+                    .filter({ hasText: "Tahmin hata oranı" })
+                    .locator("strong"),
+            ).toHaveText(shown);
+            const help = page.getByRole("button", {
+                name: "Tahmin hata oranı nasıl hesaplanır?",
+            });
+            const card = page.locator(".comparison-error-rate");
+            const description = page.getByText(
+                ratio === null
+                    ? "Karşılaştırılan tüm günlerde gerçekleşen üretim ve tahmin sıfır."
+                    : "Karşılaştırılan günlerdeki mutlak farkların toplamını, her gün için tahmin ile gerçekleşen üretimden büyük olan değerlerin toplamına böleriz.",
+                { exact: true },
+            );
+            await expect(description).toBeHidden();
+            const cardPosition = (await card.boundingBox())!;
+            await help.tap();
+            await expect(description).toBeVisible();
+            expect(await card.boundingBox()).toMatchObject({
+                width: cardPosition.width,
+                height: cardPosition.height,
+            });
+            const popup = (await description.boundingBox())!;
+            expect(popup.width).toBeGreaterThan(cardPosition.width);
+            expect(popup.x).toBeGreaterThanOrEqual(0);
+            expect(popup.x + popup.width).toBeLessThanOrEqual(320);
+            expect(
+                await page.evaluate(() => document.documentElement.scrollWidth),
+            ).toBeLessThanOrEqual(320);
+            await help.tap();
+            await expect(description).toBeHidden();
+        });
+    }
+});
 
 test("the quick periods end yesterday in the plant's time zone", async ({
     page,
@@ -224,12 +244,16 @@ test("the quick periods end yesterday in the plant's time zone", async ({
     await expect(
         comparison.getByRole("status").filter({ hasText: "12 Nov 2026" }),
     ).toBeVisible();
-    await expect(comparison.locator(".stat")).toHaveText([
+    await expect(
+        comparison.locator(".stat:not(.comparison-error-rate)"),
+    ).toHaveText([
         "Actual production10.00 MWh",
         "Forecast12.00 MWh",
         "Forecast − actual+2.00 MWh",
-        "Relative energy difference16.7%",
     ]);
+    await expect(
+        comparison.locator(".comparison-error-rate strong"),
+    ).toHaveText("16.7%");
     expect(requests).toEqual([""]);
     await expect(comparison.getByLabel("Start date")).toHaveCount(0);
     await range.focus();
@@ -501,22 +525,24 @@ test("available forecast days appear without empty grid rows", async ({
     );
     await expect(comparison.getByRole("row")).toHaveCount(9);
     await expect(
-        comparison
-            .locator(".stat")
-            .filter({ hasText: "Relative energy difference" }),
+        comparison.locator(".stat").filter({ hasText: "Forecast error rate" }),
     ).toContainText("16.7%");
-    await comparison
-        .locator("summary")
-        .getByText("How relative energy difference is calculated", {
-            exact: true,
-        })
-        .press("Enter");
-    await expect(
-        comparison.getByText(
-            "For the days compared, divide the sum of absolute differences by the sum of each day’s larger value (actual or forecast).",
-            { exact: true },
-        ),
-    ).toBeVisible();
+    const help = comparison.getByRole("button", {
+        name: "How is the forecast error rate calculated?",
+    });
+    const description = comparison.getByText(
+        "For the days compared, divide the total absolute difference by the sum of each day’s larger value (actual or forecast).",
+        { exact: true },
+    );
+    await expect(description).toBeHidden();
+    await help.press("Enter");
+    await expect(description).toBeVisible();
+    await expect(help).toHaveAccessibleDescription(
+        await description.innerText(),
+    );
+    await help.press("Escape");
+    await expect(description).toBeHidden();
+    await expect(help).toBeFocused();
     await expect(comparison.locator(".stat")).toHaveCount(4);
     await expect(comparison.getByText(/Days not compared/)).toHaveText([
         "Days not compared (22)",
