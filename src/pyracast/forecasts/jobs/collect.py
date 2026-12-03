@@ -40,7 +40,6 @@ from pyracast.forecasts.quota import (
     HistoryWindowClosedError,
     QuotaExceededError,
     RequestDeferredError,
-    ScheduleDisabledError,
     record_provider_failure,
     reserve_request,
 )
@@ -116,8 +115,6 @@ def _refusal(error: QuotaExceededError, now: datetime) -> Failure:
         return Failure(CollectionJobError.HISTORY_BUDGET_RESERVED, RetryKind.PROVIDER_DAY)
     if isinstance(error, AccountUnavailableError):
         return Failure(CollectionJobError.ACCOUNT_UNAVAILABLE, RetryKind.PROVIDER_DAY)
-    if isinstance(error, ScheduleDisabledError):
-        return Failure(CollectionJobError.SCHEDULE_DISABLED, RetryKind.SKIPPED)
     if isinstance(error, BindingDayExhaustedError):
         return Failure(CollectionJobError.QUOTA_EXHAUSTED, RetryKind.SKIPPED)
     return Failure(CollectionJobError.QUOTA_EXHAUSTED, RetryKind.PROVIDER_DAY)

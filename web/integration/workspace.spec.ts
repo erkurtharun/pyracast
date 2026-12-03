@@ -43,7 +43,7 @@ test("a customer manages one plant site through the real API", async ({
     const forbidden = await page.evaluate(
         async ({ tenant, region }) => {
             const response = await fetch(
-                `/api/tenants/${tenant}/regions/${region}/collection-schedule/`,
+                `/api/tenants/${tenant}/regions/${region}/reminders/`,
                 {
                     credentials: "same-origin",
                     cache: "no-store",
@@ -467,19 +467,6 @@ test("a customer manages one plant site through the real API", async ({
     await expect(firstHour).toContainText("1.25");
 
     await page.getByRole("button", { name: "Settings", exact: true }).click();
-    await page
-        .getByRole("button", { name: "Forecast update times", exact: true })
-        .click();
-    await page.getByLabel("Update time 1", { exact: true }).fill("09:00");
-    await page.getByRole("button", { name: "Add time" }).click();
-    await page.getByLabel("Update time 2", { exact: true }).fill("16:00");
-    await page.getByRole("button", { name: "Save", exact: true }).click();
-    await expect(page.getByLabel("Update time 1", { exact: true })).toHaveValue(
-        "09:00",
-    );
-    await expect(page.getByLabel("Update time 2", { exact: true })).toHaveValue(
-        "16:00",
-    );
     await page
         .getByRole("button", { name: "Forecast email", exact: true })
         .click();

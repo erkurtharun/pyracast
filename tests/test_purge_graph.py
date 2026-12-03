@@ -10,7 +10,7 @@ from django.db import connection, models
 from django.db.models import QuerySet
 
 from pyracast import trash
-from pyracast.method_forecasts.models import MethodSlotJob, RetrospectiveRequest
+from pyracast.method_forecasts.models import MethodCheck, MethodSlotJob, RetrospectiveRequest
 from pyracast.notifications.models import RecipientRole
 from pyracast.notifications.scheduler import enqueue_due
 from pyracast.plants.models import MethodIssue, Plant, PlantMethodFacts
@@ -49,7 +49,6 @@ FOREIGN_KEYS = {
     ("connections.SiteBinding", "region"): ORDERED,
     ("forecasts.CollectionJob", "binding"): ORDERED,
     ("forecasts.CollectionJob", "reference_import"): ORDERED,
-    ("forecasts.CollectionSchedule", "region"): ORDERED,
     ("forecasts.ForecastResult", "snapshot"): ORDERED,
     ("forecasts.ForecastSnapshot", "binding"): ORDERED,
     ("forecasts.ForecastSnapshot", "job"): ORDERED,
@@ -70,6 +69,7 @@ FOREIGN_KEYS = {
     ("metering.EpiasSnapshot", "configuration"): ORDERED,
     ("metering.EpiasSnapshot", "connection"): ORDERED,
     ("metering.EpiasSnapshot", "job"): ORDERED,
+    ("method_forecasts.MethodCheck", "job"): ORDERED,
     ("method_forecasts.MethodSlotJob", "plant"): ORDERED,
     ("method_forecasts.RetrospectiveRequest", "facts"): ORDERED,
     ("method_forecasts.RetrospectiveRequest", "plant"): ORDERED,
@@ -227,12 +227,23 @@ def test_every_purge_statement_keeps_the_stated_references_consistent(
     )
     unit = retrospective.units.create(target_date=NOW.date(), slot_at=previous, available_at=NOW)
     job = pending_slot(plant, NOW)
+    check = MethodCheck.objects.create(
+        job=job,
+        check_at=NOW,
+        started_at=NOW,
+        finished_at=NOW,
+        runs=[],
+        issued=[],
+        late_days=[],
+        meter_day_complete=False,
+    )
     issue = MethodIssue.objects.create(
         plant=plant,
         configuration_id=plant.current_configuration_id,
         facts=facts,
         version=VERSION,
         slot_at=NOW,
+        reference_at=NOW,
         issued_at=NOW,
         mode="paid",
         status="too_few_members",
@@ -265,6 +276,7 @@ def test_every_purge_statement_keeps_the_stated_references_consistent(
 
     assert trash.purge_expired(NOW + RETENTION) == {"regions": 1, "plants": 1}
     assert not MethodIssue.objects.filter(pk=issue.pk).exists()
+    assert not MethodCheck.objects.filter(pk=check.pk).exists()
     assert not MethodSlotJob.objects.filter(pk=job.pk).exists()
     assert not type(unit).objects.filter(pk=unit.pk).exists()
     assert not RetrospectiveRequest.objects.filter(pk=retrospective.pk).exists()

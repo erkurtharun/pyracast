@@ -70,6 +70,7 @@ def test_storage_enforces_the_issue_origin(
         version=live.version,
         target_date=live.target_date,
         slot_at=live.slot_at + timedelta(minutes=1),
+        reference_at=live.slot_at + timedelta(minutes=1),
         cutoff_at=live.cutoff_at,
         issued_at=live.cutoff_at + timedelta(seconds=seconds),
         mode=mode,
@@ -143,7 +144,9 @@ def test_live_selection_excludes_otherwise_eligible_retrospective_issues(
         assert newer.issued_at < newer.cutoff_at < NOW
         assert only.issued_at < only.cutoff_at < NOW
         plant_id = series_reads.plant.pk
-        issued = issued_days(plant_id, first, last, known_by=NOW)
+        issued = issued_days(
+            plant_id, first, last, binding=series_reads.system.binding, known_by=NOW
+        )
         assert {day: row.issue for day, row in issued.items()} == {first: live}
         published = {}
         for day in (first, last):
@@ -188,6 +191,7 @@ def test_retrospective_selection_uses_the_latest_paid_update_on_each_past_day(
         version=paid.version,
         target_date=paid.target_date,
         slot_at=paid.slot_at + timedelta(minutes=1),
+        reference_at=paid.slot_at + timedelta(minutes=1),
         cutoff_at=paid.cutoff_at,
         issued_at=NOW,
         mode="free",

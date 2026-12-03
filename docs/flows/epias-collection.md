@@ -62,7 +62,6 @@ sequenceDiagram
 | `regions_region` | R | Row lock (first in order), `timezone`, `deleted_at`, approval state through `binding_is_current` |
 | `plants_plant`, `plants_plantconfiguration` | R, W | Row lock, `current_configuration`, `configuration_is_current`; `calibration_preparation_due_at` is set by `request_preparation` |
 | `connections_sitebinding`, `connections_provideraccount` | R | `binding_is_current` inside `configuration_is_current` |
-| `forecasts_collectionschedule` | R | `enabled` and `effective_from` gate the nightly window; a disabled schedule supersedes windowed jobs |
 | `plants_calibrationrun`, `plants_calibrationactivation`, `plants_plantevent` | R/W, R, W | Written by the preparation that follows the commit (or the dispatcher's calibration phase), outside the job transaction: it skips while a run is `pending` or `running`, compares earlier runs of the latest activation, then may insert a pending run and a `calibration_scheduled` event |
 | `forecasts_dispatcherstatus` | W | `record_dispatch_phase("metering", ...)` after every cycle |
 
@@ -70,7 +69,7 @@ sequenceDiagram
 
 - No user principal. Tenant scope follows job -> connection -> plant -> region; every write is keyed by that job or connection. Which EPIAS plant feeds a plant was fixed by the platform administrator in `connect_epias`; each job pins that identity in `provider_plant`.
 - The scheduler only takes connections with `enabled=True` on plants whose region is not trashed, and `enqueue_connection` requires a current configuration (`plants/operations.py` `configuration_is_current`).
-- `jobs._current` runs at claim, after failure and at publication under the row locks: connection enabled, revision equal, `provider_plant` id and EIC equal to the connection (settlement id for settlement jobs), configuration still current, and for windowed jobs no disabled schedule.
+- `jobs._current` checks under the row locks at claim, after failure and at publication that the connection is enabled, its revision matches, the plant ID and EIC match (settlement ID for settlement jobs), and the configuration is current.
 - Lease ownership (`_owns`: running, same token, unexpired) is rechecked under lock before any failure or publication write.
 - One platform credential pair is shared by all tenants. It is sent only in the login form to the fixed CAS host; the ticket goes only in the `TGT` header to the fixed data host. `EpiasClient` follows no redirects and rejects responses echoing the username, password or ticket (`unsafe_epias_response`).
 - Database: `epiascollectionjob_slot_uniq`, `epiassnapshot_job_attempt_target_date_uniq`, status, source and `epiascollectionjob_lease_chk` constraints, deferred composite FKs pinning snapshot -> job -> connection, configuration and plant (declared in `src/pyracast/schema_objects.py`), and the `epiassnapshot_immutable` trigger that refuses every update of a stored snapshot.
@@ -86,7 +85,7 @@ sequenceDiagram
 | Settlement lookup fails with `EpiasError` | `settlement_plant_id` stays null, the failure is logged (`epias_settlement_lookup_failed`) and the check is retried after 1 hour; finding nothing or an ambiguous EIC stamps `settlement_checked_at` = now and retries after 1 day, inside the window |
 | Job or a parent row missing, job not due, leased or terminal | `claim_epias_job` returns None, nothing written |
 | Lock timeout or deadlock in `claim_epias_job` | The delivery ends normally with `job_claim_contended` (`worker-runtime`); the job is left as it was for a later metering phase |
-| Connection disabled or changed, configuration replaced, location trashed, region binding not current, schedule disabled (windowed jobs) | `superseded`, terminal |
+| Connection disabled or changed, configuration replaced, location trashed, or region binding no longer current | `superseded`, terminal |
 | Past `retry_until` at claim, before the request or in `pending_epias_ids` | `failed`, `retry_window_expired` (a credential error stays the job's error) |
 | Job claimed again after three attempts, for example after its third lease expired (yesterday's nightly job is exempt) | `failed`, `attempts_exhausted` |
 | Credentials missing or rejected (`epias_credentials_missing`, `epias_credentials_rejected`) | The attempt is returned and the job waits 15 minutes; the error stays the job's `last_error` and its outcome when the window ends; a rejected sign-in stops further sign-ins of the process until it restarts |
@@ -102,7 +101,7 @@ sequenceDiagram
 ## Rules and invariants
 
 - Row-lock order: Region, Plant, EpiasConnection, EpiasCollectionJob. No lock is held during EPIAS calls (the settlement lookup runs before the scheduler transaction). `request_preparation` only updates the already locked plant row; the preparation after commit takes Tenant, Region and Plant in its own transaction. The bulk expiry in `pending_epias_ids` is a plain `UPDATE` without parent locks or a currency check.
-- Nightly window: region-local 00:00 (first existing half hour) to 09:00 (`collection_window.nightly_window`); no daily jobs if the connection changed inside tonight's window or the schedule is disabled or not yet effective. Target days are counted in Europe/Istanbul.
+- Nightly window: region-local 00:00 (first existing half hour) to 09:00 (`collection_window.nightly_window`); no daily jobs if the connection changed inside tonight's window. Nightly claims and retries are independent of the forecast schedule. Target days are counted in Europe/Istanbul.
 - Daily run: yesterday plus six older days and, once a settlement id is known, 2 settlement months (3 on Monday, 12 if the revision has no other settlement jobs); every job gets `retry_until` = 09:00. Only yesterday's realtime job retries without an attempt cap; claiming a windowed job pushes `available_at` 30 min forward.
 - Repair: inside the window, a realtime day 8 to 90 days back or a settlement month 4 to 12 months back that has no snapshot for the current revision and configuration and no open job gets a job, newest first, at most 31 jobs per connection and night in that range, and at most 3 nights per slot whose repair failed after a request; it has the window's `retry_until` and three attempts.
 - Initial backfill: 90 realtime days and 12 completed months keyed on `scheduled_for = max(connection.updated_at, configuration.created_at)`, so repeated scheduling is idempotent; it is re-run whenever the oldest day or month slot is missing for the current revision and configuration. Only the previous-day job inherits a deadline when backfill starts inside the window.
@@ -117,7 +116,7 @@ sequenceDiagram
 ## Tests
 
 - `tests/test_claim_contention.py`: a delivery behind a held region lock ends without claiming.
-- `tests/test_metering.py`: scope, duplicate workers, lease expiry, failure redaction, identity mismatch, supersession, partial data, purge during claim or scheduling. `tests/test_metering_nightly.py`: window, deadlines, 30-minute retries, schedule disable. `tests/test_metering_repair.py`: repair horizon, nightly cap, three repair nights.
+- `tests/test_metering.py`: scope, duplicate workers, lease expiry, failure redaction, identity mismatch, supersession, partial data, purge during claim or scheduling. `tests/test_metering_nightly.py`: window, deadlines, 30-minute retries and collection while forecasts are paused. `tests/test_metering_repair.py`: repair horizon, nightly cap, three repair nights.
 - `tests/test_metering_settlement.py`, `tests/test_metering_history_backfill.py`: monthly split, unpublished settlement, EIC lookup outside locks, 90-day and 12-month backfill idempotency, backfill after a configuration revision, publication standing while preparation raises.
 - `tests/test_epias.py`, `tests/test_epias_settlement.py`, `tests/test_epias_credentials.py`, `tests/test_epias_deadline.py`, `tests/test_collection_window.py`: client parsing, pagination, TGT reuse, redaction, credential outcomes, request and body deadlines, window edges. `tests/test_metering_runtime.py`: credentials cache, duplicate dispatch through the stub broker, opt-in RabbitMQ delivery (`PYRACAST_LIVE_QUEUE=1`). `tests/test_epias_live.py`: captured-fixture replay and opt-in live check (`PYRACAST_EPIAS_LIVE=1`).
 - Phase level: `tests/test_dispatch_isolation.py` (a failing connection does not stop the others or publication, one settlement list per run, short retry after a failed lookup), `tests/test_dispatch_resilience.py` (with `dispatch_epias` mocked). Health counters: `tests/test_delivery_health.py`, `tests/test_admin_health_queries.py`, `tests/test_admin_health_views.py`.

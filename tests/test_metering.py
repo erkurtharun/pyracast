@@ -14,7 +14,7 @@ from django.db import close_old_connections, connection, connections
 from django.utils import timezone
 
 from pyracast.epias import EpiasClient, EpiasDay, EpiasError, EpiasPlant, EpiasReading
-from pyracast.forecasts.models import CollectionSchedule, RequestAttempt
+from pyracast.forecasts.models import RequestAttempt
 from pyracast.metering.jobs import (
     LEASE_DURATION,
     claim_epias_job,
@@ -177,23 +177,12 @@ def test_daily_reconciliation_preserves_acquisitions_and_history(
 
 
 def test_scheduler_respects_slots_and_rejects_naive_time(monkeypatch: pytest.MonkeyPatch) -> None:
-    system, plant, linked = connected(monkeypatch)
+    _, plant, linked = connected(monkeypatch)
     with pytest.raises(ValidationError, match="aware timestamp"):
         enqueue_due_epias_jobs(now=NOW.replace(tzinfo=None))
     with pytest.raises(ValidationError, match="aware timestamp"):
         claim_epias_job(1, NOW.replace(tzinfo=None))
     assert enqueue_due_epias_jobs(now=NOW - timedelta(hours=2)) == []
-    schedule = CollectionSchedule.objects.create(
-        region=system.region, enabled=False, times=["16:00"], effective_from=NOW
-    )
-    assert enqueue_due_epias_jobs(now=NOW + timedelta(days=1)) == []
-    schedule.enabled = True
-    schedule.times = ["18:00", "16:00"]
-    schedule.effective_from = NOW + timedelta(days=2)
-    schedule.save()
-    assert enqueue_due_epias_jobs(now=NOW + timedelta(days=1)) == []
-    schedule.effective_from = NOW - timedelta(days=1)
-    schedule.save()
     EpiasConnection.objects.filter(pk=linked.pk).update(updated_at=NOW + timedelta(days=2))
     assert enqueue_due_epias_jobs(now=NOW + timedelta(days=1)) == []
     EpiasConnection.objects.filter(pk=linked.pk).update(updated_at=NOW)
@@ -224,7 +213,6 @@ def test_daily_slot_uses_region_night_independently_of_forecast_times(
 ) -> None:
     system, _, _ = connected(monkeypatch)
     Region.objects.filter(pk=system.region.pk).update(timezone="America/New_York")
-    CollectionSchedule.objects.create(region=system.region, times=["14:00"], effective_from=NOW)
     before_slot = NEXT_NIGHT + timedelta(hours=4, minutes=59)
     after_slot = NEXT_NIGHT + timedelta(hours=5)
     assert enqueue_due_epias_jobs(now=before_slot) == []

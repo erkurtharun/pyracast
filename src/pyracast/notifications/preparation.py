@@ -34,6 +34,7 @@ def compose(
             plant.pk,
             today,
             tomorrow,
+            binding=delivery.binding,
             known_by=min(now, delivery.preparation_deadline),
             slot_until=delivery.scheduled_for,
         )
@@ -44,7 +45,7 @@ def compose(
     issue = selection.issue if selection is not None else None
     if issue is None:
         kind = PreparedMessageKind.UNAVAILABLE
-    elif issue.slot_at != update_slot(delivery) or now - issue.issued_at > ISSUE_STALE_AFTER:
+    elif issue.reference_at != update_slot(delivery) or now - issue.issued_at > ISSUE_STALE_AFTER:
         kind = PreparedMessageKind.SAVED_COMPLETE
     else:
         kind = PreparedMessageKind.CURRENT

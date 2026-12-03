@@ -35,7 +35,7 @@ from .assemble import horizons
 from .inputs import WeatherSite, prepare
 from .models import RequestStatus, RetrospectiveRequest, RetrospectiveUnit, UnitOutcome, UnitStatus
 from .retrospective import due_units, issue_keys
-from .retrospective_throttle import live_priority, quiet, unit_in_flight
+from .retrospective_throttle import in_update_window, live_priority, quiet, unit_in_flight
 from .runtime import lock_plant, plant_facts, refusal
 
 logger = logging.getLogger(__name__)
@@ -190,11 +190,14 @@ def _claim(scope: UnitScope) -> UnitLease | None:
         now = timezone.now()
         if unit is None or unit.status == UnitStatus.DONE:
             return None
+        unit.dispatched_at = None
+        if in_update_window(now):
+            unit.save(update_fields=("dispatched_at",))
+            return None
         if held(unit, UnitStatus.RUNNING, now) or (
             unit.status != UnitStatus.RUNNING and unit.available_at > now
         ):
             return None
-        unit.dispatched_at = None
         if RETROSPECTIVE_UNIT.exhausted(unit.attempts):
             _done(unit, now, UnitOutcome.NOT_COMPUTED, MethodIssueStatus.ATTEMPTS_EXHAUSTED)
             return None

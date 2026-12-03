@@ -7,7 +7,6 @@ from django.core.mail import EmailMessage
 from pyracast.connections.models import ProviderAccount
 from pyracast.forecasts.models import (
     CollectionJob,
-    CollectionSchedule,
 )
 from pyracast.mail.errors import NotSentError
 from pyracast.notifications.jobs import process_notification
@@ -16,7 +15,7 @@ from pyracast.notifications.operations import configure_reminders
 from pyracast.notifications.scheduler import PREPARATION_GRACE, enqueue_due
 from pyracast.regions.models import Region
 from tests.support.domain import NOW, System
-from tests.support.method_email import TOMORROW, enroll_reminder, issue
+from tests.support.method_email import MORNING, TOMORROW, enroll_reminder, issue
 from tests.support.notification_transmission import replying
 from tests.support.notifications import (
     SLOT,
@@ -46,16 +45,16 @@ def test_restart_respects_fixed_issue_cutoff_and_hard_send_deadline(
 def test_missing_due_job_waits_only_to_fixed_deadline_then_sends_honest_unavailable(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, _ = configured()
+    system, schedule = configured()
     enroll_reminder(system, monkeypatch)
-    CollectionSchedule.objects.create(
-        region=system.region, times=["10:00"], enabled=True, effective_from=NOW
-    )
-    delivery_id = enqueue_due(SLOT)[0]
-    assert not process_notification(delivery_id, SLOT + PREPARATION_GRACE - timedelta(seconds=1))
+    schedule.times = ["08:40"]
+    schedule.save(update_fields=("times",))
+    delivery_id = enqueue_due(MORNING)[0]
+    deadline = MORNING + PREPARATION_GRACE
+    assert not process_notification(delivery_id, deadline - timedelta(seconds=1))
     delivery = NotificationDelivery.objects.get(pk=delivery_id)
-    assert delivery.available_at == SLOT + PREPARATION_GRACE
-    assert process_notification(delivery_id, SLOT + PREPARATION_GRACE)
+    assert delivery.available_at == deadline
+    assert process_notification(delivery_id, deadline)
     delivery.refresh_from_db()
     assert delivery.snapshot_id is None
     assert delivery.binding_id == system.binding.pk
@@ -140,7 +139,7 @@ def test_delivery_api_separates_complete_and_unavailable_forecasts(
     assert payload[0]["forecast_complete"] is complete
 
 
-def test_default_collection_clock_waits_without_an_explicit_schedule_row(
+def test_morning_waits_without_an_explicit_provider_schedule(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     system, _ = configured()
@@ -152,13 +151,12 @@ def test_default_collection_clock_waits_without_an_explicit_schedule_row(
         language="en",
         enabled=True,
         recipients=["default@example.com"],
-        times=["16:00"],
+        times=["08:40"],
         now=NOW,
     )
-    slot = SLOT + timedelta(hours=6)
+    slot = MORNING
     enqueue_due(slot)
     delivery = NotificationDelivery.objects.get(schedule__region=system.region, scheduled_for=slot)
-    assert not CollectionSchedule.objects.filter(region=system.region).exists()
     assert not CollectionJob.objects.filter(binding=system.binding, scheduled_for=slot).exists()
     assert not process_notification(delivery.pk, slot)
     delivery.refresh_from_db()
@@ -192,7 +190,7 @@ def test_forecast_age_in_history_uses_preparation_time_instead_of_view_time(
 ) -> None:
     system, schedule = configured()
     facts = enroll_reminder(system, monkeypatch)
-    issue(facts, TOMORROW, NOW, 50, delay=timedelta(minutes=2))
+    issue(facts, TOMORROW, MORNING, 50, delay=timedelta(minutes=2))
     delivery_id = enqueue_due(SLOT)[0]
     assert process_notification(delivery_id, SLOT)
     delivery = NotificationDelivery.objects.get(pk=delivery_id)
@@ -205,7 +203,7 @@ def test_forecast_age_in_history_uses_preparation_time_instead_of_view_time(
     assert (
         at_send[0]["source_age_seconds"]
         == later[0]["source_age_seconds"]
-        == (prepared_at - NOW).total_seconds()
+        == (prepared_at - MORNING).total_seconds()
     )
     assert at_send[0]["stale"] is later[0]["stale"] is False
 

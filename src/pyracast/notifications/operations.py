@@ -195,18 +195,27 @@ class ReminderSettings:
     language: str
 
 
+DEFAULT_SEND_TIME = "09:00"
+
+
 def get_reminder_schedule(
     actor: User, tenant_id: int, region_id: int, now: datetime
 ) -> tuple[ReminderSchedule, bool]:
     """The plant's schedule, or an unsaved default, and whether the actor administers it."""
     membership = tenant_membership(actor, tenant_id)
-    region = Region.objects.active().get(pk=region_id, tenant_id=tenant_id)
+    region = (
+        Region.objects.active()
+        .select_related("approved_binding")
+        .get(pk=region_id, tenant_id=tenant_id)
+    )
     schedule = ReminderSchedule.objects.filter(region=region).first() or ReminderSchedule(
         region=region,
         effective_from=now,
         language=translation.get_language(),
         hide_recipients=False,
+        times=[DEFAULT_SEND_TIME],
     )
+    schedule.region = region
     return schedule, membership.role == WorkspaceRole.ADMIN
 
 
@@ -364,10 +373,16 @@ def configure_reminders(
     with transaction.atomic():
         tenant_membership(actor, tenant_id, role=WorkspaceRole.ADMIN, lock=True)
         limit = recipient_limit(lock=True)
-        region = Region.objects.active().select_for_update().get(pk=region_id, tenant_id=tenant_id)
+        region = (
+            Region.objects.active()
+            .select_related("approved_binding")
+            .select_for_update(of=("self",))
+            .get(pk=region_id, tenant_id=tenant_id)
+        )
         schedule, created = ReminderSchedule.objects.get_or_create(
             region=region, defaults={"effective_from": now}
         )
+        schedule.region = region
         if expected_revision is not None and expected_revision != schedule.revision:
             raise ConflictError(ErrorCode.REMINDER_SCHEDULE_CHANGED)
         explicit = explicit_recipients([schedule.pk])[schedule.pk]

@@ -391,6 +391,11 @@ def test_admin_audit_activity_shows_each_action_label_translated_once() -> None:
     with translation.override("tr"):
         activity = recent_activity_context(system.region.pk, limit=len(expected))
     assert {event["action"]: event["action_label"] for event in activity} == expected
+    with translation.override("en"):
+        activity = recent_activity_context(system.region.pk, limit=len(expected))
+    assert {event["action"]: event["action_label"] for event in activity}[
+        "collection_schedule_updated"
+    ] == "Forecast update times changed"
     response = client.get("/admin/")
     assert response.status_code == 200
     assert "Konum değişikliği talep edildi" in response.content.decode()

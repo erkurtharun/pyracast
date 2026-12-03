@@ -6,8 +6,7 @@ from django.db.models import F
 from django.utils.translation import gettext_lazy
 
 from pyracast.connections.models import ProviderAccount, SiteBinding
-from pyracast.db import TIME_ITEMS, choices_check, json_shape_check, lease_check
-from pyracast.regions.models import Region
+from pyracast.db import choices_check, lease_check
 
 
 class DispatcherPhase(models.TextChoices):
@@ -56,23 +55,10 @@ class SnapshotSourceKind(models.TextChoices):
     ESTIMATED_ACTUALS = "estimated_actuals", "Estimated actuals"
 
 
-class CollectionState(models.TextChoices):
-    COLLECTING = "collecting", "Collecting"
-    WAITING_FOR_APPROVAL = "waiting_for_approval", "Waiting for approval"
-    PAUSED = "paused", "Paused"
-
-
 class CollectionInactiveReason(models.TextChoices):
     NOT_APPROVED = "not_approved", "Not approved"
     NOT_VALIDATED = "not_validated", "Not validated"
     BINDING_NOT_CURRENT = "binding_not_current", "Binding not current"
-    SCHEDULE_DISABLED = "schedule_disabled", "Schedule disabled"
-
-
-class UpdateInactiveReason(models.TextChoices):
-    NOT_APPROVED = "not_approved", "Not approved"
-    NOT_STARTED = "not_started", "Not started"
-    SCHEDULE_DISABLED = "schedule_disabled", "Schedule disabled"
 
 
 class CollectionJobError(models.TextChoices):
@@ -134,16 +120,6 @@ class DispatcherStatus(models.Model):
 
     def __str__(self) -> str:
         return self.phase
-
-
-class CollectionSchedule(models.Model):
-    region = models.OneToOneField(Region, on_delete=models.CASCADE)
-    enabled = models.BooleanField(default=True)
-    times = models.JSONField(default=list)
-    effective_from = models.DateTimeField()
-
-    class Meta:
-        constraints = (json_shape_check("times", "array", TIME_ITEMS),)
 
 
 class HistoricalReferenceImport(models.Model):

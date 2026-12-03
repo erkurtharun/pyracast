@@ -24,7 +24,7 @@ flowchart TD
     Loop -->|yes| Close["finally: broker.close"]
     Loop -->|no| HB["heartbeat file touched when a queue-depth read answers"]
     HB --> Cutoff["run: capture the cycle cutoff and build the phases"]
-    Cutoff --> S["method: schedule enrolled plants and publish ready jobs at the cutoff"]
+    Cutoff --> S["method: schedule enrolled plants and publish due morning checks at the cutoff"]
     S --> N["notifications: schedule and publish ready reminders at the cutoff, then publish outbound mail"]
     N --> C["collection: use cycle cutoff, publish ready jobs and provider revalidations"]
     C --> K["calibration: due checks and requested preparations, publish pending run ids"]
@@ -68,15 +68,15 @@ flowchart TD
 | `accounts_tenant`, `notifications_notificationsettings`, `regions_region` | lock | Per slot: tenant, recipient-limit row (pk 1, created if missing), region |
 | `notifications_notificationdelivery`, `notifications_deliveryrecipient` | R/W | One delivery per schedule slot created with its frozen recipients (`skipped` with the refusal code when recipients are invalid, missing or over the limit, or `missed_schedule` when over 2 h late); ready ids selected |
 | `notifications_outboundmail` | R/W | Expired mail ended as `skipped`/`expired`; due mail selected and stamped `published_at` (again only after a minute); retention deletes ended mail 7 days after `finished_at`, and the mail of the closed invitations it deletes |
-| `regions_region`, `forecasts_collectionschedule`, `connections_sitebinding`, `connections_provideraccount` | R / lock | Collection eligibility and timing; the region row is locked per region |
+| `regions_region`, `connections_sitebinding`, `connections_provideraccount` | R / lock | Morning collection eligibility. Scheduling locks each region row. |
 | `connections_provideraccount` | R/W | Collection: accounts whose `revalidation_due_at` has passed are locked `FOR UPDATE SKIP LOCKED` and leased (`revalidation_due_at = now + LEASE`); an unpublished lease is due again at once |
 | `forecasts_collectionjob` | R/W | Forecast and estimated-actuals jobs created or re-armed (`stale` to `pending`), older waiting forecasts marked `stale`/`forecast_superseded`; ready ids selected |
-| `plants_plantmethodfacts`, `method_forecasts_methodslotjob` | R / W | Enrollment and due slots. The [method phase](method-issues.md) marks superseded jobs stale. Collection reads same-slot jobs when selecting its ready ids. |
+| `plants_plantmethodfacts`, `method_forecasts_methodslotjob` | R / W | Enrollment and due morning checks. The [method phase](method-issues.md) marks superseded jobs stale. |
 | `method_forecasts_retrospectiverequest`, `method_forecasts_retrospectiveunit` | R / R/W | Selects due units of open requests and commits `dispatched_at` before sending a unit id. The [past-day flow](retrospective-values.md#running-in-the-background) defines live priority and reservation expiry. |
 | `plants_plant`, `plants_calibrationrun`, `plants_plantevent` | R/W | `next_calibration_check_at` and `calibration_preparation_due_at` advanced or cleared; run and `calibration_scheduled` event created, or `calibration_automatic_skipped` event; pending or lease-expired run ids selected. Inputs read: see `calibration-automation` |
 | `accounts_tenant`, `regions_region`, `plants_plant`, `plants_calibrationrun` | lock | Calibration locks the tenant, region, plant and then the run |
 | `metering_epiasconnection`, `metering_epiascollectionjob` | R/W | `settlement_plant_id` and `settlement_checked_at` stored, jobs created (including repair of terminal slots); jobs past `retry_until` set `failed`/`retry_window_expired`; ready ids selected |
-| `regions_region`, `plants_plant`, `plants_plantconfiguration`, `forecasts_collectionschedule` | R / lock | Metering eligibility and night window; region and plant rows locked per connection |
+| `regions_region`, `plants_plant`, `plants_plantconfiguration` | R / lock | Metering eligibility and night window; region and plant rows locked per connection |
 | Trashed regions and their plants, `django_session` and `usersessions_usersession`, abandoned sign-ups, `accounts_workspaceinvitation` | W | Hard delete by the retention phase: the trash purge (see `trash-retention-purge`), sessions at expiry and device rows without a session, active sign-ups that never signed in with their own empty workspaces 7 days after `date_joined`, invitations 90 days after they closed; `regions_region.purge_warning_sent_at` stamped with warning mail enqueued for the workspace administrators |
 | `notifications_notificationdelivery` | W | Retention clears `prepared_message` of ended deliveries 90 days after `scheduled_for`; the row, its typed metadata and its recipients stay |
 
@@ -98,7 +98,7 @@ flowchart TD
 | Items of a phase fail (a region, reminder schedule, calibration plant, connection, purged region, reclaimed sign-up) | The failure is logged as `<event> item=<kind>:<id> error_type origin` and the item backed off (process-local 15 minutes for schedules, connections and regions, a stored later check for calibration plants, none for collection regions); other items and pending-id publication continue; the phase records `items_failed:<n>` with its published count, collection `collection_regions_failed:<n>` |
 | A shadow forecast plant fails to schedule | The dispatcher defers that plant for 15 minutes, publishes ready jobs and records `method_plants_failed:<n>`. |
 | Past-day phase raises | Its own `retrospective` status records the exception class. The `method` status keeps its result. |
-| Past-day publication lock busy, unit in flight, live work open or an update window in effect | The retrospective phase succeeds with `published=0`. |
+| Past-day publication lock busy, unit in flight, live work open or the 05:30–06:10 UTC quiet window in effect | The retrospective phase succeeds with `published=0`. |
 | A retention step or the reminder step raises something other than item failures | The phase ends there (later retention steps, or the mail step, do not run); the failure code is the exception class. Item failures of a retention step never skip the later steps; their counts add up to `items_failed:<n>` |
 | Pending-id read or send fails | Collection logs `collection_publish_failed` and keeps its scheduling error as the recorded error, else the exception class; a failed revalidation publication logs `revalidation_publish_failed` and records the collection error or its own class name, keeping the collection's published count. After a scheduling failure the other phases log `<phase>_publish_failed` and record the scheduling error with a null published count |
 | EPIAS settlement list fails or credentials are missing | Logged as `epias_settlement_lookup_failed code=<code>`; the next lookup is an hour later; the phase succeeds |
@@ -114,7 +114,7 @@ flowchart TD
 
 ## Rules and invariants
 
-- The method, notifications and collection phases schedule and select jobs at the same cycle cutoff. The method phase creates the rows that reminders may wait for and collection checks for same-slot jobs. Reminders publish before collection. A slow cycle still delays the next cycle's reminders. Claims, leases, outbound mail and phase status use fresh timestamps. Outbound mail is also published every 2 s between cycles. A failure there is logged (`mail_publication_failed`) and the wait goes on.
+- The method, notifications and collection phases schedule and select jobs at the same cycle cutoff. The method phase creates the rows that reminders may wait for and collection checks for unfinished morning windows. Reminders publish before collection. A slow cycle still delays the next cycle's reminders. Claims, leases, outbound mail and phase status use fresh timestamps. Outbound mail is also published every 2 s between cycles. A failure there is logged (`mail_publication_failed`) and the wait goes on.
 - Publishing is not a state change: every cycle re-sends up to 100 oldest ready ids per queue, whether or not they are already queued, except mail, which is stamped `published_at` and re-sent after a minute, and provider revalidation, which sends every due account once with its lease. Past-day publication uses a database reservation and skips the broker depth check. Delivery is at-least-once; workers deduplicate through `claim` leases. A queue at 1,000 messages receives nothing until it drains. The writes in the publishing steps are the metering expiry, the mail expiry and stamp, the revalidation lease and the past-day reservation.
 - Ready means due (`available_at`) and waiting (`pending` or `retry`), or running or sending with an expired lease; collection also includes throttled retries whose provider cooldown was cleared. EPIAS jobs have no `retry` status.
 - The scheduler re-arms a stale forecast job of the latest slot unless its `last_error` is `quota_exhausted` (the binding's day bound) or `schedule_disabled`; those end the slot.
@@ -123,9 +123,11 @@ flowchart TD
 - Past-day dispatch try-locks `PUBLISH_LOCK` for the transaction and returns zero on contention. After acquiring it, dispatch locks the head unit and samples the decision clock. The worker claim takes the same advisory lock before admission reads and plant locks. Finishing a unit skips the publication lock and row-locks the plant, unit and request.
 - Shutdown is checked between cycles and while waiting (0.1 s polling). A started cycle completes all seven phases. Compose allows 660 s.
 - Recorded `attempted_at` is the phase end time, not its start; error codes are class names, `items_failed:<n>` or `collection_regions_failed:<n>`, never messages (provider responses and broker URLs are not logged).
-- Bounds per cycle: 100 ids per queue, 100 due calibration plants and 100 requested preparations, 100 regions purged within a 200-statement budget (a region over it resumes first next cycle), 100 purge warnings, and `retention.SWEEP_BATCH` (500) rows per retention sweep, oldest first, each logged as `retention_swept rows=<kind> count=<n>`. Collection, notification and metering scheduling scan every approved region, enabled schedule and enabled connection with no batch limit.
+- Bounds per cycle: 100 ids per queue, 100 due calibration plants and 100 requested preparations, 100 regions purged within a 200-statement budget (a region over it resumes first next cycle), 100 purge warnings, and `retention.SWEEP_BATCH` (500) rows per retention sweep, oldest first, each logged as `retention_swept rows=<kind> count=<n>`. Collection, notification and metering scheduling scan every approved region, enabled reminder schedule and enabled connection with no batch limit.
 - Database sessions use `lock_timeout=5s` and `statement_timeout=60s`. The metering settlement lookup is an EPIAS call outside any transaction (5 s connect, 20 s read per request, 30 s body) and is not recorded in any request ledger.
 - The health check's 5-minute lag must exceed a full cycle plus the poll interval; a slow cycle marks every phase stale.
+- Collection postpones publication for provider slots in an unfinished morning forecast
+  window. Provider slots outside that window and all slots during catch-up stay eligible.
 
 ## Tests
 
@@ -135,7 +137,7 @@ flowchart TD
 - `tests/test_retrospective_runner.py` covers dispatch under claim contention, dispatch after newly due EPIAS jobs are created, and isolation of phase failures.
 - `tests/test_dispatch_heartbeat.py`: the heartbeat is renewed only after the broker answers. `tests/test_dispatch_recovery.py`: real PostgreSQL session termination and reconnection, `DispatcherStatus` rows written.
 - `tests/test_runtime.py`: `dispatch` schedules before sending and repeats pending ids; command modes; non-finite interval; SIGTERM during a cycle; shutdown or existing stop file before the first cycle; repeat until stop. `tests/test_job_kinds.py`: phase order and one stored phase per job kind.
-- `tests/test_collection_after_method.py`: a cycle crossing an update time, phase order and the lease-bound same-slot hold.
+- `tests/test_collection_after_method.py`: a cycle crossing an update time, phase order and the hold within the morning window.
 - `tests/test_worker_runtime.py`: queue depth limit, unreadable depth, lost broker connection. `tests/test_operations_contracts.py`: the dispatcher heartbeat age against the delivery lag.
 - `tests/test_shutdown_process.py` (dispatch by signal on POSIX, by stop file everywhere), `tests/test_shutdown.py`, `tests/test_dev_launcher.py`.
 - Phase publication against a stub broker: `tests/test_notifications_runtime.py`, `tests/test_calibration_runtime.py`, `tests/test_metering_runtime.py`.

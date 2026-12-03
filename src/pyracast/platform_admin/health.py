@@ -23,6 +23,7 @@ class HealthCheck:
     action_url: str
     action_label: str
     category: HealthCategory
+    recent: bool = True
 
 
 @dataclass(frozen=True)
@@ -39,6 +40,7 @@ class Presentation:
     help: Promise
     action_label: Promise
     category: HealthCategory
+    recent: bool = True
 
 
 PLANTS = gettext_lazy("Review affected plants")
@@ -50,13 +52,38 @@ METERING = gettext_lazy("Review production collection")
 CALIBRATIONS = gettext_lazy("Review calibrations")
 RECOVERS = gettext_lazy("Check the dispatcher and worker; the dispatcher recovers expired leases.")
 
-# The console order; every check that can make the report unhealthy has an entry.
 PRESENTATION: Mapping[str, Presentation] = {
     "invalid_reminder_recipients": Presentation(
         gettext_lazy("Invalid forecast email recipients"),
         gettext_lazy("Ask the workspace administrator to correct the saved recipient addresses."),
         PLANTS,
         "action",
+    ),
+    "tomorrow_missing": Presentation(
+        gettext_lazy("Missing forecasts"),
+        gettext_lazy(
+            "The morning update has not saved the next day's forecast 20 minutes after its time."
+        ),
+        PLANTS,
+        "action",
+    ),
+    "morning_weather_late": Presentation(
+        gettext_lazy("Morning weather data late"),
+        gettext_lazy("Some weather data was late on at least 3 mornings in the last 14 days."),
+        PLANTS,
+        "review",
+        recent=False,
+    ),
+    "weather_grid_cell_changed": Presentation(
+        gettext_lazy("Weather grid cell or height changed"),
+        gettext_lazy(
+            "The weather service changed the grid cell or height it uses for these plants' "
+            "locations. "
+            "Stored data stays as it is and forecasts continue."
+        ),
+        PLANTS,
+        "review",
+        recent=False,
     ),
     "unvalidated_provider_credentials": Presentation(
         gettext_lazy("Provider keys awaiting validation"),
@@ -81,7 +108,7 @@ PRESENTATION: Mapping[str, Presentation] = {
     ),
     "regions_without_recent_forecasts": Presentation(
         gettext_lazy("Plants without recent forecasts"),
-        gettext_lazy("Review the forecast update times and collection settings."),
+        gettext_lazy("Check the connection, daily quota and recent collections."),
         PLANTS,
         "action",
     ),
@@ -250,6 +277,7 @@ def presented(key: str, count: int) -> HealthCheck:
         action_url=action_url(key),
         action_label=str(presentation.action_label),
         category=presentation.category,
+        recent=presentation.recent,
     )
 
 
@@ -303,6 +331,7 @@ def summarize_health(report: HealthReport) -> HealthSummary:
                 category="action",
             ),
         )
+    checks.sort(key=lambda item: ("action", "delay", "review").index(item.category))
     categories = {item.category for item in checks}
     if "action" in categories:
         return HealthSummary(_("Action needed"), "attention", tuple(checks), report.checked_at)

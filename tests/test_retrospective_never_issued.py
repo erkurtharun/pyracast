@@ -7,7 +7,6 @@ import pytest
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
 
-from pyracast.forecasts.models import CollectionSchedule
 from pyracast.notifications.models import NotificationDelivery
 from pyracast.notifications.operations import configure_reminders
 from pyracast.notifications.scheduler import enqueue_due
@@ -53,12 +52,6 @@ def test_stored_estimates_leave_comparison_saved_days_and_both_emails_identical(
         recipients=["operator@example.com"],
         times=["09:00", "10:00"],
         now=schedule_start,
-    )
-    CollectionSchedule.objects.create(
-        region=system.region,
-        times=["08:50", "09:50"],
-        enabled=True,
-        effective_from=schedule_start,
     )
     sends = tuple(datetime.combine(local_day(-1), time(hour), zone) for hour in (9, 10))
     enqueue_due(sends[-1])

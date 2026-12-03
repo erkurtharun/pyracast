@@ -1,5 +1,4 @@
-from datetime import datetime, timedelta
-from zoneinfo import ZoneInfo
+from datetime import UTC, datetime, timedelta
 
 from django.db.models import Q
 
@@ -7,41 +6,27 @@ from pyracast.background.deadlines import ACTORS, DISPATCH_RESERVATION
 from pyracast.background.lease import holding
 from pyracast.forecasts.jobs.ready import ready_jobs
 from pyracast.forecasts.models import CollectionEndpoint, CollectionJob, CollectionJobStatus
-from pyracast.forecasts.timing import default_times
-from pyracast.local_time import local_slot
 from pyracast.metering.jobs import due_epias_jobs
 from pyracast.metering.models import EpiasCollectionJob, EpiasJobStatus
 from pyracast.plants.models import CalibrationRun, CalibrationStatus
 from pyracast.plants.training import pending_calibration_ids
-from pyracast.regions.models import Region, RegionStatus
+from pyracast.update_clock import MORNING_UTC
 
 from .models import MethodSlotJob, RetrospectiveUnit, SlotStatus, UnitStatus
 from .scheduler import due_slot_jobs
 
 QUIET_BEFORE = timedelta(minutes=10)
-QUIET_AFTER = timedelta(minutes=45)
+QUIET_AFTER = timedelta(minutes=30)
 LIVE_WORK_LOOKAHEAD = ACTORS["compute_retrospective_unit"].longest_run
 
 
 def update_times(now: datetime, *, through: datetime | None = None) -> tuple[datetime, ...]:
-    schedules = (
-        Region.objects.active()
-        .filter(status=RegionStatus.APPROVED)
-        .exclude(collectionschedule__enabled=False)
-        .values_list("timezone", "collectionschedule__times")
+    today = now.astimezone(UTC).date()
+    last = (through or now).astimezone(UTC).date()
+    return tuple(
+        datetime.combine(today + timedelta(days=offset), MORNING_UTC)
+        for offset in range(-1, (last - today).days + 2)
     )
-    updates: list[datetime] = []
-    for timezone_name, times in schedules:
-        zone = ZoneInfo(timezone_name)
-        today = now.astimezone(zone).date()
-        last = (through or now).astimezone(zone).date()
-        clocks = default_times() if times is None else times
-        for offset in range(-1, (last - today).days + 2):
-            day = today + timedelta(days=offset)
-            for clock in clocks:
-                if (slot := local_slot(day, clock, zone)) is not None:
-                    updates.append(slot)
-    return tuple(updates)
 
 
 def in_update_window(now: datetime) -> bool:
@@ -51,14 +36,9 @@ def in_update_window(now: datetime) -> bool:
 def update_windows(now: datetime, horizon: timedelta) -> tuple[tuple[datetime, datetime], ...]:
     end = now + horizon
     windows: list[tuple[datetime, datetime]] = []
-    for slot in sorted(update_times(now, through=end)):
+    for slot in update_times(now, through=end):
         first, last = max(now, slot - QUIET_BEFORE), min(end, slot + QUIET_AFTER)
-        if first > last:
-            continue
-        if windows and first <= windows[-1][1]:
-            previous, previous_end = windows[-1]
-            windows[-1] = (previous, max(previous_end, last))
-        else:
+        if first <= last:
             windows.append((first, last))
     return tuple(windows)
 

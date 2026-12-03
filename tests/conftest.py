@@ -166,7 +166,7 @@ INVARIANT_AUDIT = frozenset(
         "test_collection_calendar_windows",
         "test_collection_resilience",
         "test_collection_review_regressions",
-        "test_collection_schedule",
+        "test_collection_history",
         "test_company_registration",
         "test_epias_api",
         "test_historical_reference_import",

@@ -38,8 +38,6 @@
 
     function copySelection(params, fields) {
         for (const name of ["first_day", "last_day"]) params.set(name, fields.get(name));
-        params.delete("times");
-        for (const time of fields.getAll("times")) params.append("times", time);
     }
 
     function updateWholeLink(form, address) {
@@ -48,11 +46,10 @@
         const link = new window.URL(whole.href);
         const first = link.searchParams.get("first_day");
         const last = link.searchParams.get("last_day");
-        const count = address.searchParams.getAll("times").length;
         const days = (window.Date.parse(last) - window.Date.parse(first)) / 86_400_000 + 1;
         const same = first === address.searchParams.get("first_day")
             && last === address.searchParams.get("last_day");
-        whole.hidden = !count || count * days > Number(form.dataset.maxUnits) || same;
+        whole.hidden = days > Number(form.dataset.maxUnits) || same;
         const destination = new window.URL(address);
         destination.searchParams.set("first_day", first);
         destination.searchParams.set("last_day", last);
@@ -69,7 +66,7 @@
     function updateStartVisibility(form) {
         const size = form.querySelector(sizeSelector);
         const start = form.querySelector('button[type="submit"]');
-        start.hidden = ["saved", "empty"].includes(size.dataset.selectionState);
+        start.hidden = size.dataset.selectionState === "saved";
     }
 
     function parse(html) {

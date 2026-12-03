@@ -5,7 +5,6 @@ from types import SimpleNamespace
 import pytest
 
 from pyracast.epias import EpiasDay, EpiasError, EpiasPlant
-from pyracast.forecasts.models import CollectionSchedule
 from pyracast.metering.jobs import EpiasLease, claim_epias_job, pending_epias_ids, run_epias_job
 from pyracast.metering.models import EpiasCollectionJob, EpiasSnapshot
 from pyracast.metering.scheduler import enqueue_due_epias_jobs
@@ -43,16 +42,13 @@ def test_initial_yesterday_collection_uses_the_remaining_night_window(
     assert set(EpiasCollectionJob.objects.values_list("pk", flat=True)) == identifiers
 
 
-@pytest.mark.parametrize(
-    ("minutes", "enabled"), [(-181, True), (360, True), (400, True), (93, False)]
-)
-def test_initial_backfill_outside_an_enabled_night_keeps_its_independent_budget(
-    monkeypatch: pytest.MonkeyPatch, minutes: int, enabled: bool
+@pytest.mark.parametrize("minutes", [-181, 360, 400])
+def test_initial_backfill_outside_the_night_keeps_its_independent_budget(
+    monkeypatch: pytest.MonkeyPatch, minutes: int
 ) -> None:
     system, plant = unconnected(monkeypatch)
     now = NEXT_NIGHT + timedelta(minutes=minutes)
     monkeypatch.setattr("django.utils.timezone.now", lambda: now)
-    CollectionSchedule.objects.create(region=system.region, enabled=enabled, effective_from=now)
     linked = connect(plant, system.admin)
     jobs = EpiasCollectionJob.objects.filter(connection=linked, connection_revision=linked.revision)
     assert jobs.count() == 90
@@ -97,11 +93,8 @@ def test_initial_yesterday_partial_data_can_recover_after_three_attempts(
 def test_midnight_slot_and_nine_am_deadline_are_independent_of_forecasts(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, _, _ = connected(monkeypatch)
+    connected(monkeypatch)
     assert not EpiasCollectionJob.objects.filter(retry_until__isnull=False).exists()
-    CollectionSchedule.objects.create(
-        region=system.region, times=[], effective_from=NEXT_NIGHT - timedelta(hours=4)
-    )
     midnight = NEXT_NIGHT - timedelta(hours=3)
     assert enqueue_due_epias_jobs(now=midnight - timedelta(minutes=1)) == []
     identifiers = enqueue_due_epias_jobs(now=midnight)
@@ -125,23 +118,17 @@ def test_midnight_slot_and_nine_am_deadline_are_independent_of_forecasts(
 
 
 @pytest.mark.parametrize("completed", [False, True])
-def test_forecast_time_edit_during_night_preserves_production_collection(
+def test_the_night_preserves_completed_production_collections(
     monkeypatch: pytest.MonkeyPatch, completed: bool
 ) -> None:
-    system, _, _ = connected(monkeypatch)
+    connected(monkeypatch)
     midnight = NEXT_NIGHT - timedelta(hours=3)
-    schedule = CollectionSchedule.objects.create(
-        region=system.region, times=["16:00"], effective_from=midnight - timedelta(hours=1)
-    )
     original_ids = enqueue_due_epias_jobs(now=midnight) if completed else []
     if completed:
         previous = EpiasCollectionJob.objects.get(
             pk__in=original_ids, target_date=NEXT_NIGHT.date() - timedelta(days=1)
         )
         assert run_epias_job(previous.pk, fetch=day_data, now=midnight)
-    schedule.times = ["00:28", "08:45", "10:00"]
-    schedule.effective_from = midnight + timedelta(minutes=27)
-    schedule.save()
     now = midnight + timedelta(minutes=75)
 
     identifiers = enqueue_due_epias_jobs(now=now)
@@ -157,21 +144,6 @@ def test_forecast_time_edit_during_night_preserves_production_collection(
     assert EpiasCollectionJob.objects.count() == 97
     assert run_epias_job(job.pk, fetch=day_data, now=now) is not completed
     assert EpiasSnapshot.objects.filter(job=job, complete=True).count() == 1
-
-
-@pytest.mark.parametrize("enabled", [False, True])
-def test_nightly_production_waits_for_enabled_effective_schedule(
-    monkeypatch: pytest.MonkeyPatch, enabled: bool
-) -> None:
-    system, _, _ = connected(monkeypatch)
-    effective = NEXT_NIGHT + timedelta(minutes=1) if enabled else NEXT_NIGHT
-    CollectionSchedule.objects.create(
-        region=system.region, enabled=enabled, times=["16:00"], effective_from=effective
-    )
-    assert enqueue_due_epias_jobs(now=NEXT_NIGHT) == []
-    assert EpiasCollectionJob.objects.count() == 90
-    if enabled:
-        assert len(enqueue_due_epias_jobs(now=effective)) == 7
 
 
 @pytest.mark.parametrize("complete", [False, True])
@@ -282,34 +254,6 @@ def test_nightly_expired_lease_waits_half_hour_and_dispatch_expires_once(
     assert job.last_error == "retry_window_expired"
     assert job.attempts == 2
     assert job.pk not in pending_epias_ids(job.retry_until + timedelta(hours=1))
-
-
-@pytest.mark.parametrize("during_request", [False, True])
-def test_disabling_schedule_stops_nightly_requests_and_publication(
-    monkeypatch: pytest.MonkeyPatch, during_request: bool
-) -> None:
-    job = nightly_job(monkeypatch)
-    schedule = CollectionSchedule.objects.create(
-        region=job.connection.plant.region,
-        enabled=True,
-        times=["16:00"],
-        effective_from=NEXT_NIGHT - timedelta(hours=1),
-    )
-    if not during_request:
-        schedule.enabled = False
-        schedule.save()
-
-    def fetch(plant: EpiasPlant, day: date) -> EpiasDay:
-        assert during_request
-        schedule.enabled = False
-        schedule.save()
-        return day_data(plant, day)
-
-    assert not run_epias_job(job.pk, fetch=fetch, now=NEXT_NIGHT)
-    job.refresh_from_db()
-    assert job.status == "superseded"
-    assert job.attempts == int(during_request)
-    assert not EpiasSnapshot.objects.filter(job=job).exists()
 
 
 def test_nightly_complete_data_stops_retries_without_matched_reference_history(

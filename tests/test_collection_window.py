@@ -1,10 +1,10 @@
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
 import pytest
 
 from pyracast.collection_window import nightly_window
-from pyracast.forecasts.timing import next_forecast_slot
+from pyracast.forecasts.timing import ForecastTiming, next_forecast_slot
 
 
 def test_night_window_uses_region_timezone() -> None:
@@ -42,15 +42,14 @@ def test_retry_does_not_start_at_deadline_when_the_entire_window_is_skipped(
     assert nightly_window(date(2026, 1, 1), "UTC") is None
 
 
-def test_next_forecast_slot_skips_days_without_the_local_time() -> None:
+def test_next_forecast_slot_uses_the_utc_morning_across_a_clock_change() -> None:
     now = datetime(2026, 3, 28, 12, tzinfo=UTC)
+    timing = ForecastTiming((time(5, 40, tzinfo=UTC),), now - timedelta(days=1), 1)
 
-    slot = next_forecast_slot(now, "Europe/Berlin", ["02:30"], now - timedelta(days=1))
-
-    assert slot == datetime(2026, 3, 30, 0, 30, tzinfo=UTC)
+    assert next_forecast_slot(now, timing) == datetime(2026, 3, 29, 5, 40, tzinfo=UTC)
 
 
-def test_next_forecast_slot_is_unavailable_before_the_schedule_takes_effect() -> None:
+def test_next_forecast_slot_is_no_earlier_than_the_approval_boundary() -> None:
     now = datetime(2026, 1, 1, tzinfo=UTC)
-
-    assert next_forecast_slot(now, "UTC", ["09:00"], now + timedelta(days=4)) is None
+    timing = ForecastTiming((time(5, 40, tzinfo=UTC),), now + timedelta(days=4, hours=6), 1)
+    assert next_forecast_slot(now, timing) == datetime(2026, 1, 6, 5, 40, tzinfo=UTC)

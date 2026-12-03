@@ -21,21 +21,6 @@ import {
 async function setup(page: Page) {
     await page.clock.setFixedTime(new Date("2026-01-08T12:00:00Z"));
     await mockApi(page);
-    await page.route("**/collection-schedule/", (route) =>
-        route.fulfill({
-            json: {
-                enabled: true,
-                times: ["09:00", "10:00", "11:00"],
-                timezone: region.timezone,
-                effective_from: "2026-01-01T00:00:00Z",
-                last_success_at: "2026-01-08T03:00:00Z",
-                next_collection_at: null,
-                state: "collecting",
-                inactive_reason: null,
-                max_forecast_times: 9,
-            },
-        }),
-    );
     await page.route("**/production-source/", (route) =>
         route.fulfill({
             json: {
@@ -432,13 +417,13 @@ for (const width of [320, 390, 768, 1440]) {
         await page
             .getByRole("button", { name: "Settings", exact: true })
             .click();
-        for (const tab of ["Forecast update times", "Forecast email"]) {
-            await page.getByRole("button", { name: tab, exact: true }).click();
-            await page
-                .getByRole("heading", { name: tab, exact: true })
-                .waitFor();
-            await fits(page, tab, audit);
-        }
+        await page
+            .getByRole("button", { name: "Forecast email", exact: true })
+            .click();
+        await page
+            .getByRole("heading", { name: "Forecast email", exact: true })
+            .waitFor();
+        await fits(page, "Forecast email", audit);
         await page
             .getByRole("button", { name: "Forecast", exact: true })
             .click();

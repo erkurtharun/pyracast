@@ -146,6 +146,8 @@ def _exchange(client: httpx.Client, access: Access, record: RequestRecord) -> ob
 
     with _wire_key.set(key):
         started = monotonic()
+        status: int | None = None
+        retry_after = None
         try:
             with client.stream(
                 "GET", f"https://{record.host}{record.path}", params=params
@@ -158,16 +160,16 @@ def _exchange(client: httpx.Client, access: Access, record: RequestRecord) -> ob
                     )
                 ):
                     return OpenMeteoError("unsafe_provider_response", retryable=False)
-                body = read_bounded(response, started)
                 status = response.status_code
                 retry_after = response.headers.get("Retry-After")
-        except UnboundedResponseError as error:
-            if error.too_large:
+                body = read_bounded(response, started)
+        except (UnboundedResponseError, httpx.HTTPError, httpx.InvalidURL) as error:
+            if status is not None and not 200 <= status < 300:
+                return _status_error(status, retry_after, None, key)
+            if isinstance(error, UnboundedResponseError) and error.too_large:
                 return OpenMeteoError("provider_response_too_large", retryable=False)
-            return OpenMeteoError("provider_request_failed", retryable=True)
-        except httpx.DecodingError:
-            return OpenMeteoError("invalid_provider_schema", retryable=False)
-        except httpx.HTTPError, httpx.InvalidURL:
+            if isinstance(error, httpx.DecodingError):
+                return OpenMeteoError("invalid_provider_schema", retryable=False)
             return OpenMeteoError("provider_request_failed", retryable=True)
 
     if key and key.encode() in body:

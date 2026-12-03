@@ -18,7 +18,6 @@ from pyracast.background.lease import RELEASED, claimable, held, owns, release, 
 from pyracast.background.retry_policy import PROVIDER_JOB
 from pyracast.collection_window import NIGHT_RETRY_DELAY
 from pyracast.epias import TIMEZONE, EpiasCredentialsError, EpiasDay, EpiasError, EpiasPlant
-from pyracast.forecasts.models import CollectionSchedule
 from pyracast.metering.client import get_epias_client
 from pyracast.metering.models import (
     EpiasCollectionJob,
@@ -85,12 +84,6 @@ def _current(job: EpiasCollectionJob) -> bool:
         )
         and connection.plant.current_configuration_id == job.configuration_id
         and configuration_is_current(job.configuration)
-        and (
-            job.retry_until is None
-            or not CollectionSchedule.objects.filter(
-                region_id=connection.plant.region_id, enabled=False
-            ).exists()
-        )
     )
 
 

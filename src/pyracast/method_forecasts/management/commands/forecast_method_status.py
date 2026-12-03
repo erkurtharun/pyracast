@@ -78,7 +78,7 @@ class Command(BaseCommand):
                 if error.code == ErrorCode.DATE_OUT_OF_RANGE:
                     message = "The requested days are outside the retrospective period."
                 elif error.field == "times":
-                    message = "Choose distinct update times from the retrospective period."
+                    message = "Choose the morning update time from the retrospective period."
                 else:
                     message = "The requested range exceeds the retrospective unit limit."
                 raise CommandError(message, returncode=2) from error

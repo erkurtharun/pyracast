@@ -736,6 +736,15 @@ details + .toolbar {
 .recipient-row input {
     font-size: 16px;
 }
+.reminder-send-time {
+    margin-bottom: var(--space-2-5);
+}
+.reminder-send-time > .recipient-row {
+    margin-bottom: 0;
+}
+.reminder-update-line {
+    margin: var(--space-1) 0 0;
+}
 .recipient-count {
     position: absolute;
     top: -20px;

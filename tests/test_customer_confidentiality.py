@@ -104,7 +104,6 @@ CUSTOMER_FIELDS = {
     "edit_blocked_reason",
     "edit_unavailable_reason",
     "effective",
-    "effective_from",
     "eic",
     "eligible",
     "email",
@@ -145,7 +144,6 @@ CUSTOMER_FIELDS = {
     "idempotency_key",
     "idle_seconds",
     "ids",
-    "inactive_reason",
     "incident",
     "incident_action",
     "incident_id",
@@ -178,7 +176,6 @@ CUSTOMER_FIELDS = {
     "marked",
     "matched_days",
     "matched_hours",
-    "max_forecast_times",
     "mean_power_mw",
     "measured_energy_mwh",
     "measurement_basis",
@@ -189,13 +186,13 @@ CUSTOMER_FIELDS = {
     "mfa_required",
     "missing_count",
     "mode",
+    "morning_update",
     "mounting_type",
     "mwh",
     "name",
     "native_intervals",
     "new_energy_mwh",
     "next",
-    "next_collection_at",
     "notes",
     "observation",
     "observations",
@@ -491,7 +488,7 @@ def test_every_customer_get_keeps_provider_internals_private(
     client = Client()
     client.force_login(system.member)
     routes = sorted(_get_routes(get_resolver().url_patterns))
-    assert len(routes) == 18
+    assert len(routes) == 17
     for route in routes:
         path = "/" + route
         for name, value in values.items():
@@ -539,17 +536,16 @@ def test_production_history_returns_customer_source_text_unchanged(
 
 
 @pytest.mark.django_db(transaction=True)
-def test_update_times_and_reminder_settings_ignore_the_request_ledger(
+def test_reminder_settings_ignore_the_request_ledger(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     system = make_system(approved=True)
     client = Client()
     client.force_login(system.member)
-    prefix = f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}"
-    paths = [f"{prefix}/collection-schedule/", f"{prefix}/reminders/"]
+    path = f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}/reminders/"
     now = timezone.now()
     monkeypatch.setattr(timezone, "now", lambda: now)
-    before = [client.get(path) for path in paths]
+    before = client.get(path)
     RequestAttempt.objects.create(
         provider_account=system.account,
         binding=system.binding,
@@ -558,7 +554,7 @@ def test_update_times_and_reminder_settings_ignore_the_request_ledger(
         purpose="forecast",
         outcome="succeeded",
     )
-    after = [client.get(path) for path in paths]
+    after = client.get(path)
 
-    assert [response.status_code for response in (*before, *after)] == [200] * 4
-    assert [response.content for response in after] == [response.content for response in before]
+    assert before.status_code == after.status_code == 200
+    assert before.content == after.content

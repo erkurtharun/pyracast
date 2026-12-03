@@ -34,7 +34,7 @@ sequenceDiagram
     alt purge begun or deadline passed, or location taken
         V-->>S: "400 trash_retention_expired or location_already_exists"
     else restore
-        T->>D: "deleted_at and purge_warning_sent_at null, schedules effective_from now, reminder revision plus one, AuditEvent"
+        T->>D: "deleted_at and purge_warning_sent_at null, reminder schedule effective_from now, reminder revision plus one, AuditEvent"
         V-->>S: "200 RegionOutput"
     end
 ```
@@ -46,7 +46,7 @@ sequenceDiagram
 | `accounts_tenant`, `accounts_membership` | R | Tenant row locked `FOR UPDATE`; admin role of the actor |
 | `regions_region` | R/W | `deleted_at` set or cleared; restore also clears `purge_warning_sent_at` and reads `purge_started_at`; unique active location per tenant |
 | `plants_plant` | R | Locked on trash; one plant per region (`plant_region_uniq`) |
-| `forecasts_collectionschedule`, `notifications_reminderschedule` | R/W | Restore: collection schedule created with the default times if missing; it and the reminder schedule get `effective_from = now` (no catch-up) and the reminder schedule's `revision` advances |
+| `notifications_reminderschedule` | R/W | Restore sets the reminder schedule's `effective_from = now` and advances its revision. |
 | `notifications_notificationdelivery` | W | Trash: pending and retry become `cancelled`; sending becomes `cancelled` when transmission has not started, else `uncertain` with its lease kept so a late outcome still lands (`definition_trashed`) |
 | `forecasts_collectionjob`, `plants_calibrationrun`, `plants_plantevent` | W | Trash: pending, retry, running jobs become `stale`, leases cleared; pending and running calibrations become `superseded` (reason `trashed`) with one `calibration_completed` event each |
 | `connections_provideraccount` | W | Restore: `revalidation_due_at` brought forward to now when the approved binding awaits revalidation |
@@ -77,10 +77,11 @@ sequenceDiagram
 - Lock order: tenant, region, plant (trash); tenant, region, then the approved binding's provider account (restore). The tenant lock also serializes the location check with `submit_region` and location review. `purge_expired` takes no tenant lock.
 - Trash is idempotent and never extends the deadline; restoring a region that is not trashed returns it unchanged.
 - Restore is strict (`now >= deleted_at + RETENTION` is expired) while purge is inclusive (`deleted_at <= now - RETENTION`), so no instant is both. `restore_blocker` reads purge state and deadline first, then the location, so a region past its deadline reports expiry even when its location is taken; it is computed in one query for the whole list.
-- Restore revives no work: stale jobs, superseded calibrations and cancelled deliveries stay; `effective_from = now` stops back-filling. An approved plant still validated with an earlier key makes its provider account's revalidation due at once (`forecasts.revalidation.queue_revalidation`, flow `provider-credential-recovery`). Trash leaves EPIAS jobs untouched; a claim supersedes them while the region is trashed. A running job's lease is cleared on trash, so a late `publish` returns false. Clearing `purge_warning_sent_at` lets a region trashed again be warned again.
+- Restore itself leaves collection jobs stale and calibrations superseded. Provider timing starts at approval. The next dispatch schedules or revives the latest due 05:40 UTC forecast slot (today's or yesterday's) and the history job for any open night window. Cancelled reminder deliveries stay cancelled, and resetting the reminder schedule's `effective_from` to now prevents earlier sends from being scheduled.
+- An approved plant still validated with an earlier key makes its provider account's revalidation due at once (`forecasts.revalidation.queue_revalidation`, flow `provider-credential-recovery`). Trash leaves EPIAS jobs untouched; a claim supersedes them while the region is trashed. A running job's lease is cleared on trash, so a late `publish` returns false. Clearing `purge_warning_sent_at` lets a region trashed again be warned again.
 
 ## Tests
 
-- `tests/test_trash_operations.py`, `tests/test_trash_api.py`, `tests/test_trash_boundaries.py`: effects, deadline boundary, tenant scope, CSRF, concurrent trash, blocked in-flight work, the plant route without `DELETE` or restore. `tests/test_trash_restore_rules.py`: list and restore name the same blocker, deliveries trashed before and during transmission. `tests/test_purge_warning.py`: restore clears the warning.
+- `tests/test_trash_operations.py`, `tests/test_trash_api.py`, `tests/test_trash_boundaries.py`: effects, same-day collection and dispatch idempotency after restore, deadline boundary, tenant scope, CSRF, concurrent trash, blocked in-flight work, the plant route without `DELETE` or restore. `tests/test_trash_restore_rules.py`: list and restore name the same blocker, deliveries trashed before and during transmission. `tests/test_purge_warning.py`: restore clears the warning.
 - `tests/test_site_onboarding.py` (location conflicts, operation level), `tests/test_workspace_authorization.py` (roles). Playwright: `web/tests/recycle-bin.spec.ts` (named rows, restored notice, Undo, failed delete), `web/tests/workspace.spec.ts` (mocked API), `web/integration/workspace.spec.ts` (real backend: plant `DELETE` refused by in-page fetch, then UI site delete and restore).
 - Gaps: no 503 test on these routes.

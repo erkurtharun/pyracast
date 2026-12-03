@@ -14,12 +14,10 @@ from pyracast.forecasts.jobs.claim import Lease, claim
 from pyracast.forecasts.jobs.collect import fetch_history
 from pyracast.forecasts.models import (
     CollectionJob,
-    CollectionSchedule,
     ForecastSnapshot,
     HistoricalReferenceImport,
     RequestAttempt,
 )
-from pyracast.forecasts.schedule import configure_schedule
 from pyracast.forecasts.scheduler import enqueue_due
 from pyracast.orchestration.delivery_health import delivery_health
 from pyracast.providers import FixtureProvider, SolcastProvider
@@ -28,7 +26,7 @@ from tests.support.invariants import stored_again
 from tests.support.jobs import collect
 from tests.support.providers import binding_for
 
-MORNING = datetime(2026, 11, 15, 5, 45, tzinfo=UTC)
+MORNING = datetime(2026, 11, 15, 5, 40, tzinfo=UTC)
 PERIOD = timedelta(minutes=30)
 
 
@@ -123,7 +121,7 @@ def actual_job(binding_id: int) -> CollectionJob:
         scheduled_for=MORNING,
         target_date=MORNING.date(),
         available_at=MORNING,
-        retry_until=MORNING + timedelta(minutes=15),
+        retry_until=MORNING + timedelta(minutes=30),
     )
 
 
@@ -190,9 +188,6 @@ def test_same_slot_pair_is_durable_and_concurrent_redelivery_uses_one_actuals_re
     system = make_system(approved=True)
     system.account.encrypted_api_key = encrypt_secret("test-credential")
     system.account.save(update_fields=("encrypted_api_key",))
-    CollectionSchedule.objects.create(
-        region=system.region, enabled=True, times=["08:45"], effective_from=MORNING
-    )
     barrier = Barrier(2)
 
     def dispatch() -> list[int]:
@@ -208,7 +203,7 @@ def test_same_slot_pair_is_durable_and_concurrent_redelivery_uses_one_actuals_re
     assert results[0] == results[1]
     pair = CollectionJob.objects.get(endpoint="estimated_actuals", scheduled_for=MORNING)
     assert pair.target_date == date(2026, 11, 15)
-    assert pair.retry_until == MORNING + timedelta(minutes=15)
+    assert pair.retry_until == MORNING + timedelta(minutes=30)
     entered, release = Event(), Event()
 
     def respond(request: httpx.Request) -> httpx.Response:
@@ -245,9 +240,6 @@ def test_paired_actuals_cannot_spend_reserved_future_forecast_quota() -> None:
     system.account.encrypted_api_key = encrypt_secret("test-credential")
     system.account.daily_quota = 3
     system.account.save(update_fields=("daily_quota", "encrypted_api_key"))
-    CollectionSchedule.objects.create(
-        region=system.region, enabled=True, times=["08:45", "16:00"], effective_from=MORNING
-    )
     RequestAttempt.objects.create(
         provider_account=system.account,
         utc_day=MORNING.date(),
@@ -278,9 +270,10 @@ def test_paired_actuals_cannot_spend_reserved_future_forecast_quota() -> None:
 
 
 @pytest.mark.django_db(transaction=True)
-def test_removing_forecast_clock_cancels_only_its_paired_actuals_job() -> None:
+def test_the_former_clock_ends_its_paired_actuals_but_leaves_nightly_actuals_due() -> None:
     system = make_system(approved=True)
     paired = actual_job(system.binding.pk)
+    CollectionJob.objects.filter(pk=paired.pk).update(scheduled_for=MORNING + timedelta(minutes=5))
     night = CollectionJob.objects.create(
         binding=system.binding,
         endpoint="estimated_actuals",
@@ -288,14 +281,7 @@ def test_removing_forecast_clock_cancels_only_its_paired_actuals_job() -> None:
         target_date=MORNING.date() - timedelta(days=1),
         available_at=MORNING,
     )
-    configure_schedule(
-        system.member,
-        system.tenant.pk,
-        system.region.pk,
-        enabled=True,
-        times=["16:00"],
-        now=MORNING + timedelta(minutes=1),
-    )
+    assert claim(paired.pk, MORNING + timedelta(minutes=5)) is None
     paired.refresh_from_db()
     night.refresh_from_db()
     assert (paired.status, paired.last_error) == ("stale", "schedule_changed")

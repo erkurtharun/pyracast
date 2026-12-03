@@ -1,5 +1,4 @@
 from collections import defaultdict
-from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import date, datetime
 from typing import TYPE_CHECKING, TypedDict
@@ -14,10 +13,8 @@ from pyracast.accounts.authorization import require_platform_admin
 from pyracast.background.lease import claimable
 from pyracast.db import violated_constraint
 from pyracast.errors import ConflictError, DomainError, ErrorCode
-from pyracast.forecasts.models import CollectionSchedule
-from pyracast.forecasts.timing import update_timing
+from pyracast.forecasts.timing import update_start
 from pyracast.hosted_weather.plan import SINGLE_RUNS_FROM
-from pyracast.local_time import local_slot
 from pyracast.plants.models import (
     ForecastSeries,
     MethodIssue,
@@ -29,6 +26,7 @@ from pyracast.plants.models import (
     active_plant,
 )
 from pyracast.regions.models import RegionStatus
+from pyracast.update_clock import MORNING_UTC, morning_clock
 
 from .gate import DAY
 from .models import (
@@ -73,11 +71,8 @@ def latest_facts(plant: Plant) -> PlantMethodFacts | None:
     return PlantMethodFacts.objects.filter(plant=plant).order_by("-revision").first()
 
 
-def _slots_on(day: date, times: tuple[str, ...], zone: ZoneInfo) -> Iterator[Slot]:
-    for clock in times:
-        slot = local_slot(day - DAY, clock, zone)
-        if slot is not None:
-            yield Slot(day, slot)
+def _slot_on(day: date) -> Slot:
+    return Slot(day, datetime.combine(day - DAY, MORNING_UTC))
 
 
 def _period(plant: Plant, now: datetime, facts: PlantMethodFacts) -> Period | None:
@@ -85,8 +80,7 @@ def _period(plant: Plant, now: datetime, facts: PlantMethodFacts) -> Period | No
     if configuration is None or configuration.mounting_type != MountingType.TRACKING:
         return None
     region = plant.region
-    timing = update_timing(region, CollectionSchedule.objects.filter(region=region).first())
-    if timing is None or not timing.times:
+    if update_start(region) is None:
         return None
 
     zone = ZoneInfo(region.timezone)
@@ -109,15 +103,15 @@ def _period(plant: Plant, now: datetime, facts: PlantMethodFacts) -> Period | No
         .values_list("target_date", flat=True)
         .first()
     )
-    last = min(now.astimezone(zone).date() - DAY, boundary.astimezone(zone).date() + DAY)
+    today = now.astimezone(zone).date()
+    last = min(today - DAY, boundary.astimezone(zone).date() + DAY)
     if first_issue is not None:
         last = min(last, first_issue - DAY)
-    times = timing.times
-    while last >= first:
-        if all(slot.slot_at < boundary for slot in _slots_on(last, times, zone)):
-            return Period(first, last, times)
+    if _slot_on(last).slot_at >= boundary:
         last -= DAY
-    return None
+    if last < first:
+        return None
+    return Period(first, last, (morning_clock(today, region.timezone),))
 
 
 def computable_period(plant: Plant, now: datetime) -> Period | None:
@@ -134,11 +128,10 @@ def requested_slots(
     times: tuple[str, ...] | None,
     now: datetime,
 ) -> tuple[Slot, ...]:
-    return _requested_slots(plant, computable_period(plant, now), first, last, times)
+    return _requested_slots(computable_period(plant, now), first, last, times)
 
 
 def _requested_slots(
-    plant: Plant,
     period: Period | None,
     first: date,
     last: date,
@@ -148,21 +141,12 @@ def _requested_slots(
         raise DomainError(ErrorCode.DATE_OUT_OF_RANGE, field="first_day")
     if first > last or last > period.last:
         raise DomainError(ErrorCode.DATE_OUT_OF_RANGE, field="last_day")
-    selected = period.times if times is None else times
-    if (
-        not selected
-        or len(set(selected)) != len(selected)
-        or not set(selected) <= set(period.times)
-    ):
+    if times is not None and times != period.times:
         raise DomainError(ErrorCode.INVALID_REQUEST, field="times")
     days = (last - first).days + 1
-    if days * len(selected) > MAX_UNITS:
+    if days > MAX_UNITS:
         raise DomainError(ErrorCode.INVALID_REQUEST, field="last_day")
-    zone = ZoneInfo(plant.region.timezone)
-    ordered = tuple(sorted(selected))
-    return tuple(
-        slot for offset in range(days) for slot in _slots_on(first + offset * DAY, ordered, zone)
-    )
+    return tuple(_slot_on(first + offset * DAY) for offset in range(days))
 
 
 def issue_keys(plant: Plant) -> QuerySet[MethodIssue]:
@@ -228,9 +212,7 @@ def start_retrospective(
                 raise DomainError(ErrorCode.DATE_OUT_OF_RANGE, field="first_day")
             if facts.pk != expected_facts:
                 raise ConflictError(ErrorCode.CONFLICT, details={"expected_facts": facts.pk})
-            slots = _requested_slots(plant, _period(plant, now, facts), first, last, times)
-            if not slots:
-                raise DomainError(ErrorCode.INVALID_REQUEST, field="times")
+            slots = _requested_slots(_period(plant, now, facts), first, last, times)
             held = _held_keys(plant, first, last)
             finished = all(slot in held for slot in slots)
             if (
@@ -246,7 +228,7 @@ def start_retrospective(
                 actor=actor,
                 first_day=first,
                 last_day=last,
-                times=sorted(times),
+                times=list(times),
                 created_at=now,
                 status=RequestStatus.FINISHED if finished else RequestStatus.OPEN,
                 finished_at=now if finished else None,
@@ -298,7 +280,6 @@ class CalculationSummary:
 @dataclass(frozen=True)
 class RetrospectivePage:
     selection: Selection | None
-    default_time: str | None
     default_days: tuple[date, date] | None
     open_request_id: int | None
     other_calculations: tuple[CalculationSummary, ...]
@@ -312,44 +293,27 @@ class RetrospectivePage:
         return self.selection.facts.pk if self.selection is not None else None
 
 
-def _refused_keys(
-    facts: PlantMethodFacts, first: date, last: date, *, permanent_only: bool
-) -> set[Slot]:
+def _refused_keys(facts: PlantMethodFacts, first: date, last: date) -> set[Slot]:
     rows = RetrospectiveUnit.objects.filter(
         request__facts=facts,
         outcome=UnitOutcome.NOT_COMPUTED,
         target_date__range=(first, last),
     )
-    if permanent_only:
-        rows = rows.exclude(reason=MethodIssueStatus.ATTEMPTS_EXHAUSTED)
     return {Slot(day, slot) for day, slot in rows.values_list("target_date", "slot_at").distinct()}
 
 
-def _default_selection(
-    plant: Plant, period: Period, facts: PlantMethodFacts
-) -> tuple[str, tuple[date, date]] | None:
+def _default_days(plant: Plant, period: Period) -> tuple[date, date] | None:
     held = _held_keys(plant, period.first, period.last)
-    permanently_refused = _refused_keys(facts, period.first, period.last, permanent_only=True)
-    zone = ZoneInfo(plant.region.timezone)
     days = (period.last - period.first).days + 1
-    fallback = None
-    for clock in sorted(period.times, reverse=True):
-        slots = {
-            slot
-            for offset in range(days)
-            for slot in _slots_on(period.first + offset * DAY, (clock,), zone)
-        }
-        missing = slots.difference(held)
-        if not missing:
-            continue
-        last = period.last if days <= MAX_UNITS else max(slot.target_date for slot in missing)
-        first = max(period.first, last - (MAX_UNITS - 1) * DAY)
-        choice = (clock, (first, last))
-        if missing - permanently_refused:
-            return choice
-        if fallback is None:
-            fallback = choice
-    return fallback
+    missing = [
+        slot.target_date
+        for offset in range(days)
+        if (slot := _slot_on(period.first + offset * DAY)) not in held
+    ]
+    if not missing:
+        return None
+    last = period.last if days <= MAX_UNITS else max(missing)
+    return max(period.first, last - (MAX_UNITS - 1) * DAY), last
 
 
 def selection_plant(region_id: int) -> Plant | None:
@@ -374,16 +338,10 @@ class SelectionPreview:
     refused_before: int
 
 
-def selection_preview(
-    selection: Selection, first: date, last: date, times: tuple[str, ...]
-) -> SelectionPreview:
-    slots = set(_requested_slots(selection.plant, selection.period, first, last, times))
-    if not slots:
-        return SelectionPreview(0, 0, 0)
+def selection_preview(selection: Selection, first: date, last: date) -> SelectionPreview:
+    slots = set(_requested_slots(selection.period, first, last, None))
     missing = slots - _held_keys(selection.plant, first, last)
-    refused = (
-        _refused_keys(selection.facts, first, last, permanent_only=False) if missing else set()
-    )
+    refused = _refused_keys(selection.facts, first, last) if missing else set()
     return SelectionPreview(len(missing), len(slots) - len(missing), len(missing & refused))
 
 
@@ -476,15 +434,13 @@ def retrospective_page(
     other = requests.exclude(pk=shown) if shown is not None else requests
     recent = list(_with_counts(other.filter(pk__in=other.values("pk")[:10])))
     clocks = _clocks([request.pk for request in recent], ZoneInfo(plant.region.timezone))
-    default = (
-        _default_selection(plant, selection.period, selection.facts)
-        if selection is not None and selection.period is not None and open_id is None
-        else None
-    )
     return RetrospectivePage(
         selection,
-        default[0] if default is not None else None,
-        default[1] if default is not None else None,
+        (
+            _default_days(plant, selection.period)
+            if selection is not None and selection.period is not None and open_id is None
+            else None
+        ),
         open_id,
         tuple(
             CalculationSummary(_progress(request), clocks.get(request.pk, ())) for request in recent

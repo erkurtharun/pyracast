@@ -8,7 +8,6 @@ from django.contrib.auth.models import User
 from django.utils import timezone
 
 from pyracast.accounts.models import Membership, WorkspaceRole
-from pyracast.forecasts.models import CollectionSchedule
 from pyracast.notifications.models import NotificationDelivery
 from pyracast.notifications.operations import configure_reminders
 from pyracast.notifications.scheduler import enqueue_due
@@ -54,12 +53,6 @@ def test_both_morning_emails_and_customer_reads_agree_on_the_issued_day(
         recipients=["operator@example.com"],
         times=["09:00", "10:00"],
         now=NOW,
-    )
-    CollectionSchedule.objects.create(
-        region=system.region,
-        times=["08:50", "09:50"],
-        enabled=True,
-        effective_from=NOW,
     )
     series_reads.snapshot(offset)
     series_reads.snapshot(offset + 1)

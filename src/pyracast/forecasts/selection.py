@@ -48,7 +48,6 @@ def day_total(result: Mapping[str, Any]) -> float | None:
 
 
 def is_day_ahead(fetched_at: datetime, previous_sunrise: datetime, *, by_approval: bool) -> bool:
-    # Claim runs a forecast job only at an update time of its schedule, except the approval job.
     return not by_approval and fetched_at >= previous_sunrise
 
 
@@ -56,20 +55,16 @@ def automatic_selection(
     options: tuple[ForecastOption, ...], production_mwh: float | None
 ) -> ForecastSelection:
     eligible = tuple(option for option in options if option.day_ahead)
-    closest = _closest(eligible, production_mwh)
-    if closest is not None:
-        return _selection("auto", options, "closest_to_production", closest)
-    return _selection("auto", options, "latest", _newest(eligible) or _newest(options))
+    rule, closest = _closest(eligible, production_mwh)
+    return _selection("auto", options, rule, closest or _newest(eligible) or _newest(options))
 
 
 def best_selection(
     options: tuple[ForecastOption, ...], production_mwh: float | None
 ) -> ForecastSelection:
     """A past day's best forecast: every saved option competes; `options` come newest first."""
-    closest = _closest(options, production_mwh)
-    if closest is not None:
-        return _selection("best", options, "closest_to_production", closest)
-    return _selection("best", options, "latest", _newest(options))
+    rule, closest = _closest(options, production_mwh)
+    return _selection("best", options, rule, closest or _newest(options))
 
 
 def live_selection(
@@ -116,16 +111,18 @@ def timed_selection(
 
 def _closest(
     options: tuple[ForecastOption, ...], production_mwh: float | None
-) -> ForecastOption | None:
+) -> tuple[SelectionRule, ForecastOption | None]:
     if production_mwh is None:
-        return None
+        return "latest", None
     distances = [
         (round(abs(option.total_mwh - production_mwh), DISTANCE_DECIMALS), option)
         for option in options
         if option.total_mwh is not None
     ]
-    # `min` keeps the first of equal distances, which is the later fetch.
-    return min(distances, key=lambda pair: pair[0])[1] if distances else None
+    rule: SelectionRule = "closest_to_production" if len(distances) > 1 else "latest"
+    # The newest forecast wins if the distances tie.
+    closest = min(distances, key=lambda pair: pair[0], default=None)
+    return rule, closest[1] if closest is not None else None
 
 
 def _newest(options: tuple[ForecastOption, ...]) -> ForecastOption | None:

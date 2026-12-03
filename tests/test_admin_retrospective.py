@@ -18,24 +18,24 @@ from django.urls import reverse
 from django.utils import timezone
 
 from pyracast.accounts.models import Membership, WorkspaceRole
-from pyracast.forecasts.models import CollectionJob, CollectionSchedule
+from pyracast.forecasts.models import CollectionJob
 from pyracast.local_time import local_slot
 from pyracast.method_forecasts import retrospective as retrospective_reads
-from pyracast.method_forecasts.models import REFUSALS, RetrospectiveRequest
+from pyracast.method_forecasts.models import REFUSALS, RetrospectiveRequest, RetrospectiveUnit
 from pyracast.method_forecasts.retrospective import start_retrospective
 from pyracast.method_forecasts.retrospective_throttle import live_priority
 from pyracast.plants.models import (
-    MethodIssue,
     MountingType,
     Plant,
     PlantConfiguration,
     PlantMethodFacts,
 )
+from pyracast.regions.models import Region
 from pyracast.trash import trash_region
 from tests.support.api import verified_admin
 from tests.support.concurrency import committed_elsewhere, row_locked_elsewhere
 from tests.support.domain import System, make_system
-from tests.support.method_issues import VERSION, enroll, neutral_plant, pending_slot
+from tests.support.method_issues import enroll, neutral_plant, pending_slot
 from tests.support.retrospective import DAY, NOW, SLOT, TIMES, held_issue, retrospective_plant
 from tests.support.step_up import with_proof
 from tests.support.trash_operations import sibling_plant
@@ -79,13 +79,10 @@ def progress_url(region_id: int) -> str:
     return reverse("admin:workspace_retrospective_progress", args=(region_id,))
 
 
-def body(
-    first: date = DAY, last: date = DAY, times: tuple[str, ...] = TIMES, *, facts: int
-) -> dict[str, Any]:
+def body(first: date = DAY, last: date = DAY, *, facts: int) -> dict[str, Any]:
     return {
         "first_day": first.isoformat(),
         "last_day": last.isoformat(),
-        "times": times,
         "expected_facts": facts,
     }
 
@@ -169,7 +166,7 @@ def test_start_requires_a_confirmation_within_five_minutes(monkeypatch: pytest.M
     client, actor = verified_admin(confirmed=False)
     factor = Authenticator.objects.get(user=actor)
     with_proof(client, actor, "mfa", age=301, reauthenticated=True, type="totp", id=factor.pk)
-    selection = f"{url}?first_day={DAY}&last_day={DAY}&times={TIMES[0]}"
+    selection = f"{url}?first_day={DAY}&last_day={DAY}"
     response = client.post(url, body(facts=facts.pk), HTTP_REFERER=selection)
     assert response.status_code == 403
     assert response.templates[0].name == "admin/workspace/confirm.html"
@@ -180,11 +177,10 @@ def test_start_requires_a_confirmation_within_five_minutes(monkeypatch: pytest.M
     assert RetrospectiveRequest.objects.get().actor_id == actor.pk
 
 
-@pytest.mark.parametrize("times", [TIMES, TIMES[1:]])
-def test_form_offers_the_plant_times_and_defaults_to_the_period(
-    monkeypatch: pytest.MonkeyPatch, times: tuple[str, ...]
+def test_form_displays_the_morning_reference_and_defaults_to_the_period(
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, _, facts = retrospective_plant(monkeypatch, times=times)
+    system, _, facts = retrospective_plant(monkeypatch)
     url = page_url(system.region.pk)
     client, _ = verified_admin()
     response = client.get(url)
@@ -199,56 +195,29 @@ def test_form_offers_the_plant_times_and_defaults_to_the_period(
             str(LAST),
             str(selected),
         )
-    assert [field["value"] for field in inputs["times"]] == list(times)
-    if len(times) == 1:
-        assert inputs["times"][0]["type"] == "hidden"
-        assert f"Reference time: day before, {times[0]}" in html
-    else:
-        assert all(field["type"] == "checkbox" for field in inputs["times"])
-        assert [field["value"] for field in inputs["times"] if "checked" in field] == [TIMES[1]]
-        assert "Reference time (day before, plant time)" in html
+    assert "times" not in inputs
+    assert "Previous day, 08:40 plant time" in html
     assert inputs["expected_facts"][0]["value"] == str(facts.pk)
     assert html.count("Start calculation</button>") == 1
     assert "Whole period (" not in html
     assert "Other calculations" not in html
+    turkish = client.get(url, HTTP_ACCEPT_LANGUAGE="tr").content.decode()
+    assert "Önceki gün, santral saatiyle 08:40" in turkish
     assert "Stop" not in html
     assert "0 / 0" not in html
     assert not RetrospectiveRequest.objects.exists()
 
 
-def test_a_removed_update_time_is_refused_and_the_form_offers_the_remaining_time(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    system, _, facts = retrospective_plant(monkeypatch)
-    url = page_url(system.region.pk)
-    client, _ = verified_admin()
-    schedule = CollectionSchedule.objects.get(region=system.region)
-    schedule.times = [TIMES[0]]
-    schedule.save(update_fields=("times",))
-    response = client.post(url, body(times=TIMES[1:], facts=facts.pk))
-    assert response.status_code == 400
-    assert not RetrospectiveRequest.objects.exists()
-    html = response.content.decode()
-    assert "Choose a time from the list." in html
-    assert f"Reference time: day before, {TIMES[0]}" in html
-    (hidden,) = Controls(html).inputs["times"]
-    assert (hidden["type"], hidden["value"]) == ("hidden", TIMES[0])
-    retried = client.post(url, {**body(facts=facts.pk), "times": hidden["value"]})
-    assert retried.status_code == 302
-    assert RetrospectiveRequest.objects.get().times == [TIMES[0]]
-
-
 @pytest.mark.parametrize(
-    ("query", "first", "last", "selected"),
+    ("query", "first", "last"),
     [
-        ({"first_day": DAY, "last_day": LAST, "times": (TIMES[0],)}, DAY, LAST, TIMES[:1]),
+        ({"first_day": DAY, "last_day": LAST}, DAY, LAST),
         (
             {"first_day": "bad", "last_day": "2026-12-01", "times": ("10:50",)},
             LAST,
             LAST,
-            TIMES[1:],
         ),
-        ({"first_day": LAST, "last_day": DAY}, LAST, LAST, TIMES[1:]),
+        ({"first_day": LAST, "last_day": DAY}, LAST, LAST),
     ],
 )
 def test_selection_in_the_address_is_validated_and_never_starts_work(
@@ -256,7 +225,6 @@ def test_selection_in_the_address_is_validated_and_never_starts_work(
     query: dict[str, Any],
     first: date,
     last: date,
-    selected: tuple[str, ...],
 ) -> None:
     system, _, _ = retrospective_plant(monkeypatch)
     url = page_url(system.region.pk)
@@ -266,33 +234,24 @@ def test_selection_in_the_address_is_validated_and_never_starts_work(
     inputs = Controls(response.content.decode()).inputs
     assert inputs["first_day"][0]["value"] == str(first)
     assert inputs["last_day"][0]["value"] == str(last)
-    assert tuple(field["value"] for field in inputs["times"] if "checked" in field) == selected
+    assert "times" not in inputs
     assert not RetrospectiveRequest.objects.exists()
 
 
 @pytest.mark.parametrize(
-    ("case", "selected"),
-    [
-        ("unsettled", TIMES[1]),
-        ("refused", TIMES[0]),
-        ("exhausted", TIMES[1]),
-        ("all_held", None),
-        ("all_settled", TIMES[1]),
-    ],
+    "case",
+    ["unsettled", "refused", "exhausted", "all_held"],
 )
-def test_default_prefers_the_latest_time_with_results_left_to_calculate(
-    monkeypatch: pytest.MonkeyPatch, case: str, selected: str | None
+def test_the_form_is_available_until_every_day_is_saved(
+    monkeypatch: pytest.MonkeyPatch, case: str
 ) -> None:
     system, plant, facts = retrospective_plant(monkeypatch)
     url = page_url(system.region.pk)
     one_day(plant)
     if case == "all_held":
-        for clock in TIMES:
-            hold_first_day(facts, clock)
+        hold_first_day(facts, TIMES[0])
     elif case != "unsettled":
-        if case in {"exhausted", "all_settled"}:
-            hold_first_day(facts, TIMES[0])
-        request = start(system, facts, FIRST, FIRST, TIMES[1:])
+        request = start(system, facts, FIRST, FIRST)
         finish(
             request,
             "not_computed",
@@ -301,7 +260,7 @@ def test_default_prefers_the_latest_time_with_results_left_to_calculate(
     client, _ = verified_admin()
     html = client.get(url).content.decode()
     inputs = Controls(html).inputs
-    if selected is None:
+    if case == "all_held":
         assert "No days left to calculate." in html
         assert "first_day" not in inputs
         assert "Start calculation" not in html
@@ -310,7 +269,8 @@ def test_default_prefers_the_latest_time_with_results_left_to_calculate(
         assert response["Location"] == url
         assert not RetrospectiveRequest.objects.exists()
     else:
-        assert [field["value"] for field in inputs["times"] if "checked" in field] == [selected]
+        assert "first_day" in inputs
+        assert "Start calculation" in html
 
 
 def test_a_region_without_a_calculation_period_opens_an_idle_page() -> None:
@@ -330,7 +290,7 @@ def test_a_closed_calculation_period_keeps_recent_results_available(
     url = page_url(system.region.pk)
     saved = start(system, facts)
     finish(saved)
-    CollectionSchedule.objects.filter(region=system.region).update(enabled=False)
+    Region.objects.filter(pk=system.region.pk).update(status="suspended")
     client, _ = verified_admin()
     response = client.post(url, body(facts=facts.pk))
     assert response.status_code == 302
@@ -340,7 +300,7 @@ def test_a_closed_calculation_period_keeps_recent_results_available(
     assert page.status_code == 200
     html = page.content.decode()
     assert "There are no days to calculate for this plant." in html
-    assert "All results (2)" in html
+    assert "All results (1)" in html
     assert "Other calculations" not in html
     assert "first_day" not in Controls(html).inputs
 
@@ -370,12 +330,12 @@ def test_start_saves_the_selection_and_opens_the_result(
     if held:
         held_issue(facts)
     client, actor = verified_admin()
-    response = client.post(url, body(first, DAY, TIMES[1:], facts=facts.pk))
+    response = client.post(url, body(first, DAY, facts=facts.pk))
     request = RetrospectiveRequest.objects.get()
     assert (request.first_day, request.last_day, request.times, request.actor_id) == (
         first,
         DAY,
-        [TIMES[1]],
+        list(TIMES),
         actor.pk,
     )
     assert request.status == ("finished" if held else "open")
@@ -393,47 +353,30 @@ def test_start_saves_the_selection_and_opens_the_result(
     [
         ("reversed", "The last day must not be before the first day."),
         ("outside", "Choose a day between 4 Apr 2026 and 30 Nov 2026."),
-        ("empty", "Choose at least one time."),
-        ("foreign", "Choose a time from the list."),
-        ("duplicate", "Choose a time from the list."),
-        ("large", "With these times, choose up to 500 days."),
-        ("clock_change", "This time does not occur on the chosen day. Choose another day or time."),
+        ("large", "Choose up to 1000 days."),
         ("stale", "Plant details changed. Check your selection."),
     ],
 )
 def test_a_refused_selection_saves_no_request(
     monkeypatch: pytest.MonkeyPatch, problem: str, message: str
 ) -> None:
-    schedule = ("02:30", TIMES[1]) if problem == "clock_change" else TIMES
-    system, plant, facts = retrospective_plant(monkeypatch, times=schedule)
+    system, plant, facts = retrospective_plant(monkeypatch)
     url = page_url(system.region.pk)
     selection = body(facts=facts.pk)
     if problem == "reversed":
         selection["last_day"] = str(DAY - timedelta(days=1))
     elif problem == "outside":
         selection["first_day"] = str(FIRST - timedelta(days=1))
-    elif problem == "empty":
-        selection["times"] = ()
-    elif problem == "foreign":
-        selection["times"] = ("10:50",)
-    elif problem == "duplicate":
-        selection["times"] = (TIMES[0], TIMES[0])
     elif problem == "large":
         from pyracast.platform_admin import retrospective
 
-        last = FIRST + timedelta(days=500)
+        last = FIRST + timedelta(days=1000)
         later = datetime.combine(last + timedelta(days=1), NOW.timetz())
         pending_slot(plant, later)
         monkeypatch.setattr(retrospective, "timezone", SimpleNamespace(now=lambda: later))
         selection = body(FIRST, last, facts=facts.pk)
-    elif problem == "clock_change":
-        system.region.timezone = system.binding.timezone = "Australia/Sydney"
-        system.region.save(update_fields=("timezone",))
-        system.binding.save(update_fields=("timezone",))
-        day = date(2026, 10, 5)
-        selection = body(day, day, schedule[:1], facts=facts.pk)
     else:
-        selection = body(DAY, DAY, TIMES[:1], facts=facts.pk)
+        selection = body(DAY, DAY, facts=facts.pk)
         facts = PlantMethodFacts.objects.create(
             plant=plant,
             revision=2,
@@ -456,14 +399,14 @@ def test_a_refused_selection_saves_no_request(
         assert inputs["first_day"][0]["value"] == str(DAY)
         assert inputs["last_day"][0]["value"] == str(DAY)
         assert inputs["expected_facts"][0]["value"] == str(facts.pk)
-        assert [field["value"] for field in inputs["times"] if "checked" in field] == [TIMES[0]]
+        assert "times" not in inputs
 
 
 @pytest.mark.parametrize(
     ("language", "message"),
     [
-        ("en", "With these times, choose up to 1 day."),
-        ("tr", "Bu saatlerle en çok 1 gün seçebilirsiniz."),
+        ("en", "Choose up to 1 day."),
+        ("tr", "En çok 1 gün seçebilirsiniz."),
     ],
 )
 def test_a_one_day_limit_uses_the_singular_message(
@@ -474,7 +417,7 @@ def test_a_one_day_limit_uses_the_singular_message(
     client, _ = verified_admin()
     response = client.post(
         page_url(system.region.pk),
-        body(DAY - timedelta(days=1), DAY, TIMES[:1], facts=facts.pk),
+        body(DAY - timedelta(days=1), DAY, facts=facts.pk),
         HTTP_ACCEPT_LANGUAGE=language,
     )
     assert response.status_code == 400
@@ -488,9 +431,9 @@ def test_a_busy_plant_returns_to_the_selection_without_saving(
     system, plant, facts = retrospective_plant(monkeypatch)
     url = page_url(system.region.pk)
     client, _ = verified_admin()
-    selection = f"{url}?first_day={DAY}&last_day={DAY}&times={TIMES[0]}"
+    selection = f"{url}?first_day={DAY}&last_day={DAY}"
     with row_locked_elsewhere(Plant, plant.pk):
-        response = client.post(url, body(times=TIMES[:1], facts=facts.pk), HTTP_REFERER=selection)
+        response = client.post(url, body(facts=facts.pk), HTTP_REFERER=selection)
     assert response.status_code == 302
     assert response["Location"] == selection
     assert not RetrospectiveRequest.objects.exists()
@@ -499,7 +442,7 @@ def test_a_busy_plant_returns_to_the_selection_without_saving(
     assert Controls(html).inputs["first_day"][0]["value"] == str(DAY)
 
 
-@pytest.mark.parametrize("change", ["disable_collection", "trash"])
+@pytest.mark.parametrize("change", ["suspend", "trash"])
 def test_start_rechecks_the_plant_when_its_availability_changes_during_submission(
     monkeypatch: pytest.MonkeyPatch, change: str
 ) -> None:
@@ -513,7 +456,7 @@ def test_start_rechecks_the_plant_when_its_availability_changes_during_submissio
         if change == "trash":
             trash_region(system.member, system.tenant.pk, system.region.pk)
         else:
-            CollectionSchedule.objects.filter(region=system.region).update(enabled=False)
+            Region.objects.filter(pk=system.region.pk).update(status="suspended")
 
     def lock(
         tenant_id: int, region_id: int, plant_id: int, *, nowait: bool = False
@@ -526,7 +469,7 @@ def test_start_rechecks_the_plant_when_its_availability_changes_during_submissio
     response = client.post(url, body(facts=facts.pk))
     assert response.status_code == (404 if change == "trash" else 400)
     assert not RetrospectiveRequest.objects.exists()
-    if change == "disable_collection":
+    if change == "suspend":
         assert "Choose another date." in response.content.decode()
 
 
@@ -608,7 +551,7 @@ def test_a_running_calculation_shows_stored_progress_and_keeps_its_address(
     url = page_url(system.region.pk)
     fragment = progress_url(system.region.pk)
     held_issue(facts)
-    request = start(system, facts, DAY - timedelta(days=1), DAY)
+    request = start(system, facts, DAY - timedelta(days=3), DAY)
     request.units.filter(slot_at=SLOT - timedelta(days=1)).update(
         status="done", outcome="computed", finished_at=NOW
     )
@@ -626,9 +569,6 @@ def test_a_running_calculation_shows_stored_progress_and_keeps_its_address(
         scheduled_for=NOW,
         available_at=NOW,
         target_date=NOW.date() + timedelta(days=1),
-    )
-    CollectionSchedule.objects.update_or_create(
-        region=other.region, defaults={"times": list(TIMES), "enabled": True, "effective_from": NOW}
     )
     another = start(system, other_facts, times=TIMES[:1])
     client, _ = verified_admin()
@@ -666,11 +606,33 @@ def test_a_running_calculation_shows_stored_progress_and_keeps_its_address(
 def test_results_are_ordered_by_newest_day_and_latest_reference_time(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, _, facts = retrospective_plant(monkeypatch, times=(*TIMES, "10:50"))
+    system, plant, facts = retrospective_plant(monkeypatch)
     url = page_url(system.region.pk)
     fragment = progress_url(system.region.pk)
     held_issue(facts, inputs={"energy_mwh": 86243.125})
-    request = start(system, facts, DAY - timedelta(days=14), DAY, (*TIMES, "10:50"))
+    clocks = ("08:50", "09:50", "10:50")
+    first = DAY - timedelta(days=14)
+    request = RetrospectiveRequest.objects.create(
+        plant=plant,
+        actor=system.admin,
+        facts=facts,
+        first_day=first,
+        last_day=DAY,
+        created_at=NOW,
+        times=list(clocks),
+    )
+    zone = ZoneInfo(plant.region.timezone)
+    for day_offset in range(15):
+        day = first + timedelta(days=day_offset)
+        for clock in clocks:
+            slot = local_slot(day - timedelta(days=1), clock, zone)
+            assert slot is not None
+            RetrospectiveUnit.objects.create(
+                request=request,
+                target_date=day,
+                slot_at=slot,
+                available_at=NOW,
+            )
     refused = list(
         request.units.filter(outcome="").order_by("slot_at").values_list("pk", flat=True)[:3]
     )
@@ -714,7 +676,7 @@ def test_a_run_without_failures_carries_only_the_link_to_open_results(
     assert response.status_code == 200
     html = response.content.decode()
     assert "Not calculated (0)" not in html
-    assert f'href="{url}?request={request.pk}&amp;all=1&amp;page=1">All results (2)</a>' in html
+    assert f'href="{url}?request={request.pk}&amp;all=1&amp;page=1">All results (1)</a>' in html
 
 
 @pytest.mark.parametrize("language", ["en", "tr"])
@@ -725,8 +687,8 @@ def test_each_calculation_reason_has_a_label_and_missing_data_shows_no_value(
     url = page_url(system.region.pk)
     fragment = progress_url(system.region.pk)
     assert set(REASONS) == {reason for reason, _ in REFUSALS}
-    request = start(system, facts, DAY - timedelta(days=4), DAY)
-    for unit, (reason, _) in zip(request.units.order_by("slot_at"), REFUSALS, strict=False):
+    request = start(system, facts, DAY - timedelta(days=len(REFUSALS) - 1), DAY)
+    for unit, (reason, _) in zip(request.units.order_by("slot_at"), REFUSALS, strict=True):
         request.units.filter(pk=unit.pk).update(
             status="done", outcome="not_computed", reason=reason, finished_at=NOW
         )
@@ -776,9 +738,7 @@ def test_finished_duration_reflects_the_work_done(
     system, _, facts = retrospective_plant(monkeypatch)
     if saved:
         held_issue(facts)
-    request = start(
-        system, facts, times=TIMES[1:], now=NOW if saved else NOW - timedelta(seconds=30)
-    )
+    request = start(system, facts, now=NOW if saved else NOW - timedelta(seconds=30))
     if not saved:
         finish(request)
     client, _ = verified_admin()
@@ -805,12 +765,13 @@ def test_selection_reads_the_latest_facts_and_period_once(
     )
     with CaptureQueriesContext(connection) as queries:
         response = client.get(url, body(facts=facts.pk))
-    assert "To calculate: 2" in response.content.decode()
-    for table in ("plants_plantmethodfacts", "forecasts_collectionschedule"):
-        reads = [
-            query["sql"] for query in queries.captured_queries if f'FROM "{table}"' in query["sql"]
-        ]
-        assert len(reads) == 1
+    assert "To calculate: 1" in response.content.decode()
+    facts_reads = [
+        query["sql"]
+        for query in queries.captured_queries
+        if 'FROM "plants_plantmethodfacts"' in query["sql"]
+    ]
+    assert len(facts_reads) == 1
 
 
 @pytest.mark.parametrize("missing", ["plant", "facts", "period"])
@@ -818,7 +779,8 @@ def test_a_plant_without_a_period_has_an_empty_preview(
     monkeypatch: pytest.MonkeyPatch, missing: str
 ) -> None:
     if missing == "period":
-        system, _, _ = retrospective_plant(monkeypatch, times=())
+        system, _, _ = retrospective_plant(monkeypatch)
+        Region.objects.filter(pk=system.region.pk).update(timezone="Europe/Berlin")
     elif missing == "facts":
         system, _ = neutral_plant(monkeypatch)
     else:
@@ -830,42 +792,6 @@ def test_a_plant_without_a_period_has_an_empty_preview(
     html = response.content.decode()
     assert re.search(r'<p id="calculation-size"[^>]*></p>', html)
     assert "data-retrospective-whole-period" not in html
-
-
-@pytest.mark.parametrize("earlier_refused", [False, True])
-def test_default_time_uses_missing_work_and_keeps_the_latest_refused_fallback(
-    monkeypatch: pytest.MonkeyPatch, earlier_refused: bool
-) -> None:
-    system, plant, facts = retrospective_plant(monkeypatch)
-    second = FIRST + timedelta(days=1)
-    zone = ZoneInfo(plant.region.timezone)
-    boundary = local_slot(second, TIMES[0], zone)
-    held = local_slot(FIRST - timedelta(days=1), TIMES[1], zone)
-    assert boundary is not None
-    assert held is not None
-    pending_slot(plant, boundary)
-    MethodIssue.objects.create(
-        plant=plant,
-        configuration=plant.current_configuration,
-        facts=facts,
-        version=VERSION,
-        slot_at=held,
-        target_date=FIRST,
-        cutoff_at=held + timedelta(days=1),
-        issued_at=NOW,
-        mode="paid",
-        origin="live",
-        status="missing_hours",
-        inputs={},
-    )
-    finish(start(system, facts, second, second, TIMES[1:]), "not_computed", "missing_hours")
-    if earlier_refused:
-        finish(start(system, facts, FIRST, second, TIMES[:1]), "not_computed", "missing_hours")
-    client, _ = verified_admin()
-    fields = Controls(client.get(page_url(system.region.pk)).content.decode()).inputs
-    assert [field["value"] for field in fields["times"] if "checked" in field] == [
-        TIMES[int(earlier_refused)]
-    ]
 
 
 def test_page_fragment_and_preview_do_not_add_queries_for_large_calculations(
@@ -884,7 +810,7 @@ def test_page_fragment_and_preview_do_not_add_queries_for_large_calculations(
     counts = []
     for request in (small, large):
         query = {"request": request.pk}
-        selection = body(request.first_day, request.last_day, tuple(request.times), facts=facts.pk)
+        selection = body(request.first_day, request.last_day, facts=facts.pk)
         for url, params in ((path, query), (fragment, query), (preview, selection)):
             with CaptureQueriesContext(connection) as queries:
                 response = client.get(url, params)
@@ -912,7 +838,7 @@ def test_the_plant_links_to_past_calculations_when_days_or_results_exist(
         system, _, facts = retrospective_plant(monkeypatch)
         if availability == "history":
             finish(start(system, facts))
-            CollectionSchedule.objects.filter(region=system.region).update(enabled=False)
+            Region.objects.filter(pk=system.region.pk).update(status="suspended")
     client, _ = verified_admin()
     url = reverse("admin:workspace_plant", args=(system.region.pk,))
     html = client.get(url).content.decode()
@@ -931,10 +857,10 @@ def test_rows_use_turkish_results_and_reason_labels(
     fragment = progress_url(system.region.pk)
     client, _ = verified_admin()
     held_issue(facts)
-    request = start(system, facts, DAY - timedelta(days=1), DAY)
+    request = start(system, facts, DAY - timedelta(days=3), DAY)
     for outcome, slot, reason in (
         ("computed", SLOT - timedelta(days=1), ""),
-        ("not_computed", SLOT - timedelta(hours=1), "missing_hours"),
+        ("not_computed", SLOT - timedelta(days=2), "missing_hours"),
     ):
         request.units.filter(slot_at=slot).update(
             status="done", outcome=outcome, reason=reason, finished_at=NOW
@@ -955,31 +881,31 @@ def test_the_open_card_shows_the_current_calculation_and_grouped_failures(
 ) -> None:
     system, _, facts = retrospective_plant(monkeypatch)
     CollectionJob.objects.filter(binding=system.binding).update(status="succeeded")
-    request = start(system, facts, date(2026, 8, 2), LAST)
+    request = start(system, facts, date(2026, 6, 17), LAST)
     sample = datetime(2026, 12, 1, 11, 30, tzinfo=UTC)
     monkeypatch.setattr(timezone, "now", lambda: sample)
     assert not live_priority(sample)
     failures = {
-        (date(2026, 11, 20), 6): "too_few_members",
-        (date(2026, 11, 19), 6): "too_few_members",
-        (date(2026, 11, 10), 5): "method_error",
+        date(2026, 11, 20): "too_few_members",
+        date(2026, 11, 19): "too_few_members",
+        date(2026, 11, 10): "method_error",
     }
-    finished = list(request.units.order_by("-target_date", "-slot_at")[:150])
+    finished = list(request.units.order_by("-target_date", "-slot_at")[:75])
     for index, unit in enumerate(finished):
-        unit.reason = failures.get((unit.target_date, unit.slot_at.hour), "")
+        unit.reason = failures.get(unit.target_date, "")
         unit.outcome = "not_computed" if unit.reason else "computed"
         unit.status = "done"
-        unit.finished_at = sample - timedelta(minutes=1, seconds=30 * (149 - index))
+        unit.finished_at = sample - timedelta(minutes=1, seconds=30 * (74 - index))
     request.units.bulk_update(finished, ["reason", "outcome", "status", "finished_at"])
     request.units.filter(
-        target_date=date(2026, 9, 16), slot_at=datetime(2026, 9, 15, 6, 50, tzinfo=UTC)
+        target_date=date(2026, 9, 16), slot_at=datetime(2026, 9, 15, 5, 40, tzinfo=UTC)
     ).update(status="running", lease_token=uuid4(), lease_expires_at=sample + timedelta(minutes=2))
     client, _ = verified_admin()
     page = client.get(page_url(system.region.pk), HTTP_ACCEPT_LANGUAGE=language)
     fragment = client.get(progress_url(system.region.pk), HTTP_ACCEPT_LANGUAGE=language)
     assert page.status_code == fragment.status_code == 200
-    line = "Şimdi: 16 Eyl 2026 · 09:50" if language == "tr" else "Now: 16 Sep 2026 · 09:50"
-    progress = "Biten: 150 / 242" if language == "tr" else "Done: 150 of 242"
+    line = "Şimdi: 16 Eyl 2026 · 08:40" if language == "tr" else "Now: 16 Sep 2026 · 08:40"
+    progress = "Biten: 75 / 167" if language == "tr" else "Done: 75 of 167"
     for response in (page, fragment):
         html = response.content.decode()
         for mode in ("paused", "reconnecting", "stopped", "proof", "session"):
@@ -988,13 +914,13 @@ def test_the_open_card_shows_the_current_calculation_and_grouped_failures(
             )
         assert re.search(r'<button class="text-link"[^>]*data-retrospective-pause\b', html)
         assert progress in html
-        assert '<progress value="150" max="242"' in html
+        assert '<progress value="75" max="167"' in html
         assert line in html
         assert ("Hesaplan\u0131yor" if language == "tr" else "Calculating") in html
         assert (
             "Yaklaş\u0131k 45 dakika kald\u0131" if language == "tr" else "About 45 minutes left"
         ) in html
-        assert ("Hesaplanan 147" if language == "tr" else "Calculated 147") in html
+        assert ("Hesaplanan 72" if language == "tr" else "Calculated 72") in html
         assert ("Hesaplanamayan 3" if language == "tr" else "Not calculated 3") in html
         assert ("Zaten kay\u0131tl\u0131" if language == "tr" else "Already saved") not in html
         assert ("Hesaplanamayanlar (3)" if language == "tr" else "Not calculated (3)") in html
@@ -1002,13 +928,13 @@ def test_the_open_card_shows_the_current_calculation_and_grouped_failures(
         error = "Hesaplama hatas\u0131 (1)" if language == "tr" else "Calculation error (1)"
         assert html.index(weather) < html.index(error)
         month = "Kas" if language == "tr" else "Nov"
-        assert f"19 {month} 2026 \u2013 20 {month} 2026 · 09:50" in html
-        assert f"10 {month} 2026 · 08:50" in html
+        assert f"19 {month} 2026 \u2013 20 {month} 2026 · 08:40" in html
+        assert f"10 {month} 2026 · 08:40" in html
         assert ("Güncellemeyi durdur" if language == "tr" else "Pause updates") in html
         assert "<progress " in html
         assert 'name="first_day"' not in html
         assert "rows--tight" not in html
-    assert ("Tüm sonuçlar (242)" if language == "tr" else "All results (242)") in (
+    assert ("Tüm sonuçlar (167)" if language == "tr" else "All results (167)") in (
         page.content.decode()
     )
 
@@ -1019,9 +945,9 @@ def test_the_bar_excludes_keys_saved_when_calculation_started(
     system, _, facts = retrospective_plant(monkeypatch)
     first = date(2026, 8, 2)
     zone = ZoneInfo(system.region.timezone)
-    for index in range(239):
-        day = first + timedelta(days=index // 2)
-        slot = local_slot(day - timedelta(days=1), TIMES[index % 2], zone)
+    for index in range(118):
+        day = first + timedelta(days=index)
+        slot = local_slot(day - timedelta(days=1), TIMES[0], zone)
         assert slot is not None
         held_issue(facts, day=day, slot=slot)
     request = start(system, facts, first, LAST)
@@ -1029,7 +955,7 @@ def test_the_bar_excludes_keys_saved_when_calculation_started(
     html = client.get(progress_url(system.region.pk), {"request": request.pk}).content.decode()
     assert "Done: 0 of 3" in html
     assert '<progress value="0" max="3"' in html
-    assert "Already saved 239" in html
+    assert "Already saved 118" in html
 
 
 def test_the_default_selection_covers_the_whole_period_and_shows_its_size(
@@ -1046,7 +972,7 @@ def test_the_default_selection_covers_the_whole_period_and_shows_its_size(
 
 
 @pytest.mark.parametrize("language", ["en", "tr"])
-def test_the_form_names_the_result_days_and_reference_time(
+def test_the_form_names_the_result_days_and_update_time(
     monkeypatch: pytest.MonkeyPatch, language: str
 ) -> None:
     system, _, _ = retrospective_plant(monkeypatch)
@@ -1062,7 +988,7 @@ def test_the_form_names_the_result_days_and_reference_time(
             "Geçmiş günler için üretim tahmini",
             "İlk gün",
             "Son gün",
-            "Esas al\u0131nan saat (önceki gün, santral saati)",
+            "Güncelleme saati",
             "Hesaplamay\u0131 başlat",
             "Tüm dönem (4 Nis 2026 \u2013 30 Kas 2026)",
         )
@@ -1071,7 +997,7 @@ def test_the_form_names_the_result_days_and_reference_time(
             "Generation estimates for past days",
             "First day",
             "Last day",
-            "Reference time (day before, plant time)",
+            "Update time",
             "Start calculation",
             "Whole period (4 Apr 2026 \u2013 30 Nov 2026)",
         )
@@ -1085,53 +1011,47 @@ def test_the_form_names_the_result_days_and_reference_time(
 def test_preview_counts_the_work_that_start_records(monkeypatch: pytest.MonkeyPatch) -> None:
     system, _, facts = retrospective_plant(monkeypatch)
     held_issue(facts)
-    prior = start(system, facts, DAY, DAY, TIMES[:1])
+    previous = DAY - timedelta(days=1)
+    prior = start(system, facts, previous, previous)
     finish(prior, "not_computed", "attempts_exhausted")
     url = reverse("admin:workspace_retrospective_preview", args=(system.region.pk,))
     sign_in = time.time()
     monkeypatch.setattr(time, "time", lambda: sign_in)
     client, _ = verified_admin()
-    selection = body(facts=facts.pk)
+    selection = body(previous, DAY, facts=facts.pk)
     response = client.get(url, selection)
     assert response.status_code == 200
     html = response.content.decode()
     assert "To calculate: 1 (1 already saved) · 1 failed before" in html
     assert client.post(url, selection).status_code == 405
     assert list(RetrospectiveRequest.objects.values_list("pk", flat=True)) == [prior.pk]
-    request = start(system, facts)
+    request = start(system, facts, previous, DAY)
     assert request.units.filter(outcome="").count() == 1
     monkeypatch.setattr(time, "time", lambda: sign_in + 3601)
     assert client.get(url, selection).status_code == 403
 
 
-@pytest.mark.parametrize("case", ["all_saved", "clock_skipped", "invalid", "trashed"])
+@pytest.mark.parametrize("case", ["all_saved", "invalid", "trashed"])
 def test_the_preview_reports_why_a_selection_has_no_work(
     monkeypatch: pytest.MonkeyPatch, case: str
 ) -> None:
-    system, _, facts = retrospective_plant(monkeypatch, times=("02:30", *TIMES))
+    system, _, facts = retrospective_plant(monkeypatch)
     client, _ = verified_admin()
-    day, times = DAY, TIMES[1:]
+    first = DAY
     if case == "all_saved":
         held_issue(facts)
-    if case == "clock_skipped":
-        system.region.timezone = system.binding.timezone = "Australia/Sydney"
-        system.region.save(update_fields=("timezone",))
-        system.binding.save(update_fields=("timezone",))
-        day, times = date(2026, 10, 5), ("02:30",)
     if case == "invalid":
-        times = ("00:00",)
+        first = DAY + timedelta(days=1)
     if case == "trashed":
         trash_region(system.member, system.tenant.pk, system.region.pk)
     url = reverse("admin:workspace_retrospective_preview", args=(system.region.pk,))
-    response = client.get(url, body(day, day, times, facts=facts.pk))
+    response = client.get(url, body(first, DAY, facts=facts.pk))
     assert response.status_code == (404 if case == "trashed" else 200)
     html = response.content.decode()
     if case == "all_saved":
         assert "All selected results are already saved." in html
-    if case == "clock_skipped":
-        assert "This time does not occur on the chosen day. Choose another day or time." in html
     if case == "invalid":
-        assert "Choose a time from the list." in html
+        assert "The last day must not be before the first day." in html
     assert not RetrospectiveRequest.objects.exists()
 
 
@@ -1139,7 +1059,7 @@ def test_the_result_list_opens_on_request_and_stays_out_of_the_fragment(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     system, _, facts = retrospective_plant(monkeypatch)
-    request = start(system, facts, DAY - timedelta(days=25), DAY)
+    request = start(system, facts, DAY - timedelta(days=51), DAY)
     finish(request)
     client, _ = verified_admin()
     page = page_url(system.region.pk)
@@ -1159,13 +1079,13 @@ def test_failure_ranges_collapse_days_and_expand_only_the_chosen_reason(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     system, _, facts = retrospective_plant(monkeypatch)
-    request = start(system, facts, FIRST, FIRST + timedelta(days=49))
-    dates = [FIRST + timedelta(days=offset) for offset in (33, 36, 39, 42)]
-    refused = request.units.filter(slot_at__hour=6).filter(
+    request = start(system, facts, FIRST, FIRST + timedelta(days=99))
+    dates = [FIRST + timedelta(days=offset) for offset in (33, 36, 39, 45)]
+    refused = request.units.filter(
         target_date__in=[*(FIRST + timedelta(days=offset) for offset in range(30)), *dates]
     )
     refused.update(status="done", outcome="not_computed", reason="too_few_members", finished_at=NOW)
-    request.units.filter(target_date=dates[-1], slot_at__hour=5).update(
+    request.units.filter(target_date=FIRST + timedelta(days=42)).update(
         status="done", outcome="not_computed", reason="method_error", finished_at=NOW
     )
     finish(request)
@@ -1174,7 +1094,7 @@ def test_failure_ranges_collapse_days_and_expand_only_the_chosen_reason(
     query: dict[str, int | str] = {"request": request.pk}
     html = client.get(url, query).content.decode()
     assert "Show 2 more date ranges" in html
-    assert "4 Apr 2026 \u2013 3 May 2026 · 09:50" not in html
+    assert "4 Apr 2026 \u2013 3 May 2026 · 08:40" not in html
     expanded = f"{url}?request={request.pk}&amp;reason=too_few_members"
     fragment = progress_url(system.region.pk)
     assert (
@@ -1187,10 +1107,10 @@ def test_failure_ranges_collapse_days_and_expand_only_the_chosen_reason(
         assert f'data-progress-url="{fragment}?request={request.pk}&amp;all=1&amp;page=2"' in html
         assert (view == url) == ("retrospective-result" in html)
     shown = client.get(url, {**query, "reason": "too_few_members"}).content.decode()
-    assert "4 Apr 2026 \u2013 3 May 2026 · 09:50" in shown
-    assert "7 May 2026 · 09:50" in shown
-    assert "16 May 2026 · 09:50" in shown
-    assert "16 May 2026 · 08:50" in shown
+    assert "4 Apr 2026 \u2013 3 May 2026 · 08:40" in shown
+    assert "7 May 2026 · 08:40" in shown
+    assert "19 May 2026 · 08:40" in shown
+    assert "16 May 2026 · 08:40" in shown
     assert "Show 2 more date ranges" not in shown
 
 
@@ -1202,7 +1122,7 @@ def test_one_hidden_failure_range_uses_the_singular_label(
     monkeypatch: pytest.MonkeyPatch, language: str, label: str
 ) -> None:
     system, _, facts = retrospective_plant(monkeypatch)
-    request = start(system, facts, FIRST, FIRST + timedelta(days=6), TIMES[1:])
+    request = start(system, facts, FIRST, FIRST + timedelta(days=6))
     days = [FIRST + timedelta(days=offset) for offset in range(0, 7, 2)]
     request.units.filter(target_date__in=days).update(
         status="done", outcome="not_computed", reason="missing_hours", finished_at=NOW
@@ -1219,7 +1139,7 @@ def test_the_capped_default_ends_on_the_newest_day_with_work(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     system, _, facts = retrospective_plant(monkeypatch)
-    latest_slot = local_slot(LAST - timedelta(days=1), TIMES[1], ZoneInfo(system.region.timezone))
+    latest_slot = local_slot(LAST - timedelta(days=1), TIMES[0], ZoneInfo(system.region.timezone))
     assert latest_slot is not None
     held_issue(facts, day=LAST, slot=latest_slot)
     monkeypatch.setattr(retrospective_reads, "MAX_UNITS", 100)
@@ -1230,8 +1150,8 @@ def test_the_capped_default_ends_on_the_newest_day_with_work(
     assert fields["first_day"][0]["value"] == "2026-08-22"
     assert fields["last_day"][0]["value"] == "2026-11-29"
     assert "Whole period (" not in html
-    selection = {"first_day": str(FIRST), "last_day": str(LAST), "times": TIMES}
-    assert "With these times, choose up to 50 days." in client.get(url, selection).content.decode()
+    selection = {"first_day": str(FIRST), "last_day": str(LAST)}
+    assert "Choose up to 100 days." in client.get(url, selection).content.decode()
 
 
 def test_a_pinned_finished_calculation_links_to_the_running_calculation(
@@ -1259,7 +1179,7 @@ def test_other_calculations_take_ten_after_excluding_the_shown_request(
     requests = []
     for offset in range(11, 0, -1):
         day = DAY - timedelta(days=offset)
-        request = start(system, facts, day, day, TIMES[1:], now=NOW - timedelta(days=offset))
+        request = start(system, facts, day, day, now=NOW - timedelta(days=offset))
         finish(request)
         requests.append(request)
     client, _ = verified_admin()
@@ -1269,7 +1189,7 @@ def test_other_calculations_take_ten_after_excluding_the_shown_request(
     assert f'href="?request={requests[-1].pk}"' not in history
     links = [f'href="?request={request.pk}"' for request in reversed(requests[:-1])]
     assert [history.index(link) for link in links] == sorted(history.index(link) for link in links)
-    assert f'<a class="text-link" {links[0]}>22 Nov 2026 · 09:50</a>' in history
+    assert f'<a class="text-link" {links[0]}>22 Nov 2026 · 08:40</a>' in history
     assert f"Started by {system.admin.username} · 29 Nov 2026 10:00 UTC" in history
 
 

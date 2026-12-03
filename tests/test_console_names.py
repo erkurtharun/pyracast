@@ -282,13 +282,13 @@ def test_an_approved_plant_review_names_its_technical_details_revision(
     [
         (
             "en",
-            "The time zone changes from Europe/Istanbul to UTC: plant days, forecast update "
-            "times and forecast email send times follow the new time zone.",
+            "The time zone changes from Europe/Istanbul to UTC: plant days "
+            "and forecast email send times follow the new time zone.",
         ),
         (
             "tr",
-            "Saat dilimi Europe/Istanbul yerine UTC olur: santral günleri, tahmin güncelleme "
-            "saatleri ve tahmin e-postas\u0131 gönderim saatleri yeni saat dilimine göre işler.",
+            "Saat dilimi Europe/Istanbul yerine UTC olur: santral günleri "
+            "ve tahmin e-postas\u0131 gönderim saatleri yeni saat dilimine göre işler.",
         ),
     ],
 )
@@ -304,7 +304,10 @@ def test_a_location_review_warns_that_the_time_zone_changes(language: str, warni
         timezone="UTC",
     )
     html = page(setup_url(system), language)
-    assert f'<p class="callout callout--warn">{warning}</p>' in html
+    paragraph = f"<p>{warning}</p>"
+    start = html.rindex('<div class="callout callout--warn">', 0, html.index(paragraph))
+    consequence = html[start : html.index("</div>", start)]
+    assert paragraph in consequence
 
 
 @pytest.mark.parametrize(
@@ -591,8 +594,8 @@ CATALOGUE: dict[str | tuple[str, str], str] = {
     "Generation estimates for past days": "Geçmiş günler için üretim tahmini",
     "First day": "İlk gün",
     "Last day": "Son gün",
-    "Reference time (day before, plant time)": "Esas al\u0131nan saat (önceki gün, santral saati)",
-    "Reference time: day before, %(clock)s": "Esas al\u0131nan saat: önceki gün %(clock)s",
+    "Update time": "Güncelleme saati",
+    "Previous day, %(time)s plant time": "Önceki gün, santral saatiyle %(time)s",
     "Start calculation": "Hesaplamay\u0131 başlat",
     "Now: %(day)s · %(clock)s": "Şimdi: %(day)s · %(clock)s",
     "Next: %(day)s · %(clock)s": "S\u0131radaki: %(day)s · %(clock)s",
@@ -637,8 +640,6 @@ CATALOGUE: dict[str | tuple[str, str], str] = {
     "Choose a day between %(first)s and %(last)s.": (
         "%(first)s ile %(last)s aras\u0131nda bir gün seçin."
     ),
-    "Choose at least one time.": "En az bir saat seçin.",
-    "Choose a time from the list.": "Listeden bir saat seçin.",
     "A calculation is already running for this plant.": "Bu santralde bir hesaplama sürüyor.",
     "There are no days to calculate for this plant.": "Bu santral için hesaplanabilecek gün yok.",
     "Last updated %(time)s. Reconnecting.": (
@@ -683,12 +684,7 @@ CATALOGUE: dict[str | tuple[str, str], str] = {
     "Started by %(user)s · %(time)s": "Başlatan: %(user)s · %(time)s",
     "Result": "Sonuç",
     "The selected results are already saved.": "Seçilen sonuçlar zaten kay\u0131tl\u0131.",
-    "With these times, choose up to %(days)s day.": (
-        "Bu saatlerle en çok %(days)s gün seçebilirsiniz."
-    ),
-    "This time does not occur on the chosen day. Choose another day or time.": (
-        "Seçilen saat bu günde yok. Başka bir gün veya saat seçin."
-    ),
+    "Choose up to %(days)s day.": ("En çok %(days)s gün seçebilirsiniz."),
     "Plant details changed. Check your selection.": (
         "Santral bilgileri değişti. Seçiminizi kontrol edin."
     ),
@@ -716,8 +712,8 @@ CATALOGUE: dict[str | tuple[str, str], str] = {
     "They no longer receive the forecast emails of this workspace.": (
         "Bu çal\u0131şma alan\u0131n\u0131n tahmin e-postalar\u0131n\u0131 art\u0131k almaz."
     ),
-    "Review the forecast update times and collection settings.": (
-        "Tahmin güncelleme saatlerini ve veri toplama ayarlar\u0131n\u0131 inceleyin."
+    "Check the connection, daily quota and recent collections.": (
+        "Bağlant\u0131y\u0131, günlük kotay\u0131 ve son veri toplama işlerini kontrol edin."
     ),
     "No workspaces yet.": "Henüz çal\u0131şma alan\u0131 yok.",
     "Each account's key and daily request budget are shared by every plant that uses it.": (
@@ -781,12 +777,9 @@ def test_the_console_catalogue_translates_the_product_names(
 
 @pytest.mark.parametrize("days", [1, 2])
 def test_the_console_catalogue_translates_the_calculation_day_limit(days: int) -> None:
-    singular = "With these times, choose up to %(days)s day."
+    singular = "Choose up to %(days)s day."
     with translation.override("tr"):
-        assert (
-            ngettext(singular, "With these times, choose up to %(days)s days.", days)
-            == (CATALOGUE[singular])
-        )
+        assert ngettext(singular, "Choose up to %(days)s days.", days) == (CATALOGUE[singular])
 
 
 @pytest.mark.parametrize("count", [1, 2])

@@ -176,7 +176,6 @@ STORED_RULES: tuple[tuple[str, str], ...] = (
     ("change_requests_changerequest", REJECTION_REASON_RULE),
     ("change_requests_incidentchange", INCIDENT_INTERVAL_RULE),
     ("notifications_reminderschedule", REMINDER_TIMES_RULE),
-    ("forecasts_collectionschedule", REMINDER_TIMES_RULE),
     ("notifications_outboundmail", SEALED_CODE_RULE),
     ("notifications_outboundmail", MAIL_INVITATION_RULE),
     ("notifications_outboundmail", MAIL_CONTEXT_RULE),

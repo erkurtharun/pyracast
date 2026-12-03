@@ -39,6 +39,56 @@ const labels = {
 };
 
 for (const language of ["en", "tr"] as const) {
+    for (const rangeKind of [
+        "sole candidates",
+        "mixed selection rules",
+    ] as const) {
+        test(`a range with one morning clock and ${rangeKind} shows scores without a time chooser or a closeness tag in ${language}`, async ({
+            page,
+        }) => {
+            const words = labels[language];
+            await page.setViewportSize({ width: 390, height: 844 });
+            await page.clock.setFixedTime(new Date("2026-11-12T12:00:00Z"));
+            const account = await mockApi(page);
+            await page.route("**/api/session/", (route) =>
+                route.fulfill({
+                    json: { ...sessionIdentity(account.current), language },
+                }),
+            );
+            await page.route("**/plants/21/performance/**", (route) => {
+                const answer = methodComparison();
+                return route.fulfill({
+                    json: {
+                        ...answer,
+                        forecast_times: ["08:40"],
+                        days: answer.days?.map((day, index) => ({
+                            ...day,
+                            rule:
+                                rangeKind === "mixed selection rules" &&
+                                index === 0
+                                    ? "closest_to_production"
+                                    : "latest",
+                        })),
+                    },
+                });
+            });
+            await page.goto(address + range);
+            await expect(page.getByRole("table")).toBeVisible();
+            await expect(
+                page.getByText(words.count, { exact: true }),
+            ).toBeVisible();
+            await expect(
+                page.getByLabel(words.time, { exact: true }),
+            ).toHaveCount(0);
+            await expect(
+                page.getByText(words.closest, { exact: true }),
+            ).toHaveCount(0);
+            expect(await accessibilityViolations(page)).toEqual([]);
+        });
+    }
+}
+
+for (const language of ["en", "tr"] as const) {
     for (const role of ["admin", "viewer"] as const) {
         test(`comparison keeps a chosen update time for a ${role} in ${language}`, async ({
             page,

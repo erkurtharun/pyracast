@@ -30,6 +30,8 @@ def figures(
     version: str,
     slot: datetime,
     issued_at: datetime,
+    *,
+    label: datetime,
 ) -> dict[str, object]:
     start, end = local_day_bounds(day.day, plant.timezone)
     daylight = daylight_window(day.day, plant.timezone, plant.site.latitude, plant.site.longitude)
@@ -40,7 +42,7 @@ def figures(
         "configuration": configuration_payload(configuration),
         "provenance": {
             "series": version,
-            "slot_at": slot.isoformat(),
+            "slot_at": label.isoformat(),
             "issued_at": issued_at.isoformat(),
             "members": [member.value for member in day.members_used],
         },

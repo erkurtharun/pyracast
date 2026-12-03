@@ -411,6 +411,7 @@ def test_upgrade_keeps_every_row_and_builds_the_fresh_catalog(
     assert after.pop("plants_plantmethodfacts") == []
     assert after.pop("plants_methodissue") == []
     assert after.pop("method_forecasts_methodslotjob") == []
+    assert after.pop("method_forecasts_methodcheck") == []
     assert after.pop("method_forecasts_retrospectiveunit") == []
     assert after.pop("method_forecasts_retrospectiverequest") == []
     assert after.pop("plants_publishedseries") == []

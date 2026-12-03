@@ -72,19 +72,19 @@ def test_tenant_isolation_and_read_only_ownership(customer: tuple[Client, User, 
     client, user, tenant = customer
     region = submit_region(user, tenant.pk, **region_input())
     own = f"/api/tenants/{tenant.pk}/regions/{region.pk}/"
-    schedule = "collection-schedule/"
+    reminders = "reminders/"
     assert client.get(f"{own}location-change-requests/").json()["count"] == 0
     other = Tenant.objects.create(name="Other")
     other_user = User.objects.create_user(username="other")
     Membership.objects.create(user=other_user, tenant=other, role=WorkspaceRole.ADMIN)
     client.force_login(other_user)
     assert client.get(f"{own}location-change-requests/").status_code == 403
-    assert client.get(own + schedule).status_code == 403
+    assert client.get(own + reminders).status_code == 403
     assert client.delete(own).status_code == 403
     foreign = f"/api/tenants/{other.pk}/regions/{region.pk}/"
     assert client.get(f"{foreign}location-change-requests/").status_code == 404
-    assert client.get(foreign + schedule).status_code == 404
-    assert Client().get(own + schedule).status_code == 401
+    assert client.get(foreign + reminders).status_code == 404
+    assert Client().get(own + reminders).status_code == 401
     csrf = Client(enforce_csrf_checks=True)
     csrf.force_login(user)
     assert csrf.delete(own).status_code == 403

@@ -57,7 +57,6 @@ POLICIES: dict[str, dict[str, tuple[str, str | None]]] = {
     TENANT + "sites/": {"GET": (MEMBER, None), "POST": (ADMIN, SUBMISSION)},
     TENANT + "trash/regions/": {"GET": (MEMBER, None)},
     REGION: {"DELETE": (ADMIN, None)},
-    REGION + "collection-schedule/": {"GET": (MEMBER, None), "PUT": (ADMIN, None)},
     REGION + "location-change-requests/": {
         "GET": (MEMBER, None),
         "POST": (ADMIN, SUBMISSION),
@@ -121,7 +120,6 @@ ANSWERS: dict[str, dict[str, tuple[int, str | None]]] = {
     TENANT + "sites/": {"GET": OK, "POST": INVALID},
     TENANT + "trash/regions/": {"GET": OK},
     REGION: {"DELETE": NO_CONTENT},
-    REGION + "collection-schedule/": {"GET": OK, "PUT": INVALID},
     REGION + "location-change-requests/": {"GET": OK, "POST": INVALID},
     REGION + "location-change-requests/<int:request_id>/withdraw/": {"POST": NOT_FOUND},
     REGION + "plants/": {"GET": OK, "POST": INVALID},

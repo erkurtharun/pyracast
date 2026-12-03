@@ -143,7 +143,6 @@ def _unexpected_forecast_reads(relative: Path, source: str) -> set[str]:
         "issue_options",
         "issues_by_id",
         "issued_days",
-        "last_issued_at",
         "issue_is_stale",
     }
     selector_modules = {"issued_forecasts", "issue_choice"}
@@ -164,7 +163,6 @@ def _unexpected_forecast_reads(relative: Path, source: str) -> set[str]:
         "plants/method_outlook.py": {"issued_forecasts", "issue_is_stale", "MethodIssue"},
         "plants/performance.py": {"issue_choice", "chosen_days"},
         "plants/plant_days.py": {"issue_choice", "chosen_days"},
-        "plants/update_times.py": {"issued_forecasts", "last_issued_at"},
         "plants/issued_forecasts.py": {
             "MethodIssue",
             "MethodIssue.objects",

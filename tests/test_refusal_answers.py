@@ -11,7 +11,6 @@ from pyracast.accounts.invitations import accept_workspace_invitation, invite_wo
 from pyracast.accounts.models import WorkspaceInvitation
 from pyracast.connections.models import ProviderAccount
 from pyracast.errors import DomainError
-from pyracast.forecasts.schedule import configure_schedule
 from pyracast.incidents.operations import save_incident
 from pyracast.plants.activation import activate_calibration
 from pyracast.plants.operations import create_plant, revise_plant
@@ -335,28 +334,6 @@ def test_a_wrong_unit_and_a_wrong_count_get_different_sentences(
     unit: str, count: int, accept: str, text: str
 ) -> None:
     assert refusal_text(lambda: validate_batch(unit, count), accept) == [text]
-
-
-@pytest.mark.parametrize(
-    ("times", "accept", "text"),
-    [
-        (["07:00", "07:00"], "en", "Use each update time once."),
-        (["07:00", "07:00"], "tr", "Her güncelleme saatini bir kez kullan\u0131n."),
-        (TEN_UPDATE_TIMES, "en", "Choose at most 9 update times."),
-        (TEN_UPDATE_TIMES, "tr", "En fazla 9 güncelleme saati seçin."),
-    ],
-)
-def test_duplicate_and_too_many_update_times_get_different_sentences(
-    times: list[str], accept: str, text: str
-) -> None:
-    system = make_system(approved=True)
-
-    def configure() -> object:
-        return configure_schedule(
-            system.member, system.tenant.pk, system.region.pk, enabled=True, times=times, now=NOW
-        )
-
-    assert refusal_text(configure, accept) == [text]
 
 
 @pytest.mark.parametrize(

@@ -137,22 +137,6 @@ for (const screen of [
                     ]),
                 }),
             );
-        if (screen.name === "plant settings")
-            await page.route("**/collection-schedule/", (route) =>
-                route.fulfill({
-                    json: {
-                        enabled: true,
-                        times: ["09:00"],
-                        timezone: region.timezone,
-                        last_success_at: null,
-                        next_collection_at: "2026-11-20T06:00:00Z",
-                        state: "collecting",
-                        inactive_reason: null,
-                        max_forecast_times: 9,
-                        effective_from: "2026-11-01T00:00:00Z",
-                    },
-                }),
-            );
         const requests = countApiRequests(page);
         if ("inbox" in screen) {
             await page.goto("/app/");
@@ -162,7 +146,7 @@ for (const screen of [
             if (screen.name === "plant settings")
                 await page
                     .getByRole("button", {
-                        name: "Forecast update times",
+                        name: "Forecast email",
                         exact: true,
                     })
                     .click();

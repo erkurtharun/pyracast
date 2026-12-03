@@ -9,7 +9,6 @@ from django.db.models import F, QuerySet
 from pyracast.connections.models import ProviderAccount, SiteBinding
 from pyracast.forecasts.models import (
     CollectionJob,
-    CollectionSchedule,
     ForecastResult,
     ForecastSnapshot,
 )
@@ -307,8 +306,6 @@ def test_account_issue_filters_show_every_affected_region_and_exclude_inactive_a
     system.account.request_blocked_until = NOW + BEFORE
     system.account.save()
     shared, _ = another_region(system, "Shared account")
-    collection_disabled, _ = another_region(system, "Disabled collection")
-    CollectionSchedule.objects.create(region=collection_disabled, enabled=False, effective_from=NOW)
     suspended, _ = another_region(system, "Suspended")
     suspended.status = "suspended"
     suspended.save(update_fields=["status"])
@@ -334,10 +331,9 @@ def test_account_issue_filters_show_every_affected_region_and_exclude_inactive_a
     assert set(listed_for(issue).values_list("pk", flat=True)) == {
         system.region.pk,
         shared.pk,
-        collection_disabled.pk,
     }
     assert delivery_health(NOW, LAG).counts[issue] == 1
-    candidates = {system.region.pk, shared.pk, collection_disabled.pk, healthy.pk, disabled.pk}
+    candidates = {system.region.pk, shared.pk, healthy.pk, disabled.pk}
     assert set(TABLES["plants"]().values_list("pk", flat=True)) == candidates
     assert {suspended.pk, deleted.pk}.isdisjoint(candidates)
 
@@ -352,8 +348,6 @@ def test_unvalidated_region_filter_matches_revision_and_collection_scope() -> No
     healthy, binding = another_region(system, "Validated")
     binding.validated_credential_revision = 2
     binding.save(update_fields=["validated_credential_revision"])
-    disabled, _ = another_region(system, "Disabled collection")
-    CollectionSchedule.objects.create(region=disabled, enabled=False, effective_from=NOW)
     pending, _ = another_region(system, "Pending")
     pending.status = "pending"
     pending.save(update_fields=["status"])
@@ -400,8 +394,10 @@ def test_stale_region_filter_uses_successful_published_current_binding_forecast_
     saved_forecast(binding, NOW, publish=False)
     historical, binding = another_region(system, "Historical observations")
     saved_forecast(binding, NOW, kind="estimated_actuals")
-    disabled, _ = another_region(system, "Disabled collection")
-    CollectionSchedule.objects.create(region=disabled, enabled=False, effective_from=NOW)
+    restricted_account = ProviderAccount.objects.create(
+        provider="fixture", external_account_id="restricted", daily_quota=1
+    )
+    restricted, _ = another_region(system, "Actuals only", account=restricted_account)
     latest_valid, binding = another_region(system, "Latest valid")
     saved_forecast(binding, NOW - timedelta(hours=25))
     saved_forecast(binding, NOW - timedelta(hours=27))
@@ -411,6 +407,7 @@ def test_stale_region_filter_uses_successful_published_current_binding_forecast_
         failed.pk,
         unpublished.pk,
         historical.pk,
+        restricted.pk,
     }
     assert matches.count() == delivery_health(NOW, LAG).counts["regions_without_recent_forecasts"]
     assert not matches.filter(pk__in=[boundary.pk, latest_valid.pk]).exists()
@@ -432,12 +429,9 @@ def test_invalid_recipient_filter_requires_current_approval_and_an_enabled_sched
         ReminderSchedule.objects.create(region=disabled, effective_from=NOW, enabled=False),
         ["invalid"],
     )
-    disabled_collection, _ = another_region(system, "Disabled collection")
-    CollectionSchedule.objects.create(region=disabled_collection, enabled=False, effective_from=NOW)
+    another_plant, _ = another_region(system, "Another plant")
     store(
-        ReminderSchedule.objects.create(
-            region=disabled_collection, effective_from=NOW, enabled=True
-        ),
+        ReminderSchedule.objects.create(region=another_plant, effective_from=NOW, enabled=True),
         ["invalid"],
     )
     valid, _ = another_region(system, "Valid")
@@ -446,15 +440,15 @@ def test_invalid_recipient_filter_requires_current_approval_and_an_enabled_sched
         ["recipient@example.com"],
     )
     matches = listed_for("invalid_reminder_recipients")
-    assert set(matches.values_list("pk", flat=True)) == {system.region.pk, disabled_collection.pk}
+    assert set(matches.values_list("pk", flat=True)) == {system.region.pk, another_plant.pk}
     assert matches.count() == delivery_health(NOW, LAG).counts["invalid_reminder_recipients"]
     store(target, [])
     system.account.enabled = False
     system.account.save(update_fields=["enabled"])
     assert set(listed_for("invalid_reminder_recipients").values_list("pk", flat=True)) == {
-        disabled_collection.pk
+        another_plant.pk
     }
     assert delivery_health(NOW, LAG).counts["invalid_reminder_recipients"] == 1
 
-    Region.objects.filter(pk=disabled_collection.pk).update(revision=F("revision") + 1)
+    Region.objects.filter(pk=another_plant.pk).update(revision=F("revision") + 1)
     assert not listed_for("invalid_reminder_recipients").exists()

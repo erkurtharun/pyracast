@@ -18,7 +18,6 @@ from pyracast.errors import DomainError, ErrorCode
 from pyracast.forecasts.models import (
     CollectionJob,
     CollectionJobStatus,
-    CollectionSchedule,
     ForecastResult,
     ForecastSnapshot,
     HistoricalReferenceImport,
@@ -26,7 +25,6 @@ from pyracast.forecasts.models import (
     RequestAttempt,
 )
 from pyracast.forecasts.revalidation import queue_revalidation
-from pyracast.forecasts.timing import default_times
 from pyracast.incidents.models import IncidentRevision, PlantIncident
 from pyracast.metering.models import (
     EpiasCollectionJob,
@@ -34,7 +32,12 @@ from pyracast.metering.models import (
     EpiasConnectionRevision,
     EpiasSnapshot,
 )
-from pyracast.method_forecasts.models import MethodSlotJob, RetrospectiveRequest, RetrospectiveUnit
+from pyracast.method_forecasts.models import (
+    MethodCheck,
+    MethodSlotJob,
+    RetrospectiveRequest,
+    RetrospectiveUnit,
+)
 from pyracast.notifications.models import (
     DeliveryRecipient,
     NotificationDelivery,
@@ -181,15 +184,6 @@ def restore_region(actor: User, tenant_id: int, region_id: int) -> Region:
         region.save(update_fields=("deleted_at", "purge_warning_sent_at"))
         if region.approved_binding_id is not None:
             queue_revalidation(region.approved_binding_id, now)
-        CollectionSchedule.objects.get_or_create(
-            region=region,
-            defaults={
-                "enabled": True,
-                "times": default_times(),
-                "effective_from": now,
-            },
-        )
-        CollectionSchedule.objects.filter(region=region).update(effective_from=now)
         ReminderSchedule.objects.filter(region=region).update(
             effective_from=now, revision=F("revision") + 1
         )
@@ -259,6 +253,7 @@ def _purge_plant(plant: Plant, budget: _Budget) -> None:
     _delete(PlantIncident.objects.filter(plant=plant), budget)
     _delete(ForecastIssuance.objects.filter(plant=plant), budget)
     _delete(MethodIssue.objects.filter(plant=plant), budget)
+    _delete(MethodCheck.objects.filter(job__plant=plant), budget)
     _delete(MethodSlotJob.objects.filter(plant=plant), budget)
     _delete(RetrospectiveUnit.objects.filter(request__plant=plant), budget)
     _delete(RetrospectiveRequest.objects.filter(plant=plant), budget)
@@ -301,7 +296,6 @@ def _purge_region(region: Region, plants: list[Plant], budget: _Budget) -> None:
     _delete(ReminderRecipient.objects.filter(schedule__region=region), budget)
     _delete(ReminderMemberRole.objects.filter(schedule__region=region), budget)
     _delete(ReminderSchedule.objects.filter(region=region), budget)
-    _delete(CollectionSchedule.objects.filter(region=region), budget)
     _detach(
         RequestAttempt.objects.filter(Q(binding__region=region) | Q(job__binding__region=region)),
         budget,

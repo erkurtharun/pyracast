@@ -12,25 +12,28 @@ from django.db import connection
 from django.utils import timezone
 
 from pyracast.db import violated_constraint
-from pyracast.forecasts.models import CollectionSchedule
+from pyracast.forecast_method.contract import Member
 from pyracast.hosted_weather.models import HostedRun
 from pyracast.incidents.operations import save_incident
 from pyracast.irradiance import local_day_bounds
 from pyracast.plants.models import PlantConfiguration
 from pyracast.solar import daylight_window
+from pyracast.update_clock import window_checks
 from tests.support.domain import provider_key
 from tests.support.hosted_weather import recorded_history
 from tests.support.method_issues import (
-    SLOT,
+    LIVE_SLOT as SLOT,
+)
+from tests.support.method_issues import (
     VERSION,
     enroll,
     fake_version,
     neutral_plant,
     pending_slot,
     recorded_access,
-    scheduled_neutral_plant,
     weather_transport,
 )
+from tests.support.morning import hold_run, weather
 
 if TYPE_CHECKING:
     from pyracast.forecast_method.contract import DayStatus, MethodInput, MethodOutput
@@ -50,7 +53,7 @@ def test_each_target_day_keeps_its_capped_intervals_and_input_runs(
     from pyracast.method_forecasts.runtime import deliver_method_issue
     from pyracast.plants.models import ForecastSeries, MethodIssue
 
-    system, plant = scheduled_neutral_plant(monkeypatch)
+    system, plant = neutral_plant(monkeypatch)
     facts = enroll(system, plant, monkeypatch)
     inputs = fake_version(monkeypatch)
     sent = weather_transport(monkeypatch)
@@ -103,7 +106,7 @@ def test_issued_days_and_outage_scenarios_use_the_region_daylight(
     from pyracast.method_forecasts.runtime import deliver_method_issue
     from pyracast.plants.models import MethodIssue
 
-    system, plant = scheduled_neutral_plant(monkeypatch)
+    system, plant = neutral_plant(monkeypatch)
     system.binding.latitude = 51.5
     system.binding.longitude = 0
     system.binding.timezone = binding_timezone
@@ -159,12 +162,12 @@ def test_issued_days_and_outage_scenarios_use_the_region_daylight(
 
 
 @pytest.mark.parametrize("answer_kind", ["refused", "incomplete"])
-def test_an_unusable_gate_run_tries_the_previous_cycle(
+def test_an_unusable_gate_run_uses_the_held_previous_cycle(
     monkeypatch: pytest.MonkeyPatch, answer_kind: str
 ) -> None:
     from pyracast.method_forecasts.runtime import deliver_method_issue
 
-    system, plant = scheduled_neutral_plant(monkeypatch)
+    system, plant = neutral_plant(monkeypatch)
     enroll(system, plant, monkeypatch)
     inputs = fake_version(monkeypatch)
     gate = datetime(2026, 11, 28, tzinfo=UTC)
@@ -181,13 +184,19 @@ def test_an_unusable_gate_run_tries_the_previous_cycle(
             return httpx.Response(200, json=response)
         return recorded_history(request)
 
+    hold_run(Member.ICON_GLOBAL, gate - timedelta(days=1), SLOT - timedelta(days=1))
+    end = SLOT + timedelta(minutes=15)
     sent = weather_transport(monkeypatch, answer)
-    monkeypatch.setattr(timezone, "now", lambda: SLOT)
-    deliver_method_issue(pending_slot(plant).pk)
+    monkeypatch.setattr(timezone, "now", lambda: end)
+    job = pending_slot(plant)
+    job.available_at = end
+    job.save(update_fields=("available_at",))
+    deliver_method_issue(job.pk)
 
-    assert ("icon_global", "2026-11-27T00:00") in {
+    assert ("icon_global", "2026-11-27T00:00") not in {
         (request.url.params["models"], request.url.params["run"]) for request in sent
     }
+    assert len(sent) == 4
     day_ahead = [
         run
         for run in inputs[0].runs
@@ -196,55 +205,60 @@ def test_an_unusable_gate_run_tries_the_previous_cycle(
     assert [run.initialised_at for run in day_ahead] == [gate - timedelta(days=1)]
 
 
-def test_provider_unavailability_retries_until_the_final_attempt(
+def test_provider_unavailability_records_misses_then_computes_at_the_deadline(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    from pyracast.method_forecasts.models import MethodCheck
     from pyracast.method_forecasts.runtime import deliver_method_issue
     from pyracast.plants.models import MethodIssue
 
-    system, plant = scheduled_neutral_plant(monkeypatch)
+    system, plant = neutral_plant(monkeypatch)
     enroll(system, plant, monkeypatch)
     inputs = fake_version(monkeypatch, status="too_few_members")
-    weather_transport(monkeypatch, lambda _: httpx.Response(503, headers={"Retry-After": "120"}))
-    monkeypatch.setattr(timezone, "now", lambda: SLOT)
+    sent = weather_transport(
+        monkeypatch, lambda _: httpx.Response(503, headers={"Retry-After": "120"})
+    )
     job = pending_slot(plant)
-    deliver_method_issue(job.pk)
-    job.refresh_from_db()
-    assert job.status == "retry"
-    assert job.available_at >= SLOT + timedelta(seconds=120)
-    assert not MethodIssue.objects.filter(plant=plant).exists()
-    assert not inputs
-
-    job.attempts = 4
-    job.save(update_fields=("attempts",))
-    monkeypatch.setattr(timezone, "now", lambda: job.available_at)
-    deliver_method_issue(job.pk)
-    today, *day_ahead = MethodIssue.objects.filter(plant=plant).order_by("target_date")
-    assert len(day_ahead) == 2
-    assert (today.target_date, today.status) == (SLOT.date(), "attempts_exhausted")
-    assert today.payloads is today.outage_scenarios is today.steps is None
-    for row in day_ahead:
-        assert row.status == "too_few_members"
-        assert "provider_request_failed" in str(row.inputs)
-        assert row.payloads is row.outage_scenarios is row.steps is None
+    for index in range(4):
+        check = SLOT + timedelta(minutes=5 * index)
+        monkeypatch.setattr(timezone, "now", lambda check=check: check)
+        deliver_method_issue(job.pk)
+        job.refresh_from_db()
+        assert job.attempts == 0
+        assert len(sent) == index + 1
+        if index < 3:
+            assert job.available_at == check + timedelta(minutes=5)
+            assert not MethodIssue.objects.filter(plant=plant).exists()
+            assert not inputs
+    assert len(inputs) == 2
+    assert (
+        list(MethodIssue.objects.values_list("status", "payloads"))
+        == [("too_few_members", None)] * 3
+    )
+    assert MethodCheck.objects.filter(job=job).count() == 4
 
 
 @pytest.mark.parametrize(
     "status",
     ["too_few_members", "short_meter_history", "short_analog_history", "missing_hours"],
 )
-def test_an_unissued_day_keeps_its_reason_without_a_payload(
+def test_an_unissued_day_records_its_reason_at_the_end_of_the_window(
     monkeypatch: pytest.MonkeyPatch, status: DayStatus
 ) -> None:
     from pyracast.method_forecasts.runtime import deliver_method_issue
     from pyracast.plants.models import MethodIssue
 
-    system, plant = scheduled_neutral_plant(monkeypatch)
+    system, plant = neutral_plant(monkeypatch)
     enroll(system, plant, monkeypatch)
     weather_transport(monkeypatch)
     fake_version(monkeypatch, status=status)
-    monkeypatch.setattr(timezone, "now", lambda: SLOT)
-    deliver_method_issue(pending_slot(plant).pk)
+    job = pending_slot(plant)
+    checks = window_checks(SLOT)
+    for check in checks:
+        monkeypatch.setattr(timezone, "now", lambda check=check: check)
+        deliver_method_issue(job.pk)
+        if check < checks[-1]:
+            assert not MethodIssue.objects.filter(plant=plant).exists()
     assert (
         list(
             MethodIssue.objects.filter(plant=plant).values_list(
@@ -255,17 +269,24 @@ def test_an_unissued_day_keeps_its_reason_without_a_payload(
     )
 
 
-@pytest.mark.parametrize("at", [91.0, 101.0])
-def test_a_job_that_has_used_its_budget_defers_and_reuses_runs_it_already_stored(
-    monkeypatch: pytest.MonkeyPatch, at: float
+@pytest.mark.parametrize(("at", "requests"), [(39.0, 1), (40.0, 0)])
+def test_a_check_reserves_compute_time_and_the_next_check_reuses_its_stored_runs(
+    monkeypatch: pytest.MonkeyPatch, at: float, requests: int
 ) -> None:
     from pyracast.method_forecasts.runtime import deliver_method_issue
     from pyracast.plants.models import MethodIssue
 
-    system, plant = scheduled_neutral_plant(monkeypatch)
+    system, plant = neutral_plant(monkeypatch)
     enroll(system, plant, monkeypatch)
     calls = fake_version(monkeypatch)
-    sent = weather_transport(monkeypatch)
+    elapsed = at
+
+    def provider(request: httpx.Request) -> httpx.Response:
+        nonlocal elapsed
+        elapsed += 50.0
+        return weather(request)
+
+    sent = weather_transport(monkeypatch, provider)
     monkeypatch.setattr(timezone, "now", lambda: SLOT)
     job = pending_slot(plant)
     monotonic_reads = 0
@@ -273,14 +294,15 @@ def test_a_job_that_has_used_its_budget_defers_and_reuses_runs_it_already_stored
     def monotonic() -> float:
         nonlocal monotonic_reads
         monotonic_reads += 1
-        return 0.0 if monotonic_reads == 1 else at
+        return 0.0 if monotonic_reads == 1 else elapsed
 
     deliver_method_issue(job.pk, monotonic=monotonic)
     job.refresh_from_db()
-    assert job.status == "retry"
+    assert (job.status, job.attempts, job.last_error) == ("retry", 0, "")
+    assert job.available_at == window_checks(SLOT)[1]
     assert not calls
     assert not MethodIssue.objects.filter(plant=plant).exists()
-    assert bool(sent) == (at < 100)
+    assert len(sent) == requests
     starts = {(query.url.params["models"], query.url.params["run"]) for query in sent}
     sent.clear()
     monkeypatch.setattr(timezone, "now", lambda: job.available_at)
@@ -288,6 +310,7 @@ def test_a_job_that_has_used_its_budget_defers_and_reuses_runs_it_already_stored
     assert starts.isdisjoint(
         (query.url.params["models"], query.url.params["run"]) for query in sent
     )
+    assert len(sent) == len(Member) - requests
     assert len(calls) == 2
 
 
@@ -300,7 +323,7 @@ def test_local_issues_name_their_provider_mode_and_keep_the_key_private(
 ) -> None:
     from pyracast.method_forecasts.runtime import deliver_method_issue
 
-    system, plant = scheduled_neutral_plant(monkeypatch)
+    system, plant = neutral_plant(monkeypatch)
     enroll(system, plant, monkeypatch)
     fake_version(monkeypatch)
     sent = weather_transport(monkeypatch)
@@ -362,6 +385,7 @@ def test_issue_rows_refuse_invalid_status_mode_version_or_missing_payloads(
         "facts_id": facts.pk,
         "version": VERSION,
         "slot_at": SLOT,
+        "reference_at": SLOT,
         "target_date": SLOT.date() + timedelta(days=1),
         "cutoff_at": SLOT + timedelta(days=1),
         "issued_at": SLOT,
@@ -372,11 +396,11 @@ def test_issue_rows_refuse_invalid_status_mode_version_or_missing_payloads(
     accepted_day = SLOT.date() + timedelta(days=2)
     insert = (
         "INSERT INTO plants_methodissue "
-        "(plant_id, configuration_id, facts_id, version, slot_at, target_date, cutoff_at, "
-        "issued_at, mode, origin, status, inputs, diagnostics) "
+        "(plant_id, configuration_id, facts_id, version, slot_at, reference_at, target_date, "
+        "cutoff_at, issued_at, mode, origin, status, inputs, diagnostics) "
         "VALUES (%(plant_id)s, %(configuration_id)s, %(facts_id)s, %(version)s, "
-        "%(slot_at)s, %(target_date)s, %(cutoff_at)s, %(issued_at)s, %(mode)s, %(origin)s, "
-        "%(status)s, '{}', '{}')"
+        "%(slot_at)s, %(reference_at)s, %(target_date)s, %(cutoff_at)s, %(issued_at)s, "
+        "%(mode)s, %(origin)s, %(status)s, '{}', '{}')"
     )
     with connection.cursor() as cursor:
         cursor.execute(insert, row | {"target_date": accepted_day})
@@ -408,7 +432,7 @@ def test_a_slot_failure_saves_the_reason_for_every_target_day(
     from pyracast.method_forecasts.runtime import deliver_method_issue
     from pyracast.plants.models import MethodIssue, MountingType, PlantMethodFacts
 
-    system, plant = scheduled_neutral_plant(monkeypatch)
+    system, plant = neutral_plant(monkeypatch)
     facts = enroll(system, plant, monkeypatch)
     weather_transport(monkeypatch)
     monkeypatch.setattr(timezone, "now", lambda: SLOT)
@@ -437,6 +461,10 @@ def test_a_slot_failure_saves_the_reason_for_every_target_day(
 
     calls = fake_version(monkeypatch, before_return=break_method)
     if failure == "attempts_exhausted":
+        from pyracast.method_forecasts.gate import gate_run
+
+        for member in Member:
+            hold_run(member, gate_run(member, SLOT), SLOT)
         for expected_attempt in range(1, 6):
             monkeypatch.setattr(timezone, "now", lambda moment=job.available_at: moment)
             clock = iter((0.0,))
@@ -452,6 +480,9 @@ def test_a_slot_failure_saves_the_reason_for_every_target_day(
                 assert not MethodIssue.objects.filter(plant=plant).exists()
         assert job.status == "failed"
     else:
+        if failure == "method_error":
+            job.attempts = 4
+            job.save(update_fields=("attempts",))
         deliver_method_issue(job.pk)
     rows = MethodIssue.objects.filter(plant=plant).values_list(
         "status", "payloads", "outage_scenarios", "steps"
@@ -473,7 +504,7 @@ def test_local_calibration_leaves_the_versioned_forecast_unchanged(
     from pyracast.plants.models import MethodIssue
     from tests.support.console_records import meter_and_calibration
 
-    system, plant = scheduled_neutral_plant(monkeypatch)
+    system, plant = neutral_plant(monkeypatch)
     enroll(system, plant, monkeypatch)
     weather_transport(monkeypatch)
     inputs = fake_version(monkeypatch)
@@ -529,7 +560,7 @@ def test_an_invalid_method_result_becomes_a_failure_for_every_target_day(
     from pyracast.method_forecasts.runtime import deliver_method_issue
     from pyracast.plants.models import MethodIssue
 
-    system, plant = scheduled_neutral_plant(monkeypatch)
+    system, plant = neutral_plant(monkeypatch)
     enroll(system, plant, monkeypatch)
     calls = fake_version(monkeypatch)
     original = issue.forecast
@@ -545,7 +576,10 @@ def test_an_invalid_method_result_becomes_a_failure_for_every_target_day(
         )
 
     monkeypatch.setattr(issue, "forecast", broken)
-    deliver_method_issue(pending_slot(plant).pk)
+    job = pending_slot(plant)
+    job.attempts = 4
+    job.save(update_fields=("attempts",))
+    deliver_method_issue(job.pk)
     assert list(MethodIssue.objects.values_list("status", "payloads")) == [
         ("method_error", None),
         ("method_error", None),
@@ -560,7 +594,7 @@ def test_production_without_provider_access_exhausts_the_slot_without_free_reque
     from pyracast.method_forecasts.runtime import deliver_method_issue
     from pyracast.plants.models import MethodIssue
 
-    system, plant = scheduled_neutral_plant(monkeypatch)
+    system, plant = neutral_plant(monkeypatch)
     enroll(system, plant, monkeypatch)
     fake_version(monkeypatch)
     sent = weather_transport(monkeypatch)
@@ -585,24 +619,23 @@ def test_production_without_provider_access_exhausts_the_slot_without_free_reque
     ]
 
 
-def test_an_unsupported_utc_offset_records_input_failure_without_a_request(
+def test_an_unqualified_zone_is_not_claimed_or_requested(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from pyracast.method_forecasts.runtime import deliver_method_issue
     from pyracast.plants.models import MethodIssue
 
-    system, plant = scheduled_neutral_plant(monkeypatch)
+    system, plant = neutral_plant(monkeypatch)
     enroll(system, plant, monkeypatch)
     fake_version(monkeypatch)
     sent = weather_transport(monkeypatch)
     system.region.timezone = system.binding.timezone = "Asia/Kathmandu"
     system.region.save(update_fields=("timezone",))
     system.binding.save(update_fields=("timezone",))
-    CollectionSchedule.objects.filter(region=system.region).update(times=["12:35"])
     monkeypatch.setattr(timezone, "now", lambda: SLOT)
     deliver_method_issue(pending_slot(plant).pk)
     assert not sent
-    assert list(MethodIssue.objects.values_list("status", flat=True)) == ["method_error"] * 3
+    assert not MethodIssue.objects.exists()
 
 
 def test_a_polar_night_failure_uses_local_midnight_as_cutoff(
@@ -611,7 +644,7 @@ def test_a_polar_night_failure_uses_local_midnight_as_cutoff(
     from pyracast.method_forecasts.runtime import deliver_method_issue
     from pyracast.plants.models import MethodIssue
 
-    system, plant = scheduled_neutral_plant(monkeypatch)
+    system, plant = neutral_plant(monkeypatch)
     enroll(system, plant, monkeypatch)
     fake_version(monkeypatch)
     system.region.latitude = system.binding.latitude = 89

@@ -23,7 +23,7 @@
     <div class="filters-actions">
       <button type="submit" class="btn btn--primary">{% translate "Search" %}</button>
       {% if location_change %}<input type="hidden" name="location_change" value="{{ location_change }}">{% endif %}
-      {% if q or status or location_change %}<a class="btn btn--quiet" href="{% url 'admin:workspace_plants' %}">{% translate "Clear" %}</a>{% endif %}
+      {% if q or status or location_change %}<a class="btn btn--quiet" href="{% if health_filter %}?issue={{ health_filter.key }}{% else %}{% url 'admin:workspace_plants' %}{% endif %}">{% translate "Clear" %}</a>{% endif %}
     </div>
   </form>
 
@@ -37,11 +37,11 @@
           <thead>
             <tr>
               <th scope="col">{% translate "Plant" %}</th>
+              {% if health_filter %}<th scope="col">{% translate "Why listed" %}</th>{% endif %}
               <th scope="col">{% translate "Review" context "review status" %}</th>
               <th scope="col">{% translate "Connection" %}</th>
-              <th scope="col">{% translate "Last saved forecast" %}</th>
+              <th scope="col">{% translate "Last provider forecast" %}</th>
               <th scope="col">{% translate "Location" %}</th>
-              {% if health_filter %}<th scope="col">{% translate "Why listed" %}</th>{% endif %}
               <th scope="col"><span class="visually-hidden">{% translate "Open" %}</span></th>
             </tr>
           </thead>
@@ -54,6 +54,15 @@
                     <span class="row-meta">{{ plant.company }}{% if plant.name != plant.plant_name %} · {{ plant.name }}{% endif %}</span>
                   </span>
                 </th>
+                {% if health_filter %}
+                  <td data-label="{% translate "Why listed" %}">
+                    <span class="cell">
+                      {% for reason in plant.issue_reasons %}
+                        <span>{{ reason }}{% if forloop.last and plant.issue_time %} <time datetime="{{ plant.issue_time|date:'c' }}">{{ plant.issue_time|date:"j M Y, H:i T" }}</time>{% endif %}</span>
+                      {% endfor %}
+                    </span>
+                  </td>
+                {% endif %}
                 <td data-label="{% translate "Review" context "review status" %}">
                   <span class="cell">
                     <span class="badge badge--{{ plant.status|slugify }}">{{ plant.status_label }}</span>
@@ -61,7 +70,7 @@
                   </span>
                 </td>
                 <td data-label="{% translate "Connection" %}"><span class="badge badge--{{ plant.connection|slugify }}">{% translate plant.connection %}</span></td>
-                <td data-label="{% translate "Last saved forecast" %}">
+                <td data-label="{% translate "Last provider forecast" %}">
                   {% if plant.last_collected_at %}
                     <time datetime="{{ plant.last_collected_at|date:'c' }}">{{ plant.last_collected_at|date:"j M Y, H:i T" }}</time>
                   {% else %}
@@ -74,7 +83,6 @@
                     <span class="row-meta">{{ plant.timezone }}</span>
                   </span>
                 </td>
-                {% if health_filter %}<td data-label="{% translate "Why listed" %}">{{ plant.issue_reason }}{% if plant.issue_time %} <time datetime="{{ plant.issue_time|date:'c' }}">{{ plant.issue_time|date:"j M Y, H:i T" }}</time>{% endif %}</td>{% endif %}
                 <td class="cell-action"><a class="btn btn--quiet" href="{{ plant.review_url }}">{% translate "Open" %}<span class="visually-hidden"> {{ plant.plant_name }}</span></a></td>
               </tr>
             {% endfor %}

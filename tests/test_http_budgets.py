@@ -7,16 +7,17 @@ from django.db import connections
 from django.test import Client
 from django.urls import URLPattern, URLResolver, get_resolver
 
-from pyracast.forecasts.schedule import configure_schedule
 from pyracast.notifications.models import NotificationDelivery, ReminderSchedule
+from pyracast.plants.models import Plant
+from pyracast.regions.models import Region
 from pyracast.regions.operations import submit_region
 from tests.support.budgets import (
     assert_scale_invariant,
-    captured_statements,
     count_queries,
     query_budget,
 )
 from tests.support.domain import NOW, System
+from tests.support.method_issues import enroll
 from tests.support.notifications import freeze
 from tests.support.plant_operations import make_plant
 
@@ -30,7 +31,6 @@ POLLED = {
     "api/tenants/": ("", 18),
     "api/tenants/<int:tenant_id>/sites/": ("", 19),
     "api/tenants/<int:tenant_id>/change-requests/": ("scope=pending&plant_id={plant}", 19),
-    f"{REGION}collection-schedule/": ("", 12),
     f"{REGION}plants/": ("", 19),
     f"{PLANT}forecast/": (f"date={DAY}&resolution_minutes=60", 19),
     f"{PLANT}production/": (f"start_date={DAY}&end_date={DAY}&native_intervals=true", 31),
@@ -132,42 +132,6 @@ def test_an_empty_past_automatic_forecast_has_one_additional_statement(
     assert len(statements) == today_count + 1
 
 
-def test_a_saved_collection_schedule_reads_as_many_statements_as_the_default_one(
-    workspace: Workspace,
-) -> None:
-    system = workspace.system
-    query, ceiling = POLLED[f"{REGION}collection-schedule/"]
-    url = workspace.url(f"{REGION}collection-schedule/", query)
-    default = count_queries(lambda: workspace.client.get(url))
-    configure_schedule(
-        system.member,
-        system.tenant.pk,
-        system.region.pk,
-        enabled=True,
-        times=["09:00", "15:00"],
-        now=NOW,
-    )
-    workspace.client.get(url)
-
-    with query_budget(default) as statements:
-        response = workspace.client.get(url)
-
-    assert response.status_code == 200, response.content
-    assert response.json()["times"] == ["09:00", "15:00"]
-    assert len(statements) == default <= ceiling
-    assert not any(
-        column in statement
-        for statement in statements
-        for column in (
-            "connections_provideraccount",
-            "forecasts_collectionjob",
-            "forecasts_forecastsnapshot",
-            "forecasts_requestattempt",
-            "validated_credential_revision",
-        )
-    )
-
-
 def test_site_list_reads_do_not_grow_with_the_number_of_sites(workspace: Workspace) -> None:
     system = workspace.system
     added = 0
@@ -187,32 +151,6 @@ def test_site_list_reads_do_not_grow_with_the_number_of_sites(workspace: Workspa
 
     url = workspace.url("api/tenants/<int:tenant_id>/sites/", "")
     assert_scale_invariant(seed, lambda: workspace.client.get(url), small=1, large=4)
-
-
-@pytest.mark.parametrize("times", [["09:00"], ["10:00"]], ids=["unchanged", "changed"])
-def test_schedule_save_reads_the_plant_and_approved_binding_once(
-    workspace: Workspace, times: list[str]
-) -> None:
-    system = workspace.system
-    configure_schedule(
-        system.member, system.tenant.pk, system.region.pk, enabled=True, times=["09:00"], now=NOW
-    )
-    url = workspace.url(f"{REGION}collection-schedule/", "")
-    workspace.client.get(url)
-
-    with captured_statements() as statements:
-        response = workspace.client.put(
-            url, {"enabled": True, "times": times}, content_type="application/json"
-        )
-
-    assert response.status_code == 200, response.content
-    assert response.json()["times"] == times
-    projections = [sql.partition(" FROM ")[0] for sql in statements if sql.startswith("SELECT")]
-    reads = {
-        table: sum(f'"{table}".' in projection for projection in projections)
-        for table in ("regions_region", "connections_sitebinding")
-    }
-    assert reads == {"regions_region": 1, "connections_sitebinding": 1}
 
 
 def test_reminder_settings_reads_do_not_grow_with_delivery_recipients(workspace: Workspace) -> None:
@@ -243,3 +181,25 @@ def test_reminder_settings_reads_do_not_grow_with_delivery_recipients(workspace:
         return response
 
     assert_scale_invariant(seed, read, small=1, large=4)
+
+
+def test_reminder_settings_add_only_the_approval_and_enrollment_reads(
+    workspace: Workspace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    system = workspace.system
+    plant = Plant.objects.get(pk=workspace.plant_id)
+    enroll(system, plant, monkeypatch, at=NOW - timedelta(days=1))
+    url = workspace.url(f"{REGION}reminders/", "")
+
+    def read(expected: str | None) -> int:
+        def request() -> None:
+            response = workspace.client.get(url)
+            assert response.status_code == 200, response.content
+            assert response.json()["morning_update"] == expected
+
+        return count_queries(request)
+
+    Region.objects.filter(pk=system.region.pk).update(timezone="Europe/Berlin")
+    without_clock = read(None)
+    Region.objects.filter(pk=system.region.pk).update(timezone="Europe/Istanbul")
+    assert read("08:40") == without_clock + 2

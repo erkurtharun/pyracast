@@ -82,6 +82,8 @@ existing collection flow.
   exceeded call budget exit 2. The release also checks the runtime credential before startup.
 - Open-Meteo HTTP 400 refusals are listed with the model, kind, first hour and safe reason.
   Processing continues. An unrecognised HTTP 400 stops the load with exit 1.
+- HTTP error status and applicable `Retry-After` survive an unreadable error body. Only a
+  readable refusal body can supply a reason.
 - An initial fetch gets up to three attempts for transient failures, using the shared retry delay
   and the remaining call budget. A recovery fetch gets one attempt per load. An exhausted
   transient failure or a schema, size or unsafe response error stops the load with exit 1.
@@ -100,6 +102,7 @@ Provider refusals remain eligible for a later attempt.
 
 - The unique key is point, model, kind, first hour, mode and version. A paid load only uses paid
   rows. A fixed lead has version one.
+- "Weather grid cell or height changed" compares stored runs for each active approved plant at its rounded point. For each access mode, model and kind, it compares the latest stored version of a run with the latest stored version of the preceding run as of the check time. Each event stays visible for 14 days from the run's first UTC hour. The row names the model, the UTC run time and whether the grid cell changed or only the height changed. The review reads stored metadata and forecasts continue as before.
 - The point is the region location rounded to 0.01 degree. Plants in the same cell share
   history. A move within the cell keeps that history. A move out of it needs a new load.
   The old rows stay.
@@ -109,6 +112,9 @@ Provider refusals remain eligible for a later attempt.
   one recovery request per load if the newest version arrived before the load started and less
   than 24 hours after initialization. A successful fetch appends a version even if the values match
   the prior row.
+- The morning forecast uses the newest version complete for each forecast day. Its four
+  gate runs can be requested or refetched once per check, up to ten checks that day.
+  Earlier runs and history come from storage.
 - Fetches run outside a database transaction. Each row is committed in its own short transaction.
   A concurrent insert of the same version counts as held. Concurrent loads can spend duplicate requests.
 - PostgreSQL rejects updates and deletes of stored rows.

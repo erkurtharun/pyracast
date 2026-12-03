@@ -400,6 +400,7 @@ type Frozen = "recipients" | "recipient_roles" | "recipient_count";
 type DeliveryFixture = Partial<Omit<Delivery, Frozen>> &
     ({ [K in Frozen]?: never } | Pick<Delivery, Frozen>);
 export type ReminderOptions = {
+    morningUpdate?: string | null;
     unsaved?: boolean;
     recipients?: string[];
     limit?: number;
@@ -674,11 +675,13 @@ function reminderAnswer(
         deliveries,
         administrator,
         requested,
+        morningUpdate = "08:40",
     }: {
         limit: number;
         deliveries: DeliveryFixture[];
         administrator: boolean;
         requested: Schemas["LanguageEnum"];
+        morningUpdate?: string | null;
     },
 ): ReminderAnswer {
     const found = read(persons);
@@ -702,6 +705,7 @@ function reminderAnswer(
                 ? "sending"
                 : "no_recipients",
         times: store.times,
+        morning_update: morningUpdate,
         language: store.saved ? store.language : requested,
         include_workspace_members: store.include,
         hide_recipients: store.hide && store.saved,
@@ -761,7 +765,7 @@ function storeOf(
             saved: false,
             enabled: false,
             rows: [],
-            times: [],
+            times: ["09:00"],
             language: "en",
             include: false,
             hide: false,
@@ -1152,6 +1156,7 @@ export async function reminderApi(page: Page, options: ReminderOptions = {}) {
             deliveries,
             administrator: !viewer(route.request().method()),
             requested: requestLanguage(route),
+            morningUpdate: options.morningUpdate,
         });
         return options.state ? { ...found, state: options.state } : found;
     };

@@ -113,15 +113,8 @@ class PlantQuerySet[M: Plant = Plant, Row = M](models.QuerySet[M, Row]):
     def active(self) -> Self:
         return self.filter(active_plant())
 
-    def forecast_enrollment(self, region_id: int) -> tuple[int, bool] | None:
-        enrolled = models.Exists(PlantMethodFacts.objects.filter(plant_id=models.OuterRef("pk")))
-        return (
-            self.active()
-            .filter(region_id=region_id)
-            .annotate(enrolled=enrolled)
-            .values_list("pk", "enrolled")
-            .first()
-        )
+    def forecast_enrollment(self, region_id: int) -> bool:
+        return self.active().filter(region_id=region_id, plantmethodfacts__isnull=False).exists()
 
 
 class Plant(models.Model):
@@ -533,6 +526,7 @@ class MethodIssue(models.Model):
         choices=((ForecastSeries.OPEN_BLEND_V2.value, ForecastSeries.OPEN_BLEND_V2.label),),
     )
     slot_at = models.DateTimeField()
+    reference_at = models.DateTimeField()
     target_date = models.DateField()
     cutoff_at = models.DateTimeField()
     issued_at = models.DateTimeField()
@@ -548,7 +542,13 @@ class MethodIssue(models.Model):
     diagnostics = models.JSONField(default=dict)
 
     class Meta:
+        indexes = (
+            models.Index(fields=("plant", "reference_at"), name="methodissue_reference_idx"),
+        )
         constraints = (
+            models.CheckConstraint(
+                condition=Q(reference_at__lte=F("slot_at")), name="methodissue_reference_chk"
+            ),
             models.UniqueConstraint(
                 fields=("plant", "version", "slot_at", "target_date"),
                 name="methodissue_slot_day_uniq",

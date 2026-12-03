@@ -60,6 +60,8 @@ sequenceDiagram
 | `pg_authid`, `pg_database`, `pg_namespace`, `pg_default_acl`, `pg_extension` | W (bootstrap) | Roles `pyracast_owner`, `pyracast_app` and their SCRAM verifiers; database ACL; `public` owner and default privileges; `btree_gist`; `pg_stat_statements` with its view and functions withheld from `PUBLIC`; the runtime role's write privileges on `django_migrations` revoked |
 | Advisory lock `(0x50595241, 0x4D494752)` | W | Database-scoped session lock; its two-key space is distinct from the other advisory locks |
 
+Forecasts migration `0010_remove_collection_schedule` drops the table that stored plant update times. Existing forecast jobs and audit events remain.
+
 ## Authorization
 
 - Role separation is the only authorization: `pyracast_owner` owns schema `public` and is the sole DDL identity and the only writer of the ledger; `pyracast_app` has `CONNECT`, schema `USAGE` and default DML and sequence privileges on objects the owner creates (`deploy/bootstrap.sql`). Both are `NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION`; `PUBLIC` loses database and schema access, and neither role has database `CREATE`.

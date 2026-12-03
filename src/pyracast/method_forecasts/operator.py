@@ -14,6 +14,7 @@ from pyracast.accounts.models import Tenant
 from pyracast.forecast_method.contract import DatedFacts
 from pyracast.plants.models import Plant, PlantMethodFacts
 from pyracast.regions.models import Region
+from pyracast.update_clock import qualified_zone
 
 
 def operator(username: str) -> User:
@@ -82,6 +83,11 @@ def store_facts(
                 raise CommandError("The plant is no longer active.", returncode=2)
             Plant.objects.select_for_update(nowait=True).get(pk=plant.pk)
             current = operator(actor.username)
+            if not qualified_zone(region.timezone):
+                raise CommandError(
+                    f"Forecast updates are not available in time zone {region.timezone}.",
+                    returncode=2,
+                )
             recorded_at = timezone.now()
             if history_from > recorded_at.astimezone(ZoneInfo(region.timezone)).date():
                 raise CommandError("History cannot start in the future.", returncode=2)

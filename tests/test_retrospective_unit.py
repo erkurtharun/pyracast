@@ -1,4 +1,4 @@
-from datetime import UTC, datetime, time, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from typing import TYPE_CHECKING
 
 import pytest
@@ -46,16 +46,16 @@ if TYPE_CHECKING:
 pytestmark = pytest.mark.django_db(transaction=True)
 
 
-def start(system: System, facts: PlantMethodFacts, *times: str) -> RetrospectiveRequest:
+def start(system: System, facts: PlantMethodFacts, *, first: date = DAY) -> RetrospectiveRequest:
     from pyracast.method_forecasts.retrospective import start_retrospective
 
     CollectionJob.objects.filter(binding=system.binding).update(status="succeeded")
     return start_retrospective(
         system.admin,
         system.region.pk,
+        first,
         DAY,
-        DAY,
-        times or TIMES[1:],
+        TIMES,
         expected_facts=facts.pk,
         now=NOW,
     )
@@ -335,7 +335,7 @@ def test_an_expired_lease_can_be_reclaimed_and_the_stale_owner_cannot_store(
 
     system, plant, facts = retrospective_plant(monkeypatch)
     recorded_access(monkeypatch, settings)
-    request = start(system, facts, *TIMES)
+    request = start(system, facts, first=DAY - timedelta(days=1))
     unit = request.units.get(slot_at=SLOT)
     inserted: list[int] = []
 
@@ -392,7 +392,7 @@ def test_delivery_waits_for_due_work_and_keeps_the_request_open_until_the_last_u
 
     system, plant, facts = retrospective_plant(monkeypatch)
     recorded_access(monkeypatch, settings)
-    request = start(system, facts, *TIMES)
+    request = start(system, facts, first=DAY - timedelta(days=1))
     early, late = request.units.order_by("slot_at")
     stamp = NOW + timedelta(minutes=1)
     request.units.filter(pk=late.pk).update(available_at=stamp)
@@ -401,7 +401,7 @@ def test_delivery_waits_for_due_work_and_keeps_the_request_open_until_the_last_u
     assert (late.status, late.attempts) == ("pending", 0)
     deliver_retrospective_unit(late.pk + 1)
 
-    filled = held_issue(facts, slot=early.slot_at)
+    filled = held_issue(facts, day=early.target_date, slot=early.slot_at)
     deliver_retrospective_unit(early.pk)
     deliver_retrospective_unit(early.pk)
     early.refresh_from_db()
@@ -473,13 +473,12 @@ def test_the_first_live_slot_writes_after_the_whole_retrospective_period_is_held
     from pyracast.local_time import local_slot
     from pyracast.method_forecasts.retrospective import computable_period
     from pyracast.method_forecasts.runtime import deliver_method_issue
+    from pyracast.update_clock import morning_of
 
     system, plant, facts = retrospective_plant(monkeypatch)
     recorded_access(monkeypatch, settings)
     current = NOW + timedelta(days=1)
-    first_live = local_slot(NOW.date(), TIMES[0], ZoneInfo(system.region.timezone))
-    assert first_live is not None
-    job = pending_slot(plant, first_live + timedelta(days=1))
+    job = pending_slot(plant, morning_of(current))
     period = computable_period(plant, current)
     assert period is not None
     zone = ZoneInfo(system.region.timezone)

@@ -7,7 +7,7 @@ from functools import reduce
 from operator import or_
 from typing import Any, Literal
 
-from django.db.models import Count, Exists, F, OuterRef, Q, QuerySet, Subquery, Value
+from django.db.models import Case, Count, Exists, F, OuterRef, Q, QuerySet, Subquery, Value, When
 from django.db.models.functions import Coalesce, Greatest, Least
 from django.db.models.lookups import LessThan
 
@@ -30,6 +30,8 @@ from pyracast.forecasts.models import (
 from pyracast.mail.errors import CREDENTIAL_FAILURES
 from pyracast.metering import jobs as metering_jobs
 from pyracast.metering.models import EpiasCollectionJob, EpiasJobStatus
+from pyracast.method_forecasts.grid_cells import grid_cell_changes
+from pyracast.method_forecasts.scheduler import late_morning_counts, regions_missing_tomorrow
 from pyracast.method_forecasts.status import regions_with_weather_key_refusal
 from pyracast.notifications import jobs as reminder_jobs
 from pyracast.notifications import outbox
@@ -43,7 +45,7 @@ from pyracast.notifications.models import (
 from pyracast.notifications.operations import invalid_recipient_region_ids
 from pyracast.orchestration.kinds import QUEUES
 from pyracast.plants import training
-from pyracast.plants.models import CalibrationRun, CalibrationStatus, active_plant
+from pyracast.plants.models import CalibrationRun, CalibrationStatus, Plant, active_plant
 from pyracast.regions.models import Region, RegionStatus, active_region
 
 logger = logging.getLogger(__name__)
@@ -118,19 +120,11 @@ ACCOUNT = "approved_binding__provider_account__"
 ACCOUNT_ENABLED = Q(**{f"{ACCOUNT}enabled": True})
 
 
-def _collecting() -> Q:
-    return ~Q(collectionschedule__enabled=False)
-
-
 def _stale(window: Window) -> Q:
     # A plant whose first forecast is still being collected is watched by the job checks.
-    return (
-        ACCOUNT_ENABLED
-        & _collecting()
-        & (
-            Q(latest_forecast__lt=window.now - STALE_FORECAST_AFTER)
-            | Q(latest_forecast__isnull=True, forecast_open=False)
-        )
+    return ACCOUNT_ENABLED & (
+        Q(latest_forecast__lt=window.now - STALE_FORECAST_AFTER)
+        | Q(latest_forecast__isnull=True, forecast_open=False)
     )
 
 
@@ -160,11 +154,30 @@ CHECKS: tuple[Check, ...] = (
         _invalid_recipients,
     ),
     Check(
+        "tomorrow_missing",
+        "plants",
+        lambda window: Q(pk__in=regions_missing_tomorrow(window.now)),
+    ),
+    Check(
+        "morning_weather_late",
+        "plants",
+        lambda window: Q(pk__in=late_morning_counts(window.now).values("job__plant__region_id")),
+        alarm=False,
+    ),
+    Check(
+        "weather_grid_cell_changed",
+        "plants",
+        lambda window: Q(
+            Exists(Plant.objects.filter(region_id=OuterRef("pk"))),
+            Exists(grid_cell_changes(window.now, OuterRef("latitude"), OuterRef("longitude"))),
+        ),
+        alarm=False,
+    ),
+    Check(
         "unvalidated_provider_credentials",
         "plants",
         lambda _: (
             ACCOUNT_ENABLED
-            & _collecting()
             & ~Q(approved_binding__validated_credential_revision=F(f"{ACCOUNT}credential_revision"))
         ),
     ),
@@ -355,14 +368,18 @@ def _counts(window: Window) -> dict[str, int]:
         counts |= (
             table()
             .filter(reduce(or_, conditions.values()))
-            .aggregate(
+            .annotate(
                 **{
-                    item.key: Count(
-                        f"{ACCOUNT}id" if item.per_account else "pk",
-                        filter=condition,
-                        distinct=item.per_account,
+                    f"matched_{item.key}": Case(
+                        When(condition, then=F(f"{ACCOUNT}id" if item.per_account else "pk"))
                     )
                     for item, condition in conditions.items()
+                }
+            )
+            .aggregate(
+                **{
+                    item.key: Count(f"matched_{item.key}", distinct=item.per_account)
+                    for item in conditions
                 }
             )
         )

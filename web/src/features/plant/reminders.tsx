@@ -15,7 +15,6 @@ import type { Region, RegionScope } from "@/lib/api";
 import { MISSING } from "@/lib/format/number";
 import { useFormat } from "@/lib/format/use-format";
 import { useApiQuery, useRefresh } from "@/lib/api/query";
-import { ActionForm } from "@/ui/form";
 import { Resource } from "@/ui/resource";
 import { StatusTag, useLabel } from "@/ui/vocabulary";
 import { useCanManageWorkspace } from "@/ui/workspace-access";
@@ -28,7 +27,7 @@ import {
     type Outcome,
     type Panel,
 } from "./reminder-draft";
-import { ReminderFields, rowsOf, type Change } from "./reminder-fields";
+import { sendsPreviousDay } from "./email-update";
 import { ReminderOutcome } from "./reminder-line";
 import styles from "./reminders.module.css";
 type Delivery = Answer["deliveries"][number];
@@ -48,45 +47,45 @@ function EditorLoading() {
 
 const START: Panel = { draft: EMPTY, outcome: "none", dropped: [] };
 
-const READ_ONLY: Change = {
-    enabled: () => undefined,
-    times: () => undefined,
-    language: () => undefined,
-};
-
-function RecipientCount({ answer }: { answer: Answer }) {
+function ReminderView({ answer }: { answer: Answer }) {
     const t = useTranslations("Reminders");
+    if (!answer.enabled) return null;
     return (
-        <p className="recipient-count">
-            {t("recipientCountOnly", {
-                count: answer.recipient_count,
-                limit: answer.recipient_limit,
-            })}
-        </p>
-    );
-}
-
-function ReminderView({ answer, region }: { answer: Answer; region: Region }) {
-    const t = useTranslations("Reminders");
-    return (
-        <ActionForm
-            submit={t("saveReminders")}
-            permitted={false}
-            onSubmit={() => Promise.resolve()}
-        >
-            <ReminderFields
-                answer={answer}
-                region={region}
-                fields={{
-                    enabled: answer.enabled,
-                    times: rowsOf(answer.times),
-                    language: answer.language,
-                }}
-                change={READ_ONLY}
-            >
-                <RecipientCount answer={answer} />
-            </ReminderFields>
-        </ActionForm>
+        <dl className={styles.summary}>
+            <div>
+                <dt>{t("deliveryTimes")}</dt>
+                <dd>
+                    <ul>
+                        {answer.times.map((time) => (
+                            <li key={time}>
+                                <span>{time}</span>
+                                {answer.morning_update &&
+                                    sendsPreviousDay(
+                                        time,
+                                        answer.morning_update,
+                                    ) && (
+                                        <p className="field-hint reminder-update-line">
+                                            {t("sendsForecastMadeYesterday")}
+                                        </p>
+                                    )}
+                            </li>
+                        ))}
+                    </ul>
+                </dd>
+            </div>
+            <div>
+                <dt>{t("emailLanguage")}</dt>
+                <dd>{answer.language === "tr" ? "Türkçe" : "English"}</dd>
+            </div>
+            <div>
+                <dt>{t("emailRecipients")}</dt>
+                <dd>
+                    {t("deliveryRecipientCount", {
+                        count: answer.recipient_count,
+                    })}
+                </dd>
+            </div>
+        </dl>
     );
 }
 
@@ -394,7 +393,7 @@ function ReminderPanel({
                     region={region}
                 />
             ) : (
-                <ReminderView answer={answer} region={region} />
+                <ReminderView answer={answer} />
             )}
         </>
     );

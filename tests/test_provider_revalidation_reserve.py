@@ -5,6 +5,7 @@ from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from threading import Event
 from types import SimpleNamespace
+from uuid import uuid4
 
 import pytest
 from django.db import connections
@@ -14,11 +15,9 @@ from pyracast.connections.models import ProviderAccount, SiteBinding
 from pyracast.connections.recovery import clear_provider_cooldown
 from pyracast.forecasts import validation
 from pyracast.forecasts.budget import VALIDATION_IN_FLIGHT, remaining_forecast_requests
-from pyracast.forecasts.jobs.claim import Failure, RetryKind, claim, retry
+from pyracast.forecasts.jobs.claim import claim
 from pyracast.forecasts.models import (
     CollectionJob,
-    CollectionJobError,
-    CollectionSchedule,
     RequestAttempt,
     RequestPurpose,
 )
@@ -29,7 +28,6 @@ from pyracast.forecasts.revalidation import (
     revalidate_account,
     stale_bindings,
 )
-from pyracast.forecasts.schedule import configure_schedule
 from pyracast.forecasts.scheduler import enqueue_due
 from pyracast.forecasts.validation import validate_binding
 from pyracast.plants.approval import approve_region
@@ -43,6 +41,7 @@ from tests.support.revalidation import (
     assert_current_plants_keep_their_forecasts,
     collecting_account,
     dispatch_round,
+    morning,
     spend_until,
     used,
     utc,
@@ -52,14 +51,6 @@ pytestmark = pytest.mark.django_db(transaction=True)
 NEXT_UTC_DAY = datetime.combine(NOW.date() + timedelta(days=1), datetime.min.time(), UTC)
 DAY = NEXT_UTC_DAY.date()
 LATER_DAY = DAY + timedelta(days=1)
-
-
-def collecting_system() -> System:
-    system = make_system(approved=True)
-    CollectionSchedule.objects.create(
-        region=system.region, times=["16:00"], effective_from=NOW - timedelta(days=1)
-    )
-    return system
 
 
 def another_plant(system: System, name: str, *, approved: bool) -> SiteBinding:
@@ -95,7 +86,7 @@ def account(system: System) -> ProviderAccount:
 
 
 def test_a_replaced_key_keeps_the_forecasts_its_plants_still_need_today() -> None:
-    system = collecting_system()
+    system = make_system(approved=True)
     before = remaining_forecast_requests(account(system), NOW)
     replace_key(system.admin, system.account.pk, provider_key("NEW"))
 
@@ -105,7 +96,7 @@ def test_a_replaced_key_keeps_the_forecasts_its_plants_still_need_today() -> Non
 
 
 def test_revalidating_a_collecting_plant_never_takes_a_request_a_forecast_needs() -> None:
-    system = collecting_system()
+    system = make_system(approved=True)
     replace_key(system.admin, system.account.pk, provider_key("NEW"))
     leave_requests(system, 1)
     attempts = RequestAttempt.objects.count()
@@ -117,7 +108,7 @@ def test_revalidating_a_collecting_plant_never_takes_a_request_a_forecast_needs(
 
 
 def test_the_second_plant_keeps_its_forecast_after_the_first_was_revalidated() -> None:
-    system = collecting_system()
+    system = make_system(approved=True)
     second = another_plant(system, "second-site", approved=True)
     replace_key(system.admin, system.account.pk, provider_key("NEW"))
     validate_binding(system.admin, system.binding.pk, FakeAdapter(), NOW)
@@ -134,7 +125,7 @@ def test_the_second_plant_keeps_its_forecast_after_the_first_was_revalidated() -
 
 
 def test_revalidation_keeps_the_forecast_reserve_and_continues_the_next_utc_day() -> None:
-    system = collecting_system()
+    system = make_system(approved=True)
     replace_key(system.admin, system.account.pk, provider_key("NEW"))
     leave_requests(system, 1)
     attempts = RequestAttempt.objects.count()
@@ -153,7 +144,7 @@ def test_revalidation_keeps_the_forecast_reserve_and_continues_the_next_utc_day(
 
 
 def test_revalidating_a_collecting_plant_spends_what_the_forecasts_leave() -> None:
-    system = collecting_system()
+    system = make_system(approved=True)
     replace_key(system.admin, system.account.pk, provider_key("NEW"))
     leave_requests(system, 2)
 
@@ -168,43 +159,43 @@ def rejected() -> None:
 
 
 def waiting_plant_with_slots_to_come() -> tuple[System, SiteBinding, datetime]:
-    system, (current, _waiting) = collecting_account([["16:00"], ["15:00"]])
-    validate_binding(system.admin, current.pk, FakeAdapter(), utc(DAY, 10))
-    return system, current, utc(DAY, 11)
+    system, (current, _waiting) = collecting_account(2)
+    validate_binding(system.admin, current.pk, FakeAdapter(), morning(DAY, -90))
+    return system, current, morning(DAY, -40)
 
 
 def waiting_plant_whose_slot_passed() -> tuple[System, SiteBinding, datetime]:
-    system, (current, _waiting) = collecting_account([["16:00"], ["15:00"]])
-    validate_binding(system.admin, current.pk, FakeAdapter(), utc(DAY, 10))
-    return system, current, utc(DAY, 12, 30)
+    system, (current, _waiting) = collecting_account(2)
+    validate_binding(system.admin, current.pk, FakeAdapter(), morning(DAY, -90))
+    return system, current, morning(DAY, 30)
 
 
 def waiting_plant_with_a_job_ended_as_not_current() -> tuple[System, SiteBinding, datetime]:
-    system, (current, waiting) = collecting_account([["16:00"], ["15:00"]], replaced=False)
-    enqueue_due(utc(DAY, 12))
+    system, (current, waiting) = collecting_account(2, replaced=False)
+    enqueue_due(morning(DAY))
     job = CollectionJob.objects.get(
-        binding=waiting, endpoint="forecasts", scheduled_for=utc(DAY, 12)
+        binding=waiting, endpoint="forecasts", scheduled_for=morning(DAY)
     )
     replace_key(system.admin, system.account.pk, provider_key("NEW"))
-    validate_binding(system.admin, current.pk, FakeAdapter(), utc(DAY, 12, 5))
-    assert not collect(job.pk, FakeAdapter(), calculate, utc(DAY, 12, 10))
+    validate_binding(system.admin, current.pk, FakeAdapter(), morning(DAY, 5))
+    assert not collect(job.pk, FakeAdapter(), calculate, morning(DAY, 10))
     job.refresh_from_db()
     assert (job.status, job.last_error) == ("stale", "binding_not_current")
-    return system, current, utc(DAY, 12, 30)
+    return system, current, morning(DAY, 30)
 
 
 def waiting_plant_with_a_job_its_validation_arms_again() -> tuple[System, SiteBinding, datetime]:
-    system, (current, waiting) = collecting_account([["16:00"], ["15:00"]], replaced=False)
-    enqueue_due(utc(DAY, 12))
+    system, (current, waiting) = collecting_account(2, replaced=False)
+    enqueue_due(morning(DAY))
     job = CollectionJob.objects.get(
-        binding=waiting, endpoint="forecasts", scheduled_for=utc(DAY, 12)
+        binding=waiting, endpoint="forecasts", scheduled_for=morning(DAY)
     )
-    assert not collect(job.pk, FakeAdapter(rejected), calculate, utc(DAY, 12))
+    assert not collect(job.pk, FakeAdapter(rejected), calculate, morning(DAY))
     job.refresh_from_db()
     assert (job.status, job.last_error) == ("failed", "provider_authentication_failed")
     replace_key(system.admin, system.account.pk, provider_key("NEW"))
-    validate_binding(system.admin, current.pk, FakeAdapter(), utc(DAY, 12, 5))
-    return system, current, utc(DAY, 12, 30)
+    validate_binding(system.admin, current.pk, FakeAdapter(), morning(DAY, 5))
+    return system, current, morning(DAY, 30)
 
 
 @pytest.mark.parametrize(
@@ -267,13 +258,20 @@ def history_job(binding: SiteBinding, moment: datetime) -> CollectionJob:
 
 
 def test_the_due_slot_of_a_current_plant_is_kept_before_its_job_is_created() -> None:
-    system, (current, waiting) = collecting_account([["16:00"], ["15:00"]])
-    CollectionSchedule.objects.filter(region_id=waiting.region_id).update(enabled=False)
-    validate_binding(system.admin, current.pk, FakeAdapter(), utc(DAY, 10))
-    moment = utc(DAY, 13, 5)
+    system, (current, waiting) = collecting_account(2)
+    CollectionJob.objects.create(
+        binding=waiting,
+        endpoint="forecasts",
+        status="succeeded",
+        scheduled_for=morning(DAY),
+        available_at=morning(DAY),
+        target_date=LATER_DAY,
+    )
+    validate_binding(system.admin, current.pk, FakeAdapter(), morning(DAY, -90))
+    moment = morning(DAY, 5)
     spend_until(system, moment, 9)
 
-    assert not CollectionJob.objects.filter(binding=current, scheduled_for=utc(DAY, 13)).exists()
+    assert not CollectionJob.objects.filter(binding=current, scheduled_for=morning(DAY)).exists()
     assert remaining_forecast_requests(account(system), moment) == 2
     with pytest.raises(ForecastBudgetReservedError):
         reserve_request(
@@ -289,7 +287,7 @@ def test_the_due_slot_of_a_current_plant_is_kept_before_its_job_is_created() -> 
 
 
 def test_the_first_validation_of_a_waiting_plant_is_not_held_back_by_the_reserve() -> None:
-    system = collecting_system()
+    system = make_system(approved=True)
     waiting = another_plant(system, "waiting-site", approved=False)
     leave_requests(system, 1)
     assert remaining_forecast_requests(account(system), NOW) == 1
@@ -330,38 +328,15 @@ def validation_in_flight(system: System, binding: SiteBinding, moment: datetime)
         validation.result(timeout=30)
 
 
-@pytest.mark.parametrize(
-    ("clocks", "current", "spent"),
-    [
-        # Quota 10 at 11:00 UTC with nothing used. The current plant needs 4 (13:00 to 16:00
-        # UTC), each waiting plant 3 (12:00 to 12:20 and 12:30 to 12:50 UTC). The first is
-        # admitted at 0 + 1 + 4 + 3 = 8. With it in flight the second is refused at
-        # 1 + 1 + (4 + 3) + 3 = 12 > 10; counted without it, 1 + 1 + 4 + 3 = 9 would admit it,
-        # and both answers would leave 2 used + 10 needed = 12 > 10.
-        pytest.param(
-            [
-                ["16:00", "17:00", "18:00", "19:00"],
-                ["15:00", "15:10", "15:20"],
-                ["15:30", "15:40", "15:50"],
-            ],
-            1,
-            0,
-            id="quota-10",
-        ),
-        # One clock each (12:00 and 13:00 UTC) with 7 used: the first at 7 + 1 + 0 + 1 = 9, the
-        # second at 8 + 1 + 1 + 1 = 11 > 10 instead of 8 + 1 + 0 + 1 = 10, which would leave
-        # 9 used + 2 needed = 11 > 10.
-        pytest.param([["15:00"], ["16:00"]], 0, 7, id="one-clock-at-7"),
-    ],
-)
+@pytest.mark.parametrize(("plants_count", "current", "spent"), [(3, 1, 6), (2, 0, 7)])
 def test_a_waiting_plant_whose_validation_is_in_flight_keeps_its_forecasts_from_another(
-    clocks: list[list[str]], current: int, spent: int
+    plants_count: int, current: int, spent: int
 ) -> None:
-    system, plants = collecting_account(clocks)
+    system, plants = collecting_account(plants_count)
     if current:
         validate_binding(system.admin, plants[0].pk, FakeAdapter(), utc(NOW.date(), 23))
     first, second = plants[current:]
-    moment = utc(DAY, 11)
+    moment = morning(DAY, -40)
     spend_until(system, moment, spent)
 
     with validation_in_flight(system, first, moment), pytest.raises(ForecastBudgetReservedError):
@@ -370,13 +345,6 @@ def test_a_waiting_plant_whose_validation_is_in_flight_keeps_its_forecasts_from_
     assert used(system, moment) == spent + 1
     assert [revision(first), revision(second)] == [2, 1]
     assert_current_plants_keep_their_forecasts(system, moment)
-
-
-CLOCKS_ON_QUOTA_TEN = [
-    ["16:00", "17:00", "18:00", "19:00"],
-    ["15:00", "15:10", "15:20"],
-    ["15:30", "15:40", "15:50"],
-]
 
 
 class LateAnswer:
@@ -423,9 +391,10 @@ def first_attempt(binding: SiteBinding) -> RequestAttempt:
 def test_a_late_validation_answer_keeps_its_plant_waiting_once_another_took_the_room(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, (current, first, second) = collecting_account(CLOCKS_ON_QUOTA_TEN)
+    system, (current, first, second) = collecting_account(3)
     validate_binding(system.admin, current.pk, FakeAdapter(), utc(NOW.date(), 23))
-    moment = utc(DAY, 11)
+    moment = morning(DAY, -40)
+    spend_until(system, moment, 6)
     lease = account(system).revalidation_due_at
     assert lease is not None
     late = LateAnswer(monkeypatch)
@@ -439,7 +408,6 @@ def test_a_late_validation_answer_keeps_its_plant_waiting_once_another_took_the_
         )
 
     with late.held(run) as answer:
-        # Past the window the first validation holds nothing: 1 + 1 + 4 + 3 = 9.
         validate_binding(
             system.admin,
             second.pk,
@@ -447,12 +415,10 @@ def test_a_late_validation_answer_keeps_its_plant_waiting_once_another_took_the_
             moment + VALIDATION_IN_FLIGHT + timedelta(seconds=5),
         )
 
-    # The first answer commits at 2 used + 4 + 3 + 3 = 12 > 10 and its plant keeps waiting; the
-    # run waits for the slot after its first refusal, the first plant's of 12:00 UTC.
     assert answer.result() == RevalidationOutcome.WAITING
-    assert account(system).revalidation_due_at == utc(DAY, 12) + AFTER_THE_SLOT
+    assert account(system).revalidation_due_at == morning(DAY) + AFTER_THE_SLOT
     assert [revision(first), revision(second)] == [1, 2]
-    assert used(system, moment) == 2
+    assert used(system, moment) == 8
     assert first_attempt(first).outcome == "succeeded"
     assert_current_plants_keep_their_forecasts(system, moment)
 
@@ -460,15 +426,14 @@ def test_a_late_validation_answer_keeps_its_plant_waiting_once_another_took_the_
 def test_a_late_validation_answer_is_promoted_while_the_reserve_still_has_room(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, (current, first, _second) = collecting_account(CLOCKS_ON_QUOTA_TEN)
+    system, (current, first, _second) = collecting_account(3)
     validate_binding(system.admin, current.pk, FakeAdapter(), utc(NOW.date(), 23))
-    moment = utc(DAY, 11)
+    moment = morning(DAY, -40)
     late = LateAnswer(monkeypatch)
 
     with late.held(lambda: validate_binding(system.admin, first.pk, late.adapter(), moment)):
         pass
 
-    # The answer commits at 1 used + 4 + 3 = 8 <= 10.
     assert revision(first) == 2
     assert used(system, moment) == 1
     assert_current_plants_keep_their_forecasts(system, moment)
@@ -479,16 +444,16 @@ def throttled_for_two_days() -> None:
 
 
 def test_a_throttled_forecast_whose_cooldown_was_cleared_keeps_its_room_from_history() -> None:
-    system, (current,) = collecting_account([["16:00"]], replaced=False)
-    enqueue_due(utc(DAY, 13))
+    system, (current,) = collecting_account(1, replaced=False)
+    enqueue_due(morning(DAY))
     throttled = CollectionJob.objects.get(
-        binding=current, endpoint="forecasts", scheduled_for=utc(DAY, 13)
+        binding=current, endpoint="forecasts", scheduled_for=morning(DAY)
     )
-    assert not collect(throttled.pk, FakeAdapter(throttled_for_two_days), calculate, utc(DAY, 13))
+    assert not collect(throttled.pk, FakeAdapter(throttled_for_two_days), calculate, morning(DAY))
     throttled.refresh_from_db()
     assert (throttled.status, throttled.last_error) == ("retry", "provider_throttled")
-    assert throttled.available_at >= utc(LATER_DAY + timedelta(days=1), 13)
-    moment = utc(LATER_DAY, 10)
+    assert throttled.available_at >= morning(LATER_DAY + timedelta(days=1))
+    moment = morning(LATER_DAY, -40)
     spend_until(system, moment, 8)
     clear_provider_cooldown(
         system.admin,
@@ -497,7 +462,6 @@ def test_a_throttled_forecast_whose_cooldown_was_cleared_keeps_its_room_from_his
         expected_blocked_until=account(system).request_blocked_until,
     )
 
-    # The throttled job is taken now and the slot of 13:00 UTC later: 8 + 1 + 2 = 11 > 10.
     assert remaining_forecast_requests(account(system), moment) == 2
     with pytest.raises(ForecastBudgetReservedError):
         reserve_request(
@@ -508,13 +472,13 @@ def test_a_throttled_forecast_whose_cooldown_was_cleared_keeps_its_room_from_his
         )
     dispatch_round(moment)
     for offset in ROUND_OFFSETS:
-        dispatch_round(utc(LATER_DAY, 13) + offset)
+        dispatch_round(morning(LATER_DAY) + offset)
 
     throttled.refresh_from_db()
     assert throttled.status == "succeeded"
     assert (
         CollectionJob.objects.get(
-            binding=current, endpoint="forecasts", scheduled_for=utc(LATER_DAY, 13)
+            binding=current, endpoint="forecasts", scheduled_for=morning(LATER_DAY)
         ).status
         == "succeeded"
     )
@@ -522,26 +486,22 @@ def test_a_throttled_forecast_whose_cooldown_was_cleared_keeps_its_room_from_his
 
 
 def test_a_throttled_forecast_whose_cooldown_was_cleared_the_same_day_keeps_its_room() -> None:
-    system, (current,) = collecting_account([["06:00", "16:00"]], replaced=False)
-    ProviderAccount.objects.filter(pk=system.account.pk).update(daily_quota=3)
-    enqueue_due(utc(DAY, 3))
-    throttled = CollectionJob.objects.get(
-        binding=current, endpoint="forecasts", scheduled_for=utc(DAY, 3)
-    )
-    assert not collect(throttled.pk, FakeAdapter(throttled_for_two_days), calculate, utc(DAY, 3))
+    system, (current,) = collecting_account(1, replaced=False)
+    ProviderAccount.objects.filter(pk=system.account.pk).update(daily_quota=2)
+    slot = morning(DAY)
+    enqueue_due(slot)
+    throttled = CollectionJob.objects.get(binding=current, endpoint="forecasts", scheduled_for=slot)
+    assert not collect(throttled.pk, FakeAdapter(throttled_for_two_days), calculate, slot)
     throttled.refresh_from_db()
     assert (throttled.status, throttled.last_error) == ("retry", "provider_throttled")
-    moment = utc(DAY, 4)
+    moment = morning(DAY, 1)
     clear_provider_cooldown(
         system.admin,
         system.account.pk,
         account(system).credential_revision,
         expected_blocked_until=account(system).request_blocked_until,
     )
-
-    # The throttled job, refused once today, is taken now and the slot of 13:00 UTC later:
-    # 1 + 1 + 2 > 3.
-    assert remaining_forecast_requests(account(system), moment) == 2
+    assert remaining_forecast_requests(account(system), moment) == 1
     with pytest.raises(ForecastBudgetReservedError):
         reserve_request(
             current,
@@ -550,30 +510,21 @@ def test_a_throttled_forecast_whose_cooldown_was_cleared_the_same_day_keeps_its_
             job=history_job(current, moment),
         )
     dispatch_round(moment)
-    for offset in ROUND_OFFSETS:
-        dispatch_round(utc(DAY, 13) + offset)
-
     throttled.refresh_from_db()
     assert throttled.status == "succeeded"
-    assert (
-        CollectionJob.objects.get(
-            binding=current, endpoint="forecasts", scheduled_for=utc(DAY, 13)
-        ).status
-        == "succeeded"
-    )
-    assert used(system, moment) == 3
+    assert used(system, moment) == 2
 
 
 def test_a_history_request_leaves_the_room_of_a_job_a_validation_armed_again_today() -> None:
-    system, (current,) = collecting_account([["16:00"]], replaced=False)
+    system, (current,) = collecting_account(1, replaced=False)
     ProviderAccount.objects.filter(pk=system.account.pk).update(daily_quota=3)
-    enqueue_due(utc(DAY, 13))
+    enqueue_due(morning(DAY))
     refused = CollectionJob.objects.get(
-        binding=current, endpoint="forecasts", scheduled_for=utc(DAY, 13)
+        binding=current, endpoint="forecasts", scheduled_for=morning(DAY)
     )
-    assert not collect(refused.pk, FakeAdapter(rejected), calculate, utc(DAY, 13))
+    assert not collect(refused.pk, FakeAdapter(rejected), calculate, morning(DAY))
     replace_key(system.admin, system.account.pk, provider_key("NEW"))
-    moment = utc(DAY, 13, 30)
+    moment = morning(DAY, 30)
     validate_binding(system.admin, current.pk, FakeAdapter(), moment)
     refused.refresh_from_db()
     assert refused.status == "pending"
@@ -596,61 +547,37 @@ def test_a_history_request_leaves_the_room_of_a_job_a_validation_armed_again_tod
     assert remaining_forecast_requests(account(system), moment) == 0
 
 
-def job_started_before_a_clock_edit(
-    system: System, current: SiteBinding, *, lease_ended: bool
-) -> CollectionJob:
-    """The plant's job of DAY 13:00 UTC, sent that day, is claimed again at LATER_DAY 00:59 and
-    still running when its clock is replaced at 01:00; then it waits again, or its worker is
-    gone and its lease ends at 01:04."""
-    job = CollectionJob.objects.create(
+def job_from_a_former_clock(current: SiteBinding, *, lease_ended: bool) -> CollectionJob:
+    slot = morning(DAY, 10)
+    return CollectionJob.objects.create(
         binding=current,
         endpoint="forecasts",
-        scheduled_for=utc(DAY, 13),
+        scheduled_for=slot,
         target_date=DAY + timedelta(days=1),
-        status="retry",
         attempts=1,
+        status="running" if lease_ended else "retry",
+        lease_token=uuid4() if lease_ended else None,
+        lease_expires_at=utc(LATER_DAY, 1, 4) if lease_ended else None,
+        available_at=utc(LATER_DAY, 1),
         last_error="provider_server_error",
-        available_at=utc(LATER_DAY, 0, 59),
     )
-    RequestAttempt.objects.create(
-        provider_account=current.provider_account,
-        binding=current,
-        job=job,
-        utc_day=DAY,
-        created_at=utc(DAY, 13),
-        purpose="forecast",
-        outcome="failed",
-        http_status=503,
-    )
-    lease = claim(job.pk, utc(LATER_DAY, 0, 59))
-    assert lease is not None
-    configure_schedule(
-        system.member,
-        system.tenant.pk,
-        current.region_id,
-        enabled=True,
-        times=["18:00"],
-        now=utc(LATER_DAY, 1),
-    )
-    if not lease_ended:
-        retry(
-            lease,
-            utc(LATER_DAY, 1, 1),
-            Failure(CollectionJobError.LOCK_CONTENTION, RetryKind.WAITING),
-        )
-    job.refresh_from_db()
-    assert job.status == ("running" if lease_ended else "retry")
-    return job
 
 
 @pytest.mark.parametrize("lease_ended", [False, True])
 def test_a_job_off_the_schedule_in_force_holds_back_no_history_request(lease_ended: bool) -> None:
-    system, (current,) = collecting_account([["16:00"]], replaced=False)
+    system, (current,) = collecting_account(1, replaced=False)
     ProviderAccount.objects.filter(pk=system.account.pk).update(daily_quota=2)
-    off_schedule = job_started_before_a_clock_edit(system, current, lease_ended=lease_ended)
+    CollectionJob.objects.create(
+        binding=current,
+        endpoint="forecasts",
+        status="succeeded",
+        scheduled_for=morning(DAY),
+        available_at=morning(DAY),
+        target_date=LATER_DAY,
+    )
+    off_schedule = job_from_a_former_clock(current, lease_ended=lease_ended)
     moment = utc(LATER_DAY, 1, 5)
 
-    # Claim ends the job of 16:00 unsent; only the slot of 15:00 UTC is sent: 0 + 1 + 1 = 2.
     assert remaining_forecast_requests(account(system), moment) == 1
     reserve_request(
         current, moment, purpose=RequestPurpose.ESTIMATED_ACTUALS, job=history_job(current, moment)
@@ -658,14 +585,14 @@ def test_a_job_off_the_schedule_in_force_holds_back_no_history_request(lease_end
     attempts = RequestAttempt.objects.count()
     assert claim(off_schedule.pk, utc(LATER_DAY, 2)) is None
     off_schedule.refresh_from_db()
-    assert (off_schedule.status, off_schedule.last_error) == ("stale", "slot_not_configured")
+    assert (off_schedule.status, off_schedule.last_error) == ("stale", "schedule_changed")
     assert RequestAttempt.objects.count() == attempts
     for offset in ROUND_OFFSETS:
-        dispatch_round(utc(LATER_DAY, 15) + offset)
+        dispatch_round(morning(LATER_DAY, 31) + offset)
 
     assert (
         CollectionJob.objects.get(
-            binding=current, endpoint="forecasts", scheduled_for=utc(LATER_DAY, 15)
+            binding=current, endpoint="forecasts", scheduled_for=morning(LATER_DAY)
         ).status
         == "succeeded"
     )
@@ -677,11 +604,11 @@ def server_error() -> None:
 
 
 def test_a_job_whose_worker_died_on_its_last_attempt_holds_back_no_history_request() -> None:
-    system, (current,) = collecting_account([["16:00"]], replaced=False)
+    system, (current,) = collecting_account(1, replaced=False)
     ProviderAccount.objects.filter(pk=system.account.pk).update(daily_quota=3)
-    enqueue_due(utc(DAY, 13))
+    enqueue_due(morning(DAY))
     job = CollectionJob.objects.get(
-        binding=current, endpoint="forecasts", scheduled_for=utc(DAY, 13)
+        binding=current, endpoint="forecasts", scheduled_for=morning(DAY)
     )
     for _ in range(2):
         job.refresh_from_db()
@@ -708,12 +635,11 @@ def test_a_job_whose_worker_died_on_its_last_attempt_holds_back_no_history_reque
 
 
 def retrying_older_job(waiting: SiteBinding) -> CollectionJob:
-    """The state a server error with a long Retry-After leaves on the waiting plant's job of
-    DAY 13:00 UTC: sent that day and retried late on the next."""
+    """A server error at 05:40 UTC carries the retry to 23:00 UTC the next day."""
     job = CollectionJob.objects.create(
         binding=waiting,
         endpoint="forecasts",
-        scheduled_for=utc(DAY, 13),
+        scheduled_for=morning(DAY),
         target_date=DAY + timedelta(days=1),
         status="retry",
         attempts=1,
@@ -725,7 +651,7 @@ def retrying_older_job(waiting: SiteBinding) -> CollectionJob:
         binding=waiting,
         job=job,
         utc_day=DAY,
-        created_at=utc(DAY, 13),
+        created_at=morning(DAY),
         purpose="forecast",
         outcome="failed",
         http_status=503,
@@ -734,16 +660,15 @@ def retrying_older_job(waiting: SiteBinding) -> CollectionJob:
 
 
 def test_an_older_retrying_job_holds_back_neither_a_history_request_nor_the_revalidation() -> None:
-    system, (current, waiting) = collecting_account([["06:00"], ["16:00"]], replaced=False)
+    system, (current, waiting) = collecting_account(2, replaced=False)
     ProviderAccount.objects.filter(pk=system.account.pk).update(daily_quota=4)
     retrying_older_job(waiting)
     replace_key(system.admin, system.account.pk, provider_key("NEW"))
     validate_binding(system.admin, current.pk, FakeAdapter(), utc(DAY, 22))
-    dispatch_round(utc(LATER_DAY, 3))
+    dispatch_round(morning(LATER_DAY, 31))
     moment = utc(LATER_DAY, 14)
     assert used(system, moment) == 1
 
-    # The waiting plant needs only its due slot of 13:00 UTC: 1 + 1 + 1 + 0 + 1 = 4.
     reserve_request(
         current, moment, purpose=RequestPurpose.ESTIMATED_ACTUALS, job=history_job(current, moment)
     )
@@ -756,7 +681,7 @@ def test_an_older_retrying_job_holds_back_neither_a_history_request_nor_the_reva
 
 
 def test_claim_ends_a_waiting_plants_job_older_than_the_due_slot_without_a_request() -> None:
-    system, (_current, waiting) = collecting_account([["06:00"], ["16:00"]], replaced=False)
+    system, (_current, waiting) = collecting_account(2, replaced=False)
     older = retrying_older_job(waiting)
     replace_key(system.admin, system.account.pk, provider_key("NEW"))
     attempts = RequestAttempt.objects.count()

@@ -190,6 +190,7 @@ class ReminderOutput(serializers.Serializer[ReminderOverview]):
     hidden_by_departure = serializers.BooleanField(allow_null=True)
     language = serializers.ChoiceField(choices=Language.choices)
     times = serializers.ListField(child=serializers.CharField())
+    morning_update = serializers.CharField(allow_null=True)
     recipient_limit = serializers.IntegerField()
     recipient_count = serializers.IntegerField()
     workspace_member_count = serializers.IntegerField()

@@ -166,8 +166,18 @@ test("viewer reads shared settings without write controls or requests", async ({
     await page
         .getByRole("button", { name: "Forecast email", exact: true })
         .click();
-    await expect(page.locator(".readonly-form input").first()).toBeDisabled();
-    await expect(page.locator(".readonly-form button:visible")).toHaveCount(0);
+    const email = page.getByRole("region", {
+        name: "Forecast email",
+        exact: true,
+    });
+    await expect(email.getByRole("status")).toHaveText(
+        "No email has been scheduled yet.",
+    );
+    await expect(email.getByText("Off", { exact: true })).toBeVisible();
+    await expect(email.locator("input, select, button")).toHaveCount(0);
+    for (const label of ["Send times", "Email language", "Recipients"]) {
+        await expect(email.getByText(label, { exact: true })).toHaveCount(0);
+    }
     await page.getByRole("button", { name: "Outages", exact: true }).click();
     await expect(
         page.getByRole("button", { name: "Report outage", exact: true }),

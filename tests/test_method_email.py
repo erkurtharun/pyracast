@@ -7,7 +7,6 @@ from django.db import connection
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
-from pyracast.forecasts.models import CollectionSchedule
 from pyracast.incidents.operations import save_incident
 from pyracast.notifications.jobs import process_notification
 from pyracast.notifications.mail import build_message
@@ -15,8 +14,8 @@ from pyracast.notifications.models import NotificationDelivery
 from pyracast.notifications.preparation import prepare_delivery
 from pyracast.plants.models import Plant, PlantMethodFacts
 from tests.support.console_records import meter_and_calibration
-from tests.support.domain import NOW, System
-from tests.support.method_email import TODAY, TOMORROW, UPDATE_LEAD, issue, morning_sends
+from tests.support.domain import System
+from tests.support.method_email import MORNING, TODAY, TOMORROW, UPDATE_LEAD, issue, morning_sends
 from tests.support.method_email import local_mail as local_mail
 from tests.support.method_email import method_email as method_email
 from tests.support.notifications import SLOT, attached_sheet, reminder_schedule_payload
@@ -114,7 +113,7 @@ def test_email_shows_both_days_from_the_latest_update(
 ) -> None:
     system, _, delivery, facts = method_email
     selected = morning_sends(system, delivery)[edition_index]
-    update = selected.scheduled_for - UPDATE_LEAD
+    update = MORNING
     today = issue(facts, TODAY, update - timedelta(days=1), 55)
     tomorrow = issue(facts, TOMORROW, update, 75, delay=timedelta(minutes=2))
     assert process_notification(selected.pk, selected.scheduled_for)
@@ -128,9 +127,7 @@ def test_email_shows_both_days_from_the_latest_update(
     assert message.body.index("Tomorrow (") < message.body.index("Today (")
     assert "150.00 MWh" in message.body
     assert "110.00 MWh" in message.body
-    assert (
-        f"Forecast data: 10 Nov 2026, {('08:50', '09:50')[edition_index]} (UTC+3)" in message.body
-    )
+    assert "Forecast data: 10 Nov 2026, 08:40 (UTC+3)" in message.body
     assert "Newer forecast data was not available." not in message.body
     sheet = attached_sheet(message)
     assert (sheet["C10"].value, sheet["C11"].value) == (110, 150)
@@ -150,14 +147,8 @@ def test_email_and_history_mark_the_update_issue_as_saved_only_after_the_age_lim
     kind: str,
     stale: bool,
 ) -> None:
-    system, _, delivery, facts = method_email
-    CollectionSchedule.objects.create(
-        region=system.region,
-        times=["16:05"],
-        enabled=True,
-        effective_from=NOW,
-    )
-    update = NOW + timedelta(minutes=5)
+    _system, _, delivery, facts = method_email
+    update = MORNING
     selected = issue(facts, TOMORROW, update, 75, delay=timedelta(minutes=2))
 
     assert prepare_delivery(delivery, selected.issued_at + age)
@@ -202,17 +193,16 @@ def assert_stale_message(delivery: NotificationDelivery) -> None:
     assert "150.00 MWh" in message.body
 
 
-def test_email_marks_an_issue_as_saved_when_update_times_are_disabled(
+def test_email_keeps_the_morning_current_when_provider_updates_are_disabled(
     method_email: tuple[System, Plant, NotificationDelivery, PlantMethodFacts],
 ) -> None:
-    system, _, delivery, facts = method_email
-    CollectionSchedule.objects.create(
-        region=system.region, times=["09:50"], enabled=False, effective_from=NOW
-    )
-    selected = issue(facts, TOMORROW, SLOT - UPDATE_LEAD, 75)
+    _system, _, delivery, facts = method_email
+    selected = issue(facts, TOMORROW, MORNING, 75)
     assert process_notification(delivery.pk, SLOT)
     delivery.refresh_from_db()
-    assert_stale_message(delivery)
+    assert delivery.forecast_kind == "current"
+    assert "Newer forecast data was not available." not in mail.outbox[0].body
+    assert "150.00 MWh" in mail.outbox[0].body
     assert delivery.method_issue_id == selected.pk
 
 
@@ -223,7 +213,7 @@ def test_email_shows_the_figure_and_names_the_missing_day(
     system, _, delivery, facts = method_email
     morning_sends(system, delivery)
     present = TOMORROW if missing == TODAY else TODAY
-    update = SLOT - UPDATE_LEAD - (timedelta(days=1) if present == TODAY else timedelta())
+    update = MORNING - (timedelta(days=1) if present == TODAY else timedelta())
     selected = issue(facts, present, update, 75)
     assert process_notification(delivery.pk, SLOT)
     delivery.refresh_from_db()

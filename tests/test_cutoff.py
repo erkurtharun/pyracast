@@ -29,28 +29,28 @@ def test_cutoff_environment_parses_minutes(monkeypatch: pytest.MonkeyPatch) -> N
 
 @pytest.mark.django_db(transaction=True)
 @override_settings(PYRACAST_CUTOFF_LOCAL=time(16, 30))
-def test_configured_minute_sets_local_slot_and_deduplicates() -> None:
+def test_host_cutoff_setting_leaves_collection_at_the_utc_morning() -> None:
     make_system(approved=True)
     assert enqueue_due(NOW + timedelta(minutes=29)) == []
-    ids = enqueue_due(NOW + timedelta(minutes=30))
-    assert len(ids) == 2
-    job = CollectionJob.objects.get(pk=ids[0])
-    assert job.endpoint == "forecasts"
-    assert (
-        CollectionJob.objects.get(endpoint="estimated_actuals").scheduled_for == job.scheduled_for
-    )
-    assert job.scheduled_for == NOW + timedelta(minutes=30)
-    assert job.target_date.isoformat() == "2026-11-10"
-    assert enqueue_due(NOW + timedelta(hours=1)) == ids[:1]
+    assert enqueue_due(NOW + timedelta(minutes=30)) == []
+    morning = NOW.replace(hour=5, minute=40) + timedelta(days=1)
+    ids = enqueue_due(morning)
+    job = CollectionJob.objects.get(pk__in=ids, endpoint="forecasts")
+    assert job.scheduled_for == morning
+    assert job.target_date.isoformat() == "2026-11-11"
+    assert CollectionJob.objects.filter(
+        pk__in=ids, endpoint="estimated_actuals", scheduled_for=morning
+    ).exists()
+    assert enqueue_due(morning + timedelta(hours=1)) == [job.pk]
 
 
 @pytest.mark.django_db(transaction=True)
 @override_settings(PYRACAST_CUTOFF_LOCAL=time(2, 30))
-def test_spring_gap_skips_nonexistent_forecast_cutoff_but_collects_night_history() -> None:
+def test_spring_gap_keeps_night_history_and_does_not_move_the_morning() -> None:
     system = make_system(approved=True)
     Region.objects.filter(pk=system.region.pk).update(timezone="Europe/Berlin")
     SiteBinding.objects.filter(pk=system.binding.pk).update(
-        validated_at=datetime(2026, 3, 28, 12, tzinfo=UTC)
+        validated_at=datetime(2026, 3, 28, 12, tzinfo=UTC), timezone="Europe/Berlin"
     )
     CollectionJob.objects.filter(binding=system.binding).update(
         scheduled_for=datetime(2026, 3, 28, 12, tzinfo=UTC)
@@ -59,24 +59,31 @@ def test_spring_gap_skips_nonexistent_forecast_cutoff_but_collects_night_history
     assert len(ids) == 1
     assert CollectionJob.objects.get(pk=ids[0]).endpoint == "estimated_actuals"
     assert enqueue_due(datetime(2026, 3, 29, 1, 30, tzinfo=UTC)) == ids
+    morning = datetime(2026, 3, 29, 5, 40, tzinfo=UTC)
+    identifiers = enqueue_due(morning)
+    assert (
+        CollectionJob.objects.get(pk__in=identifiers, endpoint="forecasts").scheduled_for == morning
+    )
 
 
 @pytest.mark.django_db(transaction=True)
 @override_settings(PYRACAST_CUTOFF_LOCAL=time(2, 30))
-def test_fall_fold_uses_first_cutoff_occurrence() -> None:
+def test_fall_fold_keeps_night_history_and_a_single_utc_morning() -> None:
     system = make_system(approved=True)
     Region.objects.filter(pk=system.region.pk).update(timezone="Europe/Berlin")
     SiteBinding.objects.filter(pk=system.binding.pk).update(
-        validated_at=datetime(2026, 10, 24, 12, tzinfo=UTC)
+        validated_at=datetime(2026, 10, 24, 12, tzinfo=UTC), timezone="Europe/Berlin"
     )
     CollectionJob.objects.filter(binding=system.binding).update(
         scheduled_for=datetime(2026, 10, 24, 12, tzinfo=UTC)
     )
     ids = enqueue_due(datetime(2026, 10, 25, 1, 15, tzinfo=UTC))
-    assert len(ids) == 2
-    assert CollectionJob.objects.get(pk__in=ids, endpoint="forecasts").scheduled_for == datetime(
-        2026, 10, 25, 0, 30, tzinfo=UTC
-    )
+    assert len(ids) == 1
     history = CollectionJob.objects.get(pk__in=ids, endpoint="estimated_actuals")
     assert history.scheduled_for == datetime(2026, 10, 24, 22, tzinfo=UTC)
     assert history.target_date.isoformat() == "2026-10-24"
+    morning = datetime(2026, 10, 25, 5, 40, tzinfo=UTC)
+    identifiers = enqueue_due(morning)
+    assert (
+        CollectionJob.objects.get(pk__in=identifiers, endpoint="forecasts").scheduled_for == morning
+    )

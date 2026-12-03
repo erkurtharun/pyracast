@@ -15,7 +15,6 @@ from django.utils import timezone
 from pyracast.background.failures import BACK_OFF, Deferrals, isolate, log_failure
 from pyracast.collection_window import nightly_window
 from pyracast.epias import EpiasError, EpiasPlant
-from pyracast.forecasts.models import CollectionSchedule
 from pyracast.metering.client import get_epias_client
 from pyracast.metering.models import (
     EpiasCollectionJob,
@@ -46,16 +45,8 @@ _deferrals = Deferrals(BACK_OFF)
 
 def _daily_window(connection: EpiasConnection, now: datetime) -> tuple[datetime, datetime] | None:
     region = connection.plant.region
-    schedule = CollectionSchedule.objects.filter(region=region).first()
-    if schedule is not None and not schedule.enabled:
-        return None
     window = nightly_window(now.astimezone(ZoneInfo(region.timezone)).date(), region.timezone)
-    if (
-        window is None
-        or not window[0] <= now < window[1]
-        or window[0] < connection.updated_at
-        or (schedule and now < schedule.effective_from)
-    ):
+    if window is None or not window[0] <= now < window[1] or window[0] < connection.updated_at:
         return None
     return window
 
@@ -91,11 +82,7 @@ def enqueue_connection(
         window = nightly_window(
             scheduled_for.astimezone(ZoneInfo(region.timezone)).date(), region.timezone
         )
-        if (
-            window is not None
-            and window[0] <= scheduled_for <= now < window[1]
-            and not CollectionSchedule.objects.filter(region=region, enabled=False).exists()
-        ):
+        if window is not None and window[0] <= scheduled_for <= now < window[1]:
             retry_until = window[1]
     else:
         window = _daily_window(connection, now)

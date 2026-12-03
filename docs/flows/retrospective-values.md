@@ -1,7 +1,7 @@
 # Past-day forecast calculations
 
-Past-day calculations use the forecast method at the plant's scheduled update times on the
-day before each target date. A successful calculation stores one retrospective issue for the
+Past-day calculations use the 05:40 UTC morning reference (08:40 Istanbul) on the day before
+each target date. A successful calculation stores one retrospective issue for the
 target day, with the actual calculation time. Live forecasts, publication and delivery continue
 to use live issues.
 
@@ -15,7 +15,7 @@ to use live issues.
   units in one transaction. The caller supplies the facts revision it reviewed.
 - `dispatch_retrospective` reserves a due unit during the dispatcher cycle. The
   `compute_retrospective_unit` actor calls `deliver_retrospective_unit` to claim and compute it.
-- `retrospective_page` reads the selection, default dates and time, and other requests.
+- `retrospective_page` reads the selection, default dates and other requests.
   `run_snapshot` reads a selected run's state, counts, reference times and failure ranges.
   The page and preview each read the plant, latest facts and period once in a read-only snapshot.
   `selection_preview` uses that selection to count work and saved keys by the start's key rules.
@@ -23,8 +23,8 @@ to use live issues.
   `pyracast forecast_method_status --username USER --plant-id ID --retrospective trial --from YYYY-MM-DD --to YYYY-MM-DD`.
   Use `stored` to replay saved issues and verify input digests, or to read a finished unit's
   refusal. Each mode prints one canonical JSON line per day and update time, in that order.
-  Repeat `--time HH:MM` to choose update times. By default the command uses every time in the
-  current period. Trial uses the current time as its input vintage. Both modes are read-only.
+  The only accepted `--time` is the period's morning reference in plant time. It is also the
+  default. Trial uses the current time as its input vintage. Both modes are read-only.
   Stored output includes an entry with null status for an untouched slot.
 
 ## Sequence
@@ -38,7 +38,7 @@ sequenceDiagram
     participant C as Shared worker
     participant S as forecast_method_status
     A->>R: Start with the reviewed facts revision
-    R->>P: Lock tenant, region and plant. Check facts, period, days and times.<br/>Save request and units in one transaction.
+    R->>P: Lock tenant, region and plant. Check facts, period and days.<br/>Save request and units in one transaction.
     D->>P: Reserve one due unit while quiet
     D-->>C: Send the unit id after commit
     C->>R: Deliver one unit
@@ -88,11 +88,10 @@ can expand one reason's ranges and open the full results list, 50 newest-first r
 Expanding a reason keeps the list open at its current page. The refresh fragment carries that list
 state in its links and reads only the card and failures.
 
-When there is work left and no run is open, the form selects the whole period at the default
-reference time, or the newest range that fits the cap and ends on a day with a missing key. The
-default is the latest time with a key that is neither held nor permanently refused under the same
-facts. If every missing key was permanently refused, the latest time with a missing key is selected.
-Changing a date or time clears the stable size status and disables Start until the preview settles.
+When there is work left and no run is open, the form selects the whole period, or the newest range
+that fits the cap and ends on a day with a missing key. The form has no time choice: it shows the
+previous day's morning update time in plant time as read-only text.
+Changing a date clears the stable size status and disables Start until the preview settles.
 The preview updates that same status element with work, saved keys and previous refusals. If it
 fails, the empty status stays and Start is available. The confirmed start revalidates the selection
 and facts revision, and a refused submission keeps the selection preview. The address keeps the
@@ -115,8 +114,7 @@ the console updates the results, form, history and authenticator notice in place
 | --- | --- |
 | Stale facts revision or a request already open at start | Refuse with a conflict. |
 | No eligible period, dates outside it or a reversed range at start | Refuse with a date-out-of-range error. |
-| Empty, duplicate or unscheduled update times, or more than 1,000 day and time combinations at start | Refuse with an invalid-request error. |
-| A clock change skips every selected update time | Refuse the start before storing a request. |
+| An explicit time other than the single morning reference, or more than 1,000 days at start | Refuse with an invalid-request error. |
 | Busy plant at start | Fail immediately on lock contention. |
 | Missing or inactive plant at start | Refuse with a not-found error. |
 | The console address names an unknown request or one for another plant | Return 404. |
@@ -128,20 +126,20 @@ the console updates the results, form, history and authenticator notice in place
 | Live work becomes due or an update window opens before claim | Clear the reservation and leave the unit eligible without spending an attempt. |
 | Publication fails or the unit is never claimed | The reservation expires and a quiet cycle can send the unit again. |
 | Command run by a user without active platform administrator access, or plant missing or inactive | Exit with code 2. |
-| Missing required dates, dates outside the period or reversed, invalid times, or too many combinations in the command | Exit with code 2. |
+| Missing required dates, dates outside the period or reversed, invalid times, or too many days in the command | Exit with code 2. |
 | Retrospective mode combined with input export, or date or time options used without retrospective mode | Exit with code 2. |
 | Trial has no method facts | Exit with code 2. |
 
 ## Rules and invariants
 
-- The plant needs a current tracking configuration and at least one time from `update_timing`.
-  Current regional approval and an enabled schedule determine the clock. The period starts on
-  the later of 2026-04-04 and 60 days after the recorded history start. It ends by yesterday,
-  before the first day with a live issued forecast made strictly before its cutoff.
-  Every scheduled slot for an eligible day must be strictly before the first live method job,
+- The plant needs a current tracking configuration, a current approval and a qualified zone.
+  The approved binding must have its first forecast collection job. The period starts on the later of 2026-04-04 and 60 days after the
+  recorded history start. It ends by yesterday, before the first day with a live issued forecast
+  made strictly before its cutoff.
+  The previous day's morning reference must be strictly before the first live method job,
   or before the latest facts revision if no job exists.
-- Requests store update times in ascending order and allow up to 1,000 day and time
-  combinations. A local time skipped by a clock change creates no unit.
+- New requests store one unit per date for up to 1,000 dates. Requests already in progress use
+  their stored unit instants.
 - The request creation time bounds stored weather acquisitions and meter and outage evidence.
   Target weather uses the same gate runs and fallbacks as a live issue, with the usual publication
   lags for each model. The unit never contacts a provider. The meter uses final values from the
@@ -184,15 +182,15 @@ the console updates the results, form, history and authenticator notice in place
   ahead. Checking both times preserves priority for due EPIAS jobs whose retry window closes
   before the lookahead ends. A due method slot keeps priority while waiting for its Solcast
   collection.
-- Each active, approved region protects the time from 10 minutes before through 45 minutes after
-  every scheduled update, including both boundaries. A region with no schedule protects the
-  default update time. A disabled schedule protects no times. The windows use the region's
-  time zone and include nearby slots across midnight. Nonexistent local times are skipped.
+- The fixed quiet window is 05:30 through 06:10 UTC, including both boundaries, even when
+  there are no plants. Catch-ups use the live work lookahead and have no fixed quiet window.
+  An admitted unit finishes on its existing lease.
 - The worker takes the publication lock before checking live priority and whether another
   unit has a held lease or a current reservation. If either check blocks admission, it clears
-  its own reservation and yields without spending an attempt. Once admitted it takes the plant
-  locks, samples the clock again and checks whether it can lease the unit. A later quiet cycle
-  can send a yielded unit again. The shared worker uses the 210-second actor limit and the unit
+  its own reservation and yields without spending an attempt. After locking the plant and unit,
+  the worker reads the clock again. If the quiet window has started, it clears the reservation
+  and yields without taking a lease or spending an attempt. A later quiet cycle can send a
+  yielded unit again. The shared worker uses the 210-second actor limit and the unit
   may spend up to three attempts.
 - A cycle that skips publication records success with zero published. Errors and stale phase
   status appear in delivery health. Live dispatchers run independently of past-day state.

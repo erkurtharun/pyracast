@@ -16,7 +16,6 @@ from pyracast.forecasts.models import (
     CollectionJob,
     CollectionJobError,
     CollectionJobStatus,
-    CollectionSchedule,
     ForecastResult,
     ForecastSnapshot,
     SnapshotSourceKind,
@@ -99,7 +98,6 @@ def publish[Prepared](
             ):
                 job.last_error = CollectionJobError.HISTORY_INCOMPLETE
                 available = now + NIGHT_RETRY_DELAY
-                schedule = CollectionSchedule.objects.filter(region_id=binding.region_id).first()
                 if available < job.retry_until:
                     CollectionJob.objects.get_or_create(
                         binding=binding,
@@ -109,12 +107,6 @@ def publish[Prepared](
                             "target_date": job.target_date,
                             "available_at": available,
                             "retry_until": job.retry_until,
-                            "status": CollectionJobStatus.PENDING
-                            if schedule is None or schedule.enabled
-                            else CollectionJobStatus.STALE,
-                            "last_error": ""
-                            if schedule is None or schedule.enabled
-                            else CollectionJobError.SCHEDULE_DISABLED,
                         },
                     )
         release(job)

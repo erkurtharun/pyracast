@@ -20,7 +20,6 @@ from pyracast.forecasts.models import (
     CollectionJob,
     CollectionJobError,
     CollectionJobStatus,
-    CollectionSchedule,
 )
 from pyracast.forecasts.timing import (
     forecast_timing,
@@ -65,9 +64,18 @@ class Failure:
     retry_after_seconds: int | None = None
 
 
-def _is_intraday(job: CollectionJob) -> bool:
-    return job.retry_until is not None and (
-        job.retry_until <= job.scheduled_for + INTRADAY_HISTORY_WINDOW
+def _same_day_actuals(job: CollectionJob, binding: SiteBinding) -> bool:
+    return (
+        job.endpoint == CollectionEndpoint.ESTIMATED_ACTUALS
+        and job.target_date == job.scheduled_for.astimezone(ZoneInfo(binding.timezone)).date()
+    )
+
+
+def _is_intraday(job: CollectionJob, binding: SiteBinding) -> bool:
+    return (
+        job.retry_until is not None
+        and job.retry_until <= job.scheduled_for + INTRADAY_HISTORY_WINDOW
+        and _same_day_actuals(job, binding)
     )
 
 
@@ -83,32 +91,16 @@ def _end_unclaimed(
 def _stale_reason(
     job: CollectionJob, binding: SiteBinding, now: datetime
 ) -> CollectionJobError | None:
-    schedule = CollectionSchedule.objects.filter(region_id=binding.region_id).first()
-    timing = forecast_timing(binding, schedule)
-    latest_slot = (
-        latest_forecast_slot(now, binding.timezone, timing.times, timing.effective_from)
-        if timing is not None
-        else None
-    )
-    if (
-        job.endpoint == CollectionEndpoint.FORECASTS
-        and latest_slot is not None
-        and latest_slot > job.scheduled_for
-    ):
-        return CollectionJobError.FORECAST_SUPERSEDED
-    if not binding_is_current(binding):
-        return CollectionJobError.BINDING_NOT_CURRENT
-    if schedule is None:
-        return None
-    if not schedule.enabled:
-        return CollectionJobError.SCHEDULE_DISABLED
-    slot_bound = job.endpoint == CollectionEndpoint.FORECASTS or (
-        job.endpoint == CollectionEndpoint.ESTIMATED_ACTUALS
-        and job.target_date == job.scheduled_for.astimezone(ZoneInfo(binding.timezone)).date()
-    )
-    if slot_bound and (timing is None or not on_the_schedule(job, timing, binding.region.timezone)):
-        return CollectionJobError.SLOT_NOT_CONFIGURED
-    return None
+    slot_bound = job.endpoint == CollectionEndpoint.FORECASTS or _same_day_actuals(job, binding)
+    if slot_bound:
+        timing = forecast_timing(binding)
+        if timing is None or not on_the_schedule(job, timing):
+            return CollectionJobError.SCHEDULE_CHANGED
+        if job.endpoint == CollectionEndpoint.FORECASTS:
+            latest_slot = latest_forecast_slot(now, timing)
+            if latest_slot is not None and latest_slot > job.scheduled_for:
+                return CollectionJobError.FORECAST_SUPERSEDED
+    return None if binding_is_current(binding) else CollectionJobError.BINDING_NOT_CURRENT
 
 
 def attempts_used_up(job: CollectionJob) -> bool:
@@ -188,14 +180,18 @@ def claim(job_id: int, now: datetime) -> Lease | None:
         if ready_early:
             job.available_at = now
         if job.retry_until is not None:
-            job.available_at = now + (LEASE_DURATION if _is_intraday(job) else NIGHT_RETRY_DELAY)
+            job.available_at = now + (
+                LEASE_DURATION if _is_intraday(job, binding) else NIGHT_RETRY_DELAY
+            )
         job.save(
             update_fields=("status", "lease_token", "lease_expires_at", "attempts", "available_at")
         )
         return Lease(job.pk, binding, job.target_date, token, job.endpoint)
 
 
-def _retry_at(job: CollectionJob, now: datetime, failure: Failure) -> datetime | None:
+def _retry_at(
+    job: CollectionJob, binding: SiteBinding, now: datetime, failure: Failure
+) -> datetime | None:
     """The next attempt, or None when the job ends."""
     waits_for_provider_day = failure.kind == RetryKind.PROVIDER_DAY
     if job.retry_until is not None:
@@ -204,7 +200,7 @@ def _retry_at(job: CollectionJob, now: datetime, failure: Failure) -> datetime |
             job.attempts,
             failure.retry_after_seconds,
             minimum_seconds=120 * 2 ** min(job.attempts, 6)
-            if _is_intraday(job) and not waits_for_provider_day
+            if _is_intraday(job, binding) and not waits_for_provider_day
             else int(NIGHT_RETRY_DELAY.total_seconds()),
         )
         if waits_for_provider_day and failure.code != CollectionJobError.HISTORY_BUDGET_RESERVED:
@@ -236,7 +232,7 @@ def retry(lease: Lease, now: datetime, failure: Failure) -> None:
         available = (
             None
             if failure.kind in {RetryKind.BLOCKED, RetryKind.PERMANENT, RetryKind.SKIPPED}
-            else _retry_at(job, now, failure)
+            else _retry_at(job, lease.binding, now, failure)
         )
         if available is not None:
             job.status = CollectionJobStatus.RETRY

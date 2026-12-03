@@ -37,7 +37,7 @@ from pyracast.notifications.scheduler import enqueue_due
 from pyracast.notifications.serializers import ReminderInput
 from pyracast.regions.models import AuditEvent
 from tests.support.domain import NOW, System, make_system
-from tests.support.method_email import TODAY, TOMORROW, enroll_reminder, issue
+from tests.support.method_email import MORNING, TODAY, TOMORROW, enroll_reminder, issue
 from tests.support.notification_groups import member
 from tests.support.notifications import (
     ABSENT_HEADERS,
@@ -385,8 +385,8 @@ SHAPES = {
 def prepare_shape(system: System, monkeypatch: pytest.MonkeyPatch, shape: str) -> None:
     if shape == "file":
         facts = enroll_reminder(system, monkeypatch)
-        issue(facts, TODAY, NOW, 50)
-        issue(facts, TOMORROW, NOW, 75)
+        issue(facts, TODAY, MORNING, 50)
+        issue(facts, TOMORROW, MORNING, 75)
     if shape == "notice":
 
         def broken(*args: object, **kwargs: object) -> EmailMessage:
@@ -412,7 +412,7 @@ def expected_text(system: System, shape: str) -> str:
             "Tomorrow (Wed 11 Nov 2026): 150.00 MWh",
             "Today (Tue 10 Nov 2026): 100.00 MWh",
             "",
-            "Forecast data: 9 Nov 2026, 16:00 (UTC+3)",
+            "Forecast data: 10 Nov 2026, 08:40 (UTC+3)",
             "Hourly values are in the attached Excel file.",
             "",
             "Open forecast in Pyracast:",

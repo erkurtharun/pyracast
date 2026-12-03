@@ -12,11 +12,11 @@ from django.db import close_old_connections, connection
 
 from pyracast.connections.models import ProviderAccount, SiteBinding
 from pyracast.forecasts.budget import remaining_forecast_requests
+from pyracast.forecasts.jobs.claim import claim
 from pyracast.forecasts.jobs.ready import pending_job_ids
 from pyracast.forecasts.models import (
     CollectionJob,
     CollectionJobError,
-    CollectionSchedule,
     ForecastSnapshot,
     RequestAttempt,
     RequestPurpose,
@@ -25,46 +25,144 @@ from pyracast.forecasts.quota import (
     BindingDayExhaustedError,
     ForecastBudgetReservedError,
     QuotaExceededError,
-    ScheduleDisabledError,
     reserve_request,
 )
-from pyracast.forecasts.schedule import configure_schedule
 from pyracast.forecasts.scheduler import enqueue_due
 from pyracast.forecasts.validation import validate_binding
+from pyracast.method_forecasts.models import MethodSlotJob
+from pyracast.method_forecasts.scheduler import awaiting_method_issue
 from pyracast.provider_retry import next_provider_day
 from pyracast.regions.models import Region
 from tests.support.budget_reference import reference_forecast_requests
-from tests.support.collection_schedule import HistoricalFixture
 from tests.support.domain import NOW, FakeAdapter, System, make_system, provider_key
+from tests.support.history_provider import HistoricalFixture
 from tests.support.jobs import calculate, collect
+from tests.support.method_issues import enroll, neutral_plant
 from tests.support.providers import replace_key
 from tests.support.revalidation import spend_until, used
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
 ISTANBUL = ZoneInfo("Europe/Istanbul")
-SCHEDULES: tuple[tuple[bool, tuple[str, ...], timedelta] | None, ...] = (
-    None,
-    (True, ("01:00", "16:00"), timedelta(0)),
-    (True, ("06:00", "13:00", "21:00"), timedelta(hours=-2)),
-    (False, ("16:00",), timedelta(0)),
-    (True, ("18:00", "23:30"), timedelta(hours=3)),
-)
+MORNING = datetime(2026, 12, 3, 5, 40, tzinfo=UTC)
+
+
+def test_update_times_require_no_database_table() -> None:
+    assert "forecasts_collectionschedule" not in connection.introspection.table_names()
+
+
+@pytest.mark.parametrize("quota", [1, 2, 10])
+def test_provider_collects_only_at_the_morning_moment_within_quota(quota: int) -> None:
+    system = make_system(approved=True)
+    system.account.daily_quota = quota
+    system.account.save(update_fields=["daily_quota"])
+    for offset in (0, 10, 70, 440):
+        enqueue_due(MORNING + timedelta(minutes=offset, seconds=5))
+
+    jobs = CollectionJob.objects.filter(
+        binding=system.binding, scheduled_for__gte=MORNING
+    ).order_by("endpoint")
+    expected = (
+        []
+        if quota == 1
+        else [
+            ("estimated_actuals", MORNING),
+            ("forecasts", MORNING),
+        ]
+    )
+    assert list(jobs.values_list("endpoint", "scheduled_for")) == expected
+    assert remaining_forecast_requests(system.account, MORNING) == reference_forecast_requests(
+        system.account, MORNING
+    )
+
+
+def test_provider_morning_stays_at_the_same_utc_clock_across_daylight_saving() -> None:
+    system = make_system(approved=True)
+    Region.objects.filter(pk=system.region.pk).update(timezone="Europe/Berlin")
+    SiteBinding.objects.filter(pk=system.binding.pk).update(timezone="Europe/Berlin")
+    mornings = [datetime(2027, 3, day, 5, 40, tzinfo=UTC) for day in (27, 29)]
+    for morning in mornings:
+        enqueue_due(morning + timedelta(seconds=5))
+    assert (
+        list(
+            CollectionJob.objects.filter(
+                binding=system.binding, endpoint="forecasts", scheduled_for__gte=mornings[0]
+            )
+            .order_by("scheduled_for")
+            .values_list("scheduled_for", flat=True)
+        )
+        == mornings
+    )
+
+
+@pytest.mark.parametrize("offset", [10, 175])
+def test_queued_forecasts_from_a_former_clock_end_without_a_provider_request(offset: int) -> None:
+    system = make_system(approved=True)
+    former = MORNING + timedelta(minutes=offset)
+    job = CollectionJob.objects.create(
+        binding=system.binding,
+        endpoint="forecasts",
+        scheduled_for=former,
+        available_at=former,
+        target_date=former.date() + timedelta(days=1),
+    )
+
+    lease = claim(job.pk, former)
+    job.refresh_from_db()
+
+    assert (job.status, job.last_error) == ("stale", "schedule_changed")
+    assert lease is None
+    assert not RequestAttempt.objects.filter(job=job).exists()
+    validate_binding(system.admin, system.binding.pk, FakeAdapter(), former + timedelta(minutes=1))
+    job.refresh_from_db()
+    assert (job.status, job.last_error) == ("stale", "schedule_changed")
+
+
+def test_paired_actuals_can_collect_after_the_last_morning_check(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, plant = neutral_plant(monkeypatch)
+    enroll(system, plant, monkeypatch)
+    final_check = MORNING + timedelta(minutes=15)
+    method = MethodSlotJob.objects.create(
+        plant=plant,
+        slot_at=MORNING,
+        available_at=final_check,
+        status="retry",
+    )
+    enqueue_due(MORNING)
+    jobs = set(
+        CollectionJob.objects.filter(binding=system.binding, scheduled_for=MORNING).values_list(
+            "pk", flat=True
+        )
+    )
+    assert len(jobs) == 2
+    assert jobs.isdisjoint(
+        pending_job_ids(final_check, held_back=awaiting_method_issue(final_check))
+    )
+    method.status = "succeeded"
+    method.save(update_fields=["status"])
+    finished = final_check + timedelta(seconds=5)
+    paired = CollectionJob.objects.get(pk__in=jobs, endpoint="estimated_actuals")
+    assert paired.pk in pending_job_ids(finished, held_back=awaiting_method_issue(finished))
+    adapter = HistoricalFixture(finished)
+    assert collect(paired.pk, adapter, calculate, finished)
+    paired.refresh_from_db()
+    assert paired.status == "succeeded"
+    assert len(adapter.days) == 1
+    assert RequestAttempt.objects.filter(job=paired).count() == 1
+
+
 MOMENTS = (
-    NOW - timedelta(hours=10),
-    NOW,
-    NOW + timedelta(hours=8),
-    NOW + timedelta(hours=11),
+    MORNING - timedelta(hours=1),
+    MORNING,
+    MORNING + timedelta(hours=3),
+    MORNING + timedelta(days=1, hours=-1),
 )
 
 
 @dataclass(frozen=True)
 class JobState:
-    """The planned job at a moment: an attempt made then or `attempted` earlier, a stored
-    answer, a lease ending `lease` after the moment, available only after the UTC day, its claims,
-    the account's key recorded as rejected, a saved schedule taking effect after its slot, carried
-    to the provider day after its slot, another job of its slot's UTC day sent."""
-
     status: str
     last_error: str = ""
     attempt: str | None = None
@@ -123,10 +221,11 @@ def arrange_planned_job(
         request_blocked_until=moment + timedelta(days=2) if state.blocked else None,
         authentication_failed_revision=1 if state.rejected else None,
     )
-    if state.before_effective:
-        CollectionSchedule.objects.filter(region=system.region).update(
-            effective_from=planned.scheduled_for + timedelta(minutes=30)
-        )
+    approval = CollectionJob.objects.filter(binding=system.binding).earliest("created_at", "pk")
+    approval.scheduled_for = (
+        planned.scheduled_for + timedelta(minutes=30) if state.before_effective else NOW
+    )
+    approval.save(update_fields=["scheduled_for"])
     ForecastSnapshot.objects.filter(job=planned).delete()
     sibling = planned.scheduled_for - timedelta(hours=1)
     RequestAttempt.objects.filter(job__scheduled_for__in=(planned.scheduled_for, sibling)).delete()
@@ -235,11 +334,13 @@ def unapproved_binding(system: System) -> None:
     )
 
 
-def test_the_forecast_budget_equals_its_reference_across_schedules_and_job_states() -> None:
+@pytest.mark.parametrize("slot", [MORNING, MORNING + timedelta(minutes=10)])
+def test_the_forecast_budget_equals_its_reference_across_quotas_and_job_states(
+    slot: datetime,
+) -> None:
     system = make_system(approved=True)
     second_binding(system)
     unapproved_binding(system)
-    slot = datetime(2026, 11, 9, 18, 0, tzinfo=UTC)
     planned = CollectionJob.objects.create(
         binding=system.binding,
         endpoint="forecasts",
@@ -248,26 +349,15 @@ def test_the_forecast_budget_equals_its_reference_across_schedules_and_job_state
         available_at=slot,
     )
     compared = 0
-    for schedule, quota, state, moment in itertools.product(
-        SCHEDULES, (2, 3, 10), JOB_STATES, MOMENTS
-    ):
-        CollectionSchedule.objects.filter(region=system.region).delete()
-        if schedule is not None:
-            enabled, times, offset = schedule
-            CollectionSchedule.objects.create(
-                region=system.region,
-                enabled=enabled,
-                times=list(times),
-                effective_from=NOW + offset,
-            )
+    for quota, state, moment in itertools.product((1, 2, 10), JOB_STATES, MOMENTS):
         ProviderAccount.objects.filter(pk=system.account.pk).update(daily_quota=quota)
         arrange_planned_job(system, planned, state, moment)
         account = ProviderAccount.objects.get(pk=system.account.pk)
         assert remaining_forecast_requests(account, moment) == reference_forecast_requests(
             account, moment
-        ), (schedule, quota, state, moment)
+        ), (quota, state, moment)
         compared += 1
-    assert compared == 1380
+    assert compared == 276
 
 
 def jobs_created(moments: list[datetime]) -> set[tuple[str, datetime, object, datetime | None]]:
@@ -279,71 +369,26 @@ def jobs_created(moments: list[datetime]) -> set[tuple[str, datetime, object, da
     return created
 
 
-@pytest.mark.parametrize("times", [None, ["06:00", "16:00"]])
-def test_next_day_jobs_of_an_untouched_plant_keep_their_instants(times: list[str] | None) -> None:
-    system = make_system(approved=True)
-    if times is not None:
-        CollectionSchedule.objects.create(
-            region=system.region, times=times, effective_from=NOW - timedelta(days=3)
-        )
+def test_next_day_jobs_keep_their_morning_and_nightly_instants() -> None:
+    make_system(approved=True)
     moments = [NOW + timedelta(minutes=10 * step) for step in range(1, 6 * 30)]
 
     created = jobs_created(moments)
 
     night = datetime(2026, 11, 9, 21, tzinfo=UTC)
-    forecast = datetime(2026, 11, 10, 13, tzinfo=UTC)
+    forecast = datetime(2026, 11, 10, 5, 40, tzinfo=UTC)
     expected = {
         ("estimated_actuals", night, night.date(), night + timedelta(hours=9)),
         ("forecasts", forecast, forecast.date() + timedelta(days=1), None),
-        ("estimated_actuals", forecast, forecast.date(), forecast + timedelta(minutes=15)),
+        ("estimated_actuals", forecast, forecast.date(), forecast + timedelta(minutes=30)),
     }
-    if times is not None:
-        morning = datetime(2026, 11, 10, 3, tzinfo=UTC)
-        expected |= {
-            ("forecasts", morning, morning.date() + timedelta(days=1), None),
-            ("estimated_actuals", morning, morning.date(), morning + timedelta(minutes=15)),
-        }
     assert created == expected
-
-
-def edit_clock_and_collect(system: System, moment: datetime) -> CollectionJob:
-    clock = moment.astimezone(ISTANBUL).strftime("%H:%M")
-    configure_schedule(
-        system.member, system.tenant.pk, system.region.pk, enabled=True, times=[clock], now=moment
-    )
-    enqueue_due(moment)
-    job = CollectionJob.objects.get(
-        binding=system.binding, endpoint="forecasts", scheduled_for=moment
-    )
-    collect(job.pk, HistoricalFixture(moment), calculate, moment)
-    job.refresh_from_db()
-    return job
 
 
 def forecast_requests(binding: SiteBinding) -> int:
     return RequestAttempt.objects.filter(
         binding=binding, purpose="forecast", utc_day=NOW.date()
     ).count()
-
-
-def test_clock_edits_spend_no_more_forecast_requests_than_the_saved_clocks() -> None:
-    system = make_system(approved=True)
-    ProviderAccount.objects.filter(pk=system.account.pk).update(daily_quota=10)
-    approval = CollectionJob.objects.get()
-    assert collect(approval.pk, HistoricalFixture(NOW), calculate, NOW)
-
-    edited = [
-        edit_clock_and_collect(system, NOW + timedelta(minutes=minute))
-        for minute in (10, 20, 30, 40, 50)
-    ]
-
-    assert forecast_requests(system.binding) == 2
-    assert edited[0].status == "succeeded"
-    for job in edited[1:]:
-        assert (job.status, job.last_error, job.attempts) in {
-            ("stale", "quota_exhausted", 0),
-            ("stale", "forecast_superseded", 0),
-        }
 
 
 def dispatch_round(moment: datetime) -> list[int]:
@@ -353,31 +398,6 @@ def dispatch_round(moment: datetime) -> list[int]:
     for job_id in published:
         collect(job_id, HistoricalFixture(moment), calculate, moment)
     return published
-
-
-def rounds_from(start: datetime, count: int) -> list[datetime]:
-    return [start + timedelta(seconds=30 * step) for step in range(count)]
-
-
-def assert_rests_for_its_slot(
-    system: System, refused: CollectionJob, moments: list[datetime]
-) -> None:
-    for moment in moments:
-        enqueue_due(moment)
-        refused.refresh_from_db()
-        assert (refused.status, refused.last_error, refused.attempts) == (
-            "stale",
-            "quota_exhausted",
-            0,
-        ), moment
-        account = ProviderAccount.objects.get(pk=system.account.pk)
-        next_day_slot = 0 if moment.date() == refused.scheduled_for.date() else 1
-        assert remaining_forecast_requests(account, moment) == next_day_slot, moment
-        published = pending_job_ids(moment)
-        assert refused.pk not in published, moment
-        for job_id in published:
-            collect(job_id, HistoricalFixture(moment), calculate, moment)
-        assert not RequestAttempt.objects.filter(job=refused).exists(), moment
 
 
 def forecast_requests_on(binding: SiteBinding, moment: datetime) -> int:
@@ -400,34 +420,10 @@ def assert_next_slot_collects(system: System, slot: datetime) -> None:
     assert forecast_requests_on(system.binding, slot) == 1
 
 
-def test_a_job_past_the_daily_bound_rests_for_its_slot_after_an_edited_clock() -> None:
-    system = make_system(approved=True)
-    ProviderAccount.objects.filter(pk=system.account.pk).update(daily_quota=10)
-    edit_clock_and_collect(system, NOW + timedelta(minutes=10))
-
-    refused = edit_clock_and_collect(system, NOW + timedelta(minutes=20))
-
-    assert (refused.status, refused.last_error, refused.attempts) == ("stale", "quota_exhausted", 0)
-    midnight = next_provider_day(NOW)
-    assert_rests_for_its_slot(
-        system,
-        refused,
-        [
-            *rounds_from(refused.scheduled_for + timedelta(seconds=30), 6),
-            *rounds_from(midnight - timedelta(seconds=60), 5),
-        ],
-    )
-    assert forecast_requests_on(system.binding, midnight) == 0
-    assert_next_slot_collects(system, refused.scheduled_for + timedelta(days=1))
-
-
 def test_a_job_sent_after_utc_midnight_leaves_its_plant_the_next_slot_under_one_clock() -> None:
     system = make_system(approved=True)
     ProviderAccount.objects.filter(pk=system.account.pk).update(daily_quota=10)
-    CollectionSchedule.objects.create(
-        region=system.region, times=["02:50"], effective_from=NOW - timedelta(days=1)
-    )
-    late_slot = datetime(2026, 11, 9, 23, 50, tzinfo=UTC)
+    late_slot = datetime(2026, 11, 10, 5, 40, tzinfo=UTC)
     late = CollectionJob.objects.create(
         binding=system.binding,
         endpoint="forecasts",
@@ -453,9 +449,9 @@ def test_a_job_sent_after_utc_midnight_leaves_its_plant_the_next_slot_under_one_
     assert_next_slot_collects(system, slot + timedelta(days=1))
 
 
-CARRY_QUOTA = 4
-CARRIED_SLOT = datetime(2026, 11, 9, 18, tzinfo=UTC)
-NEXT_DAY_SLOTS = (datetime(2026, 11, 10, 3, tzinfo=UTC), datetime(2026, 11, 10, 18, tzinfo=UTC))
+CARRY_QUOTA = 3
+CARRIED_SLOT = datetime(2026, 11, 10, 5, 40, tzinfo=UTC)
+NEXT_DAY_SLOT = CARRIED_SLOT + timedelta(days=1)
 
 
 def refused_for_the_used_up_quota(system: System) -> datetime:
@@ -469,7 +465,7 @@ def refused_for_the_used_up_quota(system: System) -> datetime:
 
 def throttled_until_the_next_day(system: System) -> datetime:
     ProviderAccount.objects.filter(pk=system.account.pk).update(
-        request_blocked_until=datetime(2026, 11, 10, 0, 10, tzinfo=UTC)
+        request_blocked_until=datetime(2026, 11, 11, 0, 10, tzinfo=UTC)
     )
     dispatch_round(CARRIED_SLOT)
     carried = carried_job(system)
@@ -481,7 +477,7 @@ def throttled_until_the_next_day(system: System) -> datetime:
 def opened_by_a_validation_on_the_next_day(system: System) -> datetime:
     replace_key(system.admin, system.account.pk, provider_key("NEW"))
     dispatch_round(CARRIED_SLOT)
-    moment = datetime(2026, 11, 10, 0, 30, tzinfo=UTC)
+    moment = datetime(2026, 11, 11, 0, 30, tzinfo=UTC)
     validate_binding(system.admin, system.binding.pk, FakeAdapter(), moment)
     enqueue_due(moment)
     carried = carried_job(system)
@@ -509,19 +505,15 @@ def test_a_forecast_carried_into_the_next_day_leaves_that_days_slots_their_room(
 ) -> None:
     system = make_system(approved=True)
     ProviderAccount.objects.filter(pk=system.account.pk).update(daily_quota=CARRY_QUOTA)
-    CollectionSchedule.objects.create(
-        region=system.region, times=["06:00", "21:00"], effective_from=NOW - timedelta(days=1)
-    )
     moment = carry(system)
 
-    # One request of the next day is used; the carried job and both slots of the day need three.
-    assert remaining_forecast_requests(account_of(system), moment) == 3
+    assert remaining_forecast_requests(account_of(system), moment) == 2
     dispatch_round(moment)
 
     carried = carried_job(system)
     assert carried.status == "succeeded"
     assert RequestAttempt.objects.filter(job=carried, utc_day=moment.date()).count() == 1
-    assert remaining_forecast_requests(account_of(system), moment) == 2
+    assert remaining_forecast_requests(account_of(system), moment) == 1
     with pytest.raises(ForecastBudgetReservedError):
         reserve_request(
             system.binding,
@@ -529,13 +521,12 @@ def test_a_forecast_carried_into_the_next_day_leaves_that_days_slots_their_room(
             purpose=RequestPurpose.ESTIMATED_ACTUALS,
             keep_forecast_reserve=True,
         )
-    for slot in NEXT_DAY_SLOTS:
-        dispatch_round(slot)
-        job = CollectionJob.objects.get(
-            binding=system.binding, endpoint="forecasts", scheduled_for=slot
-        )
-        assert (job.status, job.attempts) == ("succeeded", 1), slot
-        assert RequestAttempt.objects.get(job=job).created_at.date() == slot.date()
+    dispatch_round(NEXT_DAY_SLOT)
+    job = CollectionJob.objects.get(
+        binding=system.binding, endpoint="forecasts", scheduled_for=NEXT_DAY_SLOT
+    )
+    assert (job.status, job.attempts) == ("succeeded", 1)
+    assert RequestAttempt.objects.get(job=job).created_at.date() == NEXT_DAY_SLOT.date()
     assert used(system, moment) == CARRY_QUOTA
 
 
@@ -555,7 +546,7 @@ def test_a_carried_job_whose_slot_day_is_used_up_ends_without_a_request() -> Non
             target_date=slot.date() + timedelta(days=1),
             available_at=slot,
         )
-        for slot in (CARRIED_SLOT, CARRIED_SLOT + timedelta(hours=2))
+        for slot in (CARRIED_SLOT - timedelta(minutes=10), CARRIED_SLOT)
     )
     reserve_request(system.binding, CARRIED_SLOT, purpose=RequestPurpose.FORECAST, job=sent)
     CollectionJob.objects.filter(pk=sent.pk).update(status="succeeded")
@@ -569,40 +560,6 @@ def test_a_carried_job_whose_slot_day_is_used_up_ends_without_a_request() -> Non
     edited.refresh_from_db()
     assert (edited.status, edited.last_error, edited.attempts) == ("stale", "quota_exhausted", 0)
     assert not RequestAttempt.objects.filter(job=edited).exists()
-
-
-def test_a_utc_day_with_one_slot_more_than_its_clocks_skips_the_last_without_holding_room() -> None:
-    system = make_system(approved=True)
-    ProviderAccount.objects.filter(pk=system.account.pk).update(daily_quota=10)
-    Region.objects.filter(pk=system.region.pk).update(timezone="America/New_York")
-    SiteBinding.objects.filter(pk=system.binding.pk).update(timezone="America/New_York")
-    CollectionSchedule.objects.create(
-        region=system.region, times=["19:30"], effective_from=NOW - timedelta(days=1)
-    )
-    # New York moves to summer time on 2027-03-14: the 19:30 slots of 03-13 and 03-14 both fall
-    # on the UTC day 03-14.
-    first, last = (
-        CollectionJob.objects.create(
-            binding=system.binding,
-            endpoint="forecasts",
-            scheduled_for=slot,
-            target_date=slot.date() + timedelta(days=1),
-            available_at=slot,
-        )
-        for slot in (
-            datetime(2027, 3, 14, 0, 30, tzinfo=UTC),
-            datetime(2027, 3, 14, 23, 30, tzinfo=UTC),
-        )
-    )
-    binding = SiteBinding.objects.select_related("provider_account", "region").get(
-        pk=system.binding.pk
-    )
-    reserve_request(binding, first.scheduled_for, purpose=RequestPurpose.FORECAST, job=first)
-    CollectionJob.objects.filter(pk=first.pk).update(status="succeeded")
-
-    assert remaining_forecast_requests(account_of(system), first.scheduled_for) == 0
-    with pytest.raises(BindingDayExhaustedError):
-        reserve_request(binding, last.scheduled_for, purpose=RequestPurpose.FORECAST, job=last)
 
 
 SLOT_FINAL = {CollectionJobError.QUOTA_EXHAUSTED, CollectionJobError.SCHEDULE_DISABLED}
@@ -638,14 +595,15 @@ SLOT_REVIVABLE = {
 
 def test_the_scheduler_reopens_a_stale_latest_slot_unless_its_refusal_holds_for_the_slot() -> None:
     make_system(approved=True)
-    job = CollectionJob.objects.get()
+    enqueue_due(MORNING)
+    job = CollectionJob.objects.get(scheduled_for=MORNING, endpoint="forecasts")
     assert SLOT_FINAL.isdisjoint(SLOT_REVIVABLE)
     assert {"", *CollectionJobError.values} == SLOT_FINAL | SLOT_REVIVABLE
 
     reopened = set()
     for code in sorted(SLOT_FINAL | SLOT_REVIVABLE):
         CollectionJob.objects.filter(pk=job.pk).update(status="stale", last_error=code)
-        enqueue_due(NOW + timedelta(minutes=1))
+        enqueue_due(MORNING + timedelta(minutes=1))
         job.refresh_from_db()
         if job.status == "pending":
             assert job.last_error == ""
@@ -659,10 +617,7 @@ def test_the_scheduler_reopens_a_stale_latest_slot_unless_its_refusal_holds_for_
 def test_a_retry_after_utc_midnight_leaves_the_next_day_its_collection() -> None:
     system = make_system(approved=True)
     ProviderAccount.objects.filter(pk=system.account.pk).update(daily_quota=10)
-    CollectionSchedule.objects.create(
-        region=system.region, times=["02:50"], effective_from=NOW - timedelta(days=1)
-    )
-    slots = [datetime(2026, 11, 9, 23, 50, tzinfo=UTC) + timedelta(days=day) for day in (0, 1)]
+    slots = [CARRIED_SLOT, NEXT_DAY_SLOT]
     late, next_day = (
         CollectionJob.objects.create(
             binding=system.binding,
@@ -677,7 +632,7 @@ def test_a_retry_after_utc_midnight_leaves_the_next_day_its_collection() -> None
     reserve_request(system.binding, slots[0], purpose=RequestPurpose.FORECAST, job=late)
     reserve_request(
         system.binding,
-        slots[0] + timedelta(minutes=20),
+        next_provider_day(slots[0]) + timedelta(minutes=10),
         purpose=RequestPurpose.FORECAST,
         job=late,
     )
@@ -690,18 +645,21 @@ def test_the_daily_bound_is_per_binding_and_admits_retries_and_the_approval_job(
     system = make_system(approved=True)
     ProviderAccount.objects.filter(pk=system.account.pk).update(daily_quota=10)
     approval = CollectionJob.objects.get()
-    first = edit_clock_and_collect(system, NOW + timedelta(minutes=10))
+    enqueue_due(CARRIED_SLOT)
+    first = carried_job(system)
+    assert collect(first.pk, HistoricalFixture(CARRIED_SLOT), calculate, CARRIED_SLOT)
+    first.refresh_from_db()
     assert first.status == "succeeded"
     other = second_binding(system)
     other_job = CollectionJob.objects.get(binding=other)
     second = CollectionJob.objects.create(
         binding=system.binding,
         endpoint="forecasts",
-        scheduled_for=NOW + timedelta(minutes=15),
-        target_date=NOW.date() + timedelta(days=1),
-        available_at=NOW,
+        scheduled_for=CARRIED_SLOT + timedelta(minutes=15),
+        target_date=CARRIED_SLOT.date() + timedelta(days=1),
+        available_at=CARRIED_SLOT,
     )
-    later = NOW + timedelta(minutes=20)
+    later = CARRIED_SLOT + timedelta(minutes=20)
 
     for job in (first, approval):
         reserve_request(system.binding, later, purpose=RequestPurpose.FORECAST, job=job)
@@ -713,9 +671,6 @@ def test_the_daily_bound_is_per_binding_and_admits_retries_and_the_approval_job(
 def test_concurrent_reservations_of_one_binding_stay_inside_its_daily_bound() -> None:
     system = make_system(approved=True)
     ProviderAccount.objects.filter(pk=system.account.pk).update(daily_quota=10)
-    CollectionSchedule.objects.create(
-        region=system.region, times=["16:00"], effective_from=NOW - timedelta(days=1)
-    )
     jobs = [
         CollectionJob.objects.create(
             binding=system.binding,
@@ -746,67 +701,21 @@ def test_concurrent_reservations_of_one_binding_stay_inside_its_daily_bound() ->
     assert forecast_requests(system.binding) == 1
 
 
-def test_a_binding_with_collection_disabled_is_refused_forecast_requests() -> None:
-    system = make_system(approved=True)
-    ProviderAccount.objects.filter(pk=system.account.pk).update(daily_quota=10)
-    CollectionSchedule.objects.create(
-        region=system.region, enabled=False, times=["16:00"], effective_from=NOW
-    )
-    job = CollectionJob.objects.create(
-        binding=system.binding,
-        endpoint="forecasts",
-        scheduled_for=NOW + timedelta(minutes=1),
-        target_date=NOW.date() + timedelta(days=1),
-        available_at=NOW,
-    )
-
-    with pytest.raises(ScheduleDisabledError):
-        reserve_request(system.binding, NOW, purpose=RequestPurpose.FORECAST, job=job)
-
-    assert forecast_requests(system.binding) == 0
-
-
-class DisablingAdapter(FakeAdapter):
-    def prepare(self, binding: SiteBinding) -> None:
-        CollectionSchedule.objects.filter(region_id=binding.region_id).update(enabled=False)
-
-
-def test_collection_disabled_after_the_claim_skips_the_job_without_a_request() -> None:
-    system = make_system(approved=True)
-    CollectionSchedule.objects.create(
-        region=system.region, times=["16:00"], effective_from=NOW - timedelta(days=1)
-    )
-    job = CollectionJob.objects.get()
-
-    assert not collect(job.pk, DisablingAdapter(), calculate, NOW)
-
-    job.refresh_from_db()
-    assert (job.status, job.last_error, job.attempts) == ("stale", "schedule_disabled", 0)
-    assert not RequestAttempt.objects.filter(job=job).exists()
-
-
 def test_the_daily_bound_reads_the_quota_of_the_locked_account() -> None:
     system = make_system(approved=True)
     ProviderAccount.objects.filter(pk=system.account.pk).update(daily_quota=10)
-    CollectionSchedule.objects.create(
-        region=system.region, times=["16:00", "17:00"], effective_from=NOW - timedelta(days=1)
-    )
     binding = SiteBinding.objects.select_related("provider_account").get(pk=system.binding.pk)
     tomorrow = NOW + timedelta(days=1)
-    first, second = (
-        CollectionJob.objects.create(
-            binding=binding,
-            endpoint="forecasts",
-            scheduled_for=tomorrow + timedelta(minutes=minute),
-            target_date=tomorrow.date() + timedelta(days=1),
-            available_at=tomorrow,
-        )
-        for minute in (1, 2)
+    upcoming = CollectionJob.objects.create(
+        binding=binding,
+        endpoint="forecasts",
+        scheduled_for=CARRIED_SLOT,
+        target_date=CARRIED_SLOT.date() + timedelta(days=1),
+        available_at=CARRIED_SLOT,
     )
-    reserve_request(binding, tomorrow, purpose=RequestPurpose.FORECAST, job=first)
-    ProviderAccount.objects.filter(pk=system.account.pk).update(daily_quota=2)
+    ProviderAccount.objects.filter(pk=system.account.pk).update(daily_quota=1)
 
     with pytest.raises(BindingDayExhaustedError):
-        reserve_request(binding, tomorrow, purpose=RequestPurpose.FORECAST, job=second)
+        reserve_request(binding, tomorrow, purpose=RequestPurpose.FORECAST, job=upcoming)
 
-    assert RequestAttempt.objects.filter(binding=binding, utc_day=tomorrow.date()).count() == 1
+    assert not RequestAttempt.objects.filter(binding=binding, utc_day=tomorrow.date()).exists()

@@ -29,6 +29,7 @@ def weather_issue(
         configuration_id=plant.current_configuration_id,
         version="open-blend-v2",
         slot_at=at,
+        reference_at=at,
         target_date=at.date() + timedelta(days=offset),
         cutoff_at=at,
         issued_at=at,
@@ -42,7 +43,7 @@ def weather_issue(
     )
 
 
-def recent_forecast(system: System) -> ForecastSnapshot:
+def recent_forecast(system: System, at: datetime = NOW) -> ForecastSnapshot:
     job = CollectionJob.objects.get(binding=system.binding)
     job.status = "succeeded"
     job.save(update_fields=("status",))
@@ -52,10 +53,10 @@ def recent_forecast(system: System) -> ForecastSnapshot:
         raw_payload={},
         normalized_intervals=[],
         source_kind="forecast",
-        collected_at=NOW,
-        available_at=NOW,
+        collected_at=at,
+        available_at=at,
     )
-    ForecastResult.objects.create(snapshot=snapshot, payload={}, published_at=NOW)
+    ForecastResult.objects.create(snapshot=snapshot, payload={}, published_at=at)
     return snapshot
 
 

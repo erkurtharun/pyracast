@@ -53,7 +53,6 @@ sequenceDiagram
 | `auth_user`, `regions_region`, `plants_plant` | R, `FOR NO KEY UPDATE` (user), `FOR UPDATE` | Actor still an active staff superuser, existence, trash state (connect) |
 | `plants_plantconfiguration`, `connections_sitebinding`, `connections_provideraccount` | R | Configuration still current (`configuration_is_current`), not locked |
 | `accounts_membership` | R | Member check for GET |
-| `forecasts_collectionschedule` | R | Decides whether the first previous-day job gets a nightly retry deadline |
 
 ## Authorization
 
@@ -81,7 +80,7 @@ sequenceDiagram
 
 - Provider calls run before the transaction. Under the lock both actions recheck the active staff superuser; connect also rechecks trash state and configuration, disconnect whether the connection is enabled. Lock order is the acting administrator's User row (`FOR NO KEY UPDATE`), Region, Plant, connection, jobs ([decision record](../ARCHITECTURE.md#tenancy-and-authorization)); workers take Region, Plant, connection, job.
 - A connect that changes the enabled state, provider ID, EIC or settlement ID raises `revision` (a first connect starts at 1), supersedes open jobs and queues the whole backfill again; a disabled connection is reused. An identical connect returns before any write.
-- Initial jobs are unique per slot with `scheduled_for = max(connection.updated_at, configuration.created_at)`. Only the previous-day job gets a retry deadline, and only when that slot lies inside the nightly window and no disabled schedule exists.
+- Initial jobs are unique per slot with `scheduled_for = max(connection.updated_at, configuration.created_at)`. Only the previous-day job gets a retry deadline, and only when that slot lies inside the nightly window. Forecast schedule settings do not affect the deadline.
 - With no settlement match the connection is saved with `settlement_plant_id` null; the scheduler looks again once a day inside the nightly window and then queues the 12 months, without an audit event (`epias-collection`).
 - Status and history count only snapshots whose pinned provider ID and EIC equal the current connection: after a change of identity old snapshots stay stored but hidden, a reconnect to the same identity keeps them visible. The status carries `state` (`never_connected`, `connected`, `disconnected`), `disconnected_at`, `health` (null when disconnected; otherwise the newest batch of jobs decides between `collecting`, `waiting_for_publication`, `needs_attention` and `up_to_date`), `complete_through` and `failed_days`; the production tab shows the name, connection state, archived days and last error.
 - Calibration reads the `metering_epiasconnectionrevision` rows (`production_identity_at`) to decide which provider identity was valid when its inputs were collected, so a connect must keep provider ID, EIC and revision there.

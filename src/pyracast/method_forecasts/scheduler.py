@@ -1,8 +1,9 @@
 import logging
-from datetime import datetime
+from datetime import datetime, timedelta
 from functools import partial
+from typing import TypedDict
 
-from django.db.models import Exists, OuterRef, Q, QuerySet
+from django.db.models import Count, Exists, OuterRef, Q, QuerySet
 from dramatiq import Actor
 
 from pyracast.background.deadlines import PUBLISH_BATCH
@@ -16,39 +17,58 @@ from pyracast.background.failures import (
 )
 from pyracast.background.lease import claimable, holding
 from pyracast.forecasts.jobs.ready import slot_bound_jobs
-from pyracast.forecasts.models import CollectionSchedule
-from pyracast.forecasts.timing import latest_forecast_slot, update_timing
-from pyracast.plants.models import PlantMethodFacts, active_plant
+from pyracast.forecasts.timing import approval_job_time, update_start
+from pyracast.plants.models import (
+    MethodIssue,
+    MethodIssueOrigin,
+    MethodIssueStatus,
+    Plant,
+    PlantMethodFacts,
+    active_plant,
+)
 from pyracast.regions.models import approved_at_current_revision
+from pyracast.update_clock import (
+    MORNING_UTC,
+    QUALIFIED_ZONES,
+    catch_up_checks,
+    morning_of,
+    window_checks,
+)
 
-from .models import MethodSlotJob, SlotStatus
+from .assemble import slot_day
+from .models import MethodCheck, MethodSlotJob, SlotPhase, SlotStatus
 
 logger = logging.getLogger(__name__)
 DEFERRED = Deferrals(BACK_OFF)
 WAITING = (SlotStatus.PENDING, SlotStatus.RETRY)
+TOMORROW_DUE_AFTER = timedelta(minutes=20)
+LATE_MORNINGS_DAYS = 14
+LATE_MORNINGS_MINIMUM = 3
 
 
 def _schedule(facts: PlantMethodFacts, now: datetime) -> None:
     plant = facts.plant
-    region = plant.region
-    timing = update_timing(region, CollectionSchedule.objects.filter(region=region).first())
-    if timing is None:
+    start = update_start(plant.region)
+    reference = morning_of(now)
+    if (
+        start is None
+        or reference < max(facts.recorded_at, start)
+        or now > catch_up_checks(reference)[-1]
+    ):
         return
-    slot = latest_forecast_slot(
-        now, region.timezone, timing.times, max(facts.recorded_at, timing.effective_from)
-    )
-    if slot is None:
-        return
-    MethodSlotJob.objects.filter(plant=plant, slot_at__lt=slot).filter(
-        Q(status__in=WAITING) | claimable(SlotStatus.RUNNING, now)
-    ).update(
+    MethodSlotJob.objects.filter(
+        plant=plant, slot_at__lt=reference, slot_at__time=MORNING_UTC.replace(tzinfo=None)
+    ).filter(Q(status__in=WAITING) | claimable(SlotStatus.RUNNING, now)).update(
         status=SlotStatus.STALE,
         last_error="superseded",
         finished_at=now,
         lease_token=None,
         lease_expires_at=None,
+        check_retry=None,
     )
-    MethodSlotJob.objects.get_or_create(plant=plant, slot_at=slot, defaults={"available_at": now})
+    MethodSlotJob.objects.get_or_create(
+        plant=plant, slot_at=reference, defaults={"available_at": window_checks(reference)[0]}
+    )
 
 
 def _schedule_enrolled(now: datetime) -> None:
@@ -73,18 +93,8 @@ def issuable() -> Q:
     return (
         active_plant("plant__")
         & approved_at_current_revision("plant__region__")
-        & ~Q(plant__region__collectionschedule__enabled=False)
+        & Q(plant__region__timezone__in=QUALIFIED_ZONES)
     )
-
-
-def awaiting_method_issue(now: datetime) -> Q:
-    issuing = MethodSlotJob.objects.filter(
-        issuable(),
-        Q(status=SlotStatus.PENDING) | holding(SlotStatus.RUNNING, now),
-        plant__region_id=OuterRef("binding__region_id"),
-        slot_at=OuterRef("scheduled_for"),
-    )
-    return slot_bound_jobs() & Q(Exists(issuing))
 
 
 def due_slot_jobs(now: datetime) -> QuerySet[MethodSlotJob]:
@@ -93,6 +103,87 @@ def due_slot_jobs(now: datetime) -> QuerySet[MethodSlotJob]:
         Q(status__in=WAITING) | claimable(SlotStatus.RUNNING, now),
         available_at__lte=now,
     )
+
+
+def awaiting_method_issue(now: datetime) -> Q:
+    reference = morning_of(now)
+    if now >= catch_up_checks(reference)[0]:
+        return Q(pk__in=[])
+    last = window_checks(reference)[-1]
+    unfinished = MethodSlotJob.objects.filter(
+        issuable(),
+        Q(status=SlotStatus.PENDING)
+        | Q(status=SlotStatus.RETRY, available_at__lte=last)
+        | holding(SlotStatus.RUNNING, now),
+        plant__region_id=OuterRef("binding__region_id"),
+        plant__region__approved_binding_id=OuterRef("binding_id"),
+        slot_at=reference,
+        phase=SlotPhase.WINDOW,
+    )
+    return slot_bound_jobs() & Q(Exists(unfinished), scheduled_for__range=(reference, last))
+
+
+def missing_tomorrow_reference(now: datetime) -> datetime:
+    return morning_of(now - TOMORROW_DUE_AFTER)
+
+
+def regions_missing_tomorrow(now: datetime) -> QuerySet[Plant, int]:
+    reference = missing_tomorrow_reference(now)
+    enrolled = PlantMethodFacts.objects.filter(plant_id=OuterRef("pk"), recorded_at__lte=reference)
+    saved = MethodIssue.objects.filter(
+        plant_id=OuterRef("pk"),
+        origin=MethodIssueOrigin.LIVE,
+        status=MethodIssueStatus.ISSUED,
+        reference_at__gte=reference,
+        issued_at__lte=now,
+    )
+    missing = Q()
+    for zone in QUALIFIED_ZONES:
+        day = slot_day(reference, zone) + timedelta(days=1)
+        missing |= Q(~Exists(saved.filter(target_date=day)), region__timezone=zone)
+    return (
+        Plant.objects.active()
+        .alias(update_from=approval_job_time(OuterRef("region__approved_binding_id")))
+        .filter(
+            approved_at_current_revision("region__"),
+            Exists(enrolled),
+            missing,
+            update_from__lte=reference,
+        )
+        .values_list("region_id", flat=True)
+    )
+
+
+class LateMorningCount(TypedDict):
+    job__plant__region_id: int
+    mornings: int
+
+
+def late_morning_counts(now: datetime) -> QuerySet[MethodCheck, LateMorningCount]:
+    reference = morning_of(now)
+    recent = tuple(reference - timedelta(days=day) for day in range(LATE_MORNINGS_DAYS))
+    enrolled = PlantMethodFacts.objects.filter(
+        plant_id=OuterRef("job__plant_id"), recorded_at__lte=now
+    )
+    return (
+        MethodCheck.objects.filter(
+            active_plant("job__plant__"),
+            approved_at_current_revision("job__plant__region__"),
+            Exists(enrolled),
+            job__plant__region__timezone__in=QUALIFIED_ZONES,
+            job__slot_at__in=recent,
+            finished_at__lte=now,
+        )
+        .exclude(late_days=[])
+        .order_by()
+        .values("job__plant__region_id")
+        .annotate(mornings=Count("job__slot_at", distinct=True))
+        .filter(mornings__gte=LATE_MORNINGS_MINIMUM)
+    )
+
+
+def late_mornings(now: datetime) -> dict[int, int]:
+    return {row["job__plant__region_id"]: row["mornings"] for row in late_morning_counts(now)}
 
 
 def _pending(now: datetime) -> list[int]:

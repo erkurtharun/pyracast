@@ -8,7 +8,6 @@ from django.db import IntegrityError, connection, models, transaction
 
 from pyracast.accounts.models import Membership, Tenant
 from pyracast.db import violated_constraint
-from pyracast.forecasts.models import CollectionSchedule
 from pyracast.notifications.models import (
     DeliveryRecipient,
     ReminderMemberRole,
@@ -49,27 +48,6 @@ def test_the_database_refuses_reminder_times_of_another_shape(field: str, value:
     rows = ReminderSchedule.objects.filter(pk=schedule.pk)
 
     assert refusal(rows, **{field: value}) == f"reminderschedule_{field}_chk"
-
-
-@pytest.mark.parametrize(("field", "value"), cases("times", TIMES))
-def test_the_database_refuses_collection_times_of_another_shape(field: str, value: object) -> None:
-    system, schedule = configured()
-    collection = CollectionSchedule.objects.create(
-        region=system.region, times=["10:00"], effective_from=schedule.effective_from
-    )
-
-    assert refusal(CollectionSchedule.objects.filter(pk=collection.pk), **{field: value}) == (
-        "collectionschedule_times_chk"
-    )
-
-
-def test_collection_times_are_stored_in_the_order_given() -> None:
-    system = make_system(approved=True)
-    CollectionSchedule.objects.create(
-        region=system.region, times=["18:00", "06:00"], effective_from=NOW
-    )
-
-    assert CollectionSchedule.objects.get(region=system.region).times == ["18:00", "06:00"]
 
 
 def duplicate_refusal(create: Callable[[], object]) -> str | None:

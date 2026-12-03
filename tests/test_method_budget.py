@@ -13,13 +13,15 @@ from pyracast.hosted_weather.models import HostedRun
 from pyracast.irradiance import local_day_bounds
 from tests.support.method_issues import (
     HISTORY_FROM,
-    SLOT,
     enroll,
     fake_version,
+    neutral_plant,
     pending_slot,
     recorded_access,
-    scheduled_neutral_plant,
     weather_transport,
+)
+from tests.support.method_issues import (
+    LIVE_SLOT as SLOT,
 )
 
 if TYPE_CHECKING:
@@ -38,7 +40,7 @@ def test_a_full_weather_history_fits_the_slot_compute_budget(
     from pyracast.method_forecasts.runtime import deliver_method_issue
     from pyracast.plants.models import MethodIssue, ProductionObservation
 
-    system, plant = scheduled_neutral_plant(monkeypatch)
+    system, plant = neutral_plant(monkeypatch)
     enroll(system, plant, monkeypatch)
     recorded_access(monkeypatch, settings)
     weather_transport(monkeypatch)

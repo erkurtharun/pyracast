@@ -6,7 +6,7 @@ from django.db import connection
 from django.test.utils import CaptureQueriesContext
 
 from pyracast.db import read_snapshot
-from pyracast.forecasts.models import CollectionJob, CollectionSchedule
+from pyracast.forecasts.models import CollectionJob
 from pyracast.method_forecasts.models import RetrospectiveRequest
 from pyracast.method_forecasts.retrospective import start_retrospective
 from pyracast.method_forecasts.retrospective_progress import (
@@ -31,17 +31,17 @@ MINUTE = timedelta(minutes=1)
     ("scenario", "state", "activity"),
     [
         ("finished", "finished", None),
-        ("leased", "calculating", (DAY, "09:50")),
-        ("leased_in_window", "calculating", (DAY, "09:50")),
+        ("leased", "calculating", (DAY, "08:40")),
+        ("leased_in_window", "calculating", (DAY, "08:40")),
         ("unapproved", "waiting_approval", None),
         ("in_window", "paused", None),
         ("collection_due", "paused", None),
         ("other_lease", "queued", None),
         ("other_due", "queued", None),
         ("retry_later", "waiting_retry", None),
-        ("retry_due", "waiting", (DAY, "09:50")),
-        ("expired_lease", "waiting", (DAY, "09:50")),
-        ("pending", "waiting", (DAY, "09:50")),
+        ("retry_due", "waiting", (DAY, "08:40")),
+        ("expired_lease", "waiting", (DAY, "08:40")),
+        ("pending", "waiting", (DAY, "08:40")),
     ],
 )
 def test_the_run_state_follows_the_dispatch_order(
@@ -53,12 +53,12 @@ def test_the_run_state_follows_the_dispatch_order(
     system, _, facts = retrospective_plant(monkeypatch)
     CollectionJob.objects.filter(binding=system.binding).update(status="succeeded")
     request = start_retrospective(
-        system.admin, system.region.pk, DAY, DAY, TIMES[1:], expected_facts=facts.pk, now=NOW
+        system.admin, system.region.pk, DAY, DAY, TIMES, expected_facts=facts.pk, now=NOW
     )
     assert not live_priority(NOW)
     sample = NOW
     if scenario in {"in_window", "leased_in_window"}:
-        sample = datetime(2026, 12, 2, 6, 50, tzinfo=UTC)
+        sample = datetime(2026, 12, 2, 5, 50, tzinfo=UTC)
         assert live_priority(sample)
     if scenario == "collection_due":
         CollectionJob.objects.create(
@@ -99,16 +99,12 @@ def test_the_run_state_follows_the_dispatch_order(
         )
         other.refresh_from_db()
         other_facts = enroll(system, other, monkeypatch, at=NOW)
-        CollectionSchedule.objects.update_or_create(
-            region=other.region,
-            defaults={"times": list(TIMES), "enabled": True, "effective_from": NOW},
-        )
         other_request = start_retrospective(
             system.admin,
             other.region_id,
             DAY,
             DAY,
-            TIMES[1:],
+            TIMES,
             expected_facts=other_facts.pk,
             now=NOW - MINUTE,
         )
@@ -174,7 +170,7 @@ def test_calculating_hides_time_left_when_a_retry_cannot_run_before_the_estimate
         system.region.pk,
         DAY - 12 * DAY_STEP,
         DAY,
-        TIMES[1:],
+        TIMES,
         expected_facts=facts.pk,
         now=NOW - 10 * MINUTE,
     )
@@ -207,7 +203,7 @@ def test_keys_saved_at_claim_do_not_trigger_the_estimator_finish_read(
         system.region.pk,
         DAY - 11 * DAY_STEP,
         DAY,
-        TIMES[1:],
+        TIMES,
         expected_facts=facts.pk,
         now=NOW - MINUTE,
     )
@@ -265,7 +261,7 @@ def test_failure_ranges_keep_reference_times_separate_and_break_ties_by_reason()
 @pytest.mark.parametrize(
     ("case", "state", "minutes"),
     [
-        ("protected_window", "paused", 45),
+        ("protected_window", "paused", 20),
         ("live_job", "paused", None),
         ("window_and_live_job", "paused", None),
         ("waiting", "waiting", None),
@@ -282,14 +278,14 @@ def test_time_left_during_a_pause_requires_a_known_window_without_live_work(
     request = start_retrospective(
         system.admin,
         system.region.pk,
-        DAY - 7 * DAY_STEP,
+        DAY - 15 * DAY_STEP,
         DAY,
         TIMES,
         expected_facts=facts.pk,
         now=NOW,
     )
     sample = (
-        datetime(2026, 12, 2, 6, 50, tzinfo=UTC)
+        datetime(2026, 12, 2, 5, 50, tzinfo=UTC)
         if case in {"protected_window", "window_and_live_job"}
         else NOW + DAY_STEP
     )
@@ -327,7 +323,7 @@ def test_a_table_of_results_uses_the_saved_slot_in_the_plants_current_zone(
 ) -> None:
     system, _, facts = retrospective_plant(monkeypatch)
     request = start_retrospective(
-        system.admin, system.region.pk, DAY, DAY, TIMES[1:], expected_facts=facts.pk, now=NOW
+        system.admin, system.region.pk, DAY, DAY, TIMES, expected_facts=facts.pk, now=NOW
     )
     request.units.update(
         status="running",
@@ -341,5 +337,5 @@ def test_a_table_of_results_uses_the_saved_slot_in_the_plants_current_zone(
             system.region.pk, request.pk, now=NOW, all_results=True, reason=None, page=1
         )
     assert snapshot is not None
-    assert snapshot.clocks == ("06:50",)
-    assert [(row.time, row.state) for row in snapshot.results] == [("06:50", row_state)]
+    assert snapshot.clocks == ("05:40",)
+    assert [(row.time, row.state) for row in snapshot.results] == [("05:40", row_state)]

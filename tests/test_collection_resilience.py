@@ -1,4 +1,4 @@
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 
 import httpx
 import pytest
@@ -19,9 +19,8 @@ from pyracast.forecasts.quota import (
     record_provider_failure,
     reserve_account_request,
 )
-from pyracast.forecasts.schedule import configure_schedule
 from pyracast.forecasts.scheduler import enqueue_due
-from pyracast.forecasts.timing import latest_forecast_slot
+from pyracast.forecasts.timing import ForecastTiming, latest_forecast_slot, next_forecast_slot
 from pyracast.forecasts.validation import validate_binding
 from pyracast.metering.jobs import run_epias_job
 from pyracast.metering.models import EpiasCollectionJob
@@ -303,22 +302,15 @@ def test_resource_forbidden_does_not_disable_other_account_resources() -> None:
 
 @pytest.mark.django_db(transaction=True)
 def test_restart_collapses_missed_forecast_slots_to_latest_due_slot() -> None:
-    system = make_system(approved=True)
-    configure_schedule(
-        system.member,
-        system.tenant.pk,
-        system.region.pk,
-        enabled=True,
-        times=["16:00", "17:00", "18:00"],
-        now=NOW,
-    )
+    make_system(approved=True)
     first_job = CollectionJob.objects.get()
-    recovered_at = NOW + timedelta(hours=23)
+    latest_slot = NOW.replace(hour=5, minute=40) + timedelta(days=3)
+    recovered_at = latest_slot + timedelta(hours=1)
     identifiers = enqueue_due(recovered_at)
     forecasts = CollectionJob.objects.filter(pk__in=identifiers, endpoint="forecasts")
     assert forecasts.count() == 1
     latest = forecasts.get()
-    assert latest.scheduled_for == NOW + timedelta(hours=2)
+    assert latest.scheduled_for == latest_slot
     assert latest.available_at == recovered_at
     first_job.refresh_from_db()
     assert (first_job.status, first_job.last_error) == ("stale", "forecast_superseded")
@@ -328,18 +320,10 @@ def test_restart_collapses_missed_forecast_slots_to_latest_due_slot() -> None:
 
 @pytest.mark.django_db(transaction=True)
 def test_claim_supersedes_old_retry_before_dispatch_creates_new_slot() -> None:
-    system = make_system(approved=True)
-    configure_schedule(
-        system.member,
-        system.tenant.pk,
-        system.region.pk,
-        enabled=True,
-        times=["16:00", "17:00"],
-        now=NOW,
-    )
+    make_system(approved=True)
     job = CollectionJob.objects.get()
     CollectionJob.objects.filter(pk=job.pk).update(status="retry")
-    assert claim(job.pk, NOW + timedelta(hours=1)) is None
+    assert claim(job.pk, NOW.replace(hour=5, minute=40) + timedelta(days=1)) is None
     job.refresh_from_db()
     assert (job.status, job.last_error) == ("stale", "forecast_superseded")
     assert not RequestAttempt.objects.filter(purpose="forecast").exists()
@@ -348,19 +332,11 @@ def test_claim_supersedes_old_retry_before_dispatch_creates_new_slot() -> None:
 
 @pytest.mark.django_db(transaction=True)
 def test_new_slot_preserves_in_flight_response_and_completed_history() -> None:
-    system = make_system(approved=True)
-    configure_schedule(
-        system.member,
-        system.tenant.pk,
-        system.region.pk,
-        enabled=True,
-        times=["16:00", "16:01"],
-        now=NOW,
-    )
+    make_system(approved=True)
+    acquired_at = NOW.replace(hour=5, minute=40) + timedelta(days=1)
     original = CollectionJob.objects.get()
-    lease = claim(original.pk, NOW)
+    lease = claim(original.pk, acquired_at - timedelta(minutes=1))
     assert lease is not None
-    acquired_at = NOW + timedelta(minutes=1)
     identifiers = enqueue_due(acquired_at)
     original.refresh_from_db()
     assert original.status == "running"
@@ -373,25 +349,13 @@ def test_new_slot_preserves_in_flight_response_and_completed_history() -> None:
     assert original.status == "succeeded"
 
 
-@pytest.mark.parametrize(
-    ("moment", "zone", "times", "expected"),
-    [
-        (
-            datetime.fromisoformat("2026-03-29T02:00:00+00:00"),
-            "Europe/Berlin",
-            ["02:30"],
-            datetime.fromisoformat("2026-03-28T01:30:00+00:00"),
-        ),
-        (
-            datetime.fromisoformat("2026-10-25T02:00:00+00:00"),
-            "Europe/Berlin",
-            ["02:30"],
-            datetime.fromisoformat("2026-10-25T00:30:00+00:00"),
-        ),
-        (NOW, "UTC", [], None),
-    ],
-)
-def test_latest_forecast_slot_preserves_dst_policy(
-    moment: datetime, zone: str, times: list[str], expected: datetime | None
-) -> None:
-    assert latest_forecast_slot(moment, zone, times, moment - timedelta(days=2)) == expected
+def test_the_utc_morning_slot_is_due_at_its_boundary_after_approval() -> None:
+    slot = NOW.replace(hour=5, minute=40) + timedelta(days=1)
+    timing = ForecastTiming((time(5, 40, tzinfo=UTC),), NOW, 1)
+    assert latest_forecast_slot(slot - timedelta(seconds=1), timing) is None
+    assert latest_forecast_slot(slot, timing) == slot
+    assert next_forecast_slot(slot - timedelta(seconds=1), timing) == slot
+    assert next_forecast_slot(slot, timing) == slot + timedelta(days=1)
+    limited = ForecastTiming((), NOW, 1)
+    assert latest_forecast_slot(slot, limited) is None
+    assert next_forecast_slot(slot, limited) is None

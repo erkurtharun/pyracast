@@ -38,7 +38,7 @@ from tests.support.domain import FakeAdapter, System
 from tests.support.historical_reference_import import system_for_import
 from tests.support.metering import PROVIDER_PLANT, FixtureClient
 from tests.support.plant_operations import make_plant
-from tests.support.retrospective import DAY, TIMES, retrospective_plant
+from tests.support.retrospective import DAY, retrospective_plant
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -55,14 +55,14 @@ def test_starting_a_past_day_calculation_stores_it_and_returns_to_the_page(
     client, actor = verified_admin()
     response = client.post(
         url,
-        {"first_day": str(DAY), "last_day": str(DAY), "times": TIMES, "expected_facts": facts.pk},
+        {"first_day": str(DAY), "last_day": str(DAY), "expected_facts": facts.pk},
     )
     saved = RetrospectiveRequest.objects.get()
     assert (saved.plant_id, saved.facts_id, saved.actor_id, saved.units.count()) == (
         facts.plant_id,
         facts.pk,
         actor.pk,
-        2,
+        1,
     )
     assert response.status_code == 302
     assert response["Location"] == f"{url}?request={saved.pk}"

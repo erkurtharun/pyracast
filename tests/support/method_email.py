@@ -11,7 +11,6 @@ from django.conf import LazySettings
 from django.db import transaction
 from openpyxl.writer import excel
 
-from pyracast.forecasts.models import CollectionSchedule
 from pyracast.irradiance import local_day_bounds
 from pyracast.notifications.models import NotificationDelivery
 from pyracast.notifications.preparation import prepare_delivery
@@ -24,6 +23,7 @@ from pyracast.plants.models import (
 )
 from pyracast.plants.operations import create_plant
 from pyracast.plants.parameters import PlantParameters
+from pyracast.update_clock import morning_of
 from tests.support.domain import NOW, System
 from tests.support.hosted_weather import refuse_socket
 from tests.support.method_issues import enroll
@@ -38,6 +38,7 @@ TODAY = SLOT.date()
 TOMORROW = TODAY + timedelta(days=1)
 HOUR = timedelta(hours=1)
 SENDS = (SLOT - HOUR, SLOT)
+MORNING = morning_of(SLOT)
 UPDATE_LEAD = timedelta(minutes=10)
 
 
@@ -80,6 +81,7 @@ def issue(
     origin: MethodIssueOrigin = MethodIssueOrigin.LIVE,
     continuous_daylight: bool = False,
     cutoff_at: datetime | None = None,
+    reference: datetime | None = None,
 ) -> MethodIssue:
     start, end = local_day_bounds(day, "Europe/Istanbul")
     daylight_start = start if continuous_daylight else start + 9 * HOUR
@@ -121,6 +123,7 @@ def issue(
         configuration_id=facts.plant.current_configuration_id,
         target_date=day,
         slot_at=slot,
+        reference_at=slot if reference is None else reference,
         issued_at=slot + delay,
         cutoff_at=cutoff_at if cutoff_at is not None else start + 16 * HOUR,
         version=METHOD,
@@ -195,9 +198,6 @@ def morning_sends(
     schedule = delivery.schedule
     schedule.times = ["09:00", "10:00"]
     schedule.save(update_fields=("times",))
-    CollectionSchedule.objects.create(
-        region=system.region, times=["08:50", "09:50"], enabled=True, effective_from=NOW
-    )
     early = NotificationDelivery.objects.create(
         binding=system.binding,
         schedule=schedule,
@@ -207,4 +207,5 @@ def morning_sends(
         preparation_deadline=SENDS[0] + timedelta(minutes=15),
     )
     freeze(early, candidates(delivery))
+    early.refresh_from_db()
     return early, delivery

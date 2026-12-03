@@ -78,13 +78,14 @@ provisions the required runtime setting through [secret provisioning](secret-pro
 - A malformed key raises `invalid_api_key` in either mode. An empty production key raises
   `paid_mode_required`. Both errors are non-retryable and occur before any request.
 - A named run initialized after the first requested hour raises `ValueError` before any request.
-- Transport and deadline failures are retryable. HTTP retryability follows `provider_retry`,
-  including `Retry-After` on 429 and 503. HTTP 401 and 403 report access denied. Other permanent
-  status failures report refusal, and HTTP 400 can include up to 300 scrubbed printable
-  characters of provider reason.
-- Malformed answers, unexpected timestamps or units, invalid numbers, oversized bodies and
-  echoed keys are refused. Raised errors contain classified fields without the underlying
-  transport exception or request URL.
+- Transport and deadline failures are retryable. After the headers pass the key-echo check, a
+  non-success status still applies if its body cannot be read within the time or size limit.
+  HTTP retryability follows `provider_retry`, including `Retry-After` on 429 and 503. HTTP 401
+  and 403 report access denied. Other permanent statuses report refusal. A readable HTTP 400
+  body can supply up to 300 scrubbed printable characters of provider reason.
+- Malformed successful answers, unexpected timestamps or units, invalid numbers and oversized
+  successful bodies are refused. Echoed keys are refused in headers and readable bodies.
+  Raised errors contain classified fields without the underlying transport exception or request URL.
 - The command exits 0 for a decoded series and 2 on a refusal or invalid arguments. On
   `OpenMeteoError`, stderr contains the code and, when present, the reason separated by one space.
 

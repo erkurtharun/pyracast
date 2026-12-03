@@ -70,6 +70,20 @@ def test_the_method_issues_the_local_slot_day(
     assert (result.day, result.status) == (day, "issued")
 
 
+def test_tomorrows_forecast_is_the_same_with_or_without_the_second_day(
+    run_forecast: Forecast, full_inputs: MethodInput
+) -> None:
+    tomorrow, _ = full_inputs.target_days
+    alone = replace(
+        full_inputs,
+        target_days=(tomorrow,),
+        runs=tuple(run for run in full_inputs.runs if run.day == tomorrow),
+    )
+    first, _ = run_forecast(VERSION, full_inputs).days
+    assert (first.day, first.status) == (tomorrow, "issued")
+    assert run_forecast(VERSION, alone).days == (first,)
+
+
 @pytest.mark.parametrize("member", tuple(Member))
 def test_member_weather_matches_the_reference_chain_matrices(
     parity: ParityFixture, full_inputs: MethodInput, member: Member

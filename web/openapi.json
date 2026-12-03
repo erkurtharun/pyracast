@@ -1540,196 +1540,6 @@
                 }
             }
         },
-        "/api/tenants/{tenant_id}/regions/{region_id}/collection-schedule/": {
-            "get": {
-                "operationId": "tenants_regions_collection_schedule_retrieve",
-                "parameters": [
-                    {
-                        "in": "path",
-                        "name": "region_id",
-                        "schema": {
-                            "type": "integer"
-                        },
-                        "required": true
-                    },
-                    {
-                        "in": "path",
-                        "name": "tenant_id",
-                        "schema": {
-                            "type": "integer"
-                        },
-                        "required": true
-                    }
-                ],
-                "tags": ["tenants"],
-                "security": [
-                    {
-                        "cookieAuth": []
-                    }
-                ],
-                "responses": {
-                    "200": {
-                        "content": {
-                            "application/json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/CollectionScheduleOutput"
-                                }
-                            }
-                        },
-                        "description": ""
-                    },
-                    "401": {
-                        "description": "Sign-in is required.",
-                        "content": {
-                            "application/json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/Error"
-                                }
-                            }
-                        }
-                    },
-                    "403": {
-                        "description": "Access was refused.",
-                        "content": {
-                            "application/json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/Error"
-                                }
-                            }
-                        }
-                    },
-                    "404": {
-                        "description": "The addressed item or page does not exist.",
-                        "content": {
-                            "application/json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/Error"
-                                }
-                            }
-                        }
-                    },
-                    "default": {
-                        "description": "API failure.",
-                        "content": {
-                            "application/json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/Error"
-                                }
-                            }
-                        }
-                    }
-                }
-            },
-            "put": {
-                "operationId": "tenants_regions_collection_schedule_update",
-                "parameters": [
-                    {
-                        "in": "path",
-                        "name": "region_id",
-                        "schema": {
-                            "type": "integer"
-                        },
-                        "required": true
-                    },
-                    {
-                        "in": "path",
-                        "name": "tenant_id",
-                        "schema": {
-                            "type": "integer"
-                        },
-                        "required": true
-                    }
-                ],
-                "tags": ["tenants"],
-                "requestBody": {
-                    "content": {
-                        "application/json": {
-                            "schema": {
-                                "$ref": "#/components/schemas/CollectionScheduleInput"
-                            }
-                        }
-                    },
-                    "required": true
-                },
-                "security": [
-                    {
-                        "cookieAuth": []
-                    }
-                ],
-                "responses": {
-                    "200": {
-                        "content": {
-                            "application/json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/CollectionScheduleOutput"
-                                }
-                            }
-                        },
-                        "description": ""
-                    },
-                    "400": {
-                        "description": "The request input was refused.",
-                        "content": {
-                            "application/json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/Error"
-                                }
-                            }
-                        }
-                    },
-                    "401": {
-                        "description": "Sign-in is required.",
-                        "content": {
-                            "application/json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/Error"
-                                }
-                            }
-                        }
-                    },
-                    "403": {
-                        "description": "Access was refused.",
-                        "content": {
-                            "application/json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/Error"
-                                }
-                            }
-                        }
-                    },
-                    "404": {
-                        "description": "The addressed item or page does not exist.",
-                        "content": {
-                            "application/json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/Error"
-                                }
-                            }
-                        }
-                    },
-                    "415": {
-                        "description": "Send the request as JSON.",
-                        "content": {
-                            "application/json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/Error"
-                                }
-                            }
-                        }
-                    },
-                    "default": {
-                        "description": "API failure.",
-                        "content": {
-                            "application/json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/Error"
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        },
         "/api/tenants/{tenant_id}/regions/{region_id}/location-change-requests/": {
             "get": {
                 "operationId": "tenants_regions_location_change_requests_list",
@@ -5391,11 +5201,6 @@
                 "type": "string",
                 "description": "* `forecasts` - Forecasts\n* `estimated_actuals` - Estimated actuals\n* `historical_import` - Historical import\n* `scaled_forecasts` - Scaled forecasts\n* `scaled_estimated_actuals` - Scaled estimated actuals"
             },
-            "CollectionInactiveReasonEnum": {
-                "enum": ["not_approved", "not_started", "schedule_disabled"],
-                "type": "string",
-                "description": "* `not_approved` - Not approved\n* `not_started` - Not started\n* `schedule_disabled` - Schedule disabled"
-            },
             "CollectionJobErrorEnum": {
                 "enum": [
                     "history_window_closed",
@@ -5440,89 +5245,6 @@
                 ],
                 "type": "string",
                 "description": "* `pending` - Pending\n* `running` - Running\n* `retry` - Retry\n* `succeeded` - Succeeded\n* `failed` - Failed\n* `stale` - Stale"
-            },
-            "CollectionScheduleInput": {
-                "type": "object",
-                "properties": {
-                    "enabled": {
-                        "type": "boolean"
-                    },
-                    "times": {
-                        "type": "array",
-                        "items": {
-                            "type": "string",
-                            "maxLength": 5
-                        },
-                        "maxItems": 9
-                    }
-                },
-                "required": ["enabled", "times"]
-            },
-            "CollectionScheduleOutput": {
-                "type": "object",
-                "properties": {
-                    "enabled": {
-                        "type": "boolean"
-                    },
-                    "times": {
-                        "type": "array",
-                        "items": {
-                            "type": "string",
-                            "maxLength": 5
-                        },
-                        "maxItems": 9
-                    },
-                    "timezone": {
-                        "type": "string"
-                    },
-                    "effective_from": {
-                        "type": "string",
-                        "format": "date-time"
-                    },
-                    "state": {
-                        "$ref": "#/components/schemas/CollectionStateEnum"
-                    },
-                    "inactive_reason": {
-                        "nullable": true,
-                        "oneOf": [
-                            {
-                                "$ref": "#/components/schemas/CollectionInactiveReasonEnum"
-                            },
-                            {
-                                "$ref": "#/components/schemas/NullEnum"
-                            }
-                        ]
-                    },
-                    "last_success_at": {
-                        "type": "string",
-                        "format": "date-time",
-                        "nullable": true
-                    },
-                    "next_collection_at": {
-                        "type": "string",
-                        "format": "date-time",
-                        "nullable": true
-                    },
-                    "max_forecast_times": {
-                        "type": "integer"
-                    }
-                },
-                "required": [
-                    "effective_from",
-                    "enabled",
-                    "inactive_reason",
-                    "last_success_at",
-                    "max_forecast_times",
-                    "next_collection_at",
-                    "state",
-                    "times",
-                    "timezone"
-                ]
-            },
-            "CollectionStateEnum": {
-                "enum": ["collecting", "waiting_for_approval", "paused"],
-                "type": "string",
-                "description": "* `collecting` - Collecting\n* `waiting_for_approval` - Waiting for approval\n* `paused` - Paused"
             },
             "ConfigurationOutput": {
                 "type": "object",
@@ -9347,6 +9069,10 @@
                             "type": "string"
                         }
                     },
+                    "morning_update": {
+                        "type": "string",
+                        "nullable": true
+                    },
                     "recipient_limit": {
                         "type": "integer"
                     },
@@ -9386,6 +9112,7 @@
                     "hide_recipients",
                     "include_workspace_members",
                     "language",
+                    "morning_update",
                     "recipient_count",
                     "recipient_limit",
                     "recipient_limit_exceeded",
@@ -9425,6 +9152,10 @@
                         "items": {
                             "type": "string"
                         }
+                    },
+                    "morning_update": {
+                        "type": "string",
+                        "nullable": true
                     },
                     "recipient_limit": {
                         "type": "integer"
@@ -9470,6 +9201,7 @@
                     "hide_recipients",
                     "include_workspace_members",
                     "language",
+                    "morning_update",
                     "recipient_count",
                     "recipient_limit",
                     "recipient_limit_exceeded",

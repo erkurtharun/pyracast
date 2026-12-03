@@ -60,6 +60,7 @@ def snapshot_for(
     *,
     power_kw: float = 0.4,
     collected_at: datetime | None = None,
+    scheduled_for: datetime | None = None,
     issued_at: datetime | None = None,
     source_kind: str = "forecast",
     **stored: Any,
@@ -71,7 +72,11 @@ def snapshot_for(
     job = CollectionJob.objects.create(
         binding=system.binding,
         target_date=day,
-        scheduled_for=collected_at + timedelta(microseconds=CollectionJob.objects.count()),
+        scheduled_for=(
+            collected_at + timedelta(microseconds=CollectionJob.objects.count())
+            if scheduled_for is None
+            else scheduled_for
+        ),
         available_at=collected_at,
     )
     rows = stored.pop("normalized_intervals", None)

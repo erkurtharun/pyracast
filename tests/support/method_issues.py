@@ -8,10 +8,9 @@ import pytest
 from django.conf import LazySettings
 from django.utils import timezone
 
-from pyracast.forecasts.models import CollectionSchedule
 from pyracast.irradiance import local_day_bounds
 from pyracast.plants.models import MountingType, Plant, PlantConfiguration
-from tests.support.domain import NOW, System, provider_key
+from tests.support.domain import System, provider_key
 from tests.support.hosted_weather import recorded_history, refuse_socket
 from tests.support.plant_operations import make_plant
 
@@ -21,6 +20,7 @@ if TYPE_CHECKING:
     from pyracast.plants.models import PlantMethodFacts
 
 SLOT = datetime(2026, 11, 28, 6, 50, tzinfo=UTC)
+LIVE_SLOT = SLOT.replace(hour=5, minute=40)
 HISTORY_FROM = date(2025, 11, 1)
 VERSION = "open-blend-v2"
 FACTS = [
@@ -41,12 +41,6 @@ def neutral_plant(monkeypatch: pytest.MonkeyPatch) -> tuple[System, Plant]:
     PlantConfiguration.objects.filter(pk=plant.current_configuration_id).update(
         mounting_type=MountingType.TRACKING
     )
-    return system, plant
-
-
-def scheduled_neutral_plant(monkeypatch: pytest.MonkeyPatch) -> tuple[System, Plant]:
-    system, plant = neutral_plant(monkeypatch)
-    CollectionSchedule.objects.create(region=system.region, times=["09:50"], effective_from=NOW)
     return system, plant
 
 
@@ -79,7 +73,7 @@ def recorded_access(monkeypatch: pytest.MonkeyPatch, settings: LazySettings) -> 
     settings.DEBUG = True
 
 
-def pending_slot(plant: Plant, at: datetime = SLOT) -> MethodSlotJob:
+def pending_slot(plant: Plant, at: datetime = LIVE_SLOT) -> MethodSlotJob:
     from pyracast.method_forecasts.models import MethodSlotJob
 
     return MethodSlotJob.objects.create(plant=plant, slot_at=at, available_at=at)
@@ -97,8 +91,8 @@ def weather_transport(
         received.append(request)
         return answer(request)
 
-    def client(_transport: httpx.BaseTransport | None) -> httpx.Client:
-        return open_client(httpx.MockTransport(respond))
+    def client(transport: httpx.BaseTransport | None) -> httpx.Client:
+        return open_client(transport if transport is not None else httpx.MockTransport(respond))
 
     monkeypatch.setattr("pyracast.openmeteo.fetch.open_client", client)
     return received
