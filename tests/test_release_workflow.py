@@ -1,6 +1,7 @@
 import ast
 import json
 import re
+import tomllib
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from pathlib import Path
 from textwrap import dedent
@@ -1793,11 +1794,33 @@ def named_in(text: str, bases: Sequence[Path], files: frozenset[str]) -> set[str
 
 
 def workflow_steps() -> Iterator[tuple[dict[str, Any], str | None]]:
-    for path in sorted(WORKFLOWS.glob("*.yml")):
+    for path in workflow_files():
         for job in workflow(path.name)["jobs"].values():
             default = job.get("defaults", {}).get("run", {}).get("working-directory")
             for candidate in job["steps"]:
                 yield candidate, candidate.get("working-directory", default)
+
+
+def test_workflow_system_python_scripts_have_python_312_targets() -> None:
+    script_command = re.compile(
+        r"""^[ \t]*python3[ \t]+(?P<quote>["']?)(?P<script>[\w./-]+\.py)(?P=quote)"""
+        r"(?=[ \t;|&<>]|$)",
+        re.MULTILINE,
+    )
+    settings = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    targets: dict[str, str] = settings["tool"]["ruff"]["per-file-target-version"]
+    scripts = {
+        (Path(directory or ".") / match["script"]).as_posix()
+        for candidate, directory in workflow_steps()
+        for match in script_command.finditer(candidate.get("run", ""))
+    }
+    wrong_targets = sorted(script for script in scripts if targets.get(script) != "py312")
+    missing_paths = sorted(path for path in targets if not (ROOT / path).is_file())
+
+    assert (wrong_targets, missing_paths) == ([], []), (
+        f"Scripts missing a py312 target: {wrong_targets}; "
+        f"nonexistent target paths: {missing_paths}"
+    )
 
 
 def npm_scripts_run_by_workflows() -> list[str]:

@@ -5,6 +5,7 @@ import shutil
 import subprocess
 from collections.abc import Sequence
 from pathlib import Path
+from unittest.mock import Mock
 
 import psutil
 import pytest
@@ -312,6 +313,21 @@ def test_changed_coverage_requires_a_test_selection(capsys: pytest.CaptureFixtur
 
     assert stopped.value.code == 2
     assert "--changed-coverage requires pytest arguments after --" in capsys.readouterr().err
+
+
+def test_changed_coverage_refuses_a_git_option_as_a_base(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    command = Mock(side_effect=ValueError("Unexpected subprocess call"))
+    monkeypatch.setattr(check, "run_command", command)
+
+    result = check.main(
+        ["--changed-coverage", "--base=--output=x", "--", "-n", "0", "tests/test_quality_gate.py"]
+    )
+
+    assert result == 2
+    assert "The base must be a Git ref" in capsys.readouterr().err
+    command.assert_not_called()
 
 
 def git_for_coverage(root: Path, *args: str) -> None:
