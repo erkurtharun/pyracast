@@ -146,6 +146,7 @@ python=$(uv python find 3.15.2)
 upgrade() {
   sudo "$python" - "$sandbox/postgres" "$built" "$root/deploy/bootstrap.sql" "$temporary" "$1" <<'PY'
 import json
+import subprocess
 import sys
 from pathlib import Path
 
@@ -154,13 +155,18 @@ from deploy.postgres_upgrade import stage_cluster
 postgres_root, image, bootstrap, directory, archive = sys.argv[1:]
 directory = Path(directory)
 counts = json.loads((directory / "counts.json").read_text(encoding="utf-8"))
-stage_cluster(Path(postgres_root), image, Path(bootstrap), directory / archive, counts)
+try:
+    stage_cluster(Path(postgres_root), image, Path(bootstrap), directory / archive, counts)
+except subprocess.CalledProcessError as error:
+    if archive != "truncated.dump" or "pg_restore" not in error.cmd:
+        raise
+    print("PostgreSQL 19 rejected the truncated archive during restore.")
+else:
+    if archive == "truncated.dump":
+        raise AssertionError("A truncated source archive must not publish PostgreSQL 19")
 PY
 }
-if upgrade truncated.dump; then
-  echo 'A truncated source archive must not publish a PostgreSQL 19 directory.' >&2
-  exit 1
-fi
+upgrade truncated.dump
 sudo test ! -e "$sandbox/postgres/19"
 [[ $(source_data_digest) == "$source_data_before_failure" ]]
 start_old
