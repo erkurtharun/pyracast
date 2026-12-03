@@ -319,7 +319,7 @@ def test_arrivals_counts_checks_and_horizon_recovery(
 def test_arrivals_summary_reads_only_four_queries(monkeypatch: pytest.MonkeyPatch) -> None:
     from django.test.utils import CaptureQueriesContext
 
-    from pyracast.method_forecasts.arrivals import arrivals
+    from pyracast.orchestration.forecast_arrivals import arrivals
 
     _, plant = neutral_plant(monkeypatch)
     plant = type(plant).objects.select_related("region").get(pk=plant.pk)
@@ -331,8 +331,8 @@ def test_arrivals_summary_reads_only_four_queries(monkeypatch: pytest.MonkeyPatc
 
 
 def test_arrivals_horizon_buckets_are_disjoint(monkeypatch: pytest.MonkeyPatch) -> None:
-    from pyracast.method_forecasts.arrivals import arrivals
     from pyracast.method_forecasts.models import MethodCheck, MethodSlotJob
+    from pyracast.orchestration.forecast_arrivals import arrivals
 
     _, plant = neutral_plant(monkeypatch)
     plant = type(plant).objects.select_related("region").get(pk=plant.pk)

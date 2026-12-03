@@ -3,7 +3,7 @@ from datetime import UTC, datetime
 import pytest
 
 from pyracast.forecast_method.contract import Member
-from pyracast.method_forecasts.arrivals import _rung
+from pyracast.orchestration.forecast_arrivals import _rung
 
 
 @pytest.mark.parametrize(

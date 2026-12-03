@@ -251,6 +251,9 @@ def test_pure_modules_import_no_framework() -> None:
 
 def test_shadow_assembly_and_gate_use_only_pure_dependencies() -> None:
     modules = dict(_modules())
+    assert {target.split(".")[0] for target, _ in _imports(modules["update_clock"])} <= (
+        stdlib_module_names
+    )
     for name in ("method_forecasts.assemble", "method_forecasts.gate"):
         assert name in modules
         assert {target.split(".")[0] for target, _ in _imports(modules[name])} <= {
@@ -261,6 +264,7 @@ def test_shadow_assembly_and_gate_use_only_pure_dependencies() -> None:
         assert all(
             target.startswith("forecast_method.")
             or (name == "method_forecasts.assemble" and target == "method_forecasts.gate")
+            or (name == "method_forecasts.gate" and target == "update_clock")
             for target, _ in _internal(modules[name], set(modules))
         )
 
