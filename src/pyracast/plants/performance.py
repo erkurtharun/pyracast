@@ -12,12 +12,7 @@ from pyracast.accounts.authorization import tenant_membership
 from pyracast.db import read_snapshot
 from pyracast.errors import UNKNOWN_FORECAST_TIME
 from pyracast.forecasts.faults import CALCULATION_FAULTS, log_fault, stored_data
-from pyracast.forecasts.selection import (
-    automatic_selection,
-    day_total,
-    timed_selection,
-    update_times,
-)
+from pyracast.forecasts.selection import day_total, update_times
 from pyracast.plants.compared_hours import (
     ComparedHour,
     compared_hours,
@@ -25,6 +20,7 @@ from pyracast.plants.compared_hours import (
     hourly_accuracy,
 )
 from pyracast.plants.day_reason import DayReason
+from pyracast.plants.issue_choice import choose
 from pyracast.plants.issued_forecasts import (
     comparison_issues_by_id,
     issue_options,
@@ -139,10 +135,14 @@ def _forecast_figures(
         raise ValidationError({"forecast_time": [UNKNOWN_FORECAST_TIME]})
     selected: dict[date, int] = {}
     for day, options in available.items():
-        selection = (
-            timed_selection(options, forecast_time, zone)
-            if forecast_time is not None
-            else automatic_selection(options, production_mwh=None)
+        selection = choose(
+            options,
+            day="past",
+            mode="auto",
+            forecast_id=None,
+            production_mwh=None,
+            at=forecast_time,
+            zone=zone,
         )
         if selection.forecast_id is not None:
             selected[day] = selection.forecast_id

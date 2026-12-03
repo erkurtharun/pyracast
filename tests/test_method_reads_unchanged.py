@@ -167,6 +167,7 @@ def _unexpected_forecast_reads(relative: Path, source: str) -> set[str]:
         "plants/performance.py": {
             "MethodIssue",
             "MethodIssueOrigin",
+            "issue_choice",
             "issued_forecasts",
             "comparison_issues_by_id",
             "issue_options",
