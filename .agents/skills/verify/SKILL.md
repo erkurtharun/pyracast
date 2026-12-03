@@ -17,8 +17,9 @@ imports the resulting wheel outside the checkout. Settings belong in
 `pyproject.toml`, not duplicated command-line policies.
 
 During iteration, run affected tests first. Use the full suite for coverage
-claims; a targeted run can use `--no-cov` without changing shared configuration.
-Inspect `pytest -ra` skip reasons and report unrun checks accurately.
+claims and run long verification in CI as described in `AGENTS.md`. A targeted
+run can use `--no-cov` without changing shared configuration. Inspect `pytest -ra`
+skip reasons and report unrun checks accurately.
 
 Choose evidence at the changed boundary:
 
