@@ -46,9 +46,6 @@ for (const language of ["en", "tr"] as const) {
                 12,
             ]);
             await page.goto(`${plantPath}/forecast/?date=${retrospectiveDate}`);
-            await page
-                .getByLabel(tr ? "Aralık" : "Interval", { exact: true })
-                .selectOption("30");
             const button = page.getByRole("button", {
                 name: tr ? "CSV indir" : "Download CSV",
                 exact: true,
@@ -59,10 +56,10 @@ for (const language of ["en", "tr"] as const) {
                     : "No forecast data for this day.",
                 { exact: true },
             );
-            const halfHourly = page.getByRole("table", {
-                name: tr ? "Yarım saatlik değerler" : "Half-hourly values",
+            const hourly = page.getByRole("table", {
+                name: tr ? "Saatlik değerler" : "Hourly values",
             });
-            await expect(halfHourly.or(empty)).toBeVisible();
+            await expect(hourly.or(empty)).toBeVisible();
             expect(
                 await button.count(),
                 "The loaded past day must offer the estimate CSV",
@@ -72,7 +69,7 @@ for (const language of ["en", "tr"] as const) {
                     name: tr ? "Tüm günü göster" : "Show full day",
                 })
                 .check();
-            await expect(halfHourly.getByRole("row")).toHaveCount(9);
+            await expect(hourly.getByRole("row")).toHaveCount(6);
             const [file] = await Promise.all([
                 page.waitForEvent("download"),
                 button.click(),
@@ -87,22 +84,22 @@ for (const language of ["en", "tr"] as const) {
                           "Santral",
                           "Başlangıç",
                           "Bitiş",
-                          "Sonradan hesaplanan tahmin (MWh)",
+                          "Model tahmini (MWh)",
                           "Ortalama güç (MW)",
                       ]
                     : [
                           "Plant",
                           "Start",
                           "End",
-                          "Estimate calculated afterwards (MWh)",
+                          "Model forecast (MWh)",
                           "Average power (MW)",
                       ],
             );
-            expect(rows).toHaveLength(7);
-            expect(rows[1]!.slice(3)).toEqual(["5", "10"]);
-            expect(rows[3]!.slice(3)).toEqual(["", ""]);
+            expect(rows).toHaveLength(4);
+            expect(rows[1]!.slice(3)).toEqual(["10", "10"]);
+            expect(rows[2]!.slice(3)).toEqual(["", ""]);
             expect(file.suggestedFilename()).toBe(
-                `pyracast-east-array-${retrospectiveDate}-${tr ? "sonradan-hesaplanan-uretim-tahmini" : "estimate-calculated-afterwards"}.csv`,
+                `pyracast-east-array-${retrospectiveDate}-${tr ? "model-tahmini" : "model-forecast"}.csv`,
             );
         },
     );

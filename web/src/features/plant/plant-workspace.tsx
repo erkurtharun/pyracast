@@ -88,7 +88,6 @@ export function PlantWorkspace({
     const navigate = useNavigate();
     const refresh = useRefresh();
     const navigation = usePlantNavigation(scope, tab, address);
-    const [resolution, setResolution] = useState<"30" | "60">("60");
     const [savedPlant, setSavedPlant] = useState<Plant>();
     const currentPlant = latestPlant(plant, savedPlant);
     if (savedPlant && currentPlant === plant) setSavedPlant(undefined);
@@ -167,8 +166,6 @@ export function PlantWorkspace({
                                 timezone={timezone}
                                 configurationId={configuration?.id}
                                 date={forecastDate}
-                                resolution={resolution}
-                                onResolution={setResolution}
                                 forecast={address.forecast}
                                 show={navigation.show}
                                 replaceCurrent={navigation.replaceCurrent}

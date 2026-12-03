@@ -2,6 +2,7 @@ import { expect, test, type Page } from "./support/test";
 import { accessibilityViolations } from "./support/accessibility";
 import { readFile } from "node:fs/promises";
 import Papa from "papaparse";
+import { routeHourlyForecast } from "./support/forecast-series";
 import {
     accountWith,
     mockApi,
@@ -10,12 +11,12 @@ import {
 } from "./support/workspace";
 
 const start = Date.parse("2026-11-14T09:00:00Z");
-function intervals(resolution = 60) {
-    return Array.from({ length: 120 / resolution }, (_, index) => ({
-        start: new Date(start + index * resolution * 60_000).toISOString(),
-        end: new Date(start + (index + 1) * resolution * 60_000).toISOString(),
+function intervals() {
+    return Array.from({ length: 2 }, (_, index) => ({
+        start: new Date(start + index * 3_600_000).toISOString(),
+        end: new Date(start + (index + 1) * 3_600_000).toISOString(),
         mean_power_mw: 2,
-        energy_mwh: (2 * resolution) / 60,
+        energy_mwh: 2,
         quality_flags: [] as string[],
     }));
 }
@@ -40,22 +41,15 @@ async function openForecast(
             }),
         );
     }
-    await page.route("**/plants/21/forecast/**", (route) => {
+    const requests = await routeHourlyForecast(page, () => {
         if (options.unavailable)
-            return route.fulfill({
-                json: {
-                    date: "2026-11-14",
-                    timezone: region.timezone,
-                    freshness: "missing",
-                    result: null,
-                },
-            });
-        const resolution = Number(
-            new URL(route.request().url()).searchParams.get(
-                "resolution_minutes",
-            ) ?? 60,
-        );
-        const rows = intervals(resolution).map((row, index) => ({
+            return {
+                date: "2026-11-14",
+                timezone: region.timezone,
+                freshness: "missing",
+                result: null,
+            };
+        const rows = intervals().map((row, index) => ({
             ...row,
             mean_power_mw: missing
                 ? index === 0
@@ -84,45 +78,44 @@ async function openForecast(
             quality_flags: options.qualityFlags ?? [],
             intervals: rows,
         };
-        return route.fulfill({
-            json: {
-                date: "2026-11-14",
-                timezone: region.timezone,
-                freshness: "fresh",
-                issue: {
-                    slot_at: "2026-11-13T18:00:00Z",
-                    issued_at: "2026-11-13T18:10:00Z",
-                },
-                result,
-                ...(scenario
-                    ? {
-                          [`${scenario}_scenario`]: {
-                              status: "estimated",
-                              performance_ratio: 0.5,
-                              window_start: "2026-11-01",
-                              window_end: "2026-11-13",
-                              days: [],
-                              result: {
-                                  ...result,
-                                  energy_mwh: 2,
-                                  intervals: rows.map((row, index) => ({
-                                      ...row,
-                                      mean_power_mw: 1,
-                                      energy_mwh: resolution / 60,
-                                      quality_flags:
-                                          flagged && index === 1
-                                              ? ["affected_test_flag"]
-                                              : [],
-                                  })),
-                              },
-                          },
-                      }
-                    : {}),
+        return {
+            date: "2026-11-14",
+            timezone: region.timezone,
+            freshness: "fresh",
+            issue: {
+                slot_at: "2026-11-13T18:00:00Z",
+                issued_at: "2026-11-13T18:10:00Z",
             },
-        });
+            result,
+            ...(scenario
+                ? {
+                      [`${scenario}_scenario`]: {
+                          status: "estimated",
+                          performance_ratio: 0.5,
+                          window_start: "2026-11-01",
+                          window_end: "2026-11-13",
+                          days: [],
+                          result: {
+                              ...result,
+                              energy_mwh: 2,
+                              intervals: rows.map((row, index) => ({
+                                  ...row,
+                                  mean_power_mw: 1,
+                                  energy_mwh: 1,
+                                  quality_flags:
+                                      flagged && index === 1
+                                          ? ["affected_test_flag"]
+                                          : [],
+                              })),
+                          },
+                      },
+                  }
+                : {}),
+        };
     });
     await page.goto("/app/");
     await page.getByRole("button", { name: /East array/ }).click();
+    return requests;
 }
 
 const panel = (page: Page) => page.locator("section.panel");
@@ -238,11 +231,10 @@ test("an issued forecast uses its update time in the CSV filename", async ({
         "Time",
         "Forecast (MWh)",
     ]);
-    await page.getByLabel("Interval", { exact: true }).selectOption("30");
     await expect(
-        page.getByRole("table", { name: "Half-hourly values" }),
+        page.getByRole("table", { name: "Hourly values" }),
     ).toBeVisible();
-    await expect(table.getByRole("row")).toHaveCount(5);
+    await expect(table.getByRole("row")).toHaveCount(3);
     const download = page.waitForEvent("download");
     await page
         .getByRole("button", { name: "Download CSV", exact: true })
@@ -263,10 +255,8 @@ test("an issued forecast uses its update time in the CSV filename", async ({
         "Average power (MW)",
     ]);
     expect(records.data.map((row) => row["Forecast (MWh)"])).toEqual([
-        "1",
-        "1",
-        "1",
-        "1",
+        "2",
+        "2",
     ]);
     await page.screenshot({
         path: testInfo.outputPath("forecast-intervals.png"),
@@ -277,10 +267,8 @@ test("an issued forecast uses its update time in the CSV filename", async ({
 test("generation intervals show energy without redundant visible power columns", async ({
     page,
 }) => {
-    await openForecast(page);
-    await expect(page.getByLabel("Interval", { exact: true })).toHaveValue(
-        "60",
-    );
+    const requests = await openForecast(page);
+    await expect(page.getByLabel("Interval", { exact: true })).toHaveCount(0);
     await expect(page.getByText(/CSV includes all/)).toHaveCount(0);
     await expect(
         page.getByRole("checkbox", { name: "Show full day", exact: true }),
@@ -304,17 +292,6 @@ test("generation intervals show energy without redundant visible power columns",
     await expect(
         page.getByRole("img", { name: "Average power (MW)", exact: true }),
     ).toBeVisible();
-    await page.getByLabel("Interval", { exact: true }).selectOption("30");
-    const halfHourly = page.getByRole("table", { name: "Half-hourly values" });
-    await expect(halfHourly.locator(".interval-value")).toHaveText([
-        "1",
-        "1",
-        "1",
-        "1",
-    ]);
-    await expect(
-        halfHourly.getByRole("cell").filter({ hasText: "12:00–12:30" }),
-    ).toBeVisible();
     const download = page.waitForEvent("download");
     await page
         .getByRole("button", { name: "Download CSV", exact: true })
@@ -323,13 +300,16 @@ test("generation intervals show energy without redundant visible power columns",
         await readFile(await (await download).path(), "utf8"),
         { header: true, skipEmptyLines: true },
     );
-    expect(records.data).toHaveLength(4);
+    expect(records.data).toHaveLength(2);
     expect(records.data[0]).toMatchObject({
         Start: "2026-11-14T12:00:00+03:00",
-        End: "2026-11-14T12:30:00+03:00",
+        End: "2026-11-14T13:00:00+03:00",
         "Average power (MW)": "2",
-        "Forecast (MWh)": "1",
+        "Forecast (MWh)": "2",
     });
+    expect(
+        new Set(requests.map((query) => query.get("resolution_minutes"))),
+    ).toEqual(new Set(["60"]));
 });
 
 for (const scenario of ["outage"] as const) {

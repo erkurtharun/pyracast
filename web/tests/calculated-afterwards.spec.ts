@@ -12,7 +12,8 @@ import { mockApi } from "./support/workspace";
 
 const labels = {
     en: {
-        heading: "Generation estimate calculated afterwards",
+        heading: "Model forecast",
+        basis: "Calculated from the data known the day before.",
         date: "6 Nov 2026",
         total: "Daily total",
         energy: "22.00 MWh",
@@ -21,13 +22,13 @@ const labels = {
         interval: "Interval",
         time: "Forecast time",
         hourly: "Hourly values",
-        halfHourly: "Half-hourly values",
-        column: "Estimate calculated afterwards (MWh)",
+        column: "Model forecast (MWh)",
         issuedDetails:
             /Forecast data:|With outage|Closest to actual|technical details/i,
     },
     tr: {
-        heading: "Sonradan hesaplanan üretim tahmini",
+        heading: "Model tahmini",
+        basis: "Bir gün önceden bilinen verilerle hesaplandı.",
         date: "6 Kasım 2026",
         total: "Günlük toplam",
         energy: "22,00 MWh",
@@ -36,8 +37,7 @@ const labels = {
         interval: "Aralık",
         time: "Tahmin saati",
         hourly: "Saatlik değerler",
-        halfHourly: "Yarım saatlik değerler",
-        column: "Sonradan hesaplanan tahmin (MWh)",
+        column: "Model tahmini (MWh)",
         issuedDetails:
             /Tahmin verisi:|Kesinti dahil|gerçeğe en yakın|teknik bilgiler/i,
     },
@@ -52,14 +52,16 @@ for (const language of ["en", "tr"] as const) {
             page,
         }) => {
             await page.setViewportSize({ width: 390, height: 844 });
-            await mockRetrospectiveForecast(page, language, role);
+            const reads = await mockRetrospectiveForecast(page, language, role);
             await page.goto(forecastPath + retrospectiveDate);
             const panel = page.locator("section.panel");
             const heading = panel.getByRole("heading", { name: words.heading });
             await expect(heading).toBeVisible();
-            await expect(panel.locator(".section-heading .fine")).toHaveText(
+            await expect(panel.locator(".section-heading .fine")).toHaveText([
                 words.date,
-            );
+                words.basis,
+            ]);
+            const basis = panel.getByText(words.basis, { exact: true });
             await expect(panel.locator(".stat")).toContainText(words.total);
             await expect(panel.locator(".stat strong")).toHaveText(
                 words.energy,
@@ -70,8 +72,9 @@ for (const language of ["en", "tr"] as const) {
             await expect(panel.getByText(words.issuedDetails)).toHaveCount(0);
 
             const chart = panel.getByRole("img", { name: words.chart });
-            const resolution = page.getByLabel(words.interval, { exact: true });
-            await resolution.selectOption("60");
+            await expect(
+                page.getByLabel(words.interval, { exact: true }),
+            ).toHaveCount(0);
             const hourly = panel.getByRole("table", { name: words.hourly });
             await expect(
                 hourly.getByRole("columnheader", { name: words.column }),
@@ -89,9 +92,15 @@ for (const language of ["en", "tr"] as const) {
             const download = panel.getByRole("button", { name: words.file });
             for (const width of [390, 1440, 320]) {
                 await page.setViewportSize({ width, height: 844 });
+                await expect(basis).toBeVisible();
                 const headingBox = await heading.boundingBox();
+                const basisBox = await basis.boundingBox();
                 const downloadBox = await download.boundingBox();
                 expect(headingBox!.x + headingBox!.width).toBeLessThanOrEqual(
+                    width,
+                );
+                expect(basisBox!.x).toBeGreaterThanOrEqual(0);
+                expect(basisBox!.x + basisBox!.width).toBeLessThanOrEqual(
                     width,
                 );
                 expect(downloadBox!.height).toBeGreaterThanOrEqual(44);
@@ -101,13 +110,10 @@ for (const language of ["en", "tr"] as const) {
                     ),
                 ).toBe(width);
             }
-            await resolution.selectOption("30");
-            await expect(
-                panel
-                    .getByRole("table", { name: words.halfHourly })
-                    .getByRole("row"),
-            ).toHaveCount(7);
             expect(await accessibilityViolations(page)).toEqual([]);
+            expect(
+                new Set(reads.map((query) => query.get("resolution_minutes"))),
+            ).toEqual(new Set(["60"]));
         });
     }
 }
@@ -122,85 +128,6 @@ test("a complete zero estimate shows zero with no outlined generation", async ({
         .getByRole("img", { name: labels.en.chart })
         .locator(".chart-column > div");
     await expect(bar).toHaveCSS("border-top-width", "0px");
-});
-
-test("full-day half-hour estimate bars fit their columns on phones", async ({
-    page,
-}) => {
-    await page.setViewportSize({ width: 390, height: 844 });
-    await mockRetrospectiveForecast(page, "en", "viewer");
-    const start = Date.parse(`${retrospectiveDate}T00:00:00+03:00`);
-    const halfHour = 30 * 60_000;
-    const intervals = Array.from({ length: 48 }, (_, index) => {
-        const power = index >= 12 && index < 36 ? 10 : 0;
-        return {
-            start: new Date(start + index * halfHour).toISOString(),
-            end: new Date(start + (index + 1) * halfHour).toISOString(),
-            mean_power_mw: power,
-            energy_mwh: power / 2,
-        };
-    });
-    await page.route("**/plants/21/forecast/**", async (route) => {
-        if (
-            new URL(route.request().url()).searchParams.get(
-                "resolution_minutes",
-            ) !== "30"
-        ) {
-            await route.fallback();
-            return;
-        }
-        const forecast = retrospectiveForecast(retrospectiveDate, 30);
-        await route.fulfill({
-            json: {
-                ...forecast,
-                retrospective: {
-                    ...forecast.retrospective,
-                    end: new Date(
-                        start + intervals.length * halfHour,
-                    ).toISOString(),
-                    energy_mwh: 120,
-                    partial_energy_mwh: 120,
-                    intervals,
-                },
-            },
-        });
-    });
-    await page.goto(forecastPath + retrospectiveDate);
-    await page
-        .getByLabel(labels.en.interval, { exact: true })
-        .selectOption("30");
-    await page.getByRole("checkbox", { name: "Show full day" }).check();
-    const chart = page.getByRole("img", { name: labels.en.chart });
-    const bars = chart.locator(".chart-column > .positive");
-    await expect(chart.locator(".chart-column")).toHaveCount(48);
-    await expect(bars).toHaveCount(24);
-    const minimumInteriorWidth = await bars.evaluateAll((elements) =>
-        Math.min(
-            ...elements.map((bar) => {
-                const style = getComputedStyle(bar);
-                return (
-                    bar.getBoundingClientRect().width -
-                    parseFloat(style.borderLeftWidth) -
-                    parseFloat(style.borderRightWidth)
-                );
-            }),
-        ),
-    );
-    expect(minimumInteriorWidth).toBeGreaterThanOrEqual(1);
-
-    await page.setViewportSize({ width: 320, height: 844 });
-    expect(
-        await bars.evaluateAll((elements) =>
-            elements.every(
-                (bar) =>
-                    bar.getBoundingClientRect().width <=
-                    (bar.parentElement?.getBoundingClientRect().width ?? 0),
-            ),
-        ),
-    ).toBe(true);
-    expect(
-        await page.evaluate(() => document.documentElement.scrollWidth),
-    ).toBe(320);
 });
 
 test("an estimate with a missing interval shows the missing-data notice and no total", async ({

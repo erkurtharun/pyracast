@@ -107,7 +107,7 @@ test("a customer manages one plant site through the real API", async ({
         ),
     ).toEqual([]);
 
-    await page.getByLabel("Interval", { exact: true }).selectOption("60");
+    await expect(page.getByLabel("Interval", { exact: true })).toHaveCount(0);
     async function expectTableRows(date: string, name: string, rows: number) {
         const panel = page
             .locator("section.panel")
@@ -158,7 +158,7 @@ test("a customer manages one plant site through the real API", async ({
         .locator("strong");
     await expectShownTotal(dailyTotal, hourlyDaylight.energy_mwh);
     await expect(page.locator(".stat")).toHaveCount(1);
-    async function expectFullForecastCsv(fullCount: 24 | 48) {
+    async function expectFullForecastCsv() {
         const download = page.waitForEvent("download");
         await page
             .getByRole("button", { name: "Download CSV", exact: true })
@@ -171,11 +171,11 @@ test("a customer manages one plant site through the real API", async ({
             { header: true, skipEmptyLines: true },
         );
         expect(parsed.errors).toEqual([]);
-        expect(parsed.data).toHaveLength(fullCount);
+        expect(parsed.data).toHaveLength(24);
         const positive = parsed.data.filter(
             (row) => Number(row["Average power (MW)"]) > 0,
         );
-        expect(positive).toHaveLength(fullCount / 2);
+        expect(positive).toHaveLength(12);
         expect(parsed.data[0]?.["Average power (MW)"]).toBe("0");
         expect(parsed.data.at(-1)!["Average power (MW)"]).toBe("0");
         const localTime = (stamp: string) =>
@@ -191,14 +191,10 @@ test("a customer manages one plant site through the real API", async ({
         expect(localTime(positive[0]?.Start ?? "")).toBe("06:00");
         expect(localTime(positive.at(-1)?.End ?? "")).toBe("18:00");
     }
-    await expectFullForecastCsv(24);
-    await page.getByLabel("Interval", { exact: true }).selectOption("30");
-    await expectTableRows(process.env.BROWSER_DATE!, "Half-hourly values", 24);
+    await expectFullForecastCsv();
     expect((await daylightForecast(30)).energy_mwh).toBe(
         hourlyDaylight.energy_mwh,
     );
-    await expectShownTotal(dailyTotal, hourlyDaylight.energy_mwh);
-    await expectFullForecastCsv(48);
     // Outage times are entered on the plant's wall clock, whatever zone the browser runs in.
     const outageTimes = await page.evaluate(() => {
         const plantInput = (minutesAgo: number) =>
@@ -261,7 +257,7 @@ test("a customer manages one plant site through the real API", async ({
         { header: true, skipEmptyLines: true },
     );
     expect(outageCsv.errors).toEqual([]);
-    expect(outageCsv.data).toHaveLength(48);
+    expect(outageCsv.data).toHaveLength(24);
     expect(
         outageCsv.data.some(
             (row) => Number(row["Average power without outage (MW)"]) > 0,
@@ -349,17 +345,17 @@ test("a customer manages one plant site through the real API", async ({
     await expect(
         page.locator(".stat").getByText("With outage", { exact: true }),
     ).toHaveCount(0);
-    await expectFullForecastCsv(48);
+    await expectFullForecastCsv();
     await page.getByLabel("Forecast date").fill(process.env.BROWSER_TODAY!);
     await expect(page.getByText(/^Forecast data: /)).toBeVisible();
     await expect(page.getByText(/^Model: /)).toHaveCount(0);
-    await expectTableRows(process.env.BROWSER_TODAY!, "Half-hourly values", 48);
+    await expectTableRows(process.env.BROWSER_TODAY!, "Hourly values", 24);
     await expect(
         page.getByText("No forecast data for this day.", { exact: true }),
     ).toHaveCount(0);
     await expect(page.getByText("configuration_unavailable")).toHaveCount(0);
     await page.getByLabel("Forecast date").fill(process.env.BROWSER_DATE!);
-    await expectTableRows(process.env.BROWSER_DATE!, "Half-hourly values", 24);
+    await expectTableRows(process.env.BROWSER_DATE!, "Hourly values", 12);
 
     await page.getByRole("button", { name: "Production", exact: true }).click();
     await expect(page.getByLabel("EPİAŞ plant ID")).toHaveCount(0);

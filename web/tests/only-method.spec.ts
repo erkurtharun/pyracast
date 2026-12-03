@@ -94,7 +94,7 @@ test("the former calibration address opens Forecast with the selected date", asy
 test("automatic forecast and comparison reads omit source and time parameters", async ({
     page,
 }) => {
-    await mockPublishedForecast(page, "en");
+    const forecastReads = await mockPublishedForecast(page, "en");
     await page.route("**/plants/21/performance/**", (route) =>
         route.fulfill({ json: methodComparison() }),
     );
@@ -108,29 +108,27 @@ test("automatic forecast and comparison reads omit source and time parameters", 
         const url = new URL(request.url());
         if (url.pathname.startsWith("/api/")) urls.push(url);
     });
-    await page.goto(`${forecastPath}?date=${methodDate}`);
-    const interval = page.getByLabel("Interval", { exact: true });
+    await page.goto(`${forecastPath}?date=${methodDate}&resolution_minutes=30`);
     for (const date of [methodDate, "2026-11-10", "2026-11-09"]) {
         await page.getByLabel("Forecast date").fill(date);
-        for (const minutes of ["30", "60"]) {
-            await interval.selectOption(minutes);
-            await expect
-                .poll(() =>
-                    urls.some(
-                        (url) =>
-                            url.pathname.endsWith("/plants/21/forecast/") &&
-                            url.searchParams.get("date") === date &&
-                            url.searchParams.get("resolution_minutes") ===
-                                minutes,
-                    ),
-                )
-                .toBe(true);
-        }
+        await expect
+            .poll(() =>
+                urls.some(
+                    (url) =>
+                        url.pathname.endsWith("/plants/21/forecast/") &&
+                        url.searchParams.get("date") === date &&
+                        url.searchParams.get("resolution_minutes") === "60",
+                ),
+            )
+            .toBe(true);
     }
     await page.goto(`${forecastPath}?date=${methodDate}&view=irradiance`);
     await expect(
         page.locator("section.panel h2, section.panel .empty"),
     ).toBeVisible();
+    expect(
+        new Set(forecastReads.map((query) => query.get("resolution_minutes"))),
+    ).toEqual(new Set(["60"]));
     await page.goto(comparisonPath);
     await expect(page.getByRole("table")).toBeVisible();
     const range = page.waitForRequest(
@@ -272,23 +270,23 @@ for (const language of ["en", "tr"] as const) {
             await expect(time).toBeVisible();
             const fields = page.locator(".field");
             const dateBox = await fields.filter({ has: date }).boundingBox();
-            const intervalBox = await fields
-                .filter({ has: page.getByLabel(workspace.resolution) })
-                .boundingBox();
             const timeBox = await fields.filter({ has: time }).boundingBox();
-            if (!dateBox || !intervalBox || !timeBox) {
+            if (!dateBox || !timeBox) {
                 throw new Error("Expected visible forecast fields");
             }
-            expect(Math.abs(dateBox.y - intervalBox.y)).toBeLessThanOrEqual(1);
+            await expect(
+                page.getByLabel("Interval", { exact: true }),
+            ).toHaveCount(0);
+            await expect(
+                page.getByLabel("Aralık", { exact: true }),
+            ).toHaveCount(0);
             expect(dateBox.x).toBeGreaterThanOrEqual(0);
-            expect(intervalBox.x).toBeGreaterThan(dateBox.x + dateBox.width);
             expect(dateBox.x + dateBox.width).toBeLessThanOrEqual(390);
-            expect(intervalBox.x + intervalBox.width).toBeLessThanOrEqual(390);
+            expect(Math.abs(dateBox.width - timeBox.width)).toBeLessThanOrEqual(
+                1,
+            );
             expect(timeBox.y).toBeGreaterThanOrEqual(
-                Math.max(
-                    dateBox.y + dateBox.height,
-                    intervalBox.y + intervalBox.height,
-                ),
+                dateBox.y + dateBox.height,
             );
             expect
                 .soft(await page.getByRole("radio").count(), "data options")

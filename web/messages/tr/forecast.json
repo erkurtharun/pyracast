@@ -2,8 +2,9 @@
     "Forecast": {
         "no_forecast_for_this_day_yet": "Bu gün için tahmin verisi yok.",
         "electrical_generation": "Üretim tahmini",
-        "calculated_afterwards": "Sonradan hesaplanan üretim tahmini",
-        "calculated_afterwards_file": "sonradan-hesaplanan-uretim-tahmini",
+        "model_forecast": "Model tahmini",
+        "model_forecast_basis": "Bir gün önceden bilinen verilerle hesaplandı.",
+        "model_forecast_file": "model-tahmini",
         "download_csv": "CSV indir",
         "generation_file": "uretim",
         "outage_impact_is_unknown_for_some_intervals": "Kesintinin üretime etkisi bilinmiyor.",
@@ -16,7 +17,6 @@
         "power_across_the_day": "Ortalama güç (MW)",
         "normal_capacity": "Kesinti olmadan",
         "hourly_values": "Saatlik değerler",
-        "half_hourly_values": "Yarım saatlik değerler",
         "with_outages_title": "Kesinti dahil",
         "scenario_tooltip": "{time} · Kesinti olmadan: {normal} {unit} · Kesinti dahil: {affected} {unit}",
         "interval_tooltip": "{time}: {value} {unit}",
@@ -27,7 +27,7 @@
         }
     },
     "ForecastIntervals": {
-        "calculated_afterwards": "Sonradan hesaplanan tahmin",
+        "model_forecast": "Model tahmini",
         "data_unavailable": "Değer yok.",
         "_average_power_unavailable": " Ortalama güç: değer yok.",
         "time_interval": "Saat",

@@ -366,15 +366,9 @@ const answeredWorkspaceRead = (page: Page) =>
         )
         .then((response) => response.finished());
 
-async function chooseHalfHours(page: Page) {
-    await page.getByLabel("Interval", { exact: true }).selectOption("30");
-}
-
 async function expectForecastInPage(page: Page) {
     await page.getByRole("button", { name: "Forecast", exact: true }).click();
-    await expect(page.getByLabel("Interval", { exact: true })).toHaveValue(
-        "30",
-    );
+    await expect(page.getByLabel("Forecast date")).toBeVisible();
     expect(await marked(page)).toBe(true);
 }
 
@@ -386,7 +380,6 @@ test("a resolution whose save was answered while its follow-up reads run asks no
     await serveOutageWrites(page, answers(), [activeOutage]);
     const reads = await holdWorkspaceReads(page);
     await openPlant(page);
-    await chooseHalfHours(page);
     await page.getByRole("button", { name: "Outages", exact: true }).click();
     await page.getByRole("button", { name: "End outage", exact: true }).click();
     await page.getByLabel("End", { exact: true }).fill("2026-11-10T13:00");
@@ -415,7 +408,6 @@ test("plant settings whose save was answered while their follow-up reads run ask
     );
     const reads = await holdWorkspaceReads(page);
     await openPlant(page);
-    await chooseHalfHours(page);
     await page.getByRole("button", { name: "Settings", exact: true }).click();
     await page.getByLabel("Plant name").fill("New name");
     await markDocument(page);
@@ -694,7 +686,6 @@ test("a resolution form shown again while the reads after its answered save run 
     const refuse = await refuseOutageList(page);
     const reads = await holdWorkspaceReads(page);
     await openPlant(page);
-    await chooseHalfHours(page);
     await page.getByRole("button", { name: "Outages", exact: true }).click();
     await enterResolution(page);
     await markDocument(page);
@@ -779,7 +770,7 @@ test("a resolution whose save is unanswered loads another plant tab as a new doc
     );
     await expectReloaded(page);
     await expect(page).toHaveURL(/\/forecast\//);
-    await expect(page.getByLabel("Interval", { exact: true })).toBeVisible();
+    await expect(page.getByLabel("Forecast date")).toBeVisible();
 });
 
 test("a password change the server confirmed asks nothing while the session is read again", async ({

@@ -53,9 +53,7 @@ test("labelled controls are reachable by their visible labels", async ({
     await expect(
         page.getByLabel("Forecast date", { exact: true }),
     ).toHaveAttribute("type", "date");
-    await expect(page.getByLabel("Interval", { exact: true })).toHaveValue(
-        "60",
-    );
+    await expect(page.getByLabel("Interval", { exact: true })).toHaveCount(0);
     await scan(page, ".forecast-controls");
     await page.getByRole("button", { name: "Production", exact: true }).click();
     await expect(page.getByLabel("Day", { exact: true })).toHaveAttribute(

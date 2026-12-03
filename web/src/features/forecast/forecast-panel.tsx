@@ -11,12 +11,7 @@ import {
 import { ForecastChart } from "./panel/forecast-chart";
 import { ForecastHeading, ForecastSummary } from "./panel/forecast-summary";
 import { RetrospectiveSummary } from "./panel/retrospective-summary";
-import {
-    chartIntervals,
-    hourly,
-    scenarioIntervals,
-    shownDay,
-} from "./panel/model";
+import { chartIntervals, scenarioIntervals, shownDay } from "./panel/model";
 
 export function ForecastPanel({ forecast }: { forecast: Forecast }) {
     const t = useTranslations("Forecast");
@@ -78,14 +73,10 @@ export function ForecastPanel({ forecast }: { forecast: Forecast }) {
                         scenarioLabel={scenario ? scenarioLabel : undefined}
                         valueLabel={
                             day.kind === "retrospective"
-                                ? intervalText("calculated_afterwards")
+                                ? intervalText("model_forecast")
                                 : undefined
                         }
-                        label={
-                            hourly(figure, intervals)
-                                ? t("hourly_values")
-                                : t("half_hourly_values")
-                        }
+                        label={t("hourly_values")}
                         formatTime={time}
                     />
                 </>

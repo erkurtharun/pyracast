@@ -207,11 +207,9 @@ test("a publication that reuses the chosen id at another time returns to Automat
     await expect(page).toHaveURL(/date=2026-11-14$/);
     await expect(dataLine).toHaveText(methodDataLine);
     expect((await automatic).status()).toBe(200);
-    const resolution = forecastRead(page);
-    await page.getByLabel("Interval").selectOption("30");
-    const refreshed = new URL((await resolution).url());
-    expect(refreshed.searchParams.get("resolution_minutes")).toBe("30");
-    expect(refreshed.searchParams.has("forecast_id")).toBe(false);
+    const next = new URL((await pollOnce(page)).url());
+    expect(next.searchParams.get("resolution_minutes")).toBe("60");
+    expect(next.searchParams.has("forecast_id")).toBe(false);
     await expect(dataLine).toHaveText(methodDataLine);
     await expect(times).toHaveValue("");
     expect(await display.jsonValue()).toEqual({
@@ -242,10 +240,9 @@ test("a time chosen today that is refused after midnight shows the automatic for
         .poll(() => new URL(page.url()).searchParams.has("forecast"))
         .toBe(false);
     await expect(controls.locator(".tag")).toHaveCount(0);
-    const resolution = forecastRead(page);
-    await page.getByLabel("Interval").selectOption("30");
-    const refreshed = new URL((await resolution).url());
-    expect(refreshed.searchParams.has("forecast_id")).toBe(false);
+    const next = new URL((await pollOnce(page)).url());
+    expect(next.searchParams.get("resolution_minutes")).toBe("60");
+    expect(next.searchParams.has("forecast_id")).toBe(false);
     await expect(times).toHaveCount(0);
     await expect(panel).not.toContainText("237.77");
     await expect(

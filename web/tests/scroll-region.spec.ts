@@ -19,9 +19,9 @@ async function openForecast(page: Page, width: number) {
                     intervals: [
                         {
                             start: "2026-11-11T07:00:00Z",
-                            end: "2026-11-11T07:30:00Z",
+                            end: "2026-11-11T08:00:00Z",
                             mean_power_mw: 0.5,
-                            energy_mwh: 0.25,
+                            energy_mwh: 0.5,
                         },
                     ],
                 },
@@ -45,7 +45,7 @@ test("wide content supports keyboard scrolling and adapts to viewport width", as
         table.style.minWidth = "700px";
     });
     await expect(scroll).toHaveAttribute("role", "region");
-    await expect(scroll).toHaveAccessibleName("Half-hourly values");
+    await expect(scroll).toHaveAccessibleName("Hourly values");
     await expect(scroll).toHaveAttribute("tabindex", "0");
     await summary.focus();
     await page.keyboard.press("Tab");
@@ -60,12 +60,12 @@ test("wide content supports keyboard scrolling and adapts to viewport width", as
     await expect(scroll).not.toHaveAttribute("role");
     await expect(scroll).not.toHaveAttribute("aria-label");
     await expect(details.getByRole("table")).toHaveAccessibleName(
-        "Half-hourly values",
+        "Hourly values",
     );
 
     await page.setViewportSize({ width: 390, height: 900 });
     await expect(scroll).toHaveAttribute("tabindex", "0");
-    await expect(scroll).toHaveAccessibleName("Half-hourly values");
+    await expect(scroll).toHaveAccessibleName("Hourly values");
 });
 
 test("scroll regions follow table content width and closed details reopening", async ({
@@ -81,17 +81,17 @@ test("scroll regions follow table content width and closed details reopening", a
         table.style.minWidth = `${minimumWidth}px`;
     }, width + 200);
     await expect(scroll).toHaveAttribute("tabindex", "0");
-    await expect(scroll).toHaveAccessibleName("Half-hourly values");
+    await expect(scroll).toHaveAccessibleName("Hourly values");
     expect(await scroll.evaluate((element) => element.clientWidth)).toBe(width);
 
     await summary.click();
     await expect(scroll).toBeHidden();
     await expect(
-        page.getByRole("region", { name: "Half-hourly values" }),
+        page.getByRole("region", { name: "Hourly values" }),
     ).toHaveCount(0);
     await summary.click();
     await expect(scroll).toHaveAttribute("tabindex", "0");
-    await expect(scroll).toHaveAccessibleName("Half-hourly values");
+    await expect(scroll).toHaveAccessibleName("Hourly values");
     await scroll.locator("table").evaluate((table) => {
         table.style.removeProperty("min-width");
     });
