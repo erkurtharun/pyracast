@@ -23,13 +23,15 @@ export function ComparisonDate({
     day,
     timezone,
     compact = false,
+    provisional = false,
 }: {
     day: Pick<
         components["schemas"]["PerformanceDay"],
-        "date" | "issue" | "provisional_production" | "forecast_slot_at"
+        "date" | "issue" | "forecast_slot_at"
     >;
     timezone: string;
     compact?: boolean;
+    provisional?: boolean;
 }) {
     const t = useTranslations("ForecastPerformance");
     const locale = useLocale();
@@ -47,7 +49,7 @@ export function ComparisonDate({
     return (
         <>
             <time dateTime={day.date}>{date}</time>
-            {day.provisional_production && (
+            {provisional && (
                 <div className="fine">{t("provisional_production")}</div>
             )}
             {slot && (

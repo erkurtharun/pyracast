@@ -4,9 +4,8 @@ A workspace administrator or viewer presses a download button on a plant screen.
 
 ## Entry points
 
-- `web/src/ui/csv-download.tsx` `CsvDownload`: the only button; its click handler calls the export builder it was given (`build`, one per export in `web/src/lib/exports.ts`), resolves the column names and words of the file in the reader's language (`readable` in `web/src/lib/csv.ts`, with `CsvFile.*`, the `Enums` labels and `ForecastPerformance.reasons`) and encodes the result with `csvDocument`. No other CSV download exists in `web/src`. The plant that names every export comes from `ui/export-plant.tsx` (`ExportPlant`, provided by `PlantWorkspace`).
+- `CsvDownload` in `web/src/ui/csv-download.tsx` calls the screen's builder in `web/src/lib/exports.ts`, localizes the headers and values with `readable` in `web/src/lib/csv.ts` and encodes the file with `csvDocument`. `PlantWorkspace` supplies the plant through `ExportPlant`.
 - Forecast tab: `ForecastSummary` calls `forecastExport` for issued figures and their outage scenario, when available. `RetrospectiveSummary` calls `retrospectiveExport` for a stored estimate. Both use “Download CSV.”
-- In Production > Comparison, `ComparisonExport` offers daily and hourly CSV files for the applied range and forecast time. Its Excel download puts both series in one workbook. See [forecast-performance](forecast-performance.md).
 - Production tab, Actuals view: `features/production/production-history.tsx` `ProductionHistory` -> `productionExport`, shown once the day has loaded.
 - Outages tab: `features/plant/outages.tsx` `Outages` -> `outagesExport`. Settings tab, Technical details view: `features/plant/workspace/settings-section.tsx` -> `plantExport`, always rendered below the configuration.
 - Actors: workspace administrator and viewer alike. No button is gated by `useCanManageWorkspace`.
@@ -49,7 +48,7 @@ sequenceDiagram
 
 ## Authorization
 
-- None in this flow. Each screen shows data fetched through tenant-scoped, authenticated endpoints owned by other flows (`forecast-view`, `forecast-performance`, `production-history`, `outage-management`, and `plant-portfolio` for the plant record); the CSV is a client-side copy of what the user may already see.
+- Each screen exports data fetched through the tenant-scoped, authenticated reads in `forecast-view`, `production-history`, `outage-management` and `plant-portfolio`.
 - No server-side check or audit entry exists for the export itself.
 - Every export is an explicit column list in `lib/exports.ts`: response metadata, provenance, snapshot ids and provider data are not exported.
 
@@ -57,30 +56,26 @@ sequenceDiagram
 
 | Condition | Result |
 | --- | --- |
-| Forecast, performance, production, or outages loading, or its first load failed | Button not rendered; a status line or error notice shows instead |
+| Forecast, production or outages loading, or first load failed | The screen shows the loading status or error until figures are available |
 | A later refresh of the same query fails | Previous data kept with a "Could not refresh" alert; the button stays and exports that data |
 | No issued forecast or stored estimate for the day | Forecast panel shows the empty state with no button |
 | A list reloads after a save or a stale edit (outages), a save (production) | Button disabled and labelled "Working…" until the reload ends |
 | No rows | Header line only, no fabricated row |
-| No listed hours in the Comparison answer | Hourly download is hidden |
 | Exception in a builder, `csvDocument` or Blob creation | Uncaught error in the synchronous click handler: no message, no file |
 | The dates and kind leave no room for the plant in the 150 characters | `plantFilename` throws (uncaught, no file) instead of cutting the kind |
 
 ## Rules and invariants
 
-- Forecast exports the figure shown on the day view. Comparison exports the selected figures, including stored historical estimates for eligible dates. Missing values occupy empty cells.
+- Forecast exports the figure shown on the day view. Missing values occupy empty cells.
 
-- Each builder lists its columns once (`table` in `lib/exports.ts`), one row per record. Header names are the screens' column names with their unit, in the language of the screen at download (`CsvFile.columns`); yes/no cells read Yes / No (Evet / Hayır); states and kinds use the screen labels. Numbers keep a dot and no unit; times are `plantTimestamp` values, ISO 8601 with a UTC offset, on the plant's wall clock except the hourly Comparison file, which uses the answer's production time zone. No file has `plant_id`, an id column or a `timezone` column; every file but production starts with "Plant"; only the technical details file has "Time zone".
-- `plantFilename` creates `pyracast-{plant-slug}-{dates}-{kind}.csv`. It shortens the ASCII plant slug to fit 150 characters before `.csv` and uses `plant` when the name has no ASCII letter or digit. `Forecast.generation_file` supplies the issued forecast kind and `Forecast.model_forecast_file` supplies the estimate kind. Only issued forecast files append the shown update time after the date in plant-local ISO basic form (`{date}-20261110T1700-{kind}`). `ForecastPerformance.file` and `ForecastPerformance.hourly_file` supply Comparison kinds. `CsvFile.files` supplies the production, outage and technical details kinds.
+- Each builder defines its columns once and emits one row per record. Headers use the screen's language and name the unit. States and kinds use their screen labels. Numbers use a decimal point. Timestamps use the plant's local time in ISO 8601 with a UTC offset. Forecast, outage and technical details files identify the plant in the first column. The technical details file also names its time zone.
+- `plantFilename` creates `pyracast-{plant-slug}-{dates}-{kind}.csv`. It shortens the ASCII plant slug to fit 150 characters before `.csv` and uses `plant` when the name has no ASCII letter or digit. `Forecast.generation_file` supplies the issued forecast kind and `Forecast.model_forecast_file` supplies the estimate kind. Issued forecast filenames include the shown update time in plant-local ISO basic form (`{date}-20261110T1700-{kind}`). `ProductionHistory.file` supplies the production kind. `CsvFile.files` supplies the outage and technical details kinds.
 - Numbers are written bare (`fileNumber` in `lib/format`, `String(value)`), so precision and negative values survive; a non-finite number is empty. `null` becomes an empty unquoted cell. Strings are always double-quoted with doubled inner quotes.
 - Formula neutralisation applies only to text. Leading apostrophes are set aside first; if the first character of the rest after any white space, control or format characters is `=`, `+`, `-` or `@` and the rest is not a plain signed number such as `-1.5`, the cell gets a leading apostrophe (`'+meter` is written `''+meter`). So the import removes exactly the one the download added (`unguarded`).
 - The file starts with a UTF-8 BOM, uses CRLF line ends and ends with CRLF. The object URL is revoked after one second.
 - Forecast CSV uses the full list of loaded intervals and omits synthetic `missing_source_interval` gap rows. The columns are Plant, Start, End, Forecast (MWh), and Average power (MW). For a forecast with an outage scenario, its value columns are Without outage (MWh), With outage (MWh), Average power without outage (MW), and Average power with outage (MW).
 - A CSV for a past day's model forecast contains Plant, Start, End, Model forecast (MWh), and Average power (MW). The Turkish energy header is “Model tahmini (MWh).” The file contains every loaded hourly interval, including rows with missing values. The name is `pyracast-{plant}-{date}-model-forecast.csv` in English and `pyracast-{plant}-{date}-model-tahmini.csv` in Turkish.
 - Production CSV has one row per interval with an effective value (`history.intervals`, not the cropped table): Start, End, "Actual (MWh)", Status, Source; it is the import format. Status is the saved status with the screen's label (the entered value's own status, a provider value's own status from `provider_originals[].quality`, "Different statuses" for an hour whose half hours differ): a row saved as Normal reads Normal also while a recorded outage covers it, although the screen shows the outage's status. Source is the saved source text of an entered value and the provider kind's label (UEVM, Real-time (EPİAŞ)) of a provider value.
-- Daily Comparison CSV has one row per requested day. The columns are Plant, Date, Status, Reason, Actual (MWh), Forecast (MWh), Forecast time, Forecast − actual (MWh), and Provisional production. Forecast time is the scored `issue.slot_at` on the plant's clock for a matched issued day and is empty otherwise. Reason is filled for a day that was not compared.
-- Hourly Comparison CSV has one row per listed hour across the range, in the answer's order. The columns are Plant, Start, End, Actual (MWh), Forecast (MWh), Forecast − actual (MWh), Forecast time, and Provisional production. Start, End and Forecast time all use the answer's production time zone (`performance.timezone`), so the three timestamps share one clock and carry their UTC offsets. Missing figures have empty cells, and Provisional production is empty when the actual is missing. The kind is `hourly-comparison` / `saatlik-karsilastirma`.
-- Comparison adds `automatic` or `otomatik` after the end date in Automatic. A chosen time adds a clock suffix such as `T0850`.
 - Outages, one row per outage including cancelled ones: Plant, Title, Type, Status, Start, End, the three capacities still in service (MW), Notes.
 - Technical details: Plant, "Latitude (°)", "Longitude (°)", Time zone, "Panel capacity (MWp)", "Inverter capacity (MW AC)", "Grid export limit (MW)", Meter point, Mounting, "Panel tilt (°)", "Panel azimuth (°)"; no revision.
 
@@ -88,5 +83,5 @@ sequenceDiagram
 
 - `web/tests/csv.spec.ts`: encoder (BOM, CRLF, quoting, empty missing values, formula characters with plain signed numbers kept, non-finite numbers, header-only output).
 - `web/tests/exports.spec.ts`: the whole header row of every file in both languages with a data row, the plant file name helper (shortened plant, refused kind), published forecast filenames and rows, the production round trip in both languages, the technical details file (not through its button), empty list gives the header only.
-- Playwright downloads: `web/tests/workspace.spec.ts` (full safe forecast CSV, performance CSV hidden while loading and its content), `forecast-coverage.spec.ts` (outage scenario CSV and one update-time data line), `forecast-intervals.spec.ts` (forecast columns, both scenarios), `outages.spec.ts` (both scenarios, the outage export waits for the reloaded list), `epias-production.spec.ts` and `production-export.spec.ts` (production CSV, hidden or disabled while the day reloads, header-only empty day). `web/tests/exports.spec.ts` downloads both Comparison CSVs using the English and Turkish button labels.
+- Playwright downloads cover the forecast CSV in `workspace.spec.ts`, outage scenarios and forecast columns in `forecast-coverage.spec.ts` and `forecast-intervals.spec.ts`, reloading outages in `outages.spec.ts`, and production reloads and empty days in `epias-production.spec.ts` and `production-export.spec.ts`.
 - Gaps: no test of the technical details CSV button, exception handling or very large exports.

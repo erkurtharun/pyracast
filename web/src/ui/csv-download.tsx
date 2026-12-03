@@ -7,35 +7,27 @@ import {
     type CsvExport,
     type CsvTexts,
 } from "@/lib/csv";
-import { useCodeLabel, useLabel } from "./vocabulary";
+import { useLabel } from "./vocabulary";
 
 function useCsvTexts(): CsvTexts {
     const t = useTranslations("CsvFile");
-    const performance = useTranslations("ForecastPerformance");
     const label = useLabel();
-    const reason = useCodeLabel("ForecastPerformance.reasons");
     return {
         column: (column) => t(`columns.${column}`),
-        text: (text) => {
-            if (text.kind === "word") return t(`words.${text.word}`);
-            if (text.kind === "label") return label(text.group, text.value);
-            const missing = performance(
-                "production_or_reference_data_is_unavailable",
-            );
-            return text.reason ? reason(text.reason, missing) : missing;
-        },
+        text: (text) =>
+            text.kind === "word"
+                ? t(`words.${text.word}`)
+                : label(text.group, text.value),
     };
 }
 
 export function CsvDownload({
     build,
     label,
-    onDownload,
     pending = false,
 }: {
     build: () => CsvExport;
     label?: string;
-    onDownload?: () => void;
     pending?: boolean;
 }) {
     const t = useTranslations("CsvDownload");
@@ -61,7 +53,6 @@ export function CsvDownload({
                 link.click();
                 link.remove();
                 setTimeout(() => URL.revokeObjectURL(url), 1000);
-                onDownload?.();
             }}
         >
             {pending ? common("working") : (label ?? t("download_csv"))}

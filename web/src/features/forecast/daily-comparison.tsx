@@ -101,6 +101,9 @@ export function DailyComparison({
                                         <ComparisonDate
                                             day={day}
                                             timezone={data.timezone}
+                                            provisional={
+                                                day.provisional_production
+                                            }
                                             compact
                                         />
                                     </th>

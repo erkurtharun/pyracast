@@ -925,62 +925,28 @@ fieldset {
     margin: 0;
 }
 .comparison-export {
+    position: relative;
     margin-inline-start: auto;
-}
-.comparison-export-trigger {
     min-height: 46px;
 }
-.comparison-export-trigger::after {
-    width: 7px;
-    height: 7px;
-    border-right: 1.5px solid currentColor;
-    border-bottom: 1.5px solid currentColor;
-    transform: translateY(-2px) rotate(45deg);
-    content: "";
+.comparison-export[aria-busy="true"] .comparison-export-label {
+    opacity: 0;
 }
-.comparison-export-popover {
-    width: min(240px, calc(100% - var(--space-6)));
-    max-height: calc(100% - var(--space-6));
-    padding: var(--space-1-25);
-    border: 1px solid var(--line);
-    border-radius: 12px;
-    background: var(--white);
-    color: var(--ink);
-    box-shadow: var(--shadow);
-}
-@supports (top: anchor(bottom)) {
-    .comparison-export-popover {
-        position-anchor: auto;
-        inset: calc(anchor(bottom) + var(--space-2)) anchor(right) auto auto;
-        margin: 0;
-        position-try-fallbacks: flip-block;
-    }
-}
-.comparison-export-popover:popover-open {
-    display: grid;
-    gap: var(--space-0-5);
-}
-.comparison-export-popover .button {
-    justify-content: start;
-    padding-inline: var(--space-3);
-    border-color: transparent;
-    border-radius: 8px;
-    text-align: start;
-}
-.comparison-export-popover > .fine {
-    margin: var(--space-1-25) var(--space-3) var(--space-2);
-}
-.comparison-export-progress:empty {
+.comparison-export .loading-indicator {
     position: absolute;
+    inset: 0;
+    width: 18px;
+    height: 18px;
+    margin: auto;
+    border-width: 2px;
 }
 .comparison-export-error {
     flex-basis: 100%;
     grid-column: 1 / -1;
     margin: 0;
 }
-.comparison-filters:has(.comparison-export-popover:popover-open)
-    > .comparison-export-error {
-    visibility: hidden;
+.comparison-export-error:empty {
+    position: absolute;
 }
 .comparison-custom {
     margin: var(--space-4) 0 0;
@@ -1015,7 +981,7 @@ fieldset {
     + .comparison-result-bar:not(:has(.comparison-result-time)) {
     margin-bottom: 0;
 }
-.comparison-export .button[aria-disabled="true"],
+.comparison-export[aria-disabled="true"],
 .comparison-pages .button[aria-disabled="true"] {
     opacity: 0.65;
     cursor: default;

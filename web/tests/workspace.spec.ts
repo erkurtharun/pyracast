@@ -1051,7 +1051,7 @@ test("mock contract: follows tenant pagination and keeps missing intervals visib
     const scan = await accessibilityViolations(page);
     expect(scan).toEqual([]);
 });
-test("performance hides stale CSV while a selected range is loading", async ({
+test("comparison hides the Excel download while a selected range is loading", async ({
     page,
 }) => {
     await page.clock.setFixedTime(new Date("2026-11-10T12:00:00Z"));
@@ -1100,7 +1100,7 @@ test("performance hides stale CSV while a selected range is loading", async ({
         }),
     });
     const exportButton = performance.getByRole("button", {
-        name: "Download",
+        name: "Download Excel",
         exact: true,
     });
     await expect(exportButton).toBeVisible();
@@ -1120,43 +1120,7 @@ test("performance hides stale CSV while a selected range is loading", async ({
         release();
     }
     await expect(exportButton).toBeVisible();
-    await exportButton.click();
-    const download = page.waitForEvent("download");
-    await performance
-        .getByRole("button", { name: "Download daily CSV", exact: true })
-        .click();
-    const exported = await download;
-    expect(exported.suggestedFilename()).toBe(
-        "pyracast-east-array-2026-11-01-2026-11-02-automatic-comparison.csv",
-    );
-    const parsed = Papa.parse<Record<string, string>>(
-        await readFile(await exported.path(), "utf8"),
-        { header: true, skipEmptyLines: true },
-    );
-    expect(parsed.meta.fields).toEqual([
-        "Plant",
-        "Date",
-        "Status",
-        "Reason",
-        "Actual (MWh)",
-        "Forecast (MWh)",
-        "Forecast time",
-        "Forecast − actual (MWh)",
-        "Provisional production",
-    ]);
-    expect(parsed.data).toEqual(
-        ["2026-11-01", "2026-11-02"].map((date) => ({
-            Plant: "East array",
-            Date: date,
-            Status: "Not compared",
-            Reason: "Production values are missing or not usable",
-            "Actual (MWh)": "",
-            "Forecast (MWh)": "",
-            "Forecast time": "",
-            "Forecast − actual (MWh)": "",
-            "Provisional production": "No",
-        })),
-    );
+    await expect(exportButton).toBeEnabled();
 });
 
 test("the forecast comparison shows its metrics, days not compared and the selected range", async ({
@@ -1251,29 +1215,6 @@ test("the forecast comparison shows its metrics, days not compared and the selec
             exact: true,
         }),
     ).toBeVisible();
-    await page.getByRole("button", { name: "Download", exact: true }).click();
-    const download = page.waitForEvent("download");
-    await page
-        .getByRole("button", { name: "Download daily CSV", exact: true })
-        .click();
-    const exported = Papa.parse<Record<string, string>>(
-        await readFile(await (await download).path(), "utf8"),
-        { header: true, skipEmptyLines: true },
-    ).data;
-    expect(exported).toHaveLength(2);
-    expect(exported[0]).toMatchObject({
-        Plant: "East array",
-        Date: "2026-11-01",
-        Status: "Compared",
-        "Forecast − actual (MWh)": "-1.5",
-    });
-    expect(exported[0]).not.toHaveProperty("metrics.daily_bias_mwh");
-    expect(exported[1]).toMatchObject({
-        Date: "2026-11-02",
-        Status: "Not compared",
-        Reason: "No forecast to compare for this day",
-        "Forecast − actual (MWh)": "",
-    });
 });
 
 test("recycle bin confirms deletion and restores a plant site with associated data", async ({

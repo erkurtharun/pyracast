@@ -94,10 +94,6 @@
         "excel_preparing": "Preparing Excel…",
         "excel_started": "Excel download started.",
         "excel_failed": "Excel download failed. Try again.",
-        "download": "Download",
-        "download_daily": "Download daily CSV",
-        "download_hourly": "Download hourly CSV",
-        "hourly_file": "hourly-comparison",
         "hourly_comparison": "Hourly comparison",
         "day": "Day",
         "no_hourly_day": "No hourly data for {date}."

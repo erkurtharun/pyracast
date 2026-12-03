@@ -94,10 +94,6 @@
         "excel_preparing": "Excel dosyası hazırlanıyor…",
         "excel_started": "Excel dosyası indirilmeye başladı.",
         "excel_failed": "Excel dosyası indirilemedi. Tekrar deneyin.",
-        "download": "İndir",
-        "download_daily": "Günlük CSV indir",
-        "download_hourly": "Saatlik CSV indir",
-        "hourly_file": "saatlik-karsilastirma",
         "hourly_comparison": "Saatlik karşılaştırma",
         "day": "Gün",
         "no_hourly_day": "{date} için saatlik veri yok."

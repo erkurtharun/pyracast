@@ -15,21 +15,11 @@ export function fileTexts(locale: Language = "en"): CsvTexts {
     const catalogue = messages[locale];
     const file = createTranslator({ locale, messages: catalogue.CsvFile });
     const labels = createTranslator({ locale, messages: catalogue.Enums });
-    const performance = createTranslator({
-        locale,
-        messages: catalogue.ForecastPerformance,
-    });
     return {
         column: (column) => file(`columns.${column}`),
         text: (text) =>
             text.kind === "word"
                 ? file(`words.${text.word}`)
-                : text.kind === "label"
-                  ? labels(`${text.group}.${text.value}` as never)
-                  : text.reason
-                    ? performance(`reasons.${text.reason}` as never)
-                    : performance(
-                          "production_or_reference_data_is_unavailable",
-                      ),
+                : labels(`${text.group}.${text.value}` as never),
     };
 }

@@ -285,10 +285,9 @@ test("Excel uses the shown range and chosen update time and can retry without mo
             },
         }),
     );
-    let fail = true;
-    let release = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
     let accesses = 0;
-    const failure = "Excel dosyası indirilemedi. Tekrar deneyin.";
+    const permission = "Bu santrale erişim izniniz yok.";
     const filename =
         "pyracast-east_array-2026-11-09-2026-11-11-karsilastirma.xlsx";
     const payload = Buffer.from("mock-workbook");
@@ -300,17 +299,19 @@ test("Excel uses the shown range and chosen update time and can retry without mo
         );
         expect(request.headers()["accept-language"]).toBe("tr");
         expect(request.headers()["x-session-tag"]).toBe(firstAccount.tag);
-        await release.promise;
-        if (accesses === 1)
+        if (accesses === 1) {
+            await release.promise;
             return route.fulfill({
                 contentType: "text/html",
                 body: "<p>Invalid response</p>",
             });
-        if (fail)
+        }
+        if (accesses === 2)
             return route.fulfill({
-                status: 503,
-                json: errorBody("provider_unavailable", failure),
+                status: 403,
+                json: errorBody("permission_denied", permission),
             });
+        if (accesses === 3) return route.abort("internetdisconnected");
         return route.fulfill({
             contentType:
                 "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -323,13 +324,13 @@ test("Excel uses the shown range and chosen update time and can retry without mo
     await page.goto(
         `${plantPath}/production/?view=comparison&start=2026-11-09&end=2026-11-11&time=08%3A50&day=2026-11-10`,
     );
-    const trigger = page.getByRole("button", { name: "İndir", exact: true });
-    const panel = page.getByRole("group", { name: "İndir", exact: true });
-    await trigger.press("Enter");
-    const button = panel.getByRole("button", {
+    const button = page.getByRole("button", {
         name: "Excel indir",
         exact: true,
     });
+    await expect(button).toBeVisible();
+    const result = page.locator(".comparison-result-bar");
+    const position = await result.boundingBox();
     await button.press("Enter");
     await expect(button).toBeFocused();
     await expect(button).toHaveAttribute("aria-disabled", "true");
@@ -337,28 +338,25 @@ test("Excel uses the shown range and chosen update time and can retry without mo
         page
             .getByRole("status")
             .filter({ hasText: "Excel dosyası hazırlanıyor…" }),
-    ).toBeVisible();
+    ).toHaveText("Excel dosyası hazırlanıyor…");
+    expect(await result.boundingBox()).toEqual(position);
     await button.press("Enter");
     release.resolve();
-    await expect(
-        panel.getByText("Bir sorun oluştu. Tekrar deneyin.", { exact: true }),
-    ).toBeVisible();
+    const error = page.getByRole("main").getByRole("alert");
+    await expect(error).toHaveText("Bir sorun oluştu. Tekrar deneyin.");
+    await expect(error).toBeVisible();
     expect(accesses).toBe(1);
     await expect(button).toBeFocused();
 
-    release = Promise.withResolvers<void>();
     await button.press("Enter");
-    await expect.poll(() => accesses).toBe(2);
-    await page.keyboard.press("Escape");
-    await expect(panel).toBeHidden();
-    await expect(trigger).toBeFocused();
-    release.resolve();
-    const error = page.locator(".comparison-export-error");
-    await expect(error).toHaveText(failure);
-    await expect(error).toBeVisible();
-    await expect(page.getByRole("main").getByRole("alert")).toHaveText(failure);
-    await trigger.press("Enter");
-    fail = false;
+    await expect(error).toHaveText(permission);
+    await expect(button).toBeFocused();
+    await button.press("Space");
+    await expect(error).toHaveText(
+        "Pyracast'e ulaşılamadı. Bağlantınızı kontrol edip tekrar deneyin.",
+    );
+    await expect(button).toBeFocused();
+
     const download = page.waitForEvent("download");
     await button.press("Enter");
     const file = await download;
@@ -368,9 +366,11 @@ test("Excel uses the shown range and chosen update time and can retry without mo
         page
             .getByRole("status")
             .filter({ hasText: "Excel dosyası indirilmeye başladı." }),
-    ).toBeVisible();
-    await expect(panel).toBeHidden();
-    await expect(trigger).toBeFocused();
+    ).toHaveText("Excel dosyası indirilmeye başladı.");
+    expect(await result.boundingBox()).toEqual(position);
+    await expect(error).toBeEmpty();
+    await expect(button).toBeEnabled();
+    await expect(button).toBeFocused();
 });
 
 test("available forecast days appear without empty grid rows", async ({
@@ -557,7 +557,7 @@ test("a completely unavailable comparison stays compact", async ({ page }) => {
     await expect(comparison.getByRole("table")).toHaveCount(0);
     await expect(comparison.locator(".stat")).toHaveCount(0);
     await expect(
-        comparison.getByRole("button", { name: "Download", exact: true }),
+        comparison.getByRole("button", { name: "Download Excel", exact: true }),
     ).toBeVisible();
     await expect(comparison.getByRole("listitem")).toHaveText([
         `No forecast to compare for this day: ${Array.from(
@@ -582,7 +582,7 @@ test("the comparison toolbar aligns on desktop and wraps inside a narrow phone",
     const range = page.getByLabel("Date range", { exact: true });
     const time = page.getByLabel("Forecast time", { exact: true });
     const download = page.getByRole("button", {
-        name: "Download",
+        name: "Download Excel",
         exact: true,
     });
     await expect(download).toBeVisible();
@@ -652,7 +652,10 @@ test("a long Turkish date range and its editor fit a narrow phone", async ({
     await expect(range.locator("option:checked")).toHaveText(
         "31 Ara 2025 – 30 Eyl 2026",
     );
-    const download = page.getByRole("button", { name: "İndir", exact: true });
+    const download = page.getByRole("button", {
+        name: "Excel indir",
+        exact: true,
+    });
     await expect(download).toBeVisible();
     const rangeBox = (await range.boundingBox())!;
     const downloadBox = (await download.boundingBox())!;
@@ -771,7 +774,7 @@ test("a failed refresh on return keeps the comparison until a retry loads it", a
         .getByText("Hourly comparison", { exact: true })
         .click();
     const download = page.getByRole("button", {
-        name: "Download",
+        name: "Download Excel",
         exact: true,
     });
     await expect(missing).toBeVisible();
