@@ -1,8 +1,9 @@
 import json
 from collections.abc import Callable
+from copy import deepcopy
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, Literal, cast
 
 import httpx
 
@@ -59,6 +60,20 @@ def sample() -> dict[str, Any]:
         wind_speed_10m=[1.5, 3, 4.5],
         cloud_cover=[100, 75, 50],
     )
+    return answer
+
+
+def empty_run(
+    data: dict[str, Any], *, columns: Literal["null", "absent"] = "null"
+) -> dict[str, Any]:
+    answer = deepcopy(data)
+    hourly, units = answer["hourly"], answer["hourly_units"]
+    for name in units.keys() - {"time"}:
+        units[name] = "undefined"
+        if columns == "absent":
+            hourly.pop(name)
+        else:
+            hourly[name] = [None] * len(hourly["time"])
     return answer
 
 
