@@ -45,6 +45,7 @@ sequenceDiagram
 | `plants_plantmethodfacts` | — | Fact revisions retain their historical actor reference to the anonymized account. |
 | `method_forecasts_retrospectiverequest` | — | Past-day calculation requests retain their historical actor reference to the anonymized account. |
 | `plants_publishedseries` | — | Forecast publication records retain their historical actor reference to the anonymized account. |
+| `plants_plantproductionplan`, `plants_plantproductionplanhour` | — | Production plans and hourly cost records retain their historical actor references to the anonymized account. |
 | `account_emailaddress`, `socialaccount_socialaccount`, `mfa_authenticator`, `usersessions_usersession`, `accounts_membership`, `accounts_userlanguagepreference`, `auth_user_groups`, `auth_user_user_permissions` | D | Every row of the account |
 | `django_session` | D | Sessions of the account's device rows, and unexpired sessions without a device row that are signed in as the account, hold its pending process or one of its addresses, or hold a pending provider sign-up under its first and last name (in that order) that names no other account |
 | `notifications_outboundmail` | D | Mail whose `recipient`, `from_email`, `to_email` or `deleted_email` equals one of the addresses, and mail of the invitations below |

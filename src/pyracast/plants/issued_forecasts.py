@@ -4,7 +4,8 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from typing import TYPE_CHECKING, TypedDict, cast
 
-from django.db.models import F, Q, QuerySet, Subquery, Value
+from django.contrib.postgres.expressions import ArraySubquery
+from django.db.models import F, OuterRef, Q, QuerySet, Subquery, Value
 from django.db.models.fields.json import KeyTransform
 from django.db.models.functions import Coalesce
 
@@ -19,7 +20,9 @@ from .models import (
     MethodIssue,
     MethodIssueOrigin,
     MethodIssueStatus,
+    Plant,
     PlantConfiguration,
+    PlantProductionPlan,
 )
 
 if TYPE_CHECKING:
@@ -38,6 +41,12 @@ class _IssueSummary(TypedDict):
     daylight: object
     complete: object
     energy_mwh: object
+
+
+class _PlanIssueIds(TypedDict):
+    live_issue_id: int | None
+    historical_issue_ids: list[int]
+    current_measurement_basis: str | None
 
 
 def _eligible_issues(plant_id: int, known_by: datetime) -> QuerySet[MethodIssue]:
@@ -162,6 +171,54 @@ def comparison_issues_by_id(plant_id: int, ids: Collection[int]) -> dict[int, Me
             "outage_scenarios",
         )
         .in_bulk(ids)
+    )
+
+
+def plans_with_issue_ids(
+    plant: Plant, first: date, last: date, *, known_by: datetime
+) -> tuple[WithAnnotations[PlantProductionPlan, _PlanIssueIds], ...]:
+    candidates = MethodIssue.objects.filter(
+        plant_id=OuterRef("plant_id"),
+        target_date=OuterRef("target_date"),
+        configuration__measurement_basis=OuterRef("measurement_basis"),
+        status=MethodIssueStatus.ISSUED,
+        version=ForecastSeries.OPEN_BLEND_V2,
+        mode="paid",
+        issued_at__lte=known_by,
+    )
+    live = candidates.filter(
+        origin=MethodIssueOrigin.LIVE,
+        issued_at__lte=OuterRef("decision_at"),
+        issued_at__lt=F("cutoff_at"),
+    ).order_by("-issued_at", "-slot_at", "-pk")
+    historical = candidates.filter(
+        Q(diagnostics__contains={"configuration_assumed": True})
+        | Q(diagnostics__contains={"configuration_assumed": False}),
+        origin=MethodIssueOrigin.RETROSPECTIVE,
+        slot_at__lte=OuterRef("decision_at"),
+        inputs__has_key="target_runs",
+    ).order_by("-slot_at", "-issued_at", "-pk")
+    rows = (
+        PlantProductionPlan.objects.filter(
+            plant=plant,
+            target_date__range=(first, last),
+            decision_at__lte=known_by,
+            recorded_at__lte=known_by,
+        )
+        .order_by("target_date", "-decision_at", "-pk")
+        .distinct("target_date")
+        .annotate(
+            live_issue_id=Subquery(live.values("pk")[:1]),
+            historical_issue_ids=ArraySubquery(historical.values("pk")),
+            current_measurement_basis=F("plant__current_configuration__measurement_basis"),
+        )
+    )
+    return tuple(rows)
+
+
+def plan_replay_issues(plant_id: int, ids: Collection[int]) -> QuerySet[MethodIssue]:
+    return MethodIssue.objects.filter(plant_id=plant_id, pk__in=ids).only(
+        "plant_id", "target_date", "reference_at", "inputs", "diagnostics"
     )
 
 

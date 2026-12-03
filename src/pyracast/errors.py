@@ -74,6 +74,7 @@ class ErrorCode(models.TextChoices):
     IDEMPOTENCY_KEY_REUSED = "idempotency_key_reused"
     PENDING_REQUEST_LIMIT = "pending_request_limit"
     PRODUCTION_REVISION_CHANGED = "production_revision_changed"
+    PRODUCTION_PLAN_CONFLICT = "production_plan_conflict"
     REQUEST_ALREADY_CLOSED = "request_already_closed"
     REQUEST_CONFLICT = "request_conflict"
     REVIEW_CONTEXT_CHANGED = "review_context_changed"
@@ -185,6 +186,9 @@ MESSAGES: Mapping[ErrorCode, StrPromise] = {
     ),
     ErrorCode.PRODUCTION_IMPLAUSIBLE: _(
         "Some values exceed what the plant can produce. Check the unit, then confirm to save."
+    ),
+    ErrorCode.PRODUCTION_PLAN_CONFLICT: _(
+        "A different plan or cost is already saved for this decision time."
     ),
     ErrorCode.INVITATION_UNAVAILABLE: _(
         "This invitation is no longer valid. Ask the workspace administrator for a new one."

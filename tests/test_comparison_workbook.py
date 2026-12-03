@@ -14,7 +14,7 @@ from pyracast.accounts.models import Membership, Tenant, WorkspaceRole
 from pyracast.plants.compared_hours import ComparedHour
 from pyracast.plants.comparison_workbook import comparison_workbook
 from pyracast.regions.models import Region
-from tests.support.series_reads import SeriesReads, local_day
+from tests.support.series_reads import SeriesReads, local_day, retrospective_plan_issue
 from tests.support.series_reads import series_reads_fixture as series_reads_fixture
 
 ZONE = ZoneInfo("Europe/Istanbul")
@@ -23,6 +23,117 @@ MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
 def _rows(sheet: Worksheet) -> list[tuple[Any, ...]]:
     return list(sheet.values)
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("historical", [False, True])
+def test_imported_schedule_exports_only_its_selected_comparison(
+    series_reads: SeriesReads, historical: bool
+) -> None:
+    read = series_reads
+    day = local_day(-1)
+    decision = datetime.combine(local_day(-2), time(12), ZONE)
+    start = datetime.combine(day, time(12), ZONE)
+    forecast = decision - timedelta(hours=2)
+    read.issue(-1, issued_at=forecast, slot_at=forecast, power_mw=9)
+    if historical:
+        retrospective_plan_issue(read, -1, time(8, 50), power_mw=6)
+    read.meter(-1, 8)
+    response = read.client.post(
+        read.path("production-plan"),
+        {
+            "plans": [
+                {
+                    "target_date": day.isoformat(),
+                    "decision_at": decision.isoformat(),
+                    "measurement_basis": "net_export",
+                    "source_version": "desk-1",
+                    "hours": [
+                        {
+                            "starts_at": start.isoformat(),
+                            "energy_mwh": "12",
+                            "shortfall_cost_per_mwh": "10",
+                            "surplus_cost_per_mwh": "4",
+                            "currency": "TRY",
+                        }
+                    ],
+                }
+            ]
+        },
+        content_type="application/json",
+    )
+    assert response.status_code == 200, response.content
+    response = read.client.get(
+        read.path("performance/export"),
+        {"plan_mode": "historical" if historical else "live"},
+        headers={"Accept-Language": "en"},
+    )
+    assert response.status_code == 200
+    workbook = load_workbook(BytesIO(response.content))
+    sheet = workbook["Plan simulation" if historical else "Submitted plan"]
+    [header, row] = _rows(sheet)
+    assert header[3] == ("Simulated forecast (MWh)" if historical else "Pyracast forecast (MWh)")
+    assert row[:6] == (
+        start.replace(tzinfo=None),
+        12,
+        8,
+        6 if historical else 9,
+        2 if historical else 3,
+        decision.replace(tzinfo=None),
+    )
+    assert row[-2:] == (32 if historical else 30, "TRY")
+    assert sheet["H2"].data_type == "n"
+    assert sheet.tables["PlantPlanComparison"].ref == "A1:I2"
+    if historical:
+        note = sheet["G2"].comment
+        assert note is not None
+        assert "settings approved after" in note.text
+    else:
+        assert sheet["G2"].comment is None
+
+
+@pytest.mark.django_db(transaction=True)
+def test_unpriced_plan_export_distinguishes_simulated_and_unavailable_forecasts(
+    series_reads: SeriesReads,
+) -> None:
+    read = series_reads
+    retrospective_plan_issue(read, -2, time(8, 50), power_mw=6, assumed=False)
+    days = (local_day(-2), local_day(-1))
+    plans = [
+        {
+            "target_date": day.isoformat(),
+            "decision_at": datetime.combine(day - timedelta(days=1), time(12), ZONE).isoformat(),
+            "measurement_basis": "net_export",
+            "source_version": "desk-1",
+            "hours": [
+                {"starts_at": datetime.combine(day, time(12), ZONE).isoformat(), "energy_mwh": 10}
+            ],
+        }
+        for day in days
+    ]
+    imported = read.client.post(
+        read.path("production-plan"), {"plans": plans}, content_type="application/json"
+    )
+    assert imported.status_code == 200, imported.content
+    response = read.client.get(
+        read.path("performance/export"),
+        {
+            "plan_mode": "historical",
+            "start_date": days[0].isoformat(),
+            "end_date": days[1].isoformat(),
+        },
+        headers={"Accept-Language": "en"},
+    )
+    assert response.status_code == 200, response.content
+    sheet = load_workbook(BytesIO(response.content))["Plan simulation"]
+    assert sheet.tables["PlantPlanComparison"].ref == "A1:G3"
+    assert sheet["D2"].value == 6
+    assert sheet["G2"].comment is not None
+    assert "Simulation calculated on" in sheet["G2"].comment.text
+    assert "settings approved after" not in sheet["G2"].comment.text
+    assert sheet["D3"].value is None
+    assert sheet["G3"].value is None
+    assert sheet["G3"].comment is None
 
 
 @pytest.mark.django_db(transaction=True)

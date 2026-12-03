@@ -65,6 +65,8 @@ from pyracast.plants.models import (
     PlantConfiguration,
     PlantEvent,
     PlantMethodFacts,
+    PlantProductionPlan,
+    PlantProductionPlanHour,
     PlantSubmission,
     ProductionObservation,
     PublishedSeries,
@@ -278,6 +280,8 @@ def _purge_plant(plant: Plant, budget: _Budget) -> None:
     _delete(CalibrationActivation.objects.filter(plant=plant), budget)
     _delete(CalibrationRun.objects.filter(plant=plant), budget)
     _delete_leaves_first(ProductionObservation.objects.filter(plant=plant), "supersedes", budget)
+    _delete(PlantProductionPlanHour.objects.filter(plan__plant=plant), budget)
+    _delete(PlantProductionPlan.objects.filter(plant=plant), budget)
     _purge_epias_history(plant, budget)
     _delete(PlantEvent.objects.filter(plant=plant), budget)
     _detach(

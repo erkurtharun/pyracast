@@ -596,6 +596,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/production-plan/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["tenants_regions_plants_production_plan_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/production-source/": {
         parameters: {
             query?: never;
@@ -1330,6 +1346,7 @@ export interface components {
          *     * `idempotency_key_reused` - Idempotency Key Reused
          *     * `pending_request_limit` - Pending Request Limit
          *     * `production_revision_changed` - Production Revision Changed
+         *     * `production_plan_conflict` - Production Plan Conflict
          *     * `request_already_closed` - Request Already Closed
          *     * `request_conflict` - Request Conflict
          *     * `review_context_changed` - Review Context Changed
@@ -1417,6 +1434,7 @@ export interface components {
             | "idempotency_key_reused"
             | "pending_request_limit"
             | "production_revision_changed"
+            | "production_plan_conflict"
             | "request_already_closed"
             | "request_conflict"
             | "review_context_changed"
@@ -2189,6 +2207,8 @@ export interface components {
             error_mwh: number | null;
             provisional_production: boolean;
             hours: components["schemas"]["PerformanceHour"][];
+            plan_comparison:
+                components["schemas"]["PlanComparisonDayOutput"] | null;
         };
         /**
          * @description * `forecast_not_available` - Forecast Not Available
@@ -2255,8 +2275,114 @@ export interface components {
              * @description Mean absolute error over compared daylight hours.
              */
             hourly_mae_mwh: number | null;
+            plan_comparison: components["schemas"]["PlanComparisonOutput"];
             days: components["schemas"]["PerformanceDay"][];
         };
+        PlanComparisonDayOutput: {
+            source: components["schemas"]["ProductionPlanSourceEnum"];
+            source_version: string;
+            measurement_basis: components["schemas"]["MeasurementBasisEnum"];
+            measurement_basis_matches: boolean;
+            /** Format: date-time */
+            decision_at: string;
+            /** Format: date-time */
+            forecast_slot_at: string | null;
+            /** Format: date-time */
+            forecast_issued_at: string | null;
+            /** Format: date-time */
+            forecast_calculated_at: string | null;
+            forecast_configuration_assumed: boolean | null;
+            planned_hours: number;
+            matched_hours: number;
+            /** Format: double */
+            planned_energy_mwh: number | null;
+            /** Format: double */
+            matched_actual_energy_mwh: number | null;
+            /** Format: double */
+            matched_planned_energy_mwh: number | null;
+            /** Format: double */
+            matched_forecast_energy_mwh: number | null;
+            hours: components["schemas"]["PlanComparisonHourOutput"][];
+        };
+        PlanComparisonHourOutput: {
+            /** Format: date-time */
+            start: string;
+            /** Format: date-time */
+            end: string;
+            /** Format: double */
+            planned_energy_mwh: number;
+            /** Format: double */
+            forecast_energy_mwh: number | null;
+            /** Format: double */
+            actual_energy_mwh: number | null;
+            provisional_production: boolean;
+            plan_cost: string | null;
+            pyracast_cost: string | null;
+            savings: string | null;
+            currency: string | null;
+        };
+        PlanComparisonOutput: {
+            mode: components["schemas"]["PlanComparisonOutputModeEnum"];
+            live_forecast_days: number;
+            historical_forecast_days: number;
+            historical_assumed_days: number;
+            incompatible_plan_days: number;
+            matched_hours: number;
+            planned_hours: number;
+            provisional_hours: number;
+            /** Format: double */
+            plan_absolute_error_mwh: number | null;
+            /** Format: double */
+            forecast_absolute_error_mwh: number | null;
+            /** Format: double */
+            absolute_error_reduction_mwh: number | null;
+            /** Format: double */
+            plan_hourly_mae_mwh: number | null;
+            /** Format: double */
+            forecast_hourly_mae_mwh: number | null;
+            financial_scenario: components["schemas"]["PlanFinancialScenarioOutput"];
+        };
+        /**
+         * @description * `live` - live
+         *     * `historical` - historical
+         * @enum {string}
+         */
+        PlanComparisonOutputModeEnum: "live" | "historical";
+        PlanFinancialScenarioOutput: {
+            status: components["schemas"]["PlanFinancialScenarioOutputStatusEnum"];
+            reason:
+                | (
+                      | components["schemas"]["PlanFinancialScenarioOutputReasonEnum"]
+                      | components["schemas"]["NullEnum"]
+                  )
+                | null;
+            currency: string | null;
+            matched_hours: number;
+            priced_hours: number;
+            plan_cost: string | null;
+            pyracast_cost: string | null;
+            savings: string | null;
+        };
+        /**
+         * @description * `no_matched_hours` - no_matched_hours
+         *     * `missing_costs` - missing_costs
+         *     * `mixed_currencies` - mixed_currencies
+         *     * `unsupported_basis` - unsupported_basis
+         *     * `out_of_range` - out_of_range
+         * @enum {string}
+         */
+        PlanFinancialScenarioOutputReasonEnum:
+            | "no_matched_hours"
+            | "missing_costs"
+            | "mixed_currencies"
+            | "unsupported_basis"
+            | "out_of_range";
+        /**
+         * @description * `available` - available
+         *     * `unavailable` - unavailable
+         * @enum {string}
+         */
+        PlanFinancialScenarioOutputStatusEnum: "available" | "unavailable";
         PlantConflict: {
             code: components["schemas"]["ErrorCode"];
             message: string;
@@ -2591,6 +2717,39 @@ export interface components {
             source: string;
             applied_observation_id: number | null;
         };
+        ProductionPlanBatchInput: {
+            plans: components["schemas"]["ProductionPlanInput"][];
+        };
+        ProductionPlanHourInput: {
+            /** Format: date-time */
+            starts_at: string;
+            /** Format: decimal */
+            energy_mwh: string;
+            /** Format: decimal */
+            shortfall_cost_per_mwh?: string | null;
+            /** Format: decimal */
+            surplus_cost_per_mwh?: string | null;
+            currency?: string | null;
+        };
+        ProductionPlanImportOutput: {
+            plans_recorded: number;
+            plans_enriched: number;
+            plans_unchanged: number;
+        };
+        ProductionPlanInput: {
+            /** Format: date */
+            target_date: string;
+            /** Format: date-time */
+            decision_at: string;
+            measurement_basis: components["schemas"]["MeasurementBasisEnum"];
+            source_version: string;
+            hours: components["schemas"]["ProductionPlanHourInput"][];
+        };
+        /**
+         * @description * `company` - Company plan
+         * @enum {string}
+         */
+        ProductionPlanSourceEnum: "company";
         ProductionPreviewOutput: {
             changes: components["schemas"]["ProductionChangeRow"][];
             preview: components["schemas"]["ProductionPreviewRowOutput"][];
@@ -5832,6 +5991,11 @@ export interface operations {
             query?: {
                 end_date?: string;
                 forecast_time?: string;
+                /**
+                 * @description * `live` - live
+                 *     * `historical` - historical
+                 */
+                plan_mode?: "live" | "historical";
                 start_date?: string;
             };
             header?: never;
@@ -5913,6 +6077,11 @@ export interface operations {
             query?: {
                 end_date?: string;
                 forecast_time?: string;
+                /**
+                 * @description * `live` - live
+                 *     * `historical` - historical
+                 */
+                plan_mode?: "live" | "historical";
                 start_date?: string;
             };
             header?: never;
@@ -6049,6 +6218,104 @@ export interface operations {
             };
             /** @description The addressed item or page does not exist. */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description API failure. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    tenants_regions_plants_production_plan_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                plant_id: number;
+                region_id: number;
+                tenant_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProductionPlanBatchInput"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProductionPlanImportOutput"];
+                };
+            };
+            /** @description The request input was refused. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Sign-in is required. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Access was refused. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The addressed item or page does not exist. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Send the request as JSON. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Too many requests; Retry-After gives the seconds to wait. */
+            429: {
                 headers: {
                     [name: string]: unknown;
                 };

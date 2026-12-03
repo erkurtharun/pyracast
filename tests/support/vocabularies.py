@@ -54,12 +54,15 @@ from pyracast.notifications.serializers import ReminderInput
 from pyracast.plants.approval import decide_review
 from pyracast.plants.models import (
     CalibrationRun,
+    MeasurementBasis,
     MethodIssue,
     MethodIssueStatus,
     PlantConfiguration,
     PlantEvent,
+    PlantProductionPlan,
     PlantSubmission,
     ProductionObservation,
+    ProductionPlanSource,
     PublishedSeries,
 )
 from pyracast.plants.operations import create_plant
@@ -314,6 +317,19 @@ def _plant_configuration(monkeypatch: pytest.MonkeyPatch) -> models.Model:
     return PlantConfiguration.objects.get(plant=make_plant(monkeypatch)[1])
 
 
+def _production_plan(monkeypatch: pytest.MonkeyPatch) -> models.Model:
+    system, plant = make_plant(monkeypatch)
+    return PlantProductionPlan.objects.create(
+        plant=plant,
+        target_date=NOW.date(),
+        decision_at=NOW - timedelta(days=1),
+        measurement_basis=MeasurementBasis.NET_EXPORT,
+        source=ProductionPlanSource.COMPANY,
+        source_version="schedule-1",
+        recorded_by=system.member,
+    )
+
+
 def _observation(monkeypatch: pytest.MonkeyPatch) -> models.Model:
     system, plant = make_plant(monkeypatch)
     return ProductionObservation.objects.create(
@@ -491,6 +507,8 @@ STORED_VOCABULARIES = (
     StoredVocabulary(PlantSubmission, "mounting_type", _plant_submission),
     StoredVocabulary(PlantConfiguration, "measurement_basis", _plant_configuration),
     StoredVocabulary(PlantConfiguration, "mounting_type", _plant_configuration),
+    StoredVocabulary(PlantProductionPlan, "measurement_basis", _production_plan),
+    StoredVocabulary(PlantProductionPlan, "source", _production_plan),
     StoredVocabulary(ProductionObservation, "quality", _observation),
     StoredVocabulary(CalibrationRun, "status", _calibration_run, published=False),
     StoredVocabulary(
@@ -882,6 +900,8 @@ FREE_TEXT = frozenset(
         ("metering.EpiasSnapshot", "normalization_policy"),
         ("metering.EpiasSnapshot", "content_sha256"),
         ("plants.Plant", "name"),
+        ("plants.PlantProductionPlan", "source_version"),
+        ("plants.PlantProductionPlanHour", "currency"),
         ("plants.ProductionObservation", "source"),
         ("plants.CalibrationRun", "measurement_selection_policy"),
         ("plants.CalibrationRun", "input_sha256"),

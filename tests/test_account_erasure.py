@@ -3,6 +3,7 @@ import json
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date, timedelta
+from decimal import Decimal
 from functools import reduce
 from operator import or_
 from typing import Any
@@ -77,7 +78,15 @@ from pyracast.notifications.recipients import recipient_key
 from pyracast.notifications.scheduler import enqueue_due
 from pyracast.orchestration import dispatcher
 from pyracast.plants.approval import approve_region
-from pyracast.plants.models import Plant, PlantMethodFacts, PlantSubmission
+from pyracast.plants.models import (
+    MeasurementBasis,
+    Plant,
+    PlantMethodFacts,
+    PlantProductionPlan,
+    PlantProductionPlanHour,
+    PlantSubmission,
+    ProductionPlanSource,
+)
 from pyracast.plants.production_changes import ProductionChange
 from pyracast.regions.audit import record_audit
 from pyracast.regions.models import AuditAction, AuditEvent, Region, RegionLocationChangeRequest
@@ -151,6 +160,8 @@ KEPT = {
     "plants.PlantSubmission.submitted_by": HISTORY,
     "plants.PlantConfiguration.created_by": HISTORY,
     "plants.ProductionObservation.recorded_by": HISTORY,
+    "plants.PlantProductionPlan.recorded_by": HISTORY,
+    "plants.PlantProductionPlanHour.cost_recorded_by": HISTORY,
     "plants.CalibrationRun.requested_by": HISTORY,
     "plants.CalibrationActivation.actor": HISTORY,
     "plants.PlantEvent.actor": HISTORY,
@@ -507,6 +518,25 @@ def test_erasure_leaves_no_personal_data_and_keeps_the_history_that_points_at_th
         actor=person,
         reason="Publish the new series",
     )
+    plan = PlantProductionPlan.objects.create(
+        plant=seed.plant,
+        target_date=NOW.date(),
+        decision_at=NOW - timedelta(hours=1),
+        measurement_basis=MeasurementBasis.NET_EXPORT,
+        source=ProductionPlanSource.COMPANY,
+        source_version="dispatch-sheet-1",
+        recorded_by=person,
+    )
+    PlantProductionPlanHour.objects.create(
+        plan=plan,
+        starts_at=NOW,
+        energy_mwh=Decimal(20),
+        shortfall_cost_per_mwh=Decimal(10),
+        surplus_cost_per_mwh=Decimal(4),
+        currency="TRY",
+        cost_recorded_at=NOW,
+        cost_recorded_by=person,
+    )
     before = pointing_at(person)
     assert rows_holding(PERSONAL) == [
         "account_emailaddress.email",
@@ -549,6 +579,8 @@ def test_erasure_leaves_no_personal_data_and_keeps_the_history_that_points_at_th
         "plants.PlantConfiguration.created_by",
         "plants.PlantEvent.actor",
         "plants.PlantMethodFacts.actor",
+        "plants.PlantProductionPlan.recorded_by",
+        "plants.PlantProductionPlanHour.cost_recorded_by",
         "plants.PlantSubmission.submitted_by",
         "plants.PublishedSeries.actor",
         "regions.AuditEvent.actor",
