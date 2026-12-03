@@ -60,6 +60,52 @@ def test_one_run_preserves_local_midnights_for_both_target_days() -> None:
     assert targets[1].hours == row.hours[45:69]
 
 
+def test_evening_icon_is_used_only_for_the_day_after_with_the_usual_history() -> None:
+    from pyracast.forecast_method.contract import DatedFacts, PlantFacts, Site
+    from pyracast.method_forecasts.assemble import (
+        assemble_with_weather,
+        history_digest,
+        select_targets,
+    )
+
+    reference = datetime(2026, 12, 3, 5, 40, tzinfo=UTC)
+    today, tomorrow, after = (date(2026, 12, day) for day in (3, 4, 5))
+    dates = (today, tomorrow, after)
+    site = Site(39, 35, 1000)
+    zone = "Europe/Istanbul"
+    midnight = weather(1, datetime(2026, 12, 2, tzinfo=UTC))
+    evening = weather(2, datetime(2026, 12, 2, 18, tzinfo=UTC))
+    gate = weather(3, datetime(2026, 12, 3, tzinfo=UTC))
+    held = (midnight, evening)
+    assert tuple(
+        (run.day, run.initialised_at) for run in select_targets(site, zone, reference, dates, held)
+    ) == (
+        (today, midnight.initialised_at),
+        (tomorrow, midnight.initialised_at),
+        (after, evening.initialised_at),
+    )
+    assert tuple(
+        (run.day, run.initialised_at)
+        for run in select_targets(site, zone, reference, dates, (*held, gate))
+    ) == tuple((day, gate.initialised_at) for day in dates)
+    assert tuple(
+        (run.day, run.initialised_at)
+        for run in select_targets(site, zone, reference, dates, (evening,))
+    ) == ((after, evening.initialised_at),)
+
+    history_start = date(2026, 12, 1)
+    plant = PlantFacts(site, zone, (DatedFacts(history_start, 92, 70),))
+    history = weather(4, datetime(2026, 11, 30, tzinfo=UTC))
+    usual, _ = assemble_with_weather(
+        plant, reference, history_start, (history, midnight), (), as_of=reference
+    )
+    fallback, _ = assemble_with_weather(
+        plant, reference, history_start, (history, *held), (), as_of=reference
+    )
+    assert usual.history
+    assert history_digest(usual.history) == history_digest(fallback.history)
+
+
 @pytest.mark.parametrize(
     ("missing", "chosen"),
     [

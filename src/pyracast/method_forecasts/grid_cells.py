@@ -1,7 +1,7 @@
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 
 from django.db.models import DecimalField, Exists, F, OuterRef, QuerySet, Subquery, TextField
-from django.db.models.functions import Cast
+from django.db.models.functions import Cast, ExtractHour
 
 from pyracast.hosted_weather.models import HostedRun
 
@@ -11,7 +11,8 @@ GRID_CHANGE_AGE = timedelta(days=14)
 def grid_cell_changes(
     now: datetime, latitude: OuterRef, longitude: OuterRef
 ) -> QuerySet[HostedRun]:
-    seen = HostedRun.objects.filter(
+    cycle_hour = ExtractHour("first_hour", tzinfo=UTC)
+    seen = HostedRun.objects.alias(cycle_hour=cycle_hour).filter(
         latitude=Cast(Cast(latitude, TextField()), DecimalField(max_digits=5, decimal_places=2)),
         longitude=Cast(Cast(longitude, TextField()), DecimalField(max_digits=5, decimal_places=2)),
         fetched_at__lte=now,
@@ -24,8 +25,10 @@ def grid_cell_changes(
         kind=OuterRef("kind"),
         fetched_at__lte=now,
     )
-    previous = same_series.filter(first_hour__lt=OuterRef("first_hour")).order_by(
-        "-first_hour", "-version"
+    previous = (
+        same_series.alias(cycle_hour=cycle_hour)
+        .filter(cycle_hour=OuterRef("cycle_hour"), first_hour__lt=OuterRef("first_hour"))
+        .order_by("-first_hour", "-version")
     )
     newer_version = same_series.filter(
         first_hour=OuterRef("first_hour"), version__gt=OuterRef("version")

@@ -2,7 +2,7 @@
 
 Enrolled plants in Europe/Istanbul have one job per morning for today, tomorrow and the day
 after. Its reference is 05:40 UTC (08:40 local). Each day issues when its weather is settled,
-or from held runs at the 05:55 check. A later check can recover missing weather through
+or uses the available fallbacks at the 05:55 check. A later check can recover missing weather through
 08:55 UTC (11:55 local). Forecast emails use the newest eligible live issue for each day.
 
 ## Entry points
@@ -109,7 +109,8 @@ or writing an issue.
 - The newest cycle whose inferred publication time is at or before the slot is tried first.
   This gate run is tried even if it predates 00:00 UTC two days before the target. The provider's
   response determines whether the run is usable. Fallbacks go from newest to oldest and stop at
-  that 00:00 UTC floor.
+  that 00:00 UTC floor. For the day after tomorrow, ICON can also use its previous evening's
+  18:00 UTC run when its morning gate run is incomplete.
 
   | Member | UTC cycles | Publication lag |
   | --- | --- | --- |
@@ -124,10 +125,15 @@ or writing an issue.
   run's 72-hour span when the latest version arrived less than 24 hours after initialization.
   Each day reads the newest version that covers its daylight.
 - A complete morning requests four runs. Each can be requested or refetched once per check,
-  up to 16 window requests and 24 catch-up requests per job. Plants at the same point and mode
+  up to 17 window requests and 24 catch-up requests per job. At the final paid window check,
+  the worker can request the optional ICON run once after checking all gate runs. It reuses
+  a complete held version and observes the same cooldown, key and time limits as the gate
+  requests. Fallback reasons, late days and catch-up decisions follow the gate outcomes.
+  Plants at the same point and mode
   share held complete runs and partial versions fetched at or after the scheduled check.
-  Fallbacks and history use held rows. History follows the D+1 gate
-  relation, the 00:00 UTC D-2 fallback and the fixed 24-hour archive.
+  History uses held rows and follows the D+1 gate relation, the 00:00 UTC D-2 fallback and
+  the fixed 24-hour archive. Disabling `REQUEST_PREVIOUS` stops the optional request while
+  preserving selection from held weather for replay.
 - Meter and outage evidence are bounded by the reference. Only valid whole meter hours reach
   the method. Replay uses the reference and the recorded weather and meter row IDs.
 - The actor limit is 210 s and the lease is 300 s. Completed checks return their attempt.

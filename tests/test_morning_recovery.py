@@ -258,7 +258,8 @@ def test_a_calculation_retry_keeps_the_failed_checks_observations(morning: Morni
     record = morning.checks().get(check_at=WINDOW[-1])
     assert record.started_at == started
     assert {(run["outcome"], run["requested"]) for run in record.runs if run["member"] == ICON} == {
-        ("transient", True)
+        ("complete", True),
+        ("transient", True),
     }
     assert [row["day"] for row in record.issued] == [day.isoformat() for day in DAYS]
     assert record.late_days == []

@@ -177,17 +177,20 @@ def test_a_missing_run_uses_held_weather_and_stops_at_the_last_catch_up(morning:
     morning.transport(late_icon)
     for check in WINDOW:
         morning.cycle(check + TICK)
-    assert len(morning.received) == 7
+    assert len(morning.received) == 8
     assert_rows(morning.rows(), check=3)
     for day in (TODAY, TOMORROW):
         assert (
             morning.rows().get(target_date=day).inputs["target_runs"][ICON]["initialised_at"]
             == (GATE_ICON - DAY).isoformat()
         )
-    assert ICON not in morning.rows().get(target_date=AFTER).inputs["target_runs"]
+    assert (
+        morning.rows().get(target_date=AFTER).inputs["target_runs"][ICON]["initialised_at"]
+        == (GATE_ICON - timedelta(hours=6)).isoformat()
+    )
     assert morning.checks().get(check_at=WINDOW[-1]).late_days == [day.isoformat() for day in DAYS]
     original = list(morning.rows().values_list("pk", flat=True))
-    for index, check in enumerate(CATCH_UP, 8):
+    for index, check in enumerate(CATCH_UP, 9):
         morning.cycle(check + TICK)
         assert len(morning.received) == index
         assert is_gate(morning.received[-1], ICON)
@@ -196,13 +199,14 @@ def test_a_missing_run_uses_held_weather_and_stops_at_the_last_catch_up(morning:
     assert morning.checks().count() == 10
 
 
-def test_a_service_outage_has_a_forty_request_limit(morning: Morning) -> None:
+def test_a_service_outage_has_a_forty_one_request_limit(morning: Morning) -> None:
     morning_version(morning)
     morning.hold_previous()
     morning.transport(lambda _: httpx.Response(503))
     for check in WINDOW:
         morning.cycle(check + TICK)
-    assert len(morning.received) == 16
+    assert len(morning.received) == 17
+    assert morning.received[-1].url.params["run"] == "2026-12-02T18:00"
     assert_rows(morning.rows(), check=3)
     assert set(morning.rows().get(target_date=TODAY).inputs["target_runs"]) == set(Member)
     assert set(morning.rows().get(target_date=TOMORROW).inputs["target_runs"]) == {ICON, GFS}
@@ -211,7 +215,7 @@ def test_a_service_outage_has_a_forty_request_limit(morning: Morning) -> None:
     for check in CATCH_UP:
         morning.cycle(check + TICK)
     morning.cycle(CATCH_UP[-1] + MINUTE)
-    assert len(morning.received) == 40
+    assert len(morning.received) == 41
     assert morning.rows().count() == 3
     assert (morning.job().status, morning.job().attempts) == ("succeeded", 0)
 
@@ -499,7 +503,7 @@ def test_a_single_window_check_keeps_the_reference_and_uses_held_weather(
     morning.cycle(REFERENCE + TICK)
     assert morning.received == []
     morning.cycle(WINDOW[2] + TICK)
-    assert len(morning.received) == 4
+    assert len(morning.received) == (5 if missing else 4)
     assert_rows(morning.rows(), check=2)
     if missing:
         assert (

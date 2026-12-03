@@ -90,6 +90,10 @@ class MorningCheck:
     refused: bool
 
     @property
+    def gate_records(self) -> tuple[RunCheck, ...]:
+        return tuple(run for run in self.runs if run.run == gate_run(run.member, self.site.slot))
+
+    @property
     def ends_window(self) -> bool:
         return not self.catch_up and (self.refused or self.at == window_checks(self.site.slot)[-1])
 
@@ -118,7 +122,9 @@ class MorningCheck:
                 return None
             return SlotPhase.WINDOW, next_check(window, now) or window[-1]
         gaps = previous_gaps | {
-            (run.day, run.member) for run in self.runs if run.outcome == RunOutcome.PERMANENT_GAP
+            (run.day, run.member)
+            for run in self.gate_records
+            if run.outcome == RunOutcome.PERMANENT_GAP
         }
         recoverable = any(
             (day, member) not in gaps
@@ -135,7 +141,7 @@ class MorningCheck:
     def _fallbacks(self, row: MethodIssue) -> dict[str, str]:
         return {
             run.member.value: run.outcome
-            for run in self.runs
+            for run in self.gate_records
             if run.day == row.target_date and not picked_gate(row, run.member, run.run)
         }
 
