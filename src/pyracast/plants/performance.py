@@ -103,7 +103,7 @@ def production_comparison(
         else None,
         "forecast_times": [clock.isoformat(timespec="minutes") for clock in times],
         "requested_days": len(days),
-        **_accuracy([day for day in days if day["status"] == "matched"]),
+        **_accuracy(days),
         "days": days,
     }
 
@@ -177,14 +177,15 @@ def _method_figure(issue: MethodIssue) -> Figure:
     )
 
 
-def _issued_hours(
+def _forecast_hours(
     plant_id: int, production: NativeProductionDay, intervals: tuple[dict[str, Any], ...]
 ) -> tuple[ComparedHour, ...]:
     try:
-        return compared_hours(intervals, production)
+        hours = compared_hours(intervals, production)
     except CALCULATION_FAULTS as error:
         log_fault("plant", plant_id, production.date, "performance", error)
         return ()
+    return hours if any(hour.predicted_energy_mwh is not None for hour in hours) else ()
 
 
 def _day(plant_id: int, production: NativeProductionDay, figure: Figure) -> dict[str, Any]:
@@ -203,11 +204,14 @@ def _day(plant_id: int, production: NativeProductionDay, figure: Figure) -> dict
             slot.effective is not None and slot.effective["provisional"]
             for slot in production.slots
         ),
-        "hours": _issued_hours(plant_id, production, figure.intervals) if error is not None else (),
+        "hours": _forecast_hours(plant_id, production, figure.intervals)
+        if figure.intervals
+        else (),
     }
 
 
-def _accuracy(matched: list[dict[str, Any]]) -> dict[str, Any]:
+def _accuracy(days: list[dict[str, Any]]) -> dict[str, Any]:
+    matched = [day for day in days if day["status"] == "matched"]
     errors: list[float] = [day["error_mwh"] for day in matched]
     measured = finite_mean([day["measured_energy_mwh"] for day in matched])
     mae = finite_mean([abs(error) for error in errors])
@@ -216,5 +220,5 @@ def _accuracy(matched: list[dict[str, Any]]) -> dict[str, Any]:
         "relative_error": mae / measured if mae is not None and measured else None,
         "daily_mae_mwh": mae,
         "daily_bias_mwh": finite_mean(errors),
-        **hourly_accuracy(hour for day in matched for hour in day["hours"]),
+        **hourly_accuracy(hour for day in days for hour in day["hours"]),
     }

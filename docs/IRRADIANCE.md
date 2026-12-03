@@ -520,10 +520,11 @@ fallback. Days before the first eligible live issue use the newest eligible past
 for their date. A selected update time uses only an eligible forecast at that time. Days with
 both values contribute to daily MAE, signed bias and absolute error over actual production.
 
-For a matched day, one-hour intervals overlapping daylight have a forecast figure and an actual
-figure when native meter slots tile the hour and none is invalid. Provisional slots mark the hour
-as provisional. Zero production is a value. Errors with both values count toward `matched_hours`
-and `hourly_mae_mwh`, the mean absolute hour-level difference.
+One-hour intervals overlapping daylight are shown when the day has hourly forecast figures.
+Actual production is available when native meter slots tile the hour and none is invalid.
+Provisional slots mark the hour as provisional. Zero production is a value. Hours with a forecast
+and actual production count toward `matched_hours` and `hourly_mae_mwh` independently of the daily
+score.
 
 ## Measured production
 
