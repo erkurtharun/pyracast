@@ -9,7 +9,7 @@ from pyracast.plants.models import MethodIssue, MethodIssueStatus
 from pyracast.update_clock import catch_up_checks, window_checks
 
 from .assemble import daylight_starts, horizons, hours_on, slot_day
-from .fetching import COMPLETE, SETTLED, RunCheck, RunOutcome
+from .fetching import COMPLETE, LATE, SETTLED, RunCheck, RunOutcome
 from .gate import DAY, gate_run
 from .inputs import WeatherSite
 from .models import SlotPhase
@@ -158,9 +158,6 @@ class MorningCheck:
             {
                 row.target_date.isoformat()
                 for row in rows
-                if any(
-                    reason in (RunOutcome.REFUSED, RunOutcome.PARTIAL, RunOutcome.EMPTY)
-                    for reason in self._fallbacks(row).values()
-                )
+                if any(reason in LATE for reason in self._fallbacks(row).values())
             }
         )

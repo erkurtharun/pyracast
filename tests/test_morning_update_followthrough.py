@@ -11,13 +11,16 @@ from django.urls import reverse
 from django.utils import timezone
 
 from pyracast.accounts.models import UserLanguagePreference
+from pyracast.forecast_method.contract import Member
 from pyracast.forecasts.models import CollectionJob, DispatcherPhase
 from pyracast.hosted_weather.points import coordinate_decimal
 from pyracast.metering.jobs import _current, claim_epias_job
 from pyracast.metering.models import EpiasCollectionJob
 from pyracast.metering.scheduler import enqueue_connection
 from pyracast.method_forecasts import runtime
-from pyracast.method_forecasts.models import MethodCheck, MethodSlotJob
+from pyracast.method_forecasts.fetching import RunCheck, RunOutcome
+from pyracast.method_forecasts.gate import gate_run
+from pyracast.method_forecasts.models import MethodCheck, MethodSlotJob, SlotStatus
 from pyracast.method_forecasts.retrospective import Slot, computable_period, requested_slots
 from pyracast.method_forecasts.retrospective_throttle import in_update_window
 from pyracast.method_forecasts.scheduler import regions_missing_tomorrow
@@ -305,9 +308,14 @@ def test_the_morning_alarm_excludes_plants_whose_approval_job_is_after_the_refer
     assert list(regions_missing_tomorrow(DUE)) == []
 
 
-def late_check(plant: Plant, reference: datetime, delay: int, outcome: str = "late") -> None:
-    from pyracast.method_forecasts.models import MethodSlotJob
-
+def late_check(
+    plant: Plant,
+    reference: datetime,
+    delay: int,
+    outcome: str = "late",
+    *,
+    fallbacks: dict[str, str] | None = None,
+) -> None:
     job, _ = MethodSlotJob.objects.get_or_create(
         plant=plant, slot_at=reference, defaults={"available_at": reference}
     )
@@ -317,7 +325,7 @@ def late_check(plant: Plant, reference: datetime, delay: int, outcome: str = "la
         check_at=at,
         started_at=at,
         finished_at=at,
-        issued=[],
+        issued=[{"fallbacks": fallbacks or {"icon_global": "empty"}}] if outcome == "late" else [],
         late_days=[reference.date().isoformat()] if outcome == "late" else [],
         runs=[{"outcome": outcome}],
         meter_day_complete=False,
@@ -458,12 +466,10 @@ def test_repeated_late_weather_is_listed_for_review_in_turkish(
 
     UserLanguagePreference.objects.create(user=admin, language="tr")
     page = client.get("/admin/plants/", {"issue": "morning_weather_late"})
-    assert "Son 14 günde 3 sabah hava verisi geç geldi" in page.content.decode()
+    assert "Son 14 günde 3 sabah hava verisi geç geldi: icon_global" in page.content.decode()
 
 
 def test_late_weather_review_names_only_late_models(monkeypatch: pytest.MonkeyPatch) -> None:
-    from pyracast.method_forecasts.models import MethodSlotJob
-
     system, plant = neutral_plant(monkeypatch)
     facts = enroll(system, plant, monkeypatch, at=REFERENCE - timedelta(days=4))
     issue_yesterday(facts)
@@ -472,51 +478,150 @@ def test_late_weather_review_names_only_late_models(monkeypatch: pytest.MonkeyPa
     monkeypatch.setattr(timezone, "now", lambda: at)
     for days in range(3):
         reference = REFERENCE - timedelta(days=days)
-        job = MethodSlotJob.objects.create(plant=plant, slot_at=reference, available_at=reference)
-        checked = reference + timedelta(minutes=15)
-        MethodCheck.objects.create(
-            job=job,
-            check_at=checked,
-            started_at=checked,
-            finished_at=checked,
-            issued=[{"fallbacks": {"icon_global": "empty", "gfs_global": "transient"}}],
-            late_days=[reference.date().isoformat()],
-            runs=[],
-            meter_day_complete=False,
-        )
+        fallbacks = {"icon_global": "empty", "ecmwf_ifs025": "transient"}
+        if days == 2:
+            fallbacks["gfs_global"] = "refused_400"
+        late_check(plant, reference, 15, fallbacks=fallbacks)
     client, _ = verified_admin()
     answering_broker(monkeypatch)
 
     page = client.get("/admin/plants/", {"issue": "morning_weather_late"})
 
-    assert "Weather data late on 3 mornings in the last 14 days: icon_global" in page.content.decode()
-    assert "gfs_global" not in page.content.decode()
+    assert (
+        "Weather data late on 3 mornings in the last 14 days: icon_global, gfs_global"
+        in page.content.decode()
+    )
+    assert "ecmwf_ifs025" not in page.content.decode()
 
 
-@pytest.mark.parametrize(("recovery", "listed"), [("transient", True), ("complete", False)])
+def run_check(
+    job: MethodSlotJob,
+    delay: int,
+    outcomes: dict[Member, RunOutcome],
+    *,
+    run_offset: timedelta = timedelta(),
+) -> None:
+    at = job.slot_at + timedelta(minutes=delay)
+    MethodCheck.objects.create(
+        job=job,
+        check_at=at,
+        started_at=at,
+        finished_at=at,
+        runs=[
+            RunCheck(
+                member,
+                gate_run(member, job.slot_at) + run_offset,
+                job.slot_at.date(),
+                outcome,
+                None,
+                True,
+            ).record()
+            for member, outcome in outcomes.items()
+        ],
+        issued=[],
+        late_days=[],
+        meter_day_complete=False,
+    )
+
+
+@pytest.mark.parametrize(
+    ("recovery", "listed"),
+    [
+        ("transient", True),
+        ("refused_400", True),
+        ("complete", False),
+        ("partial", False),
+        ("empty", False),
+    ],
+)
 def test_unreadable_weather_clears_only_after_readable_gate(
     monkeypatch: pytest.MonkeyPatch, recovery: str, listed: bool
 ) -> None:
     system, plant = neutral_plant(monkeypatch)
     enroll(system, plant, monkeypatch, at=REFERENCE - timedelta(days=4))
     job = MethodSlotJob.objects.create(plant=plant, slot_at=REFERENCE, available_at=REFERENCE)
-    run = datetime(2026, 12, 3, 0, tzinfo=UTC).isoformat()
     for minutes, outcome in ((0, "invalid"), (15, "transient"), (45, recovery)):
-        at = REFERENCE + timedelta(minutes=minutes)
-        MethodCheck.objects.create(
-            job=job,
-            check_at=at,
-            started_at=at,
-            finished_at=at,
-            runs=[{"member": "icon_global", "run": run, "outcome": outcome}],
-            issued=[],
-            late_days=[],
-            meter_day_complete=False,
-        )
+        run_check(job, minutes, {Member.ICON_GLOBAL: RunOutcome(outcome)})
     at = REFERENCE + timedelta(minutes=46)
     report = delivery_health(at)
     assert report.counts["weather_unreadable"] == int(listed)
     assert "weather_unreadable" not in report.alarms
+
+
+def test_unreadable_weather_changes_mornings_at_the_last_check(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, plant = neutral_plant(monkeypatch)
+    enroll(system, plant, monkeypatch, at=REFERENCE - timedelta(days=4))
+    yesterday = pending_slot(plant, REFERENCE - timedelta(days=1))
+    run_check(yesterday, 15, {Member.ICON_GLOBAL: RunOutcome.INVALID})
+    today = pending_slot(plant, REFERENCE)
+    run_check(today, 15, {Member.ICON_GLOBAL: RunOutcome.INVALID}, run_offset=-timedelta(hours=6))
+
+    end = REFERENCE + timedelta(minutes=15)
+    assert delivery_health(end - timedelta(seconds=1)).counts["weather_unreadable"] == 1
+    assert delivery_health(end).counts["weather_unreadable"] == 0
+
+
+def test_unreadable_review_lists_each_model_and_keeps_a_bounded_query_count(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, plant = neutral_plant(monkeypatch)
+    enroll(system, plant, monkeypatch, at=REFERENCE - timedelta(days=4))
+    at = REFERENCE + timedelta(minutes=16)
+    healthy_at(system, at)
+    monkeypatch.setattr(timezone, "now", lambda: at)
+    client, _ = verified_admin()
+    answering_broker(monkeypatch)
+    outcomes = {Member.GFS: RunOutcome.INVALID, Member.ICON_GLOBAL: RunOutcome.INVALID}
+    url = "/admin/plants/"
+    params = {"issue": "weather_unreadable"}
+
+    def finished_check(affected: Plant) -> None:
+        job = MethodSlotJob.objects.create(
+            plant=affected,
+            slot_at=REFERENCE,
+            available_at=REFERENCE,
+            status=SlotStatus.SUCCEEDED,
+            finished_at=at,
+        )
+        run_check(job, 15, outcomes)
+
+    with CaptureQueriesContext(connection) as zero:
+        baseline = delivery_health(at)
+    assert baseline.counts["weather_unreadable"] == 0
+    assert "No plants currently match this check." in client.get(url, params).content.decode()
+    finished_check(plant)
+    with CaptureQueriesContext(connection) as single:
+        report = delivery_health(at)
+    with CaptureQueriesContext(connection) as single_list:
+        page = client.get(url, params)
+    assert report.healthy == baseline.healthy
+    assert report.alarms == baseline.alarms
+    assert report.counts["weather_unreadable"] == 1
+    text = page.content.decode()
+    icon = "icon_global: unreadable at the morning update of 3 Dec 2026"
+    gfs = "gfs_global: unreadable at the morning update of 3 Dec 2026"
+    assert text.index(icon) < text.index(gfs)
+    assert "Why listed" in text
+    overview = client.get("/admin/").content.decode()
+    assert "Weather data unreadable" in overview
+    assert "The weather service sent data that could not be read." in overview
+    assert "Review affected plants" in overview
+    assert "Scheduled in the last 24 hours" not in overview
+
+    for _ in range(2):
+        other = sibling_plant(system)
+        enroll(system, other, monkeypatch, at=REFERENCE - timedelta(days=4))
+        finished_check(other)
+    with CaptureQueriesContext(connection) as scaled:
+        report = delivery_health(at)
+    with CaptureQueriesContext(connection) as scaled_list:
+        page = client.get(url, params)
+    assert report.counts["weather_unreadable"] == 3
+    assert len(page.context["plants"]) == 3
+    assert len(zero) == len(single) == len(scaled) <= 10
+    assert len(single_list) == len(scaled_list)
 
 
 @pytest.mark.parametrize(

@@ -21,6 +21,7 @@ from django.utils.translation import gettext_lazy, gettext_noop
 
 from pyracast.connections.models import SiteBinding
 from pyracast.db import read_snapshot
+from pyracast.forecast_method.contract import Member
 from pyracast.forecasts.budget import OPEN as OPEN_COLLECTIONS
 from pyracast.forecasts.models import (
     CollectionEndpoint,
@@ -31,7 +32,11 @@ from pyracast.forecasts.models import (
 )
 from pyracast.metering.models import EpiasJobError, EpiasJobStatus
 from pyracast.method_forecasts.grid_cells import grid_cell_changes
-from pyracast.method_forecasts.scheduler import late_mornings, missing_tomorrow_reference
+from pyracast.method_forecasts.scheduler import (
+    late_mornings,
+    missing_tomorrow_reference,
+    unreadable_weather,
+)
 from pyracast.notifications.models import (
     NotificationDeliveryError,
     NotificationDeliveryStatus,
@@ -221,6 +226,40 @@ def grid_change_reason(change: GridChange) -> str:
     return message % {"model": change["model"], "run": run}
 
 
+def late_weather_reasons(window: Window) -> dict[int, tuple[str, ...]]:
+    return {
+        region_id: (
+            _("Weather data late on %(count)s mornings in the last 14 days: %(models)s")
+            % {"count": late.count, "models": ", ".join(late.members)},
+        )
+        for region_id, late in late_mornings(window.now).items()
+    }
+
+
+def unreadable_reasons(window: Window) -> dict[int, tuple[str, ...]]:
+    names = tuple(f"unreadable_{member.value}" for member in Member)
+    rows = unreadable_weather(window.now).values_list(
+        "job__plant__region_id", "job__plant__region__timezone", "job__slot_at", *names
+    )
+    result = {}
+    for region, zone, reference, *flags in rows:
+        day = date_format(reference.astimezone(ZoneInfo(zone)), "j M Y")
+        result[region] = tuple(
+            _("%(model)s: unreadable at the morning update of %(day)s")
+            % {"model": member.value, "day": day}
+            for member, flag in zip(Member, flags, strict=True)
+            if flag
+        )
+    return result
+
+
+REASONS: Mapping[str, Callable[[Window], dict[int, tuple[str, ...]]]] = {
+    "morning_weather_late": late_weather_reasons,
+    "weather_unreadable": unreadable_reasons,
+    "weather_grid_cell_changed": grid_changes_by_region,
+}
+
+
 def listed_because(
     issue: str,
     region: WithAnnotations[Region, WorkspaceAnnotations],
@@ -310,17 +349,8 @@ def plant_list_context(
         details: dict[int, tuple[str, ...]] = {}
         if selected is not None:
             window = Window(now, DISPATCH_LAG)
-            if issue == "morning_weather_late":
-                details = {
-                    region_id: (
-                        _("Weather data late on %(count)s mornings in the last 14 days")
-                        % {"count": count},
-                    )
-                    for region_id, count in late_mornings(now).items()
-                }
-                identifiers = list(details)
-            elif issue == "weather_grid_cell_changed":
-                details = grid_changes_by_region(window)
+            if read_reasons := REASONS.get(issue):
+                details = read_reasons(window)
                 identifiers = list(details)
             else:
                 identifiers = list(listed(selected, window).values_list("pk", flat=True))
