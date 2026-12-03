@@ -87,6 +87,8 @@ existing collection flow.
 - An initial fetch gets up to three attempts for transient failures, using the shared retry delay
   and the remaining call budget. A recovery fetch gets one attempt per load. An exhausted
   transient failure or a schema, size or unsafe response error stops the load with exit 1.
+  An announced run without weather values stops the load with `provider_run_empty` after one
+  request and stores no version for that run.
 - A database failure exits 1 with `storage_failed`. Earlier inserts remain committed.
 - PostgreSQL also enforces array dimensions and lengths, point bounds, request credential
   exclusion, UTC run cycles and version rules (`hostedrun_version_chk`).

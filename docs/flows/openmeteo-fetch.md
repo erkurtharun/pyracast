@@ -87,8 +87,9 @@ provisions the required runtime setting through [secret provisioning](secret-pro
   successful bodies are refused. Echoed keys are refused in headers and readable bodies.
   Raised errors contain classified fields without the underlying transport exception or request URL.
 - A response with valid time and grid metadata, all requested weather units set to `undefined`
-  and only absent or full-length null columns raises `provider_run_empty`. Other schema faults
-  raise `invalid_provider_schema`. Null values under valid weather units stay in the series.
+  and only absent or full-length null columns raises non-retryable `provider_run_empty`.
+  Other schema faults raise `invalid_provider_schema`. Null values under valid weather units
+  stay in the series.
 - The command exits 0 for a decoded series and 2 on a refusal or invalid arguments. On
   `OpenMeteoError`, stderr contains the code and, when present, the reason separated by one space.
 

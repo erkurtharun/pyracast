@@ -40,6 +40,8 @@ def icon_answer(request: httpx.Request, shape: str) -> httpx.Response:
         data["hourly"][IRRADIANCE].pop()
     elif shape == "mixed":
         data["hourly_units"][IRRADIANCE] = "W/m²"
+    elif shape == "mixed-missing":
+        data["hourly"].pop(IRRADIANCE)
     elif shape == "missing-unit":
         data["hourly_units"].pop(IRRADIANCE)
     elif shape == "time-axis":
@@ -52,6 +54,7 @@ def icon_answer(request: httpx.Request, shape: str) -> httpx.Response:
     [
         ("absent", "provider_run_empty"),
         ("null", "provider_run_empty"),
+        ("mixed-missing", "provider_run_empty"),
         ("has-value", "invalid_provider_schema"),
         ("non-list", "invalid_provider_schema"),
         ("short", "invalid_provider_schema"),
@@ -112,11 +115,14 @@ def test_morning_distinguishes_an_empty_run_and_can_recover_it(
 
 
 @pytest.mark.django_db(transaction=True)
-def test_reclaimed_final_check_preserves_the_last_empty_response(morning: Morning) -> None:
+@pytest.mark.parametrize(("shape", "outcome"), [("null", "empty"), ("has-value", "invalid")])
+def test_reclaimed_final_check_preserves_the_last_response(
+    morning: Morning, shape: str, outcome: str
+) -> None:
     morning.hold_previous()
     morning_version(morning)
     morning.transport(
-        lambda request: icon_answer(request, "null") if is_gate(request, ICON) else weather(request)
+        lambda request: icon_answer(request, shape) if is_gate(request, ICON) else weather(request)
     )
     for check in WINDOW[:-1]:
         morning.cycle(check + TICK)
@@ -134,9 +140,10 @@ def test_reclaimed_final_check_preserves_the_last_empty_response(morning: Mornin
     morning.cycle(started + LEASE)
     assert not morning.received
     final_check = morning.checks().get(check_at=WINDOW[-1])
-    assert final_check.late_days == [day.isoformat() for day in DAYS]
+    expected_late = [day.isoformat() for day in DAYS] if outcome == "empty" else []
+    assert final_check.late_days == expected_late
     assert {
         (run["outcome"], run["requested"])
         for run in final_check.runs
         if run["member"] == ICON and run["run"] == GATE_ICON.isoformat()
-    } == {("empty", False)}
+    } == {(outcome, False)}

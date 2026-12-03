@@ -21,7 +21,7 @@ from pyracast.openmeteo.series import HourWindow, Model
 from pyracast.plants.models import Plant
 from pyracast.regions.models import Region
 from tests.support.hosted_weather import POINT, recorded_history, refuse_socket
-from tests.support.openmeteo import DEMO_KEY, clock, recorder
+from tests.support.openmeteo import DEMO_KEY, clock, empty_run, recorder
 from tests.support.plant_operations import make_plant
 
 FIRST_DAY = date(2026, 4, 7)
@@ -442,8 +442,9 @@ def test_operator_identifies_a_refused_fixed_lead_that_overlaps_a_named_run(
     ]
 
 
-def test_operator_stops_on_an_unrecognised_bad_request(
-    weather_plant: Plant, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("code", ["provider_refused", "provider_run_empty"])
+def test_operator_stops_without_storage_when_the_first_response_is_unusable(
+    weather_plant: Plant, monkeypatch: pytest.MonkeyPatch, code: str
 ) -> None:
     from pyracast.hosted_weather.models import HostedRun
 
@@ -452,19 +453,21 @@ def test_operator_stops_on_an_unrecognised_bad_request(
 
     def respond(request: httpx.Request) -> httpx.Response:
         if len(requests) == 1:
+            if code == "provider_run_empty":
+                return httpx.Response(200, json=empty_run(recorded_history(request).json()))
             return httpx.Response(400, text="Bad Request")
         return recorded_history(request)
 
     with (
         override_settings(DEBUG=True, PYRACAST_OPENMETEO_API_KEY=""),
-        pytest.raises(CommandError, match=r"^provider_refused$") as error,
+        pytest.raises(CommandError, match=f"^{code}$") as error,
     ):
         command(weather_plant, monkeypatch, recorder(requests, respond), output, StringIO())
 
     assert error.value.returncode == 1
     report = json.loads(output.getvalue())
     assert len(requests) == report["calls"] == 1
-    assert report["stopped"] == "provider_refused"
+    assert report["stopped"] == code
     assert report["refused"] == []
     assert not HostedRun.objects.exists()
 

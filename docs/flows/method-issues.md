@@ -132,6 +132,8 @@ or writing an issue.
   the method. Replay uses the reference and the recorded weather and meter row IDs.
 - The actor limit is 210 s and the lease is 300 s. Completed checks return their attempt.
   Crashes and compute failures spend attempts within the five-attempt budget.
+- Keep `empty` and `invalid` outcomes readable in stored checks when rolling back the response
+  classifier, so a worker can resume an in-flight morning.
 - Issued figures are stored at 30 and 60 minutes with the export limit in effect on the target
   date. The figures and frozen outage scenarios span the whole local day, including 23- and
   25-hour days, using daylight at the plant's region point. The scenario uses the median steps
