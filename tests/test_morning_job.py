@@ -254,6 +254,27 @@ def test_retry_after_skips_requests_without_moving_the_deadline(
             assert len(morning.received) == 5
 
 
+def test_retry_after_does_not_shorten_a_block_when_the_clock_steps_back(
+    morning: Morning,
+) -> None:
+    morning_version(morning)
+    morning.hold_previous()
+    morning.transport(lambda _: httpx.Response(429, headers={"Retry-After": "300"}))
+    morning.cycle(REFERENCE + TICK)
+    deadline = WINDOW[1] + TICK
+    assert morning.job().requests_blocked_until == deadline
+
+    def answer(_: httpx.Request) -> httpx.Response:
+        morning.now = WINDOW[1] - TICK
+        return httpx.Response(429, headers={"Retry-After": "2"})
+
+    morning.transport(answer)
+    morning.cycle(deadline + TICK)
+
+    assert len(morning.received) == 1
+    assert morning.job().requests_blocked_until == deadline
+
+
 def test_a_refused_weather_key_ends_the_morning_using_held_runs(morning: Morning) -> None:
     morning.hold_previous()
     morning_version(morning)

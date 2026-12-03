@@ -57,7 +57,7 @@ def lock_plant(
     region = Region.objects.active().select_for_update(nowait=nowait).filter(pk=region_id).first()
     if region is None:
         return None
-    plant = Plant.objects.select_for_update(nowait=nowait).get(pk=plant_id)
+    plant = Plant.objects.select_for_update(nowait=nowait).get(pk=plant_id, region=region)
     plant.region = region
     return plant
 
@@ -292,12 +292,19 @@ class ComputeBudgetError(Exception):
     pass
 
 
-def _remember(lease: Lease, field: str, value: object) -> None:
+def _remember(lease: Lease, blocked_until: datetime | None = None) -> None:
     with transaction.atomic():
         if current := lease.current():
             job, _ = current
-            setattr(job, field, value)
-            job.save(update_fields=(field,))
+            if blocked_until is None:
+                job.key_refused = True
+                job.save(update_fields=("key_refused",))
+            else:
+                previous = job.requests_blocked_until
+                job.requests_blocked_until = (
+                    blocked_until if previous is None else max(previous, blocked_until)
+                )
+                job.save(update_fields=("requests_blocked_until",))
             return
     raise LeaseLostError
 
@@ -509,8 +516,8 @@ def _deliver(lease: Lease, elapsed: Callable[[], float]) -> None:
         site,
         lease.check_at,
         elapsed,
-        refuse_key=partial(_remember, lease, "key_refused", True),
-        block_requests=partial(_remember, lease, "requests_blocked_until"),
+        refuse_key=partial(_remember, lease),
+        block_requests=partial(_remember, lease),
         key_refused=lease.job.key_refused,
         blocked=(
             lease.job.requests_blocked_until is not None
