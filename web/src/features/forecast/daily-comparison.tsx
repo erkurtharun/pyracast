@@ -31,10 +31,7 @@ export function DailyComparison({
     const currentPage = Math.min(page, lastPage);
     const offset = currentPage * PAGE_SIZE;
     const end = Math.min(offset + PAGE_SIZE, days.length);
-    const label =
-        days.length === data.matched_days
-            ? t("daily_comparison", { count: data.matched_days })
-            : t("daily_values");
+    const label = t("daily_values");
     return (
         <details open>
             <summary>{label}</summary>
@@ -54,7 +51,7 @@ export function DailyComparison({
                         <div
                             className="button-group"
                             role="group"
-                            aria-label={t("daily_values")}
+                            aria-label={label}
                         >
                             <button
                                 type="button"
@@ -101,6 +98,9 @@ export function DailyComparison({
                                         <ComparisonDate
                                             day={day}
                                             timezone={data.timezone}
+                                            provisional={
+                                                day.provisional_production
+                                            }
                                             compact
                                         />
                                     </th>

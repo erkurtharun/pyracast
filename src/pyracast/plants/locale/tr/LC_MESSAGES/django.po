@@ -11,23 +11,14 @@ msgstr ""
 msgid "Actual (MWh)"
 msgstr "Gerçekleşen (MWh)"
 
-msgid "Compared"
-msgstr "Karşılaştırıldı"
-
 msgid "Daily comparison"
 msgstr "Günlük karşılaştırma"
 
 msgid "End"
 msgstr "Bitiş"
 
-msgid "End UTC offset"
-msgstr "Bitiş UTC farkı"
-
 msgid "Forecast reference time"
 msgstr "Tahmin referans zamanı"
-
-msgid "Forecast UTC offset"
-msgstr "Tahmin UTC farkı"
 
 msgid "Forecast − actual (MWh)"
 msgstr "Tahmin − gerçekleşen (MWh)"
@@ -35,29 +26,8 @@ msgstr "Tahmin − gerçekleşen (MWh)"
 msgid "Hourly comparison"
 msgstr "Saatlik karşılaştırma"
 
-msgid "No forecast at the chosen time"
-msgstr "Seçilen saatte tahmin yok"
-
-msgid "No forecast to compare for this day"
-msgstr "Bu gün için karşılaştırılacak tahmin yok"
-
-msgid "Not compared"
-msgstr "Karşılaştırılamadı"
-
-msgid "Production values are missing or not usable"
-msgstr "Üretim değerleri eksik veya kullanılamıyor"
-
-msgid "Provisional production"
-msgstr "Geçici üretim"
-
 msgid "Start"
 msgstr "Başlangıç"
-
-msgid "Start UTC offset"
-msgstr "Başlangıç UTC farkı"
-
-msgid "The data to compare with cannot be used"
-msgstr "Karşılaştırılacak veri kullanılamıyor"
 
 msgid "comparison"
 msgstr "karsilastirma"

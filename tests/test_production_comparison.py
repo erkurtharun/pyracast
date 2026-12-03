@@ -1,5 +1,6 @@
 from datetime import date, time, timedelta
 from math import isfinite
+from typing import Any
 
 import pytest
 from django.contrib.auth.models import User
@@ -142,22 +143,72 @@ def test_comparison_includes_zero_measured_production(series_reads: SeriesReads)
     assert day["measured_energy_mwh"] == 0
     assert day["error_mwh"] == day["predicted_energy_mwh"]
     assert answer["relative_error"] is None
+    assert answer["daily_energy_difference_ratio"] == 1
+
+
+@pytest.mark.parametrize(("measured", "expected"), [(0, None), (20, 1)])
+def test_comparison_includes_zero_forecast(
+    series_reads: SeriesReads, measured: float, expected: float | None
+) -> None:
+    read = series_reads
+    read.issue(-1, power_mw=0)
+    read.meter(-1, energy_mwh=0, by_hour={12: measured})
+
+    answer = read.read("performance")
+
+    assert answer["matched_days"] == 1
+    assert answer["days"][0]["predicted_energy_mwh"] == 0
+    assert answer["daily_energy_difference_ratio"] == expected
+
+
+def test_comparison_percentage_is_zero_for_equal_positive_energy(series_reads: SeriesReads) -> None:
+    read = series_reads
+    issue = read.issue(-1, power_mw=4)
+    assert issue.payloads is not None
+    predicted = issue.payloads["60"]["daylight"]["energy_mwh"]
+    assert predicted > 0
+    read.meter(-1, energy_mwh=0, by_hour={12: predicted})
+
+    answer = read.read("performance")
+
+    assert answer["matched_days"] == 1
+    assert answer["daily_energy_difference_ratio"] == 0
+
+
+def test_comparison_skips_a_negative_stored_forecast_total(series_reads: SeriesReads) -> None:
+    read = series_reads
+
+    def corrupt_total(result: dict[str, Any]) -> None:
+        result["daylight"]["energy_mwh"] = -1
+
+    read.retrospective(-1, time(8, 40), edit_hourly_result=corrupt_total)
+    read.meter(-1, energy_mwh=10)
+
+    answer = read.read("performance")
+
+    assert answer["matched_days"] == 0
+    assert answer["days"][0]["reason"] == "invalid_forecast_data"
+    assert answer["days"][0]["predicted_energy_mwh"] is None
+    assert answer["daily_energy_difference_ratio"] is None
 
 
 def test_daily_accuracy_uses_only_matched_days_with_signed_errors(
     series_reads: SeriesReads,
 ) -> None:
     read = series_reads
+    read.issue(-4, power_mw=20)
     read.issue(-3, power_mw=4)
     read.issue(-1, power_mw=4)
     for offset, energy in ((-3, 10), (-2, 1000), (-1, 100)):
         read.meter(offset, energy_mwh=0, by_hour={12: energy})
 
     answer = read.read(
-        "performance", start_date=local_day(-3).isoformat(), end_date=local_day(-1).isoformat()
+        "performance", start_date=local_day(-4).isoformat(), end_date=local_day(-1).isoformat()
     )
 
-    first, unmatched, last = answer["days"]
+    incomplete, first, unmatched, last = answer["days"]
+    assert incomplete["reason"] == "incomplete_or_invalid_day"
+    assert incomplete["predicted_energy_mwh"] > 0
     assert unmatched["reason"] == "forecast_not_available"
     assert first["error_mwh"] > 0 > last["error_mwh"]
     assert first["measured_energy_mwh"] < last["measured_energy_mwh"]
@@ -167,6 +218,10 @@ def test_daily_accuracy_uses_only_matched_days_with_signed_errors(
     assert answer["relative_error"] == pytest.approx(
         (first["error_mwh"] - last["error_mwh"])
         / (first["measured_energy_mwh"] + last["measured_energy_mwh"])
+    )
+    assert answer["daily_energy_difference_ratio"] == pytest.approx(
+        (first["error_mwh"] - last["error_mwh"])
+        / (first["predicted_energy_mwh"] + last["measured_energy_mwh"])
     )
 
 
@@ -190,6 +245,24 @@ def test_daily_accuracy_stays_finite_for_two_large_measured_days(series_reads: S
         ("daily_mae_mwh", 1e308),
         ("daily_bias_mwh", -1e308),
         ("relative_error", 1),
+        ("daily_energy_difference_ratio", 1),
     ):
         assert isfinite(answer[key])
         assert answer[key] == pytest.approx(expected)
+
+
+def test_comparison_percentage_survives_unrepresentable_legacy_error(
+    series_reads: SeriesReads,
+) -> None:
+    read = series_reads
+    read.issue(-1, power_mw=4)
+    read.meter(-1, energy_mwh=0, by_hour={12: 1e-307})
+    read.client.raise_request_exception = False
+
+    response = read.client.get(read.path("performance"))
+
+    assert response.status_code == 200, response.content[:200]
+    answer = response.json()
+    assert answer["matched_days"] == 1
+    assert answer["relative_error"] is None
+    assert answer["daily_energy_difference_ratio"] == 1

@@ -17,12 +17,10 @@ const labels = {
         auto: "Automatic",
         start: "Start date",
         reason: "No forecast at the chosen time",
-        download: "Download daily CSV",
+        download: "Download Excel",
         count: "Days compared",
         suffix: "comparison",
-        mode: "automatic",
         closest: "Closest to actual of recent forecasts",
-        export: "Download",
         range: "Date range",
     },
     tr: {
@@ -30,12 +28,10 @@ const labels = {
         auto: "Otomatik",
         start: "Başlangıç tarihi",
         reason: "Seçilen saatte tahmin yok",
-        download: "Günlük CSV indir",
+        download: "Excel indir",
         count: "Karşılaştırılan günler",
         suffix: "karsilastirma",
-        mode: "otomatik",
         closest: "Son tahminlerden gerçeğe en yakın",
-        export: "İndir",
         range: "Tarih aralığı",
     },
 };
@@ -144,15 +140,21 @@ for (const language of ["en", "tr"] as const) {
                     },
                 });
             });
+            const exports: string[] = [];
+            await page.route("**/plants/21/performance/export/**", (route) => {
+                exports.push(new URL(route.request().url()).search);
+                return route.fulfill({
+                    contentType:
+                        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    body: "comparison-workbook",
+                });
+            });
             await page.goto(address + range);
             const select = page.getByLabel(words.time);
             const rangeSelect = page.getByLabel(words.range, { exact: true });
             const start = page.getByLabel(words.start, { exact: true });
             const download = page.getByRole("button", { name: words.download });
             const fileName = async () => {
-                await page
-                    .getByRole("button", { name: words.export, exact: true })
-                    .click();
                 const file = page.waitForEvent("download");
                 await download.click();
                 return (await file).suggestedFilename();
@@ -162,9 +164,11 @@ for (const language of ["en", "tr"] as const) {
                 "09:50",
                 "08:50",
             ]);
-            expect(await fileName()).toContain(
-                `-${words.mode}-${words.suffix}.csv`,
-            );
+            const filename = `pyracast-2026-11-10-2026-11-11-${words.suffix}.xlsx`;
+            expect(await fileName()).toBe(filename);
+            expect(exports).toEqual([
+                "?start_date=2026-11-10&end_date=2026-11-11",
+            ]);
             await expect(rangeSelect).toHaveValue("applied_custom");
             await expect(start).toBeHidden();
             await rangeSelect.selectOption("custom_range");
@@ -228,7 +232,10 @@ for (const language of ["en", "tr"] as const) {
             await expect(
                 page.getByRole("listitem").filter({ hasText: words.reason }),
             ).toBeVisible();
-            expect(await fileName()).toContain(`-T0850-${words.suffix}.csv`);
+            expect(await fileName()).toBe(filename);
+            expect(exports.at(-1)).toBe(
+                "?start_date=2026-11-10&end_date=2026-11-11&forecast_time=08%3A50",
+            );
             for (const width of [390, 320]) {
                 await page.setViewportSize({ width, height: 844 });
                 expect(
@@ -256,9 +263,7 @@ for (const language of ["en", "tr"] as const) {
             await page.goto(address + range + chosen);
             await expect.poll(() => params().has("time")).toBe(false);
             await expect(select).toHaveCount(0);
-            await expect(
-                page.getByRole("button", { name: words.export, exact: true }),
-            ).toBeVisible();
+            await expect(download).toBeVisible();
         });
     }
 }

@@ -1,4 +1,4 @@
-from datetime import date, datetime, time
+from datetime import UTC, date, datetime, time, timedelta
 from io import BytesIO
 from pathlib import Path
 from typing import Any
@@ -11,11 +11,11 @@ from openpyxl import load_workbook
 from openpyxl.worksheet.worksheet import Worksheet
 
 from pyracast.accounts.models import Membership, Tenant, WorkspaceRole
+from pyracast.plants.compared_hours import ComparedHour
+from pyracast.plants.comparison_workbook import comparison_workbook
 from pyracast.regions.models import Region
 from tests.support.series_reads import SeriesReads, local_day
 from tests.support.series_reads import series_reads_fixture as series_reads_fixture
-
-pytestmark = pytest.mark.django_db(transaction=True)
 
 ZONE = ZoneInfo("Europe/Istanbul")
 MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
@@ -25,23 +25,34 @@ def _rows(sheet: Worksheet) -> list[tuple[Any, ...]]:
     return list(sheet.values)
 
 
+@pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize(
     ("language", "titles", "labels", "kind"),
     [
         (
             "en",
             ("Daily comparison", "Hourly comparison"),
-            ("Actual (MWh)", "Forecast (MWh)", "Compared", "No", "Forecast reference time"),
+            (
+                "Date",
+                "Start",
+                "End",
+                "Actual (MWh)",
+                "Forecast (MWh)",
+                "Forecast \u2212 actual (MWh)",
+                "Forecast reference time",
+            ),
             "comparison",
         ),
         (
             "tr",
             ("Günlük karşılaştırma", "Saatlik karşılaştırma"),  # noqa: RUF001
             (
+                "Tarih",
+                "Başlangıç",  # noqa: RUF001
+                "Bitiş",
                 "Gerçekleşen (MWh)",
                 "Tahmin (MWh)",
-                "Karşılaştırıldı",  # noqa: RUF001
-                "Hayır",  # noqa: RUF001
+                "Tahmin \u2212 gerçekleşen (MWh)",
                 "Tahmin referans zamanı",  # noqa: RUF001
             ),
             "karsilastirma",
@@ -52,7 +63,7 @@ def test_workbook_contains_daily_and_hourly_values_for_the_applied_range(
     series_reads: SeriesReads,
     language: str,
     titles: tuple[str, str],
-    labels: tuple[str, str, str, str, str],
+    labels: tuple[str, str, str, str, str, str, str],
     kind: str,
     tmp_path: Path,
 ) -> None:
@@ -96,31 +107,24 @@ def test_workbook_contains_daily_and_hourly_values_for_the_applied_range(
     assert workbook.sheetnames == list(titles)
     daily, hourly = workbook.worksheets
     assert daily.freeze_panes == hourly.freeze_panes == "A2"
-    assert daily.tables["DailyComparison"].ref == "A1:J4"
+    assert daily.tables["DailyComparison"].ref == "A1:E4"
     hour_count = len(day["hours"]) + len(estimated["hours"])
-    assert hourly.tables["HourlyComparison"].ref == f"A1:K{hour_count + 1}"
-    assert daily["J2"].data_type == hourly["K2"].data_type == "s"
+    assert hourly.tables["HourlyComparison"].ref == f"A1:F{hour_count + 1}"
     assert daily["A2"].is_date
     assert daily["E2"].is_date
     assert daily["E3"].is_date
     assert hourly["A2"].is_date
     assert daily["B2"].data_type == daily["C2"].data_type == "n"
     assert daily["B2"].number_format == "#,##0.000"
-    actual, forecast, matched, no, forecast_time = labels
+    date_label, start, end, *measures = labels
     header, first, populated, blank = _rows(daily)
-    assert header[1:3] == (actual, forecast)
-    assert header[4] == forecast_time
+    assert header == (date_label, *measures)
     assert populated == (
         datetime.combine(local_day(-2), time.min),
         day["measured_energy_mwh"],
         day["predicted_energy_mwh"],
         day["error_mwh"],
         slot.replace(tzinfo=None),
-        matched,
-        None,
-        no,
-        "+03:00",
-        plant_name,
     )
     assert estimated["status"] == "matched"
     assert first == (
@@ -129,20 +133,12 @@ def test_workbook_contains_daily_and_hourly_values_for_the_applied_range(
         estimated["predicted_energy_mwh"],
         estimated["error_mwh"],
         archived_slot,
-        matched,
-        None,
-        no,
-        "+03:00",
-        plant_name,
     )
     assert missing["reason"] == "incomplete_or_invalid_day"
     assert blank[0] == datetime.combine(local_day(-1), time.min)
-    assert blank[1:5] == (None,) * 4
-    assert blank[6]
-    assert blank[7:] == (None, None, plant_name)
+    assert blank[1:] == (None,) * 4
     header, *hours = _rows(hourly)
-    assert header[2:4] == (actual, forecast)
-    assert header[5] == forecast_time
+    assert header == (start, end, *measures)
     estimate_hours = hours[: len(estimated["hours"])]
     issued_hours = hours[len(estimate_hours) :]
     for row, expected in zip(issued_hours, day["hours"], strict=True):
@@ -153,20 +149,16 @@ def test_workbook_contains_daily_and_hourly_values_for_the_applied_range(
             expected["predicted_energy_mwh"],
             expected["error_mwh"],
             slot.replace(tzinfo=None),
-            no,
-            "+03:00",
-            "+03:00",
-            "+03:00",
-            plant_name,
         )
     assert any(row[2:5] == (0, None, None) for row in hours)
     assert any(row[4] == -2 for row in hours)
-    assert all(row[5] == archived_slot and row[9] == "+03:00" for row in estimate_hours)
+    assert all(row[5] == archived_slot for row in estimate_hours)
     assert [row[3] for row in estimate_hours] == [
         hour["predicted_energy_mwh"] for hour in estimated["hours"]
     ]
 
 
+@pytest.mark.django_db(transaction=True)
 def test_viewer_can_export_the_full_past_year_and_other_tenants_cannot(
     series_reads: SeriesReads,
 ) -> None:
@@ -209,6 +201,7 @@ def test_viewer_can_export_the_full_past_year_and_other_tenants_cannot(
     assert "Content-Disposition" not in forbidden.headers
 
 
+@pytest.mark.django_db(transaction=True)
 def test_workbook_keeps_dates_earlier_than_excels_epoch_readable(series_reads: SeriesReads) -> None:
     first_excel_day = date(1900, 1, 1)
     offset = (first_excel_day - local_day(0)).days
@@ -224,10 +217,108 @@ def test_workbook_keeps_dates_earlier_than_excels_epoch_readable(series_reads: S
     assert daily["A2"].value == "1899-12-31"
     assert daily["A3"].value == datetime(1900, 1, 1)
     assert daily["E3"].value == hourly["F2"].value == "1899-12-31T08:50:00"
-    assert daily["I3"].value == hourly["J2"].value == "+01:56:56"
     assert hourly["A2"].is_date
 
 
+@pytest.mark.parametrize(
+    ("day", "first_start", "boundaries", "offsets"),
+    [
+        (
+            date(2026, 10, 25),
+            datetime(2026, 10, 24, 23, tzinfo=UTC),
+            (1, 2, 2, 3),
+            ((None, "+02:00"), ("+02:00", "+01:00"), ("+01:00", None)),
+        ),
+        (
+            date(2026, 3, 29),
+            datetime(2026, 3, 28, 23, tzinfo=UTC),
+            (0, 1, 3, 4),
+            ((None, None), ("+01:00", "+02:00"), (None, None)),
+        ),
+    ],
+)
+def test_workbook_displays_offsets_at_clock_changes_with_native_dates(
+    day: date,
+    first_start: datetime,
+    boundaries: tuple[int, ...],
+    offsets: tuple[tuple[str | None, str | None], ...],
+) -> None:
+    hour = timedelta(hours=1)
+    starts = [first_start + index * hour for index in range(3)]
+    content = comparison_workbook(
+        {
+            "plant_name": "Berlin",
+            "timezone": "Europe/Berlin",
+            "start_date": day,
+            "end_date": day,
+            "days": [
+                {
+                    "date": day,
+                    "forecast_slot_at": starts[-1],
+                    "measured_energy_mwh": 3,
+                    "predicted_energy_mwh": 6,
+                    "error_mwh": 3,
+                    "hours": [ComparedHour(start, start + hour, 1, 2, False) for start in starts],
+                }
+            ],
+        }
+    )
+    daily, hourly = load_workbook(BytesIO(content)).worksheets
+    last_start_hour = boundaries[-2]
+    assert daily["E2"].value == hourly["F2"].value == datetime.combine(day, time(last_start_hour))
+    forecast_offset = offsets[-1][0]
+    forecast_suffix = f'" (UTC{forecast_offset})"' if forecast_offset else ""
+    assert (
+        daily["E2"].number_format
+        == hourly["F2"].number_format
+        == f"yyyy-mm-dd hh:mm{forecast_suffix}"
+    )
+    for row_index, (start_hour, end_hour, offset_pair) in enumerate(
+        zip(boundaries[:-1], boundaries[1:], offsets, strict=True), 2
+    ):
+        for column, wall_hour, offset in zip(
+            ("A", "B"), (start_hour, end_hour), offset_pair, strict=True
+        ):
+            cell = hourly[f"{column}{row_index}"]
+            assert cell.is_date
+            assert cell.value == datetime.combine(day, time(wall_hour))
+            suffix = f'" (UTC{offset})"' if offset else ""
+            assert cell.number_format == f"yyyy-mm-dd hh:mm{suffix}"
+
+
+def test_workbook_preserves_the_offset_as_iso_text_at_a_historical_clock_change() -> None:
+    day = date(1883, 11, 18)
+    start = datetime(1883, 11, 18, 16, 59, tzinfo=UTC)
+    content = comparison_workbook(
+        {
+            "plant_name": "New York",
+            "timezone": "America/New_York",
+            "start_date": day,
+            "end_date": day,
+            "days": [
+                {
+                    "date": day,
+                    "forecast_slot_at": start,
+                    "measured_energy_mwh": None,
+                    "predicted_energy_mwh": 2,
+                    "error_mwh": None,
+                    "hours": [ComparedHour(start, start + timedelta(hours=1), None, 2, False)],
+                }
+            ],
+        }
+    )
+    daily, hourly = load_workbook(BytesIO(content)).worksheets
+    assert (
+        daily["E2"].value
+        == hourly["A2"].value
+        == hourly["F2"].value
+        == "1883-11-18T12:02:58-04:56:02"
+    )
+    assert hourly["B2"].value == "1883-11-18T12:59:00-05:00"
+    assert daily["E2"].data_type == hourly["A2"].data_type == hourly["B2"].data_type == "s"
+
+
+@pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize(
     "query",
     [{"start_date": "2026-11-06"}, {"forecast_time": "08:50"}, {"kind": "daily"}],

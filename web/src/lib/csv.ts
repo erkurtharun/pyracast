@@ -9,7 +9,6 @@ export type CsvColumn =
     | "end"
     | "forecast_mwh"
     | "model_forecast_mwh"
-    | "forecast_time"
     | "power_mw"
     | "without_outage_mwh"
     | "with_outage_mwh"
@@ -33,17 +32,9 @@ export type CsvColumn =
     | "meter_point"
     | "mounting"
     | "tilt"
-    | "azimuth"
-    | "date"
-    | "reason"
-    | "forecast_difference_mwh"
-    | "realtime";
+    | "azimuth";
 
 export type CsvWord =
-    | "yes"
-    | "no"
-    | "compared"
-    | "not_compared"
     | "mixed"
     | "settlement"
     | "provisional"
@@ -58,11 +49,9 @@ type Group = keyof Vocabulary;
 type Label = { [G in Group]: { group: G; value: Vocabulary[G] } }[Group];
 
 export type CsvText =
-    | { kind: "word"; word: CsvWord }
-    | ({ kind: "label" } & Label)
-    | { kind: "reason"; reason: string | null };
+    { kind: "word"; word: CsvWord } | ({ kind: "label" } & Label);
 
-export type CsvCell = CsvValue | boolean | CsvText;
+export type CsvCell = CsvValue | CsvText;
 
 export type CsvExport = {
     filename: string;
@@ -77,11 +66,7 @@ export type CsvTexts = {
 
 export function readable(file: CsvExport, texts: CsvTexts) {
     const value = (cell: CsvCell): CsvValue =>
-        typeof cell === "boolean"
-            ? texts.text({ kind: "word", word: cell ? "yes" : "no" })
-            : cell !== null && typeof cell === "object"
-              ? texts.text(cell)
-              : cell;
+        cell !== null && typeof cell === "object" ? texts.text(cell) : cell;
     return {
         header: file.header.map(texts.column),
         rows: file.rows.map((row) => row.map(value)),
@@ -146,7 +131,7 @@ export function csvFilename(...parts: string[]): string {
     return `${safe.join("-").slice(0, NAME_LIMIT)}.csv`;
 }
 
-export function asciiSlug(name: string): string {
+function asciiSlug(name: string): string {
     return name
         .toLocaleLowerCase("tr")
         .replaceAll("ı", "i")

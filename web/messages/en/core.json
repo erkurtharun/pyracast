@@ -279,7 +279,6 @@
             "end": "End",
             "forecast_mwh": "Forecast (MWh)",
             "model_forecast_mwh": "Model forecast (MWh)",
-            "forecast_time": "Forecast time",
             "power_mw": "Average power (MW)",
             "without_outage_mwh": "Without outage (MWh)",
             "with_outage_mwh": "With outage (MWh)",
@@ -304,17 +303,9 @@
             "meter_point": "Meter point",
             "mounting": "Mounting",
             "tilt": "Panel tilt (°)",
-            "azimuth": "Panel azimuth (°)",
-            "date": "Date",
-            "reason": "Reason",
-            "forecast_difference_mwh": "Forecast − actual (MWh)",
-            "realtime": "Provisional production"
+            "azimuth": "Panel azimuth (°)"
         },
         "words": {
-            "yes": "Yes",
-            "no": "No",
-            "compared": "Compared",
-            "not_compared": "Not compared",
             "mixed": "Different statuses",
             "settlement": "UEVM",
             "provisional": "Real-time (EPİAŞ)",

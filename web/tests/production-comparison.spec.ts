@@ -63,6 +63,14 @@ test("comparison keeps the published forecast beside actual production", async (
     await expect(comparison.getByRole("table").locator("tbody tr")).toHaveCount(
         2,
     );
+    await expect(
+        comparison.getByText("Forecast error rate", { exact: true }),
+    ).toHaveCount(0);
+    await expect(
+        comparison.getByText("Absolute error as % of production", {
+            exact: true,
+        }),
+    ).toHaveCount(0);
     const row = comparison.getByRole("row", { name: /^11 Nov 2026/ });
     await expect(row.locator("th, td")).toHaveText([
         /11 Nov 2026.*10 Nov 2026, 09:00/s,
@@ -118,6 +126,88 @@ test("comparison keeps the published forecast beside actual production", async (
     );
 });
 
+test.describe("forecast error rate on a touch device", () => {
+    test.use({ hasTouch: true });
+    for (const { actual, forecast, ratio, shown } of [
+        { actual: 10, forecast: 15, ratio: 1 / 3, shown: "%33,3" },
+        { actual: 10, forecast: 9.995, ratio: 0.0005, shown: "<%0,1" },
+        { actual: 10, forecast: 10, ratio: 0, shown: "%0" },
+        { actual: 0.005, forecast: 10, ratio: 0.9995, shown: ">%99,9" },
+        { actual: 0, forecast: 10, ratio: 1, shown: "%100" },
+        { actual: 0, forecast: 0, ratio: null, shown: "—" },
+    ]) {
+        test(`the Turkish single-day comparison shows ${shown}`, async ({
+            page,
+        }) => {
+            const date = "2026-11-11";
+            await page.clock.setFixedTime(new Date("2026-11-12T12:00:00Z"));
+            await page.setViewportSize({ width: 320, height: 844 });
+            await mockApi(page);
+            await page.route("**/api/session/", (route) =>
+                route.fulfill({
+                    json: { ...sessionIdentity(firstAccount), language: "tr" },
+                }),
+            );
+            await page.route("**/plants/21/performance/**", (route) =>
+                route.fulfill({
+                    json: answer("PerformanceOutput", {
+                        ...methodComparison(),
+                        start_date: date,
+                        end_date: date,
+                        requested_days: 1,
+                        matched_days: 1,
+                        daily_energy_difference_ratio: ratio,
+                        days: [
+                            {
+                                date,
+                                status: "matched",
+                                measured_energy_mwh: actual,
+                                predicted_energy_mwh: forecast,
+                                error_mwh: forecast - actual,
+                                hours: [],
+                            },
+                        ],
+                    }),
+                }),
+            );
+            await page.goto(`${plantPath}/production/?view=comparison`);
+            await expect(
+                page
+                    .locator(".stat")
+                    .filter({ hasText: "Tahmin hata oranı" })
+                    .locator("strong"),
+            ).toHaveText(shown);
+            const help = page.getByRole("button", {
+                name: "Tahmin hata oranı nasıl hesaplanır?",
+            });
+            const card = page.locator(".comparison-error-rate");
+            const description = page.getByText(
+                ratio === null
+                    ? "Karşılaştırılan tüm günlerde gerçekleşen üretim ve tahmin sıfır."
+                    : "Karşılaştırılan günlerdeki mutlak farkların toplamını, her gün için tahmin ile gerçekleşen üretimden büyük olan değerlerin toplamına böleriz.",
+                { exact: true },
+            );
+            await expect(description).toBeHidden();
+            const cardPosition = (await card.boundingBox())!;
+            await help.tap();
+            await expect(description).toBeVisible();
+            expect(await card.boundingBox()).toMatchObject({
+                width: cardPosition.width,
+                height: cardPosition.height,
+            });
+            const popup = (await description.boundingBox())!;
+            expect(popup.width).toBeGreaterThan(cardPosition.width);
+            expect(popup.x).toBeGreaterThanOrEqual(0);
+            expect(popup.x + popup.width).toBeLessThanOrEqual(320);
+            expect(
+                await page.evaluate(() => document.documentElement.scrollWidth),
+            ).toBeLessThanOrEqual(320);
+            await help.tap();
+            await expect(description).toBeHidden();
+        });
+    }
+});
+
 test("the quick periods end yesterday in the plant's time zone", async ({
     page,
 }) => {
@@ -137,6 +227,7 @@ test("the quick periods end yesterday in the plant's time zone", async ({
                     days: [{ ...response.days![1], date: "2026-11-12" }],
                     requested_days: 1,
                     matched_days: 1,
+                    daily_energy_difference_ratio: 1 / 6,
                 }),
             },
         });
@@ -153,11 +244,16 @@ test("the quick periods end yesterday in the plant's time zone", async ({
     await expect(
         comparison.getByRole("status").filter({ hasText: "12 Nov 2026" }),
     ).toBeVisible();
-    await expect(comparison.locator(".stat")).toHaveText([
+    await expect(
+        comparison.locator(".stat:not(.comparison-error-rate)"),
+    ).toHaveText([
         "Actual production10.00 MWh",
         "Forecast12.00 MWh",
         "Forecast − actual+2.00 MWh",
     ]);
+    await expect(
+        comparison.locator(".comparison-error-rate strong"),
+    ).toHaveText("16.7%");
     expect(requests).toEqual([""]);
     await expect(comparison.getByLabel("Start date")).toHaveCount(0);
     await range.focus();
@@ -285,10 +381,9 @@ test("Excel uses the shown range and chosen update time and can retry without mo
             },
         }),
     );
-    let fail = true;
-    let release = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
     let accesses = 0;
-    const failure = "Excel dosyası indirilemedi. Tekrar deneyin.";
+    const permission = "Bu santrale erişim izniniz yok.";
     const filename =
         "pyracast-east_array-2026-11-09-2026-11-11-karsilastirma.xlsx";
     const payload = Buffer.from("mock-workbook");
@@ -300,17 +395,19 @@ test("Excel uses the shown range and chosen update time and can retry without mo
         );
         expect(request.headers()["accept-language"]).toBe("tr");
         expect(request.headers()["x-session-tag"]).toBe(firstAccount.tag);
-        await release.promise;
-        if (accesses === 1)
+        if (accesses === 1) {
+            await release.promise;
             return route.fulfill({
                 contentType: "text/html",
                 body: "<p>Invalid response</p>",
             });
-        if (fail)
+        }
+        if (accesses === 2)
             return route.fulfill({
-                status: 503,
-                json: errorBody("provider_unavailable", failure),
+                status: 403,
+                json: errorBody("permission_denied", permission),
             });
+        if (accesses === 3) return route.abort("internetdisconnected");
         return route.fulfill({
             contentType:
                 "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -323,13 +420,13 @@ test("Excel uses the shown range and chosen update time and can retry without mo
     await page.goto(
         `${plantPath}/production/?view=comparison&start=2026-11-09&end=2026-11-11&time=08%3A50&day=2026-11-10`,
     );
-    const trigger = page.getByRole("button", { name: "İndir", exact: true });
-    const panel = page.getByRole("group", { name: "İndir", exact: true });
-    await trigger.press("Enter");
-    const button = panel.getByRole("button", {
+    const button = page.getByRole("button", {
         name: "Excel indir",
         exact: true,
     });
+    await expect(button).toBeVisible();
+    const result = page.locator(".comparison-result-bar");
+    const position = await result.boundingBox();
     await button.press("Enter");
     await expect(button).toBeFocused();
     await expect(button).toHaveAttribute("aria-disabled", "true");
@@ -337,28 +434,25 @@ test("Excel uses the shown range and chosen update time and can retry without mo
         page
             .getByRole("status")
             .filter({ hasText: "Excel dosyası hazırlanıyor…" }),
-    ).toBeVisible();
+    ).toHaveText("Excel dosyası hazırlanıyor…");
+    expect(await result.boundingBox()).toEqual(position);
     await button.press("Enter");
     release.resolve();
-    await expect(
-        panel.getByText("Bir sorun oluştu. Tekrar deneyin.", { exact: true }),
-    ).toBeVisible();
+    const error = page.getByRole("main").getByRole("alert");
+    await expect(error).toHaveText("Bir sorun oluştu. Tekrar deneyin.");
+    await expect(error).toBeVisible();
     expect(accesses).toBe(1);
     await expect(button).toBeFocused();
 
-    release = Promise.withResolvers<void>();
     await button.press("Enter");
-    await expect.poll(() => accesses).toBe(2);
-    await page.keyboard.press("Escape");
-    await expect(panel).toBeHidden();
-    await expect(trigger).toBeFocused();
-    release.resolve();
-    const error = page.locator(".comparison-export-error");
-    await expect(error).toHaveText(failure);
-    await expect(error).toBeVisible();
-    await expect(page.getByRole("main").getByRole("alert")).toHaveText(failure);
-    await trigger.press("Enter");
-    fail = false;
+    await expect(error).toHaveText(permission);
+    await expect(button).toBeFocused();
+    await button.press("Space");
+    await expect(error).toHaveText(
+        "Pyracast'e ulaşılamadı. Bağlantınızı kontrol edip tekrar deneyin.",
+    );
+    await expect(button).toBeFocused();
+
     const download = page.waitForEvent("download");
     await button.press("Enter");
     const file = await download;
@@ -368,9 +462,11 @@ test("Excel uses the shown range and chosen update time and can retry without mo
         page
             .getByRole("status")
             .filter({ hasText: "Excel dosyası indirilmeye başladı." }),
-    ).toBeVisible();
-    await expect(panel).toBeHidden();
-    await expect(trigger).toBeFocused();
+    ).toHaveText("Excel dosyası indirilmeye başladı.");
+    expect(await result.boundingBox()).toEqual(position);
+    await expect(error).toBeEmpty();
+    await expect(button).toBeEnabled();
+    await expect(button).toBeFocused();
 });
 
 test("available forecast days appear without empty grid rows", async ({
@@ -391,6 +487,7 @@ test("available forecast days appear without empty grid rows", async ({
                 hourly_mae_mwh: null,
                 requested_days: 30,
                 relative_error: 0.2,
+                daily_energy_difference_ratio: 1 / 6,
                 daily_mae_mwh: 2,
                 daily_bias_mwh: 2,
                 days: Array.from(
@@ -428,10 +525,24 @@ test("available forecast days appear without empty grid rows", async ({
     );
     await expect(comparison.getByRole("row")).toHaveCount(9);
     await expect(
-        comparison
-            .locator(".stat")
-            .filter({ hasText: "Absolute error as % of production" }),
-    ).toContainText("20%");
+        comparison.locator(".stat").filter({ hasText: "Forecast error rate" }),
+    ).toContainText("16.7%");
+    const help = comparison.getByRole("button", {
+        name: "How is the forecast error rate calculated?",
+    });
+    const description = comparison.getByText(
+        "For the days compared, divide the total absolute difference by the sum of each day’s larger value (actual or forecast).",
+        { exact: true },
+    );
+    await expect(description).toBeHidden();
+    await help.press("Enter");
+    await expect(description).toBeVisible();
+    await expect(help).toHaveAccessibleDescription(
+        await description.innerText(),
+    );
+    await help.press("Escape");
+    await expect(description).toBeHidden();
+    await expect(help).toBeFocused();
     await expect(comparison.locator(".stat")).toHaveCount(4);
     await expect(comparison.getByText(/Days not compared/)).toHaveText([
         "Days not compared (22)",
@@ -557,7 +668,7 @@ test("a completely unavailable comparison stays compact", async ({ page }) => {
     await expect(comparison.getByRole("table")).toHaveCount(0);
     await expect(comparison.locator(".stat")).toHaveCount(0);
     await expect(
-        comparison.getByRole("button", { name: "Download", exact: true }),
+        comparison.getByRole("button", { name: "Download Excel", exact: true }),
     ).toBeVisible();
     await expect(comparison.getByRole("listitem")).toHaveText([
         `No forecast to compare for this day: ${Array.from(
@@ -582,7 +693,7 @@ test("the comparison toolbar aligns on desktop and wraps inside a narrow phone",
     const range = page.getByLabel("Date range", { exact: true });
     const time = page.getByLabel("Forecast time", { exact: true });
     const download = page.getByRole("button", {
-        name: "Download",
+        name: "Download Excel",
         exact: true,
     });
     await expect(download).toBeVisible();
@@ -652,7 +763,10 @@ test("a long Turkish date range and its editor fit a narrow phone", async ({
     await expect(range.locator("option:checked")).toHaveText(
         "31 Ara 2025 – 30 Eyl 2026",
     );
-    const download = page.getByRole("button", { name: "İndir", exact: true });
+    const download = page.getByRole("button", {
+        name: "Excel indir",
+        exact: true,
+    });
     await expect(download).toBeVisible();
     const rangeBox = (await range.boundingBox())!;
     const downloadBox = (await download.boundingBox())!;
@@ -771,7 +885,7 @@ test("a failed refresh on return keeps the comparison until a retry loads it", a
         .getByText("Hourly comparison", { exact: true })
         .click();
     const download = page.getByRole("button", {
-        name: "Download",
+        name: "Download Excel",
         exact: true,
     });
     await expect(missing).toBeVisible();

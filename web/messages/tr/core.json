@@ -279,7 +279,6 @@
             "end": "Bitiş",
             "forecast_mwh": "Tahmin (MWh)",
             "model_forecast_mwh": "Model tahmini (MWh)",
-            "forecast_time": "Tahmin saati",
             "power_mw": "Ortalama güç (MW)",
             "without_outage_mwh": "Kesinti olmadan (MWh)",
             "with_outage_mwh": "Kesinti dahil (MWh)",
@@ -304,17 +303,9 @@
             "meter_point": "Ölçüm noktası",
             "mounting": "Montaj",
             "tilt": "Panel eğimi (°)",
-            "azimuth": "Panel azimutu (°)",
-            "date": "Tarih",
-            "reason": "Neden",
-            "forecast_difference_mwh": "Tahmin − gerçekleşen (MWh)",
-            "realtime": "Geçici üretim"
+            "azimuth": "Panel azimutu (°)"
         },
         "words": {
-            "yes": "Evet",
-            "no": "Hayır",
-            "compared": "Karşılaştırıldı",
-            "not_compared": "Karşılaştırılamadı",
             "mixed": "Farklı durumlar",
             "settlement": "UEVM",
             "provisional": "Gerçek zamanlı (EPİAŞ)",

@@ -22,13 +22,12 @@ const labels = {
         missing: "No value.",
         note: "— means no value.",
         unavailable: "No hourly data for 9 Nov 2026.",
-        daily: "Download daily CSV",
-        download: "Download hourly CSV",
         notCompared: "Days not compared",
         compared: "Days compared",
         dailyOverview: "Daily comparison",
-        export: "Download",
         excel: "Download Excel",
+        provisional: "Provisional",
+        provisionalWarning: "Includes provisional production values.",
         first: "11 Nov 2026",
         second: "10 Nov 2026",
     },
@@ -45,13 +44,12 @@ const labels = {
         missing: "Değer yok.",
         note: "— değer olmadığını gösterir.",
         unavailable: "9 Kasım 2026 için saatlik veri yok.",
-        daily: "Günlük CSV indir",
-        download: "Saatlik CSV indir",
         notCompared: "Karşılaştırılamayan günler",
         compared: "Karşılaştırılan günler",
         dailyOverview: "Günlük karşılaştırma",
-        export: "İndir",
         excel: "Excel indir",
+        provisional: "Geçici",
+        provisionalWarning: "Geçici üretim değerleri içerir.",
         first: "11 Kasım 2026",
         second: "10 Kasım 2026",
     },
@@ -117,8 +115,8 @@ for (const language of ["en", "tr"] as const) {
             const day = block.getByLabel(words.day, { exact: true });
             const table = block.getByRole("table");
             const rows = table.locator("tbody tr");
-            const trigger = page.getByRole("button", {
-                name: words.export,
+            const download = page.getByRole("button", {
+                name: words.excel,
                 exact: true,
             });
             const notCompared = page.locator("summary", {
@@ -132,6 +130,17 @@ for (const language of ["en", "tr"] as const) {
             await expect(block).toHaveJSProperty("open", true);
             await expect(table.locator("caption")).toContainText(words.first);
             await expect(table.locator("caption")).toContainText("09:00");
+            await expect(table.locator("caption")).not.toContainText(
+                words.provisional,
+            );
+            await expect(
+                page.getByRole("rowheader").getByText(words.provisional, {
+                    exact: true,
+                }),
+            ).toBeVisible();
+            await expect(
+                page.getByText(words.provisionalWarning, { exact: true }),
+            ).toBeVisible();
             await expect(rows).toHaveCount(10);
             await expect(rows.first().getByRole("rowheader")).toHaveText(
                 "07:00–08:00",
@@ -181,7 +190,7 @@ for (const language of ["en", "tr"] as const) {
             await page.setViewportSize({ width: 390, height: 844 });
             const order = await Promise.all(
                 [
-                    trigger,
+                    download,
                     page.locator(".stat").filter({ hasText: words.dailyError }),
                     notCompared,
                     dailyOverview,
@@ -198,7 +207,7 @@ for (const language of ["en", "tr"] as const) {
             expect(order.every((y) => y !== undefined)).toBe(true);
             await page.getByLabel(words.time, { exact: true }).focus();
             for (const control of [
-                trigger,
+                download,
                 notCompared,
                 dailyOverview,
                 summary,
@@ -340,18 +349,11 @@ for (const [scenario, language] of [
         } else {
             await expect(error).toHaveCount(0);
             await expect(block).toHaveCount(0);
-            const trigger = page.getByRole("button", {
-                name: words.export,
+            const download = page.getByRole("button", {
+                name: words.excel,
                 exact: true,
             });
-            await trigger.click();
-            await expect(
-                page.getByRole("button", { name: words.download, exact: true }),
-            ).toHaveCount(0);
-            await expect(
-                page.getByRole("button", { name: words.daily, exact: true }),
-            ).toBeVisible();
-            await trigger.press("Escape");
+            await expect(download).toBeEnabled();
             if (scenario === "no compared days") {
                 await expect(
                     page.getByText("Days not compared (1)", { exact: true }),
@@ -503,11 +505,19 @@ for (const language of ["en", "tr"] as const) {
         await page.setViewportSize({ width: 390, height: 844 });
         await mockHourlyComparison(page, language, "viewer");
         await page.goto(address);
+        await expect(
+            page.locator(".stat").filter({ hasText: words.compared }),
+        ).toContainText("3");
+        await expect(
+            page
+                .locator("summary")
+                .getByText(words.dailyOverview, { exact: true }),
+        ).toBeVisible();
         await page
             .locator("summary")
             .getByText(words.hourly, { exact: true })
             .click();
-        for (const summary of [words.hourly, `${words.compared} (3)`]) {
+        for (const summary of [words.hourly, words.dailyOverview]) {
             const table = page
                 .locator("details", {
                     has: page.locator("summary", { hasText: summary }),
@@ -555,66 +565,43 @@ for (const language of ["en", "tr"] as const) {
     });
 }
 
-test("the download popover fits the viewport and keeps the results in place", async ({
+test("the Excel download fits the viewport and keeps the results in place", async ({
     page,
 }) => {
     await mockHourlyComparison(page, "en", "viewer");
     await page.goto(address);
-    const trigger = page.getByRole("button", {
-        name: labels.en.export,
-        exact: true,
-    });
-    const panel = page.getByRole("group", {
-        name: labels.en.export,
+    const download = page.getByRole("button", {
+        name: labels.en.excel,
         exact: true,
     });
     const result = page.getByRole("img", { name: "Absolute error by day" });
-    const heading = page.getByRole("heading", {
-        name: "Comparison",
-        exact: true,
-    });
+
     await expect(result).toBeVisible();
+    await expect(download).toHaveCount(1);
+    await expect(
+        page.getByRole("button", { name: /download.*csv/i }),
+    ).toHaveCount(0);
+
+    const resultPosition = () =>
+        result.evaluate((element) => {
+            const { left, top, width, height } =
+                element.getBoundingClientRect();
+            return [left + window.scrollX, top + window.scrollY, width, height];
+        });
     for (const width of [1440, 390, 320]) {
         await page.setViewportSize({ width, height: 844 });
-        await heading.scrollIntoViewIfNeeded();
-        const before = await result.boundingBox();
-        await expect(panel).toBeHidden();
-        await trigger.press("Enter");
-        await expect(panel).toBeVisible();
-        await expect(panel.getByRole("button")).toHaveText([
-            labels.en.excel,
-            labels.en.daily,
-            labels.en.download,
-        ]);
-        const {
-            x,
-            y,
-            width: panelWidth,
-            height,
-        } = (await panel.boundingBox())!;
-        expect(x).toBeGreaterThanOrEqual(0);
-        expect(x + panelWidth).toBeLessThanOrEqual(width);
-        expect(y).toBeGreaterThanOrEqual(0);
-        expect(y + height).toBeLessThanOrEqual(844);
-        const button = (await trigger.boundingBox())!;
-        expect(x + panelWidth).toBeCloseTo(button.x + button.width, 0);
-        const gap = Math.max(
-            y - (button.y + button.height),
-            button.y - (y + height),
-        );
-        expect(gap).toBeGreaterThanOrEqual(6);
-        expect(gap).toBeLessThanOrEqual(10);
-        expect(await result.boundingBox()).toEqual(before);
+        await download.scrollIntoViewIfNeeded();
+        const before = await resultPosition();
+        const button = (await download.boundingBox())!;
+        expect(button.x).toBeGreaterThanOrEqual(0);
+        expect(button.x + button.width).toBeLessThanOrEqual(width);
+        expect(button.y).toBeGreaterThanOrEqual(0);
+        expect(button.y + button.height).toBeLessThanOrEqual(844);
+
+        await page.getByLabel(labels.en.time, { exact: true }).focus();
         await page.keyboard.press("Tab");
-        await expect(
-            panel.getByRole("button", { name: labels.en.excel }),
-        ).toBeFocused();
-        await page.keyboard.press("Escape");
-        await expect(panel).toBeHidden();
-        await expect(trigger).toBeFocused();
-        await trigger.click();
-        await heading.click();
-        await expect(panel).toBeHidden();
+        await expect(download).toBeFocused();
+        expect(await resultPosition()).toEqual(before);
     }
 });
 

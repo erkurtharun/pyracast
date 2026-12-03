@@ -1,6 +1,6 @@
 "use client";
 import { useTranslations } from "next-intl";
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useId, useRef, useState } from "react";
 import type { PlantScope } from "@/lib/api";
 import { useApiQuery, type Loaded } from "@/lib/api/query";
 import { plantDay } from "@/lib/format/time";
@@ -153,6 +153,12 @@ function PerformanceResults({
               }));
     const single = data?.requested_days === 1 ? data.days[0] : undefined;
     const slot = single?.forecast_slot_at ?? single?.issue?.slot_at;
+    const ratio = data?.matched_days
+        ? data.daily_energy_difference_ratio
+        : undefined;
+    const ratioStat = ratio !== undefined && (
+        <ForecastErrorRate ratio={ratio} />
+    );
     const energy = (value: number | null | undefined) =>
         format.rounded(value, "MWh");
     const reasonLabel = useCodeLabel("ForecastPerformance.reasons");
@@ -208,7 +214,9 @@ function PerformanceResults({
                         {single &&
                             (single.measured_energy_mwh != null ||
                                 single.predicted_energy_mwh != null) && (
-                                <div className="stats comparison-totals">
+                                <div
+                                    className={`stats ${ratioStat ? "comparison-metrics" : "comparison-totals"}`}
+                                >
                                     <Stat
                                         label={t("daily_actual")}
                                         value={energy(
@@ -231,14 +239,12 @@ function PerformanceResults({
                                         )}
                                         unit="MWh"
                                     />
+                                    {ratioStat}
                                 </div>
                             )}
                         {!single && data.matched_days > 0 && (
                             <div className="stats comparison-metrics">
-                                <Stat
-                                    label={t("relative_error")}
-                                    value={format.percent(data.relative_error)}
-                                />
+                                {ratioStat}
                                 <Stat
                                     label={t("matched_days")}
                                     value={data.matched_days}
@@ -329,6 +335,51 @@ function PerformanceResults({
             </Resource>
         </>
     );
+}
+
+function ForecastErrorRate({ ratio }: { ratio: number | null }) {
+    const t = useTranslations("ForecastPerformance");
+    const format = useFormat();
+    const descriptionId = useId();
+    const [expanded, setExpanded] = useState(false);
+    return (
+        <div className="stat comparison-error-rate">
+            <span>{t("forecast_error_rate")}</span>
+            <strong>{energyDifferencePercent(ratio, format.percent)}</strong>
+            <button
+                type="button"
+                className="comparison-error-rate-help"
+                aria-label={t("forecast_error_rate_help")}
+                aria-describedby={expanded ? descriptionId : undefined}
+                popoverTarget={descriptionId}
+            >
+                <span aria-hidden="true">i</span>
+            </button>
+            <p
+                className="fine comparison-error-rate-description"
+                id={descriptionId}
+                popover="auto"
+                onToggle={(event) => setExpanded(event.newState === "open")}
+            >
+                {t(
+                    ratio === null
+                        ? "forecast_error_rate_zero"
+                        : "forecast_error_rate_formula",
+                )}
+            </p>
+        </div>
+    );
+}
+
+function energyDifferencePercent(
+    ratio: number | null,
+    percent: (value: number | null, digits: number) => string,
+): string {
+    if (ratio !== null && ratio > 0 && ratio < 0.001)
+        return `<${percent(0.001, 1)}`;
+    if (ratio !== null && ratio > 0.999 && ratio < 1)
+        return `>${percent(0.999, 1)}`;
+    return percent(ratio, 1);
 }
 
 function DifferenceStat({
