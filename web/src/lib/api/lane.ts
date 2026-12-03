@@ -12,7 +12,9 @@ export type LaneRequest = {
     url: string;
     body?: unknown;
     untilSent?: AbortSignal;
+    download?: { mime: string; language: string };
 };
+type Attachment = { blob: Blob; disposition: string | null };
 export type Exchange = { status: number; ok: boolean; data: unknown };
 
 // Above the 90 s Gunicorn worker timeout, so the server answers or fails first.
@@ -125,6 +127,14 @@ export async function send<T>(request: LaneRequest): Promise<T> {
     throw error;
 }
 
+export function sendDownload(url: string, mime: string, language: string) {
+    return send<Attachment>({
+        method: "GET",
+        url,
+        download: { mime, language },
+    });
+}
+
 async function attempt(request: LaneRequest, tag: Tag, retried = false) {
     const result = await deliver(request, tag);
     if (retried || result.ok) return result;
@@ -145,7 +155,7 @@ async function deliver(request: LaneRequest, tag: Tag): Promise<Exchange> {
     // A queued or refused attempt can be cancelled. A dispatched write still needs its answer.
     request.untilSent?.throwIfAborted();
     refuse(request, tag);
-    const { method, url, body } = request;
+    const { method, url, body, download } = request;
     const t = browserErrors();
     const init: RequestInit = {
         method,
@@ -155,6 +165,7 @@ async function deliver(request: LaneRequest, tag: Tag): Promise<Exchange> {
         redirect: "error",
         signal: AbortSignal.timeout(TIMEOUT_MS),
         headers: {
+            ...(download ? { "Accept-Language": download.language } : {}),
             ...(body === undefined
                 ? {}
                 : { "Content-Type": "application/json" }),
@@ -173,6 +184,24 @@ async function deliver(request: LaneRequest, tag: Tag): Promise<Exchange> {
         throw new ApiError(t("network"));
     }
     const { status, ok } = response;
+    if (ok && download) {
+        const type = response.headers
+            .get("Content-Type")
+            ?.split(";")[0]
+            ?.trim();
+        if (type !== download.mime)
+            throw new ApiError(t("invalidResponse"), { status });
+        const blob = await response.blob();
+        if (!blob.size) throw new ApiError(t("invalidResponse"), { status });
+        return {
+            status,
+            ok,
+            data: {
+                blob,
+                disposition: response.headers.get("Content-Disposition"),
+            },
+        };
+    }
     if (status === 204) return { status, ok, data: null };
     const data: unknown = await response.json().catch(() => unreadable);
     if (unsafe(method) && !ok && upstreamLost(status, data))

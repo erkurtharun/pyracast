@@ -1099,24 +1099,35 @@ test("performance hides stale CSV while a selected range is loading", async ({
             exact: true,
         }),
     });
-    const csv = performance.getByRole("button", {
-        name: "Download daily CSV",
+    const exportButton = performance.getByRole("button", {
+        name: "Download Excel",
         exact: true,
     });
-    await expect(csv).toBeVisible();
+    await expect(exportButton).toBeVisible();
+    await page
+        .getByRole("button", { name: "Custom range", exact: true })
+        .click();
     await page.getByLabel("Start date").fill("2026-11-01");
     await page.getByLabel("End date").fill("2026-11-02");
     await page.getByRole("button", { name: "Show", exact: true }).click();
     try {
         await expect.poll(() => requested).toBe(true);
-        await expect(csv).toHaveCount(0);
-        await expect(performance.getByRole("status")).toContainText("Loading…");
+        await expect(exportButton).toHaveCount(0);
+        await expect(
+            performance.getByRole("status").filter({ hasText: "Loading…" }),
+        ).toBeVisible();
     } finally {
         release();
     }
-    await expect(csv).toBeVisible();
+    await expect(exportButton).toBeVisible();
+    await performance
+        .locator("summary")
+        .getByText("CSV options", { exact: true })
+        .click();
     const download = page.waitForEvent("download");
-    await csv.click();
+    await performance
+        .getByRole("button", { name: "Download daily CSV", exact: true })
+        .click();
     const exported = await download;
     expect(exported.suggestedFilename()).toBe(
         "pyracast-east-array-2026-11-01-2026-11-02-automatic-comparison.csv",
@@ -1226,6 +1237,9 @@ test("the forecast comparison shows its metrics, days not compared and the selec
                 /Additional metrics|How the comparison is measured|Compares the last forecast|producing intervals/,
             ),
     ).toHaveCount(0);
+    await page
+        .getByRole("button", { name: "Custom range", exact: true })
+        .click();
     await page.getByLabel("Start date").fill("2026-11-01");
     await page.getByLabel("End date").fill("2026-11-02");
     await page.getByRole("button", { name: "Show", exact: true }).click();
@@ -1240,6 +1254,10 @@ test("the forecast comparison shows its metrics, days not compared and the selec
             exact: true,
         }),
     ).toBeVisible();
+    await page
+        .locator("summary")
+        .getByText("CSV options", { exact: true })
+        .click();
     const download = page.waitForEvent("download");
     await page
         .getByRole("button", { name: "Download daily CSV", exact: true })

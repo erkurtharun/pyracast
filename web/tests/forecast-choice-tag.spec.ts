@@ -21,10 +21,7 @@ const labels = {
         time: "Forecast time",
         data: "Forecast data:",
         download: "Download CSV",
-        comparisonDownload: "Download daily CSV",
-        forecastFile: "-closest-to-actual-of-recent-forecasts-generation.csv",
-        bestFile: "-closest-to-actual-of-all-forecasts-generation.csv",
-        comparisonFile: "-automatic-comparison.csv",
+        file: "generation.csv",
         comparison: "Comparison",
     },
     tr: {
@@ -33,10 +30,7 @@ const labels = {
         time: "Tahmin saati",
         data: "Tahmin verisi:",
         download: "CSV indir",
-        comparisonDownload: "Günlük CSV indir",
-        forecastFile: "-son-tahminlerden-gercege-en-yakin-uretim.csv",
-        bestFile: "-tum-tahminlerden-gercege-en-yakin-uretim.csv",
-        comparisonFile: "-otomatik-karsilastirma.csv",
+        file: "uretim.csv",
         comparison: "Karşılaştırma",
     },
 };
@@ -87,7 +81,7 @@ for (const language of ["en", "tr"] as const) {
             true,
         ],
     ] as const) {
-        test(`past forecasts show a comparison label only when they competed for ${pattern} in ${language}`, async ({
+        test(`past forecasts keep their update time for ${pattern} in ${language}`, async ({
             page,
         }) => {
             await openWorkspace(page, language, "viewer");
@@ -122,7 +116,7 @@ for (const language of ["en", "tr"] as const) {
             ).toBeVisible();
             await expect(
                 panel.getByText(words.closest, { exact: true }),
-            ).toHaveCount(compared ? 1 : 0);
+            ).toHaveCount(0);
             const select = page.getByLabel(words.time, { exact: true });
             if (slots.length === 1) {
                 await expect(select).toHaveCount(0);
@@ -136,9 +130,10 @@ for (const language of ["en", "tr"] as const) {
                     const [first, second] = await entries.allTextContents();
                     expect(first).not.toBe(second);
                     await select.selectOption("best");
+                    await expect(select).toHaveValue("best");
                     await expect(
                         panel.getByText(words.best, { exact: true }),
-                    ).toBeVisible();
+                    ).toHaveCount(0);
                 }
             }
             await assertNoOverflow(page);
@@ -154,7 +149,7 @@ for (const language of ["en", "tr"] as const) {
             "past-latest",
             "today",
         ] as const) {
-            test(`the data line labels the ${mode} forecast for an ${role} in ${language}`, async ({
+            test(`the data line shows the ${mode} forecast time for a ${role} in ${language}`, async ({
                 page,
             }) => {
                 await openWorkspace(page, language, role);
@@ -215,81 +210,52 @@ for (const language of ["en", "tr"] as const) {
                 await expect(
                     panel.getByText(new RegExp(`^${words.data}`)),
                 ).toBeVisible();
-                const tag = panel.getByText(
-                    mode === "best" ? words.best : words.closest,
-                    { exact: true },
-                );
+                await expect(
+                    panel.getByText(words.closest, { exact: true }),
+                ).toHaveCount(0);
+                await expect(
+                    panel.getByText(words.best, { exact: true }),
+                ).toHaveCount(0);
                 if (mode === "auto" || mode === "best") {
-                    await expect.soft(tag).toBeVisible();
-                    expect(await tag.innerText()).toBe(
-                        mode === "best" ? words.best : words.closest,
-                    );
                     const file = page.waitForEvent("download");
                     await panel
                         .getByRole("button", { name: words.download })
                         .click();
-                    expect((await file).suggestedFilename()).toMatch(
-                        new RegExp(
-                            `${mode === "best" ? words.bestFile : words.forecastFile}$`,
-                        ),
+                    expect((await file).suggestedFilename()).toBe(
+                        `pyracast-east-array-${date}-20261110T0900-${words.file}`,
                     );
-                } else {
-                    await expect(tag).toHaveCount(0);
                 }
                 await assertNoOverflow(page);
             });
         }
-        for (const allClosest of [true, false]) {
-            test(`Comparison with ${allClosest ? "only closest picks" : "mixed picks"} labels the file for an ${role} in ${language}`, async ({
-                page,
-            }) => {
-                await openWorkspace(page, language, role);
-                await page.route("**/plants/21/performance/**", (route) => {
-                    const answer = methodComparison();
-                    return route.fulfill({
-                        json: allClosest
-                            ? answer
-                            : {
-                                  ...answer,
-                                  days: answer.days?.map((day) =>
-                                      day.date === methodDate
-                                          ? {
-                                                ...day,
-                                                rule: "latest",
-                                            }
-                                          : day,
-                                  ),
-                              },
-                    });
+        test(`Comparison has no closeness tag even if older data includes a selection rule for a ${role} in ${language}`, async ({
+            page,
+        }) => {
+            await openWorkspace(page, language, role);
+            await page.route("**/plants/21/performance/**", (route) => {
+                const result = methodComparison();
+                return route.fulfill({
+                    json: {
+                        ...result,
+                        days: result.days?.map((day) => ({
+                            ...day,
+                            rule: "closest_to_production",
+                        })),
+                    },
                 });
-                await page.goto(`${plantPath}/production/?view=comparison`);
-                const panel = page.locator("section").filter({
-                    has: page.getByRole("heading", {
-                        name: words.comparison,
-                        exact: true,
-                    }),
-                });
-                await expect(panel.locator(".stats").first()).toBeVisible();
-                const tag = panel
-                    .getByRole("heading", {
-                        name: words.comparison,
-                        exact: true,
-                    })
-                    .locator("..")
-                    .getByText(words.closest, { exact: true });
-                if (allClosest) {
-                    await expect.soft(tag).toBeVisible();
-                    expect(await tag.innerText()).toBe(words.closest);
-                } else await expect(tag).toHaveCount(0);
-                const file = page.waitForEvent("download");
-                await panel
-                    .getByRole("button", { name: words.comparisonDownload })
-                    .click();
-                expect((await file).suggestedFilename()).toMatch(
-                    new RegExp(`${words.comparisonFile}$`),
-                );
-                await assertNoOverflow(page);
             });
-        }
+            await page.goto(`${plantPath}/production/?view=comparison`);
+            const panel = page.locator("section").filter({
+                has: page.getByRole("heading", {
+                    name: words.comparison,
+                    exact: true,
+                }),
+            });
+            await expect(panel.locator(".stats").first()).toBeVisible();
+            await expect(
+                panel.getByText(words.closest, { exact: true }),
+            ).toHaveCount(0);
+            await assertNoOverflow(page);
+        });
     }
 }

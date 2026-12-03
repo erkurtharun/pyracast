@@ -3,6 +3,7 @@ from django.urls import path
 from pyracast.change_requests.api import IncidentRequestsView, ProductionRequestsView
 from pyracast.incidents.api import CancelView, IncidentsView, IncidentView, ResolveView
 from pyracast.plants.api import (
+    PerformanceExportView,
     PerformanceView,
     PlantDaysView,
     PlantForecastView,
@@ -28,6 +29,7 @@ urlpatterns = [
     path("<int:plant_id>/production/preview/", ProductionPreviewView.as_view()),
     path("<int:plant_id>/production-source/", EpiasConnectionView.as_view()),
     path("<int:plant_id>/performance/", PerformanceView.as_view()),
+    path("<int:plant_id>/performance/export/", PerformanceExportView.as_view()),
     path("<int:plant_id>/forecast/", PlantForecastView.as_view()),
     path("<int:plant_id>/days/", PlantDaysView.as_view()),
 ]

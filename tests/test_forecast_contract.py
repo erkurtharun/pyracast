@@ -19,7 +19,7 @@ def test_comparison_issued_and_unavailable_days_match_the_schema(series_reads: S
     assert validate("PerformanceOutput", response) == []
 
 
-def test_the_comparison_schema_types_reasons_and_selection_rules_as_choices() -> None:
+def test_the_comparison_schema_types_reasons_without_exposing_selection_rules() -> None:
     schemas = components()
     day = schemas["PerformanceDay"]["properties"]
     reasons = schemas[day["reason"]["oneOf"][0]["$ref"].rsplit("/", 1)[1]]["enum"]
@@ -29,11 +29,7 @@ def test_the_comparison_schema_types_reasons_and_selection_rules_as_choices() ->
         "invalid_forecast_data",
         "incomplete_or_invalid_day",
     }
-    assert day["rule"]["nullable"]
-    assert {choice["$ref"] for choice in day["rule"]["oneOf"]} == {
-        "#/components/schemas/NullEnum",
-        "#/components/schemas/SelectionRuleEnum",
-    }
+    assert "rule" not in day
 
 
 def test_forecast_schema_declares_freshness_and_typed_payloads() -> None:

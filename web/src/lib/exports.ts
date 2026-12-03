@@ -156,6 +156,9 @@ export function outagesExport(
     );
 }
 
+type ComparisonSlot = Partial<
+    Pick<Schemas["PerformanceDay"], "forecast_slot_at">
+>;
 type Day = Pick<
     Schemas["PerformanceDay"],
     | "date"
@@ -166,7 +169,8 @@ type Day = Pick<
     | "issue"
     | "error_mwh"
     | "provisional_production"
->;
+> &
+    ComparisonSlot;
 
 type ComparisonRange = Pick<
     Schemas["PerformanceOutput"],
@@ -219,9 +223,13 @@ export function performanceExport(
             [
                 "forecast_time",
                 (day) =>
-                    day.status === "matched"
-                        ? plantTimestamp(day.issue?.slot_at, plant.timezone)
-                        : null,
+                    plantTimestamp(
+                        day.forecast_slot_at ??
+                            (day.status === "matched"
+                                ? day.issue?.slot_at
+                                : null),
+                        plant.timezone,
+                    ),
             ],
             ["forecast_difference_mwh", (day) => day.error_mwh],
             ["realtime", (day) => day.provisional_production],
@@ -234,13 +242,17 @@ export function hourlyPerformanceExport(
     plant: PlantRef,
     performance: ComparisonRange & {
         timezone: string;
-        days: readonly Pick<Schemas["PerformanceDay"], "hours" | "issue">[];
+        days: readonly (Pick<Schemas["PerformanceDay"], "hours" | "issue"> &
+            ComparisonSlot)[];
     },
     file: string,
     mode: ComparisonMode,
 ): CsvExport {
     const rows = performance.days.flatMap((day) =>
-        day.hours.map((hour) => ({ hour, slot: day.issue?.slot_at })),
+        day.hours.map((hour) => ({
+            hour,
+            slot: day.forecast_slot_at ?? day.issue?.slot_at,
+        })),
     );
     type Row = (typeof rows)[number];
     return table<Row>(
@@ -301,8 +313,7 @@ export function forecastExport(
         scenario,
         file,
         fetchedAt,
-        tag,
-    }: { scenario: boolean; file: string; fetchedAt?: string; tag?: string },
+    }: { scenario: boolean; file: string; fetchedAt?: string },
 ): CsvExport {
     return table<ForecastRow>(
         plantFilename(
@@ -310,7 +321,6 @@ export function forecastExport(
             file,
             forecast.date ?? "",
             fileTime(fetchedAt, plant.timezone),
-            tag ? asciiSlug(tag) : "",
         ),
         [
             plantColumn(plant),

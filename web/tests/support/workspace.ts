@@ -26,7 +26,7 @@ export function missingPerformanceDay(date: string): Schemas["PerformanceDay"] {
         status: "missing",
         reason: "incomplete_or_invalid_day",
         issue: null,
-        rule: null,
+        forecast_slot_at: null,
         measured_energy_mwh: null,
         predicted_energy_mwh: null,
         error_mwh: null,

@@ -65,7 +65,6 @@ const TEXTS = {
         previous: "Previous saved day",
         next: "Next saved day",
         forecastData: (time) => `Forecast data: ${time}`,
-        closest: "Closest to actual of recent forecasts",
         checkOnline: "Connect to the internet to check this day's forecast.",
         forecastOverdue: "Newer forecast data was not available.",
         reasons: {
@@ -141,7 +140,6 @@ const TEXTS = {
         previous: "Önceki kayıtlı gün",
         next: "Sonraki kayıtlı gün",
         forecastData: (time) => `Tahmin verisi: ${time}`,
-        closest: "Son tahminlerden gerçeğe en yakın",
         checkOnline:
             "Bu günün tahminini kontrol etmek için internete bağlanın.",
         forecastOverdue: "Daha yeni tahmin verisi alınamadı.",
@@ -1140,11 +1138,7 @@ function forecastDay(text, plant, day, format, language) {
             ? label(text.impacts, day.affected.status)
             : "",
     ].filter(Boolean);
-    const closest =
-        day.rule === "closest_to_production"
-            ? `<p>${escape(text.closest)}</p>`
-            : "";
-    const provenance = `<div class="meta"><p>${escape(text.forecastData(time))}</p>${closest}</div>
+    const provenance = `<div class="meta"><p>${escape(text.forecastData(time))}</p></div>
 ${notes.map((value) => `<p class="mark">${escape(value)}</p>`).join("")}`;
     const affected = day.affected;
     const totals = `<div class="totals">

@@ -1,0 +1,210 @@
+import re
+from collections.abc import Iterable, Iterator, Sequence
+from datetime import date, datetime
+from io import BytesIO
+from typing import TypedDict, cast
+from zoneinfo import ZoneInfo
+
+from django.utils.text import slugify
+from django.utils.translation import gettext as _
+from django.utils.translation import gettext_lazy
+from openpyxl import Workbook
+from openpyxl.cell.cell import Cell
+from openpyxl.styles import Alignment, Font, PatternFill
+from openpyxl.utils import get_column_letter
+from openpyxl.worksheet.table import Table, TableStyleInfo
+from openpyxl.worksheet.worksheet import Worksheet
+
+from pyracast.plants.compared_hours import ComparedHour
+from pyracast.plants.day_reason import DayReason
+
+XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+
+_DATE = "yyyy-mm-dd"
+_MOMENT = "yyyy-mm-dd hh:mm"
+_ENERGY = "#,##0.000"
+_HEADER_FONT = Font(bold=True, color="FFFFFF")
+_HEADER_FILL = PatternFill("solid", fgColor="09383A")
+_WRAP = Alignment(wrap_text=True, vertical="center")
+_UNSAFE_XML = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]")
+_REASONS = {
+    DayReason.FORECAST_NOT_AVAILABLE: gettext_lazy("No forecast to compare for this day"),
+    DayReason.NO_FORECAST_AT_TIME: gettext_lazy("No forecast at the chosen time"),
+    DayReason.INCOMPLETE_OR_INVALID_DAY: gettext_lazy(
+        "Production values are missing or not usable"
+    ),
+    DayReason.INVALID_FORECAST_DATA: gettext_lazy("The data to compare with cannot be used"),
+}
+
+type Value = str | date | datetime | float | None
+type Column = tuple[str, int, str]
+
+
+class ComparisonDay(TypedDict):
+    date: date
+    status: str
+    reason: DayReason | None
+    forecast_slot_at: datetime | None
+    measured_energy_mwh: float | None
+    predicted_energy_mwh: float | None
+    error_mwh: float | None
+    provisional_production: bool
+    hours: Sequence[ComparedHour]
+
+
+class ComparisonWorkbookData(TypedDict):
+    plant_name: str
+    timezone: str
+    start_date: date
+    end_date: date
+    days: Sequence[ComparisonDay]
+
+
+def comparison_filename(data: ComparisonWorkbookData) -> str:
+    plant = slugify(data["plant_name"].replace("\u0131", "i"))[:60].rstrip("-_") or "plant"
+    kind = _("comparison")
+    return f"pyracast-{plant}-{data['start_date']}-{data['end_date']}-{kind}.xlsx"
+
+
+def _local_moment(moment: datetime, zone: ZoneInfo) -> tuple[datetime, str]:
+    local = moment.astimezone(zone)
+    naive = local.replace(tzinfo=None)
+    return naive, local.isoformat()[len(naive.isoformat()) :]
+
+
+def _forecast_time(day: ComparisonDay, zone: ZoneInfo) -> tuple[datetime | None, str | None]:
+    slot = day["forecast_slot_at"]
+    return (None, None) if slot is None else _local_moment(slot, zone)
+
+
+def _daily_rows(
+    data: ComparisonWorkbookData, zone: ZoneInfo, flags: tuple[str, str]
+) -> Iterator[tuple[Value, ...]]:
+    for day in data["days"]:
+        slot, offset = _forecast_time(day, zone)
+        reason = day["reason"]
+        actual = day["measured_energy_mwh"]
+        yield (
+            day["date"],
+            actual,
+            day["predicted_energy_mwh"],
+            day["error_mwh"],
+            slot,
+            _("Compared") if day["status"] == "matched" else _("Not compared"),
+            str(_REASONS[reason]) if reason is not None else None,
+            flags[day["provisional_production"]] if actual is not None else None,
+            offset,
+            data["plant_name"],
+        )
+
+
+def _hourly_rows(
+    data: ComparisonWorkbookData, zone: ZoneInfo, flags: tuple[str, str]
+) -> Iterator[tuple[Value, ...]]:
+    for day in data["days"]:
+        slot, slot_offset = _forecast_time(day, zone)
+        for hour in day["hours"]:
+            start, start_offset = _local_moment(hour.start, zone)
+            end, end_offset = _local_moment(hour.end, zone)
+            actual = hour.measured_energy_mwh
+            yield (
+                start,
+                end,
+                actual,
+                hour.predicted_energy_mwh,
+                hour.error_mwh,
+                slot,
+                flags[hour.provisional_production] if actual is not None else None,
+                start_offset,
+                end_offset,
+                slot_offset,
+                data["plant_name"],
+            )
+
+
+def _sheet(
+    sheet: Worksheet, table_name: str, columns: Sequence[Column], rows: Iterable[tuple[Value, ...]]
+) -> None:
+    sheet.freeze_panes = "A2"
+    for index, (title, width, _format) in enumerate(columns, 1):
+        sheet.column_dimensions[get_column_letter(index)].width = width
+        header = sheet.cell(1, index, title)
+        header.font = _HEADER_FONT
+        header.fill = _HEADER_FILL
+        header.alignment = _WRAP
+    sheet.row_dimensions[1].height = 29
+    for row_index, row in enumerate(rows, 2):
+        for index, ((_title, _width, number_format), value) in enumerate(
+            zip(columns, row, strict=True), 1
+        ):
+            if value is None:
+                continue
+            cell = cast(Cell, sheet.cell(row_index, index))
+            if isinstance(value, date) and value.year < 1900:
+                value = value.isoformat()
+            if isinstance(value, str):
+                cell.value = _UNSAFE_XML.sub("", value)
+                cell.data_type = "s"
+                cell.alignment = _WRAP
+            else:
+                cell.value = value
+                cell.number_format = number_format
+    if sheet.max_row > 1:
+        end_column = get_column_letter(len(columns))
+        table = Table(displayName=table_name, ref=f"A1:{end_column}{sheet.max_row}")
+        table.tableStyleInfo = TableStyleInfo(name="TableStyleMedium2", showRowStripes=True)
+        sheet.add_table(table)
+
+
+def comparison_workbook(data: ComparisonWorkbookData) -> bytes:
+    workbook = Workbook()
+    daily = cast(Worksheet, workbook.active)
+    daily.title = _("Daily comparison")
+    hourly = workbook.create_sheet(_("Hourly comparison"))
+    zone = ZoneInfo(data["timezone"])
+    flags = _("No"), _("Yes")
+    plant = (_("Plant"), 33, "")
+    actual = (_("Actual (MWh)"), 20, _ENERGY)
+    forecast = (_("Forecast (MWh)"), 20, _ENERGY)
+    forecast_time = (_("Forecast reference time"), 25, _MOMENT)
+    difference = (_("Forecast \u2212 actual (MWh)"), 29, _ENERGY)
+    provisional = (_("Provisional production"), 26, "")
+    forecast_offset = (_("Forecast UTC offset"), 24, "")
+    _sheet(
+        daily,
+        "DailyComparison",
+        (
+            (_("Date"), 15, _DATE),
+            actual,
+            forecast,
+            difference,
+            forecast_time,
+            (_("Status"), 22, ""),
+            (_("Reason"), 57, ""),
+            provisional,
+            forecast_offset,
+            plant,
+        ),
+        _daily_rows(data, zone, flags),
+    )
+    _sheet(
+        hourly,
+        "HourlyComparison",
+        (
+            (_("Start"), 23, _MOMENT),
+            (_("End"), 23, _MOMENT),
+            actual,
+            forecast,
+            difference,
+            forecast_time,
+            provisional,
+            (_("Start UTC offset"), 22, ""),
+            (_("End UTC offset"), 22, ""),
+            forecast_offset,
+            plant,
+        ),
+        _hourly_rows(data, zone, flags),
+    )
+    output = BytesIO()
+    workbook.save(output)
+    return output.getvalue()

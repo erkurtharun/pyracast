@@ -1,3 +1,4 @@
+from collections import defaultdict
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from math import fsum
@@ -180,11 +181,17 @@ def native_production_days(
     effective = select_production_measurements(
         plant, configuration, range_start, range_end, now
     ).selection.effective
+    local_zone = ZoneInfo(zone)
+    rows_by_day: defaultdict[date, list[Measurement]] = defaultdict(list)
+    for row in effective:
+        rows_by_day[row.starts_at.astimezone(local_zone).date()].append(row)
     days = []
     day = start_date
     while day <= end_date:
         start, end = local_day_bounds(day, zone)
-        rows = [row for row in effective if row.starts_at >= start and row.ends_at <= end]
+        rows = [
+            row for row in rows_by_day.get(day, ()) if row.starts_at >= start and row.ends_at <= end
+        ]
         daylight = daylight_window(day, zone, location.latitude, location.longitude)
         days.append(
             NativeProductionDay(

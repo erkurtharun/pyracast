@@ -161,8 +161,11 @@ the console updates the results, form, history and authenticator notice in place
   issue time and ID for each requested day strictly before the first qualifying live day.
   That boundary is the earliest date of a live issue with the same version, mode and status, made
   strictly before its cutoff. With no qualifying live issue the boundary is plant-local today.
-- The estimate is visible on the Forecast day view and its own CSV. Comparison and its files,
-  email, the days response, the offline copy and forecast-time options use issued figures only.
+- The estimate is visible on the Forecast day view and its own CSV. Comparison includes past
+  estimates in the forecast figures and offers all their eligible slots under the regular
+  update-time control. The chosen slot is available as `forecast_slot_at`. Comparison shows
+  issue timestamps for live publications. Email, the days response and offline copies use live
+  issues.
 
 ## Running in the background
 

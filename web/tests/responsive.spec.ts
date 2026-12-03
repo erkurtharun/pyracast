@@ -374,11 +374,14 @@ for (const width of [320, 390, 768, 1440]) {
                     exact: true,
                 })
                 .click();
-            await expect(
-                page.getByRole("row", {
-                    name: tr ? /^11 Kasım 2026/ : /^11 Nov 2026/,
-                }),
-            ).toBeVisible();
+            const comparedDay = page
+                .getByRole("table")
+                .getByRole("rowheader")
+                .locator(`time[datetime="${methodDate}"]`);
+            await expect(comparedDay).toBeVisible();
+            await expect(comparedDay).toHaveText(
+                tr ? "11 Kas 2026" : "11 Nov 2026",
+            );
             await fits(page, "Comparison", width === 390);
             if (width === 390 || width === 1440) {
                 await page.screenshot({

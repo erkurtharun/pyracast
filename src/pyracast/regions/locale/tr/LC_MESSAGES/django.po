@@ -1220,11 +1220,8 @@ msgid "Update the private API key before validating this connection again."
 msgstr ""
 "Bu bağlantıyı yeniden doğrulamadan önce özel API anahtarını güncelleyin."
 
-msgid ""
-"Choose a date range of 1 to 90 days, before today and within the past year."
-msgstr ""
-"Bugünden önce ve son bir yıl içinde kalan, 1 ile 90 gün arasında bir tarih "
-"aralığı seçin."
+msgid "Choose a date range of up to one year ending before today."
+msgstr "Bugünden önce biten, en fazla bir yıllık bir tarih aralığı seçin."
 
 msgid "Choose a period of 7 to 90 days that ends before today."
 msgstr "Bugünden önce biten, 7 ile 90 gün arasında bir dönem seçin."

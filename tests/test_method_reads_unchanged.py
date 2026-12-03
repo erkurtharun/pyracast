@@ -140,10 +140,13 @@ def _unexpected_forecast_reads(relative: Path, source: str) -> set[str]:
     model_symbols = models | {"MethodIssueOrigin"}
     selectors = {
         "chosen_days",
+        "comparison_issues_by_id",
         "issue_options",
         "issues_by_id",
         "issued_days",
         "issue_is_stale",
+        "retrospective_days",
+        "retrospective_options",
     }
     selector_modules = {"issued_forecasts", "issue_choice"}
     tree = ast.parse(source, filename=str(relative))
@@ -161,7 +164,15 @@ def _unexpected_forecast_reads(relative: Path, source: str) -> set[str]:
             "issues_by_id",
         },
         "plants/method_outlook.py": {"issued_forecasts", "issue_is_stale", "MethodIssue"},
-        "plants/performance.py": {"issue_choice", "chosen_days"},
+        "plants/performance.py": {
+            "MethodIssue",
+            "MethodIssueOrigin",
+            "issue_choice",
+            "issued_forecasts",
+            "comparison_issues_by_id",
+            "issue_options",
+            "retrospective_options",
+        },
         "plants/plant_days.py": {"issue_choice", "chosen_days"},
         "plants/issued_forecasts.py": {
             "MethodIssue",

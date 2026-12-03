@@ -24,6 +24,9 @@ const labels = {
         download: "Download hourly CSV",
         notCompared: "Days not compared",
         compared: "Days compared",
+        dailyOverview: "Daily comparison",
+        csv: "CSV options",
+        excel: "Download Excel",
         first: "11 Nov 2026",
         second: "10 Nov 2026",
     },
@@ -42,6 +45,9 @@ const labels = {
         download: "Saatlik CSV indir",
         notCompared: "Karşılaştırılamayan günler",
         compared: "Karşılaştırılan günler",
+        dailyOverview: "Günlük karşılaştırma",
+        csv: "CSV seçenekleri",
+        excel: "Excel indir",
         first: "11 Kasım 2026",
         second: "10 Kasım 2026",
     },
@@ -49,7 +55,7 @@ const labels = {
 
 for (const language of ["en", "tr"] as const) {
     for (const role of ["admin", "viewer"] as const) {
-        test(`daylight hours open for a ${role} in ${language}`, async ({
+        test(`daylight hours can be opened for a ${role} in ${language}`, async ({
             page,
         }) => {
             const words = labels[language];
@@ -107,17 +113,21 @@ for (const language of ["en", "tr"] as const) {
             const day = block.getByLabel(words.day, { exact: true });
             const table = block.getByRole("table");
             const rows = table.locator("tbody tr");
-            const daily = page.getByRole("button", {
-                name: words.daily,
+            const excel = page.getByRole("button", {
+                name: words.excel,
                 exact: true,
             });
-            const download = page.getByRole("button", {
-                name: words.download,
-                exact: true,
-            });
+            const csv = page
+                .locator("summary")
+                .getByText(words.csv, { exact: true });
             const notCompared = page.locator("summary", {
                 hasText: `${words.notCompared} (1)`,
             });
+            const dailyOverview = page
+                .locator("summary")
+                .getByText(words.dailyOverview, { exact: true });
+            await expect(block).toHaveJSProperty("open", false);
+            await summary.click();
             await expect(block).toHaveJSProperty("open", true);
             await expect(table.locator("caption")).toContainText(words.first);
             await expect(table.locator("caption")).toContainText("09:00");
@@ -170,14 +180,12 @@ for (const language of ["en", "tr"] as const) {
             await page.setViewportSize({ width: 390, height: 844 });
             const order = await Promise.all(
                 [
+                    excel,
                     page.locator(".stat").filter({ hasText: words.dailyError }),
-                    hourlyError,
                     notCompared,
-                    daily,
+                    dailyOverview,
                     summary,
-                    page.locator("summary", {
-                        hasText: new RegExp(`^${words.compared} \\(`),
-                    }),
+                    hourlyError,
                 ].map(async (element) => {
                     const box = await element.boundingBox();
                     return box?.y;
@@ -189,9 +197,10 @@ for (const language of ["en", "tr"] as const) {
             expect(order.every((y) => y !== undefined)).toBe(true);
             await page.getByLabel(words.time, { exact: true }).focus();
             for (const control of [
+                excel,
+                csv,
                 notCompared,
-                daily,
-                download,
+                dailyOverview,
                 summary,
                 day,
             ]) {
@@ -229,6 +238,8 @@ for (const language of ["en", "tr"] as const) {
                 .getByRole("button", { name: words.show, exact: true })
                 .click();
             await expect(page).not.toHaveURL(/day=/);
+            await expect(block).toHaveJSProperty("open", false);
+            await summary.click();
             await expect(rows).toHaveCount(10);
 
             await page.goto(`${address}&day=2026-11-09`);
@@ -362,10 +373,78 @@ test("choosing the only day moves focus into the hourly table", async ({
     expect(await accessibilityViolations(page)).toEqual([]);
 });
 
+test("a historical forecast keeps its hourly values when production is missing", async ({
+    page,
+}) => {
+    const date = "2026-11-11";
+    await mockHourlyComparison(page, "en", "viewer", () => {
+        const data = hourlyComparison();
+        const forecast = data.days.find((day) => day.date === date)!;
+        return {
+            ...data,
+            start_date: date,
+            end_date: date,
+            requested_days: 1,
+            matched_days: 0,
+            matched_hours: 0,
+            hourly_mae_mwh: null,
+            days: [
+                {
+                    ...forecast,
+                    status: "missing",
+                    reason: "incomplete_or_invalid_day",
+                    issue: null,
+                    forecast_slot_at: "2026-11-10T06:00:00Z",
+                    measured_energy_mwh: null,
+                    error_mwh: null,
+                    hours: forecast.hours.map((hour) => ({
+                        ...hour,
+                        measured_energy_mwh: null,
+                        error_mwh: null,
+                        provisional_production: false,
+                    })),
+                },
+            ],
+        };
+    });
+    await page.goto(
+        `${plantPath}/production/?view=comparison&start=${date}&end=${date}`,
+    );
+    const hourly = page.locator("details", {
+        has: page.locator("summary", { hasText: "Hourly comparison" }),
+    });
+    await expect(hourly).toHaveJSProperty("open", true);
+    await expect(hourly.locator("caption")).toContainText("10 Nov 2026, 09:00");
+    const row = hourly.getByRole("row").filter({
+        has: page.getByRole("rowheader", { name: "07:00–08:00", exact: true }),
+    });
+    await expect(
+        row.getByRole("cell", { name: "No value.", exact: true }),
+    ).toHaveCount(2);
+    await expect(
+        row.getByRole("cell", { name: "1.00", exact: true }),
+    ).toBeVisible();
+    await expect(
+        page.getByText("No forecast to compare for these dates.", {
+            exact: true,
+        }),
+    ).toHaveCount(0);
+});
+
 test("a refused comparison range clears the range and hourly day from the address", async ({
     page,
 }) => {
-    await mockHourlyComparison(page, "en", "viewer");
+    await mockHourlyComparison(page, "en", "viewer", () => {
+        const data = hourlyComparison();
+        return {
+            ...data,
+            start_date: "2026-11-11",
+            end_date: "2026-11-11",
+            requested_days: 1,
+            matched_days: 1,
+            days: data.days.filter((day) => day.date === "2026-11-11"),
+        };
+    });
     await page.route("**/plants/21/performance/**", (route) => {
         if (!new URL(route.request().url()).searchParams.has("start_date"))
             return route.fallback();
@@ -397,6 +476,10 @@ for (const language of ["en", "tr"] as const) {
         await page.setViewportSize({ width: 390, height: 844 });
         await mockHourlyComparison(page, language, "viewer");
         await page.goto(address);
+        await page
+            .locator("summary")
+            .getByText(words.hourly, { exact: true })
+            .click();
         for (const summary of [words.hourly, `${words.compared} (3)`]) {
             const table = page
                 .locator("details", {
@@ -451,6 +534,10 @@ test("comparison downloads stay together at desktop width", async ({
     await page.setViewportSize({ width: 1440, height: 844 });
     await mockHourlyComparison(page, "en", "viewer");
     await page.goto(address);
+    await page
+        .locator("summary")
+        .getByText("CSV options", { exact: true })
+        .click();
     const daily = page.getByRole("button", {
         name: labels.en.daily,
         exact: true,

@@ -244,7 +244,7 @@ def test_status_lists_no_retrospective_issue_under_a_live_job(series_reads: Seri
     assert slots[0]["issues"] == []
 
 
-def test_retrospective_issues_only_add_the_estimate_to_eligible_automatic_reads(
+def test_retrospective_issues_fill_the_history_before_the_first_live_issue(
     series_reads: SeriesReads,
 ) -> None:
     series_reads.seed_readings()
@@ -263,4 +263,11 @@ def test_retrospective_issues_only_add_the_estimate_to_eligible_automatic_reads(
         value = after["forecast"][key]["retrospective"]
         assert value["resolution_minutes"] == resolution
         after["forecast"][key]["retrospective"] = None
-    assert after == before
+    assert after["forecast"] == before["forecast"]
+    assert after["days"] == before["days"]
+    original = before["comparison"]["forecast"]
+    compared = after["comparison"]["forecast"]
+    assert original["matched_days"] == 2
+    assert compared["matched_days"] == 4
+    assert compared["days"][-2:] == original["days"][-2:]
+    assert all(day["predicted_energy_mwh"] is not None for day in compared["days"][:-2])

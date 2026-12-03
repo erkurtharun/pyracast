@@ -131,14 +131,20 @@ test("automatic forecast and comparison reads omit source and time parameters", 
     ).toEqual(new Set(["60"]));
     await page.goto(comparisonPath);
     await expect(page.getByRole("table")).toBeVisible();
+    expect(
+        urls.find((url) => url.pathname.endsWith("/performance/"))?.search,
+    ).toBe("");
     const range = page.waitForRequest(
         (request) =>
             request.url().includes("/performance/?") &&
             new URL(request.url()).searchParams.has("start_date"),
     );
-    await page.getByRole("button", { name: "Show", exact: true }).click();
+    await page
+        .getByRole("button", { name: "Last 7 days", exact: true })
+        .click();
     const params = new URL((await range).url()).searchParams;
     expect(params.has("end_date")).toBe(true);
+    expect(params.has("forecast_time")).toBe(false);
     for (const parameter of ["data_source", "forecast_id", "selection_mode"]) {
         expect
             .soft(

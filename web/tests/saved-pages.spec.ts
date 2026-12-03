@@ -230,7 +230,7 @@ function bars(body: string, kind: string, full = false) {
 
 for (const language of ["en", "tr"] as const) {
     for (const rule of ["closest_to_production", "latest", undefined]) {
-        test(`a saved forecast with ${rule ?? "no rule"} shows the matching data line in ${language}`, async () => {
+        test(`a saved forecast with ${rule ?? "no rule"} shows only the data time in ${language}`, async () => {
             const date = "2026-11-11";
             const body = await savedPage(
                 plantAddress("forecast", date),
@@ -240,16 +240,11 @@ for (const language of ["en", "tr"] as const) {
                 }),
             );
             const dataLine = body.match(/<div class="meta">.*?<\/div>/s)?.[0];
-            const closest =
+            const time =
                 language === "tr"
-                    ? "Son tahminlerden gerçeğe en yakın"
-                    : "Closest to actual of recent forecasts";
-            expect(dataLine).toContain(
-                language === "tr" ? "Tahmin verisi:" : "Forecast data:",
-            );
-            if (rule === "closest_to_production")
-                expect(dataLine).toContain(closest);
-            else expect(dataLine).not.toContain(closest);
+                    ? "Tahmin verisi: 10 Kas 2026 06:00"
+                    : "Forecast data: Nov 10, 2026, 06:00";
+            expect(dataLine).toBe(`<div class="meta"><p>${time}</p></div>`);
         });
     }
 }

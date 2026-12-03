@@ -22,7 +22,8 @@ const labels = {
         suffix: "comparison",
         mode: "automatic",
         closest: "Closest to actual of recent forecasts",
-        show: "Show",
+        csv: "CSV options",
+        custom: "Custom range",
     },
     tr: {
         time: "Tahmin saati",
@@ -34,58 +35,42 @@ const labels = {
         suffix: "karsilastirma",
         mode: "otomatik",
         closest: "Son tahminlerden gerçeğe en yakın",
-        show: "Göster",
+        csv: "CSV seçenekleri",
+        custom: "Özel aralık",
     },
 };
 
 for (const language of ["en", "tr"] as const) {
-    for (const rangeKind of [
-        "sole candidates",
-        "mixed selection rules",
-    ] as const) {
-        test(`a range with one morning clock and ${rangeKind} shows scores without a time chooser or a closeness tag in ${language}`, async ({
-            page,
-        }) => {
-            const words = labels[language];
-            await page.setViewportSize({ width: 390, height: 844 });
-            await page.clock.setFixedTime(new Date("2026-11-12T12:00:00Z"));
-            const account = await mockApi(page);
-            await page.route("**/api/session/", (route) =>
-                route.fulfill({
-                    json: { ...sessionIdentity(account.current), language },
-                }),
-            );
-            await page.route("**/plants/21/performance/**", (route) => {
-                const answer = methodComparison();
-                return route.fulfill({
-                    json: {
-                        ...answer,
-                        forecast_times: ["08:40"],
-                        days: answer.days?.map((day, index) => ({
-                            ...day,
-                            rule:
-                                rangeKind === "mixed selection rules" &&
-                                index === 0
-                                    ? "closest_to_production"
-                                    : "latest",
-                        })),
-                    },
-                });
-            });
-            await page.goto(address + range);
-            await expect(page.getByRole("table")).toBeVisible();
-            await expect(
-                page.getByText(words.count, { exact: true }),
-            ).toBeVisible();
-            await expect(
-                page.getByLabel(words.time, { exact: true }),
-            ).toHaveCount(0);
-            await expect(
-                page.getByText(words.closest, { exact: true }),
-            ).toHaveCount(0);
-            expect(await accessibilityViolations(page)).toEqual([]);
-        });
-    }
+    test(`a range with one morning clock shows scores without a time chooser or a closeness tag in ${language}`, async ({
+        page,
+    }) => {
+        const words = labels[language];
+        await page.setViewportSize({ width: 390, height: 844 });
+        await page.clock.setFixedTime(new Date("2026-11-12T12:00:00Z"));
+        const account = await mockApi(page);
+        await page.route("**/api/session/", (route) =>
+            route.fulfill({
+                json: { ...sessionIdentity(account.current), language },
+            }),
+        );
+        await page.route("**/plants/21/performance/**", (route) =>
+            route.fulfill({
+                json: { ...methodComparison(), forecast_times: ["08:40"] },
+            }),
+        );
+        await page.goto(address + range);
+        await expect(page.getByRole("table")).toBeVisible();
+        await expect(
+            page.getByText(words.count, { exact: true }),
+        ).toBeVisible();
+        await expect(page.getByLabel(words.time, { exact: true })).toHaveCount(
+            0,
+        );
+        await expect(
+            page.getByText(words.closest, { exact: true }),
+        ).toHaveCount(0);
+        expect(await accessibilityViolations(page)).toEqual([]);
+    });
 }
 
 for (const language of ["en", "tr"] as const) {
@@ -146,7 +131,6 @@ for (const language of ["en", "tr"] as const) {
                                             reason: "no_forecast_at_time",
                                             predicted_energy_mwh: null,
                                             error_mwh: null,
-                                            rule: null,
                                         }
                                       : {
                                             ...day,
@@ -164,6 +148,10 @@ for (const language of ["en", "tr"] as const) {
             const select = page.getByLabel(words.time);
             const download = page.getByRole("button", { name: words.download });
             const fileName = async () => {
+                const csv = page
+                    .locator("summary")
+                    .getByText(words.csv, { exact: true });
+                if (!(await download.isVisible())) await csv.click();
                 const file = page.waitForEvent("download");
                 await download.click();
                 return (await file).suggestedFilename();
@@ -221,17 +209,16 @@ for (const language of ["en", "tr"] as const) {
             await expect.poll(() => params().get("time")).toBe("08:50");
             earlierRefusal?.resolve();
             await expect(
-                page.getByRole("table").locator("tbody tr td").first(),
+                page.getByRole("table").getByRole("rowheader").last(),
             ).toContainText("08:50");
             await expect(
                 page.getByText(words.closest, { exact: true }),
             ).toHaveCount(0);
             expect(requests.at(-1)?.get("start_date")).toBe("2026-11-10");
             expect(requests.at(-1)?.get("forecast_time")).toBe("08:50");
-            const count = page.getByText(words.count, { exact: true });
-            expect((await count.boundingBox())!.y).toBeLessThan(
-                (await download.boundingBox())!.y,
-            );
+            await expect(
+                page.getByText(words.count, { exact: true }),
+            ).toBeVisible();
             await page
                 .getByText(/^(Days not compared|Karşılaştırılamayan günler)/)
                 .click();
@@ -262,13 +249,15 @@ for (const language of ["en", "tr"] as const) {
             await select.press("Home");
             await expect(select).toHaveCount(0);
             await expect(
-                page.getByRole("button", { name: words.show, exact: true }),
+                page.getByRole("button", { name: words.custom, exact: true }),
             ).toBeFocused();
             refuse = true;
             await page.goto(address + range + chosen);
             await expect.poll(() => params().has("time")).toBe(false);
             await expect(select).toHaveCount(0);
-            await expect(download).toBeVisible();
+            await expect(
+                page.locator("summary").getByText(words.csv, { exact: true }),
+            ).toBeVisible();
         });
     }
 }
@@ -289,7 +278,7 @@ test("invalid drafts stay in the form and a refused address restores the default
                     code: "invalid_request",
                     message: "Check the highlighted values and try again.",
                     fields: {
-                        start_date: "Choose a date range of 1 to 90 days.",
+                        start_date: "Choose a date range of up to one year.",
                     },
                 },
             });
@@ -302,18 +291,26 @@ test("invalid drafts stay in the form and a refused address restores the default
     const initial = page.url();
     const start = page.getByLabel("Start date", { exact: true });
     const show = page.getByRole("button", { name: "Show", exact: true });
-    for (const [invalid, last] of [
-        ["2026-08-13", "2026-11-11"],
-        ["2025-11-10", "2025-11-11"],
+    const end = page.getByLabel("End date", { exact: true });
+    for (const [first, last, message] of [
+        [
+            "2025-11-11",
+            "2026-11-11",
+            "Choose an end date that keeps the range within one year.",
+        ],
+        ["2026-11-10", "2026-11-12", "Choose yesterday or an earlier date."],
+        [
+            "2026-11-10",
+            "2026-11-09",
+            "Choose an end date on or after the start date.",
+        ],
     ] as const) {
-        await page.getByLabel("End date", { exact: true }).fill(last);
-        await start.fill(invalid);
+        await end.fill(last);
+        await start.fill(first);
         await show.click();
-        expect(
-            await start.evaluate(
-                (input: HTMLInputElement) => input.validity.rangeUnderflow,
-            ),
-        ).toBe(true);
+        await expect(end).toHaveAttribute("aria-invalid", "true");
+        await expect(end).toHaveAccessibleDescription(message);
+        await expect(end).toBeFocused();
         expect(page.url()).toBe(initial);
         expect(await table.textContent()).toBe(displayed);
         expect(requests).toHaveLength(1);
@@ -323,7 +320,13 @@ test("invalid drafts stay in the form and a refused address restores the default
         address + "&date=2026-11-09&start=2026-08-13&end=2026-11-11" + chosen,
     );
     await expect(page).toHaveURL(/\?date=2026-11-09&view=comparison$/);
-    await expect(start).toHaveValue("2026-10-13");
+    await expect(
+        page.getByRole("button", { name: "Yesterday", pressed: true }),
+    ).toBeVisible();
+    await page
+        .getByRole("button", { name: "Custom range", exact: true })
+        .click();
+    await expect(start).toHaveValue("2026-11-11");
     await expect(table).toBeVisible();
     expect(requests.at(-1)?.toString()).toBe("");
 });

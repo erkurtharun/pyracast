@@ -1,18 +1,17 @@
 # Compare measured production with forecasts
 
-A workspace member opens Production > Comparison on a plant and chooses a date range of past days. The screen shows daily and hourly accuracy, actual production beside the scored forecast, and reasons for days not compared. Only issued forecasts are eligible. The read writes only session bookkeeping and makes no provider call.
+A workspace member opens Production > Comparison on a plant and chooses a date range of past days. The screen shows daily and hourly accuracy, actual production beside the scored forecast, and reasons for days not compared. Forecast figures include eligible live issues and past-day estimates. The read writes only session bookkeeping and makes no provider call.
 
 ## Entry points
 
-- Screen: `web/src/features/forecast/forecast-performance.tsx` `ForecastPerformance` (form, forecast time and `useApiQuery` without polling) and `PerformanceResults`, loaded on demand and mounted by `features/plant/workspace/production-section.tsx` `ProductionSection` on tab `production`, view `comparison`, keyed by configuration id.
-- Form. The date fields accept ranges of 1 to 90 days between the plant's day 366 days ago and yesterday. The first read uses the API defaults. Show writes the range to `start` and `end` beside `view=comparison`. Date edits apply on Show. "Up to 90 days." describes both date inputs. Forecast time appears when at least two update times are offered or a time is chosen. A time choice applies immediately to the loaded range and sends `time` as `forecast_time`. Both controls replace the current address, preserving the Actual production date. A refusal clears its parameters when navigation is settled and the refused request still matches the address. A refused range restores the default range and Automatic. When the focused time select disappears after choosing Automatic, focus returns to Show.
-- Results show "Absolute error as % of production", "Days compared", "Average daily error" and "Average daily difference" with its sign and direction. If any day has hours, a third row shows "Average hourly error" and "Hours compared". When a compared day has `provisional_production`, it reads "Provisional" and the results note that they include provisional production values.
-- "Days not compared" follows the figures when `requested_days - matched_days` is greater than zero. It lists reasons and dates and opens by default when no day was compared.
-- With zero days compared, Automatic shows “No forecast to compare for these dates.” when no day carries an issue or an `invalid_forecast_data` reason. Other zero-match results, including a chosen forecast time, show “No day in this date range can be compared.”
-- "Download daily CSV" exports the shown range. "Download hourly CSV" appears when the answer contains hours and exports all listed hours in the range. The buttons sit together at the start of the toolbar and use `CsvDownload` (file names and columns in [csv-export](csv-export.md)).
-- `HourlyComparison` opens above "Days compared" and shows the newest day with hours first. The table shows Time, Actual (MWh), Forecast (MWh) and Forecast − actual (MWh). The caption shares the daily row's date and scored forecast update date and time. Missing values and the hourly error figure with no complete hours show a dash. The Day select appears when at least two days have hours or the address names a day the answer does not offer. In the latter case the address keeps that day and a dated no-data message takes the place of the table. Choosing the sole offered day moves focus from the disappearing select to the table.
-- "Days compared" is open by default. Its chart is `DailyAccuracyChart`, and its table shows Date, Actual (MWh), Forecast (MWh) and Forecast − actual (MWh) for the range. Provisional production is marked under the date. The difference shows a plus for positive values, a minus for negative values and a dash for missing values, as in the hourly table.
-- Both tables wrap headings between words and show all four columns together at phone widths of 390 px and above in English and Turkish.
+- `ForecastPerformance` opens in a plant's Production > Comparison view. It initially requests yesterday in the plant's time zone.
+- Yesterday, Last 7 days and Last 30 days end on the latest completed local day. Custom range accepts inclusive past dates up to one calendar year. Presets apply immediately. Custom dates apply together when submitted. The address stores the applied range and optional forecast time.
+- Forecast time offers Automatic and the available reference times when there is a choice. A time change applies to the displayed dates. Switching date ranges resets the time to Automatic.
+- The single-day view shows actual generation, forecast generation and their signed difference in MWh. For multiple days, the screen gives accuracy across matched pairs, followed by a chart and a daily table with up to 30 rows per page. Missing values display as a dash. A day with forecast data and incomplete measurements keeps its forecast visible.
+- Days without a score are grouped by reason. Provisional measurements are identified alongside their dates.
+- "Download Excel" sends the applied range and forecast time to `GET /api/tenants/{t}/regions/{r}/plants/{p}/performance/export/`. It uses the same comparison read and authorizes and throttles the request in the same way. The localized workbook always includes a daily sheet with one row per requested day and an hourly sheet with every listed hour, or just its headings when no hours are listed.
+- Both sheets start with dates or interval timestamps, actual and forecast energy, and their signed difference. Time cells use the comparison's production time zone, with separate UTC offset columns for each timestamp. The workbook stores dates and energy as Excel values. Dates before 1900 use ISO text so Excel can display them. Missing figures stay blank and both sheets have frozen headers. Populated sheets contain filterable Excel tables. The attachment filename uses the plant slug, the two dates and a localized comparison suffix.
+- Hourly figures open on a single day and on a direct link to a day. A multi-day range with daily figures starts with hourly figures collapsed. When only hourly forecasts are available, the hourly table opens. The day picker selects among days with hours. The table shows local time, actual and forecast generation, and their signed difference in MWh.
 - `GET /api/tenants/{t}/regions/{r}/plants/{p}/performance/` -> `pyracast.plants.api.PerformanceView.get` -> `pyracast.plants.performance.plant_production_comparison`. The view validates `PerformanceQuery` (`start_date`, `end_date`, `forecast_time`) before calling the application function. Workspace administrators and viewers use this read.
 
 ## Sequence
@@ -25,8 +24,8 @@ sequenceDiagram
     participant DB as PostgreSQL
     UI->>API: Request a past range and optional update time
     API->>Read: Validate access and query in one snapshot
-    Read->>DB: Read native production and published issue choices
-    Read->>DB: Load the selected issues
+    Read->>DB: Read native production, live issue choices and eligible past-day estimates
+    Read->>DB: Load the selected forecast records
     Read-->>API: Daily matches, hourly matches and accuracy figures
     API-->>UI: Comparison envelope
 ```
@@ -37,18 +36,16 @@ sequenceDiagram
 | --- | --- |
 | `accounts_membership`, `regions_region`, `plants_plant`, `plants_plantconfiguration`, `connections_sitebinding` | Authorize and resolve the plant and local dates. |
 | `plants_productionobservation`, `metering_epiassnapshot`, `incidents_incidentrevision` | Read effective production and its outage evidence. |
-| `plants_publishedseries`, `plants_methodissue` | Resolve the published series, eligible update times and frozen issues. |
+| `plants_methodissue` | Resolve eligible update times, live issues and past-day estimates. |
 
 ## Rules and invariants
 
-- The read uses one read-only snapshot and one clock. Date bounds use the plant's zone. Supply both dates or omit both for the 30 days ending yesterday. The range accepts 1 to 90 days from today − 366 through yesterday.
+- The read uses one read-only snapshot and one clock. Date bounds use the plant's zone. Supply both inclusive dates or omit both for yesterday. The end must precede today and stay within one inclusive calendar year. A March 1 start may end the following February 28 or 29. A February 29 start may end the following February 28.
 - `production.native_production_days` selects actual meter figures. The configured daylight must be covered for a complete measured daily total. A valid zero is a value. A complete measured day and complete forecast day are required for a daily score.
-- `issue_choice.chosen_days` considers each day's eligible live paid issues made by the read time and strictly before that day's cutoff. Automatic uses the Forecast screen's Automatic selection. A requested `forecast_time` selects the eligible issue at that local update time. The API offers the distinct eligible times in `forecast_times` and echoes the chosen `forecast_time`.
-- Estimates calculated afterwards are available through the Forecast day read. Comparison scores and exports eligible live issues only.
-- A range with selected issues reads `plants_methodissue` in two statements, one for the options and one for the selected issues.
-- A scored day gives the measured and predicted generation in MWh, signed difference, the issue's `slot_at` and `issued_at`, selection `rule`, provisional status and any hourly figures. An incomplete measured day is `incomplete_or_invalid_day` regardless of forecast availability. A complete measured day without an eligible issue is `forecast_not_available` in Automatic and `no_forecast_at_time` for a chosen time. With complete measurements, an unreadable issue or outage scenario is `invalid_forecast_data`.
-- The heading shows "Closest to actual of recent forecasts" only when each matched day had at least two usable totals competing against measured production. Days with one usable total still contribute their figures and scores.
-- Scores use the normal forecast before outage adjustments. An offered hour overlaps daylight. Actual native slots must tile the hour without invalid values. A missing actual or predicted figure has no error. Provisional hours are marked, and a missing or unmatched day has no hourly figures.
+- Each day offers live paid issues made by the read time and strictly before the day's cutoff. Automatic selects the latest eligible day-ahead issue, then the newest eligible older issue. Before the first eligible live day it selects the newest paid past-day estimate already calculated for that date. A requested `forecast_time` uses an eligible day-ahead issue or estimate with that local slot time. The API supplies the distinct eligible times in `forecast_times` and echoes the chosen `forecast_time`.
+- A range reads `plants_methodissue` in up to three statements. The two option queries read live summaries and eligible retrospective reference slots. The third query loads figures for the selected records.
+- A scored day gives the measured and predicted generation in MWh, signed difference, provisional status and any hourly figures. `forecast_slot_at` gives the selected forecast's reference slot. Live publications also supply `issue` with their actual publication timestamp. An incomplete measured day is `incomplete_or_invalid_day` regardless of forecast availability. A complete measured day without an eligible forecast is `forecast_not_available` in Automatic and `no_forecast_at_time` for a chosen time. With complete measurements, an unreadable forecast or a live issue's invalid frozen outage scenario is `invalid_forecast_data`.
+- Scores use the normal forecast before outage adjustments. Hourly forecasts cover intervals overlapping daylight. A complete set of valid meter slots supplies an hour's actual production. Hours can be compared even when the day's measured total is incomplete. An hour with a missing actual or forecast has no error.
 - The response gives matched day and hour counts, daily MAE, daily signed bias, sum of absolute daily errors divided by matched measured generation, and hourly MAE across matched hours. Metrics without sufficient values are null.
 
 ## Authorization
@@ -69,4 +66,4 @@ A signed-in workspace administrator or viewer may read a plant through its tenan
 
 - `tests/test_method_only_reads.py`, `test_method_only_schema.py` and `test_issued_comparison.py` exercise the forecast source, date and time choices, both workspace roles, score reasons, hourly differences and query ceilings on PostgreSQL.
 - `tests/test_production_comparison.py` covers matched-day accuracy, signed errors and finite figures for large measured totals. `tests/test_forecast_read_contract.py` pins the response envelope to the published schema.
-- `web/tests/production-comparison.spec.ts`, `forecast-time.spec.ts` and `exports.spec.ts` cover the form, labels, scores and downloads.
+- `web/tests/production-comparison.spec.ts`, `comparison-time.spec.ts`, `hourly-comparison.spec.ts` and `exports.spec.ts` cover the controls, scores and downloads. `tests/test_comparison_workbook.py` covers Excel files and the download endpoint.

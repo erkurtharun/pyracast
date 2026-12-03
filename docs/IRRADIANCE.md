@@ -510,20 +510,21 @@ diagnosis or a capacity estimate; the thresholds are engineering guards.
 
 ## Forecast evaluation
 
-The comparison endpoint ([forecast-performance](flows/forecast-performance.md)) compares 1 to 90
-past days within the past year. Actual production uses the same native day totals as the production
-screen and requires complete coverage of the plant's daylight. Forecast figures come from issued
-forecasts at 60 minutes, before outage adjustments.
+The comparison endpoint ([forecast-performance](flows/forecast-performance.md)) compares a range
+of completed days up to one calendar year. Actual production uses the same native day totals as
+the production screen and requires complete coverage of the plant's daylight. Forecast figures
+come from live issues and eligible past-day estimates at 60 minutes, before outage adjustments.
 
-Automatic selects the day-ahead issue closest to measured production. Without a comparable total
-it uses the latest day-ahead issue or newest offered issue. A selected update time uses only an
-eligible issue of that day and time. A missing issue leaves the day unscored. Days with both values
-contribute to daily MAE, signed bias and absolute error over actual production.
+Automatic selects the latest eligible day-ahead issue, with the newest offered issue as a
+fallback. Days before the first eligible live issue use the newest eligible past-day estimate
+for their date. A selected update time uses only an eligible forecast at that time. Days with
+both values contribute to daily MAE, signed bias and absolute error over actual production.
 
-For a matched day, one-hour intervals overlapping daylight have a forecast figure and an actual
-figure when native meter slots tile the hour and none is invalid. Provisional slots mark the hour
-as provisional. Zero production is a value. Errors with both values count toward `matched_hours`
-and `hourly_mae_mwh`, the mean absolute hour-level difference.
+One-hour intervals overlapping daylight are shown when the day has hourly forecast figures.
+Actual production is available when native meter slots tile the hour and none is invalid.
+Provisional slots mark the hour as provisional. Zero production is a value. Hours with a forecast
+and actual production count toward `matched_hours` and `hourly_mae_mwh` independently of the daily
+score.
 
 ## Measured production
 

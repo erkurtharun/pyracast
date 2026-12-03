@@ -76,8 +76,7 @@ requires a present `source_kind` to be `forecast` and accepts only absent or nul
 The page shows "Forecast data" with `issue.slot_at` in plant time and a plain stale notice when needed.
 The days response and the saved Forecast page use issued forecasts only. A checked past day with
 an estimate available on the online day view still shows the usual missing forecast notice offline.
-The saved forecast is the Automatic pick. The optional `rule` adds "Closest to actual of recent forecasts"
-beside the data time when it is `closest_to_production`.
+The saved forecast is the Automatic pick. The offline view shows the data time for that forecast.
 
 A past day shows figures only with `archived` freshness. The days write stores the response's plant-local
 `today` as `readOn` with its region `timezone` in the same transaction. The worker shows forecast days from

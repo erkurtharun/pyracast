@@ -110,9 +110,8 @@ def test_forecast_choices_follow_issued_options_for_every_plant(
     default = read.read("performance", start_date=day, end_date=day)
     timed = read.read("performance", start_date=day, end_date=day, forecast_time="09:50")
     assert default["forecast_times"] == timed["forecast_times"] == ["09:50", "08:50"]
-    assert default["days"][0]["issue"] == automatic["issue"]
-    assert default["days"][0]["rule"] == saved["rule"]
-    assert timed["days"][0]["issue"] == manual["issue"]
+    assert default["days"][0]["issue"] == timed["days"][0]["issue"] == manual["issue"]
+    assert "rule" not in default["days"][0]
     assert timed["forecast_time"] == "09:50"
 
 
@@ -390,16 +389,20 @@ def test_unreadable_intervals_on_the_pick_do_not_fall_back(
     assert f"method_issue:{damaged.pk}" in caplog.text
 
 
-def test_a_retrospective_issue_is_never_offered_or_scored(series_reads: SeriesReads) -> None:
+def test_comparison_uses_the_estimate_before_the_first_live_issue(
+    series_reads: SeriesReads,
+) -> None:
     read = series_reads
     read.retrospective(-2, time(9, 50))
     retrospective = read.retrospective(-1, time(9, 50))
     live = read.issue(-1, issued_at=local_time(-2, 8, 50))
+    read.meter(-2)
     read.meter(-1)
     assert_refused(read, -1, retrospective.pk)
     empty = read.forecast(-2)
     assert empty["issue"] is empty["selection"] is None
-    missing, scored = read.compare(-2, -1)
-    assert missing["issue"] is None
+    estimate, scored = read.compare(-2, -1)
+    assert estimate["issue"] is None
+    assert estimate["status"] == "matched"
     assert scored["issue"]["issued_at"] == issue_time(live)
     selection(read.forecast(-1), "auto", "latest", live, live)

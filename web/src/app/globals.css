@@ -899,8 +899,97 @@ fieldset {
 .forecast-time > .field {
     width: 100%;
 }
-.comparison-time {
+.comparison-filters {
+    display: flex;
+    justify-content: space-between;
+    align-items: start;
+    flex-wrap: wrap;
+    gap: var(--space-4);
     margin-bottom: var(--space-4-5);
+}
+.comparison-filters > div {
+    min-width: 0;
+}
+.comparison-presets .button[aria-pressed="true"],
+.comparison-presets .button[aria-expanded="true"] {
+    background: var(--teal-753);
+    border-color: var(--teal-753);
+    color: var(--white);
+}
+.comparison-custom {
+    margin: var(--space-4) 0 0;
+}
+.comparison-custom .field {
+    min-width: 0;
+}
+.comparison-error {
+    color: var(--red-639);
+}
+.comparison-result-bar,
+.comparison-pages {
+    display: flex;
+    justify-content: space-between;
+    align-items: start;
+    flex-wrap: wrap;
+    gap: var(--space-2) var(--space-4);
+    margin-bottom: var(--space-4);
+}
+.comparison-result-bar > .fine,
+.comparison-pages > .fine {
+    align-self: center;
+    margin: 0;
+}
+.comparison-result-time {
+    display: block;
+}
+.comparison-export > .fine {
+    margin: var(--space-2) 0 0;
+}
+.comparison-export > .fine:empty,
+.comparison-result-bar > .fine:empty {
+    margin: 0;
+}
+.comparison-export .button[aria-disabled="true"],
+.comparison-pages .button[aria-disabled="true"] {
+    opacity: 0.65;
+    cursor: default;
+}
+.comparison-export > .button-group {
+    align-items: start;
+}
+.comparison-export .comparison-csv {
+    margin: 0;
+    border: 0;
+}
+.comparison-pages {
+    margin-top: var(--space-4);
+}
+.comparison-hourly-metrics {
+    margin-bottom: var(--space-4);
+}
+@media (width >= 1000px) {
+    .comparison-metrics {
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+    }
+    .comparison-totals {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+}
+@media (width < 600px) {
+    .comparison-filters > div {
+        width: 100%;
+    }
+    .comparison-presets > .button {
+        flex: 1 1 calc(50% - var(--space-2));
+    }
+    .forecast-controls.comparison-custom {
+        grid-template-columns: minmax(0, 1fr);
+    }
+    .comparison-custom .field,
+    .comparison-custom > .button {
+        flex-basis: 100%;
+        max-width: none;
+    }
 }
 .archive-date-nav {
     display: flex;
@@ -951,6 +1040,35 @@ fieldset {
         var(--neutral-61) 51px,
         var(--neutral-61) 52px
     );
+}
+.comparison-dense-chart {
+    gap: 0;
+}
+.comparison-chart {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    column-gap: var(--space-2);
+}
+.comparison-chart .chart {
+    height: 128px;
+    background: linear-gradient(var(--line) 1px, transparent 1px) 0 0 / 100% 25%;
+}
+.comparison-chart .chart-column {
+    justify-content: center;
+}
+.comparison-chart .chart-column > div {
+    max-width: 40px;
+}
+.comparison-chart-scale {
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    text-align: right;
+    color: var(--muted);
+    font-size: 11px;
+}
+.comparison-chart > .chart-axis {
+    grid-column: 2;
 }
 .chart-legend {
     display: flex;
@@ -1333,6 +1451,9 @@ details details {
 }
 .comparison-values time {
     white-space: nowrap;
+}
+.comparison-values .comparison-reference time {
+    white-space: normal;
 }
 .production-table th,
 .production-table td {
