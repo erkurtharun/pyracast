@@ -592,7 +592,8 @@ PY
         absent 'backup.py /etc/pyracast/host.json'
         if grep -Eq ' run --rm --no-deps migrate$' /calls; then exit 1; fi
       else
-        grep -Fq 'release_record.py /etc/pyracast/host.json record' /calls
+        grep -Fxq "Recovery point of this maintenance: postgres/fixture-prerelease-$RUN.dump in $session." /result
+        maintenance_ended
       fi
       continue
       ;;
