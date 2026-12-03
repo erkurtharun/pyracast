@@ -1,7 +1,6 @@
 import { useLocale, useTranslations } from "next-intl";
 import {
     useId,
-    useMemo,
     useRef,
     useState,
     type ReactNode,
@@ -12,11 +11,20 @@ import { ControlField, Select } from "@/ui/form";
 import { shiftDay } from "./date-bounds";
 
 type Period = { start: string; end: string };
-const presets = [
-    { label: "yesterday", days: 1 },
-    { label: "last_week", days: 7 },
-    { label: "last_month", days: 30 },
-] as const;
+function periodOptions(latest: string) {
+    const today = shiftDay(latest, 1);
+    const lastMonthEnd = shiftDay(`${today.slice(0, 7)}-01`, -1);
+    return [
+        { label: "yesterday", start: latest, end: latest },
+        { label: "last_week", start: shiftDay(latest, -6), end: latest },
+        { label: "last_month", start: shiftDay(latest, -29), end: latest },
+        {
+            label: "last_calendar_month",
+            start: `${lastMonthEnd.slice(0, 7)}-01`,
+            end: lastMonthEnd,
+        },
+    ] as const;
+}
 
 type Problem = {
     field: keyof Period;
@@ -62,21 +70,23 @@ export function ComparisonPeriod({
     const fieldsId = useId();
     const startInput = useRef<HTMLInputElement>(null);
     const endInput = useRef<HTMLInputElement>(null);
-    const active = presets.find(
-        ({ days }) => end === latest && start === shiftDay(latest, 1 - days),
-    )?.label;
-    const customLabel = useMemo(
-        () =>
-            active === undefined
-                ? new Intl.DateTimeFormat(locale === "en" ? "en-GB" : locale, {
-                      day: "numeric",
-                      month: "short",
-                      year: "numeric",
-                      timeZone: "UTC",
-                  }).formatRange(new Date(start), new Date(end))
-                : undefined,
-        [active, end, locale, start],
+    const presets = periodOptions(latest);
+    const [preferred, setPreferred] = useState<string>();
+    const matches = presets.filter(
+        (preset) => preset.start === start && preset.end === end,
     );
+    const active = (
+        matches.find(({ label }) => label === preferred) ?? matches[0]
+    )?.label;
+    const customLabel =
+        active === undefined
+            ? new Intl.DateTimeFormat(locale === "en" ? "en-GB" : locale, {
+                  day: "numeric",
+                  month: "short",
+                  year: "numeric",
+                  timeZone: "UTC",
+              }).formatRange(new Date(start), new Date(end))
+            : undefined;
     const key = `${start}/${end}`;
     const [draft, setDraft] = useState<{
         key: string;
@@ -103,7 +113,8 @@ export function ComparisonPeriod({
         }
         const preset = presets.find(({ label }) => label === value);
         if (!preset) return;
-        choose({ start: shiftDay(latest, 1 - preset.days), end: latest });
+        setPreferred(value);
+        choose({ start: preset.start, end: preset.end });
     }
 
     function closeEditor() {

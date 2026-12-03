@@ -8,6 +8,33 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 "Plural-Forms: nplurals=2; plural=(n > 1);\n"
 
+msgid "Enter both directional costs and the currency together."
+msgstr "Eksik ve fazla üretim maliyetlerini para birimiyle birlikte girin."
+
+msgid "Enter one value per hour."
+msgstr "Her saat için bir değer girin."
+
+msgid "Directional costs require a grid delivery plan."
+msgstr "Eksik ve fazla üretim maliyetleri için şebekeye veriş planı gerekir."
+
+msgid "Enter no more than 2,000 hours per import."
+msgstr "Bir içe aktarmada en fazla 2.000 saat girin."
+
+msgid "Enter one plan per delivery day and decision time."
+msgstr "Her teslimat günü ve karar zamanı için bir plan girin."
+
+msgid "Enter a delivery date that exists in the plant's time zone."
+msgstr "Santralin saat diliminde geçerli bir teslimat tarihi girin."
+
+msgid "Enter a past decision time at or before the start of the delivery day."
+msgstr "Teslimat gününün başlangıcını aşmayan, geçmiş bir karar zamanı girin."
+
+msgid "Enter the start of a whole hour within the delivery day."
+msgstr "Teslimat günü içinde bir saat başı girin."
+
+msgid "A different plan or cost is already saved for this decision time."
+msgstr "Bu karar zamanı için farklı bir plan veya maliyet zaten kayıtlı."
+
 msgid "Actual (MWh)"
 msgstr "Gerçekleşen (MWh)"
 
@@ -31,3 +58,39 @@ msgstr "Başlangıç"
 
 msgid "comparison"
 msgstr "karsilastirma"
+
+msgid "Submitted plan"
+msgstr "Bildirilen plan"
+
+msgid "Simulation calculated on %(moment)s."
+msgstr "Simülasyon %(moment)s tarihinde hesaplandı."
+
+msgid "Uses plant settings approved after the forecast reference time."
+msgstr "Tahmin referans zamanından sonra onaylanan santral ayarları kullanıldı."
+
+msgid "Plan simulation"
+msgstr "Plan simülasyonu"
+
+msgid "Hour starting"
+msgstr "Saat başlangıcı"
+
+msgid "Plant plan (MWh)"
+msgstr "Santral planı (MWh)"
+
+msgid "Simulated forecast (MWh)"
+msgstr "Simülasyon tahmini (MWh)"
+
+msgid "Pyracast forecast (MWh)"
+msgstr "Pyracast tahmini (MWh)"
+
+msgid "Reduction in deviation (MWh)"
+msgstr "Sapmadaki azalma (MWh)"
+
+msgid "Plan submission time"
+msgstr "Plan bildirim zamanı"
+
+msgid "Estimated cost reduction"
+msgstr "Tahmini maliyet azalması"
+
+msgid "Currency"
+msgstr "Para birimi"

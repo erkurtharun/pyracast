@@ -104,6 +104,8 @@ FOREIGN_KEYS = {
     ("plants.PlantConfiguration", "region"): ORDERED,
     ("plants.PlantEvent", "plant"): ORDERED,
     ("plants.PlantMethodFacts", "plant"): ORDERED,
+    ("plants.PlantProductionPlan", "plant"): ORDERED,
+    ("plants.PlantProductionPlanHour", "plan"): ORDERED,
     ("plants.PublishedSeries", "plant"): ORDERED,
     ("plants.PlantSubmission", "base_configuration"): ORDERED,
     ("plants.PlantSubmission", "plant"): ORDERED,

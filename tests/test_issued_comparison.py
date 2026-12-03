@@ -241,8 +241,15 @@ def test_comparison_fetches_issued_options_and_picks_once_per_range(
             )
         )
     ]
-    assert sum('FROM "plants_methodissue"' in query["sql"] for query in queries) == 3
-    assert len(comparison_queries) <= 7
+    assert (
+        sum(
+            'FROM "plants_methodissue"' in query["sql"]
+            and 'FROM "plants_plantproductionplan"' not in query["sql"]
+            for query in queries
+        )
+        == 3
+    )
+    assert len(comparison_queries) <= 8
     assert result["matched_hours"] > 0
 
 

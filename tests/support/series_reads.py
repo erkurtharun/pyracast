@@ -10,9 +10,12 @@ from django.test import Client
 
 from pyracast.forecast_method.contract import Member
 from pyracast.forecasts.models import ForecastSnapshot
+from pyracast.hosted_weather.models import HostedRun
+from pyracast.hosted_weather.points import coordinate_decimal
 from pyracast.incidents.models import PlantIncident
 from pyracast.incidents.operations import save_incident
 from pyracast.irradiance import local_day_bounds
+from pyracast.method_forecasts.gate import gate_run
 from pyracast.plants.forecasting import configuration_payload
 from pyracast.plants.models import (
     ForecastSeries,
@@ -26,9 +29,11 @@ from pyracast.plants.models import (
 from pyracast.plants.numerics import PowerInterval, forecast
 from pyracast.solar import daylight_window
 from tests.support.domain import NOW, System
+from tests.support.invariants import stored_again
 from tests.support.method_issues import enroll, neutral_plant
 from tests.support.performance_history import activated_calibration, estimated_actuals
 from tests.support.plant_operations import publish_snapshot, snapshot_for
+from tests.support.retrospective import held_run
 
 TODAY = NOW.date()
 HOUR = timedelta(hours=1)
@@ -342,6 +347,36 @@ def series_reads_fixture(monkeypatch: pytest.MonkeyPatch) -> SeriesReads:
     client = Client()
     client.force_login(system.member)
     return SeriesReads(system, plant, facts, client)
+
+
+def retrospective_plan_issue(
+    read: SeriesReads, offset: int, clock: time, *, power_mw: float = 120, assumed: bool = True
+) -> MethodIssue:
+    issue = read.retrospective(offset, clock, power_mw=power_mw)
+    site = (float(read.system.binding.latitude), float(read.system.binding.longitude))
+    point = (coordinate_decimal(site[0]), coordinate_decimal(site[1]))
+    runs = {}
+    for member in (Member.ICON_GLOBAL, Member.GFS):
+        cycle = gate_run(member, issue.reference_at)
+        row = HostedRun.objects.filter(
+            model=member, run_time=cycle, latitude=point[0], longitude=point[1], mode="paid"
+        ).first() or held_run(cycle, member=member, fetched_at=issue.issued_at, point=point)
+        runs[member.value] = {
+            "id": row.pk,
+            "kind": row.kind,
+            "initialised_at": row.first_hour.isoformat(),
+            "sha256": row.sha256,
+        }
+    return stored_again(
+        issue,
+        inputs={
+            **issue.inputs,
+            "as_of": issue.issued_at.isoformat(),
+            "site": {"latitude": site[0], "longitude": site[1]},
+            "target_runs": runs,
+        },
+        diagnostics={**issue.diagnostics, "configuration_assumed": assumed},
+    )
 
 
 def days_by_date(read: SeriesReads) -> dict[str, dict[str, Any]]:

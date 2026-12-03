@@ -1,4 +1,5 @@
 from datetime import timedelta
+from decimal import Decimal
 from typing import Self
 
 from django.conf import settings
@@ -341,6 +342,73 @@ class ProductionObservation(models.Model):
 
     def __str__(self) -> str:
         return f"Plant {self.plant_id} from {self.starts_at.isoformat()}"
+
+
+class ProductionPlanSource(models.TextChoices):
+    COMPANY = "company", "Company plan"
+
+
+class PlantProductionPlan(models.Model):
+    plant = models.ForeignKey(Plant, on_delete=models.PROTECT)
+    target_date = models.DateField()
+    decision_at = models.DateTimeField()
+    measurement_basis = models.CharField(max_length=16, choices=MeasurementBasis)
+    source = models.CharField(max_length=16, choices=ProductionPlanSource)
+    source_version = models.CharField(max_length=120)
+    recorded_at = models.DateTimeField(auto_now_add=True)
+    recorded_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL, related_name="+"
+    )
+
+    class Meta:
+        constraints = (
+            models.UniqueConstraint(
+                fields=("plant", "target_date", "decision_at"), name="productionplan_decision_uniq"
+            ),
+            choices_check("measurement_basis", MeasurementBasis),
+            choices_check("source", ProductionPlanSource),
+        )
+
+
+class PlantProductionPlanHour(models.Model):
+    plan = models.ForeignKey(PlantProductionPlan, on_delete=models.PROTECT)
+    starts_at = models.DateTimeField()
+    energy_mwh = models.DecimalField(max_digits=15, decimal_places=6)
+    shortfall_cost_per_mwh = models.DecimalField(max_digits=15, decimal_places=6, null=True)
+    surplus_cost_per_mwh = models.DecimalField(max_digits=15, decimal_places=6, null=True)
+    currency = models.CharField(max_length=3, null=True)
+    cost_recorded_at = models.DateTimeField(null=True)
+    cost_recorded_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL, related_name="+"
+    )
+
+    class Meta:
+        constraints = (
+            models.UniqueConstraint(fields=("plan", "starts_at"), name="productionplanhour_uniq"),
+            models.CheckConstraint(
+                condition=Q(energy_mwh__gte=0, energy_mwh__lt=Decimal("1e9")),
+                name="productionplanhour_energy_chk",
+            ),
+            models.CheckConstraint(
+                condition=Q(
+                    shortfall_cost_per_mwh__isnull=True,
+                    surplus_cost_per_mwh__isnull=True,
+                    currency__isnull=True,
+                    cost_recorded_at__isnull=True,
+                    cost_recorded_by__isnull=True,
+                )
+                | Q(
+                    shortfall_cost_per_mwh__isnull=False,
+                    shortfall_cost_per_mwh__lt=Decimal("1e9"),
+                    surplus_cost_per_mwh__isnull=False,
+                    surplus_cost_per_mwh__lt=Decimal("1e9"),
+                    currency__isnull=False,
+                    currency__regex=r"^[A-Z]{3}$",
+                    cost_recorded_at__isnull=False,
+                ),
+                name="productionplanhour_costs_chk",
+            ),
+        )
 
 
 class CalibrationRun(models.Model):

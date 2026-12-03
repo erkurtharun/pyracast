@@ -54,6 +54,7 @@ def test_the_comparison_keeps_its_access_rules_and_date_range(
         {"data_source": ["unknown", "satellite"]},
         {"data_source": "estimated_actuals"},
         {"comparison": "archived_forecast"},
+        {"plan_mode": "mixed"},
         {"issuance_cutoff": "06:00"},
         {"daylight_only": "true"},
         {"start_date": day},
@@ -127,8 +128,14 @@ def test_comparison_has_a_fixed_query_budget(series_reads: SeriesReads, days: in
         )
     statements = [query["sql"] for query in queries]
     assert not any("plants_publishedseries" in sql for sql in statements)
-    assert sum('FROM "plants_methodissue"' in sql for sql in statements) == 3
-    assert len(queries) <= 7
+    assert (
+        sum(
+            'FROM "plants_methodissue"' in sql and '"plants_plantproductionplan"' not in sql
+            for sql in statements
+        )
+        == 3
+    )
+    assert len(queries) <= 8
     assert answer["requested_days"] == days
     assert answer["matched_days"] == 10
 

@@ -122,6 +122,7 @@ const ERROR_CODES: Record<ErrorCode, true> = {
     pending_request_limit: true,
     production_implausible: true,
     production_revision_changed: true,
+    production_plan_conflict: true,
     request_already_closed: true,
     request_conflict: true,
     review_context_changed: true,
