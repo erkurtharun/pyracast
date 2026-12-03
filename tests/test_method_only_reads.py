@@ -121,7 +121,6 @@ def _other_answers(read: SeriesReads) -> dict[str, bytes]:
             f"{read.path('performance')}?start_date={local_day(-90)}&end_date={local_day(-1)}"
         ),
         "sites": f"{tenant}/sites/",
-        "schedule": f"{region}/collection-schedule/",
         "reminders": f"{region}/reminders/",
     }
     answers = {}
