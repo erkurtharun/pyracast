@@ -3,6 +3,7 @@ import { accessibilityViolations } from "./support/accessibility";
 import { errorBody } from "./support/errors";
 import {
     activeOutage,
+    focusWindow,
     now,
     openPlant,
     serveOutages,
@@ -90,6 +91,71 @@ async function serveCandidates(
 
 const article = (page: Page, name = "Possible short stop") =>
     page.getByRole("article", { name });
+
+test("possible outages pause automatic refreshes during a review and keep manual Retry", async ({
+    page,
+}) => {
+    await page.clock.install({ time: now });
+    await signIn(page);
+    await serveOutages(page, []);
+    let reads = 0;
+    let unavailable = false;
+    await page.route("**/plants/21/outage-candidates/", (route) => {
+        reads++;
+        return unavailable
+            ? route.abort("internetdisconnected")
+            : route.fulfill({ json: candidatePage([recovered]) });
+    });
+    await openPlant(page, "Outages");
+    const candidate = article(page);
+    const refreshError = page
+        .getByRole("region", { name: "Possible outages" })
+        .getByRole("alert")
+        .filter({ hasText: "Could not refresh" });
+    await expect(candidate).toBeVisible();
+
+    function visibility(value: "hidden" | "visible") {
+        return page.evaluate((visibilityState) => {
+            Object.defineProperty(document, "visibilityState", {
+                configurable: true,
+                value: visibilityState,
+            });
+            document.dispatchEvent(
+                new Event("visibilitychange", { bubbles: true }),
+            );
+        }, value);
+    }
+
+    const first = reads;
+    await visibility("hidden");
+    await page.clock.runFor(125_000);
+    expect(reads).toBe(first);
+    await visibility("visible");
+    await expect.poll(() => reads).toBeGreaterThan(first);
+
+    const review = candidate.getByRole("button", {
+        name: "Review",
+        exact: true,
+    });
+    await review.click();
+    const duringReview = reads;
+    await page.clock.runFor(125_000);
+    await focusWindow(page);
+    await page.clock.runFor(100);
+    expect(reads).toBe(duringReview);
+    await candidate.getByRole("button", { name: "Close", exact: true }).click();
+
+    unavailable = true;
+    await page.clock.runFor(125_000);
+    await expect(refreshError).toContainText("Pyracast could not be reached.");
+    await review.click();
+    unavailable = false;
+    await refreshError.getByRole("button", { name: "Try again" }).click();
+    await expect(refreshError).toHaveCount(0);
+    await expect(
+        candidate.getByRole("heading", { name: "Review possible outage" }),
+    ).toBeVisible();
+});
 
 test("an administrator checks evidence and records an edited, open outage", async ({
     page,

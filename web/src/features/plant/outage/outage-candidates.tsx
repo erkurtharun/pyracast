@@ -200,7 +200,10 @@ export function OutageCandidates({
     const resource = useApiList(
         "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/outage-candidates/",
         { path: scope },
-        { poll: cadence.background },
+        {
+            poll: cadence.background,
+            pauseAutomaticRefresh: locked || reviewId !== null,
+        },
     );
     const page = resource.data;
     const visible = page?.results.filter(

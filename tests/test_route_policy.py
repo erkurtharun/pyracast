@@ -304,7 +304,15 @@ def test_operations_document_the_refusals_their_policy_allows() -> None:
         {"application/json": {"schema": {"$ref": f"#/components/schemas/{name}"}}}
         for name in ("IncidentConflict", "PlantConflict")
     ]
-    outage_create = "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/outages/"
+    candidate_conflict = {
+        "application/json": {"schema": {"$ref": "#/components/schemas/OutageCandidateConflict"}}
+    }
+    plant = "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/"
+    candidate_reviews = {
+        (f"{plant}outage-candidates/{{candidate_id}}/{action}/", "post")
+        for action in ("confirm", "link", "reject")
+    }
+    outage_create = f"{plant}outages/"
     reminders = "/api/tenants/{tenant_id}/regions/{region_id}/reminders/"
     plain_conflicts = {
         ("/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/production-plan/", "post"),
@@ -320,12 +328,14 @@ def test_operations_document_the_refusals_their_policy_allows() -> None:
     assert schema["components"]["schemas"]["LocationRefusal"]["allOf"][0] == {
         "$ref": "#/components/schemas/Error"
     }
-    for name in ("IncidentConflict", "PlantConflict"):
+    for name in ("IncidentConflict", "OutageCandidateConflict", "PlantConflict"):
         assert schema["components"]["schemas"][name]["properties"].keys() == {
             "code",
             "message",
             "current",
         }
+    for operation in candidate_reviews:
+        assert "409" in documented[operation]
     assert documented[("/api/session/", "get")] == []
     assert documented[("/api/session/language/", "post")] == ["400", "403", "415"]
     assert documented[("/api/tenants/", "get")] == ["401", "404"]
@@ -364,6 +374,8 @@ def test_operations_document_the_refusals_their_policy_allows() -> None:
                 if status.startswith(("4", "5")) or status == "default":
                     if status == "409" and (route, method) in plain_conflicts:
                         assert response["content"] == error
+                    elif status == "409" and (route, method) in candidate_reviews:
+                        assert response["content"] == candidate_conflict
                     elif status == "409":
                         assert response["content"] in conflicts
                     elif status == "400" and (route, method) in located:
