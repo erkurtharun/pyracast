@@ -204,6 +204,32 @@ def test_status_replays_the_same_inputs_after_another_run_is_stored(
     export((False, True))
 
 
+@pytest.mark.parametrize(
+    ("args", "message"),
+    [
+        (("--days", "1"), "--days requires --arrivals"),
+        (("--arrivals", "--days", "0"), "between 1 and 92"),
+        (("--arrivals", "--days", "93"), "between 1 and 92"),
+        (("--arrivals", "--export-inputs", SLOT.isoformat()), "cannot be combined"),
+        (("--arrivals", "--retrospective", "trial"), "cannot be combined"),
+    ],
+)
+def test_arrivals_refuses_invalid_options(
+    monkeypatch: pytest.MonkeyPatch, args: tuple[str, ...], message: str
+) -> None:
+    system, plant = neutral_plant(monkeypatch)
+    with pytest.raises(CommandError, match=message) as error:
+        call_command(
+            "forecast_method_status",
+            "--username",
+            system.admin.username,
+            "--plant-id",
+            str(plant.pk),
+            *args,
+        )
+    assert error.value.returncode == 2
+
+
 def test_status_refuses_invalid_arguments_and_has_an_empty_initial_report(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
