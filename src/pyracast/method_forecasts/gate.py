@@ -1,6 +1,7 @@
 from datetime import UTC, date, datetime, time, timedelta
 
 from pyracast.forecast_method.contract import Member
+from pyracast.update_clock import is_morning
 
 DAY = timedelta(days=1)
 HOUR = timedelta(hours=1)
@@ -50,7 +51,7 @@ def target_candidates(member: Member, slot: datetime, target: date) -> tuple[dat
     if gate <= floor:
         if (
             gate == floor
-            and gate.date() == slot.astimezone(UTC).date()
+            and is_morning(slot)
             and (previous := previous_run(member, slot)) is not None
         ):
             return (gate, previous)

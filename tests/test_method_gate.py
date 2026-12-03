@@ -134,3 +134,16 @@ def test_icon_evening_cycle_does_not_change_the_history_candidates() -> None:
     assert history_candidates(
         Member.ICON_GLOBAL, reference, date(2026, 12, 1), date(2026, 12, 4)
     ) == (datetime(2026, 11, 30, tzinfo=UTC), datetime(2026, 11, 29, tzinfo=UTC))
+
+
+def test_old_evening_reference_cannot_use_icon_evening_run_for_local_tomorrow() -> None:
+    from pyracast.forecast_method.contract import Member
+    from pyracast.method_forecasts.assemble import horizons
+    from pyracast.method_forecasts.gate import target_candidates
+
+    legacy_reference = datetime(2026, 12, 3, 22, tzinfo=UTC)
+    local_tomorrow, _ = horizons(legacy_reference, "Europe/Istanbul")
+    assert local_tomorrow == date(2026, 12, 5)
+    assert target_candidates(Member.ICON_GLOBAL, legacy_reference, local_tomorrow) == (
+        datetime(2026, 12, 3, tzinfo=UTC),
+    )

@@ -273,6 +273,41 @@ def test_key_refusal_records_the_previous_cycle_without_requesting_it(morning: M
     assert morning.job().status == "succeeded"
 
 
+@pytest.mark.parametrize(("status", "outcome"), [(401, "key_refused"), (429, "transient")])
+def test_failure_of_the_previous_cycle_stops_requests_under_the_ordinary_policy(
+    morning: Morning, status: int, outcome: str
+) -> None:
+    setup_morning(morning)
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        if is_gate(request, ICON):
+            return empty_answer(request)
+        if is_previous(request):
+            return httpx.Response(status, headers={"Retry-After": "3600"} if status == 429 else {})
+        return weather(request)
+
+    morning.transport(answer)
+    assert window(morning) == [4, 1, 1, 2]
+    assert is_previous(morning.received[-1])
+    record = previous_record(morning)
+    assert (record["outcome"], record["requested"]) == (outcome, True)
+    job = morning.job()
+    if status == 401:
+        assert job.key_refused
+        assert job.status == "succeeded"
+    else:
+        assert job.requests_blocked_until == WINDOW[-1] + TICK + timedelta(hours=1)
+        assert job.available_at == CATCH_UP[0]
+    assert morning.rows().count() == 3
+
+    morning.cycle(CATCH_UP[0] + TICK)
+    assert len(morning.received) == 8
+    if status == 429:
+        assert {run["outcome"] for run in morning.checks().get(check_at=CATCH_UP[0]).runs} == {
+            "skipped_retry_after"
+        }
+
+
 @pytest.mark.parametrize("kind", ["resumed", "disabled", "only-today", "complete"])
 def test_previous_cycle_request_requires_the_final_paid_check_and_missing_day_after(
     morning: Morning, kind: str
