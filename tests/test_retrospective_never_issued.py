@@ -18,17 +18,19 @@ from tests.support.series_reads import series_reads_fixture as series_reads_fixt
 pytestmark = pytest.mark.django_db(transaction=True)
 
 
-def _api_answer(read: SeriesReads, endpoint: str, **query: str) -> bytes:
+def _api_answer(read: SeriesReads, endpoint: str, *, issue_queries: int, **query: str) -> bytes:
     with CaptureQueriesContext(connection) as queries:
         response = read.client.get(read.path(endpoint), query)
     assert response.status_code == 200, response.content
     assert b'"retrospective"' not in response.content
     statements = [row["sql"] for row in queries.captured_queries]
-    assert sum('FROM "plants_methodissue"' in statement for statement in statements) == 2
+    assert (
+        sum('FROM "plants_methodissue"' in statement for statement in statements) == issue_queries
+    )
     return response.content
 
 
-def test_stored_estimates_leave_comparison_saved_days_and_both_emails_identical(
+def test_estimates_during_live_history_preserve_comparison_saved_days_and_both_emails(
     series_reads: SeriesReads, stable_workbook: None
 ) -> None:
     read = series_reads
@@ -65,6 +67,7 @@ def test_stored_estimates_leave_comparison_saved_days_and_both_emails_identical(
             answer = _api_answer(
                 read,
                 "performance",
+                issue_queries=3,
                 start_date=local_day(-period).isoformat(),
                 end_date=local_day(-1).isoformat(),
                 **({"forecast_time": chosen} if chosen else {}),
@@ -78,7 +81,7 @@ def test_stored_estimates_leave_comparison_saved_days_and_both_emails_identical(
         for email in emails:
             message = json.loads(email)
             assert all(message[key] for key in ("subject", "body", "html", "attachment_base64"))
-        return (*comparisons, _api_answer(read, "days"), *emails)
+        return (*comparisons, _api_answer(read, "days", issue_queries=2), *emails)
 
     before = answers()
     for offset in range(-10, 0):
