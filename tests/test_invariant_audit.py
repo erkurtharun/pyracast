@@ -19,7 +19,6 @@ from pyracast.connections.models import ProviderAccount, SiteBinding
 from pyracast.db import violated_constraint
 from pyracast.forecasts.models import (
     CollectionJob,
-    CollectionSchedule,
     HistoricalReferenceImport,
     ReferenceCapacityNormalization,
 )
@@ -288,14 +287,6 @@ def reminder_schedule(monkeypatch: pytest.MonkeyPatch) -> Rows:
     return ReminderSchedule.objects.filter(pk=schedule.pk)
 
 
-def collection_schedule(monkeypatch: pytest.MonkeyPatch) -> Rows:
-    system = make_system()
-    schedule = CollectionSchedule.objects.create(
-        region=system.region, times=["10:00"], effective_from=NOW
-    )
-    return CollectionSchedule.objects.filter(pk=schedule.pk)
-
-
 def audit_event(monkeypatch: pytest.MonkeyPatch) -> Rows:
     event = AuditEvent.objects.filter(region=make_system().region).earliest("pk")
     return AuditEvent.objects.filter(pk=event.pk)
@@ -526,10 +517,7 @@ BREACHES = [
             changing(rows, times=times),
             check(table, f"{table.split('_', 1)[1]}_times_chk"),
         )
-        for table, rows in (
-            ("notifications_reminderschedule", reminder_schedule),
-            ("forecasts_collectionschedule", collection_schedule),
-        )
+        for table, rows in (("notifications_reminderschedule", reminder_schedule),)
         for name, times in TIMES.items()
     ),
     breach(

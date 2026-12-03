@@ -10,7 +10,6 @@ from django.test.utils import CaptureQueriesContext
 
 from pyracast.forecasts.models import (
     CollectionJob,
-    CollectionSchedule,
     DispatcherPhase,
     DispatcherStatus,
     ForecastSnapshot,
@@ -228,9 +227,10 @@ def test_long_cooldown_stale_forecasts_and_missed_delivery_are_not_healthy() -> 
     report = delivery_health(NOW, timedelta(minutes=5))
     assert report.counts["regions_without_recent_forecasts"] == 1
     assert report.healthy is False
-    CollectionSchedule.objects.create(region=system.region, enabled=False, effective_from=NOW)
+    system.account.daily_quota = 1
+    system.account.save(update_fields=("daily_quota",))
     assert (
-        delivery_health(NOW, timedelta(minutes=5)).counts["regions_without_recent_forecasts"] == 0
+        delivery_health(NOW, timedelta(minutes=5)).counts["regions_without_recent_forecasts"] == 1
     )
     schedule = ReminderSchedule.objects.create(
         configured_by=system.member, region=system.region, enabled=True, effective_from=NOW

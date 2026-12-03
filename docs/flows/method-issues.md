@@ -102,9 +102,9 @@ or writing an issue.
 
 ## Rules and invariants
 
-- A morning starts on or after the first facts revision and current approval slot. Jobs from
-  the old schedule become stale without requesting weather. Provider collection scheduled
-  within the window waits while the morning job is active in that phase, up to the first
+- A morning starts on or after the first facts revision and current approval slot. Method jobs from
+  former update times become stale without requesting weather. Provider forecasts and paired
+  actuals due at 05:40 UTC wait while the morning job is active in its window, up to the first
   catch-up check at 06:25 UTC. Provider account state and quota affect only provider collection.
 - The newest cycle whose inferred publication time is at or before the slot is tried first.
   This gate run is tried even if it predates 00:00 UTC two days before the target. The provider's

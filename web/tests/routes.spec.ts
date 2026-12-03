@@ -49,9 +49,9 @@ test("every application screen has one address built in one place", () => {
     expect(
         routes.plant(5, 11, "settings", {
             date: "2026-11-18",
-            view: "collection",
+            view: "reminders",
         }),
-    ).toBe("/app/w/5/plants/11/settings/?view=collection");
+    ).toBe("/app/w/5/plants/11/settings/?view=reminders");
 });
 
 test("the screen of an address names the active navigation entry", () => {
@@ -92,8 +92,9 @@ test("a plant address keeps only a valid date and a view of its section", () => 
     ).toEqual({ date: "2026-11-18", view: "comparison" });
     expect(plantAddress("production", query("view=irradiance"))).toEqual({});
     expect(
-        plantAddress("settings", query("date=2026-11-18&view=collection")),
-    ).toEqual({ view: "collection" });
+        plantAddress("settings", query("date=2026-11-18&view=reminders")),
+    ).toEqual({ view: "reminders" });
+    expect(plantAddress("settings", query("view=collection"))).toEqual({});
 });
 
 test("forecast choices belong to Forecast and accept Best or a positive id", () => {

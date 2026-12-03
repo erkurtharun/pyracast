@@ -7,7 +7,6 @@ from threading import Barrier
 
 import pytest
 from django.apps import apps
-from django.conf import settings
 from django.contrib.auth.models import User
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import close_old_connections, connection, models
@@ -20,7 +19,6 @@ from pyracast.connections.models import SiteBinding
 from pyracast.errors import DomainError
 from pyracast.forecasts.models import (
     CollectionJob,
-    CollectionSchedule,
     ForecastResult,
     ForecastSnapshot,
     HistoricalReferenceImport,
@@ -165,9 +163,6 @@ def linked_records(system: System, plant: Plant) -> tuple[ForecastSnapshot, Remi
             lease_token=uuid.uuid4() if leased else None,
             lease_expires_at=NOW + timedelta(minutes=5) if leased else None,
         )
-    CollectionSchedule.objects.create(
-        region=system.region, enabled=True, times=["16:00"], effective_from=NOW - timedelta(days=1)
-    )
     return source, schedule
 
 
@@ -211,7 +206,6 @@ def test_region_trash_preserves_history_and_invalidates_pending_work(
     assert states[4].lease_token is not None
     schedule.refresh_from_db()
     assert schedule.enabled
-    assert CollectionSchedule.objects.get(region=region).times == ["16:00"]
     monkeypatch.setattr(timezone, "now", lambda: NOW + timedelta(days=1))
     assert trash_region(system.member, system.tenant.pk, region.pk).deleted_at == NOW
     assert AuditEvent.objects.filter(region=region, action="region_trashed").count() == 1
@@ -230,7 +224,6 @@ def test_restore_is_idempotent_and_restarts_future_schedules(
     monkeypatch.setattr(timezone, "now", lambda: restored_at)
     region = restore_region(*args)
     assert region.deleted_at is None
-    assert CollectionSchedule.objects.get(region=region).effective_from == restored_at
     schedule.refresh_from_db()
     assert schedule.effective_from == restored_at
     assert schedule.times == ["16:00"]
@@ -239,21 +232,20 @@ def test_restore_is_idempotent_and_restarts_future_schedules(
     assert AuditEvent.objects.filter(region=region, action="region_restored").count() == 1
 
 
-def test_restore_creates_missing_schedule_without_recovering_trashed_slots(
+def test_restore_allows_the_next_morning_collection(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     system, _ = make_plant(monkeypatch)
     args = (system.member, system.tenant.pk, system.region.pk)
-    assert not CollectionSchedule.objects.exists()
     trash_region(*args)
-    restored_at = NOW + timedelta(days=1, hours=1)
+    restored_at = NOW.replace(hour=5, minute=39) + timedelta(days=1)
     monkeypatch.setattr(timezone, "now", lambda: restored_at)
-    restore_region(*args)
-    schedule = CollectionSchedule.objects.get(region=system.region)
-    assert schedule.enabled
-    assert schedule.times == [settings.PYRACAST_CUTOFF_LOCAL.strftime("%H:%M")]
-    assert schedule.effective_from == restored_at
-    assert enqueue_due(restored_at) == []
+    assert restore_region(*args).deleted_at is None
+    morning = restored_at + timedelta(minutes=1)
+    enqueue_due(morning)
+    assert CollectionJob.objects.filter(
+        binding=system.binding, endpoint="forecasts", scheduled_for=morning
+    ).exists()
 
 
 def test_restore_deadline_is_strict_and_purge_boundary_is_inclusive(
@@ -311,7 +303,6 @@ def test_purge_region_removes_owned_dependencies_and_preserves_shared_quota_ledg
     assert not ProductionObservation.objects.exists()
     assert not ReminderSchedule.objects.exists()
     assert not NotificationDelivery.objects.exists()
-    assert not CollectionSchedule.objects.exists()
     assert not PlantEvent.objects.filter(plant_id=plant.pk).exists()
     assert not PlantConfiguration.objects.filter(plant_id=plant.pk).exists()
     assert Region.objects.filter(pk=region.pk).exists()

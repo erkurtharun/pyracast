@@ -536,17 +536,16 @@ def test_production_history_returns_customer_source_text_unchanged(
 
 
 @pytest.mark.django_db(transaction=True)
-def test_update_times_and_reminder_settings_ignore_the_request_ledger(
+def test_reminder_settings_ignore_the_request_ledger(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     system = make_system(approved=True)
     client = Client()
     client.force_login(system.member)
-    prefix = f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}"
-    paths = [f"{prefix}/collection-schedule/", f"{prefix}/reminders/"]
+    path = f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}/reminders/"
     now = timezone.now()
     monkeypatch.setattr(timezone, "now", lambda: now)
-    before = [client.get(path) for path in paths]
+    before = client.get(path)
     RequestAttempt.objects.create(
         provider_account=system.account,
         binding=system.binding,
@@ -555,7 +554,7 @@ def test_update_times_and_reminder_settings_ignore_the_request_ledger(
         purpose="forecast",
         outcome="succeeded",
     )
-    after = [client.get(path) for path in paths]
+    after = client.get(path)
 
-    assert [response.status_code for response in (*before, *after)] == [200] * 4
-    assert [response.content for response in after] == [response.content for response in before]
+    assert before.status_code == after.status_code == 200
+    assert before.content == after.content

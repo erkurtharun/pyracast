@@ -1,11 +1,11 @@
-from datetime import timedelta
+from datetime import UTC, time, timedelta
 
 import pytest
 
 from pyracast.connections.contracts import ProviderData, ProviderError
 from pyracast.connections.models import ProviderAccount, SiteBinding
 from pyracast.forecasts.jobs.ready import pending_job_ids
-from pyracast.forecasts.models import CollectionJob, CollectionSchedule, RequestAttempt
+from pyracast.forecasts.models import CollectionJob, RequestAttempt
 from pyracast.forecasts.timing import ForecastTiming, forecast_timing
 from pyracast.forecasts.validation import validate_binding
 from pyracast.regions.models import Region
@@ -15,21 +15,19 @@ from tests.support.providers import replace_key
 
 
 @pytest.mark.django_db(transaction=True)
-def test_forecast_timing_covers_default_trim_disabled_and_approval_boundary() -> None:
+def test_forecast_timing_keeps_the_approval_boundary_and_reserves_actuals_quota() -> None:
     system = make_system(approved=True)
     approval = CollectionJob.objects.get()
     binding = SiteBinding.objects.select_related("provider_account").get(pk=system.binding.pk)
     binding.provider_account.daily_quota = 10
-    assert forecast_timing(binding, None) == ForecastTiming(("16:00",), NOW, approval.pk)
-    schedule = CollectionSchedule(
-        enabled=True, times=["16:00", "17:00"], effective_from=NOW - timedelta(hours=1)
-    )
+    morning = time(5, 40, tzinfo=UTC)
+    assert forecast_timing(binding) == ForecastTiming((morning,), NOW, approval.pk)
     binding.provider_account.daily_quota = 2
-    assert forecast_timing(binding, schedule) == ForecastTiming(("16:00",), NOW, approval.pk)
-    schedule.enabled = False
-    assert forecast_timing(binding, schedule) is None
+    assert forecast_timing(binding) == ForecastTiming((morning,), NOW, approval.pk)
+    binding.provider_account.daily_quota = 1
+    assert forecast_timing(binding) == ForecastTiming((), NOW, approval.pk)
     approval.delete()
-    assert forecast_timing(binding, None) is None
+    assert forecast_timing(binding) is None
 
 
 @pytest.mark.django_db(transaction=True)

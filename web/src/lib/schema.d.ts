@@ -292,22 +292,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/tenants/{tenant_id}/regions/{region_id}/collection-schedule/": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get: operations["tenants_regions_collection_schedule_retrieve"];
-        put: operations["tenants_regions_collection_schedule_update"];
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/tenants/{tenant_id}/regions/{region_id}/location-change-requests/": {
         parameters: {
             query?: never;
@@ -887,14 +871,6 @@ export interface components {
             | "scaled_forecasts"
             | "scaled_estimated_actuals";
         /**
-         * @description * `not_approved` - Not approved
-         *     * `not_started` - Not started
-         *     * `schedule_disabled` - Schedule disabled
-         * @enum {string}
-         */
-        CollectionInactiveReasonEnum:
-            "not_approved" | "not_started" | "schedule_disabled";
-        /**
          * @description * `history_window_closed` - History window closed
          *     * `attempts_exhausted` - Attempts exhausted
          *     * `forecast_superseded` - Forecast superseded
@@ -963,36 +939,6 @@ export interface components {
          */
         CollectionJobStatusEnum:
             "pending" | "running" | "retry" | "succeeded" | "failed" | "stale";
-        CollectionScheduleInput: {
-            enabled: boolean;
-            times: string[];
-        };
-        CollectionScheduleOutput: {
-            enabled: boolean;
-            times: string[];
-            timezone: string;
-            /** Format: date-time */
-            effective_from: string;
-            state: components["schemas"]["CollectionStateEnum"];
-            inactive_reason:
-                | (
-                      | components["schemas"]["CollectionInactiveReasonEnum"]
-                      | components["schemas"]["NullEnum"]
-                  )
-                | null;
-            /** Format: date-time */
-            last_success_at: string | null;
-            /** Format: date-time */
-            next_collection_at: string | null;
-            max_forecast_times: number;
-        };
-        /**
-         * @description * `collecting` - Collecting
-         *     * `waiting_for_approval` - Waiting for approval
-         *     * `paused` - Paused
-         * @enum {string}
-         */
-        CollectionStateEnum: "collecting" | "waiting_for_approval" | "paused";
         ConfigurationOutput: {
             readonly id: number;
             /** Technical details revision */
@@ -2607,6 +2553,7 @@ export interface components {
             hidden_by_departure: boolean | null;
             language: components["schemas"]["LanguageEnum"];
             times: string[];
+            morning_update: string | null;
             recipient_limit: number;
             recipient_count: number;
             workspace_member_count: number;
@@ -2624,6 +2571,7 @@ export interface components {
             hidden_by_departure: boolean | null;
             language: components["schemas"]["LanguageEnum"];
             times: string[];
+            morning_update: string | null;
             recipient_limit: number;
             recipient_count: number;
             workspace_member_count: number;
@@ -4093,144 +4041,6 @@ export interface operations {
             };
             /** @description The addressed item or page does not exist. */
             404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description API failure. */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-        };
-    };
-    tenants_regions_collection_schedule_retrieve: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                region_id: number;
-                tenant_id: number;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["CollectionScheduleOutput"];
-                };
-            };
-            /** @description Sign-in is required. */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Access was refused. */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description The addressed item or page does not exist. */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description API failure. */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-        };
-    };
-    tenants_regions_collection_schedule_update: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                region_id: number;
-                tenant_id: number;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["CollectionScheduleInput"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["CollectionScheduleOutput"];
-                };
-            };
-            /** @description The request input was refused. */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Sign-in is required. */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Access was refused. */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description The addressed item or page does not exist. */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Send the request as JSON. */
-            415: {
                 headers: {
                     [name: string]: unknown;
                 };

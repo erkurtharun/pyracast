@@ -16,9 +16,8 @@ CLOCK = re.compile(r"(?:[01][0-9]|2[0-3]):[0-5][0-9]")
 def keep_valid_times(apps: Apps, schema_editor: BaseDatabaseSchemaEditor) -> None:
     """A schedule whose times break the new check keeps only its distinct valid HH:MM times in
     order; a value that is no list becomes an empty one. The repaired rows are counted."""
-    schedules = apps.get_model("forecasts", "CollectionSchedule")._default_manager.using(
-        schema_editor.connection.alias
-    )
+    model = apps.get_app_config("forecasts").get_model("CollectionSchedule")
+    schedules = model._default_manager.using(schema_editor.connection.alias)
     repaired = 0
     for pk, times in schedules.values_list("pk", "times").iterator():
         valid = (

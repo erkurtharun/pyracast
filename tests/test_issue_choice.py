@@ -362,8 +362,8 @@ def test_comparison_omits_a_damaged_issue_between_available_days(
     )
     first_day, missing_day, last_day = read.compare(-3, -1)
 
-    selection(first_forecast, "auto", "closest_to_production", first, first)
-    selection(last_forecast, "auto", "closest_to_production", last, last)
+    selection(first_forecast, "auto", "latest", first, first)
+    selection(last_forecast, "auto", "latest", last, last)
     assert missing_forecast["issue"] is None
     assert missing_day["issue"] is None
     assert missing_day["reason"] == "forecast_not_available"
@@ -402,4 +402,4 @@ def test_a_retrospective_issue_is_never_offered_or_scored(series_reads: SeriesRe
     missing, scored = read.compare(-2, -1)
     assert missing["issue"] is None
     assert scored["issue"]["issued_at"] == issue_time(live)
-    selection(read.forecast(-1), "auto", "closest_to_production", live, live)
+    selection(read.forecast(-1), "auto", "latest", live, live)

@@ -120,19 +120,11 @@ ACCOUNT = "approved_binding__provider_account__"
 ACCOUNT_ENABLED = Q(**{f"{ACCOUNT}enabled": True})
 
 
-def _collecting() -> Q:
-    return ~Q(collectionschedule__enabled=False)
-
-
 def _stale(window: Window) -> Q:
     # A plant whose first forecast is still being collected is watched by the job checks.
-    return (
-        ACCOUNT_ENABLED
-        & _collecting()
-        & (
-            Q(latest_forecast__lt=window.now - STALE_FORECAST_AFTER)
-            | Q(latest_forecast__isnull=True, forecast_open=False)
-        )
+    return ACCOUNT_ENABLED & (
+        Q(latest_forecast__lt=window.now - STALE_FORECAST_AFTER)
+        | Q(latest_forecast__isnull=True, forecast_open=False)
     )
 
 
@@ -186,7 +178,6 @@ CHECKS: tuple[Check, ...] = (
         "plants",
         lambda _: (
             ACCOUNT_ENABLED
-            & _collecting()
             & ~Q(approved_binding__validated_credential_revision=F(f"{ACCOUNT}credential_revision"))
         ),
     ),

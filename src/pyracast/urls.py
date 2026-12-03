@@ -22,7 +22,6 @@ from pyracast.api.workspaces import (
     WorkspaceMembersView,
     WorkspaceMemberView,
 )
-from pyracast.plants.schedule_views import CollectionScheduleView
 from pyracast.plants.site_api import SitesView
 from pyracast.platform_admin.site import site
 
@@ -86,10 +85,6 @@ urlpatterns = [
     path(
         "api/tenants/<int:tenant_id>/regions/<int:region_id>/resubmit/",
         RegionResubmitView.as_view(),
-    ),
-    path(
-        "api/tenants/<int:tenant_id>/regions/<int:region_id>/collection-schedule/",
-        CollectionScheduleView.as_view(),
     ),
     path(
         "api/tenants/<int:tenant_id>/regions/<int:region_id>/plants/",

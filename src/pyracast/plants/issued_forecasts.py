@@ -8,6 +8,7 @@ from django.db.models import F, Q, QuerySet, Subquery, Value
 from django.db.models.fields.json import KeyTransform
 from django.db.models.functions import Coalesce
 
+from pyracast.connections.models import SiteBinding
 from pyracast.forecasts.faults import DamagedStoredDataError, decoding, log_fault
 from pyracast.forecasts.selection import ForecastOption, day_total, is_day_ahead
 from pyracast.plants.forecast_archive import forecast_cutoff
@@ -54,26 +55,21 @@ def issued_days(
     first: date,
     last: date,
     *,
+    binding: SiteBinding,
     known_by: datetime,
     slot_until: datetime | None = None,
 ) -> dict[date, Issued]:
     issues = _eligible_issues(plant_id, known_by).filter(
-        version=ForecastSeries.OPEN_BLEND_V2, target_date__range=(first, last)
+        version=ForecastSeries.OPEN_BLEND_V2,
+        target_date__range=(first, last),
+        configuration__binding__latitude=binding.latitude,
+        configuration__binding__longitude=binding.longitude,
+        configuration__binding__timezone=binding.timezone,
     )
     if slot_until is not None:
         issues = issues.filter(slot_at__lte=slot_until)
     issues = issues.order_by("target_date", "-slot_at", "-issued_at", "-pk").distinct("target_date")
     return {issue.target_date: Issued(issue) for issue in issues}
-
-
-def last_issued_at(plant_id: int, now: datetime) -> datetime | None:
-    return (
-        _eligible_issues(plant_id, now)
-        .filter(version=ForecastSeries.OPEN_BLEND_V2)
-        .order_by("-issued_at")
-        .values_list("issued_at", flat=True)
-        .first()
-    )
 
 
 def issue_options(

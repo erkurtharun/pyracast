@@ -8,7 +8,7 @@ from django.db.models import Max, Q
 from pyracast.connections.models import ProviderAccount, SiteBinding
 from pyracast.forecasts import budget
 from pyracast.forecasts.jobs.ready import pending_job_ids
-from pyracast.forecasts.models import CollectionJob, CollectionSchedule, RequestAttempt
+from pyracast.forecasts.models import CollectionJob, RequestAttempt
 from pyracast.forecasts.revalidation import RevalidationOutcome, revalidate_account
 from pyracast.forecasts.scheduler import enqueue_due
 from pyracast.forecasts.timing import forecast_timing
@@ -33,7 +33,6 @@ def utc(day: date, hour: int, minute: int = 0) -> datetime:
 def plant(
     system: System,
     index: int,
-    times: list[str],
     *,
     validated: datetime,
     timezone: str = "Europe/Istanbul",
@@ -57,14 +56,11 @@ def plant(
     )
     validate_binding(system.admin, binding.pk, FakeAdapter(), validated)
     approve_region(system.admin, region.pk, binding.pk, NOW)
-    CollectionSchedule.objects.create(
-        region=region, times=times, effective_from=NOW - timedelta(days=1)
-    )
     return binding
 
 
 def collecting_account(
-    clocks: Iterable[list[str]], *, replaced: bool = True, timezone: str = "Europe/Istanbul"
+    count: int, *, replaced: bool = True, timezone: str = "Europe/Istanbul"
 ) -> tuple[System, list[SiteBinding]]:
     """Plants approved and collected at NOW, the first of them the system's own."""
     system = make_system(approved=True)
@@ -72,14 +68,10 @@ def collecting_account(
     SiteBinding.objects.filter(pk=system.binding.pk).update(timezone=timezone)
     system.region.refresh_from_db()
     system.binding.refresh_from_db()
-    schedules = list(clocks)
-    CollectionSchedule.objects.create(
-        region=system.region, times=schedules[0], effective_from=NOW - timedelta(days=1)
-    )
     plants = [system.binding]
-    for index, times in enumerate(schedules[1:], start=2):
+    for index in range(2, count + 1):
         validated = NOW - timedelta(hours=1) - (timedelta(days=1) if index > 5 else timedelta(0))
-        plants.append(plant(system, index, times, validated=validated, timezone=timezone))
+        plants.append(plant(system, index, validated=validated, timezone=timezone))
     CollectionJob.objects.update(status="succeeded")
     ProviderAccount.objects.filter(pk=system.account.pk).update(daily_quota=QUOTA)
     if replaced:
@@ -138,10 +130,9 @@ def resent_after_a_provider_failure(plants: list[SiteBinding], moment: datetime,
     )
     counted: set[int] = set()
     for binding in plants:
-        schedule = CollectionSchedule.objects.filter(region_id=binding.region_id).first()
-        timing = forecast_timing(binding, schedule, daily_quota=quota)
+        timing = forecast_timing(binding, daily_quota=quota)
         if timing is not None:
-            sent = budget._jobs_still_sent(binding, timing, moment, scheduled=schedule is not None)
+            sent = budget._jobs_still_sent(binding, timing, moment)
             counted |= {job.pk for job in sent.values() if job is not None}
     requests = Counter(forecasts.filter(job_id__in=failed).values_list("job_id", flat=True))
     return sum(requests[job] + (job in counted) - 1 for job in failed)
@@ -215,5 +206,5 @@ def run_revalidations(
     return runs
 
 
-def slots_of(days: Iterable[date], hours: Iterable[int]) -> list[datetime]:
-    return [utc(day, hour) for day in days for hour in hours]
+def morning(day: date, minutes: int = 0) -> datetime:
+    return utc(day, 5, 40) + timedelta(minutes=minutes)

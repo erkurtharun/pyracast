@@ -3,7 +3,7 @@ from datetime import timedelta
 import pytest
 
 from pyracast.forecasts.jobs.claim import claim
-from pyracast.forecasts.models import CollectionJob, CollectionSchedule, RequestAttempt
+from pyracast.forecasts.models import CollectionJob, RequestAttempt
 from pyracast.forecasts.scheduler import enqueue_due
 from pyracast.forecasts.validation import validate_binding
 from pyracast.plants.approval import approve_region
@@ -13,6 +13,7 @@ from tests.support.jobs import calculate, collect
 from tests.support.providers import replace_key
 
 pytestmark = pytest.mark.django_db(transaction=True)
+MORNING = NOW.replace(hour=5, minute=40) + timedelta(days=1)
 
 
 @pytest.mark.parametrize("existing_stale_job", [False, True])
@@ -22,9 +23,15 @@ def test_revalidation_after_cutoff_recovers_tomorrows_job_without_duplicate_requ
     system = make_system(approved=True)
     initial = CollectionJob.objects.get()
     assert collect(initial.pk, FakeAdapter(), calculate, NOW)
-    cutoff = NOW + timedelta(days=1)
+    cutoff = MORNING
     recovery_time = cutoff + timedelta(hours=1)
-    existing = enqueue_due(cutoff) if existing_stale_job else []
+    if existing_stale_job:
+        enqueue_due(cutoff)
+    existing = list(
+        CollectionJob.objects.filter(scheduled_for=cutoff, endpoint="forecasts").values_list(
+            "pk", flat=True
+        )
+    )
     replace_key(system.admin, system.account.pk, "test-only-revalidated-key")
     assert enqueue_due(cutoff) == []
     if existing:
@@ -63,17 +70,9 @@ def test_first_approval_after_cutoff_does_not_backfill_a_preapproval_slot() -> N
     assert initial.scheduled_for == approval_time
 
 
-def test_approval_acquisition_runs_outside_an_existing_schedule_without_enabling_other_slots() -> (
-    None
-):
+def test_approval_acquisition_runs_outside_the_morning_without_enabling_other_slots() -> None:
     system = make_system()
     validate_binding(system.admin, system.binding.pk, FakeAdapter(), NOW - timedelta(hours=1))
-    CollectionSchedule.objects.create(
-        region=system.region,
-        enabled=True,
-        times=["09:15", "10:00"],
-        effective_from=NOW - timedelta(hours=2),
-    )
     initial = approve_region(system.admin, system.region.pk, system.binding.pk, NOW).job
 
     assert collect(initial.pk, FakeAdapter(), calculate, NOW)
@@ -103,14 +102,15 @@ def test_scheduler_requires_durable_approval_history() -> None:
 
 def test_revalidation_does_not_reset_a_failed_jobs_retry_budget() -> None:
     system = make_system(approved=True)
-    cutoff = NOW + timedelta(days=1)
-    existing = enqueue_due(cutoff)
-    CollectionJob.objects.filter(pk=existing[0]).update(
+    cutoff = MORNING
+    enqueue_due(cutoff)
+    job = CollectionJob.objects.get(scheduled_for=cutoff, endpoint="forecasts")
+    CollectionJob.objects.filter(pk=job.pk).update(
         status="failed", attempts=3, last_error="provider_failure"
     )
     replace_key(system.admin, system.account.pk, "test-only-revalidated-key")
     validate_binding(system.admin, system.binding.pk, FakeAdapter(), cutoff + timedelta(hours=1))
 
-    assert enqueue_due(cutoff + timedelta(hours=1)) == existing[:1]
-    job = CollectionJob.objects.get(pk=existing[0])
+    assert enqueue_due(cutoff + timedelta(hours=1)) == [job.pk]
+    job.refresh_from_db()
     assert (job.status, job.attempts, job.last_error) == ("failed", 3, "provider_failure")

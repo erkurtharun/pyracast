@@ -6,6 +6,7 @@ from pytest_django.fixtures import DjangoAssertNumQueries
 
 from pyracast.forecasts.selection import day_total
 from pyracast.plants.models import ForecastSeries, MethodIssue, MethodIssueOrigin
+from pyracast.regions.operations import configure_binding
 from tests.support.domain import NOW
 from tests.support.invariants import stored_again
 from tests.support.method_issues import SLOT, VERSION, enroll, neutral_plant
@@ -16,6 +17,31 @@ from tests.support.trash_operations import sibling_plant
 pytestmark = pytest.mark.django_db(transaction=True)
 
 METHOD = ForecastSeries.OPEN_BLEND_V2
+
+
+def test_email_can_read_an_issue_from_a_replaced_binding_at_the_same_location(
+    series_reads: SeriesReads,
+) -> None:
+    from pyracast.plants.issued_forecasts import issued_days
+
+    read = series_reads
+    day = local_day(0)
+    earlier = read.issue(0, issued_at=NOW)
+    system = read.system
+    replacement = configure_binding(
+        system.admin,
+        system.region.pk,
+        provider_account_id=system.account.pk,
+        site_id="replacement",
+        capacity_kw=1,
+        capacity_semantics_verified=True,
+    )
+
+    assert replacement.pk != system.binding.pk
+    assert (
+        issued_days(read.plant.pk, day, day, binding=replacement, known_by=NOW)[day].issue
+        == earlier
+    )
 
 
 def test_issue_options_and_pick_loading_use_a_statement_each(
@@ -284,7 +310,12 @@ def test_issued_days_selects_newest_visible_live_issue_per_day_in_one_query(
             return {
                 day: row.issue
                 for day, row in issued_days(
-                    plant.pk, first, missing, known_by=known_by, slot_until=slot_until
+                    plant.pk,
+                    first,
+                    missing,
+                    binding=system.binding,
+                    known_by=known_by,
+                    slot_until=slot_until,
                 ).items()
             }
 
@@ -339,7 +370,6 @@ def test_yesterdays_forecast_stays_fresh_while_todays_only_update_is_running(
     from django.utils import timezone
 
     from pyracast.background.deadlines import LEASE
-    from pyracast.forecasts.models import CollectionSchedule
     from pyracast.method_forecasts.models import MethodSlotJob
     from tests.support.series_reads import local_day
 
@@ -348,9 +378,6 @@ def test_yesterdays_forecast_stays_fresh_while_todays_only_update_is_running(
     slot = datetime.combine(local_day(0), time(9, 50), zone)
     yesterday = slot - timedelta(days=1)
     previous = read.issue(0, issued_at=yesterday)
-    CollectionSchedule.objects.create(
-        region=read.system.region, times=["09:50"], enabled=True, effective_from=yesterday
-    )
     now = slot + timedelta(minutes=5)
     MethodSlotJob.objects.create(
         plant=read.plant,

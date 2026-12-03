@@ -98,6 +98,7 @@ def test_contended_region_does_not_suppress_another_tenants_due_collection(
     )
     validate_binding(system.admin, binding.pk, FakeAdapter(), NOW)
     approve_region(system.admin, region.pk, binding.pk, NOW)
+    morning = NOW.replace(hour=5, minute=40) + timedelta(days=1)
     acquired, release = Event(), Event()
 
     def hold_region() -> None:
@@ -121,19 +122,15 @@ def test_contended_region_does_not_suppress_another_tenants_due_collection(
             assert acquired.wait(timeout=10)
             try:
                 with pytest.raises(CollectionSchedulingError):
-                    enqueue_due(NOW + timedelta(days=1))
+                    enqueue_due(morning)
             finally:
                 release.set()
             holder.result(timeout=10)
     finally:
         with connection.cursor() as cursor:
             cursor.execute("SELECT set_config('lock_timeout', %s, false)", [original_timeout[0]])
-    assert CollectionJob.objects.filter(
-        binding=binding, scheduled_for=NOW + timedelta(days=1)
-    ).exists()
-    assert not CollectionJob.objects.filter(
-        binding=system.binding, scheduled_for=NOW + timedelta(days=1)
-    ).exists()
+    assert CollectionJob.objects.filter(binding=binding, scheduled_for=morning).exists()
+    assert not CollectionJob.objects.filter(binding=system.binding, scheduled_for=morning).exists()
     assert "error_type=OperationalError" in caplog.text
 
 

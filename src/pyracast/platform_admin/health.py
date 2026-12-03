@@ -108,7 +108,7 @@ PRESENTATION: Mapping[str, Presentation] = {
     ),
     "regions_without_recent_forecasts": Presentation(
         gettext_lazy("Plants without recent forecasts"),
-        gettext_lazy("Review the forecast update times and collection settings."),
+        gettext_lazy("Check the connection, daily quota and recent collections."),
         PLANTS,
         "action",
     ),

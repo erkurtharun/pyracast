@@ -57,10 +57,6 @@ msgstr "Tüm işlemler"
 msgid "Choose a time zone."
 msgstr "Bir saat dilimi seçin."
 
-msgid "Add at least one update time to update forecasts automatically."
-msgstr ""
-"Tahminleri otomatik güncellemek için en az bir güncelleme saati ekleyin."
-
 msgid "A location change request is already in review by Pyracast."
 msgstr "Pyracast'in incelediği bir konum değişikliği talebi zaten var."
 
@@ -722,12 +718,6 @@ msgstr "Bu alan zorunludur."
 msgid "Enter a value."
 msgstr "Bir değer girin."
 
-msgid "Choose at most %(limit)s update times."
-msgstr "En fazla %(limit)s güncelleme saati seçin."
-
-msgid "Use each update time once."
-msgstr "Her güncelleme saatini bir kez kullanın."
-
 msgid "Provider authentication failed"
 msgstr "Sağlayıcı kimlik doğrulaması başarısız"
 
@@ -897,8 +887,8 @@ msgstr "İnceleme ilerlemesi"
 msgid "Review queue"
 msgstr "İnceleme sırası"
 
-msgid "Review the forecast update times and collection settings."
-msgstr "Tahmin güncelleme saatlerini ve veri toplama ayarlarını inceleyin."
+msgid "Check the connection, daily quota and recent collections."
+msgstr "Bağlantıyı, günlük kotayı ve son veri toplama işlerini kontrol edin."
 
 msgid "Review saved forecast coverage; missing intervals are not zero."
 msgstr "Kayıtlı tahmin kapsamını inceleyin; eksik aralıklar sıfır değildir."

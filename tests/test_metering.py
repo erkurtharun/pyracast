@@ -14,7 +14,7 @@ from django.db import close_old_connections, connection, connections
 from django.utils import timezone
 
 from pyracast.epias import EpiasClient, EpiasDay, EpiasError, EpiasPlant, EpiasReading
-from pyracast.forecasts.models import CollectionSchedule, RequestAttempt
+from pyracast.forecasts.models import RequestAttempt
 from pyracast.metering.jobs import (
     LEASE_DURATION,
     claim_epias_job,
@@ -213,7 +213,6 @@ def test_daily_slot_uses_region_night_independently_of_forecast_times(
 ) -> None:
     system, _, _ = connected(monkeypatch)
     Region.objects.filter(pk=system.region.pk).update(timezone="America/New_York")
-    CollectionSchedule.objects.create(region=system.region, times=["14:00"], effective_from=NOW)
     before_slot = NEXT_NIGHT + timedelta(hours=4, minutes=59)
     after_slot = NEXT_NIGHT + timedelta(hours=5)
     assert enqueue_due_epias_jobs(now=before_slot) == []

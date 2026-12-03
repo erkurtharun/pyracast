@@ -18,7 +18,6 @@ from pyracast.forecasts.budget import (
 )
 from pyracast.forecasts.models import (
     CollectionJobStatus,
-    CollectionSchedule,
     RequestAttempt,
     RequestOutcome,
     RequestPurpose,
@@ -152,7 +151,7 @@ def validate_binding(
                 and account.enabled
                 and account.authorized_at is not None
             ):
-                _rearm_after_validation(binding, region, account, committed_at, awaited=awaited)
+                _rearm_after_validation(binding, account, committed_at, awaited=awaited)
             record_audit(
                 actor=actor,
                 region=region,
@@ -193,24 +192,17 @@ def _record_refusal(binding: SiteBinding) -> None:
 
 def _rearm_after_validation(
     binding: SiteBinding,
-    region: Region,
     account: ProviderAccount,
     recovered_at: datetime,
     *,
     awaited: bool,
 ) -> None:
-    timing = forecast_timing(
-        binding,
-        CollectionSchedule.objects.filter(region=region).first(),
-        daily_quota=account.daily_quota,
-    )
+    timing = forecast_timing(binding, daily_quota=account.daily_quota)
     if timing is None:
         return
-    due = latest_forecast_slot(recovered_at, region.timezone, timing.times, timing.effective_from)
+    due = latest_forecast_slot(recovered_at, timing)
     latest = latest_forecast_job(binding.pk, recovered_at).select_for_update().first()
-    if latest is not None and armed_again_by_validation(
-        latest, timing, region.timezone, due, awaited=awaited
-    ):
+    if latest is not None and armed_again_by_validation(latest, timing, due, awaited=awaited):
         latest.status = CollectionJobStatus.PENDING
         latest.available_at = recovered_at
         latest.attempts = 0

@@ -15,7 +15,6 @@ from pyracast.errors import (
     ForbiddenError,
     retryable_database_code,
 )
-from pyracast.forecasts.models import CollectionSchedule
 from pyracast.local_time import local_slot
 from pyracast.plants.models import (
     MethodIssueOrigin,
@@ -506,9 +505,6 @@ def test_a_region_without_enrolled_work_has_no_calculable_period(
         )
     assert (error.value.code, error.value.field) == (ErrorCode.DATE_OUT_OF_RANGE, "first_day")
     facts = enroll(system, plant, monkeypatch, at=NOW)
-    CollectionSchedule.objects.create(
-        region=system.region, times=list(TIMES), enabled=False, effective_from=NOW
-    )
     with read_snapshot():
         disabled = retrospective_page(system.region.pk, NOW)
     assert disabled is not None

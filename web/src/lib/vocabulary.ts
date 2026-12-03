@@ -14,8 +14,6 @@ export const vocabulary = {
     IncidentKind: "IncidentKindEnum",
     IncidentStatus: "IncidentStatusEnum",
     ObservationQuality: "ObservationQualityEnum",
-    CollectionState: "CollectionStateEnum",
-    CollectionInactiveReason: "CollectionInactiveReasonEnum",
     NotificationDeliveryStatus: "NotificationDeliveryStatusEnum",
     NotificationDeliveryError: "NotificationDeliveryErrorEnum",
     PreparedMessageKind: "PreparedMessageKindEnum",

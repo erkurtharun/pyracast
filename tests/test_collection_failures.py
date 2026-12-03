@@ -277,9 +277,11 @@ def test_revived_slot_job_carries_no_previous_outcome() -> None:
     from pyracast.forecasts.scheduler import enqueue_due
 
     make_system(approved=True)
-    job = CollectionJob.objects.get()
+    morning = NOW.replace(hour=5, minute=40) + timedelta(days=1)
+    enqueue_due(morning)
+    job = CollectionJob.objects.get(scheduled_for=morning, endpoint="forecasts")
     CollectionJob.objects.filter(pk=job.pk).update(status="stale", last_error="schedule_changed")
-    assert job.pk in enqueue_due(NOW)
+    assert job.pk in enqueue_due(morning)
     job.refresh_from_db()
     assert (job.status, job.last_error) == ("pending", "")
 

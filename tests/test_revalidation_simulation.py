@@ -1,7 +1,6 @@
 from collections import Counter
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
-from zoneinfo import ZoneInfo
 
 import pytest
 
@@ -13,10 +12,9 @@ from pyracast.forecasts.budget import (
     slot_day,
     started_jobs,
 )
-from pyracast.forecasts.models import CollectionJob, CollectionSchedule, RequestAttempt
+from pyracast.forecasts.models import CollectionJob, RequestAttempt
 from pyracast.forecasts.revalidation import revalidate_account, stale_bindings
 from pyracast.forecasts.timing import forecast_timing
-from pyracast.local_time import local_slot
 from pyracast.provider_retry import next_provider_day
 from tests.support.collection_schedule import HistoricalFixture
 from tests.support.domain import NOW, FakeAdapter, System, provider_key
@@ -30,6 +28,7 @@ from tests.support.revalidation import (
     current_plants,
     dispatch_round,
     last_request,
+    morning,
     spend_until,
     used,
     utc,
@@ -60,7 +59,7 @@ class Case:
     reopens."""
 
     timezone: str
-    clocks: list[list[str]]
+    plants: int
     quota: int
     replaced_at: datetime
     revoked_at: datetime | None = None
@@ -99,92 +98,58 @@ class Provider(HistoricalFixture):
 
     def fetch_history(self, binding: SiteBinding, target_date: date, days: int) -> ProviderData:
         self._refuse_a_revoked_key(binding)
-        return super().fetch_history(binding, target_date, days)
+        return HistoricalFixture(self.now).fetch_history(binding, target_date, days)
 
 
-EAST_CLOCKS = [["06:00", "16:00"], ["16:00"], ["09:30"], ["06:00", "21:00"]]
 CASES = [
-    # East of UTC, key replaced before the day's slots: 6 clocks and 4 waiting plants on 10. The
-    # provider fails the first plant's forecast of D2 13:00 UTC; its retry takes the day's last
-    # request, so the fourth plant's forecast of 18:00 UTC is refused for the used-up quota and
-    # sent at the next provider day's start.
     pytest.param(
         Case(
             "Europe/Istanbul",
-            EAST_CLOCKS,
-            10,
+            1,
+            2,
             utc(D1, 0, 30),
-            failing_at=utc(D2, 13),
-            lost=(3, utc(D2, 18), utc(D2, 18)),
-            endings=(
-                Ending(0, utc(D2, 13), "succeeded", "", 2),
-                Ending(3, utc(D2, 18), "succeeded", "", 1),
-            ),
+            failing_at=morning(D2),
+            lost=(0, morning(D2), morning(D2, 122)),
+            endings=(Ending(0, morning(D2), "succeeded", "", 2),),
         ),
-        id="east-replaced-before-the-slots",
+        id="morning-retry-carried-after-midnight",
     ),
-    # As above, with the provider failing the day's last forecast, of 18:00 UTC: its retry is
-    # refused for the used-up quota and sent at the next provider day's start.
     pytest.param(
         Case(
             "Europe/Istanbul",
-            EAST_CLOCKS,
+            4,
             10,
             utc(D1, 0, 30),
-            failing_at=utc(D2, 18),
-            lost=(3, utc(D2, 18), utc(D2, 20, 2)),
-            endings=(Ending(3, utc(D2, 18), "succeeded", "", 2),),
+            failing_at=morning(D2),
+            endings=(Ending(0, morning(D2), "succeeded", "", 2),),
         ),
-        id="east-failed-on-the-last-slot",
+        id="morning-retry-fits-the-quota",
     ),
-    # West of UTC, the key revoked before the 11:00 UTC slot and replaced before 23:45 UTC:
-    # 6 clocks and 4 waiting plants on 10.
     pytest.param(
         Case(
             "America/New_York",
-            [["06:00", "18:45"], ["06:00", "18:45"], ["18:45"], ["18:45"]],
-            10,
-            utc(D1, 15),
-            revoked_at=utc(D1, 10),
-            reopened=(
-                Ending(0, utc(D1, 11), "succeeded", "", 1),
-                Ending(1, utc(D1, 11), "succeeded", "", 1),
-                Ending(2, utc(D1 - timedelta(days=1), 23, 45), "succeeded", "", 1),
-            ),
+            1,
+            4,
+            utc(D1, 11),
+            revoked_at=morning(D1),
+            reopened=(Ending(0, morning(D1), "succeeded", "", 1),),
         ),
-        id="west-replaced-between-the-slots",
+        id="replaced-after-the-morning-in-a-western-zone",
     ),
-    # A forecast refused for the revoked key a day before the replacement: 1 clock and 1 waiting
-    # plant on 2.
     pytest.param(
-        Case("Europe/Istanbul", [["16:00"]], 2, utc(D2, 12), revoked_at=utc(D1, 12)),
+        Case("Europe/Istanbul", 1, 2, utc(D2, 12), revoked_at=morning(D1)),
         id="refused-a-day-before-the-replacement",
     ),
-    # East of UTC, key replaced after the day's first slots: 3 clocks and 3 waiting plants on 6.
     pytest.param(
-        Case("Asia/Tokyo", [["09:00"], ["10:00"], ["08:00"]], 6, utc(D1, 20)),
-        id="east-replaced-after-the-slots",
+        Case("Asia/Tokyo", 3, 6, utc(D1, 20)),
+        id="replaced-after-the-morning-in-an-eastern-zone",
     ),
 ]
 
 
-def plant_slots(case: Case, clocks: list[str]) -> set[datetime]:
-    zone = ZoneInfo(case.timezone)
-    days = [D1 - timedelta(days=1), D1, D2, D3, D3 + timedelta(days=1)]
-    return {
-        slot
-        for day in days
-        for clock in clocks
-        if (slot := local_slot(day, clock, zone)) is not None and utc(D1, 0) <= slot < END
-    }
-
-
 def slots(case: Case) -> list[datetime]:
-    """The forecast slots of the simulated days, the moment a failed forecast retries and the
-    start of each provider day after D1, when a forecast refused for the used-up quota is ready
-    again. D1 starts at its first slot, which collects the setup's backlog of D0."""
     return sorted(
-        plant_slots(case, [clock for clocks in case.clocks for clock in clocks])
+        {morning(day) for day in (D1, D2, D3)}
         | ({case.failing_at + RETRY_AFTER} if case.failing_at is not None else set())
         | {next_provider_day(utc(day, 0)) for day in (D1, D2)}
     )
@@ -199,7 +164,7 @@ def assert_every_slot_after_a_carried_forecast_is_collected_at_its_time(
     holds the plant and round moments it was not current at)."""
     excused = {(plants[ending.plant].pk, ending.slot) for ending in case.endings}
     closing = max(ROUND_OFFSETS)
-    for binding, clocks in zip(plants, case.clocks, strict=True):
+    for binding in plants:
         first: dict[int, tuple[datetime, datetime]] = {}
         for job_id, slot, made in (
             RequestAttempt.objects.filter(binding=binding, purpose="forecast", job__isnull=False)
@@ -211,7 +176,7 @@ def assert_every_slot_after_a_carried_forecast_is_collected_at_its_time(
         if not carried:
             continue
         since = utc(min(carried).date(), 0)
-        for slot in sorted(plant_slots(case, clocks)):
+        for slot in (morning(D1), morning(D2), morning(D3)):
             if (
                 slot < since
                 or slot + closing >= END
@@ -260,13 +225,12 @@ def assert_no_forecast_was_refused_for_a_used_up_quota(
             continue
         timing = forecast_timing(
             job.binding,
-            CollectionSchedule.objects.filter(region_id=job.binding.region_id).first(),
             daily_quota=job.binding.provider_account.daily_quota,
         )
         assert timing is not None
         assert job.pk not in started_jobs(timing, [job.pk]), (job.scheduled_for, moment)
         assert forecast_starts(job.binding.pk, timing, slot_day(job.scheduled_for)) >= len(
-            timing.times
+            timing.moments
         ), (
             job.scheduled_for,
             moment,
@@ -294,26 +258,27 @@ def assert_the_jobs_ended(plants: list[SiteBinding], endings: tuple[Ending, ...]
         ), ending
 
 
-def assert_the_failure_cost_one_forecast(
+def assert_the_expected_quota_delay(
     system: System, plants: list[SiteBinding], case: Case, refused: dict[int, datetime]
 ) -> None:
     if case.failing_at is None:
         return
-    assert case.lost is not None
+    if case.lost is None:
+        assert not refused
+        return
     assert used(system, case.failing_at) == case.quota
     index, slot, refused_at = case.lost
     lost = CollectionJob.objects.get(
         binding=plants[index], endpoint="forecasts", scheduled_for=slot
     )
     assert refused.get(lost.pk) == refused_at
-    assert_the_jobs_ended(plants, case.endings)
 
 
 @pytest.mark.parametrize("case", CASES)
 def test_the_scheduler_claim_and_revalidation_keep_the_reserve_over_three_provider_days(
     case: Case,
 ) -> None:
-    system, plants = collecting_account(case.clocks, replaced=False, timezone=case.timezone)
+    system, plants = collecting_account(case.plants, replaced=False, timezone=case.timezone)
     ProviderAccount.objects.filter(pk=system.account.pk).update(daily_quota=case.quota)
     rounds = sorted({slot + offset for slot in slots(case) for offset in ROUND_OFFSETS})
     run_at: datetime | None = None
@@ -357,34 +322,31 @@ def test_the_scheduler_claim_and_revalidation_keep_the_reserve_over_three_provid
 
     assert_every_slot_after_a_carried_forecast_is_collected_at_its_time(plants, case, awaiting)
     assert replaced
-    if sum(map(len, case.clocks)) + len(plants) <= case.quota:
+    if 2 * len(plants) <= case.quota:
         assert revalidated_at is not None
         assert revalidated_at < utc(case.replaced_at.date() + timedelta(days=2), 0)
     assert case.failing_at is None or case.failed
     assert case.revoked_at is None or case.refused
-    assert_the_failure_cost_one_forecast(system, plants, case, refused)
-    assert_the_jobs_ended(plants, case.reopened)
+    assert_the_expected_quota_delay(system, plants, case, refused)
+    assert_the_jobs_ended(plants, (*case.endings, *case.reopened))
 
 
-def collected_with_a_server_error(clocks: list[str], slots: list[datetime]) -> System:
-    """One current plant on quota 10 whose slots are collected while the provider fails the
-    forecast request of the last of them."""
-    system, _plants = collecting_account([clocks], replaced=False)
-    failing = Case("Europe/Istanbul", [], 10, END, failing_at=slots[-1])
-    for moment in sorted(slot + offset for slot in slots for offset in ROUND_OFFSETS):
-        dispatch_round(moment, Provider(failing, moment))
+def collected_with_a_server_error() -> System:
+    system, _ = collecting_account(1, replaced=False)
+    slot = morning(D1)
+    failing = Case("Europe/Istanbul", 1, 10, END, failing_at=slot)
+    dispatch_round(slot, Provider(failing, slot))
     return system
 
 
 def test_the_reserve_check_fails_a_history_request_that_took_a_retrys_room() -> None:
-    system = collected_with_a_server_error(["06:00", "16:00"], [utc(D1, 3), utc(D1, 13)])
-    moment = utc(D1, 13, 30)
-    assert (used(system, moment), remaining_forecast_requests(account(system), moment)) == (5, 1)
+    system = collected_with_a_server_error()
+    moment = morning(D1, 40)
+    assert (used(system, moment), remaining_forecast_requests(account(system), moment)) == (3, 1)
     since = last_request()
 
     spend_until(system, moment, 10)
 
-    # 5 used and the retry left 4 on 10; history requests took 5, the retry's room among them.
     with pytest.raises(AssertionError):
         assert_the_step_kept_the_reserve(system, moment, since)
     with pytest.raises(AssertionError):
@@ -392,15 +354,13 @@ def test_the_reserve_check_fails_a_history_request_that_took_a_retrys_room() -> 
 
 
 def test_the_reserve_check_holds_no_room_for_a_failed_forecast_a_later_slot_superseded() -> None:
-    system = collected_with_a_server_error(["06:00", "12:00", "16:00"], [utc(D1, 3), utc(D1, 9)])
-    moment = utc(D1, 13)
+    system = collected_with_a_server_error()
+    moment = morning(D2)
     spend_until(system, moment, 10)
     since = last_request()
 
-    # The job of 09:00 UTC still waits for its retry, but claim ends it for the slot of 13:00, due
-    # now and alone still needed. No failed job is sent again: 10 + 1 > 10 has no excuse.
     failed = CollectionJob.objects.get(
-        binding=system.binding, endpoint="forecasts", scheduled_for=utc(D1, 9)
+        binding=system.binding, endpoint="forecasts", scheduled_for=morning(D1)
     )
     assert (failed.status, failed.last_error) == ("retry", "provider_server_error")
     assert remaining_forecast_requests(account(system), moment) == 1

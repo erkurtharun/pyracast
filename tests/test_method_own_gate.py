@@ -10,15 +10,15 @@ from django.utils import timezone
 from dramatiq import Message
 from dramatiq.brokers.stub import StubBroker
 
-from pyracast.forecasts.models import CollectionJob, CollectionSchedule
+from pyracast.forecasts.models import CollectionJob
 from pyracast.method_forecasts.models import MethodSlotJob
 from pyracast.method_forecasts.runtime import Scope, _claim, deliver_method_issue
 from pyracast.method_forecasts.scheduler import dispatch_method_issues
 from pyracast.orchestration.kinds import METHOD_ISSUE, register_actors
-from pyracast.plants.models import MethodIssue, Plant
+from pyracast.plants.models import MethodIssue
 from pyracast.regions.models import Region
 from pyracast.trash import trash_region
-from tests.support.domain import NOW, System
+from tests.support.domain import NOW
 from tests.support.method_issues import (
     SLOT,
     enroll,
@@ -35,17 +35,7 @@ pytestmark = pytest.mark.django_db(transaction=True)
 
 MORNING = SLOT.replace(hour=5, minute=40)
 EARLY = SLOT - timedelta(hours=1)
-TIMES = ("08:50", "09:50")
 FIVE_SECONDS = timedelta(seconds=5)
-
-
-@pytest.fixture
-def scheduled_plant(monkeypatch: pytest.MonkeyPatch) -> tuple[System, Plant, CollectionSchedule]:
-    system, plant = neutral_plant(monkeypatch)
-    schedule = CollectionSchedule.objects.create(
-        region=system.region, times=list(TIMES), effective_from=NOW
-    )
-    return system, plant, schedule
 
 
 @pytest.fixture
@@ -60,12 +50,9 @@ def worker(monkeypatch: pytest.MonkeyPatch, settings: LazySettings) -> None:
     ["disabled", "unauthorized", "rotated", "quota-one", "quota-two", "refused", "blocked"],
 )
 def test_forecasts_issue_once_in_the_morning_during_provider_faults(
-    scheduled_plant: tuple[System, Plant, CollectionSchedule],
-    monkeypatch: pytest.MonkeyPatch,
-    worker: None,
-    fault: str,
+    monkeypatch: pytest.MonkeyPatch, worker: None, fault: str
 ) -> None:
-    system, plant, _ = scheduled_plant
+    system, plant = neutral_plant(monkeypatch)
     enroll(system, plant, monkeypatch)
     account = system.account
     changes: dict[str, dict[str, object]] = {
@@ -117,12 +104,9 @@ def test_forecasts_issue_once_in_the_morning_during_provider_faults(
     ids=["pending", "running", "expired", "retry", "succeeded", "failed", "stale", "absent"],
 )
 def test_method_publication_is_independent_of_same_slot_collection(
-    scheduled_plant: tuple[System, Plant, CollectionSchedule],
-    monkeypatch: pytest.MonkeyPatch,
-    status: str | None,
-    lease_minutes: int | None,
+    monkeypatch: pytest.MonkeyPatch, status: str | None, lease_minutes: int | None
 ) -> None:
-    system, plant, _ = scheduled_plant
+    system, plant = neutral_plant(monkeypatch)
     enroll(system, plant, monkeypatch)
     monkeypatch.setattr(timezone, "now", lambda: MORNING + FIVE_SECONDS)
     if status is not None:
@@ -147,14 +131,12 @@ def test_method_publication_is_independent_of_same_slot_collection(
 
 
 @pytest.mark.parametrize(
-    "state", ["pending", "suspended", "moved", "trashed", "off", "unqualified", "unenrolled"]
+    "state", ["eligible", "pending", "suspended", "moved", "trashed", "unqualified", "unenrolled"]
 )
 def test_only_enrolled_plants_with_current_approval_in_qualified_zones_get_jobs(
-    scheduled_plant: tuple[System, Plant, CollectionSchedule],
-    monkeypatch: pytest.MonkeyPatch,
-    state: str,
+    monkeypatch: pytest.MonkeyPatch, state: str
 ) -> None:
-    system, plant, schedule = scheduled_plant
+    system, plant = neutral_plant(monkeypatch)
     if state != "unenrolled":
         enroll(system, plant, monkeypatch)
     regions = Region.objects.filter(pk=system.region.pk)
@@ -164,16 +146,14 @@ def test_only_enrolled_plants_with_current_approval_in_qualified_zones_get_jobs(
         regions.update(revision=F("revision") + 1)
     elif state == "trashed":
         trash_region(system.member, system.tenant.pk, system.region.pk)
-    elif state == "off":
-        CollectionSchedule.objects.filter(pk=schedule.pk).update(enabled=False)
     elif state == "unqualified":
         regions.update(timezone="Europe/Berlin")
     now = MORNING + FIVE_SECONDS
     monkeypatch.setattr(timezone, "now", lambda: now)
     actor = register_actors(StubBroker())[METHOD_ISSUE.actor]
-    assert dispatch_method_issues(actor, now).published == int(state == "off")
+    assert dispatch_method_issues(actor, now).published == int(state == "eligible")
     assert list(MethodSlotJob.objects.values_list("plant_id", "slot_at")) == (
-        [(plant.pk, MORNING)] if state == "off" else []
+        [(plant.pk, MORNING)] if state == "eligible" else []
     )
 
 
@@ -182,20 +162,16 @@ def test_only_enrolled_plants_with_current_approval_in_qualified_zones_get_jobs(
     [
         ("moved", MORNING),
         ("unqualified", MORNING),
-        ("off", MORNING),
+        ("current", MORNING),
         ("off-clock", EARLY),
         ("off-clock", SLOT),
     ],
-    ids=["moved", "unqualified", "off", "05:50", "06:50"],
+    ids=["moved", "unqualified", "current", "05:50", "06:50"],
 )
 def test_claim_rechecks_approval_and_the_morning_clock(
-    scheduled_plant: tuple[System, Plant, CollectionSchedule],
-    monkeypatch: pytest.MonkeyPatch,
-    worker: None,
-    change: str,
-    slot: datetime,
+    monkeypatch: pytest.MonkeyPatch, worker: None, change: str, slot: datetime
 ) -> None:
-    system, plant, schedule = scheduled_plant
+    system, plant = neutral_plant(monkeypatch)
     enroll(system, plant, monkeypatch)
     now = slot + FIVE_SECONDS
     monkeypatch.setattr(timezone, "now", lambda: now)
@@ -204,12 +180,10 @@ def test_claim_rechecks_approval_and_the_morning_clock(
         Region.objects.filter(pk=system.region.pk).update(revision=F("revision") + 1)
     elif change == "unqualified":
         Region.objects.filter(pk=system.region.pk).update(timezone="Europe/Berlin")
-    elif change == "off":
-        CollectionSchedule.objects.filter(pk=schedule.pk).update(enabled=False, effective_from=now)
 
     deliver_method_issue(job.pk)
     job.refresh_from_db()
-    if change == "off":
+    if change == "current":
         assert (job.status, job.last_error, job.finished_at, job.attempts) == (
             "succeeded",
             "",
@@ -239,20 +213,13 @@ def test_claim_rechecks_approval_and_the_morning_clock(
 
 @pytest.mark.parametrize("count", [1, 3])
 def test_method_scheduling_and_claim_read_only_the_approval_slot_from_collection(
-    scheduled_plant: tuple[System, Plant, CollectionSchedule],
-    monkeypatch: pytest.MonkeyPatch,
-    count: int,
+    monkeypatch: pytest.MonkeyPatch, count: int
 ) -> None:
-    system, plant, schedule = scheduled_plant
-    schedule.effective_from = MORNING
-    schedule.save(update_fields=("effective_from",))
+    system, plant = neutral_plant(monkeypatch)
     enroll(system, plant, monkeypatch)
     for _ in range(count - 1):
         other = sibling_plant(system)
         enroll(system, other, monkeypatch)
-        CollectionSchedule.objects.create(
-            region=other.region, times=list(TIMES), effective_from=MORNING
-        )
         binding = other.region.approved_binding
         assert binding is not None
         CollectionJob.objects.create(

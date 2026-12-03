@@ -10,7 +10,7 @@ from django.db.models import QuerySet
 
 from pyracast.background.deadlines import LEASE
 from pyracast.forecast_method.contract import Member
-from pyracast.forecasts.models import CollectionJob, CollectionSchedule
+from pyracast.forecasts.models import CollectionJob
 from pyracast.irradiance import local_day_bounds
 from pyracast.method_forecasts.gate import gate_run
 from pyracast.method_forecasts.inputs import WeatherSite, prepare
@@ -257,7 +257,6 @@ def test_retry_after_skips_requests_without_moving_the_deadline(
 def test_a_refused_weather_key_ends_the_morning_using_held_runs(morning: Morning) -> None:
     morning.hold_previous()
     morning_version(morning)
-    CollectionSchedule.objects.filter(region=morning.system.region).update(times=["08:40"])
     CollectionJob.objects.create(
         binding=morning.system.binding,
         status="succeeded",
@@ -443,19 +442,25 @@ def test_a_provider_job_is_held_only_during_the_morning_window(morning: Morning)
     morning.cycle(REFERENCE + TICK)
     morning.cycle(WINDOW[1] + TICK)
     sent = morning.cycle(WINDOW[2] + TICK)
-    provider = CollectionJob.objects.get(
-        binding=morning.system.binding, endpoint="forecasts", scheduled_for=WINDOW[2]
+    provider_jobs = CollectionJob.objects.filter(
+        binding=morning.system.binding, scheduled_for=REFERENCE
     )
-    assert provider.pk not in sent[COLLECTION.queue]
+    assert set(provider_jobs.values_list("endpoint", flat=True)) == {
+        "forecasts",
+        "estimated_actuals",
+    }
+    provider_ids = set(provider_jobs.values_list("pk", flat=True))
+    assert provider_ids.isdisjoint(sent[COLLECTION.queue])
     morning.cycle(WINDOW[3] + TICK)
     sent = morning.cycle(WINDOW[3] + MINUTE)
-    assert provider.pk in sent[COLLECTION.queue]
+    assert provider_ids.issubset(sent[COLLECTION.queue])
     later = REFERENCE + 70 * MINUTE
     sent = morning.cycle(later + TICK)
-    job = CollectionJob.objects.get(
-        binding=morning.system.binding, endpoint="forecasts", scheduled_for=later
-    )
-    assert job.pk in sent[COLLECTION.queue]
+    forecast = provider_jobs.get(endpoint="forecasts")
+    assert forecast.pk in sent[COLLECTION.queue]
+    assert not CollectionJob.objects.filter(
+        binding=morning.system.binding, scheduled_for=later
+    ).exists()
 
 
 @pytest.mark.parametrize("missing", [False, True])

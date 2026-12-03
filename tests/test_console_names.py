@@ -712,8 +712,8 @@ CATALOGUE: dict[str | tuple[str, str], str] = {
     "They no longer receive the forecast emails of this workspace.": (
         "Bu çal\u0131şma alan\u0131n\u0131n tahmin e-postalar\u0131n\u0131 art\u0131k almaz."
     ),
-    "Review the forecast update times and collection settings.": (
-        "Tahmin güncelleme saatlerini ve veri toplama ayarlar\u0131n\u0131 inceleyin."
+    "Check the connection, daily quota and recent collections.": (
+        "Bağlant\u0131y\u0131, günlük kotay\u0131 ve son veri toplama işlerini kontrol edin."
     ),
     "No workspaces yet.": "Henüz çal\u0131şma alan\u0131 yok.",
     "Each account's key and daily request budget are shared by every plant that uses it.": (

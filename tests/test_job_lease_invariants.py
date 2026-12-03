@@ -13,7 +13,6 @@ from pyracast.epias import EpiasDay, EpiasError, EpiasPlant
 from pyracast.forecasts.jobs.claim import LEASE_DURATION, claim
 from pyracast.forecasts.jobs.ready import pending_job_ids
 from pyracast.forecasts.models import CollectionJob
-from pyracast.forecasts.schedule import configure_schedule
 from pyracast.forecasts.scheduler import enqueue_due
 from pyracast.metering.jobs import claim_epias_job, pending_epias_ids, run_epias_job
 from pyracast.metering.models import EpiasCollectionJob
@@ -176,19 +175,17 @@ def test_collection_lease_writers_keep_the_lease_with_the_running_status() -> No
     assert collect(job.pk, FakeAdapter(), calculate, job.available_at)
     assert lease_violations() == CLEAN
 
-    waiting, running = (
+    morning = NOW.replace(hour=5, minute=40) + timedelta(days=1)
+    running, waiting = (
         CollectionJob.objects.create(
             binding=system.binding,
-            scheduled_for=NOW + timedelta(hours=hours),
-            target_date=NOW.date(),
-            available_at=NOW,
+            scheduled_for=morning + timedelta(days=days),
+            target_date=morning.date() + timedelta(days=days + 1),
+            available_at=morning,
         )
-        for hours in (1, 2)
+        for days in (0, 1)
     )
-    assert claim(running.pk, NOW) is not None
-    configure_schedule(
-        system.member, system.tenant.pk, system.region.pk, enabled=False, times=[], now=NOW
-    )
+    assert claim(running.pk, morning) is not None
     trash_region(system.member, system.tenant.pk, system.region.pk)
     assert set(
         CollectionJob.objects.filter(pk__in=(waiting.pk, running.pk)).values_list(
@@ -199,15 +196,13 @@ def test_collection_lease_writers_keep_the_lease_with_the_running_status() -> No
 
 
 def test_the_scheduler_requeues_a_cancelled_current_slot_without_a_lease() -> None:
-    system = make_system(approved=True)
-    configure_schedule(
-        system.member, system.tenant.pk, system.region.pk, enabled=True, times=["16:00"], now=NOW
-    )
-    enqueue_due(NOW)
-    current = CollectionJob.objects.filter(endpoint="forecasts", scheduled_for=NOW)
+    make_system(approved=True)
+    morning = NOW.replace(hour=5, minute=40) + timedelta(days=1)
+    enqueue_due(morning)
+    current = CollectionJob.objects.filter(endpoint="forecasts", scheduled_for=morning)
     current.update(status="stale")
 
-    assert current.get().pk in enqueue_due(NOW)
+    assert current.get().pk in enqueue_due(morning)
 
     assert current.values_list("status", "lease_token", "lease_expires_at").get() == (
         "pending",

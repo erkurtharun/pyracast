@@ -28,7 +28,6 @@ from pyracast.forecasts.jobs.claim import claim
 from pyracast.forecasts.management.commands.restore_provider_snapshots import Command
 from pyracast.forecasts.models import (
     CollectionJob,
-    CollectionSchedule,
     ForecastResult,
     ForecastSnapshot,
     RequestAttempt,
@@ -87,16 +86,6 @@ def restore(system: System, content: bytes, **options: Any) -> RestoreSummary:
 
 def outcomes(summary: RestoreSummary) -> dict[str, dict[str, int]]:
     return {item.endpoint: dict(item.outcomes) for item in summary.endpoints}
-
-
-def collection_clocks(system: System, *times: str) -> None:
-    """Clocks configured a week before the binding's approval at NOW (16:00 local)."""
-    CollectionSchedule.objects.create(
-        region=system.region,
-        enabled=True,
-        times=list(times),
-        effective_from=NOW - timedelta(days=7),
-    )
 
 
 def restored_copy(binding: SiteBinding, original: ForecastSnapshot) -> ForecastSnapshot:
@@ -280,20 +269,21 @@ def test_restored_actuals_published_after_the_knowledge_cutoff_stay_outside_it(
     system = restore_system(monkeypatch)
     erased = binding_before_reset(system)
     slot = local(date(2026, 11, 7), 10)
+    cutoff = slot + INTRADAY_HISTORY_WINDOW
     original = acquisition(
         erased,
         "estimated_actuals",
         slot,
         local(date(2026, 11, 7)),
         slot,
-        collected_at=slot + timedelta(minutes=14, seconds=59),
+        collected_at=cutoff - timedelta(seconds=1),
     )
-    assert original.available_at == slot + timedelta(minutes=15, seconds=59)
+    assert original.available_at == cutoff + timedelta(seconds=59)
 
     restore(system, export_content())
 
     copy = restored_copy(system.binding, original)
-    cutoffs = (slot + INTRADAY_HISTORY_WINDOW, slot + timedelta(minutes=16))
+    cutoffs = (cutoff, cutoff + timedelta(minutes=1))
     exported = [
         original in native_actual_snapshots(erased, local(date(2026, 11, 7)), slot, cutoff)
         for cutoff in cutoffs
@@ -311,7 +301,6 @@ def test_the_approval_acquisition_still_runs_after_older_forecasts_are_restored(
 ) -> None:
     system = restore_system(monkeypatch)
     approval = CollectionJob.objects.get(binding=system.binding)
-    collection_clocks(system, "08:00", "10:00")
     restore(system, collections_before_reset(system).content)
 
     lease = claim(approval.pk, NOW)
@@ -325,7 +314,6 @@ def test_the_scheduler_backfills_no_slot_before_approval_after_a_restore(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     system = restore_system(monkeypatch)
-    collection_clocks(system, "08:00", "10:00")
     restore(system, collections_before_reset(system).content)
     jobs = CollectionJob.objects.count()
 
@@ -337,7 +325,6 @@ def test_a_reminder_before_approval_does_not_wait_for_a_collection_after_a_resto
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     system = restore_system(monkeypatch)
-    collection_clocks(system, "15:50")
     restore(system, collections_before_reset(system).content)
     configure_reminders(
         system.member,

@@ -309,7 +309,7 @@ def test_automatic_comparison_scores_the_same_forecasts_as_the_forecast_read(
         assert compared["issue"] == automatic["issue"]
         assert compared["predicted_energy_mwh"] == pytest.approx(total)
         assert compared["error_mwh"] == pytest.approx(error)
-        assert compared["rule"] == "closest_to_production"
+        assert compared["rule"] == ("closest_to_production" if offset == -2 else "latest")
 
 
 def test_comparison_breaks_equal_distances_by_the_newer_slot(series_reads: SeriesReads) -> None:

@@ -11,7 +11,6 @@ from django.conf import LazySettings
 from django.db import transaction
 from openpyxl.writer import excel
 
-from pyracast.forecasts.models import CollectionSchedule
 from pyracast.irradiance import local_day_bounds
 from pyracast.notifications.models import NotificationDelivery
 from pyracast.notifications.preparation import prepare_delivery
@@ -199,9 +198,6 @@ def morning_sends(
     schedule = delivery.schedule
     schedule.times = ["09:00", "10:00"]
     schedule.save(update_fields=("times",))
-    CollectionSchedule.objects.create(
-        region=system.region, times=["08:50", "09:50"], enabled=True, effective_from=NOW
-    )
     early = NotificationDelivery.objects.create(
         binding=system.binding,
         schedule=schedule,

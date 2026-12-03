@@ -57,7 +57,7 @@ Each Django app owns the models and migrations of one domain; the table names it
 | `accounts` | Tenants, memberships, invitations, language preferences and the authentication cache; it writes its mail intents |
 | `regions` | Locations (coordinates, timezone, approval, trash), location change requests and the audit log |
 | `connections` | Canonical provider accounts with their encrypted keys and quota, and site bindings |
-| `forecasts` | Collection schedules and jobs, the request ledger, immutable snapshots, results and reference imports |
+| `forecasts` | Collection jobs, the request ledger, immutable snapshots, results and reference imports |
 | `plants` | Plants, submissions, configuration revisions, production observations, calibration and forecast issuances |
 | `incidents` | Outages and their immutable revisions |
 | `change_requests` | Member proposals and their decisions |

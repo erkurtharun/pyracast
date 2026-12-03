@@ -675,11 +675,13 @@ function reminderAnswer(
         deliveries,
         administrator,
         requested,
+        morningUpdate = "08:40",
     }: {
         limit: number;
         deliveries: DeliveryFixture[];
         administrator: boolean;
         requested: Schemas["LanguageEnum"];
+        morningUpdate?: string | null;
     },
 ): ReminderAnswer {
     const found = read(persons);
@@ -703,6 +705,7 @@ function reminderAnswer(
                 ? "sending"
                 : "no_recipients",
         times: store.times,
+        morning_update: morningUpdate,
         language: store.saved ? store.language : requested,
         include_workspace_members: store.include,
         hide_recipients: store.hide && store.saved,
@@ -762,7 +765,7 @@ function storeOf(
             saved: false,
             enabled: false,
             rows: [],
-            times: [],
+            times: ["09:00"],
             language: "en",
             include: false,
             hide: false,
@@ -1153,15 +1156,9 @@ export async function reminderApi(page: Page, options: ReminderOptions = {}) {
             deliveries,
             administrator: !viewer(route.request().method()),
             requested: requestLanguage(route),
+            morningUpdate: options.morningUpdate,
         });
-        return {
-            ...found,
-            ...(options.state ? { state: options.state } : {}),
-            morning_update:
-                options.morningUpdate === undefined
-                    ? "08:40"
-                    : options.morningUpdate,
-        };
+        return options.state ? { ...found, state: options.state } : found;
     };
     const refuse = (route: Route, refusal: Refusal) =>
         route.fulfill({ status: refusal.status, json: refusalBody(refusal) });

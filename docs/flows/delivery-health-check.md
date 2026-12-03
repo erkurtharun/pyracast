@@ -56,7 +56,7 @@ sequenceDiagram
 | `notifications_outboundmail` | R | Waiting, sending, last-24h failed and uncertain mail |
 | `notifications_reminderschedule`, recipient rows and ties, `accounts_membership`, `account_emailaddress` | R | Enabled schedules of active regions approved at their current revision; recipients validated in Python after at most three statements for all tenants, members read only for workspaces whose schedules include them, tie an address or are not sent hidden; a plant also counts as invalid when that read of people holds an address that is not plain (`notifications.operations.invalid_recipient_region_ids`) |
 | `connections_provideraccount` | R | Cooldown and authentication-failed revision of enabled accounts used by approved regions |
-| `regions_region`, `connections_sitebinding`, `forecasts_collectionschedule` | R | Approved active regions, validated credential revision and collection switch. Provider checks apply only to enabled accounts |
+| `regions_region`, `connections_sitebinding` | R | Approved active regions and validated credential revision. Provider checks apply to enabled accounts, including accounts with quota one. |
 | `forecasts_forecastsnapshot`, `forecasts_forecastresult` | R | Newest succeeded (job status) published forecast per binding |
 | `plants_methodissue`, `method_forecasts_methodslotjob` | R | Weather key refusal at the newest live update. Issued live rows at the due morning reference drive the missing-forecast alarm |
 | `plants_plantmethodfacts`, `method_forecasts_methodcheck` | R | Enrolment eligibility and distinct morning references with late weather |

@@ -2,7 +2,9 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from enum import StrEnum
+from zoneinfo import ZoneInfo
 
+from pyracast.forecasts.timing import update_start
 from pyracast.notifications.addressing import explicit_role
 from pyracast.notifications.eligibility import notifiable_regions
 from pyracast.notifications.jobs import list_refusal
@@ -33,7 +35,9 @@ from pyracast.notifications.recipients import (
     stored_choices,
     workspace,
 )
+from pyracast.plants.models import Plant
 from pyracast.regions.models import Region
+from pyracast.update_clock import morning_clock
 
 STATE_OF_PAUSE: dict[str, ReminderState] = {
     NotificationDeliveryError.NO_RECIPIENTS: ReminderState.NO_RECIPIENTS,
@@ -109,6 +113,7 @@ class ReminderOverview:
     hidden_by_departure: bool | None
     language: str
     times: list[str]
+    morning_update: str | None
     recipient_limit: int
     recipient_count: int
     workspace_member_count: int
@@ -262,6 +267,13 @@ def _addresses(
     return shown, disclosure_digest(schedule, members, sent, choices)
 
 
+def _morning_update(region: Region, now: datetime) -> str | None:
+    if update_start(region) is None or not Plant.objects.forecast_enrollment(region.pk):
+        return None
+    day = now.astimezone(ZoneInfo(region.timezone)).date()
+    return morning_clock(day, region.timezone)
+
+
 def reminder_overview(
     schedule: ReminderSchedule, now: datetime, *, administrator: bool
 ) -> ReminderOverview:
@@ -299,6 +311,7 @@ def reminder_overview(
         hidden_by_departure=schedule.hidden_by_departure if administrator else None,
         language=schedule.language,
         times=list(schedule.times),
+        morning_update=_morning_update(schedule.region, now),
         recipient_limit=limit,
         recipient_count=len(assessment.recipients),
         workspace_member_count=len(members.addresses),

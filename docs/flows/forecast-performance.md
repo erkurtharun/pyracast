@@ -47,6 +47,7 @@ sequenceDiagram
 - Estimates calculated afterwards are available through the Forecast day read. Comparison scores and exports eligible live issues only.
 - A range with selected issues reads `plants_methodissue` in two statements, one for the options and one for the selected issues.
 - A scored day gives the measured and predicted generation in MWh, signed difference, the issue's `slot_at` and `issued_at`, selection `rule`, provisional status and any hourly figures. An incomplete measured day is `incomplete_or_invalid_day` regardless of forecast availability. A complete measured day without an eligible issue is `forecast_not_available` in Automatic and `no_forecast_at_time` for a chosen time. With complete measurements, an unreadable issue or outage scenario is `invalid_forecast_data`.
+- The heading shows "Closest to actual of recent forecasts" only when each matched day had at least two usable totals competing against measured production. Days with one usable total still contribute their figures and scores.
 - Scores use the normal forecast before outage adjustments. An offered hour overlaps daylight. Actual native slots must tile the hour without invalid values. A missing actual or predicted figure has no error. Provisional hours are marked, and a missing or unmatched day has no hourly figures.
 - The response gives matched day and hour counts, daily MAE, daily signed bias, sum of absolute daily errors divided by matched measured generation, and hourly MAE across matched hours. Metrics without sufficient values are null.
 

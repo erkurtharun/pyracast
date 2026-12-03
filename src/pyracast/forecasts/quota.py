@@ -14,7 +14,6 @@ from pyracast.forecasts.budget import (
 )
 from pyracast.forecasts.models import (
     CollectionJob,
-    CollectionSchedule,
     RequestAttempt,
     RequestPurpose,
 )
@@ -42,10 +41,6 @@ class BindingDayExhaustedError(QuotaExceededError):
     pass
 
 
-class ScheduleDisabledError(QuotaExceededError):
-    pass
-
-
 class RequestDeferredError(QuotaExceededError):
     def __init__(self, available_at: datetime | None) -> None:
         super().__init__("Provider requests are temporarily unavailable.")
@@ -61,20 +56,13 @@ def deferral(account: ProviderAccount, now: datetime) -> RequestDeferredError | 
 
 
 def _admit_forecast(binding: SiteBinding, account: ProviderAccount, job: CollectionJob) -> None:
-    """A binding sends at most as many forecast jobs of its slots in a UTC day as it has clocks,
-    however often they are edited. A job counts against its slot's UTC day even when it is first
-    sent on a later day, so it never takes a start from that day's own slots; its retries and the
-    approval collection are free."""
-    timing = forecast_timing(
-        binding,
-        CollectionSchedule.objects.filter(region_id=binding.region_id).first(),
-        daily_quota=account.daily_quota,
-    )
+    # A delayed job counts against its slot's UTC day. Retries and approval use no slot allowance.
+    timing = forecast_timing(binding, daily_quota=account.daily_quota)
     if timing is None:
-        raise ScheduleDisabledError
+        raise BindingDayExhaustedError
     if job.pk in started_jobs(timing, [job.pk]):
         return
-    if forecast_starts(binding.pk, timing, slot_day(job.scheduled_for)) >= len(timing.times):
+    if forecast_starts(binding.pk, timing, slot_day(job.scheduled_for)) >= len(timing.moments):
         raise BindingDayExhaustedError
 
 

@@ -1,6 +1,5 @@
 from collections import Counter
 from datetime import UTC, date, datetime, timedelta
-from zoneinfo import ZoneInfo
 
 from django.db.models import Exists, F, OuterRef, Q, QuerySet
 
@@ -12,7 +11,6 @@ from pyracast.forecasts.models import (
     CollectionEndpoint,
     CollectionJob,
     CollectionJobStatus,
-    CollectionSchedule,
     ForecastSnapshot,
     RequestAttempt,
     RequestOutcome,
@@ -28,7 +26,6 @@ from pyracast.forecasts.timing import (
     latest_forecast_slot,
     on_the_schedule,
 )
-from pyracast.local_time import local_slot
 from pyracast.regions.models import RegionStatus, active_region
 
 OPEN = (CollectionJobStatus.PENDING, CollectionJobStatus.RETRY, CollectionJobStatus.RUNNING)
@@ -64,7 +61,7 @@ def slot_day(slot: datetime) -> date:
 
 def forecast_starts(binding_id: int, timing: ForecastTiming, utc_day: date) -> int:
     """Sent forecast jobs of the binding's slots in the UTC day; claim admits
-    `len(timing.times)`."""
+    `len(timing.moments)`."""
     day_start = datetime.combine(utc_day, datetime.min.time(), UTC)
     return (
         RequestAttempt.objects.filter(
@@ -105,13 +102,13 @@ def _request_out() -> Exists:
 
 
 def _jobs_still_sent(
-    binding: SiteBinding, timing: ForecastTiming, now: datetime, *, scheduled: bool
+    binding: SiteBinding, timing: ForecastTiming, now: datetime
 ) -> dict[datetime, CollectionJob | None]:
     day_start = datetime.combine(now.astimezone(UTC).date(), datetime.min.time(), UTC)
     day_end = day_start + timedelta(days=1)
     # The slot the scheduler opens, or opens again, once the binding is current. Claim ends an
     # unclaimed job of an older slot without a request (jobs.claim._stale_reason).
-    due = latest_forecast_slot(now, binding.region.timezone, timing.times, timing.effective_from)
+    due = latest_forecast_slot(now, timing)
     jobs = list(
         CollectionJob.objects.filter(
             Q(status__in=OPEN) | Q(scheduled_for__gte=day_start, scheduled_for__lt=day_end),
@@ -124,7 +121,7 @@ def _jobs_still_sent(
     def sent_today(job: CollectionJob) -> bool:
         """A worker holding the job's lease sends unless its request is out; claim takes any
         other open job when it is ready and ends it unsent when it is older than the due slot, was
-        taken as often as it may be or, under a saved schedule, is off its clocks. A request
+        taken as often as it may be or is off the collection clock. A request
         refused earlier today does not keep the job from being sent again."""
         if job.status not in OPEN or job.__dict__["answered"]:
             return False
@@ -134,7 +131,7 @@ def _jobs_still_sent(
             job.__dict__["claimable"] < day_end
             and (due is None or job.scheduled_for >= due)
             and not attempts_used_up(job)
-            and (not scheduled or on_the_schedule(job, timing, binding.region.timezone))
+            and on_the_schedule(job, timing)
         )
 
     sent: dict[datetime, CollectionJob | None] = {
@@ -143,19 +140,10 @@ def _jobs_still_sent(
     # The scheduler opens a slot's job once (scheduler._schedule_forecast_slot), so a slot that
     # has one is decided by it.
     taken = {job.scheduled_for for job in jobs}
-    zone = ZoneInfo(binding.region.timezone)
-    day = day_start.astimezone(zone).date()
-    last = (day_end - timedelta(microseconds=1)).astimezone(zone).date()
-    while day <= last:
-        for clock in timing.times:
-            slot = local_slot(day, clock, zone)
-            if (
-                slot is not None
-                and max(now, timing.effective_from, day_start) <= slot < day_end
-                and slot not in taken
-            ):
-                sent.setdefault(slot, None)
-        day += timedelta(days=1)
+    for clock in timing.moments:
+        slot = datetime.combine(day_start.date(), clock)
+        if max(now, timing.effective_from) <= slot and slot not in taken:
+            sent.setdefault(slot, None)
     if due is not None:
         job = (
             CollectionJob.objects.filter(
@@ -174,7 +162,6 @@ def _jobs_still_sent(
     if latest is not None and armed_again_by_validation(
         latest,
         timing,
-        binding.region.timezone,
         due,
         awaited=awaits_validation(binding, binding.provider_account),
     ):
@@ -185,11 +172,10 @@ def _jobs_still_sent(
 def forecast_need(binding: SiteBinding, now: datetime, daily_quota: int) -> int:
     """Forecast requests the binding still sends in the UTC day of `now`, as claim admits them: a
     job not sent yet needs a start of its slot's UTC day, also when it is carried past that day."""
-    schedule = CollectionSchedule.objects.filter(region_id=binding.region_id).first()
-    timing = forecast_timing(binding, schedule, daily_quota=daily_quota)
+    timing = forecast_timing(binding, daily_quota=daily_quota)
     if timing is None:
         return 0
-    sent = _jobs_still_sent(binding, timing, now, scheduled=schedule is not None)
+    sent = _jobs_still_sent(binding, timing, now)
     free = started_jobs(timing, [job.pk for job in sent.values() if job is not None])
     starts = Counter(
         slot_day(slot) for slot, job in sent.items() if job is None or job.pk not in free
@@ -198,7 +184,7 @@ def forecast_need(binding: SiteBinding, now: datetime, daily_quota: int) -> int:
         len(sent)
         - starts.total()
         + sum(
-            min(count, max(len(timing.times) - forecast_starts(binding.pk, timing, day), 0))
+            min(count, max(len(timing.moments) - forecast_starts(binding.pk, timing, day), 0))
             for day, count in starts.items()
         )
     )

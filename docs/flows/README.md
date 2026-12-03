@@ -50,7 +50,6 @@ sections and a row here.
 
 | Flow | Covers |
 | --- | --- |
-| [collection-schedule](collection-schedule.md) | Configure forecast update times for a site and read its update status |
 | [forecast-collection-scheduling](forecast-collection-scheduling.md) | Forecast collection scheduling and publishing of due jobs |
 | [forecast-collection-execution](forecast-collection-execution.md) | Run a collection job: fetch the provider, store the snapshot and publish the result |
 | [openmeteo-fetch](openmeteo-fetch.md) | Fetch typed hourly weather inputs from the public or customer API |

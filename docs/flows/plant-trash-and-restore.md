@@ -46,7 +46,7 @@ sequenceDiagram
 | `accounts_tenant`, `accounts_membership` | R | Tenant row locked `FOR UPDATE`; admin role of the actor |
 | `regions_region` | R/W | `deleted_at` set or cleared; restore also clears `purge_warning_sent_at` and reads `purge_started_at`; unique active location per tenant |
 | `plants_plant` | R | Locked on trash; one plant per region (`plant_region_uniq`) |
-| `forecasts_collectionschedule`, `notifications_reminderschedule` | R/W | Restore: collection schedule created with the default times if missing; it and the reminder schedule get `effective_from = now` (no catch-up) and the reminder schedule's `revision` advances |
+| `notifications_reminderschedule` | R/W | Restore sets the reminder schedule's `effective_from = now` and advances its revision. |
 | `notifications_notificationdelivery` | W | Trash: pending and retry become `cancelled`; sending becomes `cancelled` when transmission has not started, else `uncertain` with its lease kept so a late outcome still lands (`definition_trashed`) |
 | `forecasts_collectionjob`, `plants_calibrationrun`, `plants_plantevent` | W | Trash: pending, retry, running jobs become `stale`, leases cleared; pending and running calibrations become `superseded` (reason `trashed`) with one `calibration_completed` event each |
 | `connections_provideraccount` | W | Restore: `revalidation_due_at` brought forward to now when the approved binding awaits revalidation |

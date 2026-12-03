@@ -131,7 +131,7 @@ ROUTES = {
     "workspaces": ("get", "/api/tenants/", None),
     "workspace write": ("post", "/api/tenants/1/sites/", {"name": "Site"}),
     "workspace removal": ("delete", "/api/tenants/1/members/2/", None),
-    "workspace update": ("put", "/api/tenants/1/regions/1/collection-schedule/", {}),
+    "workspace update": ("put", "/api/tenants/1/regions/1/reminders/", {}),
 }
 
 

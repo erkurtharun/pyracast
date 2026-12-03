@@ -28,7 +28,7 @@ def test_trash_restore_hides_all_location_and_plant_routes(
     assert client.delete(region).status_code == 204
     assert client.delete(region).status_code == 204
     assert client.get(tenant + "sites/").json()["count"] == 0
-    for path in ("plants/", "collection-schedule/", "reminders/", "forecast/?date=2026-11-08"):
+    for path in ("plants/", "reminders/", "forecast/?date=2026-11-08"):
         assert client.get(region + path).status_code == 404
     for path in ("production/", "forecast/?date=2026-11-08"):
         assert client.get(detail + path).status_code == 404

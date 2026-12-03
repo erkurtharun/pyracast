@@ -34,6 +34,7 @@ def compose(
             plant.pk,
             today,
             tomorrow,
+            binding=delivery.binding,
             known_by=min(now, delivery.preparation_deadline),
             slot_until=delivery.scheduled_for,
         )

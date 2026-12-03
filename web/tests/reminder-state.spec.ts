@@ -122,6 +122,7 @@ async function reminders(
                 workspace_member_count: 0,
                 recipient_limit_exceeded: false,
                 times: ["08:00"],
+                morning_update: "08:40",
                 daily_reminder_limit: 10,
                 deliveries,
             },
@@ -390,7 +391,7 @@ for (const [status, attention, reason] of [
         ]);
     });
 
-test("a member of a plant waiting for approval reads when the forecast email can be turned on, not that they can do it", async ({
+test("a member sees the pending approval status without email settings controls", async ({
     page,
 }) => {
     await mockApi(page);
@@ -409,10 +410,7 @@ test("a member of a plant waiting for approval reads when the forecast email can
     await reminders(page, "waiting_for_approval");
     const panel = await openEmail(page);
     await expect(
-        panel.getByText(
-            "The forecast email can be turned on after Pyracast approves this plant.",
-            { exact: true },
-        ),
+        panel.getByText("Waiting for approval by Pyracast", { exact: true }),
     ).toBeVisible();
-    await expect(panel.getByText(/You can turn on/)).toHaveCount(0);
+    await expect(panel.locator("input, select, button")).toHaveCount(0);
 });

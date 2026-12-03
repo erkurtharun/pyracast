@@ -2,7 +2,7 @@ import pytest
 from django.contrib.auth.models import User
 from django.utils import timezone
 
-from pyracast.forecasts.models import CollectionSchedule, ForecastSnapshot
+from pyracast.forecasts.models import ForecastSnapshot
 from pyracast.notifications.models import ReminderSchedule
 from pyracast.plants import operations
 from pyracast.plants.forecast_archive import forecast_cutoff
@@ -138,9 +138,6 @@ def test_a_member_configures_plants_production_and_forecast_mail(
     assert observation.configuration_id != plant.current_configuration_id
     assert observation.configuration.revision == 1
     assert not CalibrationRun.objects.filter(plant=plant).exists()
-    schedule = CollectionSchedule.objects.get(region=system.region)
-    assert schedule.enabled
-    assert schedule.times == ["09:00", "16:00"]
     reminder = ReminderSchedule.objects.get(configured_by=system.member, region=system.region)
     assert reminder.enabled
     assert schedule_addresses(reminder) == [

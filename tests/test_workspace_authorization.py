@@ -12,8 +12,7 @@ from django.test import Client
 from pyracast import trash
 from pyracast.accounts.models import Membership, Tenant, WorkspaceRole
 from pyracast.accounts.operations import reassign_workspace_admin
-from pyracast.forecasts.models import CollectionJob, CollectionSchedule
-from pyracast.forecasts.schedule import configure_schedule
+from pyracast.forecasts.models import CollectionJob
 from pyracast.incidents.operations import finish_incident, save_incident
 from pyracast.notifications.models import ReminderSchedule
 from pyracast.notifications.operations import configure_reminders
@@ -37,7 +36,6 @@ pytestmark = pytest.mark.django_db(transaction=True)
         ("post", "regions/{region}/location-change-requests/"),
         ("post", "regions/{region}/restore/"),
         ("post", "regions/{region}/resubmit/"),
-        ("put", "regions/{region}/collection-schedule/"),
         ("put", "regions/{region}/reminders/"),
         ("post", "regions/{region}/plants/"),
         ("put", "regions/{region}/plants/{plant}/"),
@@ -70,7 +68,6 @@ def test_viewer_cannot_mutate_any_workspace_endpoint(method: str, suffix: str) -
     assert (Region.objects.count(), Plant.objects.count(), AuditEvent.objects.count()) == before
     system.region.refresh_from_db()
     assert system.region.deleted_at is None
-    assert not CollectionSchedule.objects.exists()
     assert not ReminderSchedule.objects.exists()
 
 
@@ -116,7 +113,6 @@ def mutation_calls(system: System, actor: User, plant: Plant) -> list[Callable[[
         lambda: finish_incident(
             actor, tenant_id, region_id, plant_id, incident_id=1, expected_revision=1, cancel=True
         ),
-        lambda: configure_schedule(actor, tenant_id, region_id, enabled=False, times=[], now=NOW),
         lambda: configure_reminders(
             actor,
             tenant_id,
@@ -157,7 +153,6 @@ def test_application_mutations_require_current_workspace_administrator(identity:
             mutate()
     assert (Region.objects.count(), Plant.objects.count(), AuditEvent.objects.count()) == before
     assert CollectionJob.objects.filter(status="pending").count() == 1
-    assert not CollectionSchedule.objects.exists()
     assert not ReminderSchedule.objects.exists()
     assert PlantEvent.objects.count() == 1
 

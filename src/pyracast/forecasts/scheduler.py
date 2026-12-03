@@ -19,14 +19,11 @@ from pyracast.forecasts.models import (
     CollectionJob,
     CollectionJobError,
     CollectionJobStatus,
-    CollectionSchedule,
 )
 from pyracast.forecasts.timing import ForecastTiming, forecast_timing, latest_forecast_slot
 from pyracast.regions.models import Region, RegionStatus
 
 logger = logging.getLogger(__name__)
-# A stale forecast job at the latest slot is opened again unless it was refused for a reason that
-# holds for its slot: the binding's day bound, or a schedule disabled after the claim.
 SLOT_FINAL_ERRORS = (CollectionJobError.QUOTA_EXHAUSTED, CollectionJobError.SCHEDULE_DISABLED)
 # A stale nightly history job ended by these refusals was skipped as planned: the provider day, or
 # for the budget reserve its retry delay, outlived its window (claim.retry).
@@ -101,10 +98,7 @@ class Collecting:
     timing: ForecastTiming
 
 
-def collection_gate(
-    region: Region, schedule: CollectionSchedule | None
-) -> Collecting | CollectionInactiveReason:
-    """The scheduler's gate, in its order, for a loaded region and its saved schedule."""
+def collection_gate(region: Region) -> Collecting | CollectionInactiveReason:
     binding = region.approved_binding
     if region.status != RegionStatus.APPROVED:
         return CollectionInactiveReason.NOT_APPROVED
@@ -112,9 +106,7 @@ def collection_gate(
         return CollectionInactiveReason.NOT_VALIDATED
     if not binding_is_current(binding, region):
         return CollectionInactiveReason.BINDING_NOT_CURRENT
-    if schedule is not None and not schedule.enabled:
-        return CollectionInactiveReason.SCHEDULE_DISABLED
-    timing = forecast_timing(binding, schedule)
+    timing = forecast_timing(binding)
     # Approval creates the first forecast job; a binding without one was never approved.
     return CollectionInactiveReason.NOT_APPROVED if timing is None else Collecting(binding, timing)
 
@@ -210,13 +202,13 @@ def _enqueue_region(region_id: int, now: datetime) -> list[int]:
         )
         if region is None:
             return []
-        gate = collection_gate(region, CollectionSchedule.objects.filter(region=region).first())
+        gate = collection_gate(region)
         if isinstance(gate, CollectionInactiveReason):
             return []
         context = _RegionContext(gate.binding, region.timezone, now)
         jobs = [pk for pk in (_schedule_night_history(context),) if pk is not None]
         timing = gate.timing
-        slot = latest_forecast_slot(now, region.timezone, timing.times, timing.effective_from)
+        slot = latest_forecast_slot(now, timing)
         if slot is None:
             return jobs
         jobs.append(_schedule_forecast_slot(context, slot))

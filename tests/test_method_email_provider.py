@@ -11,7 +11,7 @@ from dramatiq.brokers.stub import StubBroker
 
 from pyracast.background import clock as job_clock
 from pyracast.forecast_method.contract import Member
-from pyracast.forecasts.models import CollectionJob, CollectionSchedule
+from pyracast.forecasts.models import CollectionJob
 from pyracast.method_forecasts.gate import gate_run
 from pyracast.method_forecasts.models import MethodSlotJob
 from pyracast.method_forecasts.runtime import deliver_method_issue
@@ -53,11 +53,6 @@ def morning_plant(monkeypatch: pytest.MonkeyPatch, settings: LazySettings) -> Pl
     recorded_access(monkeypatch, settings)
     weather_transport(monkeypatch, weather)
     fake_version(monkeypatch)
-    CollectionSchedule.objects.create(
-        region=system.region,
-        times=["08:50", "09:50"],
-        effective_from=MORNING - timedelta(minutes=1),
-    )
     system.member.email = "default@example.com"
     system.member.save(update_fields=("email",))
     configure_reminders(

@@ -20,7 +20,7 @@ from dramatiq.brokers.stub import StubBroker
 
 from pyracast.background.deadlines import ACTORS
 from pyracast.db import read_snapshot, violated_constraint
-from pyracast.forecasts.models import CollectionJob, CollectionSchedule, DispatcherStatus
+from pyracast.forecasts.models import CollectionJob, DispatcherStatus
 from pyracast.metering.models import EpiasCollectionJob
 from pyracast.method_forecasts import retrospective_runtime
 from pyracast.method_forecasts.models import RetrospectiveUnit
@@ -32,6 +32,7 @@ from pyracast.orchestration.delivery_health import delivery_health
 from pyracast.orchestration.kinds import KINDS, QUEUES, WORKER_QUEUES, register_actors
 from pyracast.plants.models import CalibrationRun, MethodIssue, MountingType, PlantConfiguration
 from pyracast.trash import trash_region
+from pyracast.update_clock import morning_of
 from tests.support.concurrency import committed_elsewhere, paused_in
 from tests.support.domain import System
 from tests.support.metering import FixtureClient, connect
@@ -150,7 +151,6 @@ def test_dispatch_reserves_the_latest_slot_and_resends_it_when_the_reservation_e
         ("retry_due", True),
         ("retry_later", False),
         ("trashed", False),
-        ("disabled", True),
     ],
 )
 def test_the_phase_yields_to_due_or_running_live_forecasts(
@@ -160,7 +160,7 @@ def test_the_phase_yields_to_due_or_running_live_forecasts(
 
     system, plant, facts = site
     unit = request_days(system, facts).units.get()
-    job_plant = sibling_plant(system) if status in {"trashed", "disabled"} else plant
+    job_plant = sibling_plant(system) if status == "trashed" else plant
     job = pending_slot(job_plant, NOW)
     if status in {"held", "expired"}:
         job.status = "running"
@@ -173,10 +173,6 @@ def test_the_phase_yields_to_due_or_running_live_forecasts(
         job.save(update_fields=("status", "available_at"))
     elif status == "trashed":
         trash_region(system.member, system.tenant.pk, job_plant.region_id)
-    elif status == "disabled":
-        CollectionSchedule.objects.create(
-            region_id=job_plant.region_id, enabled=False, effective_from=NOW
-        )
     actor = MagicMock()
 
     assert dispatch_retrospective(actor) == int(not block)
@@ -459,9 +455,6 @@ def newer_request_facts(system: System, monkeypatch: pytest.MonkeyPatch) -> Plan
     )
     other.refresh_from_db()
     other_facts = enroll(system, other, monkeypatch, at=NOW)
-    CollectionSchedule.objects.create(
-        region_id=other.region_id, times=list(TIMES), effective_from=NOW
-    )
     return other_facts
 
 
@@ -900,8 +893,14 @@ def test_cycle_publishes_newly_due_epias_jobs_before_considering_retrospective_w
     assert meter.enabled
     assert not EpiasCollectionJob.objects.exists()
     now = local_clock("2026-12-02T00:00:00")
-    CollectionSchedule.objects.create(
-        region=system.region, times=["08:50", "09:50"], effective_from=NOW
+    morning = morning_of(now)
+    CollectionJob.objects.create(
+        binding=system.binding,
+        endpoint="forecasts",
+        scheduled_for=morning,
+        available_at=morning,
+        target_date=date(2026, 12, 2),
+        status="succeeded",
     )
     CollectionJob.objects.create(
         binding=system.binding,

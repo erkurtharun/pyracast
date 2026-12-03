@@ -186,7 +186,7 @@ def test_the_first_cycle_holds_provider_publication_only_until_catch_up(
     at = WINDOW[2] if hold else CATCH_UP[0]
     published = morning.cycle(at + TICK, deliver=False)
     provider = CollectionJob.objects.get(
-        binding=morning.system.binding, endpoint="forecasts", scheduled_for=WINDOW[2]
+        binding=morning.system.binding, endpoint="forecasts", scheduled_for=REFERENCE
     )
     assert morning.job().status == "pending"
     assert (provider.pk not in published[COLLECTION.queue]) is hold

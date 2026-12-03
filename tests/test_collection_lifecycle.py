@@ -1,13 +1,9 @@
 from datetime import UTC, date, datetime, timedelta
-from typing import Any
 from unittest.mock import patch
 
 import pytest
-from django.contrib.auth.models import User
-from django.test import Client
 from django.utils import timezone
 
-from pyracast.accounts.models import Membership, Tenant, WorkspaceRole
 from pyracast.background.retry_policy import PROVIDER_JOB
 from pyracast.connections.contracts import ProviderData
 from pyracast.connections.models import ProviderAccount, SiteBinding
@@ -15,7 +11,6 @@ from pyracast.forecasts.jobs.claim import claim
 from pyracast.forecasts.jobs.ready import pending_job_ids
 from pyracast.forecasts.models import CollectionJob, RequestAttempt, RequestPurpose
 from pyracast.forecasts.quota import RequestDeferredError, reserve_request
-from pyracast.forecasts.schedule import configure_schedule
 from pyracast.forecasts.scheduler import enqueue_due
 from pyracast.trash import restore_region, trash_region
 from tests.support.collection_schedule import HistoricalFixture, no_calculation
@@ -30,22 +25,10 @@ EVENING = NOW + timedelta(hours=1)
 WINDOW_START = datetime(2026, 11, 9, 21, tzinfo=UTC)
 WINDOW_END = datetime(2026, 11, 10, 6, tzinfo=UTC)
 NIGHT = datetime(2026, 11, 10, tzinfo=UTC)
-NEXT_SLOT = datetime(2026, 11, 10, 13, tzinfo=UTC)
+NEXT_SLOT = datetime(2026, 11, 10, 5, 40, tzinfo=UTC)
 TICK = timedelta(microseconds=1)
 # claim reads its clock again after taking the locks, so a claim one tick early can reach the time.
 EARLY = timedelta(seconds=1)
-
-
-def read(system: System, now: datetime, user: User | None = None) -> dict[str, Any]:
-    client = Client()
-    client.force_login(user or system.member)
-    with patch.object(timezone, "now", lambda: now):
-        response = client.get(
-            f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}/collection-schedule/"
-        )
-    assert response.status_code == 200, response.content
-    payload: dict[str, Any] = response.json()
-    return payload
 
 
 def collected(system: System) -> System:
@@ -66,7 +49,7 @@ def test_the_scheduler_starts_history_at_the_window_boundary() -> None:
     assert len(created_jobs(WINDOW_START)) == 1
 
 
-@pytest.mark.parametrize("setup", ["pending", "suspended", "unvalidated", "rotated", "disabled"])
+@pytest.mark.parametrize("setup", ["pending", "suspended", "unvalidated", "rotated"])
 def test_the_scheduler_skips_ineligible_plants(setup: str) -> None:
     system = make_system(approved=setup != "pending")
     if setup == "suspended":
@@ -78,10 +61,6 @@ def test_the_scheduler_skips_ineligible_plants(setup: str) -> None:
         )
     elif setup == "rotated":
         replace_key(system.admin, system.account.pk, "test-only-rotated-state-key")
-    elif setup == "disabled":
-        configure_schedule(
-            system.member, system.tenant.pk, system.region.pk, enabled=False, times=[], now=NOW
-        )
 
     assert created_jobs(WINDOW_START) == set()
     assert created_jobs(NEXT_SLOT) == set()
@@ -117,7 +96,7 @@ def test_inside_an_open_night_window_a_missing_history_job_is_due_now(moment: da
     collected(make_system(approved=True))
 
     created = created_jobs(moment)
-    history = CollectionJob.objects.get(pk__in=created)
+    history = CollectionJob.objects.get(pk__in=created, scheduled_for=WINDOW_START)
     assert (history.endpoint, history.scheduled_for) == ("estimated_actuals", WINDOW_START)
 
     CollectionJob.objects.filter(pk=history.pk).update(status="succeeded")
@@ -129,7 +108,9 @@ def test_inside_an_open_night_window_a_missing_history_job_is_due_now(moment: da
 def test_after_the_night_window_a_missing_history_job_is_not_due() -> None:
     collected(make_system(approved=True))
 
-    assert created_jobs(WINDOW_END) == set()
+    jobs = CollectionJob.objects.filter(pk__in=created_jobs(WINDOW_END))
+    assert set(jobs.values_list("scheduled_for", flat=True)) == {NEXT_SLOT}
+    assert not CollectionJob.objects.filter(scheduled_for=WINDOW_START).exists()
 
 
 def test_inside_an_open_night_window_a_revivable_history_job_is_due_now() -> None:
@@ -186,25 +167,32 @@ def test_a_forecast_ended_for_its_slot_is_not_collected_again_before_the_next_mo
     error: str,
 ) -> None:
     system = make_system(approved=True)
-    CollectionJob.objects.filter(binding=system.binding).update(status="stale", last_error=error)
-    latest = CollectionJob.objects.get(binding=system.binding)
+    enqueue_due(NEXT_SLOT)
+    latest = CollectionJob.objects.get(
+        binding=system.binding, endpoint="forecasts", scheduled_for=NEXT_SLOT
+    )
+    CollectionJob.objects.filter(pk=latest.pk).update(status="stale", last_error=error)
 
-    assert created_jobs(EVENING) == set()
+    assert created_jobs(NEXT_SLOT + timedelta(minutes=1)) == set()
     latest.refresh_from_db()
     assert (latest.status, latest.last_error) == ("stale", error)
 
 
 def test_a_forecast_ended_for_a_passing_reason_is_collected_again_now() -> None:
     system = make_system(approved=True)
-    CollectionJob.objects.filter(binding=system.binding).update(
+    enqueue_due(NEXT_SLOT)
+    latest = CollectionJob.objects.get(
+        binding=system.binding, endpoint="forecasts", scheduled_for=NEXT_SLOT
+    )
+    CollectionJob.objects.filter(pk=latest.pk).update(
         status="stale", last_error="binding_not_current"
     )
-    latest = CollectionJob.objects.get(binding=system.binding)
+    now = NEXT_SLOT + timedelta(minutes=1)
 
-    enqueue_due(EVENING)
+    enqueue_due(now)
     latest.refresh_from_db()
-    assert (latest.status, latest.available_at) == ("pending", EVENING)
-    assert claim(latest.pk, EVENING) is not None
+    assert (latest.status, latest.available_at) == ("pending", now)
+    assert claim(latest.pk, now) is not None
 
 
 def night_history(system: System) -> CollectionJob:
@@ -216,7 +204,7 @@ def night_history(system: System) -> CollectionJob:
     )
 
 
-def test_reenabled_collection_preserves_a_partial_history_retry_wait() -> None:
+def test_rescheduling_preserves_a_partial_history_retry_wait() -> None:
     system = collected(make_system(approved=True))
     enqueue_due(NIGHT)
     parent = night_history(system)
@@ -229,18 +217,7 @@ def test_reenabled_collection_preserves_a_partial_history_retry_wait() -> None:
     retry = CollectionJob.objects.get(binding=system.binding, status="pending")
     waits_until = retry.available_at
     assert waits_until >= NIGHT + timedelta(minutes=30)
-    reenabled = NIGHT + timedelta(minutes=15)
-    for enabled, moment in ((False, NIGHT + timedelta(minutes=10)), (True, reenabled)):
-        configure_schedule(
-            system.member,
-            system.tenant.pk,
-            system.region.pk,
-            enabled=enabled,
-            times=["16:00"] if enabled else [],
-            now=moment,
-        )
-
-    enqueue_due(reenabled)
+    enqueue_due(NIGHT + timedelta(minutes=15))
     retry.refresh_from_db()
     assert (retry.status, retry.available_at) == ("pending", waits_until)
     assert claim(retry.pk, waits_until - EARLY) is None
@@ -271,7 +248,9 @@ def test_a_history_job_skipped_for_the_provider_day_is_not_collected_again_in_it
     assert (history.status, history.last_error) == ("stale", "quota_exhausted")
     later = moment + timedelta(minutes=1)
 
-    assert created_jobs(later) == set()
+    assert not CollectionJob.objects.filter(
+        pk__in=created_jobs(later), scheduled_for=WINDOW_START
+    ).exists()
     history.refresh_from_db()
     assert (history.status, history.last_error) == ("stale", "quota_exhausted")
     assert claim(history.pk, history.available_at) is None
@@ -286,7 +265,9 @@ def test_a_history_job_that_could_only_be_claimed_after_its_window_is_not_opened
         status="stale", last_error="schedule_changed", available_at=late + timedelta(minutes=30)
     )
 
-    assert created_jobs(late) == set()
+    assert not CollectionJob.objects.filter(
+        pk__in=created_jobs(late), scheduled_for=WINDOW_START
+    ).exists()
     history.refresh_from_db()
     assert (history.status, history.last_error) == ("stale", "schedule_changed")
 
@@ -436,46 +417,3 @@ def test_an_interrupted_forecast_a_newer_slot_superseded_is_marked_stale() -> No
     later = NEXT_SLOT + timedelta(minutes=10)
 
     assert ended_unclaimed(job, later) == ("stale", "forecast_superseded")
-
-
-def test_an_interrupted_forecast_whose_clock_was_removed_is_marked_stale() -> None:
-    system = make_system(approved=True)
-    job = CollectionJob.objects.get(binding=system.binding)
-    assert claim(job.pk, EVENING) is not None
-    configure_schedule(
-        system.member,
-        system.tenant.pk,
-        system.region.pk,
-        enabled=True,
-        times=["18:00"],
-        now=EVENING,
-    )
-    later = lease_ended(job)
-    new_slot = datetime(2026, 11, 9, 15, tzinfo=UTC)
-    assert later < new_slot
-
-    assert ended_unclaimed(job, later) == ("stale", "slot_not_configured")
-
-
-def test_members_read_the_state_and_other_workspaces_learn_nothing() -> None:
-    system = collected(make_system(approved=True))
-    viewer = User.objects.create(username="viewer")
-    Membership.objects.create(user=viewer, tenant=system.tenant, role=WorkspaceRole.VIEWER)
-    assert read(system, EVENING, viewer)["state"] == "collecting"
-    assert read(system, EVENING, system.member)["state"] == "collecting"
-
-    outsider = User.objects.create(username="outsider")
-    other = Tenant.objects.create(name="Other workspace")
-    Membership.objects.create(user=outsider, tenant=other, role=WorkspaceRole.ADMIN)
-    client = Client()
-    client.force_login(outsider)
-
-    def answer(tenant_id: int, region_id: int) -> tuple[int, bytes]:
-        response = client.get(f"/api/tenants/{tenant_id}/regions/{region_id}/collection-schedule/")
-        return response.status_code, response.content
-
-    missing = system.region.pk + 1000
-    assert answer(system.tenant.pk, system.region.pk) == answer(system.tenant.pk, missing)
-    assert answer(system.tenant.pk, system.region.pk)[0] == 403
-    assert answer(other.pk, system.region.pk) == answer(other.pk, missing)
-    assert answer(other.pk, system.region.pk)[0] == 404

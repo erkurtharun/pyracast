@@ -21,7 +21,6 @@ PURGED = frozenset(
         "change_requests.ProductionChangeItem",
         "connections.SiteBinding",
         "forecasts.CollectionJob",
-        "forecasts.CollectionSchedule",
         "forecasts.ForecastResult",
         "forecasts.ForecastSnapshot",
         "forecasts.HistoricalReferenceImport",

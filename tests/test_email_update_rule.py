@@ -100,6 +100,7 @@ def test_reminder_settings_include_the_morning_clock_for_workspace_roles(
 def test_reminder_preview_includes_the_morning_clock(monkeypatch: pytest.MonkeyPatch) -> None:
     system, plant = neutral_plant(monkeypatch)
     enroll(system, plant, monkeypatch)
+    monkeypatch.setattr(timezone, "now", lambda: at("08:00"))
     client = Client()
     client.force_login(system.member)
     response = client.post(
@@ -213,7 +214,8 @@ def test_email_after_an_approved_move_uses_only_the_new_locations_forecasts(
     assert all(row["normal"] is None for row in days)
     assert prepare_delivery(early, at("08:00"))
     assert early.prepared_message is not None
-    serialized = json.dumps(early.prepared_message)
-    assert "62.0" not in serialized
+    assert "attachment_base64" not in early.prepared_message
+    assert "62.0" not in early.prepared_message["body"]
+    assert "62.0" not in early.prepared_message["html"]
     assert compose(later, at("09:00"), plant=plant).issue == current
     assert compose(later, at("09:00"), plant=plant).kind == "current"

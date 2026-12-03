@@ -7,7 +7,6 @@ from django.db import connection
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
-from pyracast.forecasts.models import CollectionSchedule
 from pyracast.incidents.operations import save_incident
 from pyracast.notifications.jobs import process_notification
 from pyracast.notifications.mail import build_message
@@ -15,7 +14,7 @@ from pyracast.notifications.models import NotificationDelivery
 from pyracast.notifications.preparation import prepare_delivery
 from pyracast.plants.models import Plant, PlantMethodFacts
 from tests.support.console_records import meter_and_calibration
-from tests.support.domain import NOW, System
+from tests.support.domain import System
 from tests.support.method_email import MORNING, TODAY, TOMORROW, UPDATE_LEAD, issue, morning_sends
 from tests.support.method_email import local_mail as local_mail
 from tests.support.method_email import method_email as method_email
@@ -148,13 +147,7 @@ def test_email_and_history_mark_the_update_issue_as_saved_only_after_the_age_lim
     kind: str,
     stale: bool,
 ) -> None:
-    system, _, delivery, facts = method_email
-    CollectionSchedule.objects.create(
-        region=system.region,
-        times=["16:05"],
-        enabled=True,
-        effective_from=NOW,
-    )
+    _system, _, delivery, facts = method_email
     update = MORNING
     selected = issue(facts, TOMORROW, update, 75, delay=timedelta(minutes=2))
 
@@ -203,10 +196,7 @@ def assert_stale_message(delivery: NotificationDelivery) -> None:
 def test_email_keeps_the_morning_current_when_provider_updates_are_disabled(
     method_email: tuple[System, Plant, NotificationDelivery, PlantMethodFacts],
 ) -> None:
-    system, _, delivery, facts = method_email
-    CollectionSchedule.objects.create(
-        region=system.region, times=["09:50"], enabled=False, effective_from=NOW
-    )
+    _system, _, delivery, facts = method_email
     selected = issue(facts, TOMORROW, MORNING, 75)
     assert process_notification(delivery.pk, SLOT)
     delivery.refresh_from_db()

@@ -1,12 +1,8 @@
-from collections.abc import Sequence
-from dataclasses import dataclass, replace
-from datetime import datetime, timedelta
-from zoneinfo import ZoneInfo
+from dataclasses import dataclass
+from datetime import UTC, datetime, time, timedelta
 
-from django.conf import settings
 from django.db.models import OuterRef, QuerySet, Subquery
 
-from pyracast.collection_window import SLOT_SEARCH_DAYS
 from pyracast.connections.currency import region_is_current
 from pyracast.connections.models import ProviderAccount, SiteBinding
 from pyracast.forecasts.models import (
@@ -14,24 +10,18 @@ from pyracast.forecasts.models import (
     CollectionJob,
     CollectionJobError,
     CollectionJobStatus,
-    CollectionSchedule,
 )
-from pyracast.local_time import local_slot
 from pyracast.regions.models import Region
-from pyracast.update_clock import qualified_zone
+from pyracast.update_clock import MORNING_UTC, qualified_zone
 
 HISTORY_REQUESTS_PER_DAY = 1
 
 
 @dataclass(frozen=True)
 class ForecastTiming:
-    times: tuple[str, ...]
+    moments: tuple[time, ...]
     effective_from: datetime
     first_job_id: int
-
-
-def default_times() -> list[str]:
-    return [settings.PYRACAST_CUTOFF_LOCAL.strftime("%H:%M")]
 
 
 def forecast_time_limit(daily_quota: int) -> int:
@@ -71,12 +61,10 @@ def latest_forecast_job(binding_id: int, moment: datetime) -> QuerySet[Collectio
     ).order_by("-scheduled_for", "-pk")
 
 
-def on_the_schedule(job: CollectionJob, timing: ForecastTiming, timezone: str) -> bool:
-    """Claim collects a slot-bound job only at one of the schedule's clocks or as the approval
-    job (jobs.claim._stale_reason)."""
-    clock = job.scheduled_for.astimezone(ZoneInfo(timezone)).strftime("%H:%M")
-    return clock in timing.times or (
-        job.pk == timing.first_job_id and job.scheduled_for >= timing.effective_from
+def on_the_schedule(job: CollectionJob, timing: ForecastTiming) -> bool:
+    return job.scheduled_for >= timing.effective_from and (
+        job.pk == timing.first_job_id
+        or job.scheduled_for.astimezone(UTC).timetz() in timing.moments
     )
 
 
@@ -92,35 +80,56 @@ def awaits_validation(binding: SiteBinding, account: ProviderAccount) -> bool:
 def armed_again_by_validation(
     job: CollectionJob,
     timing: ForecastTiming,
-    timezone: str,
     due: datetime | None,
     *,
     awaited: bool,
 ) -> bool:
-    """A successful validation its binding `awaited` reopens the binding's latest forecast job
-    refused for the key while the schedule in force still collects it. One from before the
-    schedule took effect (a restore, an edit) stays ended, and so does one older than the due
-    slot, which the scheduler opens instead."""
     return (
         awaited
         and job.status == CollectionJobStatus.FAILED
         and job.last_error == CollectionJobError.PROVIDER_AUTHENTICATION_FAILED
-        and job.scheduled_for >= timing.effective_from
-        and on_the_schedule(job, timing, timezone)
+        and on_the_schedule(job, timing)
         and (due is None or job.scheduled_for >= due)
     )
 
 
-def _timing(binding: SiteBinding, schedule: CollectionSchedule | None) -> ForecastTiming | None:
+def forecast_timing(
+    binding: SiteBinding, *, daily_quota: int | None = None
+) -> ForecastTiming | None:
     first = approval_job(binding.pk)
-    if first is None or (schedule is not None and not schedule.enabled):
+    if first is None:
         return None
     first_job_id, first_slot = first
-    times = schedule.times if schedule is not None else default_times()
-    effective_from = (
-        max(first_slot, schedule.effective_from) if schedule is not None else first_slot
+    limit = forecast_time_limit(
+        binding.provider_account.daily_quota if daily_quota is None else daily_quota
     )
-    return ForecastTiming(tuple(times), effective_from, first_job_id)
+    return ForecastTiming((MORNING_UTC,)[:limit], first_slot, first_job_id)
+
+
+def latest_forecast_slot(now: datetime, timing: ForecastTiming) -> datetime | None:
+    today = now.astimezone(UTC).date()
+    return max(
+        (
+            slot
+            for day in (today - timedelta(days=1), today)
+            for clock in timing.moments
+            if timing.effective_from <= (slot := datetime.combine(day, clock)) <= now
+        ),
+        default=None,
+    )
+
+
+def next_forecast_slot(now: datetime, timing: ForecastTiming) -> datetime | None:
+    first_day = max(now, timing.effective_from).astimezone(UTC).date()
+    return min(
+        (
+            slot
+            for day in (first_day, first_day + timedelta(days=1))
+            for clock in timing.moments
+            if now < (slot := datetime.combine(day, clock)) and timing.effective_from <= slot
+        ),
+        default=None,
+    )
 
 
 def update_start(region: Region) -> datetime | None:
@@ -133,49 +142,3 @@ def update_start(region: Region) -> datetime | None:
         return None
     first = approval_job(binding.pk)
     return first[1] if first is not None else None
-
-
-def forecast_timing(
-    binding: SiteBinding, schedule: CollectionSchedule | None, *, daily_quota: int | None = None
-) -> ForecastTiming | None:
-    timing = _timing(binding, schedule)
-    if timing is None:
-        return None
-    limit = forecast_time_limit(
-        binding.provider_account.daily_quota if daily_quota is None else daily_quota
-    )
-    return replace(timing, times=timing.times[:limit])
-
-
-def latest_forecast_slot(
-    now: datetime, timezone: str, times: Sequence[str], effective_from: datetime
-) -> datetime | None:
-    zone = ZoneInfo(timezone)
-    today = now.astimezone(zone).date()
-    return max(
-        (
-            slot
-            for day in (today - timedelta(days=1), today)
-            for clock in times
-            if (slot := local_slot(day, clock, zone)) is not None and effective_from <= slot <= now
-        ),
-        default=None,
-    )
-
-
-def next_forecast_slot(
-    now: datetime, timezone: str, times: Sequence[str], effective_from: datetime
-) -> datetime | None:
-    zone = ZoneInfo(timezone)
-    today = now.astimezone(zone).date()
-    for offset in range(SLOT_SEARCH_DAYS):
-        slots = [
-            slot
-            for clock in times
-            if (slot := local_slot(today + timedelta(days=offset), clock, zone)) is not None
-            and now < slot
-            and effective_from <= slot
-        ]
-        if slots:
-            return min(slots)
-    return None

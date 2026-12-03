@@ -298,18 +298,22 @@ def test_an_expired_running_lease_is_reclaimed_and_naive_now_rejected() -> None:
     assert lease.binding.pk == system.binding.pk
 
 
-def test_scheduler_deduplicates_local_cutoff_and_recovers_missed_slot() -> None:
+def test_scheduler_deduplicates_the_morning_and_recovers_a_missed_slot() -> None:
     make_system(approved=True)
-    jobs = enqueue_due(NOW)
-    assert len(jobs) == 2
-    assert jobs[:1] == enqueue_due(NOW + timedelta(hours=1))
-    scheduled = CollectionJob.objects.get(pk=jobs[0])
-    assert scheduled.scheduled_for == NOW
-    assert scheduled.target_date.isoformat() == "2026-11-10"
-    assert enqueue_due(NOW + timedelta(hours=20)) == jobs[:1]
-    next_day = enqueue_due(NOW + timedelta(days=1))
-    assert next_day != jobs
-    assert CollectionJob.objects.get(pk=next_day[0]).target_date.isoformat() == "2026-11-11"
+    morning = NOW.replace(hour=5, minute=40) + timedelta(days=1)
+    jobs = enqueue_due(morning)
+    assert len(jobs) == 3
+    assert enqueue_due(morning + timedelta(minutes=1)) == jobs
+    scheduled = CollectionJob.objects.get(pk__in=jobs, endpoint="forecasts")
+    assert scheduled.scheduled_for == morning
+    assert scheduled.target_date.isoformat() == "2026-11-11"
+    assert enqueue_due(morning + timedelta(hours=1)) == [scheduled.pk]
+    following = morning + timedelta(days=1)
+    recovered = enqueue_due(following + timedelta(hours=1))
+    assert len(recovered) == 1
+    next_job = CollectionJob.objects.get(pk=recovered[0])
+    assert next_job.scheduled_for == following
+    assert next_job.target_date.isoformat() == "2026-11-12"
 
 
 def test_scheduler_ignores_unvalidated_bindings_and_future_first_slots() -> None:
@@ -329,9 +333,11 @@ def test_scheduler_ignores_unvalidated_bindings_and_future_first_slots() -> None
         available_at=first_slot,
     )
     assert enqueue_due(NOW) == []
-    due = enqueue_due(first_slot)
-    assert len(due) == 2
-    assert due[0] == first.pk
+    assert enqueue_due(first_slot) == []
+    assert list(CollectionJob.objects.values_list("pk", flat=True)) == [first.pk]
+    next_morning = first_slot.replace(hour=5, minute=40) + timedelta(days=1)
+    due = enqueue_due(next_morning)
+    assert CollectionJob.objects.get(pk__in=due, endpoint="forecasts").scheduled_for == next_morning
     with pytest.raises(ValidationError):
         enqueue_due(NOW.replace(tzinfo=None))
 
@@ -401,20 +407,23 @@ def test_concurrent_job_claims_have_a_single_lease_owner() -> None:
 def test_publication_rejects_snapshot_from_another_job() -> None:
     system = make_system(approved=True)
     first = CollectionJob.objects.get()
+    morning = NOW.replace(hour=5, minute=40) + timedelta(days=1)
+    first.scheduled_for = morning - timedelta(minutes=1)
+    first.save(update_fields=["scheduled_for"])
     other = CollectionJob.objects.create(
         binding=system.binding,
-        scheduled_for=NOW + timedelta(days=1),
+        scheduled_for=morning,
         target_date=first.target_date + timedelta(days=1),
-        available_at=NOW,
+        available_at=morning,
     )
-    first_lease = claim(first.pk, NOW)
-    other_lease = claim(other.pk, NOW)
+    first_lease = claim(first.pk, first.scheduled_for)
+    other_lease = claim(other.pk, morning)
     assert first_lease is not None
     assert other_lease is not None
-    snapshot = persist_snapshot(first_lease, ProviderData({}, ()), NOW)
+    snapshot = persist_snapshot(first_lease, ProviderData({}, ()), morning)
     assert snapshot is not None
     with pytest.raises(ValidationError):
-        publish(other_lease, snapshot, {"wrong": True}, NOW)
+        publish(other_lease, snapshot, {"wrong": True}, morning)
     assert not ForecastResult.objects.exists()
     other.refresh_from_db()
     assert other.status == "running"

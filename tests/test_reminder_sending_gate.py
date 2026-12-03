@@ -13,7 +13,6 @@ from django.utils import translation
 from pyracast.accounts.models import Membership, WorkspaceRole
 from pyracast.connections.models import ProviderAccount
 from pyracast.errors import DomainError
-from pyracast.forecasts.models import CollectionSchedule
 from pyracast.notifications.jobs import process_notification
 from pyracast.notifications.models import (
     NotificationDelivery,
@@ -37,11 +36,6 @@ def morning(monkeypatch: pytest.MonkeyPatch) -> tuple[System, ReminderSchedule]:
     system, schedule = configured()
     schedule.times = ["09:00", "10:00"]
     schedule.save(update_fields=("times",))
-    CollectionSchedule.objects.create(
-        region=system.region,
-        times=["08:50", "09:50"],
-        effective_from=schedule.effective_from,
-    )
     facts = enroll_reminder(system, monkeypatch)
     previous_update = SENDS[1] - UPDATE_LEAD - timedelta(days=1)
     issue(facts, TODAY, previous_update, 50)
@@ -49,9 +43,7 @@ def morning(monkeypatch: pytest.MonkeyPatch) -> tuple[System, ReminderSchedule]:
     return system, schedule
 
 
-@pytest.mark.parametrize(
-    "condition", ["one-request", "disabled", "unauthorized", "key-refused", "updates-off"]
-)
+@pytest.mark.parametrize("condition", ["one-request", "disabled", "unauthorized", "key-refused"])
 def test_both_forecast_emails_are_sent(
     morning: tuple[System, ReminderSchedule], condition: str
 ) -> None:
@@ -65,8 +57,6 @@ def test_both_forecast_emails_are_sent(
         account.update(authorized_at=None)
     elif condition == "key-refused":
         account.update(authentication_failed_revision=F("credential_revision"))
-    else:
-        CollectionSchedule.objects.filter(region=system.region).update(enabled=False)
 
     for slot in SENDS:
         now = slot + timedelta(seconds=5)

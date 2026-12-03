@@ -11,7 +11,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from pyracast.accounts.models import UserLanguagePreference
-from pyracast.forecasts.models import CollectionJob, CollectionSchedule, DispatcherPhase
+from pyracast.forecasts.models import CollectionJob, DispatcherPhase
 from pyracast.hosted_weather.points import coordinate_decimal
 from pyracast.metering.jobs import _current, claim_epias_job
 from pyracast.metering.models import EpiasCollectionJob
@@ -43,24 +43,9 @@ DUE = REFERENCE + timedelta(minutes=20)
 NEXT_MORNING = REFERENCE + timedelta(days=1)
 
 
-def schedule(system: System, clocks: list[str], *, enabled: bool = True) -> None:
-    CollectionSchedule.objects.create(
-        region=system.region, times=clocks, enabled=enabled, effective_from=REFERENCE
-    )
-
-
-@pytest.mark.parametrize("variant", ["on", "off", "different", "absent"])
-def test_past_days_offer_the_morning_time_independently_of_the_saved_schedule(
-    monkeypatch: pytest.MonkeyPatch, variant: str
-) -> None:
+def test_past_days_offer_the_morning_time(monkeypatch: pytest.MonkeyPatch) -> None:
     system, plant = neutral_plant(monkeypatch)
     enroll(system, plant, monkeypatch, at=REFERENCE - timedelta(days=4))
-    if variant != "absent":
-        schedule(
-            system,
-            ["11:35"] if variant == "different" else ["08:50", "09:50"],
-            enabled=variant != "off",
-        )
     plant.refresh_from_db()
 
     period = computable_period(plant, REFERENCE)
@@ -74,7 +59,6 @@ def historical_plant(
 ) -> tuple[System, Plant, PlantMethodFacts]:
     system, plant = neutral_plant(monkeypatch)
     facts = enroll(system, plant, monkeypatch, at=REFERENCE)
-    schedule(system, ["08:50", "09:50"])
     plant.refresh_from_db()
     return system, plant, facts
 
@@ -147,19 +131,16 @@ def test_the_morning_quiet_window_applies_even_without_plants(offset: int, prote
     assert in_update_window(REFERENCE + timedelta(seconds=offset)) is protected
 
 
-def test_a_customer_time_does_not_open_a_quiet_window(monkeypatch: pytest.MonkeyPatch) -> None:
-    system, _ = neutral_plant(monkeypatch)
-    schedule(system, ["11:35"])
+def test_an_afternoon_time_does_not_open_a_quiet_window() -> None:
     assert not in_update_window(REFERENCE.replace(hour=8, minute=35))
 
 
 @pytest.mark.parametrize("initial", [False, True])
-def test_a_paused_forecast_schedule_does_not_stop_the_nightly_meter(
+def test_the_nightly_meter_is_scheduled_inside_its_window(
     monkeypatch: pytest.MonkeyPatch,
     initial: bool,
 ) -> None:
-    system, _, meter = connected(monkeypatch)
-    schedule(system, ["08:50"], enabled=False)
+    _, _, meter = connected(monkeypatch)
     if initial:
         type(meter).objects.filter(pk=meter.pk).update(updated_at=NEXT_NIGHT)
         meter.updated_at = NEXT_NIGHT
@@ -171,15 +152,14 @@ def test_a_paused_forecast_schedule_does_not_stop_the_nightly_meter(
     assert job.retry_until == NEXT_NIGHT + timedelta(hours=6)
 
 
-def test_a_paused_forecast_schedule_does_not_supersede_a_nightly_meter_job(
+def test_the_nightly_meter_can_be_claimed_inside_its_window(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, _, meter = connected(monkeypatch)
+    _, _, meter = connected(monkeypatch)
     ids = enqueue_connection(meter, NEXT_NIGHT)
     job = EpiasCollectionJob.objects.get(
         pk__in=ids, target_date=NEXT_NIGHT.date() - timedelta(days=1)
     )
-    schedule(system, ["08:50"], enabled=False)
     assert claim_epias_job(job.pk, NEXT_NIGHT) is not None
 
 

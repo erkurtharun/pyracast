@@ -14,7 +14,7 @@ from dramatiq import Message
 from dramatiq.brokers.stub import StubBroker
 
 from pyracast.forecast_method.contract import DayStatus, Member
-from pyracast.forecasts.models import CollectionJob, CollectionSchedule
+from pyracast.forecasts.models import CollectionJob
 from pyracast.hosted_weather.plan import HistoryItem
 from pyracast.hosted_weather.store import store_series
 from pyracast.method_forecasts.gate import gate_run
@@ -151,14 +151,6 @@ def morning(monkeypatch: pytest.MonkeyPatch, settings: LazySettings) -> Morning:
     system, plant = neutral_plant(monkeypatch)
     facts = enroll(system, plant, monkeypatch, at=REFERENCE - 4 * DAY)
     CollectionJob.objects.filter(binding=system.binding).update(status="succeeded")
-    CollectionSchedule.objects.update_or_create(
-        region=system.region,
-        defaults={
-            "times": ["08:50", "09:50"],
-            "enabled": True,
-            "effective_from": REFERENCE - 4 * DAY,
-        },
-    )
     system.member.email = "forecast@example.com"
     system.member.save(update_fields=("email",))
     configure_reminders(

@@ -18,7 +18,6 @@ import { ActionForm } from "@/ui/form";
 import { Notice } from "@/ui/ui";
 import { useLabel } from "@/ui/vocabulary";
 import { useCanManageWorkspace } from "@/ui/workspace-access";
-import { CollectionSchedule } from "../collection-schedule";
 import { RegionSettings } from "../region-settings";
 import { Reminders } from "../reminders";
 import { ParameterConflict } from "./parameter-conflict";
@@ -57,7 +56,6 @@ export function SettingsSection({
                 views={[
                     ["configuration", t("technicalDetails")],
                     ["location", t("location")],
-                    ["collection", t("dataCollection")],
                     ["reminders", t("emailReminders")],
                 ]}
                 current={view}
@@ -103,8 +101,6 @@ export function SettingsSection({
                             !!plant.current_configuration
                         }
                     />
-                ) : view === "collection" ? (
-                    <CollectionSchedule scope={scope} region={region} />
                 ) : (
                     <Reminders scope={scope} region={region} />
                 )}

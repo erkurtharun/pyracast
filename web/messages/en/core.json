@@ -477,16 +477,6 @@
             "resolved": "Ended",
             "cancelled": "Entered in error"
         },
-        "CollectionState": {
-            "collecting": "Updating automatically",
-            "waiting_for_approval": "Waiting for approval by Pyracast",
-            "paused": "Not updating"
-        },
-        "CollectionInactiveReason": {
-            "not_approved": "Forecasts start once Pyracast approves the plant.",
-            "not_started": "Pyracast has not started forecasts for this plant yet.",
-            "schedule_disabled": "Automatic forecast updates are turned off for this plant."
-        },
         "SiteAttention": {
             "setup_incomplete": "Adding this plant is not finished.",
             "review_rejected": "Pyracast did not approve this plant.",

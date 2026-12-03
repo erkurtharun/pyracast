@@ -19,7 +19,6 @@ from pyracast.background.failures import queue_full
 from pyracast.connections.contracts import ProviderAdapter, ProviderError
 from pyracast.connections.models import ProviderAccount, SiteBinding
 from pyracast.forecasts.budget import approved_bindings
-from pyracast.forecasts.models import CollectionSchedule
 from pyracast.forecasts.quota import (
     ForecastBudgetReservedError,
     QuotaExceededError,
@@ -64,16 +63,8 @@ def _after_the_next_slot(account: ProviderAccount, moment: datetime) -> datetime
     and still needs stays the same across its slot. At the latest on the next UTC day."""
     due = _next_utc_day(moment)
     for binding in approved_bindings(account).select_related("region", "provider_account"):
-        timing = forecast_timing(
-            binding, CollectionSchedule.objects.filter(region_id=binding.region_id).first()
-        )
-        slot = (
-            None
-            if timing is None
-            else next_forecast_slot(
-                moment, binding.region.timezone, timing.times, timing.effective_from
-            )
-        )
+        timing = forecast_timing(binding)
+        slot = None if timing is None else next_forecast_slot(moment, timing)
         if slot is not None:
             due = min(due, slot + AFTER_THE_SLOT)
     return due

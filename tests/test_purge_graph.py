@@ -49,7 +49,6 @@ FOREIGN_KEYS = {
     ("connections.SiteBinding", "region"): ORDERED,
     ("forecasts.CollectionJob", "binding"): ORDERED,
     ("forecasts.CollectionJob", "reference_import"): ORDERED,
-    ("forecasts.CollectionSchedule", "region"): ORDERED,
     ("forecasts.ForecastResult", "snapshot"): ORDERED,
     ("forecasts.ForecastSnapshot", "binding"): ORDERED,
     ("forecasts.ForecastSnapshot", "job"): ORDERED,

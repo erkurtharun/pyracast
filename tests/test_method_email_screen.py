@@ -4,14 +4,14 @@ from zoneinfo import ZoneInfo
 import pytest
 from django.utils import timezone
 
-from pyracast.forecasts.models import CollectionJob, CollectionSchedule
+from pyracast.forecasts.models import CollectionJob
 from pyracast.incidents.operations import save_incident
 from pyracast.notifications.mail import build_message
 from pyracast.notifications.models import NotificationDelivery
 from pyracast.notifications.preparation import prepare_delivery
 from pyracast.plants.issue_choice import chosen_days
 from pyracast.plants.models import Plant, PlantMethodFacts
-from tests.support.domain import NOW, System
+from tests.support.domain import System
 from tests.support.method_email import MORNING, TODAY, TOMORROW, issue
 from tests.support.method_email import local_mail as local_mail
 from tests.support.method_email import method_email as method_email
@@ -107,12 +107,6 @@ def test_later_update_inside_grace_does_not_replace_the_send_slots_issue(
     own_issue: bool,
 ) -> None:
     system, plant, delivery, facts = method_email
-    CollectionSchedule.objects.create(
-        region=system.region,
-        times=["09:00", "10:00", "10:05"],
-        enabled=True,
-        effective_from=NOW,
-    )
     CollectionJob.objects.create(
         binding=system.binding,
         scheduled_for=SLOT,

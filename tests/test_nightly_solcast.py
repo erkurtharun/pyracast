@@ -13,16 +13,15 @@ from pyracast.connections.models import ProviderAccount, SiteBinding
 from pyracast.forecasts import quota
 from pyracast.forecasts.history import select_actual_snapshot
 from pyracast.forecasts.jobs import collect as jobs
-from pyracast.forecasts.jobs.claim import claim
+from pyracast.forecasts.jobs.claim import Failure, claim, retry
 from pyracast.forecasts.jobs.ready import pending_job_ids
 from pyracast.forecasts.models import (
     CollectionJob,
-    CollectionSchedule,
+    CollectionJobError,
     ForecastSnapshot,
     RequestAttempt,
     RequestPurpose,
 )
-from pyracast.forecasts.schedule import configure_schedule
 from pyracast.forecasts.scheduler import enqueue_due
 from pyracast.regions.models import Region
 from tests.support.collection_schedule import HistoricalFixture, no_calculation
@@ -48,25 +47,20 @@ def history_job() -> CollectionJob:
 def test_night_history_uses_local_window_independent_of_forecast_clocks(
     hour: int, created: bool
 ) -> None:
-    system = make_system(approved=True)
-    configure_schedule(
-        system.member,
-        system.tenant.pk,
-        system.region.pk,
-        enabled=True,
-        times=["16:00"],
-        now=NOW,
-    )
+    make_system(approved=True)
     now = NIGHT + timedelta(hours=hour)
     enqueue_due(now)
-    assert CollectionJob.objects.filter(endpoint="estimated_actuals").exists() is created
+    nightly = CollectionJob.objects.filter(
+        endpoint="estimated_actuals", target_date=NIGHT.date() - timedelta(days=1)
+    )
+    assert nightly.exists() is created
     if created:
-        job = CollectionJob.objects.get(endpoint="estimated_actuals")
+        job = nightly.get()
         assert job.scheduled_for == NIGHT - timedelta(hours=3)
         assert job.retry_until == NIGHT + timedelta(hours=6)
         assert job.target_date == NIGHT.date() - timedelta(days=1)
         enqueue_due(now + timedelta(seconds=1))
-        assert CollectionJob.objects.filter(endpoint="estimated_actuals").count() == 1
+        assert nightly.count() == 1
         assert claim(job.pk, now) is not None
 
 
@@ -190,24 +184,6 @@ def test_history_skipped_for_the_provider_day_is_not_opened_again_in_its_window(
     assert not RequestAttempt.objects.filter(job=job).exists()
 
 
-def test_forecast_time_edit_preserves_history_and_global_disable_cancels_it() -> None:
-    system = make_system(approved=True)
-    job = history_job()
-    configure_schedule(
-        system.member, system.tenant.pk, system.region.pk, enabled=True, times=["18:00"], now=NIGHT
-    )
-    assert claim(job.pk, NIGHT) is not None
-    CollectionJob.objects.filter(pk=job.pk).update(
-        status="retry", lease_token=None, lease_expires_at=None
-    )
-    configure_schedule(
-        system.member, system.tenant.pk, system.region.pk, enabled=False, times=[], now=NIGHT
-    )
-    job.refresh_from_db()
-    assert job.status == "stale"
-    assert claim(job.pk, NIGHT) is None
-
-
 def test_concurrent_night_dispatch_and_redelivery_use_one_request() -> None:
     make_system(approved=True)
     barrier = Barrier(2)
@@ -277,25 +253,11 @@ def test_final_partial_history_does_not_schedule_past_morning() -> None:
     assert CollectionJob.objects.filter(endpoint="estimated_actuals").count() == 1
 
 
-def test_night_retry_budget_preserves_all_future_forecast_slots() -> None:
+def test_night_retry_budget_preserves_the_morning_forecast() -> None:
     system = make_system(approved=True)
     initial = CollectionJob.objects.get()
     assert collect(initial.pk, HistoricalFixture(NOW), calculate, NOW)
-    configure_schedule(
-        system.member,
-        system.tenant.pk,
-        system.region.pk,
-        enabled=True,
-        times=["09:00", "16:00", "18:00"],
-        now=NOW,
-    )
-    ProviderAccount.objects.filter(pk=system.account.pk).update(daily_quota=4)
-    yesterday_evening = NOW + timedelta(hours=2)
-    enqueue_due(yesterday_evening)
-    evening_job = CollectionJob.objects.get(endpoint="forecasts", scheduled_for=yesterday_evening)
-    assert collect(
-        evening_job.pk, HistoricalFixture(yesterday_evening), calculate, yesterday_evening
-    )
+    ProviderAccount.objects.filter(pk=system.account.pk).update(daily_quota=2)
     job = history_job()
     assert collect(job.pk, HistoricalFixture(NIGHT), no_calculation, NIGHT)
     extra = CollectionJob.objects.create(
@@ -310,12 +272,11 @@ def test_night_retry_budget_preserves_all_future_forecast_slots() -> None:
         extra.pk, HistoricalFixture(extra.available_at), no_calculation, extra.available_at
     )
     assert RequestAttempt.objects.filter(purpose="estimated_actuals").count() == 1
-    for hour in [6, 13, 15]:
-        now = NIGHT.replace(hour=hour)
-        enqueue_due(now)
-        forecast = CollectionJob.objects.get(endpoint="forecasts", scheduled_for=now)
-        assert collect(forecast.pk, HistoricalFixture(now), calculate, now)
-    assert RequestAttempt.objects.filter(utc_day=NIGHT.date()).count() == 4
+    morning = NIGHT.replace(hour=5, minute=40)
+    enqueue_due(morning)
+    forecast = CollectionJob.objects.get(endpoint="forecasts", scheduled_for=morning)
+    assert collect(forecast.pk, HistoricalFixture(morning), calculate, morning)
+    assert RequestAttempt.objects.filter(utc_day=NIGHT.date()).count() == 2
 
 
 def test_crashed_night_worker_cannot_send_again_after_only_lease_expiry() -> None:
@@ -326,6 +287,30 @@ def test_crashed_night_worker_cannot_send_again_after_only_lease_expiry() -> Non
     assert claim(job.pk, NIGHT + timedelta(minutes=6)) is None
     assert job.pk not in pending_job_ids(NIGHT + timedelta(minutes=6))
     assert claim(job.pk, NIGHT + timedelta(minutes=31)) is not None
+
+
+@pytest.mark.parametrize("provider_error", [False, True])
+def test_a_short_nightly_follow_up_keeps_the_nightly_retry_delay(provider_error: bool) -> None:
+    system = make_system(approved=True)
+    scheduled = NIGHT.replace(hour=5, minute=30)
+    deadline = NIGHT.replace(hour=6)
+    job = CollectionJob.objects.create(
+        binding=system.binding,
+        endpoint="estimated_actuals",
+        target_date=scheduled.date() - timedelta(days=1),
+        scheduled_for=scheduled,
+        available_at=scheduled,
+        retry_until=deadline,
+    )
+    lease = claim(job.pk, scheduled)
+    assert lease is not None
+    if provider_error:
+        retry(lease, scheduled, Failure(CollectionJobError.PROVIDER_SERVER_ERROR))
+        job.refresh_from_db()
+        assert job.status == "failed"
+    else:
+        job.refresh_from_db()
+        assert job.available_at >= deadline
 
 
 def test_history_retries_after_utc_budget_reset_inside_local_night_window() -> None:
@@ -351,20 +336,12 @@ def test_history_retries_after_utc_budget_reset_inside_local_night_window() -> N
     assert collect(job.pk, HistoricalFixture(provider_day), no_calculation, provider_day)
 
 
-def test_shared_account_protects_slots_on_both_local_dates_within_utc_day() -> None:
+def test_shared_account_protects_each_plants_morning_slot() -> None:
     from pyracast.forecasts.budget import remaining_forecast_requests
 
     system = make_system(approved=True)
     initial = CollectionJob.objects.get()
     assert collect(initial.pk, HistoricalFixture(NOW), calculate, NOW)
-    configure_schedule(
-        system.member,
-        system.tenant.pk,
-        system.region.pk,
-        enabled=True,
-        times=["01:00", "16:00"],
-        now=NOW,
-    )
     other = Region.objects.create(
         tenant=system.tenant,
         name="Other",
@@ -395,13 +372,7 @@ def test_shared_account_protects_slots_on_both_local_dates_within_utc_day() -> N
         available_at=NOW,
         status="succeeded",
     )
-    configure_schedule(
-        system.member, system.tenant.pk, other.pk, enabled=True, times=["18:00"], now=NOW
-    )
-    # Both of the first plant's slots of the UTC day (13:00 and 22:00) and the other's 15:00 keep
-    # their starts; each plant's due slot of the previous day (22:00 and 15:00, never sent) counts
-    # against that day's bound, which only the approval jobs used.
-    assert remaining_forecast_requests(system.account, NIGHT) == 5
+    assert remaining_forecast_requests(system.account, NIGHT) == 2
 
 
 @pytest.mark.parametrize("boundary", ["account_lock", "before_http"])
@@ -460,57 +431,7 @@ def test_unknown_history_transport_outcome_consumes_budget_and_waits_half_hour()
     assert RequestAttempt.objects.filter(job=job).count() == 2
 
 
-@pytest.mark.parametrize("disable_during_request", [False, True])
-def test_reenabling_collection_recovers_partial_history_retry_without_shortening_wait(
-    disable_during_request: bool,
-) -> None:
-    system = make_system(approved=True)
-    parent = history_job()
-
-    class Empty(HistoricalFixture):
-        def fetch_history(self, binding: SiteBinding, target_date: date, days: int) -> ProviderData:
-            if disable_during_request:
-                configure_schedule(
-                    system.member,
-                    system.tenant.pk,
-                    system.region.pk,
-                    enabled=False,
-                    times=[],
-                    now=NIGHT,
-                )
-            return ProviderData({}, (), collected_at=NIGHT, source_kind="estimated_actuals")
-
-    assert collect(parent.pk, Empty(NIGHT), no_calculation, NIGHT)
-    child = CollectionJob.objects.get(endpoint="estimated_actuals", forecastsnapshot__isnull=True)
-    original_available = child.available_at
-    configure_schedule(
-        system.member,
-        system.tenant.pk,
-        system.region.pk,
-        enabled=False,
-        times=[],
-        now=NIGHT + timedelta(minutes=10),
-    )
-    configure_schedule(
-        system.member,
-        system.tenant.pk,
-        system.region.pk,
-        enabled=True,
-        times=["16:00"],
-        now=NIGHT + timedelta(minutes=15),
-    )
-    enqueue_due(NIGHT + timedelta(minutes=15))
-    child.refresh_from_db()
-    assert (child.status, child.available_at) == ("pending", original_available)
-    assert claim(child.pk, NIGHT + timedelta(minutes=15)) is None
-    assert collect(
-        child.pk, HistoricalFixture(original_available), no_calculation, original_available
-    )
-    parent.refresh_from_db()
-    assert parent.last_error == "history_incomplete"
-
-
-@pytest.mark.parametrize("inactive", ["stale_binding", "disabled_region", "unbootstrapped_region"])
+@pytest.mark.parametrize("inactive", ["stale_binding", "unbootstrapped_region"])
 def test_inactive_collection_does_not_block_shared_account_history_budget(inactive: str) -> None:
     system = make_system(approved=True)
     initial = CollectionJob.objects.get()
@@ -551,10 +472,6 @@ def test_inactive_collection_does_not_block_shared_account_history_budget(inacti
             scheduled_for=NIGHT + timedelta(hours=1),
             target_date=NIGHT.date() + timedelta(days=1),
             available_at=NIGHT,
-        )
-    if inactive == "disabled_region":
-        CollectionSchedule.objects.create(
-            region=region, enabled=False, times=["16:00"], effective_from=NOW
         )
 
     assert collect(job.pk, HistoricalFixture(NIGHT), no_calculation, NIGHT)

@@ -75,17 +75,21 @@ test("shared reminder recipients and email language survive administrator transf
     role = "viewer";
     await openReminders(page);
     await expect(
-        page.getByText("1 recipient of at most 5.", { exact: true }),
+        page
+            .getByRole("region", { name: "Forecast email", exact: true })
+            .getByText("1 recipient", { exact: true }),
     ).toBeVisible();
     await expect(
         page.getByLabel("Email address 1", { exact: true }),
     ).toHaveCount(0);
     await expect(
-        page.getByLabel("Email language", { exact: true }),
-    ).toHaveValue("tr");
+        page
+            .getByRole("region", { name: "Forecast email", exact: true })
+            .getByText("Türkçe", { exact: true }),
+    ).toBeVisible();
     await expect(
         page.getByLabel("Email language", { exact: true }),
-    ).toBeDisabled();
+    ).toHaveCount(0);
     await expect(page.getByRole("button", { name: "Save" })).toHaveCount(0);
     expect(saves).toBe(1);
 });
@@ -209,7 +213,9 @@ test("viewers read the recipient count but no address", async ({ page }) => {
     );
     await openReminders(page);
     await expect(
-        page.getByText("1 recipient of at most 5.", { exact: true }),
+        page
+            .getByRole("region", { name: "Forecast email", exact: true })
+            .getByText("1 recipient", { exact: true }),
     ).toBeVisible();
     await expect(page.getByText("member@example.test")).toHaveCount(0);
     await page
@@ -876,7 +882,7 @@ test("send time controls show and stop at the current daily limit", async ({
     await page.getByRole("button", { name: "Add time", exact: true }).click();
     await expect(
         page.getByRole("button", { name: "Add time", exact: true }),
-    ).toBeDisabled();
+    ).toHaveCount(0);
     await page
         .getByRole("button", { name: "Remove send time 10", exact: true })
         .click();

@@ -65,7 +65,6 @@ sequenceDiagram
 | `regions_region` | R | Row lock in `claim` and `publish`; approval, revision and approved binding in `binding_is_current` |
 | `connections_sitebinding` | R | Site id, coordinates, timezone, capacities, validated credential revision |
 | `connections_provideraccount` | R/W | Lock in `reserve_account_request`, `record_provider_failure` and `publish`; `authentication_failed_revision` (401) and `request_blocked_until` (402, 429) |
-| `forecasts_collectionschedule` | R | `enabled`, `times`, `effective_from` through `forecast_timing`: supersession, stale checks, the day bound, the forecast budget and the follow-up job status |
 | `forecasts_requestattempt` | R/W | Count per account and UTC day; insert reservation (`uncertain`), then `succeeded` or `failed` with the provider's `http_status`; stays `uncertain` after an unexpected adapter exception |
 | `forecasts_forecastsnapshot` | R/W | One per job: raw and normalized payload, coverage, `available_at` at publication. Trigger `forecastsnapshot_publication_guard`: before publication only `available_at` changes, after it nothing. Archived estimated-actuals snapshots read by `missing_actuals_window` |
 | `forecasts_forecastresult` | R/W | Forecast jobs only, `get_or_create` per snapshot: target-day payload plus `daily_payloads` for up to three local days |
@@ -77,7 +76,7 @@ sequenceDiagram
 ## Authorization
 
 - No user principal: the worker trusts the job id and derives scope from job -> binding -> region; snapshot, result and issuance writes are keyed by that job, binding or region. `ProviderAccount` has no tenant, so its quota count, 401 credential block and 402/429 cooldown are shared by every tenant bound to the account (see `provider-quota-and-backoff`).
-- `connections.currency.binding_is_current` (region approved, not deleted, revision equal, binding is the approved one, account enabled and authorized, validated credential revision current) runs in `claim` and again in `publish`, both under the Region lock. When a `CollectionSchedule` row exists, `claim` also requires it to be enabled and, for forecast and same-day (intraday) estimated-actuals jobs, the slot clock to be configured.
+- `connections.currency.binding_is_current` runs in claim and publication under the region lock. Claim ends jobs from former forecast and paired actuals slots as `stale` with `schedule_changed` before a provider request. It admits the approval job off the clock. Nightly estimated actuals keep their half-hour retry delay even when little time remains in the window.
 - Lease ownership (`lease_token` plus unexpired `lease_expires_at`) is rechecked under the job row lock by `persist_snapshot` and `publish`; `retry` and the `history_already_archived` update check only the token and `status="running"`.
 - `reserve_account_request` enforces under the account lock, before any network call and in this order: history deadline, credential block, cooldown (`quota.deferral`), account enabled and authorized, daily quota, then for forecasts the binding's day bound and for estimated actuals the forecast budget.
 - Solcast credentials are decrypted only in `SolcastProvider.prepare` and `_request`; `site_id` must match `SITE_ID_PATTERN`, redirects are off, the answer is size- and time-bounded and a response echoing the key is rejected (`unsafe_provider_response`).
@@ -94,14 +93,14 @@ sequenceDiagram
 | `retry_until` passed at reservation or just before the request | `failed`, `history_window_closed`; the attempt is returned, and a reservation already inserted is marked `failed` but still counted |
 | Three attempts used on a job without `retry_until` | `failed`, `attempts_exhausted` (checked after supersession) |
 | A later configured forecast slot is due | `stale`, `forecast_superseded` |
-| Binding no longer current, schedule disabled or slot no longer configured | `stale`, `binding_not_current`, `schedule_disabled` or `slot_not_configured` |
+| Binding no longer current or job outside the allowed morning slot | `stale` with `binding_not_current` or `schedule_changed` |
 | Estimated actuals already archived | `succeeded`, `history_already_archived`, no request |
 | Key or site check of `adapter.prepare` fails | `failed`, `provider_configuration_invalid`; no ledger request |
 | Credential revision blocked by an earlier 401 | `failed`, `provider_authentication_failed`; attempt returned |
 | Account wait active (429 or 402) | `retry`, `provider_throttled`, until the wait ends; attempt returned; a windowed job is `failed` once that reaches `retry_until` |
 | Account disabled or unauthorized after claim | `retry`, `account_unavailable`, at the next provider day; windowed job `stale` once that passes `retry_until` |
 | Daily quota used | `retry`, `quota_exhausted` at the next provider day; attempt returned; windowed job `stale` once that passes `retry_until` |
-| Forecast job beyond the binding's day bound, or collection disabled after the claim | `stale`, `quota_exhausted` or `schedule_disabled`; attempt returned |
+| Forecast job beyond the binding's day bound | `stale`, `quota_exhausted`. The attempt is returned. |
 | Estimated-actuals request would eat the reserved forecast budget | `retry`, `history_budget_reserved`, no sooner than 30 min; attempt returned; `stale` once that reaches `retry_until` |
 | Provider 401 | `failed`, `provider_authentication_failed`; account blocked for that credential revision |
 | Provider 402 | `retry`, `provider_allowance_exhausted`, at the next provider day; the account is blocked until then |

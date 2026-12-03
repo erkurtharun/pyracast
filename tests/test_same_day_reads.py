@@ -96,11 +96,18 @@ def test_today_uses_the_latest_successful_update_and_past_days_use_pre_cutoff_va
         ]
         assert shown["selection"]["forecast_id"] == same_day[0].pk
         assert days_by_date(read)[day.isoformat()]["issue"] == shown["issue"]
-        assert issued_days(read.plant.pk, day, day, known_by=now)[day].issue == same_day[0]
+        assert (
+            issued_days(read.plant.pk, day, day, binding=read.system.binding, known_by=now)[
+                day
+            ].issue
+            == same_day[0]
+        )
 
     tomorrow = day + DAY
     next_day = read.forecast(1)
-    selected = issued_days(read.plant.pk, tomorrow, tomorrow, known_by=now)[tomorrow].issue
+    selected = issued_days(
+        read.plant.pk, tomorrow, tomorrow, binding=read.system.binding, known_by=now
+    )[tomorrow].issue
     assert selected is not None
     assert (selected.slot_at, selected.reference_at) == (late, early)
     assert next_day["selection"]["forecast_id"] == selected.pk

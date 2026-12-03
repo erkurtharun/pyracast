@@ -10,7 +10,6 @@ from dramatiq import Message
 from dramatiq.brokers.stub import StubBroker
 
 from pyracast.background.failures import PhaseOutcome
-from pyracast.forecasts.models import CollectionSchedule
 from pyracast.orchestration.dispatcher import phases
 from pyracast.orchestration.kinds import register_actors
 from pyracast.trash import trash_region
@@ -27,20 +26,12 @@ def method_phase() -> tuple[StubBroker, Callable[[], PhaseOutcome]]:
     return broker, lambda: dict(phases(actors, timezone.now()))["method"]()
 
 
-def test_dispatch_uses_the_morning_independently_of_saved_updates(
+def test_dispatch_uses_the_morning_after_enrollment(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from pyracast.method_forecasts.models import MethodSlotJob
 
     system, plant = make_plant(monkeypatch)
-    CollectionSchedule.objects.update_or_create(
-        region=system.region,
-        defaults={
-            "times": ["03:10", "22:40"],
-            "enabled": False,
-            "effective_from": SLOT - timedelta(days=3),
-        },
-    )
     _, dispatch = method_phase()
     monkeypatch.setattr(timezone, "now", lambda: SLOT - timedelta(seconds=1))
     dispatch()

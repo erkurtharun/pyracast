@@ -7,7 +7,6 @@ from django.core.mail import EmailMessage
 from pyracast.connections.models import ProviderAccount
 from pyracast.forecasts.models import (
     CollectionJob,
-    CollectionSchedule,
 )
 from pyracast.mail.errors import NotSentError
 from pyracast.notifications.jobs import process_notification
@@ -50,9 +49,6 @@ def test_missing_due_job_waits_only_to_fixed_deadline_then_sends_honest_unavaila
     enroll_reminder(system, monkeypatch)
     schedule.times = ["08:40"]
     schedule.save(update_fields=("times",))
-    CollectionSchedule.objects.create(
-        region=system.region, times=["10:00"], enabled=True, effective_from=NOW
-    )
     delivery_id = enqueue_due(MORNING)[0]
     deadline = MORNING + PREPARATION_GRACE
     assert not process_notification(delivery_id, deadline - timedelta(seconds=1))
@@ -161,7 +157,6 @@ def test_morning_waits_without_an_explicit_provider_schedule(
     slot = MORNING
     enqueue_due(slot)
     delivery = NotificationDelivery.objects.get(schedule__region=system.region, scheduled_for=slot)
-    assert not CollectionSchedule.objects.filter(region=system.region).exists()
     assert not CollectionJob.objects.filter(binding=system.binding, scheduled_for=slot).exists()
     assert not process_notification(delivery.pk, slot)
     delivery.refresh_from_db()
