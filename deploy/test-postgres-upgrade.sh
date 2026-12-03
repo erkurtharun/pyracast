@@ -96,6 +96,25 @@ source_data_digest() {
     | sudo xargs -0 sha256sum | sha256sum
 }
 
+database_fingerprint() {
+  "${psql[@]}" <<'SQL' | sha256sum
+SET TIME ZONE 'UTC';
+SET DateStyle TO 'ISO, YMD';
+SET extra_float_digits TO 3;
+SELECT format($query$
+  SELECT %L, count(*), encode(sha256(convert_to(
+    coalesce(string_agg(to_jsonb(fixture)::text, chr(10)
+      ORDER BY to_jsonb(fixture)::text COLLATE "C"), ''),
+    'UTF8')), 'hex')
+    FROM %I.%I AS fixture
+$query$, c.relname, n.nspname, c.relname)
+FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p')
+ORDER BY c.relname COLLATE "C"
+\gexec
+SQL
+}
+
 start_old
 configure_roles "${old[@]}"
 "${compose[@]}" run --rm -T --no-deps migrate
@@ -119,6 +138,7 @@ region = Region.objects.create(
 Plant.objects.create(region=region, name="Original plant")
 PY
 source_rows=$(workspace_rows)
+source_fingerprint=$(database_fingerprint)
 [[ $source_rows == *'Original upgrade workspace|Original site|upgrade-fixture-admin|admin'* ]]
 [[ $("${psql[@]}" -c "SELECT extversion FROM pg_extension WHERE extname = 'btree_gist'") == 1.8 ]]
 uv run --no-project --python 3.15.2 python - "$release" "$temporary" <<'PY'
@@ -171,6 +191,7 @@ sudo test ! -e "$sandbox/postgres/19"
 [[ $(source_data_digest) == "$source_data_before_failure" ]]
 start_old
 [[ $(workspace_rows) == "$source_rows" ]]
+[[ $(database_fingerprint) == "$source_fingerprint" ]]
 "${old[@]}" stop --timeout 30 postgres
 
 source_data_before_upgrade=$(source_data_digest)
@@ -180,6 +201,7 @@ sudo test -f "$sandbox/postgres/18/docker/PG_VERSION"
 [[ $(source_data_digest) == "$source_data_before_upgrade" ]]
 start_new
 [[ $(workspace_rows) == "$source_rows" ]]
+[[ $(database_fingerprint) == "$source_fingerprint" ]]
 [[ $("${psql[@]}" -c "SELECT extversion FROM pg_extension WHERE extname = 'btree_gist'") == 1.9 ]]
 [[ $("${psql[@]}" -c "SELECT extversion FROM pg_extension WHERE extname = 'pg_stat_statements'") == 1.13 ]]
 [[ $("${psql[@]}" -c 'SELECT count(*) FROM pg_stat_statements') =~ ^[0-9]+$ ]]
@@ -208,7 +230,7 @@ with connection.cursor() as cursor:
 plant = Plant.objects.get(name="Original plant")
 assert plant.region.tenant.name == "Original upgrade workspace"
 tenant = Tenant.objects.create(name="Written on PostgreSQL 19")
-assert tenant.pk > plant.region.tenant_id
+assert tenant.pk == plant.region.tenant_id + 1
 try:
     with transaction.atomic():
         Region.objects.create(
@@ -221,12 +243,16 @@ else:
 PY
 target_rows=$(workspace_rows)
 [[ $target_rows == *'Written on PostgreSQL 19'* ]]
+target_fingerprint=$(database_fingerprint)
+[[ $target_fingerprint != "$source_fingerprint" ]]
 "${compose[@]}" stop --timeout 30 postgres
 
 # Reopen both disposable clusters separately. New writes belong to the 19 data directory.
 start_old
 [[ $(workspace_rows) == "$source_rows" ]]
+[[ $(database_fingerprint) == "$source_fingerprint" ]]
 "${old[@]}" stop --timeout 30 postgres
 start_new
 [[ $(workspace_rows) == "$target_rows" ]]
+[[ $(database_fingerprint) == "$target_fingerprint" ]]
 echo 'PostgreSQL 18 remained readable after a failed restore and the successful PostgreSQL 19 upgrade.'
