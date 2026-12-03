@@ -3,16 +3,26 @@ from typing import Any, cast
 
 from django.contrib.auth.models import User
 from django.db.models import Model, QuerySet
+from django.http import HttpResponse
 from django.shortcuts import get_object_or_404
+from django.utils.http import content_disposition_header
+from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import extend_schema
 from rest_framework.exceptions import Throttled
 from rest_framework.generics import GenericAPIView
+from rest_framework.negotiation import DefaultContentNegotiation
 from rest_framework.request import Request
 from rest_framework.response import Response
 
 from pyracast.api.errors import current_on_conflict
 from pyracast.change_requests.queries import with_own_pending_requests
 from pyracast.plants import operations
+from pyracast.plants.comparison_workbook import (
+    XLSX_MIME,
+    ComparisonWorkbookData,
+    comparison_filename,
+    comparison_workbook,
+)
 from pyracast.plants.history import plant_outlook
 from pyracast.plants.models import Plant
 from pyracast.plants.performance import plant_production_comparison
@@ -174,6 +184,38 @@ class PerformanceView(ScopedView[Plant]):
         data.is_valid(raise_exception=True)
         result = plant_production_comparison(*scope, **data.validated_data)
         return Response(PerformanceOutput(result).data)
+
+
+class ComparisonDownloadNegotiation(DefaultContentNegotiation):
+    def get_accept_list(self, request: Request) -> list[str]:
+        # The file is an HttpResponse. DRF renders validation and access errors as JSON.
+        return [
+            "application/json" if media_type.partition(";")[0].strip() == XLSX_MIME else media_type
+            for media_type in super().get_accept_list(request)
+        ]
+
+
+class PerformanceExportView(ScopedView[Plant]):
+    content_negotiation_class = ComparisonDownloadNegotiation
+
+    @extend_schema(parameters=[PerformanceQuery], responses={(200, XLSX_MIME): OpenApiTypes.BINARY})
+    def get(self, request: Request, **_kwargs: Any) -> HttpResponse:
+        scope = self.scope()
+        query = PerformanceQuery(data=request.query_params)
+        query.is_valid(raise_exception=True)
+        result = cast(
+            ComparisonWorkbookData, plant_production_comparison(*scope, **query.validated_data)
+        )
+        return HttpResponse(
+            comparison_workbook(result),
+            content_type=XLSX_MIME,
+            headers={
+                "Content-Disposition": content_disposition_header(
+                    True, comparison_filename(result)
+                ),
+                "Cache-Control": "private, no-store",
+            },
+        )
 
 
 class PlantForecastView(ScopedView[Plant]):

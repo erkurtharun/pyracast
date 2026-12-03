@@ -47,6 +47,7 @@ NOT_POLLED = frozenset(
         f"{PLANT}outages/",
         f"{PLANT}production-source/",
         f"{PLANT}performance/",
+        f"{PLANT}performance/export/",
     }
 )
 

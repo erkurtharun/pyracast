@@ -1,0 +1,224 @@
+from datetime import datetime, time
+from io import BytesIO
+from pathlib import Path
+from typing import Any
+from zoneinfo import ZoneInfo
+
+import pytest
+from django.contrib.auth.models import User
+from django.test import Client
+from openpyxl import load_workbook
+from openpyxl.worksheet.worksheet import Worksheet
+
+from pyracast.accounts.models import Membership, Tenant, WorkspaceRole
+from pyracast.regions.models import Region
+from tests.support.series_reads import SeriesReads, local_day
+from tests.support.series_reads import series_reads_fixture as series_reads_fixture
+
+pytestmark = pytest.mark.django_db(transaction=True)
+
+ZONE = ZoneInfo("Europe/Istanbul")
+MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+
+
+def _rows(sheet: Worksheet) -> list[tuple[Any, ...]]:
+    return list(sheet.values)
+
+
+@pytest.mark.parametrize(
+    ("language", "titles", "labels", "kind"),
+    [
+        (
+            "en",
+            ("Daily comparison", "Hourly comparison"),
+            ("Actual (MWh)", "Forecast (MWh)", "Compared", "No", "Forecast reference time"),
+            "comparison",
+        ),
+        (
+            "tr",
+            ("Günlük karşılaştırma", "Saatlik karşılaştırma"),  # noqa: RUF001
+            (
+                "Gerçekleşen (MWh)",
+                "Tahmin (MWh)",
+                "Karşılaştırıldı",  # noqa: RUF001
+                "Hayır",  # noqa: RUF001
+                "Tahmin referans zamanı",  # noqa: RUF001
+            ),
+            "karsilastirma",
+        ),
+    ],
+)
+def test_workbook_contains_daily_and_hourly_values_for_the_applied_range(
+    series_reads: SeriesReads,
+    language: str,
+    titles: tuple[str, str],
+    labels: tuple[str, str, str, str, str],
+    kind: str,
+    tmp_path: Path,
+) -> None:
+    read = series_reads
+    plant_name = "=1+1 Çam"
+    read.plant.name = plant_name
+    read.plant.save(update_fields=["name"])
+    slot = datetime.combine(local_day(-3), time(8, 50), ZONE)
+    read.issue(-2, slot_at=slot, issued_at=slot, power_mw=8, missing_hour_energy=12)
+    late_slot = slot.replace(hour=9)
+    read.issue(-2, slot_at=late_slot, issued_at=late_slot, power_mw=2)
+    read.meter(-2, 4, by_hour={12: 0, 13: 10})
+    archived = read.retrospective(-3, time(8, 50), power_mw=5)
+    archived_slot = datetime.combine(local_day(-4), time(8, 50))
+    assert archived.issued_at.astimezone(ZONE).replace(tzinfo=None) != archived_slot
+    read.meter(-3, 2)
+    query = {
+        "start_date": local_day(-3).isoformat(),
+        "end_date": local_day(-1).isoformat(),
+        "forecast_time": "08:50",
+    }
+    [estimated, day, missing] = read.read("performance", **query)["days"]
+
+    response = read.client.get(
+        read.path("performance/export"),
+        query,
+        headers={"Accept": f"{MIME};q=0.9", "Accept-Language": language},
+    )
+    assert response.status_code == 200
+    assert response.headers["Content-Type"] == MIME
+    assert response.headers["Content-Language"] == language
+    assert "no-store" in response.headers["Cache-Control"]
+    assert (
+        response.headers["Content-Disposition"]
+        == f'attachment; filename="pyracast-11-cam-{local_day(-3)}-{local_day(-1)}-{kind}.xlsx"'
+    )
+
+    file = tmp_path / f"comparison-{language}.xlsx"
+    file.write_bytes(response.content)
+    workbook = load_workbook(file)
+    assert workbook.sheetnames == list(titles)
+    daily, hourly = workbook.worksheets
+    assert daily.freeze_panes == hourly.freeze_panes == "A2"
+    assert daily.tables["DailyComparison"].ref == "A1:J4"
+    hour_count = len(day["hours"]) + len(estimated["hours"])
+    assert hourly.tables["HourlyComparison"].ref == f"A1:K{hour_count + 1}"
+    assert daily["J2"].data_type == hourly["K2"].data_type == "s"
+    assert daily["A2"].is_date
+    assert daily["E2"].is_date
+    assert daily["E3"].is_date
+    assert hourly["A2"].is_date
+    assert daily["B2"].data_type == daily["C2"].data_type == "n"
+    assert daily["B2"].number_format == "#,##0.000"
+    actual, forecast, matched, no, forecast_time = labels
+    header, first, populated, blank = _rows(daily)
+    assert header[1:3] == (actual, forecast)
+    assert header[4] == forecast_time
+    assert populated == (
+        datetime.combine(local_day(-2), time.min),
+        day["measured_energy_mwh"],
+        day["predicted_energy_mwh"],
+        day["error_mwh"],
+        slot.replace(tzinfo=None),
+        matched,
+        None,
+        no,
+        "+03:00",
+        plant_name,
+    )
+    assert estimated["status"] == "matched"
+    assert first == (
+        datetime.combine(local_day(-3), time.min),
+        estimated["measured_energy_mwh"],
+        estimated["predicted_energy_mwh"],
+        estimated["error_mwh"],
+        archived_slot,
+        matched,
+        None,
+        no,
+        "+03:00",
+        plant_name,
+    )
+    assert missing["reason"] == "incomplete_or_invalid_day"
+    assert blank[0] == datetime.combine(local_day(-1), time.min)
+    assert blank[1:5] == (None,) * 4
+    assert blank[6]
+    assert blank[7:] == (None, None, plant_name)
+    header, *hours = _rows(hourly)
+    assert header[2:4] == (actual, forecast)
+    assert header[5] == forecast_time
+    estimate_hours = hours[: len(estimated["hours"])]
+    issued_hours = hours[len(estimate_hours) :]
+    for row, expected in zip(issued_hours, day["hours"], strict=True):
+        assert row == (
+            datetime.fromisoformat(expected["start"]).astimezone(ZONE).replace(tzinfo=None),
+            datetime.fromisoformat(expected["end"]).astimezone(ZONE).replace(tzinfo=None),
+            expected["measured_energy_mwh"],
+            expected["predicted_energy_mwh"],
+            expected["error_mwh"],
+            slot.replace(tzinfo=None),
+            no,
+            "+03:00",
+            "+03:00",
+            "+03:00",
+            plant_name,
+        )
+    assert any(row[2:5] == (0, None, None) for row in hours)
+    assert any(row[4] == -2 for row in hours)
+    assert all(row[5] == archived_slot and row[9] == "+03:00" for row in estimate_hours)
+    assert [row[3] for row in estimate_hours] == [
+        hour["predicted_energy_mwh"] for hour in estimated["hours"]
+    ]
+
+
+def test_viewer_can_export_the_full_past_year_and_other_tenants_cannot(
+    series_reads: SeriesReads,
+) -> None:
+    read = series_reads
+    viewer = User.objects.create_user("viewer")
+    Membership.objects.create(tenant=read.system.tenant, user=viewer, role=WorkspaceRole.VIEWER)
+    client = Client()
+    endpoint = read.path("performance/export")
+    anonymous = client.get(endpoint, headers={"Accept": MIME})
+    assert anonymous.status_code == 401
+    assert anonymous.json()["code"] == "not_authenticated"
+    assert "Content-Disposition" not in anonymous.headers
+    client.force_login(viewer)
+    response = client.get(
+        endpoint, {"start_date": local_day(-365).isoformat(), "end_date": local_day(-1).isoformat()}
+    )
+    assert response.status_code == 200
+    workbook = load_workbook(BytesIO(response.content))
+    daily, hourly = workbook.worksheets
+    assert daily.max_row == 366
+    assert daily["A2"].value == datetime.combine(local_day(-365), time.min)
+    assert daily["A366"].value == datetime.combine(local_day(-1), time.min)
+    assert not hourly.tables
+    assert hourly.max_row == 1
+
+    other_tenant = Tenant.objects.create(name="Other")
+    other_region = Region.objects.create(
+        tenant=other_tenant, name="Foreign", latitude=0, longitude=0, timezone="UTC"
+    )
+    foreign = endpoint.replace(f"/regions/{read.system.region.pk}/", f"/regions/{other_region.pk}/")
+    absent = client.get(foreign, headers={"Accept": MIME})
+    assert absent.status_code == 404
+    assert absent.json()["code"] == "not_found"
+    other_member = User.objects.create_user("other")
+    Membership.objects.create(tenant=other_tenant, user=other_member, role=WorkspaceRole.ADMIN)
+    client.force_login(other_member)
+    forbidden = client.get(endpoint, headers={"Accept": MIME})
+    assert forbidden.status_code == 403
+    assert forbidden.json()["code"] == "membership_required"
+    assert "Content-Disposition" not in forbidden.headers
+
+
+@pytest.mark.parametrize(
+    "query",
+    [{"start_date": "2026-11-06"}, {"forecast_time": "08:50"}, {"kind": "daily"}],
+)
+def test_workbook_applies_comparison_request_validation(
+    series_reads: SeriesReads, query: dict[str, str]
+) -> None:
+    response = series_reads.client.get(
+        series_reads.path("performance/export"), query, headers={"Accept": MIME}
+    )
+    assert response.status_code == 400
+    assert response.json()["code"] == "invalid_request"
+    assert "Content-Disposition" not in response.headers
