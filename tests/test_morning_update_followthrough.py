@@ -11,6 +11,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from pyracast.accounts.models import UserLanguagePreference
+from pyracast.forecast_method.contract import Member
 from pyracast.forecasts.models import CollectionJob, DispatcherPhase
 from pyracast.hosted_weather.points import coordinate_decimal
 from pyracast.metering.jobs import _current, claim_epias_job
@@ -548,7 +549,9 @@ def test_the_past_day_console_starts_a_calculation_without_a_time_input(
     assert RetrospectiveRequest.objects.get().times == ["08:40"]
 
 
-@pytest.mark.parametrize("kind", ["same-cell", "changed", "height", "expired"])
+@pytest.mark.parametrize(
+    "kind", ["same-cell", "changed", "height", "expired", "other-cycle", "evening-move", "aifs"]
+)
 def test_grid_cell_changes_use_each_plant_point_and_expire(
     monkeypatch: pytest.MonkeyPatch, kind: str
 ) -> None:
@@ -559,10 +562,26 @@ def test_grid_cell_changes_use_each_plant_point_and_expire(
         run_at -= timedelta(days=15)
     previous = run_at - timedelta(days=1)
     held_run(previous, fetched_at=previous + timedelta(hours=1))
+    evening = run_at - timedelta(hours=6)
+    if kind in ("other-cycle", "evening-move"):
+        held_run(evening, fetched_at=evening + timedelta(hours=1), cell_latitude=39.05)
+    if kind == "evening-move":
+        older = evening - timedelta(days=1)
+        held_run(older, fetched_at=older + timedelta(hours=1))
+    if kind == "aifs":
+        for cycle, latitude in ((0, 39), (18, 39.05)):
+            for day in (1, 2):
+                start = datetime(2026, 12, day, cycle, tzinfo=UTC)
+                held_run(
+                    start,
+                    fetched_at=start + timedelta(hours=1),
+                    member=Member.AIFS025,
+                    cell_latitude=latitude,
+                )
     held_run(
         run_at,
         fetched_at=run_at + timedelta(hours=1),
-        cell_latitude=39 if kind in ("same-cell", "height") else 39.05,
+        cell_latitude=39.05 if kind in ("changed", "expired") else 39,
         elevation_m=1050 if kind == "height" else 1000,
     )
     monkeypatch.setattr(timezone, "now", lambda: REFERENCE)
@@ -581,7 +600,7 @@ def test_grid_cell_changes_use_each_plant_point_and_expire(
         assert delivery_health(REFERENCE).counts == report.counts
         response = client.get(url, issue)
 
-    changed = kind in ("changed", "height")
+    changed = kind in ("changed", "height", "evening-move")
     assert report.counts["weather_grid_cell_changed"] == int(changed)
     assert "weather_grid_cell_changed" not in report.alarms
     assert len(scaled) == len(initial)
@@ -589,9 +608,15 @@ def test_grid_cell_changes_use_each_plant_point_and_expire(
     assert page.context["plants"] == response.context["plants"]
     if changed:
         change = "height" if kind == "height" else "grid cell"
-        assert f"icon_global: {change} changed on the run of 3 Dec 2026, 00:00 UTC" in (
+        occurred = "2 Dec 2026, 18:00 UTC" if kind == "evening-move" else "3 Dec 2026, 00:00 UTC"
+        assert f"icon_global: {change} changed on the run of {occurred}" in (
             response.content.decode()
         )
+        if kind == "evening-move":
+            assert (
+                "icon_global: grid cell changed on the run of 3 Dec"
+                not in response.content.decode()
+            )
 
 
 @pytest.fixture
