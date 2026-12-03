@@ -290,6 +290,7 @@ SPECTACULAR_SETTINGS = {
         "MeasurementBasisEnum": "pyracast.plants.models.MeasurementBasis",
         "MountingTypeEnum": "pyracast.plants.models.MountingType",
         "ObservationQualityEnum": "pyracast.plants.models.ObservationQuality",
+        "ProductionPlanSourceEnum": "pyracast.plants.models.ProductionPlanSource",
         "PlantEventActionEnum": "pyracast.plants.models.PlantEventAction",
         "PlantEditBlockEnum": "pyracast.plants.operations.PlantEditBlock",
         "SiteAttentionEnum": "pyracast.plants.sites.SiteAttention",

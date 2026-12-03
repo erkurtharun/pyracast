@@ -145,6 +145,8 @@ def _unexpected_forecast_reads(relative: Path, source: str) -> set[str]:
         "issues_by_id",
         "issued_days",
         "issue_is_stale",
+        "plan_replay_issues",
+        "plans_with_issue_ids",
         "retrospective_days",
         "retrospective_options",
     }
@@ -164,6 +166,14 @@ def _unexpected_forecast_reads(relative: Path, source: str) -> set[str]:
             "issues_by_id",
         },
         "plants/method_outlook.py": {"issued_forecasts", "issue_is_stale", "MethodIssue"},
+        "plants/plan_comparison.py": {
+            "MethodIssue",
+            "MethodIssueOrigin",
+            "comparison_issues_by_id",
+            "issued_forecasts",
+            "plans_with_issue_ids",
+        },
+        "plants/plan_replay.py": {"MethodIssue", "issued_forecasts", "plan_replay_issues"},
         "plants/performance.py": {
             "MethodIssue",
             "MethodIssueOrigin",
@@ -223,6 +233,14 @@ def test_customer_reads_and_forecast_email_use_only_the_shared_forecast_selector
         if unexpected := _unexpected_forecast_reads(relative, source.read_text(encoding="utf-8")):
             violations[relative.as_posix()] = unexpected
     assert violations == {}
+
+
+@pytest.mark.parametrize("module", ["plan_comparison", "plan_replay"])
+def test_plan_comparison_modules_cannot_query_method_issues_directly(module: str) -> None:
+    direct_read = "from pyracast.plants.models import MethodIssue\nMethodIssue.objects.all()"
+    assert _unexpected_forecast_reads(Path(f"plants/{module}.py"), direct_read) == {
+        "MethodIssue.objects"
+    }
 
 
 @pytest.mark.parametrize(

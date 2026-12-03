@@ -2075,7 +2075,7 @@ export interface components {
             days: components["schemas"]["PerformanceDay"][];
         };
         PlanComparisonDayOutput: {
-            source: components["schemas"]["SourceEnum"];
+            source: components["schemas"]["ProductionPlanSourceEnum"];
             source_version: string;
             measurement_basis: components["schemas"]["MeasurementBasisEnum"];
             measurement_basis_matches: boolean;
@@ -2541,6 +2541,11 @@ export interface components {
             source_version: string;
             hours: components["schemas"]["ProductionPlanHourInput"][];
         };
+        /**
+         * @description * `company` - Company plan
+         * @enum {string}
+         */
+        ProductionPlanSourceEnum: "company";
         ProductionPreviewOutput: {
             changes: components["schemas"]["ProductionChangeRow"][];
             preview: components["schemas"]["ProductionPreviewRowOutput"][];
@@ -2977,11 +2982,6 @@ export interface components {
          * @enum {string}
          */
         SnapshotSourceKindEnum: "forecast" | "estimated_actuals";
-        /**
-         * @description * `company` - Company plan
-         * @enum {string}
-         */
-        SourceEnum: "company";
         /**
          * @description * `collection_overdue` - Collection Overdue
          * @enum {string}

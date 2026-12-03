@@ -7811,7 +7811,7 @@
                 "type": "object",
                 "properties": {
                     "source": {
-                        "$ref": "#/components/schemas/SourceEnum"
+                        "$ref": "#/components/schemas/ProductionPlanSourceEnum"
                     },
                     "source_version": {
                         "type": "string"
@@ -9192,6 +9192,11 @@
                     "target_date"
                 ]
             },
+            "ProductionPlanSourceEnum": {
+                "enum": ["company"],
+                "type": "string",
+                "description": "* `company` - Company plan"
+            },
             "ProductionPreviewOutput": {
                 "type": "object",
                 "properties": {
@@ -10434,11 +10439,6 @@
                 "enum": ["forecast", "estimated_actuals"],
                 "type": "string",
                 "description": "* `forecast` - Forecast\n* `estimated_actuals` - Estimated actuals"
-            },
-            "SourceEnum": {
-                "enum": ["company"],
-                "type": "string",
-                "description": "* `company` - Company plan"
             },
             "StaleReasonEnum": {
                 "enum": ["collection_overdue"],

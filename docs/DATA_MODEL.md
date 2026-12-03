@@ -972,15 +972,15 @@ erDiagram
 
 #### `plants_plantproductionplan`
 
+- `plantproductionplan_decision_uniq`: `UNIQUE ("plant_id", "target_date", "decision_at")`
 - `plantproductionplan_measurement_basis_chk`: `CHECK ("measurement_basis" IN ('net_export', 'ac_generation'))`
 - `plantproductionplan_source_chk`: `CHECK ("source" IN ('company'))`
-- `productionplan_decision_uniq`: `UNIQUE ("plant_id", "target_date", "decision_at")`
 
 #### `plants_plantproductionplanhour`
 
-- `productionplanhour_costs_chk`: `CHECK ((("cost_recorded_at" IS NULL AND "cost_recorded_by_id" IS NULL AND "currency" IS NULL AND "shortfall_cost_per_mwh" IS NULL AND "surplus_cost_per_mwh" IS NULL) OR ("cost_recorded_at" IS NOT NULL AND "currency" IS NOT NULL AND "currency"::text ~ '^[A-Z]{3}$' AND "shortfall_cost_per_mwh" IS NOT NULL AND "shortfall_cost_per_mwh" < 1E+9 AND "surplus_cost_per_mwh" IS NOT NULL AND "surplus_cost_per_mwh" < 1E+9)))`
-- `productionplanhour_energy_chk`: `CHECK (("energy_mwh" >= 0 AND "energy_mwh" < 1E+9))`
-- `productionplanhour_uniq`: `UNIQUE ("plan_id", "starts_at")`
+- `plantproductionplanhour_costs_chk`: `CHECK ((("cost_recorded_at" IS NULL AND "cost_recorded_by_id" IS NULL AND "currency" IS NULL AND "shortfall_cost_per_mwh" IS NULL AND "surplus_cost_per_mwh" IS NULL) OR ("cost_recorded_at" IS NOT NULL AND "currency" IS NOT NULL AND "currency"::text ~ '^[A-Z]{3}$' AND "shortfall_cost_per_mwh" IS NOT NULL AND "shortfall_cost_per_mwh" < 1E+9 AND "surplus_cost_per_mwh" IS NOT NULL AND "surplus_cost_per_mwh" < 1E+9)))`
+- `plantproductionplanhour_energy_chk`: `CHECK (("energy_mwh" >= 0 AND "energy_mwh" < 1E+9))`
+- `plantproductionplanhour_plan_start_uniq`: `UNIQUE ("plan_id", "starts_at")`
 
 #### `plants_plantsubmission`
 

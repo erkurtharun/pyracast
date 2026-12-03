@@ -363,7 +363,8 @@ class PlantProductionPlan(models.Model):
     class Meta:
         constraints = (
             models.UniqueConstraint(
-                fields=("plant", "target_date", "decision_at"), name="productionplan_decision_uniq"
+                fields=("plant", "target_date", "decision_at"),
+                name="plantproductionplan_decision_uniq",
             ),
             choices_check("measurement_basis", MeasurementBasis),
             choices_check("source", ProductionPlanSource),
@@ -384,10 +385,12 @@ class PlantProductionPlanHour(models.Model):
 
     class Meta:
         constraints = (
-            models.UniqueConstraint(fields=("plan", "starts_at"), name="productionplanhour_uniq"),
+            models.UniqueConstraint(
+                fields=("plan", "starts_at"), name="plantproductionplanhour_plan_start_uniq"
+            ),
             models.CheckConstraint(
                 condition=Q(energy_mwh__gte=0, energy_mwh__lt=Decimal("1e9")),
-                name="productionplanhour_energy_chk",
+                name="plantproductionplanhour_energy_chk",
             ),
             models.CheckConstraint(
                 condition=Q(
@@ -406,7 +409,7 @@ class PlantProductionPlanHour(models.Model):
                     currency__regex=r"^[A-Z]{3}$",
                     cost_recorded_at__isnull=False,
                 ),
-                name="productionplanhour_costs_chk",
+                name="plantproductionplanhour_costs_chk",
             ),
         )
 

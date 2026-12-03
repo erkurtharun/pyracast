@@ -6,20 +6,15 @@ from decimal import Decimal
 from math import fsum, isfinite
 from typing import TYPE_CHECKING, Literal, TypedDict
 
-from django.contrib.postgres.expressions import ArraySubquery
-from django.db.models import F, OuterRef, Q, Subquery
-
 from pyracast.forecasts.faults import CALCULATION_FAULTS, log_fault
 from pyracast.irradiance import local_day_bounds
 from pyracast.plants.compared_hours import compared_hours, finite_mean
-from pyracast.plants.issued_forecasts import comparison_issues_by_id
+from pyracast.plants.issued_forecasts import comparison_issues_by_id, plans_with_issue_ids
 from pyracast.plants.method_outlook import past_method_issue, retrospective_value
 from pyracast.plants.models import (
-    ForecastSeries,
     MeasurementBasis,
     MethodIssue,
     MethodIssueOrigin,
-    MethodIssueStatus,
     Plant,
     PlantProductionPlan,
     PlantProductionPlanHour,
@@ -33,19 +28,11 @@ from pyracast.plants.plan_financial_scenario import (
 from pyracast.plants.plan_replay import verified_plan_replays
 
 if TYPE_CHECKING:
-    from django_stubs_ext import WithAnnotations
-
     from pyracast.plants.production import NativeProduction, NativeProductionDay
 
 type PlanMode = Literal["live", "historical"]
 PLAN_MODES = ("live", "historical")
 HOUR = timedelta(hours=1)
-
-
-class _IssueIds(TypedDict):
-    live_issue_id: int | None
-    historical_issue_ids: list[int]
-    current_measurement_basis: str | None
 
 
 class PlanComparisonHour(TypedDict):
@@ -140,48 +127,6 @@ class _PlanHour:
             "savings": savings,
             "currency": self.currency if costs else None,
         }
-
-
-def _plans(
-    plant: Plant, first: date, last: date, now: datetime
-) -> tuple[WithAnnotations[PlantProductionPlan, _IssueIds], ...]:
-    candidates = MethodIssue.objects.filter(
-        plant_id=OuterRef("plant_id"),
-        target_date=OuterRef("target_date"),
-        configuration__measurement_basis=OuterRef("measurement_basis"),
-        status=MethodIssueStatus.ISSUED,
-        version=ForecastSeries.OPEN_BLEND_V2,
-        mode="paid",
-        issued_at__lte=now,
-    )
-    live = candidates.filter(
-        origin=MethodIssueOrigin.LIVE,
-        issued_at__lte=OuterRef("decision_at"),
-        issued_at__lt=F("cutoff_at"),
-    ).order_by("-issued_at", "-slot_at", "-pk")
-    historical = candidates.filter(
-        Q(diagnostics__contains={"configuration_assumed": True})
-        | Q(diagnostics__contains={"configuration_assumed": False}),
-        origin=MethodIssueOrigin.RETROSPECTIVE,
-        slot_at__lte=OuterRef("decision_at"),
-        inputs__has_key="target_runs",
-    ).order_by("-slot_at", "-issued_at", "-pk")
-    rows = (
-        PlantProductionPlan.objects.filter(
-            plant=plant,
-            target_date__range=(first, last),
-            decision_at__lte=now,
-            recorded_at__lte=now,
-        )
-        .order_by("target_date", "-decision_at", "-pk")
-        .distinct("target_date")
-        .annotate(
-            live_issue_id=Subquery(live.values("pk")[:1]),
-            historical_issue_ids=ArraySubquery(historical.values("pk")),
-            current_measurement_basis=F("plant__current_configuration__measurement_basis"),
-        )
-    )
-    return tuple(rows)
 
 
 def _forecast_by_interval(issue: MethodIssue | None) -> dict[tuple[datetime, datetime], float]:
@@ -309,7 +254,9 @@ def _errors(hours: Iterable[PlanScenarioHour]) -> _PlanErrors:
 def plan_comparison(
     plant: Plant, production: NativeProduction, now: datetime, mode: PlanMode
 ) -> tuple[PlanComparisonSummary, dict[date, PlanComparisonDay]]:
-    plans = _plans(plant, production.days[0].date, production.days[-1].date, now)
+    plans = plans_with_issue_ids(
+        plant, production.days[0].date, production.days[-1].date, known_by=now
+    )
     verified = verified_plan_replays(
         plant.pk, {pk for plan in plans for pk in plan.historical_issue_ids}
     )

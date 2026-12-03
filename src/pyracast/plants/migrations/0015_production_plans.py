@@ -98,7 +98,8 @@ class Migration(migrations.Migration):
         migrations.AddConstraint(
             model_name="plantproductionplan",
             constraint=models.UniqueConstraint(
-                fields=("plant", "target_date", "decision_at"), name="productionplan_decision_uniq"
+                fields=("plant", "target_date", "decision_at"),
+                name="plantproductionplan_decision_uniq",
             ),
         ),
         migrations.AddConstraint(
@@ -118,14 +119,14 @@ class Migration(migrations.Migration):
         migrations.AddConstraint(
             model_name="plantproductionplanhour",
             constraint=models.UniqueConstraint(
-                fields=("plan", "starts_at"), name="productionplanhour_uniq"
+                fields=("plan", "starts_at"), name="plantproductionplanhour_plan_start_uniq"
             ),
         ),
         migrations.AddConstraint(
             model_name="plantproductionplanhour",
             constraint=models.CheckConstraint(
                 condition=models.Q(("energy_mwh__gte", 0), ("energy_mwh__lt", Decimal("1E+9"))),
-                name="productionplanhour_energy_chk",
+                name="plantproductionplanhour_energy_chk",
             ),
         ),
         migrations.AddConstraint(
@@ -150,7 +151,7 @@ class Migration(migrations.Migration):
                     ),
                     _connector="OR",
                 ),
-                name="productionplanhour_costs_chk",
+                name="plantproductionplanhour_costs_chk",
             ),
         ),
     ]

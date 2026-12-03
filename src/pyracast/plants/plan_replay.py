@@ -8,6 +8,7 @@ from pyracast.forecasts.faults import CALCULATION_FAULTS, decoding, log_fault
 from pyracast.hosted_weather.models import HostedRun
 from pyracast.hosted_weather.points import coordinate_decimal
 from pyracast.method_forecasts.gate import target_candidates
+from pyracast.plants.issued_forecasts import plan_replay_issues
 from pyracast.plants.models import MethodIssue
 
 
@@ -89,12 +90,9 @@ def _retrospective_evidence(issue: MethodIssue) -> _RetrospectiveEvidence | None
 
 
 def verified_plan_replays(plant_id: int, ids: set[int]) -> dict[int, bool]:
-    candidates = MethodIssue.objects.filter(plant_id=plant_id, pk__in=ids).only(
-        "plant_id", "target_date", "reference_at", "inputs", "diagnostics"
-    )
     evidence = {
         issue.pk: recorded
-        for issue in candidates
+        for issue in plan_replay_issues(plant_id, ids)
         if (recorded := _retrospective_evidence(issue)) is not None
     }
     weather_ids = {run.run_id for recorded in evidence.values() for run in recorded.weather}
