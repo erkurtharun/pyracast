@@ -8,6 +8,7 @@ from django.db import connection
 from django.test.utils import CaptureQueriesContext
 
 from pyracast.irradiance import local_day_bounds
+from pyracast.method_forecasts.plan_replay import verified_plan_replays
 from pyracast.plants import performance
 from pyracast.plants.models import MethodIssue, ProductionObservation
 from pyracast.plants.performance import production_comparison
@@ -222,7 +223,10 @@ def test_comparison_fetches_issued_options_and_picks_once_per_range(
     if chosen is None:
         with comparison_queries:
             result = production_comparison(
-                series_reads.plant, start_date=local_day(-period), end_date=local_day(-1)
+                series_reads.plant,
+                verify_plan_replays=verified_plan_replays,
+                start_date=local_day(-period),
+                end_date=local_day(-1),
             )
         queries = comparison_queries
     else:

@@ -1,5 +1,5 @@
 from collections import defaultdict
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
@@ -25,12 +25,12 @@ from pyracast.plants.plan_financial_scenario import (
     plan_financial_scenario,
     scenario_hour_cost,
 )
-from pyracast.plants.plan_replay import verified_plan_replays
 
 if TYPE_CHECKING:
     from pyracast.plants.production import NativeProduction, NativeProductionDay
 
 type PlanMode = Literal["live", "historical"]
+type PlanReplayVerifier = Callable[[int, set[int]], dict[int, bool]]
 PLAN_MODES = ("live", "historical")
 HOUR = timedelta(hours=1)
 
@@ -252,12 +252,16 @@ def _errors(hours: Iterable[PlanScenarioHour]) -> _PlanErrors:
 
 
 def plan_comparison(
-    plant: Plant, production: NativeProduction, now: datetime, mode: PlanMode
+    plant: Plant,
+    production: NativeProduction,
+    now: datetime,
+    mode: PlanMode,
+    verify_plan_replays: PlanReplayVerifier,
 ) -> tuple[PlanComparisonSummary, dict[date, PlanComparisonDay]]:
     plans = plans_with_issue_ids(
         plant, production.days[0].date, production.days[-1].date, known_by=now
     )
-    verified = verified_plan_replays(
+    verified = verify_plan_replays(
         plant.pk, {pk for plan in plans for pk in plan.historical_issue_ids}
     )
     historical = {

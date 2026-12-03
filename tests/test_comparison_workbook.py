@@ -93,6 +93,50 @@ def test_imported_schedule_exports_only_its_selected_comparison(
 
 
 @pytest.mark.django_db(transaction=True)
+def test_unpriced_plan_export_distinguishes_simulated_and_unavailable_forecasts(
+    series_reads: SeriesReads,
+) -> None:
+    read = series_reads
+    retrospective_plan_issue(read, -2, time(8, 50), power_mw=6, assumed=False)
+    days = (local_day(-2), local_day(-1))
+    plans = [
+        {
+            "target_date": day.isoformat(),
+            "decision_at": datetime.combine(day - timedelta(days=1), time(12), ZONE).isoformat(),
+            "measurement_basis": "net_export",
+            "source_version": "desk-1",
+            "hours": [
+                {"starts_at": datetime.combine(day, time(12), ZONE).isoformat(), "energy_mwh": 10}
+            ],
+        }
+        for day in days
+    ]
+    imported = read.client.post(
+        read.path("production-plan"), {"plans": plans}, content_type="application/json"
+    )
+    assert imported.status_code == 200, imported.content
+    response = read.client.get(
+        read.path("performance/export"),
+        {
+            "plan_mode": "historical",
+            "start_date": days[0].isoformat(),
+            "end_date": days[1].isoformat(),
+        },
+        headers={"Accept-Language": "en"},
+    )
+    assert response.status_code == 200, response.content
+    sheet = load_workbook(BytesIO(response.content))["Plan simulation"]
+    assert sheet.tables["PlantPlanComparison"].ref == "A1:G3"
+    assert sheet["D2"].value == 6
+    assert sheet["G2"].comment is not None
+    assert "Simulation calculated on" in sheet["G2"].comment.text
+    assert "settings approved after" not in sheet["G2"].comment.text
+    assert sheet["D3"].value is None
+    assert sheet["G3"].value is None
+    assert sheet["G3"].comment is None
+
+
+@pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize(
     ("language", "titles", "labels", "kind"),
     [

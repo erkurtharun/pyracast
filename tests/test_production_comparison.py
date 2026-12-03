@@ -10,6 +10,7 @@ from django.test import Client
 from django.test.utils import CaptureQueriesContext
 
 from pyracast.accounts.models import Membership, Tenant
+from pyracast.method_forecasts.plan_replay import verified_plan_replays
 from pyracast.plants.models import Plant
 from pyracast.plants.performance import production_comparison
 from pyracast.regions.models import Region
@@ -68,7 +69,9 @@ def test_the_comparison_keeps_its_access_rules_and_date_range(
         (NOW.date(), NOW.date()),
     ):
         with pytest.raises(ValidationError):
-            production_comparison(plant, start_date=first, end_date=last)
+            production_comparison(
+                plant, verify_plan_replays=verified_plan_replays, start_date=first, end_date=last
+            )
 
 
 def test_default_comparison_uses_yesterday_in_the_plant_timezone(
@@ -124,7 +127,10 @@ def test_comparison_has_a_fixed_query_budget(series_reads: SeriesReads, days: in
             read.issue(offset)
     with CaptureQueriesContext(connection) as queries:
         answer = production_comparison(
-            read.plant, start_date=local_day(-days), end_date=local_day(-1)
+            read.plant,
+            verify_plan_replays=verified_plan_replays,
+            start_date=local_day(-days),
+            end_date=local_day(-1),
         )
     statements = [query["sql"] for query in queries]
     assert not any("plants_publishedseries" in sql for sql in statements)
@@ -144,7 +150,12 @@ def test_comparison_includes_zero_measured_production(series_reads: SeriesReads)
     read = series_reads
     read.issue(-1)
     read.meter(-1, energy_mwh=0)
-    answer = production_comparison(read.plant, start_date=local_day(-1), end_date=local_day(-1))
+    answer = production_comparison(
+        read.plant,
+        verify_plan_replays=verified_plan_replays,
+        start_date=local_day(-1),
+        end_date=local_day(-1),
+    )
     [day] = answer["days"]
     assert day["status"] == "matched"
     assert day["measured_energy_mwh"] == 0

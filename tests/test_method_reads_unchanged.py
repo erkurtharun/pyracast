@@ -130,9 +130,10 @@ def _legacy_imports(relative: Path, node: ast.Import | ast.ImportFrom) -> set[st
 def _unexpected_forecast_reads(relative: Path, source: str) -> set[str]:
     from pyracast.plants.models import MethodIssue, PlantMethodFacts
 
-    if relative.as_posix() in {"plants/models.py", "trash.py"} or (
-        relative.parts[0] == "method_forecasts" or "migrations" in relative.parts
-    ):
+    replay = "method_forecasts/plan_replay.py"
+    if relative.as_posix() in {"plants/models.py", "trash.py"} or "migrations" in relative.parts:
+        return set()
+    if relative.parts[0] == "method_forecasts" and relative.as_posix() != replay:
         return set()
     models = {MethodIssue.__name__, PlantMethodFacts.__name__}
     tables = {"plants_methodissue", "plants_plantmethodfacts"}
@@ -173,7 +174,7 @@ def _unexpected_forecast_reads(relative: Path, source: str) -> set[str]:
             "issued_forecasts",
             "plans_with_issue_ids",
         },
-        "plants/plan_replay.py": {"MethodIssue", "issued_forecasts", "plan_replay_issues"},
+        replay: {"MethodIssue", "issued_forecasts", "plan_replay_issues"},
         "plants/performance.py": {
             "MethodIssue",
             "MethodIssueOrigin",
@@ -235,12 +236,10 @@ def test_customer_reads_and_forecast_email_use_only_the_shared_forecast_selector
     assert violations == {}
 
 
-@pytest.mark.parametrize("module", ["plan_comparison", "plan_replay"])
+@pytest.mark.parametrize("module", ["plants/plan_comparison.py", "method_forecasts/plan_replay.py"])
 def test_plan_comparison_modules_cannot_query_method_issues_directly(module: str) -> None:
     direct_read = "from pyracast.plants.models import MethodIssue\nMethodIssue.objects.all()"
-    assert _unexpected_forecast_reads(Path(f"plants/{module}.py"), direct_read) == {
-        "MethodIssue.objects"
-    }
+    assert _unexpected_forecast_reads(Path(module), direct_read) == {"MethodIssue.objects"}
 
 
 @pytest.mark.parametrize(
