@@ -62,7 +62,7 @@ def window(morning: Morning) -> list[int]:
 
 
 def previous_record(morning: Morning) -> RunRecord:
-    records = morning.checks().get(check_at=WINDOW[-1]).runs
+    records: list[RunRecord] = morning.checks().get(check_at=WINDOW[-1]).runs
     (record,) = [
         row for row in records if row["member"] == ICON and row["run"] == PREVIOUS.isoformat()
     ]
@@ -138,6 +138,8 @@ def test_last_window_uses_evening_icon_once_and_catch_up_preserves_the_sent_emai
     )
     sent_at = delivery.sent_at
     (message,) = mail.outbox
+    deliveries = NotificationDelivery.objects.filter(schedule=delivery.schedule)
+    planned_before_catch_up = set(deliveries.values_list("pk", "scheduled_for"))
 
     morning.monkeypatch.setattr(fetching, "REQUEST_PREVIOUS", True)
     morning.cycle(CATCH_UP[0] + TICK)
@@ -150,7 +152,7 @@ def test_last_window_uses_evening_icon_once_and_catch_up_preserves_the_sent_emai
     ] == [(day, GATE_ICON.isoformat()) for day in DAYS]
     delivery.refresh_from_db()
     assert (delivery.method_issue_id, delivery.sent_at) == (issue.pk, sent_at)
-    assert NotificationDelivery.objects.count() == 1
+    assert set(deliveries.values_list("pk", "scheduled_for")) == planned_before_catch_up
     assert mail.outbox == [message]
 
 
