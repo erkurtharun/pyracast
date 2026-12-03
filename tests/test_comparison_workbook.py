@@ -1,4 +1,4 @@
-from datetime import datetime, time
+from datetime import date, datetime, time
 from io import BytesIO
 from pathlib import Path
 from typing import Any
@@ -207,6 +207,25 @@ def test_viewer_can_export_the_full_past_year_and_other_tenants_cannot(
     assert forbidden.status_code == 403
     assert forbidden.json()["code"] == "membership_required"
     assert "Content-Disposition" not in forbidden.headers
+
+
+def test_workbook_keeps_dates_earlier_than_excels_epoch_readable(series_reads: SeriesReads) -> None:
+    first_excel_day = date(1900, 1, 1)
+    offset = (first_excel_day - local_day(0)).days
+    series_reads.retrospective(offset, time(8, 50), power_mw=5)
+    series_reads.meter(offset, 2)
+
+    response = series_reads.client.get(
+        series_reads.path("performance/export"),
+        {"start_date": "1899-12-31", "end_date": "1900-01-01"},
+    )
+    assert response.status_code == 200
+    daily, hourly = load_workbook(BytesIO(response.content)).worksheets
+    assert daily["A2"].value == "1899-12-31"
+    assert daily["A3"].value == datetime(1900, 1, 1)
+    assert daily["E3"].value == hourly["F2"].value == "1899-12-31T08:50:00"
+    assert daily["I3"].value == hourly["J2"].value == "+01:56:56"
+    assert hourly["A2"].is_date
 
 
 @pytest.mark.parametrize(

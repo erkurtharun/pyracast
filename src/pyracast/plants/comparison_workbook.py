@@ -68,8 +68,8 @@ def comparison_filename(data: ComparisonWorkbookData) -> str:
 
 def _local_moment(moment: datetime, zone: ZoneInfo) -> tuple[datetime, str]:
     local = moment.astimezone(zone)
-    offset = local.strftime("%z")
-    return local.replace(tzinfo=None), f"{offset[:3]}:{offset[3:]}"
+    naive = local.replace(tzinfo=None)
+    return naive, local.isoformat()[len(naive.isoformat()) :]
 
 
 def _forecast_time(day: ComparisonDay, zone: ZoneInfo) -> tuple[datetime | None, str | None]:
@@ -140,6 +140,8 @@ def _sheet(
             if value is None:
                 continue
             cell = cast(Cell, sheet.cell(row_index, index))
+            if isinstance(value, date) and value.year < 1900:
+                value = value.isoformat()
             if isinstance(value, str):
                 cell.value = _UNSAFE_XML.sub("", value)
                 cell.data_type = "s"

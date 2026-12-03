@@ -1,7 +1,7 @@
 import json
 from collections.abc import Iterator
 from datetime import UTC, timedelta
-from io import StringIO
+from io import BytesIO, StringIO
 from typing import Any
 
 import pytest
@@ -9,6 +9,7 @@ from django.core.management import call_command
 from django.test import Client
 from django.urls import URLPattern, URLResolver, get_resolver
 from django.utils import timezone
+from openpyxl import load_workbook
 
 from pyracast.connections.models import ProviderAccount, SiteBinding
 from pyracast.connections.secrets import encrypt_secret
@@ -129,6 +130,7 @@ CUSTOMER_FIELDS = {
     "forecast",
     "forecast_complete",
     "forecast_id",
+    "forecast_slot_at",
     "forecast_status",
     "forecast_time",
     "forecast_times",
@@ -335,6 +337,9 @@ QUERIES = {
         "?date={day}"
     ),
 }
+COMPARISON_EXPORT_ROUTE = (
+    "api/tenants/<int:tenant_id>/regions/<int:region_id>/plants/<int:plant_id>/performance/export/"
+)
 
 
 def _schema_fields(node: Any) -> Iterator[str]:
@@ -488,7 +493,7 @@ def test_every_customer_get_keeps_provider_internals_private(
     client = Client()
     client.force_login(system.member)
     routes = sorted(_get_routes(get_resolver().url_patterns))
-    assert len(routes) == 17
+    assert len(routes) == 18
     for route in routes:
         path = "/" + route
         for name, value in values.items():
@@ -496,10 +501,25 @@ def test_every_customer_get_keeps_provider_internals_private(
         path += QUERIES.get(route, "").format(day=job.target_date)
         response = client.get(path)
         assert response.status_code == 200, (route, response.content)
-        content = response.content.decode()
+        if route == COMPARISON_EXPORT_ROUTE:
+            workbook = load_workbook(BytesIO(response.content), read_only=True)
+            try:
+                keys = {
+                    cell
+                    for sheet in workbook.worksheets
+                    for row in sheet.values
+                    for cell in row
+                    if isinstance(cell, str)
+                }
+            finally:
+                workbook.close()
+            content = "\n".join(keys)
+        else:
+            content = response.content.decode()
+            keys = set(_keys(response.json()))
         assert "solcast" not in content.casefold(), route
         assert not [value for value in PRIVATE_VALUES if value in content], route
-        assert not PRIVATE_KEYS & set(_keys(response.json())), route
+        assert not PRIVATE_KEYS & keys, route
 
 
 @pytest.mark.django_db(transaction=True)
