@@ -1109,6 +1109,7 @@ def test_a_successful_release_ends_the_maintenance_session_without_risking_the_r
     resume = function_body(script, "finish_promoted_upgrade")
     normal = script[script.index('ln -sfn "$release" /opt/pyracast/current.next') :]
     for path in (resume, normal):
+        assert path.index("sync -f /opt/pyracast") < path.index("promoted=1")
         assert path.index(install) < path.index("finish_maintenance")
         assert path.index("promoted=1") < path.index("finish_maintenance")
         assert path.index("finish_maintenance") < path.index('echo "Release $revision is healthy."')

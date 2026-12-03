@@ -144,6 +144,7 @@ finish_promoted_upgrade() {
   "${compose[@]}" up -d --wait --wait-timeout 180
   ready "$release"
   edge_answers
+  sync -f /opt/pyracast
   bash "$release/deploy/install-units.sh" install "$release"
   promoted=1
   finish_maintenance
@@ -364,8 +365,8 @@ if ! "${compose[@]}" exec -T api pyracast check_mail; then
 fi
 ln -sfn "$release" /opt/pyracast/current.next
 mv -Tf /opt/pyracast/current.next /opt/pyracast/current
-promoted=1
 sync -f /opt/pyracast
+promoted=1
 # The marker keeps the old units from starting until the new ones match the promoted scripts.
 bash "$release/deploy/install-units.sh" install "$release"
 finish_maintenance
