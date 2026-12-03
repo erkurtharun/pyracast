@@ -1,4 +1,4 @@
-from datetime import timedelta
+from datetime import datetime, timedelta
 from uuid import uuid4
 
 import pytest
@@ -22,7 +22,7 @@ from pyracast.trash import trash_region
 from tests.support.domain import NOW, System
 from tests.support.method_issues import SLOT, enroll, pending_slot
 from tests.support.plant_operations import make_plant
-from tests.support.trash_operations import sibling, sibling_plant
+from tests.support.trash_operations import sibling_plant
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -133,18 +133,21 @@ def test_collection_waits_only_while_the_morning_job_can_finish_in_the_window(
     )
 
 
+@pytest.mark.parametrize("boundary", [SLOT, MORNING], ids=["provider-slot", "morning-reference"])
 def test_a_cycle_that_crosses_an_update_time_keeps_its_original_cutoff(
-    scheduled_plant: tuple[System, Plant, CollectionSchedule], monkeypatch: pytest.MonkeyPatch
+    scheduled_plant: tuple[System, Plant, CollectionSchedule],
+    monkeypatch: pytest.MonkeyPatch,
+    boundary: datetime,
 ) -> None:
     system, plant, _ = scheduled_plant
     enroll(system, plant, monkeypatch)
-    cutoff = SLOT - timedelta(seconds=1)
+    cutoff = boundary - timedelta(seconds=1)
     monkeypatch.setattr(timezone, "now", lambda: cutoff)
     broker = StubBroker()
     phases = dict(dispatcher.phases(register_actors(broker), cutoff))
-    phases["method"]()
-    after = SLOT + timedelta(seconds=1)
+    after = boundary + timedelta(seconds=1)
     monkeypatch.setattr(timezone, "now", lambda: after)
+    phases["method"]()
     phases["collection"]()
 
     due_jobs = CollectionJob.objects.filter(binding=system.binding, scheduled_for__gt=cutoff)
@@ -287,23 +290,68 @@ def test_nightly_history_can_publish_while_the_method_job_is_pending(
     assert set(jobs.values_list("pk", flat=True)) <= sent
 
 
+def test_due_nightly_history_is_published_while_the_window_forecast_is_held(
+    scheduled_plant: tuple[System, Plant, CollectionSchedule], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    system, plant, _ = scheduled_plant
+    enroll(system, plant, monkeypatch)
+    pending_slot(plant, MORNING)
+    midnight = SLOT.replace(hour=21, minute=0) - timedelta(days=1)
+    nightly = CollectionJob.objects.create(
+        binding=system.binding,
+        endpoint="estimated_actuals",
+        scheduled_for=midnight,
+        available_at=AFTER_WINDOW_SLOT,
+        retry_until=midnight + timedelta(hours=9),
+        target_date=midnight.date(),
+        status="retry",
+    )
+    monkeypatch.setattr(timezone, "now", lambda: AFTER_WINDOW_SLOT)
+    broker = StubBroker()
+    dict(dispatcher.phases(register_actors(broker), AFTER_WINDOW_SLOT))["collection"]()
+
+    forecast = CollectionJob.objects.get(
+        binding=system.binding, endpoint="forecasts", scheduled_for=WINDOW_SLOT
+    )
+    sent = collection_messages(broker)
+    assert nightly.pk in sent
+    assert forecast.pk not in sent
+
+
 @pytest.mark.parametrize("count", [1, 3])
 def test_ready_collection_selection_uses_one_statement(
-    scheduled_plant: tuple[System, Plant, CollectionSchedule], count: int
+    scheduled_plant: tuple[System, Plant, CollectionSchedule],
+    monkeypatch: pytest.MonkeyPatch,
+    count: int,
 ) -> None:
-    system, _, schedule = scheduled_plant
-    for _ in range(count - 1):
-        region, binding = sibling(system)
-        CollectionSchedule.objects.create(region=region, times=schedule.times, effective_from=NOW)
-        CollectionJob.objects.create(
+    system, plant, _ = scheduled_plant
+    CollectionJob.objects.filter(binding=system.binding).update(status="succeeded")
+    plants = [plant, *(sibling_plant(system) for _ in range(count - 1))]
+    publishable: set[int] = set()
+    for enrolled in plants:
+        enroll(system, enrolled, monkeypatch)
+        pending_slot(enrolled, MORNING)
+        binding = enrolled.region.approved_binding
+        assert binding is not None
+        for at in (MORNING - timedelta(minutes=5), WINDOW_SLOT):
+            forecast = CollectionJob.objects.create(
+                binding=binding,
+                scheduled_for=at,
+                available_at=at,
+                target_date=SLOT.date() + timedelta(days=1),
+            )
+            if at < MORNING:
+                publishable.add(forecast.pk)
+        history = CollectionJob.objects.create(
             binding=binding,
-            scheduled_for=NOW,
-            available_at=NOW,
-            target_date=NOW.date() + timedelta(days=1),
+            endpoint="estimated_actuals",
+            scheduled_for=SLOT.replace(hour=21, minute=0) - timedelta(days=1),
+            available_at=AFTER_WINDOW_SLOT,
+            target_date=SLOT.date() - timedelta(days=1),
         )
-    enqueue_due(AFTER_SLOT)
+        publishable.add(history.pk)
     with CaptureQueriesContext(connection) as queries:
-        assert len(pending_job_ids(AFTER_SLOT, held_back=awaiting_method_issue(AFTER_SLOT))) == (
-            count * 2
-        )
+        ids = pending_job_ids(AFTER_WINDOW_SLOT, held_back=awaiting_method_issue(AFTER_WINDOW_SLOT))
+        assert len(ids) == count * 2
+        assert set(ids) == publishable
     assert len(queries) == 1

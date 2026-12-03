@@ -1,5 +1,6 @@
 import json
 import logging
+from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 from pathlib import Path
@@ -224,6 +225,43 @@ def test_recorded_refusal_keeps_the_providers_reason() -> None:
         )
     assert (
         caught.value.reason == json.loads(raw)["reason"] == "Parameter 'start_hour' must not be set"
+    )
+
+
+@pytest.mark.parametrize(
+    ("status", "expected_code", "expected_status", "expected_delay"),
+    [
+        (401, "provider_access_denied", 401, None),
+        (429, "provider_request_failed", 429, 3600),
+        (200, "provider_request_failed", None, None),
+    ],
+)
+def test_response_headers_preserve_http_failures_when_the_body_read_fails(
+    status: int, expected_code: str, expected_status: int | None, expected_delay: int | None
+) -> None:
+    from pyracast.openmeteo.access import access_for
+    from pyracast.openmeteo.client import Endpoint, OpenMeteoError, get_json, open_client
+
+    class FailedBody(httpx.SyncByteStream):
+        def __iter__(self) -> Iterator[bytes]:
+            raise httpx.ReadError("Body read failed")
+
+    def respond(_: httpx.Request) -> httpx.Response:
+        headers = {"Retry-After": "3600"} if status == 429 else {}
+        return httpx.Response(status, headers=headers, stream=FailedBody())
+
+    with (
+        open_client(httpx.MockTransport(respond)) as client,
+        pytest.raises(OpenMeteoError) as caught,
+    ):
+        get_json(client, access_for("", production=False), Endpoint.FORECAST, "/", (), clock)
+
+    error = caught.value
+    assert (error.code, error.status_code, error.retry_after_seconds, error.reason) == (
+        expected_code,
+        expected_status,
+        expected_delay,
+        None,
     )
 
 

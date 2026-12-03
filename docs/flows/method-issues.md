@@ -28,16 +28,20 @@ or from held runs at the 05:55 check. A later check can recover missing weather 
    selects facts and configuration at the reference.
 2. The worker requests needed morning runs at most once each. It prepares ready days using
    stored weather and meter evidence at the reference.
-3. With the lease and location verified, it commits ready future days, then today and the
-   check record. It finishes the job or sets the next check time.
+3. After taking the commit locks, the worker checks lease ownership and location. It commits
+   ready future days with the check's observations, then today and the check record. It finishes
+   the job or sets the next check time.
 
-Checks are scheduled at 05:40, 05:45, 05:50 and 05:55 UTC. A late claim can still request
-weather for its due check. The record keeps the scheduled and actual start times.
-Window issues display 08:40.
+Window checks are scheduled at 05:40, 05:45, 05:50 and 05:55 UTC. A check can request
+weather only if claimed before the next point on the morning grid. The final window check can
+request before 06:25 UTC. A window job first claimed at or after that cutoff computes
+outstanding days from held weather and enters catch-up at the next check if needed. The record
+keeps the scheduled and actual start times. Window issues display 08:40.
 Catch-up checks run every 30 minutes from 06:25 through 08:55 UTC. They can issue an
-unpublished day or recover the morning run of an older or dropped member. The worker
-uses the morning's committed issues to find missing runs after a restart. A known
-permanent gap for that day needs no further check. A catch-up
+unpublished day or recover the morning run of an older or dropped member. The final catch-up
+check expires at 09:25 UTC. An unstarted catch-up claimed at or after that cutoff succeeds
+without requests or new issues. The worker uses the morning's committed issues to find missing
+runs after a restart. A known permanent gap for that day needs no further check. A catch-up
 displays its check time and keeps the morning reference for gate, history, meter,
 facts and configuration.
 
@@ -46,7 +50,7 @@ facts and configuration.
 | Table | Use |
 | --- | --- |
 | `plants_plantmethodfacts` | Immutable altitude, history start and dated capacities, with operator and reason |
-| `method_forecasts_methodslotjob` | Unique plant and morning reference, phase, lease, attempts, next check, request cooldown, refused-key flag and observations awaiting a calculation retry |
+| `method_forecasts_methodslotjob` | Unique plant and morning reference, phase, lease, attempts, next check, request cooldown, refused-key flag and observations awaiting check completion |
 | `method_forecasts_methodcheck` | One immutable record per completed check with queue timing, per-day run outcomes, commits and fallbacks, late-arrival days and yesterday's meter coverage |
 | `hosted_weather_hostedrun` | Immutable, credential-free weather acquisitions keyed by point, model, kind, first hour, mode and version |
 | `plants_methodissue` | Unique plant, version, slot and target day. Stores the morning reference, status, input digests, target run ids and SHA-256 digests, and issued figures with frozen outage scenarios. Origin is `live` or `retrospective`. A retrospective row requires `issued` status and a calculation time at or after its day's cutoff. |
@@ -91,7 +95,7 @@ or writing an issue.
 | Insufficient inputs | Reconsider the day at the next window check. Record the failure at the final window check or when a refused key closes the window. An unsuccessful or unchanged catch-up computation writes no issue. |
 | 40 s request start cutoff reached | Record each needed run skipped for time as a `transient` miss with `requested` false and compute ready days from held runs. |
 | Compute budget or calculation failure | Retry with held weather. The check record retains the first attempt's start, observations and committed days. Record exhaustion when attempts run out. |
-| Lost lease | Keep the spent attempt and skip elapsed checks. After the window ends, compute from held runs immediately for uncommitted days. A later morning supersedes yesterday's job. |
+| Lost lease | Keep the spent attempt. Resume a check with saved observations and include its earlier commits in the record. Otherwise skip elapsed checks, computing outstanding window days from held runs after the final window check. A later morning supersedes yesterday's job. |
 | Location revision or approval changed before commit | End the job as stale and keep committed issues with their recorded provenance. |
 
 ## Rules and invariants

@@ -40,7 +40,7 @@ from pyracast.orchestration.delivery_health import Window, check, delivery_healt
 from pyracast.regions.models import Region
 from tests.support.domain import NOW, System, make_system
 from tests.support.invariants import stored_again
-from tests.support.method_email import TODAY, TOMORROW, enroll_reminder, issue
+from tests.support.method_email import MORNING, TODAY, TOMORROW, enroll_reminder, issue
 from tests.support.notification_transmission import replying
 from tests.support.notifications import (
     SLOT,
@@ -64,8 +64,8 @@ def test_saved_delivery_pins_vintage_recipient_and_never_fetches(
 ) -> None:
     system, schedule = configured()
     facts = enroll_reminder(system, monkeypatch)
-    today = issue(facts, TODAY, NOW, 50)
-    tomorrow = issue(facts, TOMORROW, NOW, 75)
+    today = issue(facts, TODAY, MORNING, 50)
+    tomorrow = issue(facts, TOMORROW, MORNING, 75)
     for selected in (today, tomorrow):
         assert selected.payloads is not None
         selected.payloads["60"]["daylight"].update(energy_mwh=None, coverage_fraction=0.5)

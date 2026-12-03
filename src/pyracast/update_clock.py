@@ -30,6 +30,12 @@ def catch_up_checks(reference: datetime) -> tuple[datetime, ...]:
     return tuple(datetime.combine(day, clock) for clock in CATCH_UP_CHECKS_UTC)
 
 
+def check_deadline(reference: datetime, check: datetime) -> datetime:
+    catch_up = catch_up_checks(reference)
+    end = catch_up[-1] + (catch_up[-1] - catch_up[-2])
+    return next(at for at in (*window_checks(reference), *catch_up, end) if at > check)
+
+
 def morning_clock(day: date, zone: str) -> str:
     return datetime.combine(day, MORNING_UTC).astimezone(ZoneInfo(zone)).strftime("%H:%M")
 

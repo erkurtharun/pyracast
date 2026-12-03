@@ -1,5 +1,5 @@
 from dataclasses import replace
-from datetime import UTC, time, timedelta
+from datetime import UTC, datetime, time, timedelta
 from functools import partial
 
 import httpx
@@ -76,6 +76,87 @@ def test_a_late_final_catch_up_claim_still_checks(morning: Morning) -> None:
     assert morning.checks().get(check_at=at).started_at == at + QUEUE_DELAY
 
 
+@pytest.mark.parametrize("single_check", [False, True])
+@pytest.mark.parametrize("before_catch_up", [False, True])
+def test_a_window_claim_requests_weather_only_before_catch_up_starts(
+    morning: Morning, single_check: bool, before_catch_up: bool
+) -> None:
+    morning_version(morning)
+    morning.hold_previous()
+    for member in set(Member) - {GFS}:
+        hold_run(member, gate_run(member, REFERENCE), REFERENCE)
+    if single_check:
+        morning.monkeypatch.setattr(update_clock, "WINDOW_CHECKS_UTC", (time(5, 50, tzinfo=UTC),))
+    pending_slot(morning.plant, REFERENCE)
+    morning.transport(lambda _: httpx.Response(400))
+
+    morning.cycle(CATCH_UP[0] + (-TICK if before_catch_up else TICK))
+
+    request_count = len(morning.received)
+    assert request_count == int(before_catch_up)
+    assert list(morning.rows().values_list("target_date", "slot_at", "status")) == [
+        (day, REFERENCE, "issued") for day in DAYS
+    ]
+    tomorrow = morning.rows().get(target_date=TOMORROW)
+    assert (
+        tomorrow.inputs["target_runs"][GFS]["initialised_at"]
+        == gate_run(GFS, REFERENCE - DAY).isoformat()
+    )
+    assert (morning.job().phase, morning.job().available_at) == (
+        "catch_up",
+        CATCH_UP[0 if before_catch_up else 1],
+    )
+
+
+@pytest.mark.parametrize(
+    "claim_at",
+    [REFERENCE.replace(hour=9, minute=25) + TICK, REFERENCE.replace(hour=14, minute=0)],
+    ids=["after-cutoff", "afternoon"],
+)
+def test_a_catch_up_claim_after_the_morning_grid_ends_without_issuing(
+    morning: Morning, claim_at: datetime
+) -> None:
+    morning_version(morning)
+    job = MethodSlotJob.objects.create(
+        plant=morning.plant, slot_at=REFERENCE, phase="catch_up", available_at=CATCH_UP[-1]
+    )
+
+    morning.cycle(claim_at)
+
+    request_count = len(morning.received)
+    assert request_count == 0
+    assert not morning.rows().exists()
+    job.refresh_from_db()
+    assert job.status == "succeeded"
+
+
+def test_a_store_that_locks_after_lease_expiry_leaves_the_job_for_reclaim(
+    morning: Morning,
+) -> None:
+    started = WINDOW[-1] + TICK
+    expiry = started + LEASE
+
+    def approach_expiry() -> None:
+        morning.now = expiry - TICK
+
+    morning_version(morning, before_return=approach_expiry)
+    lock = runtime.Scope.lock
+
+    def lock_after_expiry(scope: runtime.Scope) -> MethodSlotJob | None:
+        job = lock(scope)
+        if job is not None and job.status == "running":
+            morning.now = expiry + TICK
+        return job
+
+    morning.monkeypatch.setattr(runtime.Scope, "lock", lock_after_expiry)
+    morning.cycle(started)
+
+    assert not morning.rows().exists()
+    assert not morning.checks().exists()
+    job = morning.job()
+    assert (job.status, job.lease_expires_at) == ("running", expiry)
+
+
 @pytest.mark.parametrize("hold", [True, False])
 def test_the_first_cycle_holds_provider_publication_only_until_catch_up(
     morning: Morning, hold: bool
@@ -123,13 +204,17 @@ def test_plants_at_one_point_share_a_partial_run_within_each_check(morning: Morn
 def test_a_calculation_retry_keeps_the_failed_checks_observations(morning: Morning) -> None:
     morning_version(morning)
     morning.hold_previous()
-    morning.transport(
-        lambda request: (
-            httpx.Response(503 if morning.now >= WINDOW[-1] else 400)
-            if is_gate(request, ICON)
-            else weather(request)
-        )
-    )
+    started = WINDOW[-1] + TICK
+
+    def unavailable(request: httpx.Request) -> httpx.Response:
+        if not is_gate(request, ICON):
+            return weather(request)
+        if morning.now == started:
+            morning.now = WINDOW[-1]
+            return httpx.Response(503)
+        return httpx.Response(400)
+
+    morning.transport(unavailable)
     for at in WINDOW[:-1]:
         morning.cycle(at + TICK)
     forecast = issue.forecast
@@ -139,11 +224,11 @@ def test_a_calculation_retry_keeps_the_failed_checks_observations(morning: Morni
             raise ValueError("Forecast calculation failed")
         return forecast(version, inputs)
 
-    started = WINDOW[-1] + TICK
     with morning.monkeypatch.context() as calculation:
         calculation.setattr(issue, "forecast", fail_today)
         morning.cycle(started)
     assert list(morning.rows().values_list("target_date", flat=True)) == [TOMORROW, AFTER]
+    assert set(morning.rows().values_list("issued_at", flat=True)) == {WINDOW[-1]}
     assert not morning.checks().filter(check_at=WINDOW[-1]).exists()
     before = len(morning.received)
     retry = morning.job()
@@ -208,9 +293,55 @@ def test_a_crash_after_the_last_window_issue_still_catches_up_missing_weather(
     assert tomorrow.inputs["target_runs"][GFS]["initialised_at"] != gate
     morning.cycle(started + LEASE)
     assert (morning.job().phase, morning.job().available_at) == ("catch_up", CATCH_UP[0])
+    assert [row["day"] for row in morning.checks().get(check_at=WINDOW[-1]).issued] == [
+        TOMORROW.isoformat()
+    ]
     morning.cycle(CATCH_UP[0] + TICK)
     latest = morning.rows().get(target_date=TOMORROW, slot_at=CATCH_UP[0])
     assert latest.inputs["target_runs"][GFS]["initialised_at"] == gate
+
+
+def test_a_reclaimed_check_records_all_days_and_its_paid_weather_observations(
+    morning: Morning,
+) -> None:
+    morning_version(morning)
+    morning.hold_previous()
+    morning.transport(
+        lambda request: weather(request, missing=33) if is_gate(request, GFS) else weather(request)
+    )
+
+    def stop(*args: object) -> None:
+        raise SystemExit
+
+    started = WINDOW[-1] + TICK
+    with morning.monkeypatch.context() as worker:
+        worker.setattr(runtime, "_finish", stop)
+        with pytest.raises(SystemExit):
+            morning.cycle(started)
+    assert list(morning.rows().values_list("target_date", flat=True)) == [TOMORROW, AFTER]
+    assert len(morning.received) == len(Member)
+
+    morning.transport()
+    morning.cycle(started + LEASE)
+
+    assert not morning.received
+    record = morning.checks().get(check_at=WINDOW[-1])
+    assert [row["day"] for row in record.issued] == [day.isoformat() for day in DAYS]
+    assert record.issued[1]["fallbacks"] == {GFS: "partial"}
+    assert record.late_days == [TOMORROW.isoformat()]
+    assert record.started_at == started
+    assert {run["member"] for run in record.runs if run["requested"]} == set(Member)
+    assert {
+        (run["outcome"], run["requested"])
+        for run in record.runs
+        if run["member"] == GFS and run["day"] == TOMORROW.isoformat()
+    } == {("partial", True)}
+    assert (morning.job().phase, morning.job().available_at) == ("catch_up", CATCH_UP[0])
+    morning.cycle(CATCH_UP[0] + TICK)
+    latest = morning.rows().get(target_date=TOMORROW, slot_at=CATCH_UP[0])
+    assert (
+        latest.inputs["target_runs"][GFS]["initialised_at"] == gate_run(GFS, REFERENCE).isoformat()
+    )
 
 
 def test_slow_provider_failures_leave_time_to_issue_held_forecasts(morning: Morning) -> None:

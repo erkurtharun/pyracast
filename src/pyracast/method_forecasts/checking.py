@@ -156,7 +156,7 @@ class MorningCheck:
         ]
 
     def late_days(self, rows: Sequence[MethodIssue]) -> list[str]:
-        if self.refused or self.as_of < window_checks(self.site.slot)[-1]:
+        if self.refused or self.at < window_checks(self.site.slot)[-1]:
             return []
         return sorted(
             {

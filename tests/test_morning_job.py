@@ -479,12 +479,14 @@ def test_operator_replays_catch_up_inputs_and_groups_issues_under_the_morning(
 ) -> None:
     morning_version(morning)
     morning.hold_previous()
+    slot = CATCH_UP[1]
+    aifs = Member.AIFS025
+    hold_run(aifs, gate_run(aifs, slot), slot - TICK)
     morning.transport(
-        lambda request: late_icon(request) if morning.now < CATCH_UP[0] else weather(request)
+        lambda request: late_icon(request) if morning.now < slot else weather(request)
     )
-    for check in (*WINDOW, CATCH_UP[0]):
+    for check in (*WINDOW, *CATCH_UP[:2]):
         morning.cycle(check + TICK)
-    slot = CATCH_UP[0]
     assert set(morning.rows().filter(slot_at=slot).values_list("reference_at", flat=True)) == {
         REFERENCE
     }
@@ -492,6 +494,7 @@ def test_operator_replays_catch_up_inputs_and_groups_issues_under_the_morning(
     options = {"username": morning.system.admin.username, "plant_id": morning.plant.pk}
     call_command("forecast_method_status", export_inputs=slot, stdout=output, **options)
     replay = json.loads(output.getvalue())
+    assert {call["inputs"]["slot_at"] for call in replay["calls"]} == {REFERENCE.isoformat()}
     assert replay["digests_equal"] is True
     assert {
         run["initialised_at"]
@@ -508,7 +511,7 @@ def test_operator_replays_catch_up_inputs_and_groups_issues_under_the_morning(
         REFERENCE.isoformat(),
         slot.isoformat(),
     }
-    assert len(slots[0]["checks"]) == 5
+    assert len(slots[0]["checks"]) == 6
 
 
 def test_an_old_morning_cannot_resume_after_local_midnight(morning: Morning) -> None:

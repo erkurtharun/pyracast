@@ -82,6 +82,8 @@ existing collection flow.
   exceeded call budget exit 2. The release also checks the runtime credential before startup.
 - Open-Meteo HTTP 400 refusals are listed with the model, kind, first hour and safe reason.
   Processing continues. An unrecognised HTTP 400 stops the load with exit 1.
+- HTTP error status and applicable `Retry-After` survive an unreadable error body. Only a
+  readable refusal body can supply a reason.
 - An initial fetch gets up to three attempts for transient failures, using the shared retry delay
   and the remaining call budget. A recovery fetch gets one attempt per load. An exhausted
   transient failure or a schema, size or unsafe response error stops the load with exit 1.
