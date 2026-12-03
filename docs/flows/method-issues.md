@@ -22,6 +22,9 @@ or from held runs at the 05:55 check. A later check can recover missing weather 
   first target day. Each entry contains the target days, canonical input JSON and whether its
   digests match the recorded issues. The export also reports whether every call matches.
   Write these exports to the private analysis directory.
+- `forecast_method_status --username USER --plant-id ID --arrivals [--days N]` summarizes
+  completed mornings, run requests and outcomes, forecast fallback choices, and sent emails
+  from stored records. The default is 30 days, with a limit of 1 to 92; it makes no weather requests.
 - See [Past-day forecast calculations](retrospective-values.md) for the console and command.
 
 ## Sequence

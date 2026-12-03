@@ -8,6 +8,7 @@ from pyracast.db import read_snapshot
 from pyracast.errors import DomainError, ErrorCode
 from pyracast.plants.models import Plant
 
+from ...arrivals import arrivals
 from ...assemble import canonical_json
 from ...operator import active_plant, operator
 from ...retrospective import requested_slots
@@ -21,6 +22,8 @@ class Command(BaseCommand):
         parser.add_argument("--username", required=True)
         parser.add_argument("--plant-id", required=True, type=int)
         parser.add_argument("--slots", type=int, default=5)
+        parser.add_argument("--arrivals", action="store_true")
+        parser.add_argument("--days", type=int)
         parser.add_argument("--export-inputs", type=datetime.fromisoformat)
         parser.add_argument("--retrospective", choices=("trial", "stored"))
         parser.add_argument("--from", dest="first_day", type=date.fromisoformat)
@@ -31,6 +34,20 @@ class Command(BaseCommand):
         operator(options["username"])
         plant = active_plant(options["plant_id"])
         export = options["export_inputs"]
+        if options["days"] is not None and not options["arrivals"]:
+            raise CommandError("--days requires --arrivals.", returncode=2)
+        if options["arrivals"]:
+            if export is not None or options["retrospective"] is not None:
+                raise CommandError(
+                    "--arrivals cannot be combined with --export-inputs or --retrospective.",
+                    returncode=2,
+                )
+            if options["days"] is not None and not 1 <= options["days"] <= 92:
+                raise CommandError("The number of days must be between 1 and 92.", returncode=2)
+            with read_snapshot():
+                result = arrivals(plant, options["days"] or 30, timezone.now())
+            self.stdout.write(canonical_json(result))
+            return
         if options["retrospective"] is not None:
             if export is not None:
                 raise CommandError(

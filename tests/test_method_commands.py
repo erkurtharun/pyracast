@@ -230,6 +230,92 @@ def test_arrivals_refuses_invalid_options(
     assert error.value.returncode == 2
 
 
+@pytest.mark.parametrize(("minute", "last_day"), [(24, "2026-12-02"), (25, "2026-12-03")])
+def test_arrivals_reports_only_completed_mornings(
+    monkeypatch: pytest.MonkeyPatch, minute: int, last_day: str
+) -> None:
+    system, plant = neutral_plant(monkeypatch)
+    monkeypatch.setattr(timezone, "now", lambda: datetime(2026, 12, 3, 9, minute, tzinfo=UTC))
+    output = StringIO()
+    call_command(
+        "forecast_method_status",
+        "--username",
+        system.admin.username,
+        "--plant-id",
+        str(plant.pk),
+        "--arrivals",
+        "--days",
+        "1",
+        stdout=output,
+    )
+    result = json.loads(output.getvalue())
+    assert result["mornings"]["last"].startswith(last_day)
+    assert result["mornings"]["days"] == 1
+    assert result["mornings"]["with_job"] == 0
+
+
+def test_arrivals_counts_checks_and_horizon_recovery(monkeypatch: pytest.MonkeyPatch) -> None:
+    from pyracast.method_forecasts.models import MethodCheck, MethodSlotJob
+
+    system, plant = neutral_plant(monkeypatch)
+    reference = datetime(2026, 12, 3, 5, 40, tzinfo=UTC)
+    monkeypatch.setattr(timezone, "now", lambda: reference.replace(hour=9, minute=25))
+    job = MethodSlotJob.objects.create(plant=plant, slot_at=reference, available_at=reference)
+    for minutes, outcome in ((0, "partial"), (10, "complete")):
+        at = reference + timedelta(minutes=minutes)
+        MethodCheck.objects.create(
+            job=job,
+            check_at=at,
+            started_at=at,
+            finished_at=at,
+            runs=[
+                {
+                    "member": "icon_global",
+                    "run": datetime(2026, 12, 3, tzinfo=UTC).isoformat(),
+                    "day": "2026-12-04",
+                    "outcome": outcome,
+                    "version": 1,
+                    "requested": True,
+                }
+            ],
+            issued=[],
+            late_days=[],
+            meter_day_complete=False,
+        )
+    output = StringIO()
+    call_command(
+        "forecast_method_status",
+        "--username",
+        system.admin.username,
+        "--plant-id",
+        str(plant.pk),
+        "--arrivals",
+        "--days",
+        "1",
+        stdout=output,
+    )
+    gate = json.loads(output.getvalue())["members"]["icon_global"]["gate"]
+    assert gate["requests"] == {"count": 2, "of_checks": 2}
+    assert gate["outcomes"]["partial"] == 1
+    assert gate["outcomes"]["complete"] == 1
+    assert gate["horizons"]["tomorrow"]["of"] == 1
+    assert gate["horizons"]["tomorrow"]["complete_at"]["05:50"] == 1
+
+
+def test_arrivals_summary_reads_only_four_queries(monkeypatch: pytest.MonkeyPatch) -> None:
+    from django.test.utils import CaptureQueriesContext
+
+    from pyracast.method_forecasts.arrivals import arrivals
+
+    _, plant = neutral_plant(monkeypatch)
+    plant = type(plant).objects.select_related("region").get(pk=plant.pk)
+    now = datetime(2026, 12, 3, 9, 25, tzinfo=UTC)
+    with CaptureQueriesContext(connections["default"]) as captured:
+        arrivals(plant, 30, now)
+    assert len(captured) == 4
+    assert all("hosted_weather_hostedrun" not in query["sql"] for query in captured)
+
+
 def test_status_refuses_invalid_arguments_and_has_an_empty_initial_report(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
