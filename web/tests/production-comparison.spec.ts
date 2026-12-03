@@ -356,7 +356,7 @@ test("Excel uses the shown range and chosen update time and can retry without mo
     const error = page.locator(".comparison-export-error");
     await expect(error).toHaveText(failure);
     await expect(error).toBeVisible();
-    await expect(page.getByRole("alert")).toHaveText(failure);
+    await expect(page.getByRole("main").getByRole("alert")).toHaveText(failure);
     await trigger.press("Enter");
     fail = false;
     const download = page.waitForEvent("download");
