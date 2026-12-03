@@ -159,7 +159,7 @@ class MorningCheck:
                 row.target_date.isoformat()
                 for row in rows
                 if any(
-                    reason in (RunOutcome.REFUSED, RunOutcome.PARTIAL)
+                    reason in (RunOutcome.REFUSED, RunOutcome.PARTIAL, RunOutcome.EMPTY)
                     for reason in self._fallbacks(row).values()
                 )
             }

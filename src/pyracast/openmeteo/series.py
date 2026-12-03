@@ -195,6 +195,24 @@ def stamp(value: datetime) -> str:
     return value.replace(tzinfo=None).isoformat(timespec="minutes")
 
 
+def _empty_run(
+    hourly: dict[str, object], units: dict[str, object], suffix: str, count: int
+) -> bool:
+    for variable in VARIABLES:
+        name = f"{variable}{suffix}"
+        if units.get(name) != "undefined":
+            return False
+        if name in hourly:
+            values = hourly[name]
+            if (
+                not isinstance(values, list)
+                or len(values) != count
+                or any(value is not None for value in values)
+            ):
+                return False
+    return True
+
+
 def decode_forecast(
     payload: object, window: HourWindow, first_stamp: datetime, suffix: str
 ) -> tuple[GridCell, tuple[HourValues, ...], tuple[Missing, ...]]:
@@ -215,6 +233,9 @@ def decode_forecast(
     if units.get("time") != "iso8601" or hourly.get("time") != [stamp(end) for end in stamps]:
         raise _invalid_schema()
 
+    # The provider can announce a run before populating its weather columns.
+    if _empty_run(hourly, units, suffix, count):
+        raise OpenMeteoError("provider_run_empty", retryable=False)
     columns = {variable: _column(hourly, units, variable, suffix, count) for variable in VARIABLES}
     hours = []
     missing: list[Missing] = []
