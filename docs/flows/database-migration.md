@@ -6,7 +6,7 @@ The release script (`deploy/install-release.sh`), a developer (`pyracast migrate
 
 - Command `pyracast migrate` / `python -m django migrate` / `call_command("migrate")` -> `pyracast.accounts.management.commands.migrate.Command`, which replaces Django's command because `pyracast.accounts` is an installed app. `handle` runs `refuse_replaced_history` and then `super().handle` inside `migration_session`. Adds `--lock-timeout-seconds` (default 5), `--statement-timeout-seconds` (default 900) and `--idle-in-transaction-timeout-seconds` (default 0, no bound); every stock flag (`--plan`, `--check`, `--fake`, `--database`) runs inside the same session.
 - `deploy/install-release.sh` (root on the VM, started by `.github/workflows/release.yml` through `deploy/release_unit.py`): through compose service `migrate` it runs `check --deploy`, a connection wait, `migrate --plan` and `check_secrets` before maintenance, then `migrate` and `migrate --check` after maintenance starts. `deploy/bootstrap_database.py` has two steps: `converge` (before maintenance and again after `migrate`) feeds `deploy/bootstrap.sql` to `psql` and sets the owner's password; `switch-runtime` sets the runtime role's password once api and web have stopped. A first deployment (no `/opt/pyracast/current` symlink) starts `postgres` first, under the maintenance marker.
-- `deploy/compose.yaml`: service `postgres` (image built from `deploy/postgres/Dockerfile`: `postgres:18.7-alpine3.24`, `gosu` removed, `libxml2`, `libssl3`, `libcrypto3`, `busybox`, `busybox-binsh` and `ssl_client` from the Alpine v3.24 repository, `pg_hba.conf`, user 70:70; read-only, `pg_isready` health check, `POSTGRES_DB: pyracast`, `--data-checksums`, `shared_preload_libraries=pg_stat_statements`, env file `database.env`) and one-shot service `migrate` (profile `release`, `restart: "no"`, command `pyracast migrate --noinput`, env files `runtime.env` then optional `migration.env`).
+- `deploy/compose.yaml`: service `postgres` (image built from `deploy/postgres/Dockerfile`: `postgres:19.0-alpine3.24`, `gosu` removed, `libxml2`, `libssl3`, `libcrypto3`, `busybox`, `busybox-binsh` and `ssl_client` from the Alpine v3.24 repository, `pg_hba.conf`, user 70:70; read-only, `pg_isready` health check, `POSTGRES_DB: pyracast`, `--data-checksums`, `shared_preload_libraries=pg_stat_statements`, env file `database.env`) and one-shot service `migrate` (profile `release`, `restart: "no"`, command `pyracast migrate --noinput`, env files `runtime.env` then optional `migration.env`).
 - `scripts/dev.py` `start`: runs `python -m django migrate --noinput` on every launcher start through `run_setup` (300 s subprocess timeout, output to `.dev/setup.log`). CI runs `migrate --noinput` and `migrate --check` (`.github/workflows/ci.yml`). `deploy/smoke.sh` converges the roles twice and migrates against a disposable PostgreSQL. Django's `create_test_db` calls the same command for each pytest database.
 
 ## Sequence
@@ -29,7 +29,7 @@ sequenceDiagram
     R->>B: "switch-runtime: runtime role password from the staged secret"
     R->>PG: "backup.py prerelease, up postgres, wait, up rabbitmq"
     R->>M: "migrate --noinput as pyracast_owner"
-    M->>PG: "check timeouts, pool, PG 18, autocommit, pg_try_advisory_lock"
+    M->>PG: "check timeouts, pool, supported PG, autocommit, pg_try_advisory_lock"
     alt lock held by another runner
         M-->>R: "CommandError, exit 1"
     else lock acquired

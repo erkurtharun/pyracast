@@ -19,9 +19,9 @@ from typing import Any
 from uuid import uuid4
 
 # Every cluster runs production's minor: on Windows this archive, on Linux production's base image.
-ARCHIVE_VERSION = "18.7"
-ARCHIVE_URL = "https://sbp.enterprisedb.com/getfile.jsp?fileid=1260725"
-ARCHIVE_SHA256 = "74f3740a2e7844118857f297c2067d226f8f2b0652de96022ce54bb27cd60a79"
+ARCHIVE_VERSION = "19.0"
+ARCHIVE_URL = "https://get.enterprisedb.com/postgresql/postgresql-19.0-1-windows-x64-binaries.zip"
+ARCHIVE_SHA256 = "bc397f1e58f018e364262074c2e9d960f6169e7436892dbe6e73313d1bb201ff"
 PRODUCTION_DOCKERFILE = Path(__file__).resolve().parents[1] / "deploy" / "postgres" / "Dockerfile"
 CONTAINER = "pyracast-postgres"
 EPHEMERAL_CONTAINER = "pyracast-postgres-ephemeral"
@@ -355,7 +355,7 @@ def inspect_container(docker: str, name: str) -> Container | None:
             for value in details["Config"].get("Env") or ()
             if value.startswith("PGDATA=")
         ),
-        "/var/lib/postgresql/18/docker",
+        "/var/lib/postgresql/19/docker",
     )
     return Container(
         image=details["Config"].get("Image") or "",

@@ -91,7 +91,7 @@ docker build --target lockfiles --output type=local,dest=deploy/gateway deploy/g
 
 CI and Release scan all five images; a HIGH or CRITICAL finding blocks deployment unless a
 reviewed, dated entry of `deploy/image-scan-exceptions.json` accepts it for that package and
-service. `deploy/postgres/Dockerfile` runs PostgreSQL 18.7 on Alpine (musl): never mount an
+service. `deploy/postgres/Dockerfile` runs PostgreSQL 19.0 on Alpine (musl): never mount an
 existing Debian data directory into it; move data with a tested dump and restore.
 
 Artifact Registry cleanup deletes versions older than 30 days, keeps the 20 newest of each
@@ -619,6 +619,19 @@ An interrupted `prepare` is recovered with `abort`, then `prepare` again. An int
 or `restore` is run again, and a `reset` can always be followed by `restore`.
 
 ### A release that fails during maintenance
+
+For the PostgreSQL 18 to 19 cutover, use the major-upgrade recovery procedure in
+[the release flow](flows/release-pipeline.md), not the generic table below. The PostgreSQL data
+directory contains `.pyracast-pg19-writes`, the upgrade checkpoint; the original PostgreSQL 18
+directory and the verified off-host pre-release archive are kept separately from an ordinary
+restore session. Before that checkpoint says `accepted`, fix the failure and retry the release;
+the installer can return to the retained PostgreSQL 18 cluster before allowing new writes.
+Once it says `accepted`, the PostgreSQL 19 cluster may contain accepted writes: retry a
+PostgreSQL 19 release in the Release workflow. Retry the same verified release if it already
+moved `current` but stopped before clearing its maintenance marker. Do not use the old release's
+`abort` or restore the PostgreSQL 18 archive as live data after that point.
+
+For an ordinary same-major release:
 
 The Release run is red, and the release log names the state and prints its recovery command,
 read from the maintenance session `/var/lib/pyracast/reset/session.json`. Before stopping

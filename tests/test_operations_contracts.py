@@ -114,7 +114,7 @@ def stop_groups(script: str, *, cleanup: bool) -> list[tuple[int, tuple[str, ...
     return [
         (int(match[1]), tuple(match[2].split()))
         for line in script.splitlines()
-        if (match := pattern.match(line))
+        if (match := pattern.match(line)) and match[2] != "postgres"
     ]
 
 
@@ -1047,24 +1047,36 @@ def test_reset_tool_stops_the_application_in_the_installers_drain_order() -> Non
     assert [(int(timeout), group) for timeout, group in reset_database.STOP_ORDER] == drain
 
 
-def test_an_upgrade_records_the_maintenance_recovery_point_right_before_migrate() -> None:
-    script = text(DEPLOY / "install-release.sh")
-    record = script.index(
-        "if [[ -n $previous ]]; then\n"
-        '  python3 "$release/deploy/release_record.py" /etc/pyracast/host.json record '
-        f'"$release/{host.PRERELEASE_RECORD}"\n'
-        "  recorded=1\n"
-        "fi\n"
-        '"${compose[@]}" run --rm --no-deps migrate\n'
-    )
-
+def test_an_ordinary_release_records_the_maintenance_recovery_point_before_migrate() -> None:
+    script = installer()
+    record = function_body(script, "record_recovery")
+    command = f'record "$release/{host.PRERELEASE_RECORD}"'
+    guard = "if [[ -n $previous && $postgres_plan != upgrade ]]; then record_recovery; fi"
+    migrate = '"${compose[@]}" run --rm --no-deps migrate\n'
+    assert command in record
+    assert record.index(command) < record.index("recorded=1")
     assert script.index("--kind prerelease") < script.index('"${compose[@]}" up -d rabbitmq')
-    assert script.index('"${compose[@]}" up -d rabbitmq') < record
+    assert script.index('"${compose[@]}" up -d rabbitmq') < script.index(guard)
+    assert script.index(guard) < script.index(migrate)
     assert script.count("release_record.py") == 5
     assert script.count(host.PRERELEASE_RECORD) == 2
     assert (
         f'rm -f "$release/{host.PRERELEASE_RECORD}"' in script[: script.index("--kind prerelease")]
     )
+
+
+def test_postgres_major_upgrade_checks_the_restored_cluster_before_accepting_writes() -> None:
+    script = installer()
+    start = script.index("--kind prerelease")
+    stop = script.index('"${old[@]}" stop -t 120 postgres', start)
+    stage = script.index("postgres_release stage", stop)
+    verify = script.index("postgres_release verify", stage)
+    accept = script.index("then postgres_release accept; fi", verify)
+    start_services = script.index('"${compose[@]}" up -d --wait --wait-timeout 180\n', accept)
+    assert verify < script.index('"${compose[@]}" run --rm --no-deps migrate\n', verify) < accept
+    assert start < stop < stage < verify < accept < start_services
+    grace = compose_services()["postgres"]["stop_grace_period"]
+    assert seconds(grace) <= 120
 
 
 def test_a_release_keeps_no_pre_release_dump_the_held_session_does_not_name() -> None:
@@ -1075,7 +1087,7 @@ def test_a_release_keeps_no_pre_release_dump_the_held_session_does_not_name() ->
     assert script.count(discard) == 2
     before = script.rindex(discard)
     assert script.index("if [[ ! -L /opt/pyracast/current ]]; then") < before
-    assert before < script.index("\nbegin_maintenance\nif [[ -L /opt/pyracast/current")
+    assert before < script.index("\nbegin_maintenance\n", before)
     assert (
         "      if (( recorded == 0 )); then\n"
         f"        {discard} >&2 \\\n"
@@ -1087,19 +1099,20 @@ def test_a_release_keeps_no_pre_release_dump_the_held_session_does_not_name() ->
 
 
 def test_a_successful_release_ends_the_maintenance_session_without_risking_the_release() -> None:
-    script = text(DEPLOY / "install-release.sh")
-    end = (
-        'python3 "$release/deploy/release_record.py" /etc/pyracast/host.json end \\\n'
-        "  || echo 'WARNING: the pre-release archives and the session in /var/lib/pyracast/reset "
-        "were not removed; see the line above.' >&2\n"
-    )
-
-    assert end in script
-    assert script.index("rm -f /var/lib/pyracast/release-blocked\nsync -f /var/lib/pyracast\n") < (
-        script.index(end)
-    )
-    assert script.index("promoted=1") < script.index(end)
-    assert script.index(end) < script.index('echo "Release $revision is healthy."')
+    script = installer()
+    finish = function_body(script, "finish_maintenance")
+    end = 'python3 "$release/deploy/release_record.py" /etc/pyracast/host.json end'
+    assert finish.index("rm -f /var/lib/pyracast/release-blocked") < finish.index(end)
+    assert finish.index("systemctl start pyracast.service") < finish.index(end)
+    assert finish.index(end) < finish.index("|| echo 'WARNING: the pre-release archives")
+    install = 'bash "$release/deploy/install-units.sh" install "$release"'
+    resume = function_body(script, "finish_promoted_upgrade")
+    normal = script[script.index('ln -sfn "$release" /opt/pyracast/current.next') :]
+    for path in (resume, normal):
+        assert path.index("sync -f /opt/pyracast") < path.index("promoted=1")
+        assert path.index(install) < path.index("finish_maintenance")
+        assert path.index("promoted=1") < path.index("finish_maintenance")
+        assert path.index("finish_maintenance") < path.index('echo "Release $revision is healthy."')
 
 
 def test_every_printed_recovery_reads_the_maintenance_session() -> None:
@@ -1252,6 +1265,12 @@ def function_body(script: str, name: str) -> str:
 
 def test_preflight_changes_nothing_the_serving_release_reads() -> None:
     body = preflight()
+    start = body.index("if [[ $postgres_plan == retry-upgrade ||")
+    end = body.index("if [[ ! -L /opt/pyracast/current", start)
+    retry = body[start:end]
+    assert retry.index("prepare_retry") < retry.index('"${old[@]}" up')
+    assert retry.index("postgres_release verify") < retry.index("switch_runtime")
+    body = body[:start] + body[end:]
 
     assert '"${old[@]}"' not in body
     assert "switch_runtime" not in body
@@ -1372,11 +1391,13 @@ def test_preflight_proves_the_metadata_guard_and_the_stored_secrets_before_maint
 def test_every_release_converges_database_provisioning_before_and_after_migrate() -> None:
     script = installer()
     converge = 'python3 "$release/deploy/bootstrap_database.py" converge "$release" "$secrets"'
-    first = script.index(converge)
+    start = script.index("\nbegin_maintenance\n")
     migrate = script.index('"${compose[@]}" run --rm --no-deps migrate\n')
-
-    assert script.count(converge) == 2
-    assert first < script.index("\nbegin_maintenance\n") < migrate < script.rindex(converge)
+    stage = script.index("postgres_release stage")
+    verify = script.index("postgres_release verify", stage)
+    assert converge in preflight()
+    assert verify < script.index(converge, verify) < migrate < script.rindex(converge)
+    assert start < stage < migrate
     assert "if [[ ! -L /opt/pyracast/current ]]; then\n  begin_maintenance\n" in script
 
 
