@@ -10,7 +10,12 @@ from django.db import close_old_connections, connection
 from pyracast.connections.models import ProviderAccount
 from pyracast.forecasts import quota
 from pyracast.forecasts.models import CollectionJob, RequestAttempt, RequestPurpose
-from pyracast.forecasts.quota import QuotaExceededError, reserve_account_request, reserve_request
+from pyracast.forecasts.quota import (
+    BindingDayExhaustedError,
+    QuotaExceededError,
+    reserve_account_request,
+    reserve_request,
+)
 from pyracast.regions.operations import configure_binding
 from tests.support.domain import NOW, make_system
 
@@ -122,3 +127,15 @@ def test_reservations_reject_mismatched_account_binding_and_job() -> None:
             system.account, NOW, purpose=RequestPurpose.FORECAST, binding=replacement, job=job
         )
     assert not RequestAttempt.objects.exists()
+
+
+def test_a_forecast_job_removed_before_reservation_spends_no_quota() -> None:
+    system = make_system(approved=True)
+    job = CollectionJob.objects.get(binding=system.binding)
+    CollectionJob.objects.filter(pk=job.pk).delete()
+    attempts = RequestAttempt.objects.count()
+
+    with pytest.raises(BindingDayExhaustedError):
+        reserve_request(system.binding, NOW, purpose=RequestPurpose.FORECAST, job=job)
+
+    assert RequestAttempt.objects.count() == attempts

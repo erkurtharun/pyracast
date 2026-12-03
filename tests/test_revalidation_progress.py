@@ -28,7 +28,7 @@ from pyracast.forecasts.scheduler import enqueue_due
 from pyracast.forecasts.validation import validate_binding
 from pyracast.platform_admin.provider_accounts import account_context
 from pyracast.trash import restore_region, trash_region
-from tests.support.domain import NOW, FakeAdapter, System, provider_key
+from tests.support.domain import NOW, FakeAdapter, System, make_system, provider_key
 from tests.support.jobs import calculate, collect
 from tests.support.providers import replace_key
 from tests.support.revalidation import (
@@ -494,6 +494,24 @@ def test_a_run_whose_every_plant_is_refused_for_the_reserve_waits_for_the_next_s
     assert asked == [first.pk, second.pk]
     assert [revision(first), revision(second)] == [1, 1]
     assert used(system, utc(D1, 0)) == 0
+
+
+def test_a_run_with_only_the_approval_forecast_reserved_waits_for_the_next_utc_day() -> None:
+    system = make_system(approved=True)
+    replace_key(system.admin, system.account.pk, provider_key("NEW"))
+    ProviderAccount.objects.filter(pk=system.account.pk).update(daily_quota=1)
+    lease = account(system).revalidation_due_at
+    assert lease is not None
+    now = utc(D1, 0, 15)
+
+    outcome = revalidate_account(
+        system.account.pk, now, claim=lease, adapter_for=lambda binding: FakeAdapter()
+    )
+
+    assert outcome == WAITING
+    assert account(system).revalidation_due_at == utc(D2, 0)
+    assert revision(system.binding) == 1
+    assert used(system, now) == 0
 
 
 class SlowlyFailingPreparation(FakeAdapter):
