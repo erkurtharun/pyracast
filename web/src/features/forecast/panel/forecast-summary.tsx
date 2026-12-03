@@ -5,7 +5,7 @@ import type { Forecast } from "@/lib/api";
 import { forecastExport } from "@/lib/exports";
 import { CsvDownload } from "@/ui/csv-download";
 import { useExportPlant } from "@/ui/export-plant";
-import { Notice, Tag } from "@/ui/ui";
+import { Notice } from "@/ui/ui";
 import { useCanManageWorkspace } from "@/ui/workspace-access";
 import type { ForecastInterval as Interval } from "../forecast-intervals";
 import { useFormat } from "@/lib/format/use-format";
@@ -55,21 +55,12 @@ export function ForecastSummary({
     rows: Interval[];
 }) {
     const t = useTranslations("Forecast");
-    const choice = useTranslations("DataSource");
     const format = useFormat();
     const plant = useExportPlant();
     const canManage = useCanManageWorkspace();
     const figure = dayFigure(result);
     const affected = dayFigure(scenario?.result);
     const collected = shownForecastTime(forecast);
-    const tag =
-        forecast.selection?.rule === "closest_to_production"
-            ? choice(
-                  forecast.selection.mode === "best"
-                      ? "closest_all"
-                      : "closest_recent",
-              )
-            : undefined;
     return (
         <>
             <ForecastHeading
@@ -83,7 +74,6 @@ export function ForecastSummary({
                                     scenario: Boolean(scenario),
                                     fetchedAt: collected,
                                     file: t("generation_file"),
-                                    tag,
                                 })
                             }
                         />
@@ -96,14 +86,11 @@ export function ForecastSummary({
                     </p>
                 )}
                 {collected && (
-                    <div className="button-group">
-                        <p className="fine">
-                            {t("collected_at", {
-                                time: format.time(collected, plant.timezone),
-                            })}
-                        </p>
-                        {tag && <Tag phrase>{tag}</Tag>}
-                    </div>
+                    <p className="fine">
+                        {t("collected_at", {
+                            time: format.time(collected, plant.timezone),
+                        })}
+                    </p>
                 )}
             </ForecastHeading>
             {scenario && (

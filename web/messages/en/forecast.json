@@ -202,9 +202,7 @@
     "DataSource": {
         "forecast_time": "Forecast time",
         "automatic": "Automatic",
-        "best": "Best forecast",
-        "closest_recent": "Closest to actual of recent forecasts",
-        "closest_all": "Closest to actual of all forecasts"
+        "best": "Best forecast"
     },
     "CsvDownload": {
         "download_csv": "Download CSV"

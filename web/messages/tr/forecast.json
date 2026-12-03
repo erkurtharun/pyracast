@@ -202,9 +202,7 @@
     "DataSource": {
         "forecast_time": "Tahmin saati",
         "automatic": "Otomatik",
-        "best": "En iyi tahmin",
-        "closest_recent": "Son tahminlerden gerçeğe en yakın",
-        "closest_all": "Tüm tahminlerden gerçeğe en yakın"
+        "best": "En iyi tahmin"
     },
     "CsvDownload": {
         "download_csv": "CSV indir"

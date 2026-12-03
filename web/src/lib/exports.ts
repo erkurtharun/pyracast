@@ -313,8 +313,7 @@ export function forecastExport(
         scenario,
         file,
         fetchedAt,
-        tag,
-    }: { scenario: boolean; file: string; fetchedAt?: string; tag?: string },
+    }: { scenario: boolean; file: string; fetchedAt?: string },
 ): CsvExport {
     return table<ForecastRow>(
         plantFilename(
@@ -322,7 +321,6 @@ export function forecastExport(
             file,
             forecast.date ?? "",
             fileTime(fetchedAt, plant.timezone),
-            tag ? asciiSlug(tag) : "",
         ),
         [
             plantColumn(plant),
