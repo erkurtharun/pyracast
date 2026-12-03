@@ -24,8 +24,11 @@ def _api_answer(read: SeriesReads, endpoint: str, *, issue_queries: int, **query
     assert response.status_code == 200, response.content
     assert b'"retrospective"' not in response.content
     statements = [row["sql"] for row in queries.captured_queries]
+    plan_queries = [sql for sql in statements if 'FROM "plants_plantproductionplan"' in sql]
+    assert len(plan_queries) == int(endpoint == "performance")
     assert (
-        sum('FROM "plants_methodissue"' in statement for statement in statements) == issue_queries
+        sum('FROM "plants_methodissue"' in sql for sql in statements if sql not in plan_queries)
+        == issue_queries
     )
     return response.content
 
