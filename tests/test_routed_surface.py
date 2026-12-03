@@ -1,4 +1,6 @@
 from collections.abc import Callable, Iterator
+from json import loads
+from pathlib import Path
 from typing import Any, cast
 
 import pytest
@@ -9,6 +11,7 @@ from django.test import Client
 from django.urls import NoReverseMatch, URLPattern, URLResolver, get_resolver, reverse
 
 from pyracast.accounts.headless import ManageEmailView
+from pyracast.accounts.models import Membership, WorkspaceRole
 from pyracast.connections.models import ProviderAccount
 from pyracast.notifications.models import NotificationSettings
 from pyracast.platform_admin.forms import ProviderSetupForm
@@ -44,7 +47,6 @@ API_ROUTES = sorted(
         (TENANT + "sites/", ("GET", "POST")),
         (TENANT + "trash/regions/", ("GET",)),
         (REGION, ("DELETE",)),
-        (REGION + "collection-schedule/", ("GET", "PUT")),
         (REGION + "location-change-requests/", ("GET", "POST")),
         (REGION + "location-change-requests/<int:request_id>/withdraw/", ("POST",)),
         (REGION + "plants/", ("GET", "POST")),
@@ -200,6 +202,34 @@ def test_api_routes_equal_the_product_surface() -> None:
         if not route.startswith("api/auth/")
     )
     assert routed == API_ROUTES
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("method", ["get", "put"])
+@pytest.mark.parametrize("role", [WorkspaceRole.ADMIN, WorkspaceRole.VIEWER])
+def test_forecast_update_times_answer_404_for_workspace_roles(
+    method: str, role: WorkspaceRole
+) -> None:
+    system = make_system(approved=True)
+    Membership.objects.filter(tenant=system.tenant, user=system.member).update(role=role)
+    client = Client()
+    client.force_login(system.member)
+    path = f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}/collection-schedule/"
+    response = getattr(client, method)(
+        path, {"enabled": True, "times": ["08:40"]}, content_type="application/json"
+    )
+    assert response.status_code == 404
+
+
+def test_the_published_api_has_no_forecast_update_time_schemas() -> None:
+    path = Path(__file__).resolve().parents[1] / "web/openapi.json"
+    schemas = loads(path.read_text(encoding="utf-8"))["components"]["schemas"]
+    assert {
+        "CollectionScheduleInput",
+        "CollectionScheduleOutput",
+        "CollectionStateEnum",
+        "CollectionInactiveReasonEnum",
+    }.isdisjoint(schemas)
 
 
 def test_sign_in_routes_are_the_listed_allauth_views() -> None:

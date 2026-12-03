@@ -400,6 +400,7 @@ type Frozen = "recipients" | "recipient_roles" | "recipient_count";
 type DeliveryFixture = Partial<Omit<Delivery, Frozen>> &
     ({ [K in Frozen]?: never } | Pick<Delivery, Frozen>);
 export type ReminderOptions = {
+    morningUpdate?: string | null;
     unsaved?: boolean;
     recipients?: string[];
     limit?: number;
@@ -1153,7 +1154,14 @@ export async function reminderApi(page: Page, options: ReminderOptions = {}) {
             administrator: !viewer(route.request().method()),
             requested: requestLanguage(route),
         });
-        return options.state ? { ...found, state: options.state } : found;
+        return {
+            ...found,
+            ...(options.state ? { state: options.state } : {}),
+            morning_update:
+                options.morningUpdate === undefined
+                    ? "08:40"
+                    : options.morningUpdate,
+        };
     };
     const refuse = (route: Route, refusal: Refusal) =>
         route.fulfill({ status: refusal.status, json: refusalBody(refusal) });

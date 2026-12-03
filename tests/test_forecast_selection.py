@@ -6,6 +6,7 @@ import pytest
 from pyracast.forecasts.selection import (
     ForecastOption,
     automatic_selection,
+    best_selection,
     day_total,
     is_day_ahead,
     live_selection,
@@ -72,8 +73,32 @@ def test_without_production_the_latest_day_ahead_forecast_is_chosen() -> None:
 def test_forecasts_without_a_day_total_are_not_compared_with_production() -> None:
     options = (_option(2, 13, None), _option(1, 6, 500))
 
-    assert automatic_selection(options, 500).forecast_id == 1
+    selection = automatic_selection(options, 500)
+    assert (selection.forecast_id, selection.rule) == (1, "latest")
     assert automatic_selection((_option(2, 13, None),), 500).rule == "latest"
+
+
+def test_only_selections_with_competing_totals_show_closeness() -> None:
+    newer = _option(2, 6, 500)
+    older = _option(1, -18, 0, day_ahead=False)
+    options = (newer, older)
+    automatic = automatic_selection(options, 500)
+    best = best_selection(options, 0)
+
+    assert (automatic.forecast_id, automatic.rule) == (2, "latest")
+    assert (best.forecast_id, best.rule) == (1, "closest_to_production")
+
+
+def test_best_with_one_usable_total_keeps_the_complete_forecast_without_a_closeness_tag() -> None:
+    options = (_option(2, 13, None), _option(1, 6, 0))
+    selection = best_selection(options, 0)
+    assert (selection.forecast_id, selection.rule) == (1, "latest")
+
+
+def test_zero_is_a_competing_day_ahead_total() -> None:
+    options = (_option(2, 13, 5), _option(1, 6, 0))
+    selection = automatic_selection(options, 0)
+    assert (selection.forecast_id, selection.rule) == (1, "closest_to_production")
 
 
 def test_without_a_day_ahead_forecast_the_latest_saved_one_is_chosen() -> None:

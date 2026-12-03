@@ -12,6 +12,7 @@ from django.db import close_old_connections, connection
 
 from pyracast.connections.models import ProviderAccount, SiteBinding
 from pyracast.forecasts.budget import remaining_forecast_requests
+from pyracast.forecasts.jobs.claim import claim
 from pyracast.forecasts.jobs.ready import pending_job_ids
 from pyracast.forecasts.models import (
     CollectionJob,
@@ -31,18 +32,133 @@ from pyracast.forecasts.quota import (
 from pyracast.forecasts.schedule import configure_schedule
 from pyracast.forecasts.scheduler import enqueue_due
 from pyracast.forecasts.validation import validate_binding
+from pyracast.method_forecasts.models import MethodSlotJob
+from pyracast.method_forecasts.scheduler import awaiting_method_issue
 from pyracast.provider_retry import next_provider_day
 from pyracast.regions.models import Region
 from tests.support.budget_reference import reference_forecast_requests
 from tests.support.collection_schedule import HistoricalFixture
 from tests.support.domain import NOW, FakeAdapter, System, make_system, provider_key
 from tests.support.jobs import calculate, collect
+from tests.support.method_issues import enroll, neutral_plant
 from tests.support.providers import replace_key
 from tests.support.revalidation import spend_until, used
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
 ISTANBUL = ZoneInfo("Europe/Istanbul")
+MORNING = datetime(2026, 12, 3, 5, 40, tzinfo=UTC)
+
+
+def test_update_times_require_no_database_table() -> None:
+    assert "forecasts_collectionschedule" not in connection.introspection.table_names()
+
+
+@pytest.mark.parametrize("quota", [1, 2, 10])
+def test_provider_collects_only_at_the_morning_moment_within_quota(quota: int) -> None:
+    system = make_system(approved=True)
+    system.account.daily_quota = quota
+    system.account.save(update_fields=["daily_quota"])
+    for offset in (0, 10, 70, 440):
+        enqueue_due(MORNING + timedelta(minutes=offset, seconds=5))
+
+    jobs = CollectionJob.objects.filter(
+        binding=system.binding, scheduled_for__gte=MORNING
+    ).order_by("endpoint")
+    expected = (
+        []
+        if quota == 1
+        else [
+            ("estimated_actuals", MORNING),
+            ("forecasts", MORNING),
+        ]
+    )
+    assert list(jobs.values_list("endpoint", "scheduled_for")) == expected
+    assert remaining_forecast_requests(system.account, MORNING) == reference_forecast_requests(
+        system.account, MORNING
+    )
+
+
+def test_provider_morning_stays_at_the_same_utc_clock_across_daylight_saving() -> None:
+    system = make_system(approved=True)
+    Region.objects.filter(pk=system.region.pk).update(timezone="Europe/Berlin")
+    SiteBinding.objects.filter(pk=system.binding.pk).update(timezone="Europe/Berlin")
+    mornings = [datetime(2027, 3, day, 5, 40, tzinfo=UTC) for day in (27, 29)]
+    for morning in mornings:
+        enqueue_due(morning + timedelta(seconds=5))
+    assert (
+        list(
+            CollectionJob.objects.filter(
+                binding=system.binding, endpoint="forecasts", scheduled_for__gte=mornings[0]
+            )
+            .order_by("scheduled_for")
+            .values_list("scheduled_for", flat=True)
+        )
+        == mornings
+    )
+
+
+@pytest.mark.parametrize("offset", [10, 175])
+def test_queued_forecasts_from_a_former_clock_end_without_a_provider_request(offset: int) -> None:
+    system = make_system(approved=True)
+    former = MORNING + timedelta(minutes=offset)
+    job = CollectionJob.objects.create(
+        binding=system.binding,
+        endpoint="forecasts",
+        scheduled_for=former,
+        available_at=former,
+        target_date=former.date() + timedelta(days=1),
+    )
+
+    lease = claim(job.pk, former)
+    job.refresh_from_db()
+
+    assert (job.status, job.last_error) == ("stale", "schedule_changed")
+    assert lease is None
+    assert not RequestAttempt.objects.filter(job=job).exists()
+    validate_binding(system.admin, system.binding.pk, FakeAdapter(), former + timedelta(minutes=1))
+    job.refresh_from_db()
+    assert (job.status, job.last_error) == ("stale", "schedule_changed")
+
+
+def test_paired_actuals_can_collect_after_the_last_morning_check(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, plant = neutral_plant(monkeypatch)
+    enroll(system, plant, monkeypatch)
+    CollectionSchedule.objects.create(
+        region=system.region, times=["08:40"], effective_from=MORNING - timedelta(days=1)
+    )
+    final_check = MORNING + timedelta(minutes=15)
+    method = MethodSlotJob.objects.create(
+        plant=plant,
+        slot_at=MORNING,
+        available_at=final_check,
+        status="retry",
+    )
+    enqueue_due(MORNING)
+    jobs = set(
+        CollectionJob.objects.filter(binding=system.binding, scheduled_for=MORNING).values_list(
+            "pk", flat=True
+        )
+    )
+    assert len(jobs) == 2
+    assert jobs.isdisjoint(
+        pending_job_ids(final_check, deferred=awaiting_method_issue(final_check))
+    )
+    method.status = "succeeded"
+    method.save(update_fields=["status"])
+    finished = final_check + timedelta(seconds=5)
+    paired = CollectionJob.objects.get(pk__in=jobs, endpoint="estimated_actuals")
+    assert paired.pk in pending_job_ids(finished, deferred=awaiting_method_issue(finished))
+    adapter = HistoricalFixture(finished)
+    assert collect(paired.pk, adapter, calculate, finished)
+    paired.refresh_from_db()
+    assert paired.status == "succeeded"
+    assert len(adapter.days) == 1
+    assert RequestAttempt.objects.filter(job=paired).count() == 1
+
+
 SCHEDULES: tuple[tuple[bool, tuple[str, ...], timedelta] | None, ...] = (
     None,
     (True, ("01:00", "16:00"), timedelta(0)),

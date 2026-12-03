@@ -1,3 +1,4 @@
+import { accessibilityViolations } from "./support/accessibility";
 import { expect, test, type Page } from "./support/test";
 import {
     forecastIssue,
@@ -68,6 +69,83 @@ async function assertNoOverflow(page: Page) {
 
 for (const language of ["en", "tr"] as const) {
     const words = labels[language];
+    for (const [pattern, slots, compared] of [
+        [
+            "two mornings",
+            ["2026-11-10T05:40:00Z", "2026-11-09T05:40:00Z"],
+            false,
+        ],
+        ["only catch-up", ["2026-11-10T06:25:00Z"], false],
+        [
+            "older morning and catch-up",
+            ["2026-11-10T06:25:00Z", "2026-11-09T05:40:00Z"],
+            false,
+        ],
+        [
+            "same morning and catch-up",
+            ["2026-11-10T06:25:00Z", "2026-11-10T05:40:00Z"],
+            true,
+        ],
+    ] as const) {
+        test(`past forecasts show a comparison label only when they competed for ${pattern} in ${language}`, async ({
+            page,
+        }) => {
+            await openWorkspace(page, language, "viewer");
+            await page.route("**/plants/21/forecast/**", (route) => {
+                const best =
+                    new URL(route.request().url()).searchParams.get(
+                        "selection_mode",
+                    ) === "best";
+                return route.fulfill({
+                    json: {
+                        ...publishedForecast(60),
+                        selection: {
+                            mode: best ? "best" : "auto",
+                            rule:
+                                best || compared
+                                    ? "closest_to_production"
+                                    : "latest",
+                            forecast_id: 1,
+                            options: slots.map((slot, index) => ({
+                                forecast_id: index + 1,
+                                fetched_at: slot,
+                                slot_at: slot,
+                            })),
+                        },
+                    },
+                });
+            });
+            await page.goto(`${plantPath}/forecast/?date=${methodDate}`);
+            const panel = page.locator("section.panel");
+            await expect(
+                panel.getByText(new RegExp(`^${words.data}`)),
+            ).toBeVisible();
+            await expect(
+                panel.getByText(words.closest, { exact: true }),
+            ).toHaveCount(compared ? 1 : 0);
+            const select = page.getByLabel(words.time, { exact: true });
+            if (slots.length === 1) {
+                await expect(select).toHaveCount(0);
+            } else {
+                await expect(select).toBeVisible();
+                if (pattern === "two mornings") {
+                    const entries = select
+                        .locator("option")
+                        .filter({ hasText: "08:40" });
+                    await expect(entries).toHaveCount(2);
+                    const [first, second] = await entries.allTextContents();
+                    expect(first).not.toBe(second);
+                    await select.selectOption("best");
+                    await expect(
+                        panel.getByText(words.best, { exact: true }),
+                    ).toBeVisible();
+                }
+            }
+            await assertNoOverflow(page);
+            if (pattern === "two mornings")
+                expect(await accessibilityViolations(page)).toEqual([]);
+        });
+    }
     for (const role of ["admin", "viewer"] as const) {
         for (const mode of [
             "auto",
