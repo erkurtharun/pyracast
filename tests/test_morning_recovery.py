@@ -76,6 +76,26 @@ def test_a_late_final_catch_up_claim_still_checks(morning: Morning) -> None:
     assert morning.checks().get(check_at=at).started_at == at + QUEUE_DELAY
 
 
+def test_a_morning_still_computing_at_local_midnight_stores_nothing(morning: Morning) -> None:
+    midnight = REFERENCE.replace(hour=21, minute=0)
+
+    def cross_midnight() -> None:
+        morning.now = midnight + TICK
+
+    morning_version(morning, before_return=cross_midnight)
+    morning.hold_previous()
+    pending_slot(morning.plant, REFERENCE)
+
+    morning.cycle(midnight - TICK)
+
+    job = morning.job()
+    assert (job.status, job.last_error) == ("stale", "superseded")
+    assert morning.now == midnight + TICK
+    assert not morning.received
+    assert not morning.rows().exists()
+    assert not morning.checks().exists()
+
+
 @pytest.mark.parametrize("single_check", [False, True])
 @pytest.mark.parametrize("before_catch_up", [False, True])
 def test_a_window_claim_requests_weather_only_before_catch_up_starts(
@@ -245,6 +265,40 @@ def test_a_calculation_retry_keeps_the_failed_checks_observations(morning: Morni
     assert morning.job().check_retry is None
 
 
+def test_a_catch_up_that_keeps_failing_ends_failed_and_keeps_the_issued_forecasts(
+    morning: Morning,
+) -> None:
+    morning_version(morning)
+    morning.hold_previous()
+    morning.transport(
+        lambda request: httpx.Response(400) if is_gate(request, ICON) else weather(request)
+    )
+    for at in WINDOW:
+        morning.cycle(at + TICK)
+    issued = list(morning.rows().values_list("pk", "status"))
+    assert [status for _, status in issued] == ["issued"] * 3
+    assert (morning.job().phase, morning.job().available_at) == ("catch_up", CATCH_UP[0])
+
+    def fail() -> None:
+        raise ValueError("Forecast calculation failed")
+
+    morning_version(morning, before_return=fail)
+    morning.transport()
+    morning.cycle(CATCH_UP[0] + TICK)
+    job = morning.job()
+    for attempts in range(1, 5):
+        assert (job.status, job.last_error, job.attempts) == ("retry", "method_error", attempts)
+        morning.cycle(job.available_at)
+        job = morning.job()
+
+    assert (job.status, job.last_error, job.attempts) == ("failed", "method_error", 5)
+    assert job.check_retry is None
+    assert list(morning.rows().values_list("pk", "status")) == issued
+    assert list(morning.checks().values_list("check_at", flat=True)) == list(WINDOW)
+    assert len(morning.received) == 1
+    assert is_gate(morning.received[0], ICON)
+
+
 def test_a_reclaim_after_a_service_outage_does_not_blame_late_weather(morning: Morning) -> None:
     morning_version(morning)
     morning.hold_previous()
@@ -262,6 +316,52 @@ def test_a_reclaim_after_a_service_outage_does_not_blame_late_weather(morning: M
     record = morning.checks().get(check_at=WINDOW[-1])
     assert record.late_days == []
     assert {run["outcome"] for run in record.runs} == {"transient"}
+
+
+def test_a_reclaimed_final_check_reports_a_partial_provider_run_as_late(morning: Morning) -> None:
+    morning_version(morning)
+    morning.hold_previous()
+    morning.transport(
+        lambda request: weather(request, missing=33) if is_gate(request, GFS) else weather(request)
+    )
+    for at in WINDOW[:-1]:
+        morning.cycle(at + TICK)
+    tomorrow = TOMORROW.isoformat()
+    assert [
+        (run["outcome"], run["requested"])
+        for check in morning.checks()
+        for run in check.runs
+        if run["member"] == GFS and run["day"] == tomorrow
+    ] == [("partial", True)] * len(WINDOW[:-1])
+    assert not morning.rows().filter(target_date=TOMORROW).exists()
+
+    def stop(_: httpx.Request) -> httpx.Response:
+        raise SystemExit
+
+    morning.transport(stop)
+    started = WINDOW[-1] + TICK
+    with pytest.raises(SystemExit):
+        morning.cycle(started)
+    assert len(morning.received) == 1
+    assert is_gate(morning.received[0], GFS)
+    assert morning.job().status == "running"
+    assert not morning.checks().filter(check_at=WINDOW[-1]).exists()
+
+    morning.transport()
+    morning.cycle(started + LEASE)
+
+    assert not morning.received
+    assert morning.rows().get(target_date=TOMORROW).status == "issued"
+    record = morning.checks().get(check_at=WINDOW[-1])
+    assert [
+        (run["outcome"], run["requested"])
+        for run in record.runs
+        if run["member"] == GFS and run["day"] == tomorrow
+    ] == [("partial", False)]
+    assert [(row["day"], row["fallbacks"]) for row in record.issued] == [
+        (tomorrow, {GFS: "partial"})
+    ]
+    assert record.late_days == [tomorrow]
 
 
 def test_a_crash_after_the_last_window_issue_still_catches_up_missing_weather(

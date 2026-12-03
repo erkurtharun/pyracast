@@ -51,6 +51,18 @@ def late_icon(request: httpx.Request) -> httpx.Response:
     return httpx.Response(400) if is_gate(request, ICON) else weather(request)
 
 
+def move_location(morning: Morning) -> None:
+    correct_location(
+        morning.system.admin,
+        morning.system.region.pk,
+        expected_revision=morning.system.region.revision,
+        latitude=39.1,
+        longitude=35.0,
+        timezone="Europe/Istanbul",
+        reason="Correct the plant location",
+    )
+
+
 def assert_rows(rows: QuerySet[MethodIssue], *, label: int = 0, check: int = 0) -> None:
     assert list(rows.values_list("target_date", "slot_at", "issued_at")) == [
         (day, WINDOW[label], WINDOW[check] + TICK) for day in DAYS
@@ -366,20 +378,9 @@ def test_a_late_dispatcher_cycle_does_not_create_a_morning_job(morning: Morning)
 def test_an_approved_location_move_ends_the_job_and_preserves_earlier_rows(
     morning: Morning, after_ahead: bool
 ) -> None:
-    def move() -> None:
-        correct_location(
-            morning.system.admin,
-            morning.system.region.pk,
-            expected_revision=morning.system.region.revision,
-            latitude=39.1,
-            longitude=35.0,
-            timezone="Europe/Istanbul",
-            reason="Correct the plant location",
-        )
-
     def answer(request: httpx.Request) -> httpx.Response:
         if not after_ahead and not morning.received[:-1]:
-            move()
+            move_location(morning)
         return (
             weather(request, missing=9)
             if after_ahead and is_gate(request, GFS) and morning.now < WINDOW[1]
@@ -391,12 +392,49 @@ def test_an_approved_location_move_ends_the_job_and_preserves_earlier_rows(
     morning.cycle(REFERENCE + TICK)
     if after_ahead:
         assert list(morning.rows().values_list("target_date", flat=True)) == [TOMORROW, AFTER]
-        morning_version(morning, before_return=move)
+        morning_version(morning, before_return=lambda: move_location(morning))
         morning.cycle(WINDOW[1] + TICK)
     assert (morning.job().status, morning.job().last_error) == ("stale", "region_changed")
     assert list(morning.rows().values_list("target_date", flat=True)) == (
         [TOMORROW, AFTER] if after_ahead else []
     )
+
+
+def test_a_location_move_during_a_refused_request_ends_the_job_without_a_block(
+    morning: Morning,
+) -> None:
+    def refuse(_: httpx.Request) -> httpx.Response:
+        move_location(morning)
+        return httpx.Response(429, headers={"Retry-After": "600"})
+
+    morning_version(morning)
+    morning.transport(refuse)
+    morning.cycle(REFERENCE + TICK)
+
+    job = morning.job()
+    assert (job.status, job.last_error) == ("stale", "region_changed")
+    assert job.requests_blocked_until is None
+    assert len(morning.received) == 1
+    assert not morning.rows().exists()
+    assert not morning.checks().exists()
+
+
+def test_a_calculation_failure_after_a_location_move_ends_the_job_without_failure_rows(
+    morning: Morning,
+) -> None:
+    def move_and_fail() -> None:
+        move_location(morning)
+        raise ValueError("Forecast calculation failed")
+
+    morning_version(morning, before_return=move_and_fail)
+    morning.cycle(REFERENCE + TICK)
+
+    job = morning.job()
+    assert (job.status, job.last_error) == ("stale", "region_changed")
+    assert job.check_retry is None
+    assert len(morning.received) == len(Member)
+    assert not morning.rows().exists()
+    assert not morning.checks().exists()
 
 
 def test_a_provider_job_is_held_only_during_the_morning_window(morning: Morning) -> None:

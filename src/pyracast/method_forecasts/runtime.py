@@ -57,11 +57,8 @@ def lock_plant(
     region = Region.objects.active().select_for_update(nowait=nowait).filter(pk=region_id).first()
     if region is None:
         return None
-    plant = (
-        Plant.objects.select_for_update(nowait=nowait).filter(pk=plant_id, region=region).first()
-    )
-    if plant is not None:
-        plant.region = region
+    plant = Plant.objects.select_for_update(nowait=nowait).get(pk=plant_id)
+    plant.region = region
     return plant
 
 
@@ -96,9 +93,8 @@ class Scope:
         plant = lock_plant(self.tenant_id, self.region_id, self.plant_id)
         if plant is None:
             return None
-        job = MethodSlotJob.objects.select_for_update().filter(pk=self.job_id).first()
-        if job is not None:
-            job.plant = plant
+        job = MethodSlotJob.objects.select_for_update().get(pk=self.job_id)
+        job.plant = plant
         return job
 
 
@@ -296,18 +292,12 @@ class ComputeBudgetError(Exception):
     pass
 
 
-def _remember(lease: Lease, key_refused: bool, blocked_until: datetime | None) -> None:
+def _remember(lease: Lease, field: str, value: object) -> None:
     with transaction.atomic():
         if current := lease.current():
             job, _ = current
-            if key_refused:
-                job.key_refused = True
-                job.save(update_fields=("key_refused",))
-            elif blocked_until is not None and (
-                job.requests_blocked_until is None or blocked_until > job.requests_blocked_until
-            ):
-                job.requests_blocked_until = blocked_until
-                job.save(update_fields=("requests_blocked_until",))
+            setattr(job, field, value)
+            job.save(update_fields=(field,))
             return
     raise LeaseLostError
 
@@ -329,9 +319,8 @@ def _store(lease: Lease, rows: list[MethodIssue], attempt: CheckAttempt) -> None
         if current := lease.current():
             job, _ = current
             MethodIssue.objects.bulk_create(rows)
-            if job.check_retry is None:
-                job.check_retry = attempt.record()
-                job.save(update_fields=("check_retry",))
+            job.check_retry = attempt.record()
+            job.save(update_fields=("check_retry",))
             return
     raise LeaseLostError
 
@@ -520,7 +509,8 @@ def _deliver(lease: Lease, elapsed: Callable[[], float]) -> None:
         site,
         lease.check_at,
         elapsed,
-        partial(_remember, lease),
+        refuse_key=partial(_remember, lease, "key_refused", True),
+        block_requests=partial(_remember, lease, "requests_blocked_until"),
         key_refused=lease.job.key_refused,
         blocked=(
             lease.job.requests_blocked_until is not None

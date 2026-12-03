@@ -68,12 +68,8 @@ class Progress:
         }
 
     def accepts(self, row: MethodIssue, catch_up: bool) -> bool:
-        if self.committed(row.target_date, row.slot_at):
-            return False
         if not catch_up:
             return True
-        if row.status != MethodIssueStatus.ISSUED:
-            return False
         previous = self.issued.get(row.target_date)
         return previous is None or any(
             picked_gate(row, member, gate := gate_run(member, row.reference_at))

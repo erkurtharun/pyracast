@@ -97,7 +97,8 @@ class Fetches:
     site: WeatherSite
     check_at: datetime
     elapsed: Callable[[], float]
-    remember: Callable[[bool, datetime | None], None]
+    refuse_key: Callable[[], None]
+    block_requests: Callable[[datetime], None]
     key_refused: bool
     blocked: bool
     paid_check: bool
@@ -120,12 +121,12 @@ class Fetches:
             self.key_refused = error.code == KEY_REFUSED
             if self.key_refused:
                 self.outcomes["access"] = KEY_REFUSED
-                self.remember(True, None)
+                self.refuse_key()
                 return RunOutcome.KEY_REFUSED
             if error.retry_after_seconds is not None:
                 now = timezone.now()
                 limit = (MAX_RETRY_AT - now) // timedelta(seconds=1)
-                self.remember(False, now + timedelta(seconds=min(error.retry_after_seconds, limit)))
+                self.block_requests(now + timedelta(seconds=min(error.retry_after_seconds, limit)))
                 self.blocked = True
             return RunOutcome.REFUSED if error.status_code == 400 else RunOutcome.TRANSIENT
         store_series(
@@ -207,8 +208,6 @@ class Fetches:
             for day in needed
             for starts in (hours_on(day, location.timezone),)
         }
-        if self.key_refused:
-            self.outcomes["access"] = KEY_REFUSED
         return tuple(
             row
             for member in Member
