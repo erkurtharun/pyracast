@@ -38,7 +38,7 @@ export function ForecastPerformance({
     keep: (next: PlantAddress) => void;
 }) {
     const t = useTranslations("ForecastPerformance");
-    const periodPicker = useRef<HTMLDivElement>(null);
+    const periodPicker = useRef<HTMLSelectElement>(null);
     const timePicker = useRef<HTMLDivElement>(null);
     const { start: first, end: last, time } = address;
     const latest = shiftDay(plantDay(timezone), -1);
@@ -84,11 +84,7 @@ export function ForecastPerformance({
             times.length < 2 &&
             timePicker.current?.contains(document.activeElement)
         )
-            periodPicker.current
-                ?.querySelector<HTMLButtonElement>(
-                    'button[aria-pressed="true"], button[aria-expanded]',
-                )
-                ?.focus();
+            periodPicker.current?.focus();
         show({
             start: first ?? data?.start_date,
             end: last ?? data?.end_date,
@@ -100,16 +96,14 @@ export function ForecastPerformance({
             <div className="section-heading">
                 <h2>{t("production_comparison")}</h2>
             </div>
-            <div className="comparison-filters">
-                <div ref={periodPicker}>
-                    <ComparisonPeriod
-                        period={period}
-                        latest={latest}
-                        onChoose={(next) =>
-                            show({ ...next, day: undefined, time: undefined })
-                        }
-                    />
-                </div>
+            <ComparisonPeriod
+                period={period}
+                latest={latest}
+                picker={periodPicker}
+                onChoose={(next) =>
+                    show({ ...next, day: undefined, time: undefined })
+                }
+            >
                 {(times.length > 1 || time !== undefined) && (
                     <div className="comparison-time" ref={timePicker}>
                         <ForecastTimeControl
@@ -119,11 +113,17 @@ export function ForecastPerformance({
                         />
                     </div>
                 )}
-            </div>
+                {data && (
+                    <ComparisonExport
+                        key={`${data.start_date}/${data.end_date}/${data.forecast_time ?? ""}`}
+                        scope={scope}
+                        data={data}
+                        unavailable={navigationPending}
+                    />
+                )}
+            </ComparisonPeriod>
             <PerformanceResults
                 resource={resource}
-                scope={scope}
-                navigationPending={navigationPending}
                 selectedDay={address.day}
                 onChooseDay={(day) => keep({ day })}
             />
@@ -133,14 +133,10 @@ export function ForecastPerformance({
 
 function PerformanceResults({
     resource,
-    scope,
-    navigationPending,
     selectedDay,
     onChooseDay,
 }: {
     resource: Loaded<Performance>;
-    scope: PlantScope;
-    navigationPending: boolean;
     selectedDay?: string;
     onChooseDay: (day: string) => void;
 }) {
@@ -186,7 +182,9 @@ function PerformanceResults({
         <>
             <div className="comparison-result-bar">
                 <p className="fine" role="status">
-                    {dates}
+                    {dates && (
+                        <span className="comparison-result-dates">{dates}</span>
+                    )}
                     {data && slot && (
                         <time
                             className="comparison-result-time"
@@ -196,13 +194,6 @@ function PerformanceResults({
                         </time>
                     )}
                 </p>
-                {data && (
-                    <ComparisonExport
-                        scope={scope}
-                        data={data}
-                        unavailable={navigationPending}
-                    />
-                )}
             </div>
             <Resource resource={resource} loading={t("loading_performance")}>
                 {(data) => (

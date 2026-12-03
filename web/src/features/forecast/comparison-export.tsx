@@ -1,5 +1,5 @@
 import { useLocale, useTranslations } from "next-intl";
-import { useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import type { PlantScope } from "@/lib/api";
 import { apiUrl } from "@/lib/api/client";
 import { displayMessage } from "@/lib/api/errors";
@@ -33,11 +33,27 @@ export function ComparisonExport({
         | { status: "idle" | "preparing" | "started" }
         | { status: "failed"; message: string }
     >({ status: "idle" });
+    const error = state.status === "failed" ? state.message : undefined;
     const running = useRef(false);
+    const id = useId();
+    const trigger = useRef<HTMLButtonElement>(null);
+    const panel = useRef<HTMLDivElement>(null);
     const mode = {
         mode: choice("automatic"),
         time: data.forecast_time ?? undefined,
     };
+
+    function close() {
+        const menu = panel.current;
+        if (!menu?.matches(":popover-open")) return;
+        const hadFocus = menu.contains(document.activeElement);
+        menu.hidePopover();
+        if (hadFocus) trigger.current?.focus();
+    }
+
+    useEffect(() => {
+        if (unavailable) close();
+    }, [unavailable]);
 
     async function download() {
         if (running.current || unavailable) return;
@@ -68,6 +84,7 @@ export function ComparisonExport({
             link.remove();
             setTimeout(() => URL.revokeObjectURL(object), 1000);
             setState({ status: "started" });
+            close();
         } catch (error) {
             setState({
                 status: "failed",
@@ -79,53 +96,86 @@ export function ComparisonExport({
     }
 
     return (
-        <div className="comparison-export">
-            <div className="button-group">
+        <>
+            <div className="comparison-export">
                 <button
+                    ref={trigger}
                     type="button"
-                    className="button secondary"
-                    onClick={() => void download()}
-                    aria-busy={state.status === "preparing"}
-                    aria-disabled={unavailable || state.status === "preparing"}
+                    className="button secondary comparison-export-trigger"
+                    id={`${id}-trigger`}
+                    popoverTarget={id}
+                    aria-disabled={unavailable}
+                    onClick={(event) => {
+                        if (unavailable) event.preventDefault();
+                    }}
                 >
-                    {t("download_excel")}
+                    {t("download")}
                 </button>
-                <details className="comparison-csv">
-                    <summary>{t("csv_options")}</summary>
-                    <div className="button-group">
+                <div
+                    ref={panel}
+                    className="comparison-export-popover"
+                    id={id}
+                    popover="auto"
+                    role="group"
+                    aria-labelledby={`${id}-trigger`}
+                >
+                    <button
+                        type="button"
+                        className="button secondary"
+                        onClick={() => void download()}
+                        aria-busy={state.status === "preparing"}
+                        aria-disabled={
+                            unavailable || state.status === "preparing"
+                        }
+                    >
+                        {t("download_excel")}
+                    </button>
+                    <CsvDownload
+                        label={t("download_daily")}
+                        pending={unavailable}
+                        onDownload={close}
+                        build={() =>
+                            performanceExport(plant, data, t("file"), mode)
+                        }
+                    />
+                    {data.days.some((day) => day.hours.length > 0) && (
                         <CsvDownload
-                            label={t("download_daily")}
+                            label={t("download_hourly")}
                             pending={unavailable}
+                            onDownload={close}
                             build={() =>
-                                performanceExport(plant, data, t("file"), mode)
+                                hourlyPerformanceExport(
+                                    plant,
+                                    data,
+                                    t("hourly_file"),
+                                    mode,
+                                )
                             }
                         />
-                        {data.days.some((day) => day.hours.length > 0) && (
-                            <CsvDownload
-                                label={t("download_hourly")}
-                                pending={unavailable}
-                                build={() =>
-                                    hourlyPerformanceExport(
-                                        plant,
-                                        data,
-                                        t("hourly_file"),
-                                        mode,
-                                    )
-                                }
-                            />
-                        )}
-                    </div>
-                </details>
+                    )}
+                    <p
+                        className="fine comparison-export-progress"
+                        role="status"
+                    >
+                        {state.status === "preparing" && t("excel_preparing")}
+                    </p>
+                    {error && <p className="fine comparison-error">{error}</p>}
+                </div>
+                <p className="sr-only" role="status">
+                    {state.status === "started" && t("excel_started")}
+                </p>
+                <p className="sr-only" role="alert">
+                    {error}
+                </p>
             </div>
-            <p className="fine" role="status">
-                {state.status === "preparing" && t("excel_preparing")}
-                {state.status === "started" && t("excel_started")}
-            </p>
-            {state.status === "failed" && (
-                <p className="fine comparison-error" role="alert">
-                    {state.message}
+            {error && (
+                <p
+                    className="fine comparison-error comparison-export-error"
+                    aria-hidden="true"
+                >
+                    {error}
                 </p>
             )}
-        </div>
+        </>
     );
 }

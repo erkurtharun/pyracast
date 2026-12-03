@@ -71,6 +71,20 @@ test("comparison keeps the published forecast beside actual production", async (
         "+2.00",
     ]);
     const table = comparison.getByRole("table");
+    const chart = comparison.getByRole("img", {
+        name: "Absolute error by day",
+        exact: true,
+    });
+    const chartLabels = chart.locator("..");
+    await expect(chartLabels.locator("time")).toHaveText(["Nov 10", "Nov 11"]);
+    await expect(chartLabels.locator(".comparison-chart-value")).toHaveText([
+        "0.00",
+        "2.00",
+    ]);
+    const chartOnPhone = (await chart.boundingBox())!;
+    expect(chartOnPhone.y + chartOnPhone.height).toBeLessThanOrEqual(
+        (await table.boundingBox())!.y,
+    );
     await expect(table.getByRole("columnheader")).toHaveText([
         "Date",
         "Actual (MWh)",
@@ -93,6 +107,15 @@ test("comparison keeps the published forecast beside actual production", async (
             exact: true,
         }),
     ).toHaveCount(0);
+    await page.setViewportSize({ width: 1280, height: 900 });
+    const chartOnDesktop = (await chart.boundingBox())!;
+    const tableOnDesktop = (await table.boundingBox())!;
+    expect(chartOnDesktop.x + chartOnDesktop.width).toBeLessThanOrEqual(
+        tableOnDesktop.x,
+    );
+    expect(chartOnDesktop.y).toBeLessThan(
+        tableOnDesktop.y + tableOnDesktop.height,
+    );
 });
 
 test("the quick periods end yesterday in the plant's time zone", async ({
@@ -119,9 +142,14 @@ test("the quick periods end yesterday in the plant's time zone", async ({
         });
     });
     const comparison = await openComparison(page);
-    await expect(
-        comparison.getByRole("button", { name: "Yesterday", pressed: true }),
-    ).toBeVisible();
+    const range = comparison.getByLabel("Date range", { exact: true });
+    await expect(range).toHaveValue("yesterday");
+    await expect(range.getByRole("option")).toHaveText([
+        "Yesterday",
+        "Last 7 days",
+        "Last 30 days",
+        "Custom range",
+    ]);
     await expect(
         comparison.getByRole("status").filter({ hasText: "12 Nov 2026" }),
     ).toBeVisible();
@@ -132,18 +160,12 @@ test("the quick periods end yesterday in the plant's time zone", async ({
     ]);
     expect(requests).toEqual([""]);
     await expect(comparison.getByLabel("Start date")).toHaveCount(0);
-    const lastWeek = comparison.getByRole("button", {
-        name: "Last 7 days",
-        exact: true,
-    });
-    await lastWeek.focus();
-    await lastWeek.press("Enter");
-    await expect(lastWeek).toHaveAttribute("aria-pressed", "true");
-    await expect(lastWeek).toBeFocused();
+    await range.focus();
+    await range.press("ArrowDown");
+    await expect(range).toHaveValue("last_week");
+    await expect(range).toBeFocused();
     await expect(page).toHaveURL(/start=2026-11-06&end=2026-11-12/);
-    await comparison
-        .getByRole("button", { name: "Last 30 days", exact: true })
-        .click();
+    await range.selectOption("last_month");
     await expect(
         comparison.getByRole("table", {
             name: "14 Oct 2026 – 12 Nov 2026",
@@ -155,9 +177,7 @@ test("the quick periods end yesterday in the plant's time zone", async ({
         "start_date=2026-10-14&end_date=2026-11-12",
     ]);
     await page.reload();
-    await expect(
-        comparison.getByRole("button", { name: "Last 30 days", pressed: true }),
-    ).toBeVisible();
+    await expect(range).toHaveValue("last_month");
 });
 
 test("a one-year custom period paginates the daily table without hiding forecast-only days", async ({
@@ -211,9 +231,9 @@ test("a one-year custom period paginates the daily table without hiding forecast
         });
     });
     await page.goto(`${plantPath}/production/?view=comparison`);
-    const custom = page.getByRole("button", { name: "Custom range" });
-    await custom.press("Enter");
-    await expect(custom).toHaveAttribute("aria-expanded", "true");
+    const range = page.getByLabel("Date range", { exact: true });
+    await range.selectOption("custom_range");
+    await expect(range).toHaveValue("custom_range");
     await page.getByLabel("Start date").fill(start);
     await page.getByLabel("End date").fill("2025-03-01");
     await page.getByRole("button", { name: "Show", exact: true }).click();
@@ -266,8 +286,9 @@ test("Excel uses the shown range and chosen update time and can retry without mo
         }),
     );
     let fail = true;
-    const release = Promise.withResolvers<void>();
+    let release = Promise.withResolvers<void>();
     let accesses = 0;
+    const failure = "Excel dosyası indirilemedi. Tekrar deneyin.";
     const filename =
         "pyracast-east_array-2026-11-09-2026-11-11-karsilastirma.xlsx";
     const payload = Buffer.from("mock-workbook");
@@ -280,10 +301,15 @@ test("Excel uses the shown range and chosen update time and can retry without mo
         expect(request.headers()["accept-language"]).toBe("tr");
         expect(request.headers()["x-session-tag"]).toBe(firstAccount.tag);
         await release.promise;
-        if (fail)
+        if (accesses === 1)
             return route.fulfill({
                 contentType: "text/html",
                 body: "<p>Invalid response</p>",
+            });
+        if (fail)
+            return route.fulfill({
+                status: 503,
+                json: errorBody("provider_unavailable", failure),
             });
         return route.fulfill({
             contentType:
@@ -297,7 +323,10 @@ test("Excel uses the shown range and chosen update time and can retry without mo
     await page.goto(
         `${plantPath}/production/?view=comparison&start=2026-11-09&end=2026-11-11&time=08%3A50&day=2026-11-10`,
     );
-    const button = page.getByRole("button", {
+    const trigger = page.getByRole("button", { name: "İndir", exact: true });
+    const panel = page.getByRole("group", { name: "İndir", exact: true });
+    await trigger.press("Enter");
+    const button = panel.getByRole("button", {
         name: "Excel indir",
         exact: true,
     });
@@ -312,10 +341,23 @@ test("Excel uses the shown range and chosen update time and can retry without mo
     await button.press("Enter");
     release.resolve();
     await expect(
-        page.locator(".comparison-export").getByRole("alert"),
+        panel.getByText("Bir sorun oluştu. Tekrar deneyin.", { exact: true }),
     ).toBeVisible();
     expect(accesses).toBe(1);
     await expect(button).toBeFocused();
+
+    release = Promise.withResolvers<void>();
+    await button.press("Enter");
+    await expect.poll(() => accesses).toBe(2);
+    await page.keyboard.press("Escape");
+    await expect(panel).toBeHidden();
+    await expect(trigger).toBeFocused();
+    release.resolve();
+    const error = page.locator(".comparison-export-error");
+    await expect(error).toHaveText(failure);
+    await expect(error).toBeVisible();
+    await expect(page.getByRole("main").getByRole("alert")).toHaveText(failure);
+    await trigger.press("Enter");
     fail = false;
     const download = page.waitForEvent("download");
     await button.press("Enter");
@@ -327,6 +369,8 @@ test("Excel uses the shown range and chosen update time and can retry without mo
             .getByRole("status")
             .filter({ hasText: "Excel dosyası indirilmeye başladı." }),
     ).toBeVisible();
+    await expect(panel).toBeHidden();
+    await expect(trigger).toBeFocused();
 });
 
 test("available forecast days appear without empty grid rows", async ({
@@ -374,8 +418,8 @@ test("available forecast days appear without empty grid rows", async ({
     await expect(comparison.getByRole("row")).toHaveCount(9);
     expect(query).toBe("");
     await comparison
-        .getByRole("button", { name: "Last 30 days", exact: true })
-        .click();
+        .getByLabel("Date range", { exact: true })
+        .selectOption("last_month");
     await expect
         .poll(() => query)
         .toBe("?start_date=2026-10-12&end_date=2026-11-10");
@@ -398,8 +442,8 @@ test("available forecast days appear without empty grid rows", async ({
         }),
     ).toHaveText("Average daily difference+2.00 MWhForecast too high");
     await comparison
-        .getByRole("button", { name: "Custom range", exact: true })
-        .click();
+        .getByLabel("Date range", { exact: true })
+        .selectOption("custom_range");
     await expect(
         comparison.getByLabel("Start date"),
     ).toHaveAccessibleDescription("Up to one year.");
@@ -454,8 +498,8 @@ test("the two dates and the button sit on one line with the range's limit under 
     await mockApi(page);
     const comparison = await openComparison(page);
     await comparison
-        .getByRole("button", { name: "Custom range", exact: true })
-        .click();
+        .getByLabel("Date range", { exact: true })
+        .selectOption("custom_range");
     const start = comparison.getByLabel("Start date");
     const end = comparison.getByLabel("End date");
     const limit = comparison.getByText("Up to one year.", { exact: true });
@@ -513,7 +557,7 @@ test("a completely unavailable comparison stays compact", async ({ page }) => {
     await expect(comparison.getByRole("table")).toHaveCount(0);
     await expect(comparison.locator(".stat")).toHaveCount(0);
     await expect(
-        comparison.getByRole("button", { name: "Download Excel" }),
+        comparison.getByRole("button", { name: "Download", exact: true }),
     ).toBeVisible();
     await expect(comparison.getByRole("listitem")).toHaveText([
         `No forecast to compare for this day: ${Array.from(
@@ -523,7 +567,7 @@ test("a completely unavailable comparison stays compact", async ({ page }) => {
     ]);
 });
 
-test("the forecast time select fits its row beside the dates on desktop and on its own on a phone", async ({
+test("the comparison toolbar aligns on desktop and wraps inside a narrow phone", async ({
     page,
 }) => {
     await page.clock.setFixedTime(new Date("2026-11-12T12:00:00Z"));
@@ -533,6 +577,116 @@ test("the forecast time select fits its row beside the dates on desktop and on i
             json: { ...methodComparison(), forecast_times: ["09:50", "08:50"] },
         }),
     );
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.goto(`${plantPath}/production/?view=comparison`);
+    const range = page.getByLabel("Date range", { exact: true });
+    const time = page.getByLabel("Forecast time", { exact: true });
+    const download = page.getByRole("button", {
+        name: "Download",
+        exact: true,
+    });
+    await expect(download).toBeVisible();
+    const desktop = await Promise.all(
+        [range, time, download].map((control) => control.boundingBox()),
+    );
+    const [desktopRange, desktopTime, desktopDownload] = desktop;
+    expect(desktopRange!.x + desktopRange!.width).toBeLessThanOrEqual(
+        desktopTime!.x,
+    );
+    expect(desktopTime!.x + desktopTime!.width).toBeLessThanOrEqual(
+        desktopDownload!.x,
+    );
+    expect(desktopRange!.y + desktopRange!.height).toBeCloseTo(
+        desktopTime!.y + desktopTime!.height,
+        0,
+    );
+    expect(desktopTime!.y + desktopTime!.height).toBeCloseTo(
+        desktopDownload!.y + desktopDownload!.height,
+        0,
+    );
+
+    await page.setViewportSize({ width: 320, height: 844 });
+    const phone = await Promise.all(
+        [range, time, download].map((control) => control.boundingBox()),
+    );
+    const [phoneRange, phoneTime, phoneDownload] = phone;
+    expect(phoneRange!.y + phoneRange!.height).toBeLessThanOrEqual(
+        phoneTime!.y,
+    );
+    expect(phoneTime!.x + phoneTime!.width).toBeLessThanOrEqual(
+        phoneDownload!.x,
+    );
+    expect(phoneDownload!.x + phoneDownload!.width).toBeCloseTo(
+        phoneRange!.x + phoneRange!.width,
+        0,
+    );
+    expect(phoneTime!.y + phoneTime!.height).toBeCloseTo(
+        phoneDownload!.y + phoneDownload!.height,
+        0,
+    );
+    expect(
+        await page.evaluate(() => document.documentElement.scrollWidth),
+    ).toBe(320);
+});
+
+test("a long Turkish date range and its editor fit a narrow phone", async ({
+    page,
+}) => {
+    await page.setViewportSize({ width: 320, height: 844 });
+    await mockHourlyComparison(page, "tr", "viewer", () => ({
+        ...hourlyComparison(),
+        start_date: "2025-12-31",
+        end_date: "2026-09-30",
+        forecast_times: [],
+        days: [],
+        matched_days: 0,
+        requested_days: 274,
+    }));
+    await page.goto(
+        `${plantPath}/production/?view=comparison&start=2025-12-31&end=2026-09-30`,
+    );
+    const range = page.getByRole("combobox", {
+        name: "Tarih aralığı",
+        exact: true,
+    });
+    await expect(range.locator("option:checked")).toHaveText(
+        "31 Ara 2025 – 30 Eyl 2026",
+    );
+    const download = page.getByRole("button", { name: "İndir", exact: true });
+    await expect(download).toBeVisible();
+    const rangeBox = (await range.boundingBox())!;
+    const downloadBox = (await download.boundingBox())!;
+    expect(rangeBox.y + rangeBox.height).toBeLessThanOrEqual(downloadBox.y);
+    expect(rangeBox.x + rangeBox.width).toBeCloseTo(
+        downloadBox.x + downloadBox.width,
+        0,
+    );
+    await range.selectOption("custom_range");
+    const start = page.getByLabel("Başlangıç tarihi", { exact: true });
+    const end = page.getByLabel("Bitiş tarihi", { exact: true });
+    await expect(start).toHaveValue("2025-12-31");
+    await expect(end).toHaveValue("2026-09-30");
+    const startBox = (await start.boundingBox())!;
+    const endBox = (await end.boundingBox())!;
+    expect(startBox.y + startBox.height).toBeLessThanOrEqual(endBox.y);
+    for (const box of [startBox, endBox]) {
+        expect(box.x).toBeGreaterThanOrEqual(0);
+        expect(box.x + box.width).toBeLessThanOrEqual(320);
+    }
+    await page.getByRole("button", { name: "Göster", exact: true }).click();
+    await expect(range).toHaveValue("applied_custom");
+    await expect(range).toBeFocused();
+    await expect(start).toBeHidden();
+    expect(
+        await page.evaluate(() => document.documentElement.scrollWidth),
+    ).toBe(320);
+});
+
+test("the forecast time select matches the date width and fills its row on a phone", async ({
+    page,
+}) => {
+    await page.clock.setFixedTime(new Date("2026-11-12T12:00:00Z"));
+    await mockApi(page);
     await page.route("**/plants/21/forecast/**", (route) => {
         const forecast = publishedForecast(60);
         const options = forecast.selection!.options!;
@@ -546,32 +700,18 @@ test("the forecast time select fits its row beside the dates on desktop and on i
             },
         });
     });
-    for (const [path, dateLabel, timeField] of [
-        ["production/?view=comparison", "Start date", ".comparison-time"],
-        [
-            "forecast/?date=2026-11-11",
-            "Forecast date",
-            ".plant-forecast-controls",
-        ],
-    ] as const) {
-        await page.setViewportSize({ width: 1280, height: 900 });
-        await page.goto(`${plantPath}/${path}`);
-        if (dateLabel === "Start date")
-            await page
-                .getByRole("button", { name: "Custom range", exact: true })
-                .click();
-        const date = page.getByLabel(dateLabel, { exact: true });
-        const select = page.getByLabel("Forecast time", { exact: true });
-        await expect(select).toBeVisible();
-        const selectBox = (await select.boundingBox())!;
-        const dateBox = (await date.boundingBox())!;
-        if (dateLabel === "Start date")
-            expect(selectBox.x).toBeGreaterThan(dateBox.x + dateBox.width);
-        else expect(selectBox.width).toBeCloseTo(dateBox.width, 0);
-        await page.setViewportSize({ width: 390, height: 844 });
-        const row = await page.locator(timeField).boundingBox();
-        expect((await select.boundingBox())!.width).toBeCloseTo(row!.width, 0);
-    }
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.goto(`${plantPath}/forecast/?date=2026-11-11`);
+    const date = page.getByLabel("Forecast date", { exact: true });
+    const select = page.getByLabel("Forecast time", { exact: true });
+    await expect(select).toBeVisible();
+    expect((await select.boundingBox())!.width).toBeCloseTo(
+        (await date.boundingBox())!.width,
+        0,
+    );
+    await page.setViewportSize({ width: 390, height: 844 });
+    const row = await page.locator(".plant-forecast-controls").boundingBox();
+    expect((await select.boundingBox())!.width).toBeCloseTo(row!.width, 0);
 });
 
 test("a failed refresh on return keeps the comparison until a retry loads it", async ({
@@ -631,7 +771,7 @@ test("a failed refresh on return keeps the comparison until a retry loads it", a
         .getByText("Hourly comparison", { exact: true })
         .click();
     const download = page.getByRole("button", {
-        name: "Download Excel",
+        name: "Download",
         exact: true,
     });
     await expect(missing).toBeVisible();

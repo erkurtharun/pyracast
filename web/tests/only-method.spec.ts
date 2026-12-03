@@ -140,8 +140,8 @@ test("automatic forecast and comparison reads omit source and time parameters", 
             new URL(request.url()).searchParams.has("start_date"),
     );
     await page
-        .getByRole("button", { name: "Last 7 days", exact: true })
-        .click();
+        .getByLabel("Date range", { exact: true })
+        .selectOption("last_week");
     const params = new URL((await range).url()).searchParams;
     expect(params.has("end_date")).toBe(true);
     expect(params.has("forecast_time")).toBe(false);

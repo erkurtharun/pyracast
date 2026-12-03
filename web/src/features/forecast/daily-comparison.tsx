@@ -38,108 +38,111 @@ export function DailyComparison({
     return (
         <details open>
             <summary>{label}</summary>
-            {data.matched_days > 0 && data.requested_days > 1 && (
-                <DailyAccuracyChart days={data.days} />
-            )}
-            {lastPage > 0 && (
-                <div className="comparison-pages">
-                    <p className="fine" role="status">
-                        {t("daily_page", {
-                            first: offset + 1,
-                            last: end,
-                            total: days.length,
-                        })}
-                    </p>
-                    <div
-                        className="button-group"
-                        role="group"
-                        aria-label={t("daily_values")}
-                    >
-                        <button
-                            type="button"
-                            className="button secondary"
-                            aria-controls={tableId}
-                            aria-disabled={currentPage === 0}
-                            onClick={() => {
-                                if (currentPage > 0) setPage(currentPage - 1);
-                            }}
+            <div className="comparison-daily-layout">
+                {data.matched_days > 0 && data.requested_days > 1 && (
+                    <DailyAccuracyChart days={data.days} />
+                )}
+                {lastPage > 0 && (
+                    <div className="comparison-pages">
+                        <p className="fine" role="status">
+                            {t("daily_page", {
+                                first: offset + 1,
+                                last: end,
+                                total: days.length,
+                            })}
+                        </p>
+                        <div
+                            className="button-group"
+                            role="group"
+                            aria-label={t("daily_values")}
                         >
-                            {t("previous_page")}
-                        </button>
-                        <button
-                            type="button"
-                            className="button secondary"
-                            aria-controls={tableId}
-                            aria-disabled={currentPage === lastPage}
-                            onClick={() => {
-                                if (currentPage < lastPage)
-                                    setPage(currentPage + 1);
-                            }}
-                        >
-                            {t("next_page")}
-                        </button>
+                            <button
+                                type="button"
+                                className="button secondary"
+                                aria-controls={tableId}
+                                aria-disabled={currentPage === 0}
+                                onClick={() => {
+                                    if (currentPage > 0)
+                                        setPage(currentPage - 1);
+                                }}
+                            >
+                                {t("previous_page")}
+                            </button>
+                            <button
+                                type="button"
+                                className="button secondary"
+                                aria-controls={tableId}
+                                aria-disabled={currentPage === lastPage}
+                                onClick={() => {
+                                    if (currentPage < lastPage)
+                                        setPage(currentPage + 1);
+                                }}
+                            >
+                                {t("next_page")}
+                            </button>
+                        </div>
                     </div>
-                </div>
-            )}
-            <ScrollRegion label={label}>
-                <table className="comparison-values" id={tableId}>
-                    <caption className="sr-only">{caption}</caption>
-                    <thead>
-                        <tr>
-                            <th scope="col">{t("date")}</th>
-                            <th scope="col">{t("measured_mwh")}</th>
-                            <th scope="col">{t("shown_mwh")}</th>
-                            <th scope="col">{t("error_mwh")}</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        {days.slice(offset, end).map((day) => (
-                            <tr key={day.date}>
-                                <th scope="row">
-                                    <ComparisonDate
-                                        day={day}
-                                        timezone={data.timezone}
-                                        compact
-                                    />
-                                </th>
-                                <td
-                                    aria-label={
-                                        day.measured_energy_mwh == null
-                                            ? interval("data_unavailable")
-                                            : undefined
-                                    }
-                                >
-                                    {format.rounded(
-                                        day.measured_energy_mwh,
-                                        "MWh",
-                                    )}
-                                </td>
-                                <td
-                                    aria-label={
-                                        day.predicted_energy_mwh == null
-                                            ? interval("data_unavailable")
-                                            : undefined
-                                    }
-                                >
-                                    {format.rounded(
-                                        day.predicted_energy_mwh,
-                                        "MWh",
-                                    )}
-                                </td>
-                                <td
-                                    aria-label={
-                                        day.error_mwh == null
-                                            ? interval("data_unavailable")
-                                            : undefined
-                                    }
-                                >
-                                    {format.signed(day.error_mwh, 2)}
-                                </td>
+                )}
+                <ScrollRegion label={label}>
+                    <table className="comparison-values" id={tableId}>
+                        <caption className="sr-only">{caption}</caption>
+                        <thead>
+                            <tr>
+                                <th scope="col">{t("date")}</th>
+                                <th scope="col">{t("measured_mwh")}</th>
+                                <th scope="col">{t("shown_mwh")}</th>
+                                <th scope="col">{t("error_mwh")}</th>
                             </tr>
-                        ))}
-                    </tbody>
-                </table>
-            </ScrollRegion>
+                        </thead>
+                        <tbody>
+                            {days.slice(offset, end).map((day) => (
+                                <tr key={day.date}>
+                                    <th scope="row">
+                                        <ComparisonDate
+                                            day={day}
+                                            timezone={data.timezone}
+                                            compact
+                                        />
+                                    </th>
+                                    <td
+                                        aria-label={
+                                            day.measured_energy_mwh == null
+                                                ? interval("data_unavailable")
+                                                : undefined
+                                        }
+                                    >
+                                        {format.rounded(
+                                            day.measured_energy_mwh,
+                                            "MWh",
+                                        )}
+                                    </td>
+                                    <td
+                                        aria-label={
+                                            day.predicted_energy_mwh == null
+                                                ? interval("data_unavailable")
+                                                : undefined
+                                        }
+                                    >
+                                        {format.rounded(
+                                            day.predicted_energy_mwh,
+                                            "MWh",
+                                        )}
+                                    </td>
+                                    <td
+                                        aria-label={
+                                            day.error_mwh == null
+                                                ? interval("data_unavailable")
+                                                : undefined
+                                        }
+                                    >
+                                        {format.signed(day.error_mwh, 2)}
+                                    </td>
+                                </tr>
+                            ))}
+                        </tbody>
+                    </table>
+                </ScrollRegion>
+            </div>
         </details>
     );
 }

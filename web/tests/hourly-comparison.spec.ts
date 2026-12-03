@@ -16,6 +16,8 @@ const labels = {
         count: "Hours compared",
         day: "Day",
         time: "Forecast time",
+        range: "Date range",
+        start: "Start date",
         show: "Show",
         missing: "No value.",
         note: "— means no value.",
@@ -25,7 +27,7 @@ const labels = {
         notCompared: "Days not compared",
         compared: "Days compared",
         dailyOverview: "Daily comparison",
-        csv: "CSV options",
+        export: "Download",
         excel: "Download Excel",
         first: "11 Nov 2026",
         second: "10 Nov 2026",
@@ -37,6 +39,8 @@ const labels = {
         count: "Karşılaştırılan saatler",
         day: "Gün",
         time: "Tahmin saati",
+        range: "Tarih aralığı",
+        start: "Başlangıç tarihi",
         show: "Göster",
         missing: "Değer yok.",
         note: "— değer olmadığını gösterir.",
@@ -46,7 +50,7 @@ const labels = {
         notCompared: "Karşılaştırılamayan günler",
         compared: "Karşılaştırılan günler",
         dailyOverview: "Günlük karşılaştırma",
-        csv: "CSV seçenekleri",
+        export: "İndir",
         excel: "Excel indir",
         first: "11 Kasım 2026",
         second: "10 Kasım 2026",
@@ -113,13 +117,10 @@ for (const language of ["en", "tr"] as const) {
             const day = block.getByLabel(words.day, { exact: true });
             const table = block.getByRole("table");
             const rows = table.locator("tbody tr");
-            const excel = page.getByRole("button", {
-                name: words.excel,
+            const trigger = page.getByRole("button", {
+                name: words.export,
                 exact: true,
             });
-            const csv = page
-                .locator("summary")
-                .getByText(words.csv, { exact: true });
             const notCompared = page.locator("summary", {
                 hasText: `${words.notCompared} (1)`,
             });
@@ -180,7 +181,7 @@ for (const language of ["en", "tr"] as const) {
             await page.setViewportSize({ width: 390, height: 844 });
             const order = await Promise.all(
                 [
-                    excel,
+                    trigger,
                     page.locator(".stat").filter({ hasText: words.dailyError }),
                     notCompared,
                     dailyOverview,
@@ -197,8 +198,7 @@ for (const language of ["en", "tr"] as const) {
             expect(order.every((y) => y !== undefined)).toBe(true);
             await page.getByLabel(words.time, { exact: true }).focus();
             for (const control of [
-                excel,
-                csv,
+                trigger,
                 notCompared,
                 dailyOverview,
                 summary,
@@ -234,10 +234,28 @@ for (const language of ["en", "tr"] as const) {
             );
             await expect(page).toHaveURL(/day=2026-11-10/);
             expect(requests.at(-1)?.get("forecast_time")).toBe("08:50");
+            const range = page.getByLabel(words.range, { exact: true });
+            const show = page.getByRole("button", {
+                name: words.show,
+                exact: true,
+            });
+            await range.selectOption("custom_range");
+            const beforeReapply = page.url();
+            await show.click();
+            await expect(show).toBeHidden();
+            await expect(page).toHaveURL(beforeReapply);
+            await expect(
+                page.getByLabel(words.time, { exact: true }),
+            ).toHaveValue("08:50");
+            await expect(day).toHaveValue("2026-11-10");
+            await range.selectOption("custom_range");
             await page
-                .getByRole("button", { name: words.show, exact: true })
-                .click();
+                .getByLabel(words.start, { exact: true })
+                .fill("2026-11-08");
+            await show.click();
+            await expect(page).toHaveURL(/start=2026-11-08&end=2026-11-11/);
             await expect(page).not.toHaveURL(/day=/);
+            await expect(page).not.toHaveURL(/time=/);
             await expect(block).toHaveJSProperty("open", false);
             await summary.click();
             await expect(rows).toHaveCount(10);
@@ -322,9 +340,18 @@ for (const [scenario, language] of [
         } else {
             await expect(error).toHaveCount(0);
             await expect(block).toHaveCount(0);
+            const trigger = page.getByRole("button", {
+                name: words.export,
+                exact: true,
+            });
+            await trigger.click();
             await expect(
                 page.getByRole("button", { name: words.download, exact: true }),
             ).toHaveCount(0);
+            await expect(
+                page.getByRole("button", { name: words.daily, exact: true }),
+            ).toBeVisible();
+            await trigger.press("Escape");
             if (scenario === "no compared days") {
                 await expect(
                     page.getByText("Days not compared (1)", { exact: true }),
@@ -528,31 +555,67 @@ for (const language of ["en", "tr"] as const) {
     });
 }
 
-test("comparison downloads stay together at desktop width", async ({
+test("the download popover fits the viewport and keeps the results in place", async ({
     page,
 }) => {
-    await page.setViewportSize({ width: 1440, height: 844 });
     await mockHourlyComparison(page, "en", "viewer");
     await page.goto(address);
-    await page
-        .locator("summary")
-        .getByText("CSV options", { exact: true })
-        .click();
-    const daily = page.getByRole("button", {
-        name: labels.en.daily,
+    const trigger = page.getByRole("button", {
+        name: labels.en.export,
         exact: true,
     });
-    const hourly = page.getByRole("button", {
-        name: labels.en.download,
+    const panel = page.getByRole("group", {
+        name: labels.en.export,
         exact: true,
     });
-    await expect(hourly).toBeVisible();
-    const dailyBox = (await daily.boundingBox())!;
-    const hourlyBox = (await hourly.boundingBox())!;
-    expect(hourlyBox.y).toBe(dailyBox.y);
-    const gap = hourlyBox.x - (dailyBox.x + dailyBox.width);
-    expect(gap).toBeGreaterThanOrEqual(0);
-    expect(gap).toBeLessThanOrEqual(16);
+    const result = page.getByRole("img", { name: "Absolute error by day" });
+    const heading = page.getByRole("heading", {
+        name: "Comparison",
+        exact: true,
+    });
+    await expect(result).toBeVisible();
+    for (const width of [1440, 390, 320]) {
+        await page.setViewportSize({ width, height: 844 });
+        await heading.scrollIntoViewIfNeeded();
+        const before = await result.boundingBox();
+        await expect(panel).toBeHidden();
+        await trigger.press("Enter");
+        await expect(panel).toBeVisible();
+        await expect(panel.getByRole("button")).toHaveText([
+            labels.en.excel,
+            labels.en.daily,
+            labels.en.download,
+        ]);
+        const {
+            x,
+            y,
+            width: panelWidth,
+            height,
+        } = (await panel.boundingBox())!;
+        expect(x).toBeGreaterThanOrEqual(0);
+        expect(x + panelWidth).toBeLessThanOrEqual(width);
+        expect(y).toBeGreaterThanOrEqual(0);
+        expect(y + height).toBeLessThanOrEqual(844);
+        const button = (await trigger.boundingBox())!;
+        expect(x + panelWidth).toBeCloseTo(button.x + button.width, 0);
+        const gap = Math.max(
+            y - (button.y + button.height),
+            button.y - (y + height),
+        );
+        expect(gap).toBeGreaterThanOrEqual(6);
+        expect(gap).toBeLessThanOrEqual(10);
+        expect(await result.boundingBox()).toEqual(before);
+        await page.keyboard.press("Tab");
+        await expect(
+            panel.getByRole("button", { name: labels.en.excel }),
+        ).toBeFocused();
+        await page.keyboard.press("Escape");
+        await expect(panel).toBeHidden();
+        await expect(trigger).toBeFocused();
+        await trigger.click();
+        await heading.click();
+        await expect(panel).toBeHidden();
+    }
 });
 
 test("the forecast time in the hourly caption uses the clock of the comparison answer", async ({
