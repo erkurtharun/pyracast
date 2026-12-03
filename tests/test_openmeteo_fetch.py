@@ -21,6 +21,7 @@ from tests.support.openmeteo import (
     HISTORY_END,
     HISTORY_START,
     clock,
+    empty_run,
     payload,
     recorded,
     recorder,
@@ -228,6 +229,20 @@ def test_previous_run_values_drop_the_lead_suffix_but_keep_the_lead_and_missing_
         Variable.CLOUD_COVER_MID,
         Variable.CLOUD_COVER_HIGH,
     }
+
+
+def test_an_empty_fixed_lead_response_uses_the_requested_column_suffix() -> None:
+    answer = empty_run(payload("lead-icon_global"), columns="absent")
+    with pytest.raises(OpenMeteoError, match="provider_run_empty"):
+        fetch_by_lead(
+            access_for("", production=False),
+            Model.ICON_GLOBAL,
+            POINT,
+            HISTORY,
+            1,
+            now=clock,
+            transport=httpx.MockTransport(lambda _: httpx.Response(200, json=answer)),
+        )
 
 
 @pytest.mark.parametrize(

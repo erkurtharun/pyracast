@@ -1,6 +1,7 @@
 import httpx
 import pytest
 
+from pyracast.background.deadlines import LEASE
 from pyracast.openmeteo.access import access_for
 from pyracast.openmeteo.client import OpenMeteoError
 from pyracast.openmeteo.fetch import fetch_run
@@ -108,3 +109,34 @@ def test_morning_distinguishes_an_empty_run_and_can_recover_it(
     assert is_gate(morning.received[-1], ICON)
     recovered = morning.rows().get(target_date=AFTER, slot_at=CATCH_UP[0])
     assert recovered.inputs["target_runs"][ICON]["initialised_at"] == GATE_ICON.isoformat()
+
+
+@pytest.mark.django_db(transaction=True)
+def test_reclaimed_final_check_preserves_the_last_empty_response(morning: Morning) -> None:
+    morning.hold_previous()
+    morning_version(morning)
+    morning.transport(
+        lambda request: icon_answer(request, "null") if is_gate(request, ICON) else weather(request)
+    )
+    for check in WINDOW[:-1]:
+        morning.cycle(check + TICK)
+
+    def stop(_: httpx.Request) -> httpx.Response:
+        raise SystemExit
+
+    morning.transport(stop)
+    started = WINDOW[-1] + TICK
+    with pytest.raises(SystemExit):
+        morning.cycle(started)
+    assert not morning.checks().filter(check_at=WINDOW[-1]).exists()
+
+    morning.transport()
+    morning.cycle(started + LEASE)
+    assert not morning.received
+    final_check = morning.checks().get(check_at=WINDOW[-1])
+    assert final_check.late_days == [day.isoformat() for day in DAYS]
+    assert {
+        (run["outcome"], run["requested"])
+        for run in final_check.runs
+        if run["member"] == ICON and run["run"] == GATE_ICON.isoformat()
+    } == {("empty", False)}
