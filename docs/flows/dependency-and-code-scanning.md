@@ -1,41 +1,41 @@
 # Scan code, dependencies and images
 
-GitHub Actions runs the scans: CI on every push to `main`, pull request, merge group and manual dispatch, CodeQL code scanning on pushes to and pull requests for `main` and weekly, Release again for the images it publishes, and a daily rescan of the release images. Dependabot opens weekly update pull requests that go through the same CI. A red scan fails its CI run (whether that blocks a merge depends on branch protection, which is outside the repository) and keeps Release from deploying; no scan result is stored or shown anywhere in the product.
+GitHub Actions runs the scans: CI on every push to `main`, a ready pull request and manual dispatch, CodeQL code scanning on pushes to `main`, ready pull requests targeting `main` and weekly, Release again for the images it publishes, and a daily rescan of the release images. Dependabot opens monthly update pull requests that go through the same CI. A red scan fails its CI run (whether that blocks a merge depends on branch protection, which is outside the repository) and keeps Release from deploying; no scan result is stored or shown anywhere in the product.
 
 ## Entry points
 
 - No screen, endpoint, table or application permission. Actors: CI, the code scanning workflow, the release workflow, the rescan workflow, Dependabot and a developer.
-- `.github/workflows/codeql.yml` job `analyze` ("CodeQL Advanced"; push and pull request on `main`, weekly schedule): one matrix entry per language (`actions`, `javascript-typescript`, `python`, each `build-mode: none`) runs `github/codeql-action` `init` and `analyze` and uploads its results to GitHub code scanning under `/language:<language>`.
-- `.github/workflows/ci.yml` job `audit` (display name "Dependency audit"): `uv export` then `pip-audit --strict --no-deps --disable-pip`.
-- `.github/workflows/ci.yml` job `web_ubuntu` (shared `*web-steps` anchor with `web_windows`): step `scripts/npm_audit.py web`, after `check:coverage` and before the browser scenarios; the Windows job skips it.
+- `.github/workflows/codeql.yml` job `analyze` ("CodeQL Advanced"; push to `main`, ready pull request targeting `main`, weekly schedule): one matrix entry per language (`actions`, `javascript-typescript`, `python`, each `build-mode: none`) runs `github/codeql-action` `init` and `analyze` and uploads its results to GitHub code scanning under `/language:<language>`.
+- The CI and daily `audit` jobs run on `ubuntu-slim`. They use `uv export` and `pip-audit --strict --no-deps --disable-pip` for Python and `scripts/npm_audit.py web` for npm dependencies. The npm audit still runs after a failed Python audit when setup succeeded.
 - `.github/workflows/ci.yml` job `deployment`, step "Scan every image; block every high or critical vulnerability": `deploy/scan-images.sh` for the backend, web, gateway, RabbitMQ and PostgreSQL images, which ends in `deploy/check_image_scans.py`.
 - `.github/workflows/ci.yml` job `sonar` with `sonar-project.properties`: Sonar quality gate over Python, TypeScript, deployment code and Dockerfiles, only when `vars.SONAR_ENABLED == 'true'`.
 - `.github/workflows/release.yml` job `scan`: downloads the CI image archives, verifies and loads them and runs `deploy/scan-images.sh` again before job `deploy` authenticates to the cloud. Job `authorize` (`deploy/release_authorization.py`) accepts a CI run only when its `CI result` job succeeded.
 - `.github/workflows/image-rescan.yml` job `rescan` ("Image rescan", daily and on dispatch): with the repository variable `GCP_IMAGE_RESCAN` (Terraform's `image_rescan_setting`, read by `deploy/image_rescan.py`) it logs in to the registry with a read-only workload identity and scans the five deployed `production` images; without it, it rebuilds the five images from `main` and scans those.
-- `.github/dependabot.yml`: six weekly ecosystems (uv, github-actions, docker with five directories, gomod, terraform, npm), Monday 05:00 Europe/Istanbul, each with a cooldown (5 days; 14 for uv and npm majors), groups for uv, npm and actions, and ignores for the `python` and `node` base-image majors (python minors too), `uv-build`, `typescript` 6 and later, and `pika` 1.5 and later (also capped in `pyproject.toml`), because pika 1.5 deprecates the `BlockingConnection` that Dramatiq calls; the ignore and the cap are lifted once a Dramatiq release no longer calls it.
-- `scripts/check.py` lint runs Ruff with the bandit rules (`S` in `pyproject.toml`, `S101` allowed in tests), so `verify_ubuntu` and Windows shard 1 of `verify_windows_shards` also do static security linting of Python; shards 2 to 4 run `--tests-only` and `verify_windows` runs `check.py --combine-shards`, which run no Ruff.
+- `.github/dependabot.yml`: six monthly ecosystems (uv, github-actions, docker with five directories, gomod, terraform, npm), each with a cooldown (5 days; 14 for uv and npm majors), groups for uv, npm and actions, and ignores for the `python` and `node` base-image majors (python minors too), `uv-build`, `typescript` 6 and later, and `pika` 1.5 and later (also capped in `pyproject.toml`), because pika 1.5 deprecates the `BlockingConnection` that Dramatiq calls; the ignore and the cap are lifted once a Dramatiq release no longer calls it.
+- Python part 1 runs Ruff with the Bandit rules (`S` in `pyproject.toml`, `S101` allowed in tests).
 - Qodana is local-only (no workflow, script or hook runs it): `qodana scan --config qodana.yaml` for Python and `qodana scan --only-directory web --config qodana-js.yaml` for `web/`, both native, both failing on a critical or high finding, with `QODANA_TOKEN` in the environment. The web configuration adds the defect inspections that ESLint, the type check and knip do not cover; layout and naming stay with the formatter and ESLint. A developer runs the README `pip-audit` commands or `bash deploy/scan-images.sh BACKEND_IMAGE WEB_IMAGE GATEWAY_IMAGE POSTGRES_IMAGE RABBITMQ_IMAGE`.
 
 ## Sequence
 
 ```mermaid
 flowchart TD
-  trig["push, pull_request, merge_group, dispatch"] --> aud["audit: pip-audit on audit-requirements.txt"]
-  trig --> web["web_ubuntu: check, then npm_audit.py web"]
-  trig --> ver["verify_ubuntu: check.py incl. Ruff S rules"]
+  trig["push, ready pull request, dispatch"] --> aud["audit on slim: pip-audit and npm audit"]
+  trig --> web["Web parts and coverage closer"]
+  trig --> py["Python parts and coverage closer. Part 1 runs Ruff S rules."]
   trig --> dep["deployment: build 5 images, load, scan"]
-  dbot["Dependabot weekly"] -->|"opens PR"| trig
-  cq["codeql.yml: push or PR on main, weekly"] --> cqa["analyze per language, results to code scanning"]
+  dbot["Dependabot monthly"] -->|"opens PR"| trig
+  cq["codeql.yml: main push, ready PR, weekly"] --> cqa["analyze per language, results to code scanning"]
   dep --> ss["scan-images.sh: Trivy JSON for all five images"]
   ss --> chk{"check_image_scans.py"}
   chk -->|"identity, inventory, unaccepted HIGH or CRITICAL finding, or exception problem"| red["job fails"]
-  ver -->|"coverage.xml"| son
-  web -->|"web_ubuntu lcov only"| son{"sonar: enabled, not merge_group, not Dependabot, not fork"}
+  py -->|"coverage.xml"| son
+  web -->|"combined lcov.info"| son{"sonar: enabled, eligible branch or pull request"}
   son -->|"skipped"| skip["no analysis"]
   son -->|"runs"| qg["quality gate, wait up to 300 s"]
   aud --> ok["CI result green"]
   chk --> ok
   qg --> ok
+  py --> ok
   web --> ok
   ok -->|"workflow_run or early dispatch, GCP_DEPLOY_ENABLED"| auth["Release authorize: CI result job success"]
   auth --> rs["scan: download, verify and load CI archives, scan-images.sh"]
@@ -52,13 +52,13 @@ No database table is read or written. Artifacts:
 | Artifact | R/W | What |
 | --- | --- | --- |
 | `audit-requirements.txt` | W (CI, git-ignored) | Fully pinned export of every group and extra, input to `pip-audit` |
-| `coverage.xml`, `web/coverage/lcov.info` | W then R | Produced by the Linux test jobs, uploaded and consumed by `sonar` (paths in `sonar-project.properties`). The LCOV contains `web/src` and the console scripts in `src/pyracast/regions/static/pyracast`, with paths relative to the repository root. |
+| `coverage.xml`, `web/coverage/lcov.info` | W then R | Produced by the Python and web closing jobs and downloaded by `sonar` using artifact IDs (paths in `sonar-project.properties`). The LCOV contains `web/src` and the console scripts in `src/pyracast/regions/static/pyracast`, with paths relative to the repository root. |
 | `compose.json`, `<service>.json`, `<service>.image` in a temp dir; Docker volume `pyracast-trivy-<run>-<pid>` | W then R | Resolved compose file, Trivy report and image id per image, Trivy DB cache; all removed by the `scan-images.sh` trap |
 | Artifact `release-images-<sha>-<attempt>` | W (CI `deployment`), R | Release `scan` and `deploy` read the CI image archives; job `cleanup` deletes the artifact only after `deploy` succeeds |
 
 ## Authorization
 
-- Sonar: `SONAR_TOKEN` secret plus `SONAR_PROJECT_KEY` and `SONAR_ORGANIZATION` variables, validated by the "Validate Sonar configuration" step. The job `if:` skips fork pull requests and `dependabot[bot]` runs (which get no Actions secrets) and every `merge_group` run.
+- Sonar: `SONAR_TOKEN` secret plus `SONAR_PROJECT_KEY` and `SONAR_ORGANIZATION` variables, validated by the "Validate Sonar configuration" step. The job `if:` skips fork pull requests and `dependabot[bot]` runs (which get no Actions secrets).
 - Release: `authorize` runs only with `vars.GCP_DEPLOY_ENABLED == 'true'` on `main` after a successful CI `workflow_run` or a dispatch, and accepts only the current `main` SHA with a successful `push`/`workflow_dispatch` `ci.yml` run of this repository whose `CI result` job passed, and one unexpired image artifact. `scan` holds read permissions only and no cloud credential; `deploy` runs in environment `production` with a workload-identity token.
 - Rescan: only the read-only registry identity named by `GCP_IMAGE_RESCAN`; a run without the variable has no cloud access.
 - Code scanning: the workflow token reads contents only; job `analyze` adds `security-events: write` for the upload, and the checkout keeps no credential (`persist-credentials: false`).
@@ -68,7 +68,7 @@ No database table is read or written. Artifacts:
 | Condition | Result |
 | --- | --- |
 | Any Python advisory in any group or extra, or a pin pip-audit cannot collect (`--strict`) | Job `audit` fails |
-| An npm advisory (any severity, dev dependencies included) that `web/audit-exceptions.json` does not accept for its package, an exception without a reason, past its expiry date or no longer reported, a malformed file or report, an exception with a date not in canonical `YYYY-MM-DD` form or a blank advisory or package, or a second exception for the same advisory and package | `npm_audit.py` prints each advisory and exception failure and exits 1; a malformed file, report or exception (bad date, blank field, duplicate) stops it at once with an error; the browser scenarios after it do not run |
+| An npm advisory (any severity, dev dependencies included) that `web/audit-exceptions.json` does not accept for its package, an exception without a reason, past its expiry date or no longer reported, a malformed file or report, an exception with a date not in canonical `YYYY-MM-DD` form or a blank advisory or package, or a second exception for the same advisory and package | `npm_audit.py` prints each advisory and exception failure and exits 1; a malformed file, report or exception (bad date, blank field, duplicate) stops it at once with an error |
 | An image has a HIGH or CRITICAL finding, fixed or not, that `deploy/image-scan-exceptions.json` does not accept for exactly that service, id and package until the end date (UTC day) | `check_image_scans.py` prints every unaccepted finding and exits "Image scan gate failed: N high or critical findings and M exception problems."; CI `deployment`, Release `scan` or the rescan fails |
 | Exception without a reason, expired, no longer reported, malformed, duplicated or the file missing | Same gate, "Image scan gate failed: ..." |
 | A finding whose `VulnerabilityID` or `PkgName` is not text | The gate fails with "Image scan gate failed: `<service>`: `<field>` of a finding is not text." |
@@ -85,10 +85,10 @@ No database table is read or written. Artifacts:
 - Image scan exceptions exist only as entries of `deploy/image-scan-exceptions.json` (`service`, `vulnerability`, `package`, `reason`, `expires`), which `check_image_scans.py` reads from the `deploy/` tree mounted beside it; Trivy keeps `--ignore-unfixed=false` and `--ignorefile /dev/null`, and no `.trivyignore` is tracked. Every accepted finding is printed with its end date and each service line reads `HIGH/CRITICAL=N, accepted=N`. Trivy itself never sets a failing exit code; the Python checker is the gate, and it trusts Trivy's `--severity` filter. npm advisories follow the same discipline in `web/audit-exceptions.json`.
 - A scan only counts for the image it names: `scan-images.sh` scans each image by the id of the image the release built (`docker image inspect`), pulls nothing, and the checker compares `Metadata.ImageID` with the recorded id. CI and Release scan the archives they built or downloaded; the rescan pulls the deployed tags itself before the script runs.
 - Results depend on today's advisory databases, so an unchanged SHA can turn red. Release re-runs only the image scans: a Python or npm advisory published after the green CI run does not stop the release, and the daily rescan reports image advisories published after a deploy.
-- CodeQL runs once per ref (`concurrency` group `codeql-<ref>`): a newer run cancels an older one except on `main`, where runs queue. Its findings live in GitHub code scanning only; whether they block a merge is a repository setting.
+- CodeQL skips drafts and cancels analysis when a pull request is converted to draft. It runs once per ref (`concurrency` group `codeql-<ref>`): a newer run cancels an older one except on `main`, where runs queue. Its findings live in GitHub code scanning only; whether they block a merge is a repository setting.
 - Release authorizes by the display name `CI result` (and names a few other CI jobs). Renaming a job in `ci.yml` breaks authorization until `deploy/release_authorization.py` is changed.
 - Trivy is pinned once, as an image digest in `deploy/scan-images.sh`; `tests/test_version_pins.py` checks every location of each pinned version, image digest and action commit. No Dependabot entry covers shell scripts.
-- Sonar analyses `src`, `scripts`, `deploy`, `infra`, both Dockerfiles, `.agents/hooks.py`, `.github`, `web/src` and `web/testing`. Coverage comes from the Linux jobs, including browser coverage for `web/src` and the console JavaScript under `src`. The scanner's coverage exclusions include `scripts`, `.agents/hooks.py`, `.github` and `web/testing`.
+- Sonar analyses `src`, `scripts`, `deploy`, `infra`, both Dockerfiles, `.agents/hooks.py`, `.github`, `web/src` and `web/testing`. Coverage comes from the full reports of the two closing jobs, including browser coverage for `web/src` and the console JavaScript under `src`. The scanner's coverage exclusions include `scripts`, `.agents/hooks.py`, `.github` and `web/testing`.
 
 ## Tests
 

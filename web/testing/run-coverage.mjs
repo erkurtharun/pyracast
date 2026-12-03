@@ -1,11 +1,12 @@
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { rmSync } from "node:fs";
+import { existsSync, rmSync } from "node:fs";
 import path from "node:path";
 import {
     coverageLockPort,
     coverageRunVariable,
 } from "../tests/support/server.ts";
+import { shardNumbers } from "./coverage-shard.ts";
 import { holdCoverageLock } from "./coverage-lock.mjs";
 
 const webDir = path.resolve(import.meta.dirname, "..");
@@ -13,6 +14,7 @@ const outputDir = path.join(webDir, "coverage");
 if (path.dirname(outputDir) !== webDir)
     throw new Error("Invalid coverage directory");
 const args = process.argv.slice(2);
+const playwright = "node_modules/@playwright/test/cli.js";
 
 function run(script, scriptArgs, env) {
     return new Promise((resolve, reject) => {
@@ -26,10 +28,20 @@ function run(script, scriptArgs, env) {
     });
 }
 
+const shardArgs = args.filter((arg) => /^--shard($|=)/.test(arg));
+const shardArg = shardArgs[0];
+const shard = shardArg?.includes("=")
+    ? shardArg.slice("--shard=".length)
+    : shardArg === "--shard"
+      ? args[args.indexOf(shardArg) + 1]
+      : undefined;
 if (args.some((arg) => /^--ui($|=|-)/.test(arg))) {
     console.error(
         "The coverage run refuses Playwright UI mode: it collects the server's coverage and reports once, after the whole run.",
     );
+    process.exitCode = 2;
+} else if (shardArgs.length > 1 || (shardArg && !shard)) {
+    console.error("Supply one coverage shard as --shard=INDEX/COUNT");
     process.exitCode = 2;
 } else if (!(await holdCoverageLock(coverageLockPort))) {
     console.error(
@@ -44,13 +56,17 @@ if (args.some((arg) => /^--ui($|=|-)/.test(arg))) {
         [coverageRunVariable]: randomUUID(),
     };
     delete env.NODE_V8_COVERAGE;
+    delete env.PLAYWRIGHT_COVERAGE_PART;
+    if (shard !== undefined) {
+        shardNumbers(shard);
+        env.PLAYWRIGHT_COVERAGE_PART = shard;
+    }
     rmSync(outputDir, { recursive: true, force: true });
     const built = await run("node_modules/next/dist/bin/next", ["build"], env);
+    const tested = built || (await run(playwright, ["test", ...args], env));
+    const evidence = shard ? "part.json" : "verified";
+    if (!tested && !existsSync(path.join(outputDir, evidence)))
+        console.error("The coverage reporter did not verify the run.");
     process.exitCode =
-        built ||
-        (await run(
-            "node_modules/@playwright/test/cli.js",
-            ["test", ...args],
-            env,
-        ));
+        tested || (existsSync(path.join(outputDir, evidence)) ? 0 : 1);
 }

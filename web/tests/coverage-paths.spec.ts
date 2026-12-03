@@ -45,7 +45,9 @@ import {
     serverOutput,
 } from "../testing/coverage-options";
 import { coverageFigures } from "../testing/coverage-floor";
-import CoverageReporter, { scriptRecords } from "../testing/coverage-reporter";
+import CoverageReporter from "../testing/coverage-reporter";
+import { baselineRecords, scriptRecords } from "../testing/merge-coverage";
+import type { FullConfig, Suite } from "@playwright/test/reporter";
 import {
     ingestServerSnapshot,
     runSnapshot,
@@ -1117,6 +1119,71 @@ test("the report adds each side's mapped execution and keeps the baseline for wh
     });
 });
 
+const coverageIdentity = { sha: "a".repeat(40), runId: "711" };
+
+test("a test part records coverage below the floor without judging it", async () => {
+    await inCheckout(
+        {
+            ...authored,
+            "coverage-floor.json": '{"lines":100,"branches":0,"functions":0}',
+        },
+        async (web) => {
+            await ingestServerSnapshot(serverBuild(web));
+            await addBrowserCoverage([sharedScript()]);
+            const part = { ...coverageIdentity, index: 1, count: 3 };
+            const reporter = new CoverageReporter({ part });
+            reporter.onBegin(
+                {} as FullConfig,
+                {
+                    allTests: () => [
+                        {
+                            id: "test-id",
+                            results: [{ status: "passed" }],
+                            outcome: () => "expected",
+                        },
+                    ],
+                } as unknown as Suite,
+            );
+            await quietly(() => reporter.onEnd());
+            const evidence = JSON.parse(
+                readFileSync("coverage/part.json", "utf8"),
+            );
+            expect(evidence.identity).toEqual(part);
+            expect(evidence.results).toEqual([
+                { id: "test-id", outcome: "expected" },
+            ]);
+            expect(
+                Object.keys(evidence.browser["web/src/lib/shared.ts"])[0],
+            ).toMatch(/^1\//);
+            expect(Object.keys(evidence.server).length).toBeGreaterThan(0);
+            expect(Object.keys(evidence.baseline)).toContain(
+                "web/src/lib/unmapped.ts",
+            );
+            expect(existsSync("coverage/lcov.info")).toBe(false);
+        },
+    );
+});
+
+for (const idle of ["browser", "Next server"] as const) {
+    test(`a test part refuses to publish when the ${idle} is idle`, async () => {
+        await inCheckout(authored, async (web) => {
+            if (idle === "browser")
+                await ingestServerSnapshot(serverBuild(web));
+            else {
+                serverBuild(web);
+                await addBrowserCoverage([sharedScript()]);
+            }
+            const part = { ...coverageIdentity, index: 1, count: 2 };
+            await expect(
+                new CoverageReporter({ part }).onEnd(),
+            ).rejects.toThrow(
+                `No mapped execution of an authored source in the coverage of: ${idle}`,
+            );
+            expect(existsSync("coverage/part.json")).toBe(false);
+        });
+    });
+}
+
 const consolePath = "src/pyracast/regions/static/pyracast";
 const sampleKey = `${consolePath}/admin-sample.js`;
 const sampleText = "globalThis.sample = 1;\n";
@@ -1632,6 +1699,33 @@ test("only a script's last line is its map directive, so a directive-shaped line
             expect(lineHits(only(records["web/src/lib/go.ts"]))).toEqual({
                 1: 2,
             });
+        },
+    );
+});
+
+test("baseline entries require an output file from the converter", async () => {
+    await inCheckout(
+        { "src/idle.ts": "export const idle = 1;\n" },
+        async () => {
+            for (const side of ["static", "server"])
+                mkdirSync(path.join(distDir(), side), { recursive: true });
+            const generate = CoverageReport.prototype.generate;
+            CoverageReport.prototype.generate = async function (
+                this: CoverageReport,
+            ) {
+                const result = await generate.call(this);
+                rmSync("coverage/baseline/coverage-final.json");
+                return result;
+            };
+            try {
+                await expect(
+                    baselineRecords(["web/src/idle.ts"]),
+                ).rejects.toThrow(
+                    "Baseline coverage converter did not write coverage-final.json",
+                );
+            } finally {
+                CoverageReport.prototype.generate = generate;
+            }
         },
     );
 });
@@ -2305,9 +2399,19 @@ const testing = path.resolve("testing");
 const lockModule = path.join(testing, "coverage-lock.mjs");
 const serverSettings = pathToFileURL(path.resolve("tests/support/server.ts"));
 
-function wrapperRun(web: string, args: string[], lockPort: number) {
+function wrapperRun(
+    web: string,
+    args: string[],
+    lockPort: number,
+    entry = "run-coverage.mjs",
+) {
     mkdirSync(path.join(web, "testing"), { recursive: true });
-    for (const script of ["run-coverage.mjs", "coverage-lock.mjs"])
+    for (const script of [
+        "run-coverage.mjs",
+        "coverage-lock.mjs",
+        "coverage-shard.ts",
+        "combine-parts.mjs",
+    ])
         copyFileSync(
             path.join(testing, script),
             path.join(web, "testing", script),
@@ -2323,7 +2427,7 @@ function wrapperRun(web: string, args: string[], lockPort: number) {
     }
     const result = spawnSync(
         process.execPath,
-        [path.join(web, "testing", "run-coverage.mjs"), ...args],
+        [path.join(web, "testing", entry), ...args],
         { encoding: "utf8" },
     );
     const kept = ["coverage", ".next-coverage"].every((directory) =>
@@ -2359,6 +2463,17 @@ test("the coverage wrapper refuses to run while its port is held and leaves no l
                 `Port ${port} on 127.0.0.1 is taken: another coverage run on this machine holds it`,
             );
             expect(refused.kept).toBe(true);
+            const combine = wrapperRun(
+                web,
+                ["parts"],
+                port,
+                "combine-parts.mjs",
+            );
+            expect(combine.status).toBe(1);
+            expect(combine.stderr).toContain(
+                `Another coverage process holds port ${port}`,
+            );
+            expect(combine.kept).toBe(true);
         } finally {
             await closed(holder);
         }

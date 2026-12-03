@@ -5,6 +5,7 @@ import shutil
 import subprocess
 from collections.abc import Sequence
 from pathlib import Path
+from unittest.mock import Mock
 
 import psutil
 import pytest
@@ -123,7 +124,8 @@ def test_gate_runs_every_static_ci_command(monkeypatch: pytest.MonkeyPatch) -> N
     assert ci_django == {"check"}
     assert ci_django <= {django_command(command) for command in commands}
     assert ci_scripts == {"scripts/generate_api_schema.py --check"}
-    assert ci_scripts <= {" ".join(command[1:]) for command in commands}
+    assert f"{prefix}python scripts/check.py --shard" in workflow
+    assert ["scripts/generate_api_schema.py", "--check"] in [command[1:] for command in commands]
     assert ["npm", "--prefix", "web", "run", "check:static"] in commands
     for script in ("check", "check:coverage"):
         assert package["scripts"][script].startswith("npm run check:static && ")
@@ -303,3 +305,126 @@ def test_gate_fails_when_web_dependencies_exist_without_npm(
 
     assert commands == []
     assert "npm is missing" in capsys.readouterr().err
+
+
+def test_changed_coverage_requires_a_test_selection(capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit) as stopped:
+        check.main(["--changed-coverage"])
+
+    assert stopped.value.code == 2
+    assert "--changed-coverage requires pytest arguments after --" in capsys.readouterr().err
+
+
+def test_changed_coverage_refuses_a_git_option_as_a_base(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    command = Mock(side_effect=ValueError("Unexpected subprocess call"))
+    monkeypatch.setattr(check, "run_command", command)
+
+    result = check.main(
+        ["--changed-coverage", "--base=--output=x", "--", "-n", "0", "tests/test_quality_gate.py"]
+    )
+
+    assert result == 2
+    assert "The base must be a Git ref" in capsys.readouterr().err
+    command.assert_not_called()
+
+
+def git_for_coverage(root: Path, *args: str) -> None:
+    result = check.run_command(
+        ["git", "-c", "user.name=Coverage", "-c", "user.email=coverage@example.invalid", *args],
+        root,
+        os.environ.copy(),
+        capture=True,
+    )
+    assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.parametrize(
+    "case", ["unexecuted", "no changes", "explicit base", "Git failure", "line-only coverage"]
+)
+def test_changed_coverage_checks_the_actual_diff_and_coverage_data(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+    case: str,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(check, "__file__", str(tmp_path / "scripts/check.py"))
+    monkeypatch.setenv("PYTEST_DISABLE_PLUGIN_AUTOLOAD", "1")
+    monkeypatch.delenv("PYTEST_ADDOPTS", raising=False)
+    for name in tuple(os.environ):
+        if name.startswith(("COV_CORE_", "COVERAGE_")):
+            monkeypatch.delenv(name)
+    (tmp_path / "scripts").mkdir()
+    (tmp_path / "scripts/translations.py").write_text("", encoding="utf-8")
+    (tmp_path / "src/namespace").mkdir(parents=True)
+    (tmp_path / "src/namespace/executed.py").write_text("value = 1\n", encoding="utf-8")
+    (tmp_path / "test_sample.py").write_text(
+        "from pathlib import Path\nfrom runpy import run_path\ndef test_sample():\n"
+        "    source = Path(__file__).parent / 'src/namespace/executed.py'\n"
+        "    assert run_path(str(source))['value'] in {1, 20}\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "pyproject.toml").write_text(
+        "[tool.pytest]\n"
+        'addopts = ["-p", "xdist.plugin", "-p", "pytest_cov", "--cov", "--cov-report=xml"]\n'
+        '[tool.coverage.run]\nbranch = true\nrelative_files = true\nsource = ["src"]\n'
+        "[tool.coverage.report]\nfail_under = 100\n",
+        encoding="utf-8",
+    )
+    git_for_coverage(tmp_path, "init")
+    git_for_coverage(tmp_path, "add", ".")
+    git_for_coverage(tmp_path, "commit", "-m", "Add coverage sample")
+    git_for_coverage(tmp_path, "branch", "sample-base")
+    if case != "Git failure":
+        git_for_coverage(tmp_path, "update-ref", "refs/remotes/origin/main", "HEAD")
+    if case in {"unexecuted", "explicit base"}:
+        (tmp_path / "src/namespace/executed.py").write_text("value = 20\n", encoding="utf-8")
+    if case == "unexecuted":
+        (tmp_path / "src/namespace/unexecuted.py").write_text("value = 2\n", encoding="utf-8")
+    if case == "explicit base":
+        git_for_coverage(tmp_path, "update-ref", "-d", "refs/remotes/origin/main")
+    base = ["--base", "sample-base"] if case == "explicit base" else []
+    coverage_args = []
+    if case == "line-only coverage":
+        (tmp_path / "src/namespace/executed.py").write_text(
+            "def sample(enabled):\n    value = 1\n    if enabled:\n"
+            "        value = 20\n    return value\n\nvalue = sample(True)\n",
+            encoding="utf-8",
+        )
+        (tmp_path / "line-only.ini").write_text(
+            "[run]\nbranch = false\nrelative_files = true\nsource = src\n",
+            encoding="utf-8",
+        )
+        coverage_args = ["--cov-config=line-only.ini"]
+
+    result = check.main(
+        ["--changed-coverage", *base, "--", "-n", "0", *coverage_args, "test_sample.py"]
+    )
+    captured = capfd.readouterr()
+    assert not (tmp_path / "coverage.xml").exists()
+    if case == "unexecuted":
+        assert result == 1
+        assert "unexecuted.py: 0%" in captured.out
+        assert re.search(r"^TOTAL\s+2\s+1\s+0\s+0\s+50%", captured.out, re.M)
+    elif case == "Git failure":
+        assert result == 2
+        assert "Could not determine changed Python files" in captured.err
+    elif case == "line-only coverage":
+        assert result != 0, captured.out + captured.err
+        assert "Changed coverage requires branch coverage data" in captured.err
+    else:
+        assert result == 0, captured.out + captured.err
+        expected = "No changed Python files" if case == "no changes" else "100%"
+        assert expected in captured.out
+        assert "pytest-xdist workers:" in captured.out
+
+
+def test_changed_coverage_refuses_a_nonexistent_test_selection(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    with pytest.raises(SystemExit) as stopped:
+        check.main(["--changed-coverage", "--", "-n", "0", "tests/nonexistent.py"])
+    assert stopped.value.code == 2
+    assert "naming a test path" in capsys.readouterr().err

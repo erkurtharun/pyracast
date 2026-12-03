@@ -46,6 +46,7 @@ TOOLING = frozenset(
         "test_deployment_watchdog",
         "test_dev_dependencies",
         "test_dev_launcher",
+        "test_same_tree",
         "test_edge_gate",
         "test_er_diagram",
         "test_forecast_method_reference_script",

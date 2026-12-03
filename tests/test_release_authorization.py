@@ -1,7 +1,9 @@
 import json
 import os
+import runpy
 import shutil
 import subprocess
+import sys
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -45,7 +47,9 @@ GIT = shutil.which("git")
 IMAGE_JOB = "Deployment configuration and containers"
 FIRST_ATTEMPT_STARTED = "2026-11-21T04:10:00Z"
 UNBOUND_IMAGES = "Deployment configuration and containers job of that attempt"
-SUITES = ("Verify (ubuntu-latest)", "Web (ubuntu-latest)", "Scientific (ubuntu-latest)")
+CLOSING_JOBS = ("Python coverage", "Web coverage")
+TREE_CHECK = "Check each tree once"
+SUITES = (*CLOSING_JOBS, "Scientific (ubuntu-latest)")
 IMAGE_BUILDS = {
     1: ("2026-11-21T04:11:00Z", "2026-11-21T04:18:00Z", "2026-11-21T04:19:00Z"),
     2: ("2026-11-21T05:01:00Z", "2026-11-21T05:08:00Z", "2026-11-21T05:09:00Z"),
@@ -168,7 +172,7 @@ def test_a_run_that_is_not_successful_repository_ci_on_main_is_refused(
     "jobs",
     [
         [],
-        [{"name": "Verify (ubuntu-latest)", "conclusion": "success"}],
+        [{"name": "Python coverage", "conclusion": "success"}],
         [{"name": "CI result", "conclusion": "failure"}],
         [{"name": "CI result", "conclusion": "skipped"}],
         [
@@ -480,6 +484,7 @@ MERGED = "2026-11-21T04:52:00Z"
 PULL_REQUEST_JOBS = [
     IMAGE_JOB,
     *SUITES,
+    TREE_CHECK,
     "Web production build (ubuntu-latest)",
     "Dependency audit",
     SONAR,
@@ -594,6 +599,40 @@ def unproven(proof: object, reason: str, commit: object = None) -> None:
 
 def test_a_squash_merge_whose_pull_request_run_passed_on_the_same_tree_is_proven() -> None:
     assert merge_proof(proof_facts(), commit_of_main(), MAIN) == PROVEN
+
+
+def test_proof_accepts_passed_jobs_retained_from_an_earlier_attempt() -> None:
+    retained = pull_request_job("Retained test job", "success")
+    rerun_part = pull_request_job("Repeated test job", "success")
+    jobs = [*jobs_with(SONAR, "success"), retained, rerun_part]
+    assert merge_proof(proof_facts(tested_jobs=jobs), commit_of_main(), MAIN) == PROVEN
+
+    retained.update(started_at=PULL_RUN_CREATED, completed_at=RECORD_STARTED)
+    rerun_part.update(started_at=RECORD_STARTED, completed_at=RECORDED)
+    rerun = proof_facts(
+        tested={"run_attempt": 2, "run_started_at": RECORD_STARTED},
+        tested_jobs=jobs,
+        evidence=[evidence_artifact(), evidence_artifact(attempt=2)],
+    )
+    assert merge_proof(rerun, commit_of_main(), MAIN) == PROVEN
+    assert decide(proven_run(proof=rerun)) == authorized(proof=PROVEN)
+
+    rerun_part["conclusion"] = "failure"
+    unproven(rerun, "every job")
+
+
+@pytest.mark.parametrize("name", [*CLOSING_JOBS, TREE_CHECK])
+@pytest.mark.parametrize("defect", ["missing", "doubled", "failed"])
+def test_proof_requires_each_closing_job_once_and_passed(name: str, defect: str) -> None:
+    jobs = jobs_with(SONAR, "success")
+    job = next(job for job in jobs if job["name"] == name)
+    if defect == "missing":
+        jobs.remove(job)
+    elif defect == "doubled":
+        jobs.append(job.copy())
+    else:
+        job["conclusion"] = "failure"
+    unproven(proof_facts(tested_jobs=jobs), "every job")
 
 
 def test_the_pull_request_run_may_skip_the_first_job_of_a_push_and_sonar_while_sonar_is_off() -> (
@@ -748,7 +787,12 @@ def test_a_record_made_at_the_first_or_last_second_of_the_record_job_is_evidence
             "did not pass every job",
         ),
         (
-            proof_facts(tested_jobs=jobs_with("Web (ubuntu-latest)", "failure")),
+            proof_facts(
+                tested_jobs=[
+                    *jobs_with(SONAR, "success"),
+                    pull_request_job("Web tests (part 1)", "failure"),
+                ]
+            ),
             {},
             "did not pass every job",
         ),
@@ -763,7 +807,7 @@ def test_a_record_made_at_the_first_or_last_second_of_the_record_job_is_evidence
             "did not pass every job",
         ),
         (
-            proof_facts(tested_jobs=jobs_with("Verify (ubuntu-latest)", "skipped")),
+            proof_facts(tested_jobs=jobs_with("Python coverage", "skipped")),
             {},
             "did not pass every job",
         ),
@@ -1002,6 +1046,14 @@ def test_a_run_of_main_that_skipped_the_suites_a_pull_request_run_proved_is_rele
     assert decide(proven_run()) == authorized(proof=PROVEN)
 
 
+@pytest.mark.parametrize("extra", CLOSING_JOBS)
+def test_a_skipped_coverage_job_must_appear_once_in_the_jobs_api(extra: str) -> None:
+    jobs = [*skipped_suites(), pull_request_job(extra, "skipped")]
+
+    with pytest.raises(RefusedError, match="did not end each of"):
+        decide(proven_run(jobs=jobs))
+
+
 def test_a_manually_dispatched_ci_run_must_run_every_suite() -> None:
     with pytest.raises(RefusedError, match="Only a push to main may skip"):
         decide(proven_run(run_changes={"event": "workflow_dispatch"}))
@@ -1108,6 +1160,21 @@ def test_main_writes_the_authorized_release_for_the_next_jobs(tmp_path: Path) ->
         "ci_started_at": STARTED,
     }
     assert summary == f"Authorized main commit {MAIN} using CI run 7001.\n"
+
+
+def test_running_the_release_authorization_script_returns_the_gate_exit_code(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    script = Path(__file__).resolve().parents[1] / "deploy/release_authorization.py"
+    output = tmp_path / "output"
+    monkeypatch.setattr(sys, "argv", [str(script), "current", MAIN, MAIN])
+    monkeypatch.setenv("GITHUB_OUTPUT", str(output))
+
+    with pytest.raises(SystemExit) as finished:
+        runpy.run_path(str(script), run_name="__main__")
+
+    assert finished.value.code == 0
+    assert output.read_text(encoding="utf-8") == "current=true\n"
 
 
 def test_main_ends_a_superseded_run_as_a_skip(tmp_path: Path) -> None:
@@ -1310,8 +1377,8 @@ def test_the_first_job_of_a_push_proves_a_commit_git_reads(
 
     assert (status, outputs) == (0, {"proven": "true"})
     assert summary == (
-        "CI run 6001 of pull request #82 passed every job on this tree; Scientific "
-        "(ubuntu-latest), Verify (ubuntu-latest), Web (ubuntu-latest) are not run again.\n"
+        "CI run 6001 of pull request #82 passed every job on this tree; Python coverage, "
+        "Scientific (ubuntu-latest), Web coverage are not run again.\n"
     )
 
 

@@ -305,15 +305,20 @@ export function combineCoverage(sides: Sides): {
     const coverage = Object.fromEntries(
         sides.sources.toSorted(byCodeUnit).map((name) => {
             const records = recordsOf(sides, name);
-            return [
-                name,
-                {
-                    path: name,
-                    ...statementTables(records.flatMap(statementsOf)),
-                    ...tables(records, statistics),
-                },
-            ];
+            return [name, mergeFile(name, records, statistics)];
         }),
     );
     return { coverage, statistics };
+}
+
+function mergeFile(
+    name: string,
+    records: FileCoverage[],
+    statistics: UnionStatistics,
+): FileCoverage {
+    return {
+        path: name,
+        ...statementTables(records.flatMap(statementsOf)),
+        ...tables(records, statistics),
+    };
 }

@@ -466,8 +466,10 @@ WORKFLOW_FILES = frozenset(
 )
 JOBS_THAT_NEED_EVERY_PATH = frozenset(
     {
-        "ci.yml verify_ubuntu",
-        "ci.yml web_ubuntu",
+        "ci.yml python_part",
+        "ci.yml python_coverage",
+        "ci.yml web_part",
+        "ci.yml web_coverage",
         "ci.yml web_production",
         "ci.yml scientific",
         "ci.yml audit",
@@ -495,14 +497,14 @@ def _is_checkout(step: dict[str, Any]) -> bool:
     return str(step.get("uses", "")).lower().startswith("actions/checkout@")
 
 
-def _is_reduced_checkout(step: dict[str, Any]) -> bool:
+def _is_reduced_checkout(step: dict[str, Any], patterns: list[str]) -> bool:
     options = step.get("with", {})
     return (
         _is_checkout(step)
         and "if" not in step
         and "continue-on-error" not in step
         and options.get("sparse-checkout-cone-mode") is False
-        and str(options.get("sparse-checkout", "")).splitlines() == _derived_patterns()
+        and str(options.get("sparse-checkout", "")).splitlines() == patterns
     )
 
 
@@ -510,12 +512,17 @@ def _calls_another_workflow(job: dict[str, Any]) -> bool:
     return "uses" in job
 
 
-def _checks_out_without_the_unshipped_paths(job: dict[str, Any]) -> bool:
+def _checks_out_without_the_unshipped_paths(
+    job: dict[str, Any], required_patterns: list[str] | None = None
+) -> bool:
     checkouts = [step for step in job.get("steps", []) if _is_checkout(step)]
+    if required_patterns is not None and not checkouts:
+        return False
+    patterns = _derived_patterns() if required_patterns is None else required_patterns
     return (
         not _calls_another_workflow(job)
         and len(checkouts) <= 1
-        and all(_is_reduced_checkout(step) for step in checkouts)
+        and all(_is_reduced_checkout(step, patterns) for step in checkouts)
     )
 
 
@@ -537,7 +544,10 @@ def _jobs_with_an_unreduced_checkout(
     return [
         name
         for name, job in _jobs(directory).items()
-        if name not in needing_every_path and not _checks_out_without_the_unshipped_paths(job)
+        if name not in needing_every_path
+        and not _checks_out_without_the_unshipped_paths(
+            job, ["/scripts/same_tree.py"] if name == "ci.yml same_tree" else None
+        )
     ]
 
 

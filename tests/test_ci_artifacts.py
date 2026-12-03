@@ -8,7 +8,12 @@ from tests.support.workflows import WORKFLOWS, ci_jobs, release_jobs, step, work
 SONAR = WORKFLOWS.parents[1] / "sonar-project.properties"
 UPLOAD = "actions/upload-artifact@"
 DOWNLOAD = "actions/download-artifact@"
-REPORTS = ("pytest-results-", "playwright-results-", "playwright-production-results-")
+REPORTS = (
+    "test-results",
+    "test-durations",
+    "playwright-results-",
+    "playwright-production-results-",
+)
 GUARD = "Require the artifacts the producing jobs uploaded"
 NEEDS_OUTPUT = re.compile(r"\$\{\{ needs\.(?P<job>[\w-]+)\.outputs\.(?P<key>[\w-]+) \}\}")
 ENV = re.compile(r"\$\{\{ env\.(?P<name>\w+) \}\}")
@@ -73,6 +78,16 @@ def test_every_uploaded_artifact_has_a_consumer_or_is_a_report() -> None:
             assert (source, identifier) == ("ci.yml", "deployment")
         elif name.startswith("pr-tested-"):
             assert (source, identifier) == ("ci.yml", "pr_tested")
+        elif name.startswith("ci-tree-"):
+            assert (source, identifier) == ("ci.yml", "same_tree")
+            assert "listArtifactsForRepo" in str(ci_jobs()[identifier]["steps"])
+        elif name.startswith(("python-part-", "web-part-")):
+            suite = name.split("-")[0]
+            assert (source, identifier) == ("ci.yml", f"{suite}_part")
+            assert any(
+                step["with"].get("pattern") == f"{suite}-part-*"
+                for step in downloads(ci_jobs()[f"{suite}_coverage"])
+            )
         else:
             outputs = workflow(source)["jobs"][identifier].get("outputs", {})
             keys = {
@@ -88,10 +103,22 @@ def test_every_ci_download_reads_the_artifact_ids_its_producers_uploaded() -> No
     jobs = ci_jobs()
     consumers = {identifier: job for identifier, job in jobs.items() if downloads(job)}
 
-    assert set(consumers) == {"sonar"}
+    assert set(consumers) == {"sonar", "python_coverage", "web_coverage"}
     for identifier, job in consumers.items():
         for download in downloads(job):
             options = download["with"]
+            if "pattern" in options:
+                assert set(options) == {
+                    "pattern",
+                    "path",
+                    "github-token",
+                    "run-id",
+                    "digest-mismatch",
+                }
+                assert options["github-token"] == "${{ github.token }}"
+                assert options["run-id"] == "${{ github.run_id }}"
+                assert options["digest-mismatch"] == "error"
+                continue
             assert set(options) - {"path"} == {
                 "artifact-ids",
                 "github-token",
@@ -141,6 +168,32 @@ def test_no_consumer_derives_an_artifact_from_the_run_attempt() -> None:
     for identifier, job in ci_jobs().items():
         if downloads(job):
             assert "github.run_attempt" not in str(job), identifier
+
+
+def test_only_the_closing_jobs_read_numbered_evidence_uploaded_by_successful_parts() -> None:
+    jobs = ci_jobs()
+    patterns = {}
+    for name, job in jobs.items():
+        for download in downloads(job):
+            if pattern := download["with"].get("pattern"):
+                assert name not in patterns
+                patterns[name] = pattern
+                assert not download["with"].get("merge-multiple")
+                assert download["with"]["digest-mismatch"] == "error"
+    assert patterns == {"python_coverage": "python-part-*", "web_coverage": "web-part-*"}
+
+    for suite in ("python", "web"):
+        job = jobs[f"{suite}_part"]
+        (evidence,) = [
+            candidate
+            for candidate in job["steps"]
+            if uses(candidate, UPLOAD) and candidate["with"]["name"].startswith(f"{suite}-part-")
+        ]
+        assert evidence.get("if", "success()") in {"success()", "${{ success() }}"}
+        assert evidence["with"]["name"] == f"{suite}-part-${{{{ matrix.part }}}}"
+        assert evidence["with"]["if-no-files-found"] == "error"
+        assert evidence["with"]["overwrite"] is True
+        assert evidence["with"]["retention-days"] == 1
 
 
 def test_the_release_reads_the_attempt_from_the_image_artifact_name_ci_uploads() -> None:

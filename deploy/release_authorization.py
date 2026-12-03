@@ -19,10 +19,15 @@ SONAR_JOB = "Sonar quality gate"
 STOP_JOB = "Stop the pull request run"
 # A run of main skips these jobs when the merged pull request's run passed them on its tree.
 PROVEN_JOBS = frozenset(
-    {"Verify (ubuntu-latest)", "Web (ubuntu-latest)", "Scientific (ubuntu-latest)"}
+    {
+        "Python coverage",
+        "Web coverage",
+        "Scientific (ubuntu-latest)",
+    }
 )
 PR_REQUIRED_JOBS = PROVEN_JOBS | {
     IMAGE_JOB,
+    "Check each tree once",
     "Web production build (ubuntu-latest)",
     "Dependency audit",
     SONAR_JOB,
@@ -211,9 +216,8 @@ def _proof_of_skipped_jobs(
     if all(found == ["success"] for found in conclusions):
         return None
     if not all(found in (["success"], ["skipped"]) for found in conclusions):
-        raise RefusedError(
-            f"CI run {run['id']} did not end each of {', '.join(sorted(PROVEN_JOBS))} once"
-        )
+        suites = ", ".join(sorted(PROVEN_JOBS))
+        raise RefusedError(f"CI run {run['id']} did not end each of {suites} once")
     if run["event"] != "push":
         raise RefusedError(f"Only a push to main may skip suites in CI run {run['id']}")
     try:
