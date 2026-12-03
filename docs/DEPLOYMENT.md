@@ -91,7 +91,7 @@ docker build --target lockfiles --output type=local,dest=deploy/gateway deploy/g
 
 CI and Release scan all five images; a HIGH or CRITICAL finding blocks deployment unless a
 reviewed, dated entry of `deploy/image-scan-exceptions.json` accepts it for that package and
-service. `deploy/postgres/Dockerfile` runs PostgreSQL 18.7 on Alpine (musl): never mount an
+service. `deploy/postgres/Dockerfile` runs PostgreSQL 19.0 on Alpine (musl): never mount an
 existing Debian data directory into it; move data with a tested dump and restore.
 
 Artifact Registry cleanup deletes versions older than 30 days, keeps the 20 newest of each
