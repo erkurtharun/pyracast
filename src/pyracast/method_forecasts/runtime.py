@@ -563,7 +563,7 @@ def _remember_misses(job: MethodSlotJob, runs: tuple[RunCheck, ...]) -> tuple[Ru
         MethodCheck.objects.filter(job=job).order_by("check_at").values_list("runs", flat=True)
     )
     previous = {
-        (item["member"], item["day"]): RunOutcome(item["outcome"])
+        (item["member"], item["run"], item["day"]): RunOutcome(item["outcome"])
         for records in history
         for item in records
     }
@@ -577,7 +577,7 @@ def _remember_misses(job: MethodSlotJob, runs: tuple[RunCheck, ...]) -> tuple[Ru
     remembered = []
     for run in runs:
         if run.outcome == RunOutcome.PARTIAL:
-            outcome = previous.get((run.member.value, run.day.isoformat()))
+            outcome = previous.get((run.member.value, run.run.isoformat(), run.day.isoformat()))
             if outcome is not None and outcome in misses:
                 run = replace(run, outcome=outcome)
             elif run.version is None:

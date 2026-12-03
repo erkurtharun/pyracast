@@ -26,6 +26,10 @@ at the slot. The calculation uses only readings through D−2 for a target day D
 The forecast method passes finite negative irradiance values as supplied to the plant chain,
 which floors diffuse light and power at zero.
 
+For the day after tomorrow, the [morning update](flows/method-issues.md) can fill a missing
+ICON 00:00 UTC input from the previous day's 18:00 UTC run. That target uses ICON's usual
+level fitted on the 00:00 UTC history.
+
 ## Input refusals
 
 The entry point raises `ValueError` before calculating solar positions or power if any of these apply.
