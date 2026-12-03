@@ -22,8 +22,8 @@ const labels = {
         suffix: "comparison",
         mode: "automatic",
         closest: "Closest to actual of recent forecasts",
-        csv: "CSV options",
-        custom: "Custom range",
+        export: "Download",
+        range: "Date range",
     },
     tr: {
         time: "Tahmin saati",
@@ -35,8 +35,8 @@ const labels = {
         suffix: "karsilastirma",
         mode: "otomatik",
         closest: "Son tahminlerden gerçeğe en yakın",
-        csv: "CSV seçenekleri",
-        custom: "Özel aralık",
+        export: "İndir",
+        range: "Tarih aralığı",
     },
 };
 
@@ -146,12 +146,13 @@ for (const language of ["en", "tr"] as const) {
             });
             await page.goto(address + range);
             const select = page.getByLabel(words.time);
+            const rangeSelect = page.getByLabel(words.range, { exact: true });
+            const start = page.getByLabel(words.start, { exact: true });
             const download = page.getByRole("button", { name: words.download });
             const fileName = async () => {
-                const csv = page
-                    .locator("summary")
-                    .getByText(words.csv, { exact: true });
-                if (!(await download.isVisible())) await csv.click();
+                await page
+                    .getByRole("button", { name: words.export, exact: true })
+                    .click();
                 const file = page.waitForEvent("download");
                 await download.click();
                 return (await file).suggestedFilename();
@@ -164,9 +165,11 @@ for (const language of ["en", "tr"] as const) {
             expect(await fileName()).toContain(
                 `-${words.mode}-${words.suffix}.csv`,
             );
-            await page
-                .getByLabel(words.start, { exact: true })
-                .fill("2026-11-09");
+            await expect(rangeSelect).toHaveValue("applied_custom");
+            await expect(start).toBeHidden();
+            await rangeSelect.selectOption("custom_range");
+            await expect(start).toHaveValue("2026-11-10");
+            await start.fill("2026-11-09");
             expect(params().get("start")).toBe("2026-11-10");
             await select.focus();
             let earlierRefusal;
@@ -248,15 +251,13 @@ for (const language of ["en", "tr"] as const) {
             await select.focus();
             await select.press("Home");
             await expect(select).toHaveCount(0);
-            await expect(
-                page.getByRole("button", { name: words.custom, exact: true }),
-            ).toBeFocused();
+            await expect(rangeSelect).toBeFocused();
             refuse = true;
             await page.goto(address + range + chosen);
             await expect.poll(() => params().has("time")).toBe(false);
             await expect(select).toHaveCount(0);
             await expect(
-                page.locator("summary").getByText(words.csv, { exact: true }),
+                page.getByRole("button", { name: words.export, exact: true }),
             ).toBeVisible();
         });
     }
@@ -289,6 +290,9 @@ test("invalid drafts stay in the form and a refused address restores the default
     await expect(table).toBeVisible();
     const displayed = await table.textContent();
     const initial = page.url();
+    const rangeSelect = page.getByLabel("Date range", { exact: true });
+    await expect(rangeSelect).toHaveValue("applied_custom");
+    await rangeSelect.selectOption("custom_range");
     const start = page.getByLabel("Start date", { exact: true });
     const show = page.getByRole("button", { name: "Show", exact: true });
     const end = page.getByLabel("End date", { exact: true });
@@ -320,12 +324,8 @@ test("invalid drafts stay in the form and a refused address restores the default
         address + "&date=2026-11-09&start=2026-08-13&end=2026-11-11" + chosen,
     );
     await expect(page).toHaveURL(/\?date=2026-11-09&view=comparison$/);
-    await expect(
-        page.getByRole("button", { name: "Yesterday", pressed: true }),
-    ).toBeVisible();
-    await page
-        .getByRole("button", { name: "Custom range", exact: true })
-        .click();
+    await expect(rangeSelect).toHaveValue("yesterday");
+    await rangeSelect.selectOption("custom_range");
     await expect(start).toHaveValue("2026-11-11");
     await expect(table).toBeVisible();
     expect(requests.at(-1)?.toString()).toBe("");

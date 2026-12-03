@@ -118,18 +118,18 @@ for (const [language, time] of [
             await page.goto(
                 `${plantPath}/production/?view=comparison&start=2026-11-09&end=2026-11-11&day=2026-11-10${time ? "&time=08%3A50" : ""}`,
             );
-            await page
-                .locator("summary")
-                .getByText(tr ? "CSV seçenekleri" : "CSV options", {
-                    exact: true,
-                })
-                .click();
+            const trigger = page.getByRole("button", {
+                name: tr ? "İndir" : "Download",
+                exact: true,
+            });
             async function download(label: string) {
+                await trigger.click();
                 const downloaded = page.waitForEvent("download");
                 await page
                     .getByRole("button", { name: label, exact: true })
                     .click();
                 const file = await downloaded;
+                await expect(trigger).toBeFocused();
                 const text = await readFile(await file.path(), "utf8");
                 expect(text).not.toContain("EPİAŞ");
                 return {

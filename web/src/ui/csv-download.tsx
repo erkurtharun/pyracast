@@ -30,10 +30,12 @@ function useCsvTexts(): CsvTexts {
 export function CsvDownload({
     build,
     label,
+    onDownload,
     pending = false,
 }: {
     build: () => CsvExport;
     label?: string;
+    onDownload?: () => void;
     pending?: boolean;
 }) {
     const t = useTranslations("CsvDownload");
@@ -59,6 +61,7 @@ export function CsvDownload({
                 link.click();
                 link.remove();
                 setTimeout(() => URL.revokeObjectURL(url), 1000);
+                onDownload?.();
             }}
         >
             {pending ? common("working") : (label ?? t("download_csv"))}

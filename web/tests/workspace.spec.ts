@@ -1100,13 +1100,13 @@ test("performance hides stale CSV while a selected range is loading", async ({
         }),
     });
     const exportButton = performance.getByRole("button", {
-        name: "Download Excel",
+        name: "Download",
         exact: true,
     });
     await expect(exportButton).toBeVisible();
     await page
-        .getByRole("button", { name: "Custom range", exact: true })
-        .click();
+        .getByLabel("Date range", { exact: true })
+        .selectOption("custom_range");
     await page.getByLabel("Start date").fill("2026-11-01");
     await page.getByLabel("End date").fill("2026-11-02");
     await page.getByRole("button", { name: "Show", exact: true }).click();
@@ -1120,10 +1120,7 @@ test("performance hides stale CSV while a selected range is loading", async ({
         release();
     }
     await expect(exportButton).toBeVisible();
-    await performance
-        .locator("summary")
-        .getByText("CSV options", { exact: true })
-        .click();
+    await exportButton.click();
     const download = page.waitForEvent("download");
     await performance
         .getByRole("button", { name: "Download daily CSV", exact: true })
@@ -1238,8 +1235,8 @@ test("the forecast comparison shows its metrics, days not compared and the selec
             ),
     ).toHaveCount(0);
     await page
-        .getByRole("button", { name: "Custom range", exact: true })
-        .click();
+        .getByLabel("Date range", { exact: true })
+        .selectOption("custom_range");
     await page.getByLabel("Start date").fill("2026-11-01");
     await page.getByLabel("End date").fill("2026-11-02");
     await page.getByRole("button", { name: "Show", exact: true }).click();
@@ -1254,10 +1251,7 @@ test("the forecast comparison shows its metrics, days not compared and the selec
             exact: true,
         }),
     ).toBeVisible();
-    await page
-        .locator("summary")
-        .getByText("CSV options", { exact: true })
-        .click();
+    await page.getByRole("button", { name: "Download", exact: true }).click();
     const download = page.waitForEvent("download");
     await page
         .getByRole("button", { name: "Download daily CSV", exact: true })

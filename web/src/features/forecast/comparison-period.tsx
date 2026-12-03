@@ -1,6 +1,14 @@
-import { useTranslations } from "next-intl";
-import { useId, useRef, useState, type SubmitEvent } from "react";
-import { ControlField } from "@/ui/form";
+import { useLocale, useTranslations } from "next-intl";
+import {
+    useId,
+    useMemo,
+    useRef,
+    useState,
+    type ReactNode,
+    type RefObject,
+    type SubmitEvent,
+} from "react";
+import { ControlField, Select } from "@/ui/form";
 import { shiftDay } from "./date-bounds";
 
 type Period = { start: string; end: string };
@@ -39,101 +47,122 @@ export function ComparisonPeriod({
     period,
     latest,
     onChoose,
+    picker,
+    children,
 }: {
     period: Period;
     latest: string;
     onChoose: (period: Period) => void;
+    picker: RefObject<HTMLSelectElement | null>;
+    children: ReactNode;
 }) {
     const t = useTranslations("ForecastPerformance");
+    const locale = useLocale();
+    const { start, end } = period;
     const fieldsId = useId();
     const startInput = useRef<HTMLInputElement>(null);
     const endInput = useRef<HTMLInputElement>(null);
-    const presetsRef = useRef<HTMLDivElement>(null);
     const active = presets.find(
-        ({ days }) =>
-            period.end === latest &&
-            period.start === shiftDay(latest, 1 - days),
+        ({ days }) => end === latest && start === shiftDay(latest, 1 - days),
     )?.label;
-    const key = `${period.start}/${period.end}`;
+    const customLabel = useMemo(
+        () =>
+            active === undefined
+                ? new Intl.DateTimeFormat(locale === "en" ? "en-GB" : locale, {
+                      day: "numeric",
+                      month: "short",
+                      year: "numeric",
+                      timeZone: "UTC",
+                  }).formatRange(new Date(start), new Date(end))
+                : undefined,
+        [active, end, locale, start],
+    );
+    const key = `${start}/${end}`;
     const [draft, setDraft] = useState<{
         key: string;
-        open: boolean;
         period: Period;
         problem?: Problem;
     }>();
     const editing = draft?.key === key ? draft : undefined;
-    const open = editing?.open ?? active === undefined;
     const values = editing?.period ?? period;
     const problem = editing?.problem;
+
+    function choose(next: Period) {
+        closeEditor();
+        if (next.start !== start || next.end !== end) onChoose(next);
+    }
+
+    function choosePreset(value: string) {
+        if (value === "custom_range") {
+            setDraft({ key, period });
+            return;
+        }
+        if (value === "applied_custom") {
+            closeEditor();
+            return;
+        }
+        const preset = presets.find(({ label }) => label === value);
+        if (!preset) return;
+        choose({ start: shiftDay(latest, 1 - preset.days), end: latest });
+    }
+
+    function closeEditor() {
+        setDraft(undefined);
+        picker.current?.focus();
+    }
 
     function apply(event: SubmitEvent) {
         event.preventDefault();
         const problem = rangeProblem(values, latest);
         if (problem) {
-            setDraft({ key, open: true, period: values, problem });
+            setDraft({ key, period: values, problem });
             (problem.field === "start"
                 ? startInput
                 : endInput
             ).current?.focus();
             return;
         }
-        if (
-            values.end === latest &&
-            (values.start !== period.start || values.end !== period.end)
-        ) {
-            const preset = presets.find(
-                ({ days }) => values.start === shiftDay(latest, 1 - days),
-            );
-            if (preset)
-                presetsRef.current
-                    ?.querySelector<HTMLButtonElement>(
-                        `[data-period="${preset.label}"]`,
-                    )
-                    ?.focus();
-        }
-        onChoose(values);
+        choose(values);
     }
 
     return (
-        <div className="comparison-period">
-            <div
-                aria-label={t("period")}
-                className="button-group comparison-presets"
-                ref={presetsRef}
-                role="group"
-            >
-                {presets.map(({ label, days }) => (
-                    <button
-                        key={label}
-                        type="button"
-                        data-period={label}
-                        className="button secondary"
-                        aria-pressed={active === label}
-                        onClick={() => {
-                            setDraft(undefined);
-                            onChoose({
-                                start: shiftDay(latest, 1 - days),
-                                end: latest,
-                            });
-                        }}
+        <div
+            className="comparison-period"
+            data-applied-custom={
+                !editing && active === undefined ? "" : undefined
+            }
+        >
+            <div className="comparison-filters">
+                <div className="comparison-range">
+                    <Select
+                        ref={picker}
+                        label={t("period")}
+                        value={
+                            editing
+                                ? "custom_range"
+                                : (active ?? "applied_custom")
+                        }
+                        onChange={(event) => choosePreset(event.target.value)}
                     >
-                        {t(label)}
-                    </button>
-                ))}
-                <button
-                    type="button"
-                    className="button secondary"
-                    aria-expanded={open}
-                    aria-controls={fieldsId}
-                    onClick={() =>
-                        setDraft({ key, open: !open, period: values })
-                    }
-                >
-                    {t("custom_range")}
-                </button>
+                        {presets.map(({ label }) => (
+                            <option key={label} value={label}>
+                                {t(label)}
+                            </option>
+                        ))}
+                        {customLabel && (
+                            <option value="applied_custom">
+                                {customLabel}
+                            </option>
+                        )}
+                        <option value="custom_range">
+                            {t("custom_range")}
+                        </option>
+                    </Select>
+                </div>
+                {children}
             </div>
-            <div id={fieldsId} hidden={!open}>
-                {open && (
+            <div id={fieldsId} hidden={!editing}>
+                {editing && (
                     <form
                         className="forecast-controls comparison-custom"
                         onSubmit={apply}
@@ -169,7 +198,6 @@ export function ComparisonPeriod({
                                     onChange={(event) =>
                                         setDraft({
                                             key,
-                                            open: true,
                                             period: {
                                                 ...values,
                                                 [field]: event.target.value,
@@ -179,9 +207,18 @@ export function ComparisonPeriod({
                                 />
                             </ControlField>
                         ))}
-                        <button className="button" type="submit">
-                            {t("load_performance")}
-                        </button>
+                        <div className="button-group">
+                            <button className="button" type="submit">
+                                {t("load_performance")}
+                            </button>
+                            <button
+                                className="button secondary"
+                                type="button"
+                                onClick={closeEditor}
+                            >
+                                {t("cancel_range")}
+                            </button>
+                        </div>
                         <p className="fine" id={`${fieldsId}-limit`}>
                             {t("range_limit")}
                         </p>
