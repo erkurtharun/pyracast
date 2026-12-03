@@ -33,6 +33,8 @@ class RunOutcome(StrEnum):
     PARTIAL = "partial"
     PERMANENT_GAP = "permanent_gap"
     REFUSED = "refused_400"
+    EMPTY = "empty"
+    INVALID = "invalid"
     TRANSIENT = "transient"
     BLOCKED = "skipped_retry_after"
     KEY_REFUSED = "key_refused"
@@ -40,6 +42,10 @@ class RunOutcome(StrEnum):
 
 COMPLETE = (RunOutcome.COMPLETE, RunOutcome.HELD)
 SETTLED = (*COMPLETE, RunOutcome.PERMANENT_GAP)
+SCHEMA_OUTCOMES = {
+    "provider_run_empty": RunOutcome.EMPTY,
+    "invalid_provider_schema": RunOutcome.INVALID,
+}
 
 
 class RunRecord(TypedDict):
@@ -128,7 +134,9 @@ class Fetches:
                 limit = (MAX_RETRY_AT - now) // timedelta(seconds=1)
                 self.block_requests(now + timedelta(seconds=min(error.retry_after_seconds, limit)))
                 self.blocked = True
-            return RunOutcome.REFUSED if error.status_code == 400 else RunOutcome.TRANSIENT
+            if error.status_code == 400:
+                return RunOutcome.REFUSED
+            return SCHEMA_OUTCOMES.get(error.code, RunOutcome.TRANSIENT)
         store_series(
             HistoryItem(model, "single_run", run, window), series, self.site.point, version=version
         )

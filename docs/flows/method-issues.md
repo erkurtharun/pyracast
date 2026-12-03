@@ -92,7 +92,7 @@ or writing an issue.
 | A waiting job has a slot from the old clock | The worker marks the job `stale` with `schedule_changed` before taking an attempt. |
 | No configuration at the slot, unsupported mounting or incomplete facts | All three days record `no_configuration`, `unsupported_mounting` or `facts_incomplete`. |
 | Weather data key refused (401 or 403) | Record the refusal and compute from held weather in the same delivery. The job makes no further requests or catch-ups that morning. |
-| Run refused (400), incomplete or temporarily unavailable | Record the miss and continue checking until the window closes. Use the newest complete held fallback at 05:55. A permanent gap settles the member immediately. |
+| Run refused (400), empty, incomplete, invalid or temporarily unavailable | Record the miss and continue checking until the window closes. Use the newest complete held fallback at 05:55. Empty runs count as late, invalid responses are recorded separately, and a permanent gap settles the member immediately. |
 | Provider sends Retry-After | Stop requests in the current check and skip requests in later checks before the cooldown expires. Keep the later of the stored and new deadlines. The window deadline still applies. |
 | Insufficient inputs | Reconsider the day at the next window check. Record the failure at the final window check or when a refused key closes the window. An unsuccessful or unchanged catch-up computation writes no issue. |
 | 40 s request start cutoff reached | Record each needed run skipped for time as a `transient` miss with `requested` false and compute ready days from held runs. |
