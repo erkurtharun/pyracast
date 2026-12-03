@@ -91,7 +91,6 @@ GET requires workspace membership. PUT requires a workspace administrator and a 
 
 - The saved times and switch govern provider collection. The morning forecast and its email
   use the plant's morning reference and the current location approval.
-
 - With no saved row, updates are enabled at `PYRACAST_CUTOFF_LOCAL` (16:00 by default). Saving the same enabled flag and sorted times is a no-op. A changed schedule becomes effective at the save time, so earlier slots are not backfilled.
 - Provider collection applies its quota to its clock. An administrator can save times and the automatic-update switch while approval is pending.
 - The tenant lock precedes the region lock. The PUT response uses the region and approved binding read under that lock. The collection scheduler and claim serialize with saves through the region lock. Existing running jobs keep their leases.

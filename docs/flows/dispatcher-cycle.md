@@ -126,7 +126,6 @@ flowchart TD
 - Bounds per cycle: 100 ids per queue, 100 due calibration plants and 100 requested preparations, 100 regions purged within a 200-statement budget (a region over it resumes first next cycle), 100 purge warnings, and `retention.SWEEP_BATCH` (500) rows per retention sweep, oldest first, each logged as `retention_swept rows=<kind> count=<n>`. Collection, notification and metering scheduling scan every approved region, enabled schedule and enabled connection with no batch limit.
 - Database sessions use `lock_timeout=5s` and `statement_timeout=60s`. The metering settlement lookup is an EPIAS call outside any transaction (5 s connect, 20 s read per request, 30 s body) and is not recorded in any request ledger.
 - The health check's 5-minute lag must exceed a full cycle plus the poll interval; a slow cycle marks every phase stale.
-
 - Collection postpones publication for provider slots in an unfinished morning forecast
   window. Provider slots outside that window and all slots during catch-up stay eligible.
 
