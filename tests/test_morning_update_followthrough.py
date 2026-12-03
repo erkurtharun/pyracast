@@ -461,6 +461,38 @@ def test_repeated_late_weather_is_listed_for_review_in_turkish(
     assert "Son 14 günde 3 sabah hava verisi geç geldi" in page.content.decode()
 
 
+def test_late_weather_review_names_only_late_models(monkeypatch: pytest.MonkeyPatch) -> None:
+    from pyracast.method_forecasts.models import MethodSlotJob
+
+    system, plant = neutral_plant(monkeypatch)
+    facts = enroll(system, plant, monkeypatch, at=REFERENCE - timedelta(days=4))
+    issue_yesterday(facts)
+    at = REFERENCE + timedelta(minutes=19)
+    healthy_at(system, at)
+    monkeypatch.setattr(timezone, "now", lambda: at)
+    for days in range(3):
+        reference = REFERENCE - timedelta(days=days)
+        job = MethodSlotJob.objects.create(plant=plant, slot_at=reference, available_at=reference)
+        checked = reference + timedelta(minutes=15)
+        MethodCheck.objects.create(
+            job=job,
+            check_at=checked,
+            started_at=checked,
+            finished_at=checked,
+            issued=[{"fallbacks": {"icon_global": "empty", "gfs_global": "transient"}}],
+            late_days=[reference.date().isoformat()],
+            runs=[],
+            meter_day_complete=False,
+        )
+    client, _ = verified_admin()
+    answering_broker(monkeypatch)
+
+    page = client.get("/admin/plants/", {"issue": "morning_weather_late"})
+
+    assert "Weather data late on 3 mornings in the last 14 days: icon_global" in page.content.decode()
+    assert "gfs_global" not in page.content.decode()
+
+
 @pytest.mark.parametrize(
     ("language", "missing", "late", "tag"),
     [
