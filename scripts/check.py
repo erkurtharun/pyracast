@@ -243,16 +243,17 @@ def combine_shards(artifacts: Path, floor: int, root: Path, environment: dict[st
         print(f"Invalid test shards: {error}", file=sys.stderr)
         return 2
     coverage = [sys.executable, "-m", "coverage"]
-    if result := run_stages(
-        [
-            ("coverage combine", [*coverage, "combine", "--keep", *map(str, evidence.files)]),
-            ("coverage report", [*coverage, "report", f"--fail-under={floor}"]),
-            ("coverage xml", [*coverage, "xml"]),
-        ],
-        root,
-        environment,
-    ):
-        return result
+    with tempfile.TemporaryDirectory() as temporary:
+        if result := run_stages(
+            [
+                ("coverage combine", [*coverage, "combine", "--keep", *map(str, evidence.files)]),
+                ("coverage report", [*coverage, "report", f"--fail-under={floor}"]),
+                ("coverage xml", [*coverage, "xml"]),
+            ],
+            root,
+            environment | {"COVERAGE_FILE": str(Path(temporary) / ".coverage")},
+        ):
+            return result
     first_part_extra = (
         json.loads(durations.read_text(encoding="utf-8")).get("first_part_extra", 0)
         if durations.is_file()
@@ -328,6 +329,9 @@ def changed_coverage(
         try:
             data.read()
             measured = {(root / name).resolve(): name for name in data.measured_files()}
+            if measured and not data.has_arcs():
+                print("Changed coverage requires branch coverage data.", file=sys.stderr)
+                return 1
         finally:
             data.close(force=True)
         selected = {name: measured.get((root / name).resolve()) for name in files}

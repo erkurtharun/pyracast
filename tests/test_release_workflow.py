@@ -160,6 +160,8 @@ def test_earlier_tree_lookup_only_reads_contents_and_actions_on_a_ready_pull_req
     assert "listArtifactsForRepo" in lookup
     assert "name: expected" in lookup
     assert "getWorkflowRun" in lookup
+    assert "base_ref: context.payload.pull_request?.base?.ref" in lookup
+    assert "base_ref: run.pull_requests?.[0]?.base?.ref" in lookup
 
 
 def test_earlier_tree_lookup_checks_out_only_its_script_from_the_merge_commit() -> None:

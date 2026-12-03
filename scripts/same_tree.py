@@ -10,6 +10,9 @@ def duplicate(path: Path) -> tuple[int, int] | None:
     current = facts["current"]
     if type(current["number"]) is not int or type(current["run_id"]) is not int:
         raise ValueError("Current pull request or run is missing")
+    base_ref = current.get("base_ref")
+    if not isinstance(base_ref, str) or not base_ref.strip():
+        raise ValueError("Current pull request has no base ref")
     for run in sorted(facts["runs"], key=lambda run: run["id"]):
         if type(run["id"]) is not int or not isinstance(run["status"], str):
             raise ValueError("Earlier run identity or status is missing")
@@ -22,7 +25,10 @@ def duplicate(path: Path) -> tuple[int, int] | None:
         pulls = run["pulls"]
         if not isinstance(pulls, list) or len(pulls) != 1 or type(pulls[0]) is not int:
             raise ValueError(f"Run {run['id']} has no unique pull request")
-        if pulls[0] != current["number"]:
+        earlier_base = run.get("base_ref")
+        if not isinstance(earlier_base, str) or not earlier_base.strip():
+            raise ValueError(f"Run {run['id']} has no pull request base ref")
+        if pulls[0] != current["number"] and earlier_base == base_ref:
             return pulls[0], run["id"]
     return None
 

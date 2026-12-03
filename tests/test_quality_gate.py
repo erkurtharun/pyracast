@@ -340,7 +340,9 @@ def git_for_coverage(root: Path, *args: str) -> None:
     assert result.returncode == 0, result.stderr
 
 
-@pytest.mark.parametrize("case", ["unexecuted", "no changes", "explicit base", "Git failure"])
+@pytest.mark.parametrize(
+    "case", ["unexecuted", "no changes", "explicit base", "Git failure", "line-only coverage"]
+)
 def test_changed_coverage_checks_the_actual_diff_and_coverage_data(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -384,8 +386,22 @@ def test_changed_coverage_checks_the_actual_diff_and_coverage_data(
     if case == "explicit base":
         git_for_coverage(tmp_path, "update-ref", "-d", "refs/remotes/origin/main")
     base = ["--base", "sample-base"] if case == "explicit base" else []
+    coverage_args = []
+    if case == "line-only coverage":
+        (tmp_path / "src/namespace/executed.py").write_text(
+            "def sample(enabled):\n    value = 1\n    if enabled:\n"
+            "        value = 20\n    return value\n\nvalue = sample(True)\n",
+            encoding="utf-8",
+        )
+        (tmp_path / "line-only.ini").write_text(
+            "[run]\nbranch = false\nrelative_files = true\nsource = src\n",
+            encoding="utf-8",
+        )
+        coverage_args = ["--cov-config=line-only.ini"]
 
-    result = check.main(["--changed-coverage", *base, "--", "-n", "0", "test_sample.py"])
+    result = check.main(
+        ["--changed-coverage", *base, "--", "-n", "0", *coverage_args, "test_sample.py"]
+    )
     captured = capfd.readouterr()
     assert not (tmp_path / "coverage.xml").exists()
     if case == "unexecuted":
@@ -395,6 +411,9 @@ def test_changed_coverage_checks_the_actual_diff_and_coverage_data(
     elif case == "Git failure":
         assert result == 2
         assert "Could not determine changed Python files" in captured.err
+    elif case == "line-only coverage":
+        assert result != 0, captured.out + captured.err
+        assert "Changed coverage requires branch coverage data" in captured.err
     else:
         assert result == 0, captured.out + captured.err
         expected = "No changed Python files" if case == "no changes" else "100%"

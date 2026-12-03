@@ -46,7 +46,7 @@ import {
 } from "../testing/coverage-options";
 import { coverageFigures } from "../testing/coverage-floor";
 import CoverageReporter from "../testing/coverage-reporter";
-import { scriptRecords } from "../testing/merge-coverage";
+import { baselineRecords, scriptRecords } from "../testing/merge-coverage";
 import type { FullConfig, Suite } from "@playwright/test/reporter";
 import {
     ingestServerSnapshot,
@@ -1699,6 +1699,33 @@ test("only a script's last line is its map directive, so a directive-shaped line
             expect(lineHits(only(records["web/src/lib/go.ts"]))).toEqual({
                 1: 2,
             });
+        },
+    );
+});
+
+test("baseline entries require an output file from the converter", async () => {
+    await inCheckout(
+        { "src/idle.ts": "export const idle = 1;\n" },
+        async () => {
+            for (const side of ["static", "server"])
+                mkdirSync(path.join(distDir(), side), { recursive: true });
+            const generate = CoverageReport.prototype.generate;
+            CoverageReport.prototype.generate = async function (
+                this: CoverageReport,
+            ) {
+                const result = await generate.call(this);
+                rmSync("coverage/baseline/coverage-final.json");
+                return result;
+            };
+            try {
+                await expect(
+                    baselineRecords(["web/src/idle.ts"]),
+                ).rejects.toThrow(
+                    "Baseline coverage converter did not write coverage-final.json",
+                );
+            } finally {
+                CoverageReport.prototype.generate = generate;
+            }
         },
     );
 });

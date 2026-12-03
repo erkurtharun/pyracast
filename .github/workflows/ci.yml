@@ -166,7 +166,10 @@ jobs:
         with:
           script: |
             const fs = require('node:fs');
-            const current = { number: context.issue.number, run_id: context.runId };
+            const current = {
+              number: context.issue.number, run_id: context.runId,
+              base_ref: context.payload.pull_request?.base?.ref,
+            };
             const expected = process.env.MARKER;
             const facts = { current, runs: [] };
             try {
@@ -191,6 +194,7 @@ jobs:
                 facts.runs.push({
                   id: run.id, status: run.status, conclusion: run.conclusion,
                   pulls: run.pull_requests?.map(pull => pull.number),
+                  base_ref: run.pull_requests?.[0]?.base?.ref,
                 });
               }
             } catch (error) {

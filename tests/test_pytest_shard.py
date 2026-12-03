@@ -419,11 +419,17 @@ def test_check_script_keeps_its_direct_entrypoint() -> None:
     assert "--combine-shards" in result.stdout
 
 
-@pytest.mark.parametrize("unexecuted", [False, True])
+@pytest.mark.parametrize(
+    ("unexecuted", "stale"),
+    [(False, False), (True, False), (True, True)],
+    ids=["complete", "unexecuted", "stale-sibling"],
+)
 def test_real_xdist_shards_merge_at_the_unchanged_project_floor(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
     unexecuted: bool,
+    stale: bool,
 ) -> None:
     project = Path(__file__).resolve().parents[1]
     outer_data = tmp_path / "outer.dat"
@@ -508,7 +514,28 @@ def test_real_xdist_shards_merge_at_the_unchanged_project_floor(
     assert check.main(arguments) == 2
     assert not (tmp_path / "coverage.xml").exists()
     (outputs[1] / "coverage.dat").write_bytes(full_data)
+    if stale:
+        stale_file = tmp_path / ".coverage.stale"
+        result = subprocess.run(
+            [sys.executable, "-m", "coverage", "run", "sample/unexecuted.py"],
+            cwd=tmp_path,
+            env=environment | {"COVERAGE_FILE": str(stale_file)},
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert stale_file.is_file()
+        monkeypatch.delenv("COVERAGE_FILE")
+    capfd.readouterr()
     assert check.main(arguments) == (2 if unexecuted else 0)
+    if unexecuted:
+        report = capfd.readouterr().out
+        assert "sample/unexecuted.py" in report.replace("\\", "/")
+        assert "Coverage failure:" in report
+    if stale:
+        assert (tmp_path / ".coverage.stale").is_file()
     assert (tmp_path / "coverage.xml").is_file() is not unexecuted
     assert outer_data.read_bytes() == b"outer coverage must be preserved"
 

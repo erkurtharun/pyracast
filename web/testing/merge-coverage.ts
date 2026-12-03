@@ -1,6 +1,6 @@
 import { shardNumbers } from "./coverage-shard";
 import { existsSync } from "node:fs";
-import { readFile, writeFile } from "node:fs/promises";
+import { readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import {
     CoverageReport,
@@ -23,6 +23,7 @@ import {
 import {
     baselineEntries,
     convertedText,
+    hasExecutableJavaScript,
     measuredSources,
 } from "./coverage-maps";
 import {
@@ -36,12 +37,16 @@ import {
 
 export async function scriptRecords(
     options: CoverageReportOptions,
+    missingReportMessage?: string,
 ): Promise<ScriptRecords> {
-    await new CoverageReport(options).generate();
     const file = path.join(options.outputDir!, "coverage-final.json");
-    const converted = existsSync(file)
-        ? (JSON.parse(await readFile(file, "utf8")) as CoverageMap)
-        : {};
+    if (missingReportMessage) await rm(file, { force: true });
+    await new CoverageReport(options).generate();
+    if (!existsSync(file)) {
+        if (missingReportMessage) throw new Error(missingReportMessage);
+        return {};
+    }
+    const converted = JSON.parse(await readFile(file, "utf8")) as CoverageMap;
     const records: ScriptRecords = {};
     for (const [key, coverage] of Object.entries(converted)) {
         const [source, script] = scriptRecordKey(key)!;
@@ -64,8 +69,12 @@ export async function baselineRecords(
 ): Promise<ScriptRecords> {
     const options = baselineCoverage();
     const entries = baselineEntries(sources);
-    if (entries.length) await new CoverageReport(options).add(entries);
-    return scriptRecords(options);
+    if (!entries.length) return {};
+    await new CoverageReport(options).add(entries);
+    return scriptRecords(
+        options,
+        "Baseline coverage converter did not write coverage-final.json",
+    );
 }
 
 type CoverageSides = { browser: ScriptRecords; server: ScriptRecords };
@@ -193,6 +202,22 @@ export function requireActiveSides({ browser, server }: CoverageSides): void {
         );
 }
 
+function requireExecutableSourceCoverage(coverage: CoverageMap): void {
+    const missing = Object.entries(coverage)
+        .filter(
+            ([source, record]) =>
+                !Object.keys(record.s).length &&
+                !Object.keys(record.f).length &&
+                !Object.values(record.b).some((arms) => arms.length) &&
+                (!authoredSource(source) || hasExecutableJavaScript(source)),
+        )
+        .map(([source]) => source);
+    if (missing.length)
+        throw new Error(
+            `Missing coverage for executable sources: ${missing.join(", ")}`,
+        );
+}
+
 export async function finalizeCoverage({
     browser,
     server,
@@ -209,6 +234,7 @@ export async function finalizeCoverage({
         server,
         baseline,
     });
+    requireExecutableSourceCoverage(coverage);
     const report = new CoverageReport(combinedCoverage());
     await report.add(coverage);
     await report.generate();

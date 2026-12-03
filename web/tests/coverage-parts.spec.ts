@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { createRequire } from "node:module";
 import { shardNumbers } from "../testing/coverage-shard";
@@ -48,14 +48,14 @@ function file(name: string, hits: number): FileCoverage {
     };
 }
 
-function fixture(root: string) {
+function fixture(root: string, artifactPath = "../artifacts") {
     const testPackage = createRequire(path.join(web, "package.json")).resolve(
         "@playwright/test",
     );
     const checkout = path.join(root, "web");
-    const artifacts = path.join(root, "artifacts");
+    const artifacts = path.resolve(checkout, artifactPath);
     mkdirSync(path.join(checkout, "src"), { recursive: true });
-    mkdirSync(artifacts);
+    mkdirSync(artifacts, { recursive: true });
     writeFileSync(
         path.join(checkout, "src/sample.ts"),
         "export const sample = 1;\n",
@@ -191,6 +191,69 @@ test("the closer reports the same sibling functions and branch arms as one union
     expect(below.status).toBe(1);
     expect(below.stderr + below.stdout).toContain("Frontend coverage fell");
     expect(idleRecord()).toMatch(/^DA:1,0\r?\nLF:1\r?\nLH:0$/m);
+});
+
+test("the closer refuses an executable source missing from both parts", () => {
+    const { parts, save, combine } = fixture(
+        test.info().outputPath("checkout"),
+    );
+    for (const part of parts) {
+        delete part.baseline[idle];
+        save(part);
+    }
+
+    const result = combine(100);
+    expect(result.status, result.stdout + result.stderr).toBe(1);
+    expect(result.stderr + result.stdout).toContain(
+        `Missing coverage for executable sources: ${idle}`,
+    );
+});
+
+for (const artifactPath of ["coverage", "coverage/parts", "."]) {
+    test(`the closer preserves coverage when the artifact directory is ${artifactPath}`, () => {
+        const root = test.info().outputPath("checkout");
+        const { parts, save, combine } = fixture(root, artifactPath);
+        const coverage = path.join(root, "web/coverage");
+        mkdirSync(coverage, { recursive: true });
+        const existingReport = path.join(coverage, "lcov.info");
+        writeFileSync(existingReport, "existing report");
+        for (const part of parts) save(part);
+
+        const result = combine(0);
+        expect(result.status).toBe(1);
+        for (const part of parts) {
+            const evidence = path.resolve(
+                root,
+                "web",
+                artifactPath,
+                `web-part-${part.identity.index}/part.json`,
+            );
+            expect(existsSync(evidence), `Part evidence at ${evidence}`).toBe(
+                true,
+            );
+        }
+        expect(readFileSync(existingReport, "utf8")).toBe("existing report");
+        expect(result.stderr).toContain(
+            "The artifact directory overlaps the coverage output directory",
+        );
+    });
+}
+
+test("the closer keeps a type-only source with no part record", () => {
+    const root = test.info().outputPath("checkout");
+    const { parts, save, combine, report } = fixture(root);
+    writeFileSync(
+        path.join(root, "web/src/types.ts"),
+        "// Only types\nexport type Sample = { value: number };\n",
+    );
+    for (const part of parts) save(part);
+
+    const result = combine(0);
+    expect(result.status, result.stdout + result.stderr).toBe(0);
+    const types = report()
+        .split("end_of_record")
+        .find((record) => record.includes("SF:web/src/types.ts"));
+    expect(types).toMatch(/^LF:0$/m);
 });
 
 for (const [defect, message] of [

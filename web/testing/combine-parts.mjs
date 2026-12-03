@@ -5,6 +5,15 @@ import { fileURLToPath } from "node:url";
 import { coverageLockPort } from "../tests/support/server.ts";
 import { holdCoverageLock } from "./coverage-lock.mjs";
 
+function pathsOverlap(first, second) {
+    return [path.relative(first, second), path.relative(second, first)].some(
+        (relative) =>
+            !path.isAbsolute(relative) &&
+            relative !== ".." &&
+            !relative.startsWith(`..${path.sep}`),
+    );
+}
+
 async function combine(artifacts) {
     if (!artifacts)
         throw new Error("Supply the directory of downloaded web parts");
@@ -18,8 +27,17 @@ async function combine(artifacts) {
         );
 
     const root = path.resolve(artifacts);
-    rmSync("coverage", { recursive: true, force: true });
-    mkdirSync("coverage");
+    const output = path.resolve("coverage");
+    const resolvedOutput = existsSync(output) ? realpathSync(output) : output;
+    if (
+        pathsOverlap(root, output) ||
+        pathsOverlap(realpathSync(root), resolvedOutput)
+    )
+        throw new Error(
+            `The artifact directory overlaps the coverage output directory: ${root} and ${output}`,
+        );
+    rmSync(output, { recursive: true, force: true });
+    mkdirSync(output);
     const env = { ...process.env, COVERAGE_PARTS: root };
     delete env.PLAYWRIGHT_COVERAGE;
     delete env.NODE_V8_COVERAGE;

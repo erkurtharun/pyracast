@@ -533,10 +533,8 @@ function builtScripts(part: BuildPart): Preparation<Script>[] {
         });
 }
 
-function transpiled(key: string) {
-    const file = path.resolve("src", key.slice(8));
-    const url = pathToFileURL(file).href;
-    const output = ts.transpileModule(readFileSync(file, "utf8"), {
+function transpileSource(file: string) {
+    return ts.transpileModule(readFileSync(file, "utf8"), {
         fileName: file,
         compilerOptions: {
             target: ts.ScriptTarget.ESNext,
@@ -546,6 +544,32 @@ function transpiled(key: string) {
             inlineSources: true,
         },
     });
+}
+
+export function hasExecutableJavaScript(key: string): boolean {
+    const file = path.resolve("src", key.slice(8));
+    const { outputText } = transpileSource(file);
+    const emitted = ts.createSourceFile(
+        "emitted.js",
+        outputText,
+        ts.ScriptTarget.ESNext,
+    );
+    return emitted.statements.some(
+        (statement) =>
+            !(
+                ts.isExportDeclaration(statement) &&
+                !statement.moduleSpecifier &&
+                statement.exportClause &&
+                ts.isNamedExports(statement.exportClause) &&
+                statement.exportClause.elements.length === 0
+            ),
+    );
+}
+
+function transpiled(key: string) {
+    const file = path.resolve("src", key.slice(8));
+    const url = pathToFileURL(file).href;
+    const output = transpileSource(file);
     return preparedEntry(
         { url, source: output.outputText, empty: true },
         () => output.sourceMapText!,
