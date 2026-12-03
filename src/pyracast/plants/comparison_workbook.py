@@ -1,4 +1,3 @@
-import re
 from collections.abc import Iterable, Iterator, Sequence
 from datetime import date, datetime
 from io import BytesIO
@@ -7,7 +6,6 @@ from zoneinfo import ZoneInfo
 
 from django.utils.text import slugify
 from django.utils.translation import gettext as _
-from django.utils.translation import gettext_lazy
 from openpyxl import Workbook
 from openpyxl.cell.cell import Cell
 from openpyxl.styles import Alignment, Font, PatternFill
@@ -16,7 +14,6 @@ from openpyxl.worksheet.table import Table, TableStyleInfo
 from openpyxl.worksheet.worksheet import Worksheet
 
 from pyracast.plants.compared_hours import ComparedHour
-from pyracast.plants.day_reason import DayReason
 
 XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
@@ -26,29 +23,18 @@ _ENERGY = "#,##0.000"
 _HEADER_FONT = Font(bold=True, color="FFFFFF")
 _HEADER_FILL = PatternFill("solid", fgColor="09383A")
 _WRAP = Alignment(wrap_text=True, vertical="center")
-_UNSAFE_XML = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]")
-_REASONS = {
-    DayReason.FORECAST_NOT_AVAILABLE: gettext_lazy("No forecast to compare for this day"),
-    DayReason.NO_FORECAST_AT_TIME: gettext_lazy("No forecast at the chosen time"),
-    DayReason.INCOMPLETE_OR_INVALID_DAY: gettext_lazy(
-        "Production values are missing or not usable"
-    ),
-    DayReason.INVALID_FORECAST_DATA: gettext_lazy("The data to compare with cannot be used"),
-}
 
-type Value = str | date | datetime | float | None
+type MomentCell = tuple[datetime | str, str]
+type Value = date | float | MomentCell | None
 type Column = tuple[str, int, str]
 
 
 class ComparisonDay(TypedDict):
     date: date
-    status: str
-    reason: DayReason | None
     forecast_slot_at: datetime | None
     measured_energy_mwh: float | None
     predicted_energy_mwh: float | None
     error_mwh: float | None
-    provisional_production: bool
     hours: Sequence[ComparedHour]
 
 
@@ -66,59 +52,47 @@ def comparison_filename(data: ComparisonWorkbookData) -> str:
     return f"pyracast-{plant}-{data['start_date']}-{data['end_date']}-{kind}.xlsx"
 
 
-def _local_moment(moment: datetime, zone: ZoneInfo) -> tuple[datetime, str]:
-    local = moment.astimezone(zone)
-    naive = local.replace(tzinfo=None)
-    return naive, local.isoformat()[len(naive.isoformat()) :]
+def _moment_cell(local: datetime, *, show_offset: bool = False) -> MomentCell:
+    show_offset = show_offset or local.utcoffset() != local.replace(fold=1 - local.fold).utcoffset()
+    wall_time = local.replace(tzinfo=None)
+    if local.year < 1900:
+        return (local if show_offset else wall_time).isoformat(), ""
+    if show_offset:
+        offset = local.isoformat()[len(wall_time.isoformat()) :]
+        return wall_time, f'{_MOMENT}" (UTC{offset})"'
+    return wall_time, _MOMENT
 
 
-def _forecast_time(day: ComparisonDay, zone: ZoneInfo) -> tuple[datetime | None, str | None]:
+def _forecast_time(day: ComparisonDay, zone: ZoneInfo) -> MomentCell | None:
     slot = day["forecast_slot_at"]
-    return (None, None) if slot is None else _local_moment(slot, zone)
+    return _moment_cell(slot.astimezone(zone)) if slot is not None else None
 
 
-def _daily_rows(
-    data: ComparisonWorkbookData, zone: ZoneInfo, flags: tuple[str, str]
-) -> Iterator[tuple[Value, ...]]:
+def _daily_rows(data: ComparisonWorkbookData, zone: ZoneInfo) -> Iterator[tuple[Value, ...]]:
     for day in data["days"]:
-        slot, offset = _forecast_time(day, zone)
-        reason = day["reason"]
-        actual = day["measured_energy_mwh"]
         yield (
             day["date"],
-            actual,
+            day["measured_energy_mwh"],
             day["predicted_energy_mwh"],
             day["error_mwh"],
-            slot,
-            _("Compared") if day["status"] == "matched" else _("Not compared"),
-            str(_REASONS[reason]) if reason is not None else None,
-            flags[day["provisional_production"]] if actual is not None else None,
-            offset,
-            data["plant_name"],
+            _forecast_time(day, zone),
         )
 
 
-def _hourly_rows(
-    data: ComparisonWorkbookData, zone: ZoneInfo, flags: tuple[str, str]
-) -> Iterator[tuple[Value, ...]]:
+def _hourly_rows(data: ComparisonWorkbookData, zone: ZoneInfo) -> Iterator[tuple[Value, ...]]:
     for day in data["days"]:
-        slot, slot_offset = _forecast_time(day, zone)
+        slot = _forecast_time(day, zone)
         for hour in day["hours"]:
-            start, start_offset = _local_moment(hour.start, zone)
-            end, end_offset = _local_moment(hour.end, zone)
-            actual = hour.measured_energy_mwh
+            start = hour.start.astimezone(zone)
+            end = hour.end.astimezone(zone)
+            crosses_transition = start.utcoffset() != end.utcoffset()
             yield (
-                start,
-                end,
-                actual,
+                _moment_cell(start, show_offset=crosses_transition),
+                _moment_cell(end, show_offset=crosses_transition),
+                hour.measured_energy_mwh,
                 hour.predicted_energy_mwh,
                 hour.error_mwh,
                 slot,
-                flags[hour.provisional_production] if actual is not None else None,
-                start_offset,
-                end_offset,
-                slot_offset,
-                data["plant_name"],
             )
 
 
@@ -140,14 +114,18 @@ def _sheet(
             if value is None:
                 continue
             cell = cast(Cell, sheet.cell(row_index, index))
-            if isinstance(value, date) and value.year < 1900:
-                value = value.isoformat()
-            if isinstance(value, str):
-                cell.value = _UNSAFE_XML.sub("", value)
+            cell_value: date | float | str
+            if isinstance(value, tuple):
+                cell_value, number_format = value
+            elif isinstance(value, date) and value.year < 1900:
+                cell_value = value.isoformat()
+            else:
+                cell_value = value
+            cell.value = cell_value
+            if isinstance(cell_value, str):
                 cell.data_type = "s"
                 cell.alignment = _WRAP
             else:
-                cell.value = value
                 cell.number_format = number_format
     if sheet.max_row > 1:
         end_column = get_column_letter(len(columns))
@@ -162,48 +140,28 @@ def comparison_workbook(data: ComparisonWorkbookData) -> bytes:
     daily.title = _("Daily comparison")
     hourly = workbook.create_sheet(_("Hourly comparison"))
     zone = ZoneInfo(data["timezone"])
-    flags = _("No"), _("Yes")
-    plant = (_("Plant"), 33, "")
     actual = (_("Actual (MWh)"), 20, _ENERGY)
     forecast = (_("Forecast (MWh)"), 20, _ENERGY)
-    forecast_time = (_("Forecast reference time"), 25, _MOMENT)
+    forecast_time = (_("Forecast reference time"), 34, "")
     difference = (_("Forecast \u2212 actual (MWh)"), 29, _ENERGY)
-    provisional = (_("Provisional production"), 26, "")
-    forecast_offset = (_("Forecast UTC offset"), 24, "")
     _sheet(
         daily,
         "DailyComparison",
-        (
-            (_("Date"), 15, _DATE),
-            actual,
-            forecast,
-            difference,
-            forecast_time,
-            (_("Status"), 22, ""),
-            (_("Reason"), 57, ""),
-            provisional,
-            forecast_offset,
-            plant,
-        ),
-        _daily_rows(data, zone, flags),
+        ((_("Date"), 15, _DATE), actual, forecast, difference, forecast_time),
+        _daily_rows(data, zone),
     )
     _sheet(
         hourly,
         "HourlyComparison",
         (
-            (_("Start"), 23, _MOMENT),
-            (_("End"), 23, _MOMENT),
+            (_("Start"), 34, ""),
+            (_("End"), 34, ""),
             actual,
             forecast,
             difference,
             forecast_time,
-            provisional,
-            (_("Start UTC offset"), 22, ""),
-            (_("End UTC offset"), 22, ""),
-            forecast_offset,
-            plant,
         ),
-        _hourly_rows(data, zone, flags),
+        _hourly_rows(data, zone),
     )
     output = BytesIO()
     workbook.save(output)
