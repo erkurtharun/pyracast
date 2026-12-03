@@ -223,8 +223,8 @@ def test_customer_answers_do_not_change_when_legacy_forecasts_are_stored(
     other_before = _other_answers(read)
     assert all(json.loads(answer)["issue"] is not None for answer in before.values())
     assert json.loads(before[0, 60])["outage_scenario"] is not None
-    for name in ("default_comparison", "performance"):
-        assert json.loads(other_before[name])["matched_days"] == 3
+    assert json.loads(other_before["default_comparison"])["matched_days"] == 1
+    assert json.loads(other_before["performance"])["matched_days"] == 3
 
     _seed_archives(read)
     _record_series(read.system, read.plant, ForecastSeries.SOLCAST, NOW - timedelta(seconds=1))

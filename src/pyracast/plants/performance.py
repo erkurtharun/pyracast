@@ -1,6 +1,6 @@
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
-from typing import Any, cast
+from typing import Any
 from zoneinfo import ZoneInfo
 
 from django.contrib.auth.models import User
@@ -12,7 +12,12 @@ from pyracast.accounts.authorization import tenant_membership
 from pyracast.db import read_snapshot
 from pyracast.errors import UNKNOWN_FORECAST_TIME
 from pyracast.forecasts.faults import CALCULATION_FAULTS, log_fault, stored_data
-from pyracast.forecasts.selection import ForecastSelection, SelectionRule, day_total, update_times
+from pyracast.forecasts.selection import (
+    automatic_selection,
+    day_total,
+    timed_selection,
+    update_times,
+)
 from pyracast.plants.compared_hours import (
     ComparedHour,
     compared_hours,
@@ -20,9 +25,13 @@ from pyracast.plants.compared_hours import (
     hourly_accuracy,
 )
 from pyracast.plants.day_reason import DayReason
-from pyracast.plants.issue_choice import Chosen, chosen_days
-from pyracast.plants.method_outlook import Issue, past_method_issue
-from pyracast.plants.models import Plant
+from pyracast.plants.issued_forecasts import (
+    comparison_issues_by_id,
+    issue_options,
+    retrospective_options,
+)
+from pyracast.plants.method_outlook import Issue, past_method_issue, retrospective_value
+from pyracast.plants.models import MethodIssue, MethodIssueOrigin, Plant
 from pyracast.plants.production import (
     NativeProductionDay,
     native_production_days,
@@ -39,7 +48,7 @@ class Figure:
     energy_mwh: float | None
     reason: DayReason | None = None
     issue: Issue | None = None
-    rule: SelectionRule | None = None
+    forecast_slot_at: datetime | None = None
     intervals: tuple[dict[str, Any], ...] = ()
 
 
@@ -74,13 +83,16 @@ def production_comparison(
     forecast_time: time | None = None,
 ) -> dict[str, Any]:
     now = timezone.now()
-    first, last = _validated_range(start_date, end_date, plant_today(plant, now))
+    today = plant_today(plant, now)
+    first, last = _validated_range(start_date, end_date, today)
     with stored_data("plant", plant.pk, first, "production"):
         production = native_production_days(plant, first, last, now)
-    figures, times = _forecast_figures(plant, first, last, production.days, now, forecast_time)
+    dates = tuple(row.date for row in production.days)
+    figures, times = _forecast_figures(plant, dates, now, today, forecast_time)
     days = [_day(plant.pk, row, figures[row.date]) for row in production.days]
     return {
         "plant_id": plant.pk,
+        "plant_name": plant.name,
         "configuration_id": plant.current_configuration_id,
         "timezone": production.timezone,
         "start_date": first,
@@ -100,60 +112,67 @@ def _validated_range(start: date | None, end: date | None, today: date) -> tuple
     if (start is None) != (end is None):
         raise ValidationError(gettext("Enter both the start and the end date."))
     if start is None or end is None:
-        end = today - timedelta(days=1)
-        start = end - timedelta(days=29)
-    if not 1 <= (end - start).days + 1 <= 90 or start < today - timedelta(days=366) or end >= today:
-        message = gettext(
-            "Choose a date range of 1 to 90 days, before today and within the past year."
-        )
+        yesterday = today - timedelta(days=1)
+        return yesterday, yesterday
+    # The following year's anniversary is exclusive. With a February 29 start this includes
+    # February 28 of the following year.
+    years = end.year - start.year
+    within_year = years == 0 or (years == 1 and (end.month, end.day) < (start.month, start.day))
+    if not (start <= end < today and within_year):
+        message = gettext("Choose a date range of up to one year ending before today.")
         raise ValidationError({"start_date": [message]})
     return start, end
 
 
 def _forecast_figures(
     plant: Plant,
-    first: date,
-    last: date,
-    production: tuple[NativeProductionDay, ...],
+    dates: tuple[date, ...],
     now: datetime,
+    today: date,
     forecast_time: time | None,
 ) -> tuple[dict[date, Figure], tuple[time, ...]]:
-    totals = {day.date: day.total_mwh for day in production}
-    issued = chosen_days(plant, first, last, now=now, production=totals.get, at=forecast_time)
-    times = update_times(
-        (
-            option
-            for selected in issued.values()
-            if selected.selection is not None
-            for option in selected.selection.options
-        ),
-        ZoneInfo(plant.region.timezone),
-    )
+    zone = ZoneInfo(plant.region.timezone)
+    historical = retrospective_options(plant.pk, dates[0], dates[-1], today, known_by=now)
+    available = historical | issue_options(plant.pk, dates, known_by=now, today=today)
+    times = update_times((option for options in available.values() for option in options), zone)
     if forecast_time is not None and forecast_time not in times:
         raise ValidationError({"forecast_time": [UNKNOWN_FORECAST_TIME]})
+    selected: dict[date, int] = {}
+    for day, options in available.items():
+        selection = (
+            timed_selection(options, forecast_time, zone)
+            if forecast_time is not None
+            else automatic_selection(options, production_mwh=None)
+        )
+        if selection.forecast_id is not None:
+            selected[day] = selection.forecast_id
+    issues = comparison_issues_by_id(plant.pk, set(selected.values()))
     missing = (
         DayReason.FORECAST_NOT_AVAILABLE if forecast_time is None else DayReason.NO_FORECAST_AT_TIME
     )
-    return {
-        day: _method_figure(plant, day, chosen, missing) for day, chosen in issued.items()
-    }, times
+    return (
+        dict.fromkeys(dates, Figure(None, missing))
+        | {day: _method_figure(issues[pk]) for day, pk in selected.items()},
+        times,
+    )
 
 
-def _method_figure(plant: Plant, day: date, selected: Chosen, missing: DayReason) -> Figure:
-    if selected.issue is None:
-        return Figure(None, missing)
-    rule = cast(ForecastSelection, selected.selection).rule
+def _method_figure(issue: MethodIssue) -> Figure:
     try:
-        result, issue, _ = past_method_issue(selected.issue, RESOLUTION_MINUTES)
+        public_issue: Issue | None = None
+        if issue.origin == MethodIssueOrigin.RETROSPECTIVE:
+            result = retrospective_value(issue, RESOLUTION_MINUTES)
+        else:
+            result, public_issue, _ = past_method_issue(issue, RESOLUTION_MINUTES)
         total = day_total(result)
     except CALCULATION_FAULTS as error:
-        log_fault("plant", plant.pk, day, "performance", error)
-        return Figure(None, DayReason.INVALID_FORECAST_DATA, rule=rule)
+        log_fault("plant", issue.plant_id, issue.target_date, "performance", error)
+        return Figure(None, DayReason.INVALID_FORECAST_DATA)
     return Figure(
         total,
         DayReason.INVALID_FORECAST_DATA if total is None else None,
-        issue,
-        rule,
+        public_issue,
+        forecast_slot_at=issue.slot_at,
         intervals=tuple(result["intervals"]),
     )
 
@@ -176,7 +195,7 @@ def _day(plant_id: int, production: NativeProductionDay, figure: Figure) -> dict
         "status": "missing" if error is None else "matched",
         "reason": DayReason.INCOMPLETE_OR_INVALID_DAY if measured is None else figure.reason,
         "issue": figure.issue,
-        "rule": figure.rule,
+        "forecast_slot_at": figure.forecast_slot_at,
         "measured_energy_mwh": measured,
         "predicted_energy_mwh": predicted,
         "error_mwh": error,

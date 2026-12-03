@@ -356,7 +356,7 @@ class PerformanceDay(serializers.Serializer[dict[str, Any]]):
     status = serializers.ChoiceField(choices=("matched", "missing"))
     reason = serializers.ChoiceField(choices=DayReason.choices, allow_null=True)
     issue = IssueOutput(allow_null=True, default=None)
-    rule = serializers.ChoiceField(choices=SELECTION_RULES, allow_null=True)
+    forecast_slot_at = serializers.DateTimeField(allow_null=True)
     measured_energy_mwh = serializers.FloatField(allow_null=True)
     predicted_energy_mwh = serializers.FloatField(allow_null=True)
     error_mwh = serializers.FloatField(allow_null=True)

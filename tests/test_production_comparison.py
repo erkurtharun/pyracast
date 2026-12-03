@@ -1,4 +1,4 @@
-from datetime import date, timedelta
+from datetime import date, time, timedelta
 from math import isfinite
 
 import pytest
@@ -40,7 +40,8 @@ def test_the_comparison_keeps_its_access_rules_and_date_range(
     client.force_login(outsider)
     assert client.get(path).status_code == 403
     client.force_login(system.member)
-    assert client.get(path).json()["requested_days"] == 30
+    default = client.get(path).json()
+    assert (default["start_date"], default["end_date"], default["requested_days"]) == (day, day, 1)
     refused = client.get(
         path, {"start_date": (FIRST - timedelta(days=366)).isoformat(), "end_date": day}
     )
@@ -62,28 +63,71 @@ def test_the_comparison_keeps_its_access_rules_and_date_range(
     assert client.get(path).status_code == 404
     for first, last in (
         (FIRST, FIRST - timedelta(days=1)),
-        (FIRST, FIRST + timedelta(days=90)),
         (NOW.date(), NOW.date()),
-        (date(2020, 1, 1), date(2020, 1, 2)),
     ):
         with pytest.raises(ValidationError):
             production_comparison(plant, start_date=first, end_date=last)
 
 
-@pytest.mark.parametrize("days", [10, 90])
+def test_default_comparison_uses_yesterday_in_the_plant_timezone(
+    series_reads: SeriesReads, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    late_in_utc = NOW.replace(hour=22)
+    monkeypatch.setattr("pyracast.plants.performance.timezone.now", lambda: late_in_utc)
+
+    answer = series_reads.read("performance")
+    plant_yesterday = local_day(0).isoformat()
+    assert (answer["start_date"], answer["end_date"]) == (plant_yesterday, plant_yesterday)
+
+
+@pytest.mark.parametrize(
+    ("first", "last", "count"),
+    [
+        ("2020-01-01", "2020-01-02", 2),
+        ("2023-03-01", "2024-02-29", 366),
+        ("2023-03-01", "2024-03-01", None),
+        ("2024-02-29", "2025-02-28", 366),
+        ("2024-02-29", "2025-03-01", None),
+        ("2025-01-01", "2025-12-31", 365),
+        ("2025-01-01", "2026-01-01", None),
+    ],
+)
+def test_comparison_validates_a_calendar_year_of_inclusive_past_dates(
+    series_reads: SeriesReads, first: str, last: str, count: int | None
+) -> None:
+    response = series_reads.client.get(
+        series_reads.path("performance"), {"start_date": first, "end_date": last}
+    )
+    if count is None:
+        assert response.status_code == 400
+        assert set(response.json()["fields"]) == {"start_date"}
+    else:
+        assert response.status_code == 200
+        result = response.json()
+        assert (result["start_date"], result["end_date"], result["requested_days"]) == (
+            first,
+            last,
+            count,
+        )
+
+
+@pytest.mark.parametrize("days", [10, 365])
 def test_comparison_has_a_fixed_query_budget(series_reads: SeriesReads, days: int) -> None:
     read = series_reads
     for offset in range(-10, 0):
         read.meter(offset)
-        read.issue(offset)
+        if offset < -5:
+            read.retrospective(offset, time(8, 40))
+        else:
+            read.issue(offset)
     with CaptureQueriesContext(connection) as queries:
         answer = production_comparison(
             read.plant, start_date=local_day(-days), end_date=local_day(-1)
         )
     statements = [query["sql"] for query in queries]
     assert not any("plants_publishedseries" in sql for sql in statements)
-    assert sum('FROM "plants_methodissue"' in sql for sql in statements) == 2
-    assert len(queries) <= 6
+    assert sum('FROM "plants_methodissue"' in sql for sql in statements) == 3
+    assert len(queries) <= 7
     assert answer["requested_days"] == days
     assert answer["matched_days"] == 10
 

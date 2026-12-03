@@ -149,31 +149,66 @@ def issues_by_id(plant_id: int, ids: Collection[int]) -> dict[int, MethodIssue]:
     )
 
 
+def comparison_issues_by_id(plant_id: int, ids: Collection[int]) -> dict[int, MethodIssue]:
+    return (
+        MethodIssue.objects.filter(plant_id=plant_id)
+        .only(
+            "plant_id",
+            "target_date",
+            "origin",
+            "slot_at",
+            "issued_at",
+            "payloads",
+            "outage_scenarios",
+        )
+        .in_bulk(ids)
+    )
+
+
 def retrospective_days(
     plant_id: int, first: date, last: date, today: date
 ) -> dict[date, MethodIssue]:
+    issues = (
+        _retrospective_issues(plant_id, first, last, today)
+        .only("target_date", "slot_at", "issued_at", "payloads")
+        .distinct("target_date")
+    )
+    return {issue.target_date: issue for issue in issues}
+
+
+def retrospective_options(
+    plant_id: int, first: date, last: date, today: date, *, known_by: datetime
+) -> dict[date, tuple[ForecastOption, ...]]:
+    slots = _retrospective_issues(plant_id, first, last, today, known_by=known_by).values_list(
+        "target_date", "pk", "slot_at", "issued_at"
+    )
+    by_day: defaultdict[date, list[ForecastOption]] = defaultdict(list)
+    for day, pk, slot_at, issued_at in slots:
+        by_day[day].append(ForecastOption(pk, issued_at, day_ahead=True, slot_at=slot_at))
+    return {day: tuple(options) for day, options in by_day.items()}
+
+
+def _retrospective_issues(
+    plant_id: int, first: date, last: date, today: date, *, known_by: datetime | None = None
+) -> QuerySet[MethodIssue]:
     paid_issues = MethodIssue.objects.filter(
         plant_id=plant_id,
         status=MethodIssueStatus.ISSUED,
         mode="paid",
         version=ForecastSeries.OPEN_BLEND_V2,
     )
+    if known_by is not None:
+        paid_issues = paid_issues.filter(issued_at__lte=known_by)
     first_live_day = (
         paid_issues.filter(origin=MethodIssueOrigin.LIVE, issued_at__lt=F("cutoff_at"))
         .order_by("target_date")
         .values("target_date")[:1]
     )
-    issues = (
-        paid_issues.filter(
-            origin=MethodIssueOrigin.RETROSPECTIVE,
-            target_date__range=(first, min(last, today - timedelta(days=1))),
-            target_date__lt=Coalesce(Subquery(first_live_day), Value(today)),
-        )
-        .only("target_date", "slot_at", "issued_at", "payloads")
-        .order_by("target_date", "-slot_at", "-issued_at", "-pk")
-        .distinct("target_date")
-    )
-    return {issue.target_date: issue for issue in issues}
+    return paid_issues.filter(
+        origin=MethodIssueOrigin.RETROSPECTIVE,
+        target_date__range=(first, min(last, today - timedelta(days=1))),
+        target_date__lt=Coalesce(Subquery(first_live_day), Value(today)),
+    ).order_by("target_date", "-slot_at", "-issued_at", "-pk")
 
 
 def issue_is_stale(issue: MethodIssue, now: datetime) -> bool:
