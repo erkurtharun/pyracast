@@ -29,6 +29,7 @@ from pyracast.plants.issued_forecasts import (
 )
 from pyracast.plants.method_outlook import Issue, past_method_issue, retrospective_value
 from pyracast.plants.models import MethodIssue, MethodIssueOrigin, Plant
+from pyracast.plants.plan_comparison import PlanMode, PlanReplayVerifier, plan_comparison
 from pyracast.plants.production import (
     NativeProductionDay,
     native_production_days,
@@ -55,9 +56,11 @@ def plant_production_comparison(
     region_id: int,
     plant_id: int,
     *,
+    verify_plan_replays: PlanReplayVerifier,
     start_date: date | None = None,
     end_date: date | None = None,
     forecast_time: time | None = None,
+    plan_mode: PlanMode = "live",
 ) -> dict[str, Any]:
     with read_snapshot():
         tenant_membership(actor, tenant_id)
@@ -66,18 +69,22 @@ def plant_production_comparison(
         plant.region = region
         return production_comparison(
             plant,
+            verify_plan_replays=verify_plan_replays,
             start_date=start_date,
             end_date=end_date,
             forecast_time=forecast_time,
+            plan_mode=plan_mode,
         )
 
 
 def production_comparison(
     plant: Plant,
     *,
+    verify_plan_replays: PlanReplayVerifier,
     start_date: date | None = None,
     end_date: date | None = None,
     forecast_time: time | None = None,
+    plan_mode: PlanMode = "live",
 ) -> dict[str, Any]:
     now = timezone.now()
     today = plant_today(plant, now)
@@ -86,7 +93,13 @@ def production_comparison(
         production = native_production_days(plant, first, last, now)
     dates = tuple(row.date for row in production.days)
     figures, times = _forecast_figures(plant, dates, now, today, forecast_time)
-    days = [_day(plant.pk, row, figures[row.date]) for row in production.days]
+    plan_summary, plan_days = plan_comparison(
+        plant, production, now, plan_mode, verify_plan_replays
+    )
+    days = [
+        _day(plant.pk, row, figures[row.date]) | {"plan_comparison": plan_days.get(row.date)}
+        for row in production.days
+    ]
     return {
         "plant_id": plant.pk,
         "plant_name": plant.name,
@@ -101,6 +114,7 @@ def production_comparison(
         "forecast_times": [clock.isoformat(timespec="minutes") for clock in times],
         "requested_days": len(days),
         **_accuracy(days),
+        "plan_comparison": plan_summary,
         "days": days,
     }
 

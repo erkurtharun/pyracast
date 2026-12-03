@@ -130,9 +130,10 @@ def _legacy_imports(relative: Path, node: ast.Import | ast.ImportFrom) -> set[st
 def _unexpected_forecast_reads(relative: Path, source: str) -> set[str]:
     from pyracast.plants.models import MethodIssue, PlantMethodFacts
 
-    if relative.as_posix() in {"plants/models.py", "trash.py"} or (
-        relative.parts[0] == "method_forecasts" or "migrations" in relative.parts
-    ):
+    replay = "method_forecasts/plan_replay.py"
+    if relative.as_posix() in {"plants/models.py", "trash.py"} or "migrations" in relative.parts:
+        return set()
+    if relative.parts[0] == "method_forecasts" and relative.as_posix() != replay:
         return set()
     models = {MethodIssue.__name__, PlantMethodFacts.__name__}
     tables = {"plants_methodissue", "plants_plantmethodfacts"}
@@ -145,6 +146,8 @@ def _unexpected_forecast_reads(relative: Path, source: str) -> set[str]:
         "issues_by_id",
         "issued_days",
         "issue_is_stale",
+        "plan_replay_issues",
+        "plans_with_issue_ids",
         "retrospective_days",
         "retrospective_options",
     }
@@ -164,6 +167,14 @@ def _unexpected_forecast_reads(relative: Path, source: str) -> set[str]:
             "issues_by_id",
         },
         "plants/method_outlook.py": {"issued_forecasts", "issue_is_stale", "MethodIssue"},
+        "plants/plan_comparison.py": {
+            "MethodIssue",
+            "MethodIssueOrigin",
+            "comparison_issues_by_id",
+            "issued_forecasts",
+            "plans_with_issue_ids",
+        },
+        replay: {"MethodIssue", "issued_forecasts", "plan_replay_issues"},
         "plants/performance.py": {
             "MethodIssue",
             "MethodIssueOrigin",
@@ -223,6 +234,12 @@ def test_customer_reads_and_forecast_email_use_only_the_shared_forecast_selector
         if unexpected := _unexpected_forecast_reads(relative, source.read_text(encoding="utf-8")):
             violations[relative.as_posix()] = unexpected
     assert violations == {}
+
+
+@pytest.mark.parametrize("module", ["plants/plan_comparison.py", "method_forecasts/plan_replay.py"])
+def test_plan_comparison_modules_cannot_query_method_issues_directly(module: str) -> None:
+    direct_read = "from pyracast.plants.models import MethodIssue\nMethodIssue.objects.all()"
+    assert _unexpected_forecast_reads(Path(module), direct_read) == {"MethodIssue.objects"}
 
 
 @pytest.mark.parametrize(

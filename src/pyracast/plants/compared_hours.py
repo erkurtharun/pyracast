@@ -42,7 +42,10 @@ def _actual(
         values.append(value["energy_mwh"])
         provisional |= bool(value["provisional"])
         cursor = slot_end
-    return (fsum(values), provisional) if cursor == end else (None, False)
+    try:
+        return (fsum(values), provisional) if cursor == end else (None, False)
+    except OverflowError:
+        return None, False
 
 
 def _forecast(value: object) -> float | None:
@@ -52,7 +55,10 @@ def _forecast(value: object) -> float | None:
 
 
 def compared_hours(
-    intervals: Sequence[Mapping[str, Any]], production: NativeProductionDay
+    intervals: Sequence[Mapping[str, Any]],
+    production: NativeProductionDay,
+    *,
+    daylight_only: bool = True,
 ) -> tuple[ComparedHour, ...]:
     windows = tuple(
         (begin.astimezone(UTC), finish.astimezone(UTC))
@@ -68,8 +74,8 @@ def compared_hours(
     for interval in intervals:
         start = datetime.fromisoformat(interval["start"]).astimezone(UTC)
         end = datetime.fromisoformat(interval["end"]).astimezone(UTC)
-        if end - start == timedelta(hours=1) and any(
-            begin < end and finish > start for begin, finish in windows
+        if end - start == timedelta(hours=1) and (
+            not daylight_only or any(begin < end and finish > start for begin, finish in windows)
         ):
             actual, provisional = _actual(slots, start, end)
             hours.append(

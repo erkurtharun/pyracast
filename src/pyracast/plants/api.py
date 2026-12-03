@@ -16,6 +16,7 @@ from rest_framework.response import Response
 
 from pyracast.api.errors import current_on_conflict
 from pyracast.change_requests.queries import with_own_pending_requests
+from pyracast.method_forecasts.plan_replay import verified_plan_replays
 from pyracast.plants import operations
 from pyracast.plants.comparison_workbook import (
     XLSX_MIME,
@@ -182,7 +183,9 @@ class PerformanceView(ScopedView[Plant]):
         scope = self.scope()
         data = PerformanceQuery(data=request.query_params)
         data.is_valid(raise_exception=True)
-        result = plant_production_comparison(*scope, **data.validated_data)
+        result = plant_production_comparison(
+            *scope, verify_plan_replays=verified_plan_replays, **data.validated_data
+        )
         return Response(PerformanceOutput(result).data)
 
 
@@ -204,7 +207,10 @@ class PerformanceExportView(ScopedView[Plant]):
         query = PerformanceQuery(data=request.query_params)
         query.is_valid(raise_exception=True)
         result = cast(
-            ComparisonWorkbookData, plant_production_comparison(*scope, **query.validated_data)
+            ComparisonWorkbookData,
+            plant_production_comparison(
+                *scope, verify_plan_replays=verified_plan_replays, **query.validated_data
+            ),
         )
         return HttpResponse(
             comparison_workbook(result),

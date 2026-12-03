@@ -78,6 +78,7 @@ POLICIES: dict[str, dict[str, tuple[str, str | None]]] = {
     PLANT + "outages/<int:incident_id>/resolve/": {"POST": (ADMIN, None)},
     PLANT + "performance/": {"GET": (MEMBER, FORECAST)},
     PLANT + "performance/export/": {"GET": (MEMBER, FORECAST)},
+    PLANT + "production-plan/": {"POST": (ADMIN, IMPORT)},
     PLANT + "production-source/": {"GET": (MEMBER, None)},
     PLANT + "production/": {"GET": (MEMBER, None)},
     PLANT + "production/changes/": {"POST": (ADMIN, IMPORT)},
@@ -139,6 +140,7 @@ ANSWERS: dict[str, dict[str, tuple[int, str | None]]] = {
     PLANT + "outages/<int:incident_id>/resolve/": {"POST": INVALID},
     PLANT + "performance/": {"GET": OK},
     PLANT + "performance/export/": {"GET": OK},
+    PLANT + "production-plan/": {"POST": INVALID},
     PLANT + "production-source/": {"GET": OK},
     PLANT + "production/": {"GET": OK},
     PLANT + "production/changes/": {"POST": INVALID},
@@ -295,6 +297,7 @@ def test_operations_document_the_refusals_their_policy_allows() -> None:
     outage_create = "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/outages/"
     reminders = "/api/tenants/{tenant_id}/regions/{region_id}/reminders/"
     plain_conflicts = {
+        ("/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/production-plan/", "post"),
         (outage_create, "post"),
         (reminders, "put"),
         (f"{reminders}preview/", "post"),

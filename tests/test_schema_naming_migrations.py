@@ -415,6 +415,8 @@ def test_upgrade_keeps_every_row_and_builds_the_fresh_catalog(
     assert after.pop("method_forecasts_retrospectiveunit") == []
     assert after.pop("method_forecasts_retrospectiverequest") == []
     assert after.pop("plants_publishedseries") == []
+    assert after.pop("plants_plantproductionplan") == []
+    assert after.pop("plants_plantproductionplanhour") == []
     assert [after.pop(table) for table in RECIPIENT_TABLES] == [[], [], []]
     revisions = after.pop("metering_epiasconnectionrevision")
     assert [

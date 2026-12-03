@@ -1,19 +1,22 @@
 from collections.abc import Iterable, Iterator, Sequence
 from datetime import date, datetime
+from decimal import Decimal
 from io import BytesIO
-from typing import TypedDict, cast
+from typing import NotRequired, TypedDict, cast
 from zoneinfo import ZoneInfo
 
 from django.utils.text import slugify
 from django.utils.translation import gettext as _
 from openpyxl import Workbook
 from openpyxl.cell.cell import Cell
+from openpyxl.comments import Comment
 from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.table import Table, TableStyleInfo
 from openpyxl.worksheet.worksheet import Worksheet
 
 from pyracast.plants.compared_hours import ComparedHour
+from pyracast.plants.plan_comparison import PlanComparisonDay, PlanMode
 
 XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
@@ -25,7 +28,7 @@ _HEADER_FILL = PatternFill("solid", fgColor="09383A")
 _WRAP = Alignment(wrap_text=True, vertical="center")
 
 type MomentCell = tuple[datetime | str, str]
-type Value = date | float | MomentCell | None
+type Value = date | float | Decimal | str | MomentCell | None
 type Column = tuple[str, int, str]
 
 
@@ -36,6 +39,11 @@ class ComparisonDay(TypedDict):
     predicted_energy_mwh: float | None
     error_mwh: float | None
     hours: Sequence[ComparedHour]
+    plan_comparison: NotRequired[PlanComparisonDay | None]
+
+
+class WorkbookPlanMode(TypedDict):
+    mode: PlanMode
 
 
 class ComparisonWorkbookData(TypedDict):
@@ -44,6 +52,7 @@ class ComparisonWorkbookData(TypedDict):
     start_date: date
     end_date: date
     days: Sequence[ComparisonDay]
+    plan_comparison: NotRequired[WorkbookPlanMode]
 
 
 def comparison_filename(data: ComparisonWorkbookData) -> str:
@@ -114,7 +123,7 @@ def _sheet(
             if value is None:
                 continue
             cell = cast(Cell, sheet.cell(row_index, index))
-            cell_value: date | float | str
+            cell_value: date | float | Decimal | str
             if isinstance(value, tuple):
                 cell_value, number_format = value
             elif isinstance(value, date) and value.year < 1900:
@@ -132,6 +141,73 @@ def _sheet(
         table = Table(displayName=table_name, ref=f"A1:{end_column}{sheet.max_row}")
         table.tableStyleInfo = TableStyleInfo(name="TableStyleMedium2", showRowStripes=True)
         sheet.add_table(table)
+
+
+def _plan_rows(
+    plans: Sequence[PlanComparisonDay], zone: ZoneInfo, priced: bool
+) -> Iterator[tuple[Value, ...]]:
+    for plan in plans:
+        decision = _moment_cell(plan["decision_at"].astimezone(zone))
+        slot = plan["forecast_slot_at"]
+        reference = _moment_cell(slot.astimezone(zone)) if slot is not None else None
+        for hour in plan["hours"]:
+            start, end = hour["start"].astimezone(zone), hour["end"].astimezone(zone)
+            actual, forecast = hour["actual_energy_mwh"], hour["forecast_energy_mwh"]
+            planned = hour["planned_energy_mwh"]
+            difference = (
+                abs(planned - actual) - abs(forecast - actual)
+                if actual is not None and forecast is not None
+                else None
+            )
+            row = (
+                _moment_cell(start, show_offset=start.utcoffset() != end.utcoffset()),
+                planned,
+                actual,
+                forecast,
+                difference,
+                decision,
+                reference,
+            )
+            yield (*row, hour["savings"], hour["currency"]) if priced else row
+
+
+def _plan_sheet(workbook: Workbook, data: ComparisonWorkbookData, zone: ZoneInfo) -> None:
+    plans = [plan for day in data["days"] if (plan := day.get("plan_comparison")) is not None]
+    if not plans:
+        return
+    priced = any(hour["savings"] is not None for plan in plans for hour in plan["hours"])
+    summary = data.get("plan_comparison")
+    historical = summary is not None and summary["mode"] == "historical"
+    sheet = workbook.create_sheet(_("Plan simulation") if historical else _("Submitted plan"))
+    columns = [
+        (_("Hour starting"), 34, ""),
+        (_("Plant plan (MWh)"), 22, _ENERGY),
+        (_("Actual (MWh)"), 20, _ENERGY),
+        (
+            _("Simulated forecast (MWh)") if historical else _("Pyracast forecast (MWh)"),
+            28,
+            _ENERGY,
+        ),
+        (_("Reduction in deviation (MWh)"), 29, _ENERGY),
+        (_("Plan submission time"), 34, ""),
+        (_("Forecast reference time"), 34, ""),
+    ]
+    if priced:
+        columns.extend([(_("Estimated cost reduction"), 28, "#,##0.00"), (_("Currency"), 14, "")])
+    _sheet(sheet, "PlantPlanComparison", columns, _plan_rows(plans, zone, priced))
+    if historical:
+        first_row = 2
+        for plan in plans:
+            calculated = plan["forecast_calculated_at"]
+            if plan["hours"] and calculated is not None:
+                when = calculated.astimezone(zone).isoformat(sep=" ", timespec="minutes")
+                note = _("Simulation calculated on %(moment)s.") % {"moment": when}
+                if plan["forecast_configuration_assumed"]:
+                    note += " " + _(
+                        "Uses plant settings approved after the forecast reference time."
+                    )
+                sheet.cell(first_row, 7).comment = Comment(note, "Pyracast")
+            first_row += len(plan["hours"])
 
 
 def comparison_workbook(data: ComparisonWorkbookData) -> bytes:
@@ -163,6 +239,7 @@ def comparison_workbook(data: ComparisonWorkbookData) -> bytes:
         ),
         _hourly_rows(data, zone),
     )
+    _plan_sheet(workbook, data, zone)
     output = BytesIO()
     workbook.save(output)
     return output.getvalue()

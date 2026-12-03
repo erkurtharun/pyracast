@@ -239,6 +239,7 @@ test("the quick periods end yesterday in the plant's time zone", async ({
         "Yesterday",
         "Last 7 days",
         "Last 30 days",
+        "Last calendar month",
         "Custom range",
     ]);
     await expect(
