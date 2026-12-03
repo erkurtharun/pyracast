@@ -87,6 +87,8 @@ existing collection flow.
 - An initial fetch gets up to three attempts for transient failures, using the shared retry delay
   and the remaining call budget. A recovery fetch gets one attempt per load. An exhausted
   transient failure or a schema, size or unsafe response error stops the load with exit 1.
+  An announced run without weather values stops the load with `provider_run_empty` after one
+  request and stores no version for that run.
 - A database failure exits 1 with `storage_failed`. Earlier inserts remain committed.
 - PostgreSQL also enforces array dimensions and lengths, point bounds, request credential
   exclusion, UTC run cycles and version rules (`hostedrun_version_chk`).
@@ -102,7 +104,7 @@ Provider refusals remain eligible for a later attempt.
 
 - The unique key is point, model, kind, first hour, mode and version. A paid load only uses paid
   rows. A fixed lead has version one.
-- "Weather grid cell or height changed" compares stored runs for each active approved plant at its rounded point. For each access mode, model and kind, it compares the latest stored version of a run with the latest stored version of the preceding run as of the check time. Each event stays visible for 14 days from the run's first UTC hour. The row names the model, the UTC run time and whether the grid cell changed or only the height changed. The review reads stored metadata and forecasts continue as before.
+- "Weather grid cell or height changed" compares stored runs for each active approved plant at its rounded point. For each access mode, model, kind and UTC cycle hour, it compares the latest stored version of a run with the latest stored version of the preceding run as of the check time. Each event stays visible for 14 days from the run's first UTC hour. The row names the model, the UTC run time and whether the grid cell changed or only the height changed. The review reads stored metadata and forecasts continue as before.
 - The point is the region location rounded to 0.01 degree. Plants in the same cell share
   history. A move within the cell keeps that history. A move out of it needs a new load.
   The old rows stay.

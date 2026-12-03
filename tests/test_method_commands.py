@@ -4,6 +4,7 @@ from dataclasses import asdict
 from datetime import UTC, date, datetime, time, timedelta
 from io import StringIO
 from threading import Event
+from typing import Any, cast
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -202,6 +203,189 @@ def test_status_replays_the_same_inputs_after_another_run_is_stored(
         MethodIssue.objects.filter(pk=same_day.pk).delete()
         same_day.save(force_insert=True)
     export((False, True))
+
+
+@pytest.mark.parametrize(
+    ("args", "message"),
+    [
+        (("--days", "1"), "--days requires --arrivals"),
+        (("--arrivals", "--days", "0"), "between 1 and 92"),
+        (("--arrivals", "--days", "93"), "between 1 and 92"),
+        (("--arrivals", "--export-inputs", SLOT.isoformat()), "cannot be combined"),
+        (("--arrivals", "--retrospective", "trial"), "cannot be combined"),
+    ],
+)
+def test_arrivals_refuses_invalid_options(
+    monkeypatch: pytest.MonkeyPatch, args: tuple[str, ...], message: str
+) -> None:
+    system, plant = neutral_plant(monkeypatch)
+    with pytest.raises(CommandError, match=message) as error:
+        call_command(
+            "forecast_method_status",
+            "--username",
+            system.admin.username,
+            "--plant-id",
+            str(plant.pk),
+            *args,
+        )
+    assert error.value.returncode == 2
+
+
+@pytest.mark.parametrize(("minute", "last_day"), [(24, "2026-12-02"), (25, "2026-12-03")])
+def test_arrivals_reports_only_completed_mornings(
+    monkeypatch: pytest.MonkeyPatch, minute: int, last_day: str
+) -> None:
+    system, plant = neutral_plant(monkeypatch)
+    monkeypatch.setattr(timezone, "now", lambda: datetime(2026, 12, 3, 9, minute, tzinfo=UTC))
+    output = StringIO()
+    call_command(
+        "forecast_method_status",
+        "--username",
+        system.admin.username,
+        "--plant-id",
+        str(plant.pk),
+        "--arrivals",
+        "--days",
+        "1",
+        stdout=output,
+    )
+    result = json.loads(output.getvalue())
+    assert result["mornings"]["last"].startswith(last_day)
+    assert result["mornings"]["days"] == 1
+    assert result["mornings"]["with_job"] == 0
+
+
+@pytest.mark.parametrize("current_zone", ["Europe/Istanbul", "America/Los_Angeles"])
+def test_arrivals_counts_checks_and_horizon_recovery(
+    monkeypatch: pytest.MonkeyPatch, current_zone: str
+) -> None:
+    from pyracast.method_forecasts.models import MethodCheck, MethodSlotJob
+
+    system, plant = neutral_plant(monkeypatch)
+    system.region.timezone = current_zone
+    system.region.save(update_fields=("timezone",))
+    reference = datetime(2026, 12, 3, 5, 40, tzinfo=UTC)
+    monkeypatch.setattr(timezone, "now", lambda: reference.replace(hour=9, minute=25))
+    job = MethodSlotJob.objects.create(plant=plant, slot_at=reference, available_at=reference)
+    for minutes, outcome in ((0, "partial"), (10, "complete")):
+        at = reference + timedelta(minutes=minutes)
+        MethodCheck.objects.create(
+            job=job,
+            check_at=at,
+            started_at=at,
+            finished_at=at,
+            runs=[
+                {
+                    "member": "icon_global",
+                    "run": datetime(2026, 12, 3, tzinfo=UTC).isoformat(),
+                    "day": "2026-12-04",
+                    "outcome": outcome,
+                    "version": 1,
+                    "requested": True,
+                },
+                {
+                    "member": "icon_global",
+                    "run": datetime(2026, 12, 1, tzinfo=UTC).isoformat(),
+                    "day": "2026-12-04",
+                    "outcome": "complete",
+                    "version": 1,
+                    "requested": False,
+                },
+            ],
+            issued=[],
+            late_days=[],
+            meter_day_complete=False,
+        )
+    output = StringIO()
+    call_command(
+        "forecast_method_status",
+        "--username",
+        system.admin.username,
+        "--plant-id",
+        str(plant.pk),
+        "--arrivals",
+        "--days",
+        "1",
+        stdout=output,
+    )
+    gate = json.loads(output.getvalue())["members"]["icon_global"]["gate"]
+    assert gate["requests"] == {"count": 2, "of_checks": 2}
+    assert gate["outcomes"]["partial"] == 1
+    assert gate["outcomes"]["complete"] == 1
+    assert gate["horizons"]["tomorrow"]["of"] == 1
+    assert gate["horizons"]["tomorrow"]["complete_at"]["05:50"] == 1
+
+
+def test_arrivals_summary_reads_only_four_queries(monkeypatch: pytest.MonkeyPatch) -> None:
+    from django.test.utils import CaptureQueriesContext
+
+    from pyracast.orchestration.forecast_arrivals import arrivals
+
+    _, plant = neutral_plant(monkeypatch)
+    plant = type(plant).objects.select_related("region").get(pk=plant.pk)
+    now = datetime(2026, 12, 3, 9, 25, tzinfo=UTC)
+    with CaptureQueriesContext(connections["default"]) as captured:
+        arrivals(plant, 30, now)
+    assert len(captured) == 4
+    assert all("hosted_weather_hostedrun" not in query["sql"] for query in captured)
+
+
+def test_arrivals_horizon_buckets_are_disjoint(monkeypatch: pytest.MonkeyPatch) -> None:
+    from pyracast.method_forecasts.models import MethodCheck, MethodSlotJob
+    from pyracast.orchestration.forecast_arrivals import arrivals
+
+    _, plant = neutral_plant(monkeypatch)
+    plant = type(plant).objects.select_related("region").get(pk=plant.pk)
+    latest = datetime(2026, 12, 3, 5, 40, tzinfo=UTC)
+    scenarios = (
+        ((0, "held"),),
+        ((0, "partial"), (10, "complete")),
+        ((0, "empty"), (195, "empty")),
+        ((0, "key_refused"),),
+        ((0, "permanent_gap"),),
+    )
+    for offset, scenario in enumerate(scenarios):
+        reference = latest - timedelta(days=offset)
+        job = MethodSlotJob.objects.create(plant=plant, slot_at=reference, available_at=reference)
+        run = reference.replace(hour=0, minute=0).isoformat()
+        day = (reference.date() + timedelta(days=1)).isoformat()
+        for minute, outcome in scenario:
+            at = reference + timedelta(minutes=minute)
+            MethodCheck.objects.create(
+                job=job,
+                check_at=at,
+                started_at=at,
+                finished_at=at,
+                runs=[
+                    {
+                        "member": "icon_global",
+                        "run": run,
+                        "day": day,
+                        "outcome": outcome,
+                        "version": None,
+                        "requested": outcome != "held",
+                    }
+                ],
+                issued=[],
+                late_days=[],
+                meter_day_complete=False,
+            )
+    result = cast(dict[str, Any], arrivals(plant, 5, latest.replace(hour=9, minute=25)))
+    horizon = result["members"]["icon_global"]["gate"]["horizons"]["tomorrow"]
+    assert horizon["held_at_first_check"] == 1
+    assert horizon["complete_at"]["05:50"] == 1
+    assert horizon["missing_at_last_check"] == 2
+    assert horizon["not_observed"] == 1
+    assert (
+        horizon["of"]
+        == (
+            horizon["held_at_first_check"]
+            + sum(horizon["complete_at"].values())
+            + horizon["missing_at_last_check"]
+            + horizon["not_observed"]
+        )
+        == 5
+    )
 
 
 def test_status_refuses_invalid_arguments_and_has_an_empty_initial_report(

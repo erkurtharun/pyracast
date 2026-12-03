@@ -16,15 +16,17 @@ from pyracast.openmeteo.client import OpenMeteoError
 from pyracast.openmeteo.fetch import fetch_run
 from pyracast.openmeteo.series import HourWindow, Model
 from pyracast.provider_retry import MAX_RETRY_AT
+from pyracast.update_clock import window_checks
 
 from .assemble import StoredWeather, daylight_starts, hours_on, missing_daylight, weather_hours_on
-from .gate import DAY, gate_run
+from .gate import DAY, gate_run, previous_run, target_candidates
 from .inputs import WeatherSite, held_weather, read_weather
 
 COMPUTE_RESERVE = timedelta(seconds=120)
 COMPUTE_START_LIMIT = (TIME_LIMIT - COMPUTE_RESERVE).total_seconds()
 LAST_REQUEST_START = COMPUTE_START_LIMIT - PROVIDER_REQUEST.total_seconds()
 KEY_REFUSED = "provider_access_denied"
+REQUEST_PREVIOUS = True
 
 
 class RunOutcome(StrEnum):
@@ -33,6 +35,8 @@ class RunOutcome(StrEnum):
     PARTIAL = "partial"
     PERMANENT_GAP = "permanent_gap"
     REFUSED = "refused_400"
+    EMPTY = "empty"
+    INVALID = "invalid"
     TRANSIENT = "transient"
     BLOCKED = "skipped_retry_after"
     KEY_REFUSED = "key_refused"
@@ -40,6 +44,11 @@ class RunOutcome(StrEnum):
 
 COMPLETE = (RunOutcome.COMPLETE, RunOutcome.HELD)
 SETTLED = (*COMPLETE, RunOutcome.PERMANENT_GAP)
+LATE = (RunOutcome.REFUSED, RunOutcome.PARTIAL, RunOutcome.EMPTY)
+SCHEMA_OUTCOMES = {
+    "provider_run_empty": RunOutcome.EMPTY,
+    "invalid_provider_schema": RunOutcome.INVALID,
+}
 
 
 class RunRecord(TypedDict):
@@ -128,15 +137,18 @@ class Fetches:
                 limit = (MAX_RETRY_AT - now) // timedelta(seconds=1)
                 self.block_requests(now + timedelta(seconds=min(error.retry_after_seconds, limit)))
                 self.blocked = True
-            return RunOutcome.REFUSED if error.status_code == 400 else RunOutcome.TRANSIENT
+            if error.status_code == 400:
+                return RunOutcome.REFUSED
+            return SCHEMA_OUTCOMES.get(error.code, RunOutcome.TRANSIENT)
         store_series(
             HistoryItem(model, "single_run", run, window), series, self.site.point, version=version
         )
         return None
 
-    def _member(self, member: Member, days: dict[date, Coverage]) -> tuple[RunCheck, ...]:
+    def _member(
+        self, member: Member, run: datetime, days: dict[date, Coverage]
+    ) -> tuple[RunCheck, ...]:
         model = Model(member.value)
-        run = gate_run(member, self.site.slot)
         versions = self._versions(model, run)
         initial = self._coverage(member, run, days, versions)
         needed = any(row.outcome == RunOutcome.PARTIAL for row in initial)
@@ -208,11 +220,25 @@ class Fetches:
             for day in needed
             for starts in (hours_on(day, location.timezone),)
         }
-        return tuple(
+        gates = tuple(
             row
             for member in Member
             if (
                 days := {day: coverage[day] for day, members in needed.items() if member in members}
             )
-            for row in self._member(member, days)
+            for row in self._member(member, gate_run(member, self.site.slot), days)
+        )
+        if not (
+            REQUEST_PREVIOUS
+            and self.paid_check
+            and self.check_at == window_checks(self.site.slot)[-1]
+        ):
+            return gates
+        return gates + tuple(
+            record
+            for gate in gates
+            if gate.outcome not in COMPLETE
+            and (previous := previous_run(gate.member, self.site.slot)) is not None
+            and previous in target_candidates(gate.member, self.site.slot, gate.day)
+            for record in self._member(gate.member, previous, {gate.day: coverage[gate.day]})
         )

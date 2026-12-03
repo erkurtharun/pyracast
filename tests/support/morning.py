@@ -98,6 +98,11 @@ def is_gate(request: httpx.Request, member: Member) -> bool:
     ) == gate_run(member, REFERENCE)
 
 
+def is_previous(request: httpx.Request) -> bool:
+    params = request.url.params
+    return params["models"] == ICON and params["run"] == "2026-12-02T18:00"
+
+
 @dataclass
 class Morning:
     system: System

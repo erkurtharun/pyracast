@@ -193,10 +193,13 @@ def test_an_unusable_gate_run_uses_the_held_previous_cycle(
     job.save(update_fields=("available_at",))
     deliver_method_issue(job.pk)
 
-    assert ("icon_global", "2026-11-27T00:00") not in {
-        (request.url.params["models"], request.url.params["run"]) for request in sent
-    }
-    assert len(sent) == 4
+    requests = [(request.url.params["models"], request.url.params["run"]) for request in sent]
+    assert ("icon_global", "2026-11-27T00:00") not in requests
+    if answer_kind == "refused":
+        assert len(requests) == 5
+        assert requests[-1] == ("icon_global", "2026-11-27T18:00")
+    else:
+        assert len(requests) == 4
     day_ahead = [
         run
         for run in inputs[0].runs

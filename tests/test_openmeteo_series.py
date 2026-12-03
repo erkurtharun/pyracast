@@ -102,6 +102,19 @@ def test_forecast_preserves_cloud_cover_below_zero_and_above_one_hundred() -> No
     assert not result.missing
 
 
+def test_real_units_preserve_an_entirely_null_weather_series() -> None:
+    answer = sample()
+    for variable in VARIABLES:
+        answer["hourly"][variable.value] = [None] * len(answer["hourly"]["time"])
+
+    result = three_hours(answer, [])
+
+    assert [row.values for row in result.hours] == [{variable: None for variable in VARIABLES}] * 3
+    assert set(result.missing) == {
+        Missing(variable, row.start) for row in result.hours for variable in VARIABLES
+    }
+
+
 def test_forecast_preserves_negative_night_irradiance() -> None:
     answer = sample()
     answer["hourly"]["shortwave_radiation"][0] = -0.5

@@ -2,7 +2,7 @@
 
 Enrolled plants in Europe/Istanbul have one job per morning for today, tomorrow and the day
 after. Its reference is 05:40 UTC (08:40 local). Each day issues when its weather is settled,
-or from held runs at the 05:55 check. A later check can recover missing weather through
+or uses the available fallbacks at the 05:55 check. A later check can recover missing weather through
 08:55 UTC (11:55 local). Forecast emails use the newest eligible live issue for each day.
 
 ## Entry points
@@ -22,6 +22,9 @@ or from held runs at the 05:55 check. A later check can recover missing weather 
   first target day. Each entry contains the target days, canonical input JSON and whether its
   digests match the recorded issues. The export also reports whether every call matches.
   Write these exports to the private analysis directory.
+- `forecast_method_status --username USER --plant-id ID --arrivals [--days N]` summarizes
+  completed mornings, run requests and outcomes, forecast fallback choices, and sent emails
+  from stored records. The default is 30 days, with a limit of 1 to 92; it makes no weather requests.
 - See [Past-day forecast calculations](retrospective-values.md) for the console and command.
 
 ## Sequence
@@ -92,7 +95,7 @@ or writing an issue.
 | A waiting job has a slot from the old clock | The worker marks the job `stale` with `schedule_changed` before taking an attempt. |
 | No configuration at the slot, unsupported mounting or incomplete facts | All three days record `no_configuration`, `unsupported_mounting` or `facts_incomplete`. |
 | Weather data key refused (401 or 403) | Record the refusal and compute from held weather in the same delivery. The job makes no further requests or catch-ups that morning. |
-| Run refused (400), incomplete or temporarily unavailable | Record the miss and continue checking until the window closes. Use the newest complete held fallback at 05:55. A permanent gap settles the member immediately. |
+| Run refused (400), empty, incomplete, invalid or temporarily unavailable | Record the miss and continue checking until the window closes. Use the newest complete held fallback at 05:55. Empty runs count as late, invalid responses are recorded separately, and a permanent gap settles the member immediately. |
 | Provider sends Retry-After | Stop requests in the current check and skip requests in later checks before the cooldown expires. Keep the later of the stored and new deadlines. The window deadline still applies. |
 | Insufficient inputs | Reconsider the day at the next window check. Record the failure at the final window check or when a refused key closes the window. An unsuccessful or unchanged catch-up computation writes no issue. |
 | 40 s request start cutoff reached | Record each needed run skipped for time as a `transient` miss with `requested` false and compute ready days from held runs. |
@@ -109,7 +112,8 @@ or writing an issue.
 - The newest cycle whose inferred publication time is at or before the slot is tried first.
   This gate run is tried even if it predates 00:00 UTC two days before the target. The provider's
   response determines whether the run is usable. Fallbacks go from newest to oldest and stop at
-  that 00:00 UTC floor.
+  that 00:00 UTC floor. For the day after tomorrow, ICON can also use its previous evening's
+  18:00 UTC run when its morning gate run is incomplete.
 
   | Member | UTC cycles | Publication lag |
   | --- | --- | --- |
@@ -124,14 +128,21 @@ or writing an issue.
   run's 72-hour span when the latest version arrived less than 24 hours after initialization.
   Each day reads the newest version that covers its daylight.
 - A complete morning requests four runs. Each can be requested or refetched once per check,
-  up to 16 window requests and 24 catch-up requests per job. Plants at the same point and mode
+  up to 17 window requests and 24 catch-up requests per job. At the final paid window check,
+  the worker can request the optional ICON run once after checking all gate runs. It reuses
+  a complete held version and observes the same cooldown, key and time limits as the gate
+  requests. Fallback reasons, late days and catch-up decisions follow the gate outcomes.
+  Plants at the same point and mode
   share held complete runs and partial versions fetched at or after the scheduled check.
-  Fallbacks and history use held rows. History follows the D+1 gate
-  relation, the 00:00 UTC D-2 fallback and the fixed 24-hour archive.
+  History uses held rows and follows the D+1 gate relation, the 00:00 UTC D-2 fallback and
+  the fixed 24-hour archive. Disabling `REQUEST_PREVIOUS` stops the optional request while
+  preserving selection from held weather for replay.
 - Meter and outage evidence are bounded by the reference. Only valid whole meter hours reach
   the method. Replay uses the reference and the recorded weather and meter row IDs.
 - The actor limit is 210 s and the lease is 300 s. Completed checks return their attempt.
   Crashes and compute failures spend attempts within the five-attempt budget.
+- Keep `empty` and `invalid` outcomes readable in stored checks when rolling back the response
+  classifier, so a worker can resume an in-flight morning.
 - Issued figures are stored at 30 and 60 minutes with the export limit in effect on the target
   date. The figures and frozen outage scenarios span the whole local day, including 23- and
   25-hour days, using daylight at the plant's region point. The scenario uses the median steps

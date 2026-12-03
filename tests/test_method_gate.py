@@ -85,3 +85,65 @@ def test_the_gate_run_is_kept_even_when_it_precedes_the_fallback_floor(
     assert tuple(target_candidates(Member(model), slot, target) for model in models) == (
         candidates,
     ) * len(models)
+
+
+@pytest.mark.parametrize(
+    ("model", "expected"),
+    [
+        ("icon_global", (((3, 0), (2, 0), (1, 0)), ((3, 0), (2, 0)), ((3, 0), (2, 18)))),
+        ("gfs_global", (((3, 0), (2, 0), (1, 0)), ((3, 0), (2, 0)), ((3, 0),))),
+        ("ecmwf_ifs025", (((2, 18), (1, 18), (1, 0)), ((2, 18), (2, 0)), ((2, 18),))),
+        (
+            "ecmwf_aifs025_single",
+            (((2, 18), (2, 0), (1, 18), (1, 0)), ((2, 18), (2, 0)), ((2, 18),)),
+        ),
+    ],
+)
+def test_only_icon_can_use_a_previous_evening_cycle_and_only_for_the_day_after(
+    model: str, expected: tuple[tuple[tuple[int, int], ...], ...]
+) -> None:
+    from pyracast.forecast_method.contract import Member
+    from pyracast.method_forecasts.gate import target_candidates
+
+    reference = datetime(2026, 12, 3, 5, 40, tzinfo=UTC)
+    member = Member(model)
+    assert tuple(
+        target_candidates(member, reference, date(2026, 12, day)) for day in (3, 4, 5)
+    ) == tuple(
+        tuple(datetime(2026, 12, day, hour, tzinfo=UTC) for day, hour in candidates)
+        for candidates in expected
+    )
+    if member == Member.ICON_GLOBAL:
+        assert target_candidates(member, reference, date(2026, 12, 6)) == (
+            datetime(2026, 12, 3, tzinfo=UTC),
+        )
+        assert target_candidates(member, reference.replace(hour=4), date(2026, 12, 4)) == (
+            datetime(2026, 12, 2, tzinfo=UTC),
+        )
+
+
+def test_icon_evening_cycle_does_not_change_the_history_candidates() -> None:
+    from pyracast.forecast_method.contract import Member
+    from pyracast.method_forecasts.gate import history_candidates, previous_run
+
+    reference = datetime(2026, 12, 3, 5, 40, tzinfo=UTC)
+    assert [previous_run(member, reference) for member in Member] == [
+        datetime(2026, 12, 2, 18, tzinfo=UTC) if member == Member.ICON_GLOBAL else None
+        for member in Member
+    ]
+    assert history_candidates(
+        Member.ICON_GLOBAL, reference, date(2026, 12, 1), date(2026, 12, 4)
+    ) == (datetime(2026, 11, 30, tzinfo=UTC), datetime(2026, 11, 29, tzinfo=UTC))
+
+
+def test_old_evening_reference_cannot_use_icon_evening_run_for_local_tomorrow() -> None:
+    from pyracast.forecast_method.contract import Member
+    from pyracast.method_forecasts.assemble import horizons
+    from pyracast.method_forecasts.gate import target_candidates
+
+    legacy_reference = datetime(2026, 12, 3, 22, tzinfo=UTC)
+    local_tomorrow, _ = horizons(legacy_reference, "Europe/Istanbul")
+    assert local_tomorrow == date(2026, 12, 5)
+    assert target_candidates(Member.ICON_GLOBAL, legacy_reference, local_tomorrow) == (
+        datetime(2026, 12, 3, tzinfo=UTC),
+    )

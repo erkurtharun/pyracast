@@ -18,6 +18,7 @@ COUNTERS = (
     "invalid_reminder_recipients",
     "tomorrow_missing",
     "morning_weather_late",
+    "weather_unreadable",
     "weather_grid_cell_changed",
     "unvalidated_provider_credentials",
     "regions_without_recent_forecasts",

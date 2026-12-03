@@ -1,6 +1,7 @@
 from datetime import UTC, date, datetime, time, timedelta
 
 from pyracast.forecast_method.contract import Member
+from pyracast.update_clock import is_morning
 
 DAY = timedelta(days=1)
 HOUR = timedelta(hours=1)
@@ -10,6 +11,7 @@ CYCLES = {
     Member.AIFS025: (0, 18),
     Member.IFS025: (18,),
 }
+PREVIOUS_CYCLE = {Member.ICON_GLOBAL: 18}
 # Inferred provider publication lags from the observed morning runs.
 AVAILABLE_AFTER = {
     Member.ICON_GLOBAL: timedelta(hours=5),
@@ -38,10 +40,21 @@ def run_relation(run: datetime, target: date) -> tuple[int, int]:
     return utc_run.hour, (target - utc_run.date()).days
 
 
+def previous_run(member: Member, slot: datetime) -> datetime | None:
+    cycle = PREVIOUS_CYCLE.get(member)
+    return None if cycle is None else cycle_at(gate_run(member, slot).date() - DAY, cycle)
+
+
 def target_candidates(member: Member, slot: datetime, target: date) -> tuple[datetime, ...]:
     gate = gate_run(member, slot)
     floor = cycle_at(target - 2 * DAY, 0)
     if gate <= floor:
+        if (
+            gate == floor
+            and is_morning(slot)
+            and (previous := previous_run(member, slot)) is not None
+        ):
+            return (gate, previous)
         return (gate,)
     earlier = (
         run

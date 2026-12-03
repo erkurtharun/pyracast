@@ -1,4 +1,5 @@
 import logging
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 from functools import partial
 from typing import TypedDict
@@ -16,6 +17,7 @@ from pyracast.background.failures import (
     publish_after,
 )
 from pyracast.background.lease import claimable, holding
+from pyracast.forecast_method.contract import Member
 from pyracast.forecasts.jobs.ready import slot_bound_jobs
 from pyracast.forecasts.timing import approval_job_time, update_start
 from pyracast.plants.models import (
@@ -36,6 +38,8 @@ from pyracast.update_clock import (
 )
 
 from .assemble import slot_day
+from .fetching import LATE, RunOutcome
+from .gate import gate_run
 from .models import MethodCheck, MethodSlotJob, SlotPhase, SlotStatus
 
 logger = logging.getLogger(__name__)
@@ -159,21 +163,25 @@ class LateMorningCount(TypedDict):
     mornings: int
 
 
-def late_morning_counts(now: datetime) -> QuerySet[MethodCheck, LateMorningCount]:
-    reference = morning_of(now)
-    recent = tuple(reference - timedelta(days=day) for day in range(LATE_MORNINGS_DAYS))
+def _watched_checks(now: datetime) -> QuerySet[MethodCheck]:
     enrolled = PlantMethodFacts.objects.filter(
         plant_id=OuterRef("job__plant_id"), recorded_at__lte=now
     )
+    return MethodCheck.objects.filter(
+        active_plant("job__plant__"),
+        approved_at_current_revision("job__plant__region__"),
+        Exists(enrolled),
+        job__plant__region__timezone__in=QUALIFIED_ZONES,
+        finished_at__lte=now,
+    )
+
+
+def late_morning_counts(now: datetime) -> QuerySet[MethodCheck, LateMorningCount]:
+    reference = morning_of(now)
+    recent = tuple(reference - timedelta(days=day) for day in range(LATE_MORNINGS_DAYS))
     return (
-        MethodCheck.objects.filter(
-            active_plant("job__plant__"),
-            approved_at_current_revision("job__plant__region__"),
-            Exists(enrolled),
-            job__plant__region__timezone__in=QUALIFIED_ZONES,
-            job__slot_at__in=recent,
-            finished_at__lte=now,
-        )
+        _watched_checks(now)
+        .filter(job__slot_at__in=recent)
         .exclude(late_days=[])
         .order_by()
         .values("job__plant__region_id")
@@ -182,8 +190,73 @@ def late_morning_counts(now: datetime) -> QuerySet[MethodCheck, LateMorningCount
     )
 
 
-def late_mornings(now: datetime) -> dict[int, int]:
-    return {row["job__plant__region_id"]: row["mornings"] for row in late_morning_counts(now)}
+@dataclass(frozen=True)
+class LateMornings:
+    count: int
+    members: tuple[Member, ...]
+
+
+def late_mornings(now: datetime) -> dict[int, LateMornings]:
+    counts = {row["job__plant__region_id"]: row["mornings"] for row in late_morning_counts(now)}
+    reference = morning_of(now)
+    recent = tuple(reference - timedelta(days=day) for day in range(LATE_MORNINGS_DAYS))
+    checks = (
+        _watched_checks(now)
+        .filter(job__slot_at__in=recent, job__plant__region_id__in=counts)
+        .exclude(late_days=[])
+        .values_list("job__plant__region_id", "issued")
+    )
+    members: dict[int, set[str]] = {region: set() for region in counts}
+    for region, issued in checks:
+        for row in issued:
+            members[region].update(
+                member for member, reason in row.get("fallbacks", {}).items() if reason in LATE
+            )
+    return {
+        region: LateMornings(count, tuple(member for member in Member if member in members[region]))
+        for region, count in counts.items()
+    }
+
+
+def unreadable_weather(now: datetime) -> QuerySet[MethodCheck]:
+    reference = morning_of(now)
+    if window_checks(reference)[-1] > now:
+        reference -= timedelta(days=1)
+    readable = (
+        RunOutcome.COMPLETE,
+        RunOutcome.HELD,
+        RunOutcome.PARTIAL,
+        RunOutcome.PERMANENT_GAP,
+        RunOutcome.EMPTY,
+    )
+    flags = {}
+    for member in Member:
+        run = gate_run(member, reference).isoformat()
+        identity = {"member": member.value, "run": run}
+        recovered = Q()
+        for outcome in readable:
+            recovered |= Q(runs__contains=[{**identity, "outcome": outcome.value}])
+        later = MethodCheck.objects.filter(
+            recovered,
+            job_id=OuterRef("job_id"),
+            check_at__gt=OuterRef("check_at"),
+            finished_at__lte=now,
+        )
+        invalid = MethodCheck.objects.filter(
+            job_id=OuterRef("job_id"),
+            runs__contains=[{**identity, "outcome": RunOutcome.INVALID.value}],
+            finished_at__lte=now,
+        ).filter(~Exists(later))
+        flags[f"unreadable_{member.value}"] = Exists(invalid)
+    selected = Q()
+    for name in flags:
+        selected |= Q(**{name: True})
+    return (
+        _watched_checks(now)
+        .filter(job__slot_at=reference, check_at=window_checks(reference)[-1])
+        .annotate(**flags)
+        .filter(selected)
+    )
 
 
 def _pending(now: datetime) -> list[int]:
