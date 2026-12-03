@@ -6,8 +6,9 @@ from pyracast.forecast_method.contract import Member
 from pyracast.method_forecasts.fetching import RunOutcome, RunRecord
 from pyracast.method_forecasts.gate import gate_run, previous_run
 from pyracast.method_forecasts.models import MethodCheck, MethodSlotJob
+from pyracast.method_forecasts.status import issued_arrival_rows
 from pyracast.notifications.models import NotificationDelivery, NotificationDeliveryStatus
-from pyracast.plants.models import MethodIssue, MethodIssueOrigin, MethodIssueStatus, Plant
+from pyracast.plants.models import Plant
 from pyracast.update_clock import catch_up_checks, check_deadline, morning_of, window_checks
 
 
@@ -88,16 +89,7 @@ def arrivals(plant: Plant, days: int, now: datetime) -> dict[str, object]:
         .order_by("job__slot_at", "check_at")
         .values_list("job__slot_at", "check_at", "runs")
     )
-    issues = list(
-        MethodIssue.objects.filter(
-            plant=plant,
-            reference_at__in=references,
-            origin=MethodIssueOrigin.LIVE,
-            status=MethodIssueStatus.ISSUED,
-        )
-        .order_by("reference_at", "target_date", "slot_at")
-        .values_list("reference_at", "target_date", "inputs__target_runs", "diagnostics__members")
-    )
+    issues = issued_arrival_rows(plant, references)
     deliveries = list(
         NotificationDelivery.objects.filter(
             status=NotificationDeliveryStatus.SENT,

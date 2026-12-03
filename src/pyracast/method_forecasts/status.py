@@ -7,12 +7,33 @@ from django.core.management.base import CommandError
 from django.db.models import OuterRef, QuerySet, Subquery
 
 from pyracast.openmeteo.access import Mode
-from pyracast.plants.models import MethodIssue, MethodIssueOrigin, Plant, PlantMethodFacts
+from pyracast.plants.models import (
+    MethodIssue,
+    MethodIssueOrigin,
+    MethodIssueStatus,
+    Plant,
+    PlantMethodFacts,
+)
 
 from .inputs import WeatherSite, plant_facts_from_recorded_site, prepare
 from .models import MethodCheck, MethodSlotJob, RetrospectiveUnit, SlotStatus, UnitStatus
 from .retrospective import Slot, issue_keys, latest_facts
 from .retrospective_runtime import compute_retrospective
+
+
+def issued_arrival_rows(
+    plant: Plant, references: Sequence[datetime]
+) -> list[tuple[datetime, date, dict[str, dict[str, object]] | None, list[str] | None]]:
+    return list(
+        MethodIssue.objects.filter(
+            plant=plant,
+            reference_at__in=references,
+            origin=MethodIssueOrigin.LIVE,
+            status=MethodIssueStatus.ISSUED,
+        )
+        .order_by("reference_at", "target_date", "slot_at")
+        .values_list("reference_at", "target_date", "inputs__target_runs", "diagnostics__members")
+    )
 
 
 def regions_with_weather_key_refusal(since: datetime) -> QuerySet[MethodIssue, int]:
