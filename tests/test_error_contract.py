@@ -638,6 +638,13 @@ CASES: dict[str, Case] = {
         domain("DomainError", "production_implausible", field="changes"),
         fields=("changes",),
     ),
+    "production_plan_conflict": Case(
+        409,
+        "A different plan or cost is already saved for this decision time.",
+        "Bu karar zaman\u0131 için farkl\u0131 bir plan veya maliyet zaten kay\u0131tl\u0131.",
+        domain("ConflictError", "production_plan_conflict", field="plans.0.hours.0.energy_mwh"),
+        fields=("plans.0.hours.0.energy_mwh",),
+    ),
     "production_revision_changed": Case(
         409,
         "These production values changed in the meantime. Check the current values and save again.",

@@ -1,4 +1,5 @@
 from concurrent.futures import ThreadPoolExecutor
+from datetime import date, timedelta
 from decimal import Decimal
 from threading import Barrier
 from typing import Any, cast
@@ -105,6 +106,31 @@ def test_conflicting_or_invalid_batch_preserves_all_existing_plans(
 
 
 @pytest.mark.parametrize(
+    ("changed", "field"),
+    [
+        (plan() | {"source_version": "trade-desk-v2"}, "plans.0"),
+        (plan() | {"measurement_basis": "ac_generation"}, "plans.0"),
+        (plan(starts_at="2026-11-08T10:00:00+03:00"), "plans.0.hours"),
+    ],
+)
+def test_a_recorded_plan_keeps_its_source_basis_and_hour_set(
+    intake: tuple[User, int, str], changed: dict[str, Any], field: str
+) -> None:
+    actor, _, path = intake
+    client = signed_in(actor)
+    created = client.post(path, {"plans": [plan()]}, content_type="application/json")
+    assert created.status_code == 200, created.content
+
+    response = client.post(path, {"plans": [changed]}, content_type="application/json")
+    assert (response.status_code, response.json()["code"]) == (409, "production_plan_conflict")
+    assert set(response.json()["fields"]) == {field}
+    recorded = PlantProductionPlanHour.objects.select_related("plan").get()
+    assert recorded.plan.source_version == "trade-desk-v1"
+    assert recorded.plan.measurement_basis == "net_export"
+    assert recorded.starts_at.isoformat() == "2026-11-08T06:00:00+00:00"
+
+
+@pytest.mark.parametrize(
     ("body", "field"),
     [
         (plan(starts_at="2026-11-08T09:00:00"), "plans.0.hours.0.starts_at"),
@@ -122,6 +148,63 @@ def test_invalid_calendar_values_rates_and_energy_are_rejected(
     result = signed_in(actor).post(path, {"plans": [body]}, content_type="application/json")
     assert result.status_code == 400, result.content
     assert result.json()["fields"][field]
+    assert not PlantProductionPlan.objects.exists()
+
+
+def test_duplicate_hours_and_decisions_are_rejected_before_any_plan_is_written(
+    intake: tuple[User, int, str],
+) -> None:
+    actor, _, path = intake
+    client = signed_in(actor)
+    hour = plan()["hours"][0]
+    for plans, field in (
+        (
+            [plan() | {"hours": [hour, hour | {"starts_at": "2026-11-08T06:00:00Z"}]}],
+            "plans.0.hours",
+        ),
+        ([plan(), plan()], "plans"),
+    ):
+        response = client.post(path, {"plans": plans}, content_type="application/json")
+        assert response.status_code == 400, response.content
+        assert set(response.json()["fields"]) == {field}
+    assert not PlantProductionPlan.objects.exists()
+
+
+def test_a_batch_cannot_exceed_two_thousand_hours(intake: tuple[User, int, str]) -> None:
+    actor, _, path = intake
+    plans = []
+    for index in range(84):
+        target = date(2026, 11, 8) - timedelta(days=index)
+        hours = [
+            {"starts_at": f"{target}T{hour:02}:00:00+03:00", "energy_mwh": "1.325"}
+            for hour in range(24 if index < 83 else 9)
+        ]
+        plans.append(
+            plan()
+            | {
+                "target_date": target.isoformat(),
+                "decision_at": f"{target - timedelta(days=1)}T11:58:00+03:00",
+                "hours": hours,
+            }
+        )
+    response = signed_in(actor).post(path, {"plans": plans}, content_type="application/json")
+    assert response.status_code == 400, response.content
+    assert "2,000 hours" in response.json()["fields"]["plans"]
+    assert not PlantProductionPlan.objects.exists()
+
+
+def test_a_skipped_local_day_is_not_a_valid_delivery_date(
+    intake: tuple[User, int, str],
+) -> None:
+    actor, tenant_id, path = intake
+    Region.objects.filter(tenant_id=tenant_id).update(timezone="Pacific/Apia")
+    skipped = plan(starts_at="2011-12-30T09:00:00-10:00") | {
+        "target_date": "2011-12-30",
+        "decision_at": "2011-12-29T11:58:00-10:00",
+    }
+    response = signed_in(actor).post(path, {"plans": [skipped]}, content_type="application/json")
+    assert response.status_code == 400, response.content
+    assert set(response.json()["fields"]) == {"plans.0.target_date"}
     assert not PlantProductionPlan.objects.exists()
 
 
