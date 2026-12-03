@@ -493,6 +493,32 @@ def test_late_weather_review_names_only_late_models(monkeypatch: pytest.MonkeyPa
     assert "gfs_global" not in page.content.decode()
 
 
+@pytest.mark.parametrize(("recovery", "listed"), [("transient", True), ("complete", False)])
+def test_unreadable_weather_clears_only_after_readable_gate(
+    monkeypatch: pytest.MonkeyPatch, recovery: str, listed: bool
+) -> None:
+    system, plant = neutral_plant(monkeypatch)
+    enroll(system, plant, monkeypatch, at=REFERENCE - timedelta(days=4))
+    job = MethodSlotJob.objects.create(plant=plant, slot_at=REFERENCE, available_at=REFERENCE)
+    run = datetime(2026, 12, 3, 0, tzinfo=UTC).isoformat()
+    for minutes, outcome in ((0, "invalid"), (15, "transient"), (45, recovery)):
+        at = REFERENCE + timedelta(minutes=minutes)
+        MethodCheck.objects.create(
+            job=job,
+            check_at=at,
+            started_at=at,
+            finished_at=at,
+            runs=[{"member": "icon_global", "run": run, "outcome": outcome}],
+            issued=[],
+            late_days=[],
+            meter_day_complete=False,
+        )
+    at = REFERENCE + timedelta(minutes=46)
+    report = delivery_health(at)
+    assert report.counts["weather_unreadable"] == int(listed)
+    assert "weather_unreadable" not in report.alarms
+
+
 @pytest.mark.parametrize(
     ("language", "missing", "late", "tag"),
     [
