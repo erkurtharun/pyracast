@@ -567,7 +567,13 @@ def _remember_misses(job: MethodSlotJob, runs: tuple[RunCheck, ...]) -> tuple[Ru
         for records in history
         for item in records
     }
-    misses = (RunOutcome.REFUSED, RunOutcome.TRANSIENT, RunOutcome.BLOCKED)
+    misses = (
+        RunOutcome.REFUSED,
+        RunOutcome.EMPTY,
+        RunOutcome.INVALID,
+        RunOutcome.TRANSIENT,
+        RunOutcome.BLOCKED,
+    )
     remembered = []
     for run in runs:
         if run.outcome == RunOutcome.PARTIAL:
