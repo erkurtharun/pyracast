@@ -23,7 +23,7 @@ touch /fixture/deploy/runtime_secrets.py /fixture/deploy/bootstrap_database.py
 cp /source/__init__.py /source/backup.py /source/host.py /source/operations_log.py \
   /source/reset_database.py /source/install-units.sh /source/release_record.py \
   /source/release_state.py /source/release_environment.py /source/host_contract.py \
-  /source/edge_gate.py /fixture/deploy/
+  /source/edge_gate.py /source/postgres_cutover.py /fixture/deploy/
 cp -R /source/systemd /fixture/deploy/
 units=(pyracast-backup.service pyracast-backup.timer pyracast-rehearsal.service pyracast-rehearsal.timer pyracast-watchdog.service pyracast-watchdog.timer)
 # State model: host.json names the runtime secret "new-runtime"; the serving release staged the
@@ -69,6 +69,23 @@ elif [[ ${1:-} == */bootstrap_database.py || ${1:-} == */backup.py ]]; then
     printf '{"object": "%s", "counts": {"django_migrations": 40, "plants_plant": 3}}\n' "$object" \
       >"$release_dir/prerelease-backup.json"
   fi
+elif [[ ${1:-} == */postgres_cutover.py ]]; then
+  printf 'python3 %s\n' "$*" >>/calls
+  if [[ $MODE == pg19-* ]]; then
+    case ${2:-} in
+      plan) if [[ $MODE == pg19-retry ]]; then printf 'retry-upgrade\n'; else printf 'upgrade\n'; fi ;;
+      stage)
+        test -e /backup-complete && test -e /pg18-stopped && test ! -e /app-running || exit 97
+        if [[ $MODE == pg19-stage-fails ]]; then exit 61; fi
+        touch /pg19-staged
+        ;;
+      accept)
+        test -e /pg19-staged && test ! -e /var/lib/pyracast/reset/session.json || exit 97
+        touch /pg19-accepted
+        ;;
+      move-aside) test ! -e /pg19-accepted || exit 62; rm -f /pg19-staged ;;
+    esac
+  elif [[ ${2:-} == plan ]]; then printf 'same\n'; fi
 elif [[ ${1:-} == */edge_gate.py ]]; then
   printf 'python3 %s\n' "$*" >>/calls
   test -f /var/lib/pyracast/release-blocked || exit 90
@@ -196,6 +213,17 @@ if [[ "$*" == *' up -d postgres' || "$*" == *' up -d rabbitmq' ]]; then
   touch /support-changed
 fi
 case "$MODE:$*" in
+  pg19-*:*'current/deploy/compose.yaml stop -t 120 postgres') touch /pg18-stopped ;;
+  pg19-retry:*'current/deploy/compose.yaml up -d --wait --wait-timeout 180 postgres')
+    test -f "$PREVIOUS_SECRETS/database.env" && test ! -e /pg19-staged || exit 97
+    touch /pg18-restarted
+    ;;
+  pg19-*:*' up -d --wait --wait-timeout 180 postgres') test -e /pg19-staged || exit 97 ;;
+  pg19-write-fails:*'releases/'*' up -d --wait --wait-timeout 180')
+    test -e /pg19-accepted || exit 97
+    exit 63
+    ;;
+  pg19-success:*'releases/'*' up -d --wait --wait-timeout 180' | pg19-retry:*'releases/'*' up -d --wait --wait-timeout 180') test -e /pg19-accepted || exit 97 ;;
   preflight:*' --profile release pull --quiet' | redeploy-preflight:*' --profile release pull --quiet') exit 41 ;;
   metadata:*169.254.169.254*) exit 55 ;;
   check-secrets:*' run --rm --no-deps migrate pyracast check_secrets') exit 56 ;;
@@ -425,7 +453,7 @@ began = datetime.datetime.fromisoformat(record['started_at'])
 assert began.utcoffset() == datetime.timedelta(0), record
 PY
 }
-for MODE in preflight deploy-check plan secrets units-invalid metadata check-secrets image public-broker live-artifact redeploy-preflight drain backup support-postgres support-rabbit resume-failed resume-unready stop-failed switch maintenance-backup migration legacy-migration health tls response success prune first-success redeploy final-start first-backup killed-backup killed lock-wait lock-timeout maintenance-success maintenance-migration maintenance-replaced maintenance-prepared maintenance-record-invalid record-invalid retry-migration retry-backup recovered cancelled origin-pull origin-pull-edge origin-pull-challenge first-origin-pull first-origin-pull-edge; do
+for MODE in pg19-success pg19-stage-fails pg19-write-fails pg19-retry preflight deploy-check plan secrets units-invalid metadata check-secrets image public-broker live-artifact redeploy-preflight drain backup support-postgres support-rabbit resume-failed resume-unready stop-failed switch maintenance-backup migration legacy-migration health tls response success prune first-success redeploy final-start first-backup killed-backup killed lock-wait lock-timeout maintenance-success maintenance-migration maintenance-replaced maintenance-prepared maintenance-record-invalid record-invalid retry-migration retry-backup recovered cancelled origin-pull origin-pull-edge origin-pull-challenge first-origin-pull first-origin-pull-edge; do
   export MODE RUN=1
   cp /host.json /etc/pyracast/host.json
   if [[ $MODE == *origin-pull* ]]; then
@@ -440,6 +468,7 @@ PY
   fi
   rm -rf /opt/pyracast/current /opt/pyracast/current.next /opt/pyracast/releases/* /run/pyracast /var/lib/pyracast/reset
   rm -f /var/lib/pyracast/release-blocked /var/lib/pyracast/release-state.json /migration-entered /backup-entered /backup-complete /support-changed /database-initialized
+  rm -f /pg18-stopped /pg18-restarted /pg19-staged /pg19-accepted
   rm -f /role /app-running /resumed-with /switched-while-running /first-session.json /first-marker
   rm -rf /units /continue /follow-cancelled /run/pyracast-release-*
   mkdir /units
@@ -508,12 +537,41 @@ PY
   if [[ $MODE == image ]]; then images[2]=$web_image; fi
   if [[ $MODE == public-broker ]]; then images[4]=$public_broker; fi
   printf '{"PGUSER":"owner","PGPASSWORD":"password"}\n' >/migration.json
+  if [[ $MODE == pg19-retry ]]; then
+    rm -rf "$PREVIOUS_SECRETS"
+    rm -f /app-running
+    touch /pg19-staged /var/lib/pyracast/release-blocked
+  fi
   : >/calls
   if run_release >/result 2>&1; then
     result=0
   else
     result=$?
   fi
+  case "$MODE" in
+    pg19-success|pg19-retry)
+      if [[ $MODE == pg19-retry ]]; then [[ -e /pg18-restarted ]]; fi
+      [[ "$result" == 0 && "$(readlink /opt/pyracast/current)" == "$new_release" ]]
+      [[ -e /pg19-accepted && ! -e /var/lib/pyracast/release-blocked && ! -e "$session" ]]
+      no_prerelease_files
+      continue
+      ;;
+    pg19-stage-fails)
+      [[ "$result" == 61 && "$(readlink /opt/pyracast/current)" == "$live" ]]
+      [[ -e /resumed-with && ! -e /pg19-accepted && ! -e /var/lib/pyracast/release-blocked ]]
+      grep -Fq 'postgres_cutover.py move-aside' /calls
+      no_prerelease_files
+      continue
+      ;;
+    pg19-write-fails)
+      [[ "$result" == 63 && "$(readlink /opt/pyracast/current)" == "$live" ]]
+      [[ -e /pg19-accepted && -e /var/lib/pyracast/release-blocked && ! -e /resumed-with ]]
+      [[ ! -e /app-running && ! -e "$session" ]]
+      grep -Fq 'Retry a PostgreSQL 19 release' /result
+      absent 'release_record.py /etc/pyracast/host.json recovery'
+      continue
+      ;;
+  esac
   if [[ $MODE == retry-* ]]; then
     # The first run failed in migrate; a second release runs in the same maintenance.
     [[ "$result" == 43 ]]

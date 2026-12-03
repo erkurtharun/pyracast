@@ -53,7 +53,7 @@ def candidate_label(root: Path) -> str:
 @contextmanager
 def stage_container(image: str, data: Path) -> Iterator[str]:
     container = f"pyracast-pg19-{uuid.uuid4().hex}"
-    os.chown(data, POSTGRES_UID, POSTGRES_GID)
+    reset_database.capture(["chown", f"{POSTGRES_UID}:{POSTGRES_GID}", str(data)], timeout=30)
     command = [
         "docker",
         "run",

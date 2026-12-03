@@ -620,6 +620,18 @@ or `restore` is run again, and a `reset` can always be followed by `restore`.
 
 ### A release that fails during maintenance
 
+For the PostgreSQL 18 to 19 cutover, use the major-upgrade recovery procedure in
+[the release flow](flows/release-pipeline.md), not the generic table below. The PostgreSQL data
+directory contains `.pyracast-pg19-writes`, the upgrade checkpoint; the original PostgreSQL 18
+directory and the verified off-host pre-release archive are kept separately from an ordinary
+restore session. Before that checkpoint says `accepted`, fix the failure and retry the release;
+the installer can return to the retained PostgreSQL 18 cluster before allowing new writes.
+Once it says `accepted`, the PostgreSQL 19 cluster may contain accepted writes: retry a
+PostgreSQL 19 release and follow the major-upgrade procedure. Do not use the old release's
+`abort` or restore the PostgreSQL 18 archive as live data after that point.
+
+For an ordinary same-major release:
+
 The Release run is red, and the release log names the state and prints its recovery command,
 read from the maintenance session `/var/lib/pyracast/reset/session.json`. Before stopping
 anything an upgrade's installer creates the marker; right before `migrate` it records the one
