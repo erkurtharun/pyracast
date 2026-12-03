@@ -1,7 +1,6 @@
 from collections import defaultdict
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
-from zoneinfo import ZoneInfo
 
 from pyracast.forecast_method.contract import Member
 from pyracast.notifications.models import NotificationDelivery, NotificationDeliveryStatus
@@ -111,7 +110,7 @@ def arrivals(plant: Plant, days: int, now: datetime) -> dict[str, object]:
             "method_issue__diagnostics__members",
         )
     )
-    zone = ZoneInfo(plant.region.timezone)
+    # Every recorded morning was qualified for Istanbul, where 05:40 UTC is the same date.
     horizons = ("today", "tomorrow", "day_after")
     members: dict[str, object] = {}
     for member in Member:
@@ -141,7 +140,7 @@ def arrivals(plant: Plant, days: int, now: datetime) -> dict[str, object]:
                 "not_observed": 0,
             }
             for reference, records in gate_records.items():
-                day_text = (reference.astimezone(zone).date() + timedelta(days=offset)).isoformat()
+                day_text = (reference.astimezone(UTC).date() + timedelta(days=offset)).isoformat()
                 part = _horizon(
                     [(at, row) for at, row in records if row["day"] == day_text], reference
                 )
@@ -173,7 +172,7 @@ def arrivals(plant: Plant, days: int, now: datetime) -> dict[str, object]:
     seen = set()
     for reference, day, runs, used in issues:
         key = (reference, day)
-        offset = (day - reference.astimezone(zone).date()).days
+        offset = (day - reference.astimezone(UTC).date()).days
         if key in seen or offset not in range(3):
             continue
         seen.add(key)

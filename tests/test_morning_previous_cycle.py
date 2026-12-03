@@ -1,12 +1,16 @@
 import json
+import re
 from datetime import UTC, datetime, timedelta
 from functools import partial
 from io import StringIO
+from typing import cast
 
 import httpx
 import pytest
 from django.core import mail
+from django.core.mail import EmailMultiAlternatives
 from django.core.management import call_command
+from django.test import Client
 
 from pyracast.forecast_method.contract import Member
 from pyracast.method_forecasts import fetching, runtime
@@ -138,6 +142,23 @@ def test_last_window_uses_evening_icon_once_and_catch_up_preserves_the_sent_emai
     )
     sent_at = delivery.sent_at
     (message,) = mail.outbox
+    rich_message = cast(EmailMultiAlternatives, message)
+    email_text = " ".join(
+        str(part)
+        for part in (message.subject, message.body, *(p[0] for p in rich_message.alternatives))
+    )
+    assert not re.search(r"\b(icon|gfs|aifs)\b|ecmwf|open.?meteo|dwd", email_text, re.I)
+    client = Client()
+    client.force_login(morning.system.member)
+    path = (
+        f"/api/tenants/{morning.system.tenant.pk}/regions/{morning.system.region.pk}"
+        f"/plants/{morning.plant.pk}/forecast/"
+    )
+    response = client.get(path, {"date": TOMORROW.isoformat(), "resolution_minutes": "60"})
+    assert response.status_code == 200
+    assert not re.search(
+        r"\b(icon|gfs|aifs)\b|ecmwf|open.?meteo|dwd", response.content.decode(), re.I
+    )
     deliveries = NotificationDelivery.objects.filter(schedule=delivery.schedule)
     planned_before_catch_up = set(deliveries.values_list("pk", "scheduled_for"))
 
@@ -154,6 +175,30 @@ def test_last_window_uses_evening_icon_once_and_catch_up_preserves_the_sent_emai
     assert (delivery.method_issue_id, delivery.sent_at) == (issue.pk, sent_at)
     assert set(deliveries.values_list("pk", "scheduled_for")) == planned_before_catch_up
     assert mail.outbox == [message]
+
+    morning.monkeypatch.setattr(
+        "pyracast.method_forecasts.management.commands.forecast_method_status.timezone.now",
+        lambda: REFERENCE.replace(hour=9, minute=25),
+    )
+    output = StringIO()
+    call_command(
+        "forecast_method_status",
+        username=morning.system.admin.username,
+        plant_id=morning.plant.pk,
+        arrivals=True,
+        days=1,
+        stdout=output,
+    )
+    summary = json.loads(output.getvalue())
+    icon = summary["members"][ICON.value]
+    assert icon["gate"]["requests"] == {"count": 5, "of_checks": 5}
+    assert icon["previous"]["requests"] == {"count": 1, "of_checks": 1}
+    for horizon in ("today", "tomorrow", "day_after"):
+        assert icon["gate"]["horizons"][horizon]["complete_at"]["06:25"] == 1
+    assert summary["rungs"]["today"][ICON]["held_older"] == 1
+    assert summary["rungs"]["tomorrow"][ICON]["held_older"] == 1
+    assert summary["rungs"]["day_after"][ICON]["previous_cycle"] == 1
+    assert summary["emails"] == {"mornings_sent": 1, "with_fallback": 1}
 
 
 @pytest.mark.parametrize(
