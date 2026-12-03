@@ -21,6 +21,8 @@ from pyracast.forecasts.models import DispatcherStatus
 from pyracast.forecasts.revalidation import dispatch_revalidations
 from pyracast.forecasts.runtime import dispatch_collections
 from pyracast.metering.runtime import dispatch_epias
+from pyracast.method_forecasts.outage_runtime import dispatch_outage_detection
+from pyracast.method_forecasts.outage_shadow_runtime import dispatch_outage_shadow
 from pyracast.method_forecasts.retrospective_runtime import dispatch_retrospective
 from pyracast.method_forecasts.scheduler import awaiting_method_issue, dispatch_method_issues
 from pyracast.notifications.runtime import dispatch_notifications, publish_outbound_mail
@@ -29,6 +31,8 @@ from pyracast.orchestration.kinds import (
     COLLECTION,
     METERING,
     METHOD_ISSUE,
+    OUTAGE_DETECTION,
+    OUTAGE_SHADOW,
     OUTBOUND_MAIL,
     REMINDER,
     RETROSPECTIVE_UNIT,
@@ -101,6 +105,24 @@ def _retention() -> PhaseOutcome:
     return PhaseOutcome()
 
 
+def _outages(
+    detector: Actor[[int], None], shadow: Actor[[int], None], now: datetime
+) -> PhaseOutcome:
+    published = 0
+    failure = ""
+    for dispatch, actor in (
+        (dispatch_outage_detection, detector),
+        (dispatch_outage_shadow, shadow),
+    ):
+        try:
+            published += dispatch(actor, now=now)
+        except Exception as error:
+            failure = failure or type(error).__name__
+            log_failure(logger, "outage_publish_failed", error, actor=actor.actor_name)
+            close_old_connections()
+    return PhaseOutcome(published=published, error=failure)
+
+
 def phases(actors: Mapping[str, Actor[[int], None]], now: datetime) -> tuple[Phase, ...]:
     return (
         ("method", partial(dispatch_method_issues, actors[METHOD_ISSUE.actor], now=now)),
@@ -125,6 +147,10 @@ def phases(actors: Mapping[str, Actor[[int], None]], now: datetime) -> tuple[Pha
         (
             "retrospective",
             _published(partial(dispatch_retrospective, actors[RETROSPECTIVE_UNIT.actor])),
+        ),
+        (
+            "outage_detection",
+            partial(_outages, actors[OUTAGE_DETECTION.actor], actors[OUTAGE_SHADOW.actor], now),
         ),
     )
 

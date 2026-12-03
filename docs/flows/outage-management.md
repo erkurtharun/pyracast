@@ -9,6 +9,71 @@ A workspace administrator records actual operating periods of a plant (cause, st
 - Operations `pyracast.incidents.operations.create_incident`, `save_incident` and `finish_incident` (the last two also called by `change_requests.operations.approve_request`); side effect `pyracast.plants.preparation.incidents_changed`. Actor: workspace administrator. No command, job or external call.
 - `pyracast.incidents.evidence` (`select_incidents`, `pinned_incidents`) feeds the forecast and email outage scenario and labels overlapping valid meter intervals `outage`. `plants/incident_policy.py` turns those revisions into the clipped, merged periods used for calibration evidence checks and fingerprints.
 
+## Review a possible outage
+
+- The Outages tab reads the plant's paginated `/outage-candidates/` list while the tab is visible. It shows pending candidates and the latest evidence status. When the check has usable evidence and there are no pending candidates, the ordinary outage list is shown without a candidate panel. Incomplete data gets a specific explanation.
+- Each candidate shows the estimated start and end, its priority and observation status, and measured and expected MWh over comparable intervals. The evidence details distinguish the last observation from the estimated outage end and give the production and reference sources. Real-time generation is marked provisional.
+- Any workspace member can read the evidence. An administrator can confirm it as a new outage using the same fields and validation as a manual report, link it to a recorded outage, or reject it with an optional reason. A confirmation starts with the suggested period and unknown capacity effect and leaves the cause for the administrator to select. Link choices are limited to uncancelled records that overlap the observed period. The API verifies overlap with actual supporting intervals for both link and confirm.
+- A decision sends `expected_revision` to `/outage-candidates/{candidate_id}/confirm/`, `/link/` or `/reject/`. A 409 carries the current candidate. If it is still pending, the form keeps its entries until the reviewer acknowledges the new evidence and submits again. If already decided, the old form cannot submit. A confirmed decision refreshes the candidate list and recorded outages.
+
+## Production evidence
+
+The outage worker compares complete measured production hours with an independent estimate of
+generation for the same plant and hour. It uses authorized Solcast estimated actuals or DWD
+satellite radiation with the configured commercial Open-Meteo account. The satellite timestamp
+marks the end of the preceding hour. The source, site geometry and measured energy basis must
+remain comparable throughout an episode. [Satellite Radiation API](https://open-meteo.com/en/docs/satellite-radiation-api).
+
+The initial scan can cover 400 days, in batches of at most 11 plant-local days. It checks recent
+data every two hours. Two consecutive deep shortfalls in strong sunlight, including a near-zero
+production hour, can open a short-stop candidate. A persistent loss needs at least seven
+comparable days with a deficit greater than 15% within fourteen calendar days. A borderline
+reading keeps the earlier low days in that window. A comparable day at or above 93% of expected
+energy resets onset. Three supported healthy days within seven calendar days confirm recovery.
+A comparable day below that recovery threshold restarts the recovery check.
+
+The first stable operating reference describes the production visible during onboarding. An
+existing loss can look normal until a credible higher operating level is observed. A reference
+can rise after fourteen stable, supported days within twenty-one calendar days at least 15%
+above the current reference. A sustained loss keeps its reference fixed through recovery.
+The persistent test excludes intervals at or near the configured AC ceiling and those flagged
+as clipped by the reference. It can miss changes visible only at the export ceiling and small
+inverter losses below its threshold. Both reference fitting and recovery require unclipped
+observations.
+
+A gap in usable observations leaves the end unconfirmed. A sustained candidate's measured and
+expected totals cover the latest seven supported low days, which may be separated by gaps.
+The displayed comparison dates and matched hours identify which observations the totals use.
+Reviewers can use inverter telemetry, work orders, snow observations and grid restrictions to
+establish the cause and dates.
+
+After a targeted correction to older meter or reference data, a platform administrator can queue
+one approved plant again with `pyracast rescan_outages --username USER --plant-id ID --from-day YYYY-MM-DD`.
+Use a completed local day in the most recent 400 days and within the applicable installation and
+technical-details history. The worker can start earlier in that range to reconstruct the frozen
+reference or the start of an open event. A running delivery loses its publication claim. It may
+finish reading, but the new scan owns publication.
+
+Reviewed outage records and decisions are kept. Pending candidates in scope carry a recheck notice
+and are omitted from newly evaluated shadow masks until reproduced. Earlier comparison versions
+retain what was known at the time. If corrected data do not reproduce a candidate, its prior bounds
+remain visible for human review. Rescans use the same bounded background batches as the initial
+scan.
+
+## Scheduled forecast comparison
+
+The dispatcher's outage phase reserves an evaluation for recent completed dates with a paid,
+issued day-ahead forecast and pending candidate evidence published before its forecast reference
+time. It considers delivery dates two through eight UTC calendar days back and stores one
+evaluation per plant and date. Reservation and execution leases live in PostgreSQL on the
+`OutageShadowSample` row. The `evaluate_outage_shadow` actor runs on the `outages` queue, retries
+failed attempts after a back-off and publishes only while its lease still holds for an active plant.
+
+The stored result records the comparison and the observed production available at evaluation time.
+It counts paired hours with provisional production separately. The operator can run
+`evaluate_outage_shadow` again for revised data, using the read-only scoring flow in
+[method-issues](method-issues.md).
+
 ## Sequence
 
 ```mermaid
@@ -112,6 +177,7 @@ sequenceDiagram
 
 ## Tests
 
+- `web/tests/outage-candidates.spec.ts` covers confirmation, linking, stale decisions, the empty and missing-data states, and evidence accessibility on wide and narrow screens.
 - `tests/test_outage_create_keys.py` (idempotency, scoping and concurrent creates), `tests/test_incidents.py` (API lifecycle, revisions and `as_of`, validation, overlap, concurrent create, reconfirmation, restore and purge), `tests/test_outage_stale_edit.py` (revision conflicts on direct writes and proposals).
 - `tests/test_incident_policy.py` (clipping, merging and time offsets), `tests/test_incident_calibration.py` (supersede, preparation, replay and both lock orders), `tests/test_outage_evidence.py` (declared configuration, scoping, lock timeout and retained factors in live outlooks, saved reports and issuances), `tests/test_forecast_read_locks.py` (the reader keeps its snapshot while an outage is saved, and the next read adds the scenario with the same factor), `tests/test_calibration_requests.py` (durable preparation requests), `tests/test_operating_limits.py` (scenario arithmetic).
 - `tests/test_timeseries_integrity.py` (cross-tenant configuration FK), `tests/test_route_policy.py` and `tests/test_workspace_authorization.py` (roles), `tests/test_error_contract.py` (incident codes), `tests/test_own_pending_markers.py` and `tests/test_outage_proposal_clarity.py` (proposal flags and conflicts), `web/tests/outages.spec.ts`, `web/tests/outage-screen-model.spec.ts`, `web/tests/unconfirmed-writes.spec.ts`, `web/tests/format.spec.ts`, `web/tests/change-requests.spec.ts` (mocked screens), `web/integration/workspace.spec.ts` (one real create).

@@ -334,6 +334,14 @@ export async function mockApi(
                 days: [],
                 intervals: [],
             });
+        else if (path.endsWith("/outage-candidates/"))
+            data = answer("OutageCandidatePage", {
+                ...paged([]),
+                data_status: "available",
+                evaluated_at: null,
+                last_usable_at: null,
+                processed_through: null,
+            });
         else if (path.endsWith("/reminders/")) data = defaultReminders();
         else if (path.endsWith("/location-change-requests/"))
             data = answer("PaginatedLocationChangeOutputList", paged([]));

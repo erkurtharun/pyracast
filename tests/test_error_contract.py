@@ -616,6 +616,18 @@ CASES: dict[str, Case] = {
         "Kesinti kayd\u0131 bu arada değişti. Güncel değerleri kontrol edip yeniden kaydedin.",
         domain("ConflictError", "incident_revision_changed"),
     ),
+    "outage_candidate_changed": Case(
+        409,
+        "The potential outage changed. Review its current evidence and try again.",
+        "Olas\u0131 kesinti değişti. Güncel kan\u0131tlar\u0131 inceleyip tekrar deneyin.",
+        domain("ConflictError", "outage_candidate_changed"),
+    ),
+    "outage_candidate_unrelated": Case(
+        400,
+        "Choose an outage period that overlaps the potential outage's observed evidence.",
+        "Olas\u0131 kesintinin gözlem kan\u0131tlar\u0131yla örtüşen bir kesinti dönemi seçin.",
+        domain("DomainError", "outage_candidate_unrelated"),
+    ),
     "idempotency_key_reused": Case(
         409,
         "Something went wrong. Try again.",

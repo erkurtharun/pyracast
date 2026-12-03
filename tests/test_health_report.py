@@ -333,6 +333,8 @@ def test_the_broker_section_reports_each_queue_and_its_counts_never_decide_healt
             "method.XQ": (0, 0),
             "retrospective": (0, 0),
             "retrospective.XQ": (0, 0),
+            "outages": (4, 1),
+            "outages.XQ": (1, 0),
         }
     )
     broker = Broker(channel)
@@ -350,21 +352,23 @@ def test_the_broker_section_reports_each_queue_and_its_counts_never_decide_healt
             "epias": {"messages": 0, "consumers": 1, "dead_letters": 5, **declared},
             "method": {"messages": 2, "consumers": 1, "dead_letters": 0, **declared},
             "retrospective": {"messages": 0, "consumers": 0, "dead_letters": 0, **declared},
+            "outages": {"messages": 4, "consumers": 1, "dead_letters": 1, **declared},
         },
     }
     assert all(passive for _, passive in channel.declared)
     assert broker.closed == 1
 
 
-def test_the_report_detects_when_shadow_forecast_dispatch_has_not_run(
-    monkeypatch: pytest.MonkeyPatch,
+@pytest.mark.parametrize("phase", ["method", "outage_detection"])
+def test_the_report_detects_when_forecast_or_outage_dispatch_has_not_run(
+    monkeypatch: pytest.MonkeyPatch, phase: str
 ) -> None:
     dispatched()
-    DispatcherStatus.objects.filter(phase="method").delete()
+    DispatcherStatus.objects.filter(phase=phase).delete()
 
     report, _ = printed(monkeypatch)
 
-    assert report["unhealthy_dispatch_phases"] == ["method"]
+    assert report["unhealthy_dispatch_phases"] == [phase]
 
 
 @pytest.mark.parametrize("failure", ["configuration", "connection"])

@@ -1,0 +1,30 @@
+from django.db import models
+
+from pyracast.db import choices_check
+
+
+class DetectionDataStatus(models.TextChoices):
+    PENDING = "pending", "Pending"
+    AVAILABLE = "available", "Evidence available"
+    MISSING_REFERENCE = "missing_reference", "Estimated actuals unavailable"
+    MISSING_PRODUCTION = "missing_production", "Measured production unavailable"
+    MISSING_WEATHER = "missing_weather", "Snow and frost conditions unavailable"
+    INSUFFICIENT_SUPPORT = "insufficient_support", "Insufficient comparable intervals"
+    UNSUPPORTED_CONFIGURATION = "unsupported_configuration", "Technical details unavailable"
+
+
+class OutageDetectionScan(models.Model):
+    plant = models.OneToOneField("plants.Plant", on_delete=models.CASCADE)
+    configuration = models.ForeignKey("plants.PlantConfiguration", on_delete=models.CASCADE)
+    next_scan_at = models.DateTimeField(db_index=True)
+    claimed_until = models.DateTimeField(null=True)
+    processed_through = models.DateField(null=True)
+    evaluated_at = models.DateTimeField(null=True)
+    last_usable_at = models.DateTimeField(null=True)
+    data_status = models.CharField(
+        max_length=30, choices=DetectionDataStatus, default=DetectionDataStatus.PENDING
+    )
+    checkpoint = models.JSONField(default=dict)
+
+    class Meta:
+        constraints = (choices_check("data_status", DetectionDataStatus),)

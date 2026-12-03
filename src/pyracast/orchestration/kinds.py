@@ -8,6 +8,8 @@ from pyracast.background.actor import fresh_connections, job_actor
 from pyracast.forecasts.revalidation import deliver_revalidation
 from pyracast.forecasts.runtime import deliver
 from pyracast.metering.runtime import deliver_epias
+from pyracast.method_forecasts.outage_runtime import deliver_outage_detection
+from pyracast.method_forecasts.outage_shadow_runtime import deliver_outage_shadow
 from pyracast.method_forecasts.retrospective_runtime import deliver_retrospective_unit
 from pyracast.method_forecasts.runtime import deliver_method_issue
 from pyracast.notifications.runtime import deliver_notification, deliver_outbound_mail
@@ -37,6 +39,10 @@ METHOD_ISSUE = JobKind("issue_method_forecast", "method", deliver_method_issue)
 RETROSPECTIVE_UNIT = JobKind(
     "compute_retrospective_unit", "retrospective", fresh_connections(deliver_retrospective_unit)
 )
+OUTAGE_DETECTION = JobKind("detect_outages", "outages", fresh_connections(deliver_outage_detection))
+OUTAGE_SHADOW = JobKind(
+    "evaluate_outage_shadow", "outages", fresh_connections(deliver_outage_shadow)
+)
 KINDS = (
     COLLECTION,
     CALIBRATION,
@@ -46,6 +52,8 @@ KINDS = (
     REVALIDATION,
     METHOD_ISSUE,
     RETROSPECTIVE_UNIT,
+    OUTAGE_DETECTION,
+    OUTAGE_SHADOW,
 )
 QUEUES = tuple(dict.fromkeys(kind.queue for kind in KINDS))
 # The mail queue has a worker service of its own (deploy/compose.yaml).

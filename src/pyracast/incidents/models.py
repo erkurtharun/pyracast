@@ -5,6 +5,7 @@ from django.db import models
 from django.db.models import F, Q
 
 from pyracast.db import choices_check
+from pyracast.incidents.detection_state import OutageDetectionScan as OutageDetectionScan
 from pyracast.plants.models import TsTzRange
 
 
@@ -52,6 +53,7 @@ class PlantIncident(models.Model):
 
     class Meta:
         constraints = (
+            models.UniqueConstraint(fields=("id", "plant"), name="%(class)s_id_plant_uniq"),
             models.UniqueConstraint(
                 fields=CREATE_KEY_FIELDS, name="%(class)s_idempotency_key_uniq"
             ),
@@ -97,5 +99,145 @@ class IncidentRevision(models.Model):
         constraints = (
             models.UniqueConstraint(
                 fields=("incident", "revision"), name="%(class)s_incident_revision_uniq"
+            ),
+        )
+
+
+class OutageCandidateKind(models.TextChoices):
+    SHORT_STOP = "short_stop", "Short stop"
+    PERSISTENT_DERATING = "persistent_derating", "Persistent derating"
+
+
+class OutageCandidateStatus(models.TextChoices):
+    ONGOING = "ongoing", "Ongoing"
+    RECOVERED = "recovered", "Recovered"
+    STALE = "stale", "Stale"
+
+
+class OutageReviewStatus(models.TextChoices):
+    PENDING = "pending", "Pending"
+    CONFIRMED = "confirmed", "Confirmed"
+    LINKED = "linked", "Linked"
+    REJECTED = "rejected", "Rejected"
+
+
+class OutagePriority(models.TextChoices):
+    YELLOW = "yellow", "Yellow"
+    RED = "red", "Red"
+
+
+class OutageCandidate(models.Model):
+    plant = models.ForeignKey("plants.Plant", on_delete=models.PROTECT)
+    kind = models.CharField(max_length=24, choices=OutageCandidateKind)
+    status = models.CharField(max_length=12, choices=OutageCandidateStatus)
+    priority = models.CharField(max_length=6, choices=OutagePriority)
+    starts_at = models.DateTimeField()
+    ends_at = models.DateTimeField(null=True)
+    observed_through = models.DateTimeField()
+    actual_mwh = models.FloatField()
+    expected_mwh = models.FloatField()
+    severity = models.FloatField()
+    evidence = models.JSONField()
+    evidence_start = models.DateTimeField()
+    evidence_end = models.DateTimeField()
+    evaluated_at = models.DateTimeField()
+    algorithm_version = models.CharField(max_length=80)
+    # Event identity advances even after a decision freezes the evidence for review.
+    tracked_from = models.DateTimeField()
+    tracked_through = models.DateTimeField()
+    tracked_support = models.JSONField(default=list)
+    revision = models.PositiveIntegerField(default=1)
+    review_status = models.CharField(
+        max_length=12, choices=OutageReviewStatus, default=OutageReviewStatus.PENDING
+    )
+    decision_reason = models.CharField(max_length=2000, blank=True)
+    reviewed_at = models.DateTimeField(null=True)
+    reviewed_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, on_delete=models.PROTECT, related_name="+"
+    )
+    incident = models.ForeignKey(PlantIncident, null=True, on_delete=models.PROTECT)
+
+    class Meta:
+        indexes = (
+            models.Index(
+                fields=("plant", "kind", "tracked_from"), name="outagecandidate_identity_idx"
+            ),
+        )
+        constraints = (
+            choices_check("kind", OutageCandidateKind),
+            choices_check("status", OutageCandidateStatus),
+            choices_check("priority", OutagePriority),
+            choices_check("review_status", OutageReviewStatus),
+            models.CheckConstraint(
+                name="%(class)s_evidence_interval_chk",
+                condition=Q(
+                    tracked_from__lte=F("starts_at"),
+                    starts_at__lt=F("observed_through"),
+                    observed_through__lte=F("tracked_through"),
+                    evidence_start__lt=F("evidence_end"),
+                    evidence_end__lte=F("evaluated_at"),
+                ),
+            ),
+            models.CheckConstraint(
+                name="%(class)s_ends_at_chk",
+                condition=Q(
+                    status=OutageCandidateStatus.RECOVERED,
+                    ends_at__isnull=False,
+                    ends_at__gte=F("observed_through"),
+                )
+                | Q(
+                    status__in=(OutageCandidateStatus.ONGOING, OutageCandidateStatus.STALE),
+                    ends_at__isnull=True,
+                ),
+            ),
+            models.CheckConstraint(
+                name="%(class)s_energy_chk",
+                condition=Q(
+                    actual_mwh__gte=0,
+                    actual_mwh__lt=float("inf"),
+                    expected_mwh__gt=0,
+                    expected_mwh__lt=float("inf"),
+                    severity__gte=0,
+                    severity__lte=1,
+                ),
+            ),
+            models.CheckConstraint(
+                name="%(class)s_decision_chk",
+                condition=Q(
+                    review_status=OutageReviewStatus.PENDING,
+                    incident__isnull=True,
+                    reviewed_at__isnull=True,
+                    reviewed_by__isnull=True,
+                    decision_reason="",
+                )
+                | (
+                    Q(reviewed_at__isnull=False, reviewed_by__isnull=False)
+                    & (
+                        Q(review_status=OutageReviewStatus.REJECTED, incident__isnull=True)
+                        | Q(
+                            review_status__in=(
+                                OutageReviewStatus.CONFIRMED,
+                                OutageReviewStatus.LINKED,
+                            ),
+                            incident__isnull=False,
+                            decision_reason="",
+                        )
+                    )
+                ),
+            ),
+        )
+
+
+class OutageCandidateEvidence(models.Model):
+    candidate = models.ForeignKey(OutageCandidate, on_delete=models.PROTECT)
+    revision = models.PositiveIntegerField()
+    recorded_at = models.DateTimeField(auto_now_add=True)
+    support = models.JSONField()
+    shadow_eligible = models.BooleanField(default=True)
+
+    class Meta:
+        constraints = (
+            models.UniqueConstraint(
+                fields=("candidate", "revision"), name="%(class)s_candidate_revision_uniq"
             ),
         )

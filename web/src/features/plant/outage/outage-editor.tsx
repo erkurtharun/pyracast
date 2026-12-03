@@ -100,6 +100,186 @@ export function useHeldFocus(
     }, [hold, container, control]);
 }
 
+export function outageValues(
+    data: FormData,
+    timezone: string,
+    t: Translate,
+): components["schemas"]["IncidentInput"] {
+    const starts = plantInstant(data, "starts_at", timezone, t);
+    const ends = plantInstant(data, "ends_at", timezone, t);
+    if (!starts) throw new DisplayError(t("enterTheOutageStart"));
+    if (ends && Date.parse(ends) <= Date.parse(starts))
+        throw new DisplayError(t("resolutionAfterStart"));
+    const kind = INCIDENT_KINDS.find((value) => value === data.get("kind"));
+    if (!kind) throw new DisplayError(t("chooseAValidOutageType"));
+    const impact = data.get("capacity_impact");
+    const capacity = (key: string) =>
+        impact === "total"
+            ? 0
+            : impact === "unknown" || formText(data, key).trim() === ""
+              ? null
+              : Number(data.get(key));
+    const capacities = {
+        available_dc_mw: capacity("available_dc_mw"),
+        available_inverter_mw: capacity("available_inverter_mw"),
+        available_export_mw: capacity("available_export_mw"),
+    };
+    if (
+        impact === "reduced" &&
+        Object.values(capacities).every((value) => value === null)
+    )
+        throw new DisplayError(t("capacityRequired"));
+    return {
+        kind,
+        title: serverTrim(formText(data, "title")),
+        notes: serverTrim(formText(data, "notes")),
+        starts_at: starts,
+        ends_at: ends,
+        ...capacities,
+    };
+}
+
+export function OutageFields({
+    outage,
+    candidate,
+    timezone,
+    ceilings,
+}: {
+    outage?: Outage;
+    candidate?: { starts_at: string; ends_at: string | null; title: string };
+    timezone: string;
+    ceilings?: Ceilings;
+}) {
+    const t = useTranslations("Outages");
+    const format = useFormat();
+    const label = useLabel();
+    const [impact, setImpact] = useState(
+        candidate ? "unknown" : capacityImpact(outage),
+    );
+    const blankHelp = useId();
+    const [openedAt] = useState(Date.now);
+    const ceiling = (value?: number | null) =>
+        value == null
+            ? undefined
+            : t("capacityCeiling", { value: format.recorded(value) });
+    return (
+        <>
+            <div className="form-grid">
+                <Select
+                    label={t("outageType")}
+                    name="kind"
+                    defaultValue={outage?.kind ?? (candidate ? "" : "inverter")}
+                    required
+                >
+                    {candidate && (
+                        <option value="">{t("chooseAValidOutageType")}</option>
+                    )}
+                    {INCIDENT_KINDS.map((kind) => (
+                        <option key={kind} value={kind}>
+                            {label("IncidentKind", kind)}
+                        </option>
+                    ))}
+                </Select>
+                <Field
+                    label={t("incidentTitle")}
+                    name="title"
+                    defaultValue={outage?.title ?? candidate?.title}
+                    required
+                />
+                <Field
+                    label={t("startedAt")}
+                    name="starts_at"
+                    type="datetime-local"
+                    defaultValue={toPlantInput(
+                        outage?.starts_at ?? candidate?.starts_at ?? openedAt,
+                        timezone,
+                    )}
+                    required
+                />
+                <Field
+                    label={t("resolvedAtOptional")}
+                    name="ends_at"
+                    type="datetime-local"
+                    defaultValue={toPlantInput(
+                        outage?.ends_at ?? candidate?.ends_at,
+                        timezone,
+                    )}
+                />
+            </div>
+            <Select
+                label={t("capacityImpact")}
+                name="capacity_impact"
+                value={impact}
+                onChange={(event) =>
+                    setImpact(
+                        IMPACTS.find((value) => value === event.target.value) ??
+                            "total",
+                    )
+                }
+            >
+                <option value="total">{t("totalOutage")}</option>
+                <option value="reduced">{t("reducedCapacity")}</option>
+                <option value="unknown">{t("unknownImpact")}</option>
+            </Select>
+            {impact === "reduced" && (
+                <>
+                    <div
+                        className="form-grid"
+                        role="group"
+                        aria-label={t("reducedCapacity")}
+                        aria-describedby={blankHelp}
+                    >
+                        <Field
+                            label={t("availablePanelDCCapacityMW")}
+                            name="available_dc_mw"
+                            type="number"
+                            min={0}
+                            max={ceilings?.dc_capacity_mw}
+                            hint={ceiling(ceilings?.dc_capacity_mw)}
+                            step="any"
+                            defaultValue={outage?.available_dc_mw ?? ""}
+                        />
+                        <Field
+                            label={t("availableInverterACCapacityMW")}
+                            name="available_inverter_mw"
+                            type="number"
+                            min={0}
+                            max={ceilings?.inverter_capacity_mw ?? undefined}
+                            hint={ceiling(ceilings?.inverter_capacity_mw)}
+                            step="any"
+                            defaultValue={outage?.available_inverter_mw ?? ""}
+                        />
+                        <Field
+                            label={t("availableGridExportCapacityMW")}
+                            name="available_export_mw"
+                            type="number"
+                            min={0}
+                            max={ceilings?.export_limit_mw ?? undefined}
+                            hint={ceiling(ceilings?.export_limit_mw)}
+                            step="any"
+                            defaultValue={outage?.available_export_mw ?? ""}
+                        />
+                    </div>
+                    <p id={blankHelp} className="fine">
+                        {t("remainingCapacityHelp")}
+                    </p>
+                </>
+            )}
+            {!candidate && (
+                <>
+                    <p className="fine">{t("reportingHelp")}</p>
+                    <p className="fine">{t("editingHelp")}</p>
+                </>
+            )}
+            <TextAreaField
+                label={t("notesOptional")}
+                name="notes"
+                defaultValue={outage?.notes}
+            />
+        </>
+    );
+}
+
 export function OutageEditor({
     outage,
     stale,
@@ -126,51 +306,12 @@ export function OutageEditor({
 }) {
     const t = useTranslations("Outages");
     const proposals = useTranslations("ChangeRequests");
-    const format = useFormat();
-    const label = useLabel();
-    const [impact, setImpact] = useState(capacityImpact(outage));
-    const blankHelp = useId();
-    const [openedAt] = useState(Date.now);
     const section = useRef<HTMLElement>(null);
     const closeButton = useRef<HTMLButtonElement>(null);
     useHeldFocus(hold, section, closeButton);
-    const ceiling = (value?: number | null) =>
-        value == null
-            ? undefined
-            : t("capacityCeiling", { value: format.recorded(value) });
     const heading = outage ? t("editOutage") : t("reportOutage");
     const changeOf = (data: FormData): OutageChange => {
-        const starts = plantInstant(data, "starts_at", timezone, t);
-        const ends = plantInstant(data, "ends_at", timezone, t);
-        if (!starts) throw new DisplayError(t("enterTheOutageStart"));
-        if (ends && Date.parse(ends) <= Date.parse(starts))
-            throw new DisplayError(t("resolutionAfterStart"));
-        const kind = INCIDENT_KINDS.find((value) => value === data.get("kind"));
-        if (!kind) throw new DisplayError(t("chooseAValidOutageType"));
-        const capacity = (key: string) =>
-            impact === "total"
-                ? 0
-                : impact === "unknown" || formText(data, key).trim() === ""
-                  ? null
-                  : Number(data.get(key));
-        const capacities = {
-            available_dc_mw: capacity("available_dc_mw"),
-            available_inverter_mw: capacity("available_inverter_mw"),
-            available_export_mw: capacity("available_export_mw"),
-        };
-        if (
-            impact === "reduced" &&
-            Object.values(capacities).every((value) => value === null)
-        )
-            throw new DisplayError(t("capacityRequired"));
-        const values = {
-            kind,
-            title: serverTrim(formText(data, "title")),
-            notes: serverTrim(formText(data, "notes")),
-            starts_at: starts,
-            ends_at: ends,
-            ...capacities,
-        };
+        const values = outageValues(data, timezone, t);
         const reason = formText(data, "reason");
         return outage
             ? { action: "update", outage, values, reason }
@@ -203,111 +344,10 @@ export function OutageEditor({
                 onSubmit={(data) => onSubmit(changeOf(data))}
             >
                 {!direct && <ProposalReason />}
-                <div className="form-grid">
-                    <Select
-                        label={t("outageType")}
-                        name="kind"
-                        defaultValue={outage?.kind ?? "inverter"}
-                        required
-                    >
-                        {INCIDENT_KINDS.map((kind) => (
-                            <option key={kind} value={kind}>
-                                {label("IncidentKind", kind)}
-                            </option>
-                        ))}
-                    </Select>
-                    <Field
-                        label={t("incidentTitle")}
-                        name="title"
-                        defaultValue={outage?.title}
-                        required
-                    />
-                    <Field
-                        label={t("startedAt")}
-                        name="starts_at"
-                        type="datetime-local"
-                        defaultValue={toPlantInput(
-                            outage?.starts_at ?? openedAt,
-                            timezone,
-                        )}
-                        required
-                    />
-                    <Field
-                        label={t("resolvedAtOptional")}
-                        name="ends_at"
-                        type="datetime-local"
-                        defaultValue={toPlantInput(outage?.ends_at, timezone)}
-                    />
-                </div>
-                <Select
-                    label={t("capacityImpact")}
-                    value={impact}
-                    onChange={(event) =>
-                        setImpact(
-                            IMPACTS.find(
-                                (value) => value === event.target.value,
-                            ) ?? "total",
-                        )
-                    }
-                >
-                    <option value="total">{t("totalOutage")}</option>
-                    <option value="reduced">{t("reducedCapacity")}</option>
-                    <option value="unknown">{t("unknownImpact")}</option>
-                </Select>
-                {impact === "reduced" && (
-                    <>
-                        <div
-                            className="form-grid"
-                            role="group"
-                            aria-label={t("reducedCapacity")}
-                            aria-describedby={blankHelp}
-                        >
-                            <Field
-                                label={t("availablePanelDCCapacityMW")}
-                                name="available_dc_mw"
-                                type="number"
-                                min={0}
-                                max={ceilings?.dc_capacity_mw}
-                                hint={ceiling(ceilings?.dc_capacity_mw)}
-                                step="any"
-                                defaultValue={outage?.available_dc_mw ?? ""}
-                            />
-                            <Field
-                                label={t("availableInverterACCapacityMW")}
-                                name="available_inverter_mw"
-                                type="number"
-                                min={0}
-                                max={
-                                    ceilings?.inverter_capacity_mw ?? undefined
-                                }
-                                hint={ceiling(ceilings?.inverter_capacity_mw)}
-                                step="any"
-                                defaultValue={
-                                    outage?.available_inverter_mw ?? ""
-                                }
-                            />
-                            <Field
-                                label={t("availableGridExportCapacityMW")}
-                                name="available_export_mw"
-                                type="number"
-                                min={0}
-                                max={ceilings?.export_limit_mw ?? undefined}
-                                hint={ceiling(ceilings?.export_limit_mw)}
-                                step="any"
-                                defaultValue={outage?.available_export_mw ?? ""}
-                            />
-                        </div>
-                        <p id={blankHelp} className="fine">
-                            {t("remainingCapacityHelp")}
-                        </p>
-                    </>
-                )}
-                <p className="fine">{t("reportingHelp")}</p>
-                <p className="fine">{t("editingHelp")}</p>
-                <TextAreaField
-                    label={t("notesOptional")}
-                    name="notes"
-                    defaultValue={outage?.notes}
+                <OutageFields
+                    outage={outage}
+                    timezone={timezone}
+                    ceilings={ceilings}
                 />
             </ActionForm>
             <div className="button-group">

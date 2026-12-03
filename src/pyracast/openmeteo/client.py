@@ -29,12 +29,15 @@ class Endpoint(StrEnum):
     FORECAST = "forecast"
     PREVIOUS_RUNS = "previous_runs"
     SINGLE_RUNS = "single_runs"
+    SATELLITE = "satellite"
 
 
 HOSTS: Mapping[tuple[Mode, Endpoint], str] = {
     (Mode.FREE, Endpoint.FORECAST): "api.open-meteo.com",
     (Mode.FREE, Endpoint.PREVIOUS_RUNS): "previous-runs-api.open-meteo.com",
     (Mode.FREE, Endpoint.SINGLE_RUNS): "single-runs-api.open-meteo.com",
+    (Mode.FREE, Endpoint.SATELLITE): "satellite-api.open-meteo.com",
+    (Mode.PAID, Endpoint.SATELLITE): "customer-satellite-api.open-meteo.com",
     (Mode.PAID, Endpoint.FORECAST): "customer-api.open-meteo.com",
     (Mode.PAID, Endpoint.PREVIOUS_RUNS): "customer-previous-runs-api.open-meteo.com",
     (Mode.PAID, Endpoint.SINGLE_RUNS): "customer-single-runs-api.open-meteo.com",

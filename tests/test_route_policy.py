@@ -72,6 +72,10 @@ POLICIES: dict[str, dict[str, tuple[str, str | None]]] = {
     PLANT + "change-requests/production/": {"POST": (MEMBER, IMPORT)},
     PLANT + "days/": {"GET": (MEMBER, DAYS)},
     PLANT + "forecast/": {"GET": (MEMBER, FORECAST)},
+    PLANT + "outage-candidates/": {"GET": (MEMBER, None)},
+    PLANT + "outage-candidates/<int:candidate_id>/confirm/": {"POST": (ADMIN, None)},
+    PLANT + "outage-candidates/<int:candidate_id>/link/": {"POST": (ADMIN, None)},
+    PLANT + "outage-candidates/<int:candidate_id>/reject/": {"POST": (ADMIN, None)},
     PLANT + "outages/": {"GET": (MEMBER, None), "POST": (ADMIN, None)},
     PLANT + "outages/<int:incident_id>/": {"PUT": (ADMIN, None)},
     PLANT + "outages/<int:incident_id>/cancel/": {"POST": (ADMIN, None)},
@@ -133,6 +137,10 @@ ANSWERS: dict[str, dict[str, tuple[int, str | None]]] = {
     PLANT + "change-requests/production/": {"POST": INVALID},
     PLANT + "days/": {"GET": OK},
     PLANT + "forecast/": {"GET": OK},
+    PLANT + "outage-candidates/": {"GET": OK},
+    PLANT + "outage-candidates/<int:candidate_id>/confirm/": {"POST": INVALID},
+    PLANT + "outage-candidates/<int:candidate_id>/link/": {"POST": INVALID},
+    PLANT + "outage-candidates/<int:candidate_id>/reject/": {"POST": INVALID},
     PLANT + "outages/": {"GET": OK, "POST": INVALID},
     PLANT + "outages/<int:incident_id>/": {"PUT": INVALID},
     PLANT + "outages/<int:incident_id>/cancel/": {"POST": INVALID},
@@ -239,7 +247,9 @@ def test_each_role_meets_the_route_policy(route: str, method: str) -> None:
     )
     access = POLICIES[route][method][0]
     present = {"tenant_id": system.tenant.pk, "region_id": system.region.pk, "plant_id": plant.pk}
-    absent = dict.fromkeys(("request_id", "invitation_id", "user_id", "incident_id"), 999999)
+    absent = dict.fromkeys(
+        ("request_id", "invitation_id", "user_id", "incident_id", "candidate_id"), 999999
+    )
     url = concrete(route, {**present, **absent})
     if route.endswith("/forecast/"):
         url += f"?date={timezone.localdate(timezone=ZoneInfo(system.region.timezone))}"

@@ -35,7 +35,7 @@ async function workspace(
         role = "admin",
     }: { configured?: boolean; role?: "admin" | "viewer" } = {},
 ) {
-    const paged = (results: unknown[]) => ({
+    const paged = <T>(results: T[]) => ({
         results,
         count: results.length,
         next: null,
@@ -103,6 +103,14 @@ async function workspace(
                 matched_hours: 0,
                 hourly_mae_mwh: null,
                 requested_days: 1,
+            });
+        else if (path.endsWith("/outage-candidates/") && method === "GET")
+            data = answer("OutageCandidatePage", {
+                ...paged([]),
+                data_status: "available",
+                evaluated_at: null,
+                last_usable_at: null,
+                processed_through: null,
             });
         else if (path.endsWith("/outages/") && method === "GET") {
             outageReads++;

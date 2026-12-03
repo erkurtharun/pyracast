@@ -6,7 +6,9 @@
         "/app/w/[tenantId]/plants/[siteId]/[section]": 767180
     },
     "onDemand": {
-        "Outages": 19887,
+        "Outages": 16770,
+        "OutageCard": 5074,
+        "OutageCandidates": 9912,
         "ProductionSection": 34430,
         "ForecastPerformance": 17628,
         "ReminderEditor": 14943,
