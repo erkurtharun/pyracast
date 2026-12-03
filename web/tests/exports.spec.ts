@@ -118,6 +118,12 @@ for (const [language, time] of [
             await page.goto(
                 `${plantPath}/production/?view=comparison&start=2026-11-09&end=2026-11-11&day=2026-11-10${time ? "&time=08%3A50" : ""}`,
             );
+            await page
+                .locator("summary")
+                .getByText(tr ? "CSV seçenekleri" : "CSV options", {
+                    exact: true,
+                })
+                .click();
             async function download(label: string) {
                 const downloaded = page.waitForEvent("download");
                 await page

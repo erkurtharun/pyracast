@@ -1,10 +1,13 @@
 import { expect, test } from "./support/test";
 import type { Locator, Page } from "@playwright/test";
+import { readFile } from "node:fs/promises";
 import { accessibilityViolations } from "./support/accessibility";
 import {
     answer,
+    firstAccount,
     missingPerformanceDay,
     mockApi,
+    sessionIdentity,
     type Mock,
 } from "./support/workspace";
 import type { components } from "../src/lib/schema";
@@ -61,7 +64,7 @@ test("comparison keeps the published forecast beside actual production", async (
         2,
     );
     const row = comparison.getByRole("row", { name: /^11 Nov 2026/ });
-    await expect(row.getByRole("cell")).toHaveText([
+    await expect(row.locator("th, td")).toHaveText([
         /11 Nov 2026.*10 Nov 2026, 09:00/s,
         "10.00",
         "12.00",
@@ -89,6 +92,240 @@ test("comparison keeps the published forecast beside actual production", async (
         comparison.getByText("Closest to actual of recent forecasts", {
             exact: true,
         }),
+    ).toHaveCount(0);
+});
+
+test("the quick periods end yesterday in the plant's time zone", async ({
+    page,
+}) => {
+    await page.clock.setFixedTime(new Date("2026-11-12T22:30:00Z"));
+    await mockApi(page);
+    const requests: string[] = [];
+    await page.route("**/plants/21/performance/**", (route) => {
+        const query = new URL(route.request().url()).searchParams;
+        requests.push(query.toString());
+        const response = methodComparison();
+        return route.fulfill({
+            json: {
+                ...response,
+                start_date: query.get("start_date") ?? "2026-11-12",
+                end_date: query.get("end_date") ?? "2026-11-12",
+                ...(!query.has("start_date") && {
+                    days: [{ ...response.days![1], date: "2026-11-12" }],
+                    requested_days: 1,
+                    matched_days: 1,
+                }),
+            },
+        });
+    });
+    const comparison = await openComparison(page);
+    await expect(
+        comparison.getByRole("button", { name: "Yesterday", pressed: true }),
+    ).toBeVisible();
+    await expect(
+        comparison.getByRole("status").filter({ hasText: "12 Nov 2026" }),
+    ).toBeVisible();
+    await expect(comparison.locator(".stat")).toHaveText([
+        "Actual production10.00 MWh",
+        "Forecast12.00 MWh",
+        "Forecast − actual+2.00 MWh",
+    ]);
+    expect(requests).toEqual([""]);
+    await expect(comparison.getByLabel("Start date")).toHaveCount(0);
+    const lastWeek = comparison.getByRole("button", {
+        name: "Last 7 days",
+        exact: true,
+    });
+    await lastWeek.focus();
+    await lastWeek.press("Enter");
+    await expect(lastWeek).toHaveAttribute("aria-pressed", "true");
+    await expect(lastWeek).toBeFocused();
+    await expect(page).toHaveURL(/start=2026-11-06&end=2026-11-12/);
+    await comparison
+        .getByRole("button", { name: "Last 30 days", exact: true })
+        .click();
+    await expect(
+        comparison.getByRole("table", {
+            name: "14 Oct 2026 – 12 Nov 2026",
+            exact: true,
+        }),
+    ).toBeVisible();
+    expect(requests.slice(-2)).toEqual([
+        "start_date=2026-11-06&end_date=2026-11-12",
+        "start_date=2026-10-14&end_date=2026-11-12",
+    ]);
+    await page.reload();
+    await expect(
+        comparison.getByRole("button", { name: "Last 30 days", pressed: true }),
+    ).toBeVisible();
+});
+
+test("a one-year custom period paginates the daily table without hiding forecast-only days", async ({
+    page,
+}) => {
+    await page.clock.setFixedTime(new Date("2026-11-12T12:00:00Z"));
+    await page.setViewportSize({ width: 390, height: 844 });
+    await mockApi(page);
+    const baseline = methodComparison();
+    const start = "2024-02-29";
+    const end = "2025-02-28";
+    await page.route("**/plants/21/performance/**", (route) => {
+        if (
+            new URL(route.request().url()).searchParams.get("start_date") !==
+            start
+        )
+            return route.fulfill({ json: baseline });
+        const days = Array.from({ length: 366 }, (_, index): PerformanceDay => {
+            const date = new Date(Date.UTC(2024, 1, 29 + index))
+                .toISOString()
+                .slice(0, 10);
+            return {
+                ...baseline.days![1]!,
+                date,
+                issue: null,
+                forecast_slot_at: index === 0 ? "2024-02-28T06:00:00Z" : null,
+                hours: [],
+                ...(index === 0 && {
+                    status: "missing",
+                    reason: "incomplete_or_invalid_day",
+                    measured_energy_mwh: null,
+                    error_mwh: null,
+                }),
+                ...(index === 1 && {
+                    status: "missing",
+                    reason: "forecast_not_available",
+                    predicted_energy_mwh: null,
+                    error_mwh: null,
+                }),
+            };
+        });
+        return route.fulfill({
+            json: {
+                ...baseline,
+                start_date: start,
+                end_date: end,
+                days,
+                matched_days: 364,
+                requested_days: 366,
+            },
+        });
+    });
+    await page.goto(`${plantPath}/production/?view=comparison`);
+    const custom = page.getByRole("button", { name: "Custom range" });
+    await custom.press("Enter");
+    await expect(custom).toHaveAttribute("aria-expanded", "true");
+    await page.getByLabel("Start date").fill(start);
+    await page.getByLabel("End date").fill("2025-03-01");
+    await page.getByRole("button", { name: "Show", exact: true }).click();
+    await expect(page.getByLabel("End date")).toHaveAttribute(
+        "aria-invalid",
+        "true",
+    );
+    await page.getByLabel("End date").fill(end);
+    await page.getByRole("button", { name: "Show", exact: true }).click();
+    await expect(page).toHaveURL(new RegExp(`start=${start}&end=${end}`));
+    const table = page.getByRole("table", {
+        name: "29 Feb 2024 – 28 Feb 2025",
+    });
+    await expect(table.getByRole("row")).toHaveCount(31);
+    await expect(
+        table.getByRole("row", { name: /^29 Feb 2024/ }).locator("th, td"),
+    ).toHaveText([/29 Feb 2024.*28 Feb 2024, 09:00/s, "—", "12.00", "—"]);
+    await expect(
+        table.getByRole("row", { name: /^1 Mar 2024/ }).locator("th, td"),
+    ).toHaveText(["1 Mar 2024", "10.00", "—", "—"]);
+    const next = page.getByRole("button", { name: "Next page" });
+    await next.press("Enter");
+    await expect(next).toBeFocused();
+    await expect(
+        page.getByRole("status").filter({ hasText: "Days 31–60 of 366" }),
+    ).toBeVisible();
+    await expect(
+        table.getByRole("row", { name: /^30 Mar 2024/ }),
+    ).toBeVisible();
+    await expect(table.getByRole("row", { name: /^29 Feb 2024/ })).toHaveCount(
+        0,
+    );
+    expect(
+        await page.evaluate(() => document.documentElement.scrollWidth),
+    ).toBe(390);
+    expect(await accessibilityViolations(page)).toEqual([]);
+});
+
+test("Excel uses the shown range and chosen update time and can retry without moving focus", async ({
+    page,
+}) => {
+    await mockHourlyComparison(page, "tr", "viewer");
+    await page.route("**/api/session/", (route) =>
+        route.fulfill({
+            json: {
+                ...sessionIdentity(firstAccount),
+                language: "tr",
+                session_tag: firstAccount.tag,
+            },
+        }),
+    );
+    let fail = true;
+    const release = Promise.withResolvers<void>();
+    let accesses = 0;
+    const filename =
+        "pyracast-east_array-2026-11-09-2026-11-11-karsilastirma.xlsx";
+    const payload = Buffer.from("mock-workbook");
+    await page.route("**/plants/21/performance/export/**", async (route) => {
+        accesses++;
+        const request = route.request();
+        expect(new URL(request.url()).searchParams.toString()).toBe(
+            "start_date=2026-11-09&end_date=2026-11-11&forecast_time=08%3A50",
+        );
+        expect(request.headers()["accept-language"]).toBe("tr");
+        expect(request.headers()["x-session-tag"]).toBe(firstAccount.tag);
+        await release.promise;
+        if (fail)
+            return route.fulfill({
+                contentType: "text/html",
+                body: "<p>Invalid response</p>",
+            });
+        return route.fulfill({
+            contentType:
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            headers: {
+                "Content-Disposition": `attachment; filename="${filename}"`,
+            },
+            body: payload,
+        });
+    });
+    await page.goto(
+        `${plantPath}/production/?view=comparison&start=2026-11-09&end=2026-11-11&time=08%3A50&day=2026-11-10`,
+    );
+    const button = page.getByRole("button", {
+        name: "Excel indir",
+        exact: true,
+    });
+    await button.press("Enter");
+    await expect(button).toBeFocused();
+    await expect(button).toHaveAttribute("aria-disabled", "true");
+    await expect(
+        page
+            .getByRole("status")
+            .filter({ hasText: "Excel dosyası hazırlanıyor…" }),
+    ).toBeVisible();
+    await button.press("Enter");
+    release.resolve();
+    await expect(
+        page.locator(".comparison-export").getByRole("alert"),
+    ).toBeVisible();
+    expect(accesses).toBe(1);
+    await expect(button).toBeFocused();
+    fail = false;
+    const download = page.waitForEvent("download");
+    await button.press("Enter");
+    const file = await download;
+    expect(file.suggestedFilename()).toBe(filename);
+    expect(await readFile(await file.path())).toEqual(payload);
+    await expect(
+        page
+            .getByRole("status")
+            .filter({ hasText: "Excel dosyası indirilmeye başladı." }),
     ).toBeVisible();
 });
 
@@ -136,7 +373,9 @@ test("available forecast days appear without empty grid rows", async ({
     const comparison = await openComparison(page);
     await expect(comparison.getByRole("row")).toHaveCount(9);
     expect(query).toBe("");
-    await comparison.getByRole("button", { name: "Show", exact: true }).click();
+    await comparison
+        .getByRole("button", { name: "Last 30 days", exact: true })
+        .click();
     await expect
         .poll(() => query)
         .toBe("?start_date=2026-10-12&end_date=2026-11-10");
@@ -158,9 +397,12 @@ test("available forecast days appear without empty grid rows", async ({
             hasText: "Average daily difference",
         }),
     ).toHaveText("Average daily difference+2.00 MWhForecast too high");
+    await comparison
+        .getByRole("button", { name: "Custom range", exact: true })
+        .click();
     await expect(
         comparison.getByLabel("Start date"),
-    ).toHaveAccessibleDescription("Up to 90 days.");
+    ).toHaveAccessibleDescription("Up to one year.");
     for (const name of ["Forecast (MWh)", "Forecast − actual (MWh)"])
         await expect(
             comparison.getByRole("columnheader", { name, exact: true }),
@@ -171,7 +413,9 @@ test("available forecast days appear without empty grid rows", async ({
         }),
     ).toBeVisible();
     await expect(
-        comparison.getByRole("cell").filter({ hasText: /2026.*Provisional/s }),
+        comparison
+            .getByRole("rowheader")
+            .filter({ hasText: /2026.*Provisional/s }),
     ).toHaveCount(8);
     await expect(
         comparison.getByText("Includes provisional production values.", {
@@ -209,11 +453,14 @@ test("the two dates and the button sit on one line with the range's limit under 
     await page.setViewportSize({ width: 1280, height: 900 });
     await mockApi(page);
     const comparison = await openComparison(page);
+    await comparison
+        .getByRole("button", { name: "Custom range", exact: true })
+        .click();
     const start = comparison.getByLabel("Start date");
     const end = comparison.getByLabel("End date");
-    const limit = comparison.getByText("Up to 90 days.", { exact: true });
-    await expect(start).toHaveAccessibleDescription("Up to 90 days.");
-    await expect(end).toHaveAccessibleDescription("Up to 90 days.");
+    const limit = comparison.getByText("Up to one year.", { exact: true });
+    await expect(start).toHaveAccessibleDescription("Up to one year.");
+    await expect(end).toHaveAccessibleDescription("Up to one year.");
     await expect(limit).toHaveCount(1);
 
     const box = async (element: Locator) => (await element.boundingBox())!;
@@ -265,20 +512,9 @@ test("a completely unavailable comparison stays compact", async ({ page }) => {
     ).toBeVisible();
     await expect(comparison.getByRole("table")).toHaveCount(0);
     await expect(comparison.locator(".stat")).toHaveCount(0);
-    const notice = comparison.getByText(
-        "No forecast to compare for these dates.",
-        { exact: true },
-    );
-    const reasons = comparison.getByRole("listitem").first();
-    const download = comparison.getByRole("button", {
-        name: "Download daily CSV",
-    });
-    expect((await notice.boundingBox())!.y).toBeLessThan(
-        (await download.boundingBox())!.y,
-    );
-    expect((await reasons.boundingBox())!.y).toBeLessThan(
-        (await download.boundingBox())!.y,
-    );
+    await expect(
+        comparison.getByRole("button", { name: "Download Excel" }),
+    ).toBeVisible();
     await expect(comparison.getByRole("listitem")).toHaveText([
         `No forecast to compare for this day: ${Array.from(
             { length: 30 },
@@ -287,7 +523,7 @@ test("a completely unavailable comparison stays compact", async ({ page }) => {
     ]);
 });
 
-test("the forecast time select aligns with the date fields on desktop and fills its row on a phone", async ({
+test("the forecast time select fits its row beside the dates on desktop and on its own on a phone", async ({
     page,
 }) => {
     await page.clock.setFixedTime(new Date("2026-11-12T12:00:00Z"));
@@ -320,12 +556,18 @@ test("the forecast time select aligns with the date fields on desktop and fills 
     ] as const) {
         await page.setViewportSize({ width: 1280, height: 900 });
         await page.goto(`${plantPath}/${path}`);
+        if (dateLabel === "Start date")
+            await page
+                .getByRole("button", { name: "Custom range", exact: true })
+                .click();
         const date = page.getByLabel(dateLabel, { exact: true });
         const select = page.getByLabel("Forecast time", { exact: true });
         await expect(select).toBeVisible();
-        expect
-            .soft((await select.boundingBox())!.width)
-            .toBeCloseTo((await date.boundingBox())!.width, 0);
+        const selectBox = (await select.boundingBox())!;
+        const dateBox = (await date.boundingBox())!;
+        if (dateLabel === "Start date")
+            expect(selectBox.x).toBeGreaterThan(dateBox.x + dateBox.width);
+        else expect(selectBox.width).toBeCloseTo(dateBox.width, 0);
         await page.setViewportSize({ width: 390, height: 844 });
         const row = await page.locator(timeField).boundingBox();
         expect((await select.boundingBox())!.width).toBeCloseTo(row!.width, 0);
@@ -384,8 +626,12 @@ test("a failed refresh on return keeps the comparison until a retry loads it", a
     const missing = page.getByText("Days not compared (1)", { exact: true });
     const counts = page.getByText(/Days not compared/);
     const hourly = page.getByRole("table", { name: /^10 Nov 2026/ });
+    await page
+        .locator("summary")
+        .getByText("Hourly comparison", { exact: true })
+        .click();
     const download = page.getByRole("button", {
-        name: "Download hourly CSV",
+        name: "Download Excel",
         exact: true,
     });
     await expect(missing).toBeVisible();
@@ -481,7 +727,7 @@ test("a fully compared range hides days not compared and marks only a provisiona
     await expect(
         comparison
             .getByRole("row", { name: /^10 Nov 2026/ })
-            .getByRole("cell")
+            .getByRole("rowheader")
             .first(),
     ).toHaveText(/10 Nov 2026.*Provisional/s);
     await expect(
