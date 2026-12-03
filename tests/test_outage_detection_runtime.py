@@ -463,6 +463,12 @@ def test_operator_rescan_retracts_old_shadow_support_and_invalidates_inflight_de
         )
         == ()
     )
+    rescanned = evaluate_claim(rescan, request_time)
+    _publish(rescan, rescanned, request_time)
+    scan.refresh_from_db()
+    assert scan.checkpoint["recheck_until"] == TARGET_DAY.isoformat()
+    assert scan.processed_through is not None
+    assert scan.processed_through >= first
 
 
 @pytest.mark.django_db(transaction=True)
@@ -783,7 +789,12 @@ def test_worker_keeps_frozen_reference_and_does_not_infer_recovery_from_a_meter_
 def test_new_technical_revision_supersedes_a_scan_before_publication(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from pyracast.method_forecasts.outage_runtime import _claim, _publish, evaluate_claim
+    from pyracast.method_forecasts.outage_runtime import (
+        _claim,
+        _publish,
+        evaluate_claim,
+        request_outage_rescan,
+    )
     from pyracast.plants.models import PlantConfiguration
 
     system, plant = make_plant(monkeypatch)
@@ -820,6 +831,13 @@ def test_new_technical_revision_supersedes_a_scan_before_publication(
     assert new.start_day == TARGET_DAY - 10 * DAY
     assert new.previous is None
     assert new.last_usable_at is None
+
+    requested = TARGET_DAY - 5 * DAY
+    assert request_outage_rescan(system.admin, plant.pk, from_day=requested, now=NOW) == requested
+    scan.refresh_from_db()
+    assert scan.configuration_id == replacement.pk
+    assert scan.processed_through == requested - DAY
+    assert scan.claimed_until is None
 
 
 def test_data_status_distinguishes_low_sun_and_partial_meter_evidence() -> None:
@@ -991,3 +1009,126 @@ def test_unsupported_satellite_archive_bounds_do_not_consume_a_request() -> None
         state=initial_checkpoint(),
     )
     assert _satellite(claim, start, start + DAY) is None
+
+
+@pytest.mark.django_db(transaction=True)
+def test_worker_records_persistent_recovery_from_three_qualified_days(
+    monkeypatch: pytest.MonkeyPatch,
+    settings: LazySettings,
+) -> None:
+    from pyracast.plants.outage_signals import (
+        DetectionHour,
+        FrozenReference,
+        ObservationWindow,
+        OpenDerating,
+        ReferencePiece,
+        daily_comparison,
+        initial_checkpoint,
+    )
+
+    system, plant = make_plant(monkeypatch)
+    settings.PYRACAST_OPENMETEO_API_KEY = "fake-paid-key"
+    first_recovery_day = TARGET_DAY - 2 * DAY
+    first_loss_day = first_recovery_day - 3 * DAY
+
+    def comparison(day: date, actual: float) -> ObservationWindow:
+        begin = datetime.combine(day, datetime.min.time(), tzinfo=UTC) + 8 * HOUR
+        row = daily_comparison(
+            day,
+            tuple(
+                DetectionHour(
+                    begin + index * HOUR,
+                    begin + (index + 1) * HOUR,
+                    (ReferencePiece(1, 78, None),),
+                    actual,
+                )
+                for index in range(4)
+            ),
+            factor=1,
+            dc_mw=130,
+            cap_mw=100,
+        )
+        assert row is not None
+        return row
+
+    baseline = comparison(first_loss_day - 30 * DAY, 78)
+    shortfall = comparison(first_loss_day, 55)
+    state = initial_checkpoint()
+    state["reference_source"] = "dwd_mtg_open_meteo"
+    state["baseline"] = FrozenReference(factor=1, windows=[baseline])
+    state["healthy_through"] = baseline["ends"]
+    state["active"] = OpenDerating(start=shortfall["begins"], windows=[shortfall])
+    for index in range(3):
+        readings(system, plant, first_recovery_day + index * DAY, set(), healthy_mwh=77)
+
+    def response(request: SatelliteRequest, _access: Access, **_: object) -> SatelliteSeries:
+        return SatelliteSeries(
+            {
+                request.start + i * HOUR: SatelliteHour(550, 600)
+                for i in range((request.end - request.start) // HOUR)
+            },
+            40,
+            29.005,
+            NOW,
+        )
+
+    monkeypatch.setattr("pyracast.method_forecasts.outage_runtime.fetch_satellite", response)
+    scan = OutageDetectionScan.objects.create(
+        plant=plant,
+        configuration_id=approved_configuration_id(plant),
+        next_scan_at=NOW,
+        processed_through=first_recovery_day - DAY,
+        checkpoint={"detector": state, "meter_identity": None},
+    )
+    deliver_outage_detection(scan.pk)
+
+    candidate = OutageCandidate.objects.get(plant=plant)
+    assert candidate.kind == "persistent_derating"
+    assert candidate.status == "recovered"
+    assert candidate.starts_at.date() == first_loss_day
+    assert candidate.ends_at is not None
+    assert candidate.ends_at.date() == first_recovery_day
+    assert candidate.evidence_end > candidate.ends_at
+
+
+@pytest.mark.django_db(transaction=True)
+def test_worker_does_not_treat_zero_power_under_dense_cloud_as_a_stop(
+    monkeypatch: pytest.MonkeyPatch,
+    settings: LazySettings,
+) -> None:
+    from pyracast.plants.outage_signals import initial_checkpoint
+
+    system, plant = make_plant(monkeypatch)
+    earlier = pending_short_stop(plant, TARGET_DAY - 2 * DAY)
+    checkpoint = initial_checkpoint()
+    checkpoint["reference_source"] = "dwd_mtg_open_meteo"
+    readings(system, plant, TARGET_DAY, set(range(5, 14)))
+    settings.PYRACAST_OPENMETEO_API_KEY = "fake-paid-key"
+
+    def clouded(request: SatelliteRequest, _access: Access, **_: object) -> SatelliteSeries:
+        return SatelliteSeries(
+            {
+                request.start + i * HOUR: SatelliteHour(40, 50)
+                for i in range((request.end - request.start) // HOUR)
+            },
+            40,
+            29.005,
+            NOW,
+        )
+
+    monkeypatch.setattr("pyracast.method_forecasts.outage_runtime.fetch_satellite", clouded)
+    scan = OutageDetectionScan.objects.create(
+        plant=plant,
+        configuration_id=approved_configuration_id(plant),
+        next_scan_at=NOW,
+        processed_through=TARGET_DAY - DAY,
+        checkpoint={"detector": checkpoint, "meter_identity": None},
+    )
+    deliver_outage_detection(scan.pk)
+    scan.refresh_from_db()
+    assert scan.processed_through == TARGET_DAY
+    assert scan.data_status == "insufficient_support"
+    assert OutageCandidate.objects.filter(plant=plant).count() == 1
+    earlier.refresh_from_db()
+    assert earlier.status == "ongoing"
+    assert earlier.revision == 1
