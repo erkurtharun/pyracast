@@ -438,7 +438,7 @@ def test_a_major_a_link_or_the_driver_names_no_other_postgresql_minor(line: str)
 def test_no_image_source_names_another_postgresql_minor() -> None:
     production = single("PostgreSQL in production and CI")
 
-    different = set()
+    different: set[tuple[str, str]] = set()
     for pattern in IMAGE_SOURCES:
         for path in ROOT.glob(pattern):
             relative = path.relative_to(ROOT).as_posix()
