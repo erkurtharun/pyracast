@@ -1,4 +1,5 @@
 import argparse
+import hashlib
 import json
 import shutil
 import subprocess
@@ -22,7 +23,7 @@ from deploy.postgres_upgrade import (
 )
 
 WRITE_STATE = ".pyracast-pg19-writes"
-WRITERS = frozenset({"api", "web", "dispatcher", "worker", "notifications"})
+SUPPORT_SERVICES = frozenset({"postgres", "rabbitmq", "maintenance", "gateway"})
 SOURCE_CHECK = """
 SELECT pg_database_size('pyracast') WHERE
   NOT EXISTS (
@@ -69,24 +70,31 @@ def deployment_postgres(release: Path) -> tuple[Path, str]:
     return source.resolve(), postgres["image"]
 
 
-def write_state(root: Path) -> str:
+def maintenance_block() -> str:
+    try:
+        return hashlib.sha256(host.RELEASE_BLOCKED.read_bytes()).hexdigest()
+    except FileNotFoundError:
+        return ""
+
+
+def read_checkpoint(root: Path) -> tuple[str, str]:
     marker = root / WRITE_STATE
     if marker.is_symlink():
         raise ValueError("The PostgreSQL upgrade checkpoint is a symlink.")
     if not marker.exists():
-        return ""
-    value = marker.read_text(encoding="ascii").strip()
-    if value not in {"preparing", "accepted"}:
+        return "", ""
+    state, _, block = marker.read_text(encoding="ascii").strip().partition(" ")
+    if state not in {"preparing", "accepted"} or not block:
         raise ValueError("The PostgreSQL upgrade checkpoint is invalid.")
-    return value
+    return state, block
 
 
-def plan(root: Path, target_major: int, previous_major: int | None, blocked: bool) -> str:
+def plan(root: Path, target_major: int, previous_major: int | None, block: str) -> str:
     if (root / "PG_VERSION").exists() or (root / "data/PG_VERSION").exists():
         raise ValueError("The PostgreSQL data uses an unsupported legacy directory layout.")
     old = cluster_version(root / str(OLD_MAJOR))
     new = cluster_version(root / str(NEW_MAJOR))
-    state = write_state(root)
+    state, owner = read_checkpoint(root)
     if old not in (None, OLD_MAJOR) or new not in (None, NEW_MAJOR):
         raise ValueError("The PostgreSQL directories do not match their major versions.")
     if target_major == OLD_MAJOR:
@@ -98,17 +106,19 @@ def plan(root: Path, target_major: int, previous_major: int | None, blocked: boo
     if state == "accepted" and new is None:
         raise ValueError("The PostgreSQL 19 cluster is missing after its write checkpoint.")
     if state == "accepted":
+        if block == owner:
+            return "resume-19"
         if previous_major == NEW_MAJOR:
             return "same"
-        if not blocked:
-            raise ValueError("The PostgreSQL write checkpoint is missing its maintenance block.")
-        return "resume-19"
+        raise ValueError(
+            "The PostgreSQL write checkpoint is missing its matching maintenance block."
+        )
     if old is None:
         return "same"
     if previous_major != OLD_MAJOR:
         raise ValueError("The PostgreSQL 18 cluster has no current release to drain and restore.")
-    if blocked:
-        if state == "preparing":
+    if block:
+        if state == "preparing" and block == owner:
             return "retry-upgrade"
         raise ValueError("Resolve the existing maintenance before upgrading PostgreSQL.")
     if new is None:
@@ -132,12 +142,17 @@ def app_is_stopped(release: Path) -> None:
         ],
         timeout=30,
     )
-    if WRITERS.intersection(running.splitlines()) or not host.RELEASE_BLOCKED.is_file():
+    if set(running.split()) - SUPPORT_SERVICES or not host.RELEASE_BLOCKED.is_file():
         raise ValueError("The PostgreSQL upgrade requires a maintenance block and stopped writers.")
 
 
+def preparing_this_upgrade(root: Path) -> bool:
+    state, owner = read_checkpoint(root)
+    return state == "preparing" and owner == maintenance_block()
+
+
 def move_aside(release: Path, root: Path) -> None:
-    if write_state(root) != "preparing":
+    if not preparing_this_upgrade(root):
         raise ValueError("There is no unpublished PostgreSQL 19 upgrade.")
     if cluster_version(root / str(OLD_MAJOR)) != OLD_MAJOR:
         raise ValueError("No PostgreSQL 18 data is available to resume.")
@@ -164,7 +179,7 @@ def move_aside(release: Path, root: Path) -> None:
 
 
 def set_write_state(root: Path, value: str) -> None:
-    backup.write_atomically(root / WRITE_STATE, value + "\n")
+    backup.write_atomically(root / WRITE_STATE, f"{value} {maintenance_block()}\n")
     sync_directory(root)
 
 
@@ -197,14 +212,14 @@ def run(action: str, release: Path, image: str, previous: Path | None) -> None:
             previous_major = (
                 target_major if previous_image == image else image_major(previous_image)
             )
-        decision = plan(root, target_major, previous_major, host.RELEASE_BLOCKED.exists())
+        decision = plan(root, target_major, previous_major, maintenance_block())
         if decision in {"upgrade", "retry-upgrade"}:
             session = host.RECOVERY_STATE / "session.json"
             if session.exists() or session.is_symlink():
                 raise ValueError("Resolve the existing database recovery session before upgrading.")
         print(decision)
     elif action == "begin":
-        if not host.RELEASE_BLOCKED.is_file() or write_state(root) not in {"", "preparing"}:
+        if not host.RELEASE_BLOCKED.is_file() or read_checkpoint(root)[0] not in {"", "preparing"}:
             raise ValueError("A pre-write PostgreSQL upgrade requires its maintenance block.")
         set_write_state(root, "preparing")
     elif action == "ensure-stopped":
@@ -224,7 +239,7 @@ def run(action: str, release: Path, image: str, previous: Path | None) -> None:
             )
     elif action == "stage":
         app_is_stopped(release)
-        if write_state(root) != "preparing":
+        if not preparing_this_upgrade(root):
             raise ValueError("The PostgreSQL 19 restore requires a pre-write upgrade checkpoint.")
         dumped = release_record.dumped_backup(release / host.PRERELEASE_RECORD)
         if dumped is None or not dumped[1].get("django_migrations"):
@@ -238,8 +253,9 @@ def run(action: str, release: Path, image: str, previous: Path | None) -> None:
         if server_major(query) != image_major(image):
             raise ValueError("The release database major version does not match its image.")
     else:
-        if write_state(root) != "preparing" or server_major(query) != NEW_MAJOR:
+        if not preparing_this_upgrade(root) or server_major(query) != NEW_MAJOR:
             raise ValueError("The PostgreSQL 19 write checkpoint cannot advance.")
+        app_is_stopped(release)
         set_write_state(root, "accepted")
 
 
