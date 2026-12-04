@@ -1,4 +1,5 @@
 "use client";
+import dynamic from "next/dynamic";
 import { useTranslations } from "next-intl";
 import { useEffect, useRef, useState } from "react";
 import type { Plant, PlantScope } from "@/lib/api";
@@ -6,6 +7,7 @@ import { DisplayError, UnconfirmedError } from "@/lib/api/errors";
 import { useApiList } from "@/lib/api/query";
 import { outagesExport } from "@/lib/exports";
 import { useLeaveGuard } from "@/lib/leave-guard";
+import { sectionUnavailable } from "@/lib/on-demand";
 import { CsvDownload } from "@/ui/csv-download";
 import { useExportPlant } from "@/ui/export-plant";
 import { UnconfirmedNotice, type Submitted } from "@/ui/form";
@@ -30,8 +32,21 @@ import {
     type OutageScreen,
     type Workflow,
 } from "./outage/model";
-import { OutageCard } from "./outage/outage-card";
 import { OutageEditor, type Ceilings } from "./outage/outage-editor";
+
+const OutageCard = dynamic(() =>
+    import("./outage/outage-card").then(
+        (module) => module.OutageCard,
+        sectionUnavailable,
+    ),
+);
+
+const OutageCandidates = dynamic(() =>
+    import("./outage/outage-candidates").then(
+        (module) => module.OutageCandidates,
+        sectionUnavailable,
+    ),
+);
 
 type Configuration = NonNullable<Plant["current_configuration"]>;
 
@@ -76,6 +91,7 @@ export function Outages({
     const [screen, setScreen] = useState(INITIAL_OUTAGES);
     const [reconciled, setReconciled] = useState<Live>();
     const [reloads, setReloads] = useState(0);
+    const [reviewId, setReviewId] = useState<number | null>(null);
     const resource = useApiList(
         "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/outages/",
         { path: scope },
@@ -94,7 +110,8 @@ export function Outages({
         setReconciled(live);
         apply({ type: "rowsLoaded", live });
     }
-    const derived = outageControls(screen, live);
+    const controls = outageControls(screen, live);
+    const derived = reviewId === null ? controls : { ...controls, acts: false };
     const { workflow } = screen;
     const section = useRef<HTMLElement>(null);
     const shown = useRef(workflow);
@@ -285,6 +302,17 @@ export function Outages({
             {lost && !editing && !(carded && resource.data) && (
                 <UnconfirmedNotice repeatable={false} />
             )}
+            <OutageCandidates
+                scope={scope}
+                timezone={timezone}
+                direct={direct}
+                locked={!!workflow || !!lost}
+                outages={resource.data?.results}
+                ceilings={configuration ?? undefined}
+                reviewId={reviewId}
+                onReview={setReviewId}
+                onChanged={onChanged}
+            />
             <Resource resource={resource} loading={t("loadingOutages")}>
                 {(list) => {
                     // The card of the open resolution or cancellation stays among the listed outages while the

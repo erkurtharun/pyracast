@@ -48,6 +48,9 @@ def test_the_shared_worker_consumes_live_and_past_day_forecast_jobs() -> None:
     assert actors["issue_method_forecast"].queue_name == "method"
     assert "retrospective" in WORKER_QUEUES
     assert actors["compute_retrospective_unit"].queue_name == "retrospective"
+    assert "outages" in WORKER_QUEUES
+    assert actors["detect_outages"].queue_name == "outages"
+    assert actors["evaluate_outage_shadow"].queue_name == "outages"
 
 
 def test_the_worker_arms_each_actor_time_limit(monkeypatch: pytest.MonkeyPatch) -> None:

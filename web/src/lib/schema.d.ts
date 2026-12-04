@@ -420,6 +420,70 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/outage-candidates/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["tenants_regions_plants_outage_candidates_list"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/outage-candidates/{candidate_id}/confirm/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["tenants_regions_plants_outage_candidates_confirm_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/outage-candidates/{candidate_id}/link/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["tenants_regions_plants_outage_candidates_link_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/outage-candidates/{candidate_id}/reject/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["tenants_regions_plants_outage_candidates_reject_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/outages/": {
         parameters: {
             query?: never;
@@ -1067,9 +1131,28 @@ export interface components {
             ends_at: string;
         };
         /**
+         * @description * `pending` - Pending
+         *     * `available` - Evidence available
+         *     * `missing_reference` - Estimated actuals unavailable
+         *     * `missing_production` - Measured production unavailable
+         *     * `missing_weather` - Snow and frost conditions unavailable
+         *     * `insufficient_support` - Insufficient comparable intervals
+         *     * `unsupported_configuration` - Technical details unavailable
+         * @enum {string}
+         */
+        DetectionDataStatusEnum:
+            | "pending"
+            | "available"
+            | "missing_reference"
+            | "missing_production"
+            | "missing_weather"
+            | "insufficient_support"
+            | "unsupported_configuration";
+        /**
          * @description * `collection` - Collection
          *     * `method` - Shadow forecasts
          *     * `retrospective` - Past-day calculation
+         *     * `outage_detection` - Outage detection
          *     * `notifications` - Notifications
          *     * `calibration` - Calibration
          *     * `retention` - Retention
@@ -1080,6 +1163,7 @@ export interface components {
             | "collection"
             | "method"
             | "retrospective"
+            | "outage_detection"
             | "notifications"
             | "calibration"
             | "retention"
@@ -1264,6 +1348,8 @@ export interface components {
          *     * `location_change_already_pending` - Location Change Already Pending
          *     * `location_change_already_reviewed` - Location Change Already Reviewed
          *     * `incident_revision_changed` - Incident Revision Changed
+         *     * `outage_candidate_changed` - Outage Candidate Changed
+         *     * `outage_candidate_unrelated` - Outage Candidate Unrelated
          *     * `idempotency_key_reused` - Idempotency Key Reused
          *     * `pending_request_limit` - Pending Request Limit
          *     * `production_revision_changed` - Production Revision Changed
@@ -1350,6 +1436,8 @@ export interface components {
             | "location_change_already_pending"
             | "location_change_already_reviewed"
             | "incident_revision_changed"
+            | "outage_candidate_changed"
+            | "outage_candidate_unrelated"
             | "idempotency_key_reused"
             | "pending_request_limit"
             | "production_revision_changed"
@@ -1883,6 +1971,122 @@ export interface components {
          * @enum {string}
          */
         OriginEnum: "editor" | "csv_import";
+        OutageCandidate: {
+            readonly id: number;
+            readonly revision: number;
+            readonly kind: components["schemas"]["OutageCandidateKindEnum"];
+            readonly status: components["schemas"]["OutageCandidateStatusEnum"];
+            readonly review_status: components["schemas"]["OutageReviewStatusEnum"];
+            readonly priority: components["schemas"]["OutagePriorityEnum"];
+            /** Format: date-time */
+            readonly starts_at: string;
+            /** Format: date-time */
+            readonly ends_at: string | null;
+            /** Format: date-time */
+            readonly observed_through: string;
+            /** Format: double */
+            readonly actual_mwh: number;
+            /** Format: double */
+            readonly expected_mwh: number;
+            /** Format: double */
+            readonly severity: number;
+            /** Format: date-time */
+            readonly evidence_start: string;
+            /** Format: date-time */
+            readonly evidence_end: string;
+            /** Format: date-time */
+            readonly evaluated_at: string;
+            readonly algorithm_version: string;
+            readonly reference_source: string | null;
+            readonly meter_sources: string[];
+            /** Format: date-time */
+            readonly comparison_start: string | null;
+            /** Format: date-time */
+            readonly comparison_end: string | null;
+            /** Format: double */
+            readonly compared_hours: number | null;
+            /** Format: double */
+            readonly expected_lower_mwh: number | null;
+            /** Format: date-time */
+            readonly recheck_requested_at: string | null;
+            readonly incident_id: number | null;
+            /** Format: date-time */
+            readonly reviewed_at: string | null;
+            readonly decision_reason: string;
+        };
+        OutageCandidateConfirm: {
+            kind: components["schemas"]["IncidentKindEnum"];
+            title: string;
+            /** @default  */
+            notes: string;
+            /** Format: date-time */
+            starts_at: string;
+            /** Format: date-time */
+            ends_at?: string | null;
+            /** Format: double */
+            available_dc_mw?: number | null;
+            /** Format: double */
+            available_inverter_mw?: number | null;
+            /** Format: double */
+            available_export_mw?: number | null;
+            expected_revision: number;
+        };
+        OutageCandidateConflict: {
+            code: components["schemas"]["ErrorCode"];
+            message: string;
+            current: components["schemas"]["OutageCandidate"];
+        };
+        /**
+         * @description * `short_stop` - Short stop
+         *     * `persistent_derating` - Persistent derating
+         * @enum {string}
+         */
+        OutageCandidateKindEnum: "short_stop" | "persistent_derating";
+        OutageCandidateLink: {
+            expected_revision: number;
+            incident_id: number;
+        };
+        OutageCandidatePage: {
+            count: number;
+            /** Format: uri */
+            next: string | null;
+            /** Format: uri */
+            previous: string | null;
+            results: components["schemas"]["OutageCandidate"][];
+            data_status: components["schemas"]["DetectionDataStatusEnum"];
+            /** Format: date-time */
+            evaluated_at: string | null;
+            /** Format: date-time */
+            last_usable_at: string | null;
+            /** Format: date */
+            processed_through: string | null;
+        };
+        OutageCandidateReject: {
+            expected_revision: number;
+            /** @default  */
+            reason: string;
+        };
+        /**
+         * @description * `ongoing` - Ongoing
+         *     * `recovered` - Recovered
+         *     * `stale` - Stale
+         * @enum {string}
+         */
+        OutageCandidateStatusEnum: "ongoing" | "recovered" | "stale";
+        /**
+         * @description * `yellow` - Yellow
+         *     * `red` - Red
+         * @enum {string}
+         */
+        OutagePriorityEnum: "yellow" | "red";
+        /**
+         * @description * `pending` - Pending
+         *     * `confirmed` - Confirmed
+         *     * `linked` - Linked
+         *     * `rejected` - Rejected
+         * @enum {string}
+         */
+        OutageReviewStatusEnum: "pending" | "confirmed" | "linked" | "rejected";
         OutageScenarioOutput: {
             /** Format: date-time */
             evaluated_at: string;
@@ -5035,6 +5239,338 @@ export interface operations {
             };
             /** @description Too many requests; Retry-After gives the seconds to wait. */
             429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description API failure. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    tenants_regions_plants_outage_candidates_list: {
+        parameters: {
+            query?: {
+                /** @description A page number within the result set. */
+                page?: number;
+            };
+            header?: never;
+            path: {
+                plant_id: number;
+                region_id: number;
+                tenant_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OutageCandidatePage"];
+                };
+            };
+            /** @description Sign-in is required. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Access was refused. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The addressed item or page does not exist. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description API failure. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    tenants_regions_plants_outage_candidates_confirm_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                candidate_id: number;
+                plant_id: number;
+                region_id: number;
+                tenant_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OutageCandidateConfirm"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OutageCandidate"];
+                };
+            };
+            /** @description The request input was refused. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Sign-in is required. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Access was refused. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The addressed item or page does not exist. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OutageCandidateConflict"];
+                };
+            };
+            /** @description Send the request as JSON. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description API failure. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    tenants_regions_plants_outage_candidates_link_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                candidate_id: number;
+                plant_id: number;
+                region_id: number;
+                tenant_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OutageCandidateLink"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OutageCandidate"];
+                };
+            };
+            /** @description The request input was refused. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Sign-in is required. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Access was refused. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The addressed item or page does not exist. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OutageCandidateConflict"];
+                };
+            };
+            /** @description Send the request as JSON. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description API failure. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    tenants_regions_plants_outage_candidates_reject_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                candidate_id: number;
+                plant_id: number;
+                region_id: number;
+                tenant_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OutageCandidateReject"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OutageCandidate"];
+                };
+            };
+            /** @description The request input was refused. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Sign-in is required. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Access was refused. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The addressed item or page does not exist. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OutageCandidateConflict"];
+                };
+            };
+            /** @description Send the request as JSON. */
+            415: {
                 headers: {
                     [name: string]: unknown;
                 };

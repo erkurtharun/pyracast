@@ -11,6 +11,12 @@ from tests.support.kinds import stub_actors
 from tests.support.rabbitmq import install_fake_rabbitmq
 
 
+@pytest.fixture(autouse=True)
+def isolated_outage_dispatch(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(command, "dispatch_outage_detection", MagicMock(return_value=0))
+    monkeypatch.setattr(command, "dispatch_outage_shadow", MagicMock(return_value=0))
+
+
 def test_dispatcher_touches_its_heartbeat_before_every_cycle_even_after_a_failed_phase(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

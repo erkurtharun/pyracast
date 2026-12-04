@@ -35,7 +35,8 @@ from pyracast.forecasts.models import (
 )
 from pyracast.forecasts.quota import reserve_account_request
 from pyracast.incidents.api import IncidentInput
-from pyracast.incidents.models import PlantIncident
+from pyracast.incidents.detection_state import OutageDetectionScan
+from pyracast.incidents.models import OutageCandidate, PlantIncident
 from pyracast.incidents.operations import save_incident
 from pyracast.metering.models import (
     EpiasCollectionJob,
@@ -479,6 +480,38 @@ def _prepared_delivery(monkeypatch: pytest.MonkeyPatch) -> models.Model:
     return delivery
 
 
+def _outage_candidate(monkeypatch: pytest.MonkeyPatch) -> models.Model:
+    _, plant = make_plant(monkeypatch)
+    start = NOW - timedelta(hours=2)
+    return OutageCandidate.objects.create(
+        plant=plant,
+        kind="short_stop",
+        status="ongoing",
+        priority="red",
+        starts_at=start,
+        observed_through=NOW,
+        tracked_from=start,
+        tracked_through=NOW,
+        actual_mwh=0.0,
+        expected_mwh=4.0,
+        severity=1.0,
+        evidence={},
+        evidence_start=start,
+        evidence_end=NOW,
+        evaluated_at=NOW,
+        algorithm_version="test-v1",
+    )
+
+
+def _outage_scan(monkeypatch: pytest.MonkeyPatch) -> models.Model:
+    _, plant = make_plant(monkeypatch)
+    configuration = plant.current_configuration
+    assert configuration is not None
+    return OutageDetectionScan.objects.create(
+        plant=plant, configuration=configuration, next_scan_at=NOW
+    )
+
+
 STORED_VOCABULARIES = (
     StoredVocabulary(Membership, "role", _membership),
     StoredVocabulary(WorkspaceInvitation, "role", _invitation),
@@ -553,6 +586,11 @@ STORED_VOCABULARIES = (
     StoredVocabulary(MethodIssue, "status", _method_issue, published=False),
     StoredVocabulary(PublishedSeries, "series", _published_series, published=False),
     StoredVocabulary(PlantIncident, "kind", _plant_incident),
+    StoredVocabulary(OutageCandidate, "kind", _outage_candidate),
+    StoredVocabulary(OutageCandidate, "status", _outage_candidate),
+    StoredVocabulary(OutageCandidate, "priority", _outage_candidate),
+    StoredVocabulary(OutageCandidate, "review_status", _outage_candidate),
+    StoredVocabulary(OutageDetectionScan, "data_status", _outage_scan),
     StoredVocabulary(ReminderSchedule, "language", _reminder_schedule),
     StoredVocabulary(ReminderRecipient, "role", _reminder_recipient),
     StoredVocabulary(ReminderMemberRole, "role", _member_role),
@@ -939,6 +977,8 @@ FREE_TEXT = frozenset(
         ("plants.ForecastIssuance", "model_version"),
         ("incidents.PlantIncident", "title"),
         ("incidents.PlantIncident", "notes"),
+        ("incidents.OutageCandidate", "algorithm_version"),
+        ("incidents.OutageCandidate", "decision_reason"),
         ("notifications.OutboundMail", "recipient"),
     }
 )

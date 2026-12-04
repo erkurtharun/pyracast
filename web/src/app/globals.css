@@ -618,6 +618,44 @@ details + .toolbar {
     border-color: var(--red-165);
     color: var(--red-639);
 }
+.outage-candidates {
+    margin-bottom: var(--space-6-5);
+}
+
+.outage-candidate {
+    margin-top: var(--space-4);
+    padding: var(--space-4);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+}
+
+.outage-candidate .section-heading {
+    margin-bottom: var(--space-4);
+}
+
+.candidate-facts {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr));
+    gap: var(--space-3) var(--space-4);
+    margin: 0 0 var(--space-4);
+}
+
+.candidate-facts dt {
+    color: var(--muted);
+    font-size: 13px;
+}
+
+.candidate-facts dd {
+    margin: var(--space-1-25) 0 0;
+    font-weight: 600;
+    overflow-wrap: anywhere;
+}
+
+.evidence-facts,
+.candidate-review {
+    margin-top: var(--space-4);
+}
+
 .empty {
     padding: var(--space-14) var(--space-6);
     text-align: center;

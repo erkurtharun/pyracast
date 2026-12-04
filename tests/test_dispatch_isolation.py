@@ -16,6 +16,7 @@ from pyracast.metering import scheduler as metering_scheduler
 from pyracast.metering.models import EpiasCollectionJob, EpiasConnection
 from pyracast.metering.scheduler import enqueue_due_epias_jobs
 from pyracast.orchestration import dispatcher as command
+from pyracast.orchestration.kinds import METERING, OFFICIAL_SCHEDULE_DISCOVERY
 from pyracast.plants import automation
 from pyracast.plants.models import CalibrationRun, Plant, PlantEvent
 from pyracast.plants.operations import request_calibration
@@ -92,7 +93,7 @@ def test_one_dispatch_run_publishes_other_plants_and_backs_off_a_failing_plant(
     status = DispatcherStatus.objects.get(phase="calibration")
     assert status.last_error == "items_failed:1"
     assert status.published == 1
-    assert DispatcherStatus.objects.exclude(phase="calibration").filter(last_error="").count() == 6
+    assert DispatcherStatus.objects.exclude(phase="calibration").filter(last_error="").count() == 7
     failing.refresh_from_db()
     assert failing.next_calibration_check_at is not None
     assert failing.next_calibration_check_at > datetime.now(UTC)
@@ -216,8 +217,18 @@ def test_a_failing_connection_does_not_stop_other_connections_or_publication(
         .values_list("pk", flat=True)
     )
     assert (len(pending) > 100) is bounded
-    assert published(broker, "epias") == pending[:100]
-    assert DispatcherStatus.objects.get(phase="metering").last_error == "items_failed:1"
+    batch = pending[:100]
+    messages = [Message.decode(data) for data in broker.queues[METERING.queue].queue]
+    assert [
+        message.args[0] for message in messages if message.actor_name == METERING.actor
+    ] == batch
+    assert [message.actor_name for message in messages] == [
+        *([METERING.actor] * len(batch)),
+        OFFICIAL_SCHEDULE_DISCOVERY.actor,
+    ]
+    phase = DispatcherStatus.objects.get(phase="metering")
+    assert phase.last_error == "items_failed:1"
+    assert phase.published == len(batch) + 1
     assert f"item=connection:{failing.pk}" in pyracast_logs.text
     assert "private metering detail" not in pyracast_logs.text
 

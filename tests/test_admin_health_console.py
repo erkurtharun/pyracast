@@ -41,6 +41,7 @@ from tests.support.rabbitmq import install_fake_rabbitmq
 
 pytestmark = pytest.mark.django_db(transaction=True)
 TURKISH = {
+    "Outage detection": "Kesinti tespiti",
     "Past-day calculation": "Geriye dönük hesap",
     "Calibration runs": "Kalibrasyon çal\u0131şmalar\u0131",
     "Failed calibrations": "Başar\u0131s\u0131z kalibrasyonlar",
@@ -193,8 +194,10 @@ def test_the_workers_panel_shows_phase_timing_queues_and_provider_requests(
         ("epias", 0, 0, 0),
         ("method", 0, 0, 0),
         ("retrospective", 0, 0, 0),
+        ("outages", 0, 0, 0),
     ]
     assert text(language, "Past-day calculation") in content
+    assert text(language, "Outage detection") in content
     assert [
         (row["plant_name"], row["today"], row["busiest_day"])
         for row in page.context["provider_requests"]
@@ -217,7 +220,7 @@ def test_a_queue_the_broker_has_not_declared_is_named_while_the_other_queues_sho
 ) -> None:
     monkeypatch.setattr(timezone, "now", lambda: NOW)
     rabbitmq = install_fake_rabbitmq(monkeypatch)
-    declared = [queue for queue in QUEUES if queue != "epias"]
+    declared = [queue for queue in QUEUES if queue != "outages"]
     rabbitmq.declare(*declared, *(xq_name(queue) for queue in declared))
     rabbitmq.queues["default"].append(b"waiting")
     monkeypatch.setattr(
@@ -233,7 +236,7 @@ def test_a_queue_the_broker_has_not_declared_is_named_while_the_other_queues_sho
     content = page.content.decode()
     checks = page.context["health_summary"].checks
     assert [(check.key, check.count) for check in checks] == [("missing_queues", 1)]
-    assert "epias" in checks[0].help
+    assert "outages" in checks[0].help
     assert text(language, "Missing message queues") in content
     assert text(language, "Not declared") in content
     assert [
@@ -243,9 +246,10 @@ def test_a_queue_the_broker_has_not_declared_is_named_while_the_other_queues_sho
         ("default", 1, 0, False),
         ("calibration", 0, 0, False),
         ("notifications", 0, 0, False),
-        ("epias", None, None, True),
+        ("epias", 0, 0, False),
         ("method", 0, 0, False),
         ("retrospective", 0, 0, False),
+        ("outages", None, None, True),
     ]
     assert rabbitmq.attempts == 1
 

@@ -149,6 +149,25 @@ or writing an issue.
   already capped at the export limit.
   A DC derating scales the capped power and can give a slightly low result near the export limit.
 
+## Paired outage shadow evaluation
+
+An active platform administrator can run `pyracast evaluate_outage_shadow
+--username ADMIN --plant-id ID --from YYYY-MM-DD [--to YYYY-MM-DD]`. The operator entry reads one plant and up to seven consecutive completed
+local dates in one read-only snapshot and emits JSON. For each date it uses the latest paid
+live issue referenced on the preceding local date and published before the forecast cutoff.
+
+The original path replays the issue's inputs and checks the archived digests and hourly forecast.
+The shadow path keeps the same inputs and method version and withholds only whole training hours
+that overlap exact support of pending candidates known strictly before the original reference.
+Candidate evidence and actual readings must match the issue's historical configuration, including
+its location and meter basis.
+
+Both errors use the same valid observed daylight hours. The report counts missing pairs,
+provisional paired readings and excluded training hours per issue. The aggregate gives the
+hour-weighted baseline and shadow MAE in MWh and the shadow minus baseline difference. A
+date with no candidate, compatible input or valid observed hour reports its status without
+an error value. The trial makes no forecast, incident or calibration writes.
+
 ## Tests
 
 The `tests/test_method_*.py` files pin the gate, history and meter vintage, payloads, retries,
@@ -163,3 +182,5 @@ and unchanged customer reads.
 `tests/test_method_same_day.py`, `tests/test_method_email_same_day.py` and
 `tests/test_same_day_reads.py` cover isolated commits, fallback and the latest eligible issue
 in forecast emails and customer reads.
+
+`tests/test_outage_shadow.py` checks the read-only operator boundary, exact historical masking and paired scoring.

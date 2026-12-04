@@ -104,7 +104,7 @@ def test_the_past_day_actor_shares_the_leased_worker_deadline() -> None:
     assert (actor.actor_name, actor.queue_name) == ("compute_retrospective_unit", "retrospective")
     assert actor.options["max_retries"] == 0
     assert actor.options["time_limit"] == 210_000
-    assert QUEUES[-2:] == ("method", "retrospective")
+    assert QUEUES.index("method") < QUEUES.index("retrospective")
     assert ACTORS[actor.actor_name] == ActorBound(LEASE, timedelta(seconds=210))
     assert (
         max(ACTORS[kind.actor].longest_run for kind in KINDS if kind.queue in WORKER_QUEUES)

@@ -28,6 +28,12 @@ from tests.support.kinds import stub_actors
 def isolated_dispatch_monitoring(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("pyracast.orchestration.dispatcher.record_dispatch_phase", MagicMock())
     monkeypatch.setattr("pyracast.orchestration.dispatcher.dispatch_retrospective", lambda _: 0)
+    monkeypatch.setattr(
+        "pyracast.orchestration.dispatcher.dispatch_outage_detection", MagicMock(return_value=0)
+    )
+    monkeypatch.setattr(
+        "pyracast.orchestration.dispatcher.dispatch_outage_shadow", MagicMock(return_value=0)
+    )
 
 
 @pytest.mark.django_db(transaction=True)
@@ -133,6 +139,10 @@ def test_dispatch_command_modes(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(command, "dispatch_method_issues", send_method_issues)
     retrospective_actor, send_retrospective = MagicMock(), MagicMock(return_value=0)
     monkeypatch.setattr(command, "dispatch_retrospective", send_retrospective)
+    outage_actor, shadow_actor = MagicMock(), MagicMock()
+    publish_outages, publish_shadow = MagicMock(return_value=0), MagicMock(return_value=0)
+    monkeypatch.setattr(command, "dispatch_outage_detection", publish_outages)
+    monkeypatch.setattr(command, "dispatch_outage_shadow", publish_shadow)
     stub_actors(
         monkeypatch,
         collect_forecast=lambda _: actor,
@@ -143,6 +153,8 @@ def test_dispatch_command_modes(monkeypatch: pytest.MonkeyPatch) -> None:
         revalidate_provider_account=lambda _: revalidation_actor,
         issue_method_forecast=lambda _: method_actor,
         compute_retrospective_unit=lambda _: retrospective_actor,
+        detect_outages=lambda _: outage_actor,
+        evaluate_outage_shadow=lambda _: shadow_actor,
     )
     call_command("dispatch")
     purge.assert_called_once_with(moment)
@@ -154,6 +166,9 @@ def test_dispatch_command_modes(monkeypatch: pytest.MonkeyPatch) -> None:
     send_epias.assert_called_once_with(epias_actor)
     send_method_issues.assert_called_once_with(method_actor, now=moment)
     send_retrospective.assert_called_once_with(retrospective_actor)
+    publish_outages.assert_called_once_with(outage_actor, now=moment)
+    publish_shadow.assert_called_once_with(shadow_actor, now=moment)
+
     broker.close.assert_called_once()
     with pytest.raises(CommandError, match="positive"):
         call_command("dispatch", poll_seconds=0)
@@ -166,6 +181,8 @@ def test_dispatch_command_modes(monkeypatch: pytest.MonkeyPatch) -> None:
     assert send_epias.call_count == 2
     assert send_method_issues.call_count == 2
     assert send_retrospective.call_count == 2
+    assert publish_outages.call_count == 2
+    assert publish_shadow.call_count == 2
     assert broker.close.call_count == 2
 
 
@@ -181,6 +198,7 @@ def test_worker_command_stops_on_interrupt(monkeypatch: pytest.MonkeyPatch) -> N
     revalidation_registration = MagicMock()
     method_registration = MagicMock()
     retrospective_registration = MagicMock()
+    outages_registration, shadow_registration = MagicMock(), MagicMock()
     stub_actors(
         monkeypatch,
         collect_forecast=lambda _: actor,
@@ -191,6 +209,8 @@ def test_worker_command_stops_on_interrupt(monkeypatch: pytest.MonkeyPatch) -> N
         revalidate_provider_account=revalidation_registration,
         issue_method_forecast=method_registration,
         compute_retrospective_unit=retrospective_registration,
+        detect_outages=outages_registration,
+        evaluate_outage_shadow=shadow_registration,
     )
     create_worker = MagicMock(return_value=worker)
     monkeypatch.setattr(command, "Worker", create_worker)
@@ -199,7 +219,7 @@ def test_worker_command_stops_on_interrupt(monkeypatch: pytest.MonkeyPatch) -> N
     create_worker.assert_called_once_with(
         broker,
         worker_threads=2,
-        queues={"default", "calibration", "epias", "method", "retrospective"},
+        queues={"default", "calibration", "epias", "method", "retrospective", "outages"},
     )
     calibration_registration.assert_called_once_with(broker)
     notification_registration.assert_called_once_with(broker)
@@ -208,6 +228,8 @@ def test_worker_command_stops_on_interrupt(monkeypatch: pytest.MonkeyPatch) -> N
     revalidation_registration.assert_called_once_with(broker)
     method_registration.assert_called_once_with(broker)
     retrospective_registration.assert_called_once_with(broker)
+    outages_registration.assert_called_once_with(broker)
+    shadow_registration.assert_called_once_with(broker)
     worker.start.assert_called_once()
     worker.stop.assert_called_once()
     broker.close.assert_called_once()

@@ -372,8 +372,9 @@ def test_workers_with_different_collections_cannot_publish_a_manifest(tmp_path: 
         ),
     ],
 )
-def test_recorder_writes_final_outcomes_reasons_and_all_phase_seconds(
+def test_recorder_reports_failures_immediately_and_writes_final_outcomes(
     tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
     phases: list[
         tuple[Literal["setup", "call", "teardown"], Literal["passed", "failed", "skipped"]]
     ],
@@ -383,14 +384,28 @@ def test_recorder_writes_final_outcomes_reasons_and_all_phase_seconds(
     recorder = ShardResults(tmp_path)
     node = "tests/test_example.py::test_example"
     location = ("tests/test_example.py", 1, "test_example")
+    with pytest.raises(AssertionError, match="Unexpected sample") as failure:
+        raise AssertionError("Unexpected sample\nFull comparison details")
     for phase, result in phases:
+        crash = (
+            failure.getrepr(style="short")
+            if phase == "call"
+            else "AssertionError: Unexpected sample\nFull comparison details"
+        )
+        longrepr = (
+            crash
+            if result == "failed"
+            else (*location[:2], "Skipped: fixture")
+            if result == "skipped"
+            else None
+        )
         recorder.pytest_runtest_logreport(
             pytest.TestReport(
                 nodeid=node,
                 location=location,
                 keywords={},
                 outcome=result,
-                longrepr=(*location[:2], "Skipped: fixture") if result == "skipped" else None,
+                longrepr=longrepr,
                 when=phase,
                 sections=[],
                 duration=0.25,
@@ -399,6 +414,9 @@ def test_recorder_writes_final_outcomes_reasons_and_all_phase_seconds(
                 user_properties=[],
             )
         )
+        expected = f"Python shard failed [{phase}] {node}: AssertionError: Unexpected sample"
+        assert capsys.readouterr().out.strip() == (expected if result == "failed" else "")
+    assert not (tmp_path / "results.json").exists()
     recorder.pytest_sessionfinish()
     assert read_manifest(tmp_path / "results.json") == {
         node: {"outcome": outcome, "reason": reason, "seconds": 0.25 * len(phases)}

@@ -20,6 +20,12 @@ from tests.support.kinds import stub_actors
 
 
 @pytest.fixture(autouse=True)
+def isolated_outage_dispatch(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(command, "dispatch_outage_detection", MagicMock(return_value=0))
+    monkeypatch.setattr(command, "dispatch_outage_shadow", MagicMock(return_value=0))
+
+
+@pytest.fixture(autouse=True)
 def isolated_monitoring(monkeypatch: pytest.MonkeyPatch) -> MagicMock:
     record = MagicMock()
     monkeypatch.setattr(command, "record_dispatch_phase", record)
@@ -167,6 +173,7 @@ def test_phase_records_duration_and_published_count(
         "retention": ("", None),
         "metering": ("", 0),
         "retrospective": ("", 1),
+        "outage_detection": ("", 0),
     }
     assert all(values[2] >= 0 for values in phases.values())
     finished = [
@@ -174,13 +181,13 @@ def test_phase_records_duration_and_published_count(
         for record in pyracast_logs.records
         if record.getMessage().startswith("dispatch_phase_finished")
     ]
-    assert len(finished) == 7
+    assert len(finished) == 8
     assert re.fullmatch(
         r"dispatch_phase_finished phase=method duration_ms=\d+ published=4 error=", finished[0]
     )
     assert re.fullmatch(
         r"dispatch_phase_finished phase=retrospective duration_ms=\d+ published=1 error=",
-        finished[-1],
+        finished[-2],
     )
 
 

@@ -111,6 +111,10 @@ class ShardResults:
         if previous["outcome"] == "duplicate":
             return
         if report.failed:
+            crash = getattr(report.longrepr, "reprcrash", None)
+            message = getattr(crash, "message", None) or str(report.longrepr)
+            brief = message.split("\n", 1)[0].replace("\r", " ")[:300]
+            print(f"\nPython shard failed [{report.when}] {node}: {brief}", flush=True)
             previous.update(
                 {"outcome": "failed" if report.when == "call" else "error", "reason": None}
             )

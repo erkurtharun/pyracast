@@ -13,6 +13,7 @@ class DispatcherPhase(models.TextChoices):
     COLLECTION = "collection", gettext_lazy("Collection")
     METHOD = "method", gettext_lazy("Shadow forecasts")
     RETROSPECTIVE = "retrospective", gettext_lazy("Past-day calculation")
+    OUTAGE_DETECTION = "outage_detection", gettext_lazy("Outage detection")
     NOTIFICATIONS = "notifications", gettext_lazy("Notifications")
     CALIBRATION = "calibration", gettext_lazy("Calibration")
     RETENTION = "retention", gettext_lazy("Retention")

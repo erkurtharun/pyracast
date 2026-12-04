@@ -422,6 +422,22 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
         ("id", "plant_id"),
         "incidents",
     ),
+    CompositeForeignKey(
+        "outagecandidate_incident_plant_fk",
+        "incidents_outagecandidate",
+        ("incident_id", "plant_id"),
+        "incidents_plantincident",
+        ("id", "plant_id"),
+        ("incidents", "0005_outage_detection"),
+    ),
+    CompositeForeignKey(
+        "outagedetectionscan_configuration_plant_fk",
+        "incidents_outagedetectionscan",
+        ("configuration_id", "plant_id"),
+        "plants_plantconfiguration",
+        ("id", "plant_id"),
+        ("incidents", "0005_outage_detection"),
+    ),
     _owner_key(
         "epiascollectionjob_connection_plant_fk",
         "epias_job_connection_plant_fk",

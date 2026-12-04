@@ -378,6 +378,12 @@ def test_operations_show_safe_recent_records_and_recorded_dispatch_health() -> N
         succeeded_at=now - timedelta(minutes=1),
         last_error="",
     )
+    DispatcherStatus.objects.create(
+        phase="outage_detection",
+        attempted_at=now,
+        last_error="RuntimeError",
+        published=2,
+    )
     schedule = ReminderSchedule.objects.create(
         configured_by=system.member,
         region=system.region,
@@ -403,6 +409,8 @@ def test_operations_show_safe_recent_records_and_recorded_dispatch_health() -> N
     phases = {phase["label"]: phase for phase in context["dispatch_phases"]}
     assert phases["Notifications"]["state_label"] == "Current"
     assert phases["Collection"]["state_label"] == "Needs attention"
+    assert phases["Outage detection"]["state_label"] == "Needs attention"
+    assert phases["Outage detection"]["published"] == 2
     assert context["health"].counts["failed_notifications"] == 1
     assert context["health_summary"].checks
     system.region.deleted_at = now

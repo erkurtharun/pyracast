@@ -7,6 +7,34 @@ from pyracast.db import TIME_ITEMS, choices_check, json_shape, json_shape_check,
 from pyracast.plants.models import MethodIssueStatus
 
 
+class OutageShadowSample(models.Model):
+    plant = models.ForeignKey("plants.Plant", on_delete=models.CASCADE)
+    target_date = models.DateField()
+    next_attempt_at = models.DateTimeField(db_index=True)
+    reserved_until = models.DateTimeField(null=True)
+    claimed_until = models.DateTimeField(null=True)
+    attempts = models.PositiveSmallIntegerField(default=0)
+    evaluated_at = models.DateTimeField(null=True)
+    result = models.JSONField(null=True)
+
+    class Meta:
+        constraints = (
+            models.UniqueConstraint(
+                fields=("plant", "target_date"), name="%(class)s_plant_day_uniq"
+            ),
+            models.CheckConstraint(
+                condition=Q(evaluated_at__isnull=True, result__isnull=True)
+                | Q(
+                    evaluated_at__isnull=False,
+                    result__isnull=False,
+                    claimed_until__isnull=True,
+                    reserved_until__isnull=True,
+                ),
+                name="%(class)s_result_chk",
+            ),
+        )
+
+
 class SlotStatus(models.TextChoices):
     PENDING = "pending", "Pending"
     RUNNING = "running", "Running"

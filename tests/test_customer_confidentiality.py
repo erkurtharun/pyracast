@@ -29,6 +29,7 @@ from tests.support.provisional_measurements import DAY
 CUSTOMER_FIELDS = {
     "absolute_error_reduction_mwh",
     "actual_energy_mwh",
+    "actual_mwh",
     "action",
     "added",
     "address",
@@ -37,6 +38,7 @@ CUSTOMER_FIELDS = {
     "affected",
     "affected_mwh",
     "aggregated",
+    "algorithm_version",
     "applied_observation_id",
     "applied_revision_id",
     "archived_days",
@@ -63,10 +65,14 @@ CUSTOMER_FIELDS = {
     "can_revert",
     "can_review",
     "can_withdraw",
+    "candidate_id",
     "changes",
     "closed_at",
     "code",
     "collected_at",
+    "compared_hours",
+    "comparison_end",
+    "comparison_start",
     "complete",
     "complete_through",
     "configuration",
@@ -91,6 +97,7 @@ CUSTOMER_FIELDS = {
     "daily_energy_difference_ratio",
     "daily_mae_mwh",
     "daily_reminder_limit",
+    "data_status",
     "date",
     "daylight",
     "daylight_only",
@@ -122,7 +129,11 @@ CUSTOMER_FIELDS = {
     "energy_mwh",
     "error_mwh",
     "evaluated_at",
+    "evidence_end",
+    "evidence_start",
     "existing",
+    "expected_lower_mwh",
+    "expected_mwh",
     "expected_revision",
     "expected_revision_id",
     "expires_at",
@@ -187,6 +198,7 @@ CUSTOMER_FIELDS = {
     "last_error",
     "last_settlement_date",
     "last_success_at",
+    "last_usable_at",
     "late",
     "latitude",
     "limit_mw",
@@ -206,6 +218,7 @@ CUSTOMER_FIELDS = {
     "members",
     "memberships",
     "message",
+    "meter_sources",
     "mfa_required",
     "missing_count",
     "mode",
@@ -219,6 +232,7 @@ CUSTOMER_FIELDS = {
     "notes",
     "observation",
     "observations",
+    "observed_through",
     "options",
     "origin",
     "outage_scenario",
@@ -255,6 +269,8 @@ CUSTOMER_FIELDS = {
     "previous",
     "previous_configuration_observations",
     "priced_hours",
+    "priority",
+    "processed_through",
     "production",
     "production_items",
     "proposal_unavailable_reason",
@@ -271,6 +287,7 @@ CUSTOMER_FIELDS = {
     "quality",
     "quality_flags",
     "reason",
+    "recheck_requested_at",
     "recipient_count",
     "recipient_limit",
     "recipient_limit_exceeded",
@@ -278,6 +295,7 @@ CUSTOMER_FIELDS = {
     "recipients",
     "recorded_by_id",
     "recorded_count",
+    "reference_source",
     "region_id",
     "relative_error",
     "reminder",
@@ -291,6 +309,7 @@ CUSTOMER_FIELDS = {
     "retry_after",
     "review_fingerprint",
     "review_reason",
+    "review_status",
     "reviewed_at",
     "reviewed_by",
     "revision",
@@ -306,6 +325,7 @@ CUSTOMER_FIELDS = {
     "sent_at",
     "session_tag",
     "settlement_plant_id",
+    "severity",
     "shortfall_cost_per_mwh",
     "slot_at",
     "slot_scope",
@@ -527,6 +547,37 @@ def test_every_customer_get_keeps_provider_internals_private(
         dataset_sha256="a" * 64,
         result={"quality_flags": ["unvalidated"]},
     )
+    from pyracast.incidents.candidates import sync_signals
+    from pyracast.plants.outage_signals import OutageSignal
+
+    start = NOW - timedelta(hours=3)
+    end = NOW - timedelta(hours=1)
+    sync_signals(
+        plant.pk,
+        signals=[
+            OutageSignal(
+                "short_stop",
+                start,
+                end,
+                end,
+                1,
+                0,
+                2,
+                "recovered",
+                {
+                    "comparison_intervals": [[start.isoformat(), end.isoformat()]],
+                    "reference_source": "dwd_mtg_open_meteo",
+                    "provider_account_id": system.account.pk,
+                    "source_site_id": "private-site-k05",
+                    "authorization_reference": "private-authorization-k05",
+                },
+                "fixture-stop-v1",
+            ),
+        ],
+        evaluated_at=NOW,
+        evidence_start=start,
+        evidence_end=end,
+    )
     values = {
         "tenant_id": system.tenant.pk,
         "region_id": system.region.pk,
@@ -536,7 +587,7 @@ def test_every_customer_get_keeps_provider_internals_private(
     client = Client()
     client.force_login(system.member)
     routes = sorted(_get_routes(get_resolver().url_patterns))
-    assert len(routes) == 18
+    assert len(routes) == 19
     for route in routes:
         path = "/" + route
         for name, value in values.items():
@@ -544,6 +595,9 @@ def test_every_customer_get_keeps_provider_internals_private(
         path += QUERIES.get(route, "").format(day=job.target_date)
         response = client.get(path)
         assert response.status_code == 200, (route, response.content)
+        if route.endswith("/outage-candidates/"):
+            [candidate] = response.json()["results"]
+            assert candidate["reference_source"] == "dwd_mtg_open_meteo"
         if route == COMPARISON_EXPORT_ROUTE:
             workbook = load_workbook(BytesIO(response.content), read_only=True)
             try:
