@@ -14,6 +14,7 @@ from pyracast.plants.models import MethodIssue, ProductionObservation
 from pyracast.plants.performance import production_comparison
 from pyracast.solar import daylight_window
 from tests.support.domain import NOW
+from tests.support.invariants import stored_again
 from tests.support.series_reads import SeriesReads, days_by_date, local_day
 from tests.support.series_reads import series_reads_fixture as series_reads_fixture
 
@@ -483,6 +484,33 @@ def test_automatic_comparison_scores_the_forecast_shown_for_the_day(
         assert compared["error_mwh"] is None
     else:
         assert compared["error_mwh"] == pytest.approx(total - measured, abs=1e-8)
+
+
+@pytest.mark.parametrize("summary_scope", ["daylight", "whole_day"])
+def test_automatic_scores_a_valid_issue_when_an_older_issue_has_a_negative_total(
+    series_reads: SeriesReads, summary_scope: str
+) -> None:
+    read = series_reads
+    _meter_day(read, -1, 0)
+    older = _issue(read, -1, _slot(-2, 8), 11)
+    assert older.payloads is not None
+    hourly = older.payloads["60"]
+    summary = hourly["daylight"] if summary_scope == "daylight" else hourly
+    summary["energy_mwh"] = -1
+    stored_again(older)
+    expected_total = 55
+    newer = _issue(read, -1, _slot(-2, 9), expected_total)
+
+    forecast = read.forecast(-1)["issue"]
+    saved = days_by_date(read)[local_day(-1).isoformat()]["issue"]
+    comparison = _comparison(read, first=-1)
+    [compared] = comparison["days"]
+    assert [
+        datetime.fromisoformat(issue["slot_at"]) if issue else None
+        for issue in (forecast, saved, compared["issue"])
+    ] == [newer.slot_at] * 3
+    assert comparison["matched_days"] == 1
+    assert compared["predicted_energy_mwh"] == pytest.approx(expected_total)
 
 
 def test_automatic_comparison_scores_daily_and_hourly_figures_from_each_days_pick(

@@ -1,6 +1,6 @@
 # Compare measured production with forecasts
 
-A workspace member opens Production > Comparison on a plant and chooses a date range of past days. The screen shows daily and hourly accuracy, actual production beside the scored forecast, and reasons for days not compared. Automatic scores the forecast shown for each day in the Forecast section, including eligible past-day estimates. The read writes only session bookkeeping and makes no provider call.
+A workspace member opens Production > Comparison on a plant and chooses a date range of past days. The screen shows daily and hourly accuracy, actual production beside the scored forecast, and reasons for days not compared. Automatic scores the live forecast shown in the Forecast section for each day. Before the first live day, it scores the newest past-day estimate calculated by the read time. The read writes only session bookkeeping and makes no provider call.
 
 ## Entry points
 

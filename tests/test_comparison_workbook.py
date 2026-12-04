@@ -44,15 +44,21 @@ def test_automatic_workbook_scores_the_closest_forecast_in_daily_hourly_and_plan
 ) -> None:
     read = series_reads
     target = local_day(-3)
+    incomplete_day = local_day(-1)
     slot = datetime.combine(local_day(-4), time(8, 50), ZONE)
-    read.issue(-3, issued_at=slot, power_mw=2)
+    closest_power_mw = 2
+    fallback_power_mw = 5
+    meter_hour_mwh = 1
+    planned_hour_mwh = Decimal(3)
+    fallback_slot = slot + timedelta(days=2, hours=1)
+    read.issue(-3, issued_at=slot, power_mw=closest_power_mw)
     read.issue(-3, issued_at=slot + timedelta(hours=1), power_mw=6)
     read.issue(-2, issued_at=slot + timedelta(days=1), power_mw=4)
     read.issue(-1, issued_at=slot + timedelta(days=2), power_mw=2)
-    read.issue(-1, issued_at=slot + timedelta(days=2, hours=1), power_mw=5)
+    read.issue(-1, issued_at=fallback_slot, power_mw=fallback_power_mw)
     for offset in (-3, -2, -1):
-        read.meter(offset, energy_mwh=1)
-    gap = datetime.combine(local_day(-1), time(12), ZONE)
+        read.meter(offset, energy_mwh=meter_hour_mwh)
+    gap = datetime.combine(incomplete_day, time(12), ZONE)
     ProductionObservation.objects.filter(plant=read.plant, starts_at=gap).delete()
     mapping = OfficialScheduleMapping.objects.create(
         plant=read.plant, starts_on=target, measurement_basis=MeasurementBasis.NET_EXPORT
@@ -65,14 +71,14 @@ def test_automatic_workbook_scores_the_closest_forecast_in_daily_hourly_and_plan
     )
     noon = datetime.combine(target, time(12))
     OfficialScheduleHour.objects.create(
-        snapshot=snapshot, interval_start=noon.replace(tzinfo=ZONE), planned_mwh=Decimal(3)
+        snapshot=snapshot, interval_start=noon.replace(tzinfo=ZONE), planned_mwh=planned_hour_mwh
     )
 
     response = read.client.get(
         read.path("performance/export"),
         {
             "start_date": target.isoformat(),
-            "end_date": local_day(-1).isoformat(),
+            "end_date": incomplete_day.isoformat(),
             "plan_mode": "automatic",
         },
         headers={"Accept-Language": language},
@@ -80,10 +86,30 @@ def test_automatic_workbook_scores_the_closest_forecast_in_daily_hourly_and_plan
     assert response.status_code == 200, response.content
     daily, hourly, plan = load_workbook(BytesIO(response.content)).worksheets
     reference = slot.replace(tzinfo=None)
+    daylight_hours = 11
+    measured_mwh = 24 * meter_hour_mwh
+    closest_mwh = daylight_hours * closest_power_mw
+    daily_rows = _rows(daily)[1:]
+    [incomplete_row] = [row for row in daily_rows if row[0].date() == incomplete_day]
+    target_hours = [row for row in _rows(hourly)[1:] if row[0].date() == target]
     assert daily["E1"].value == hourly["F1"].value == plan["E1"].value == reference_heading
-    assert _rows(daily)[1][:5] == (datetime.combine(target, time.min), 24, 22, -2, reference)
-    assert [row[3] for row in _rows(hourly)[1:] if row[0].date() == target] == [2] * 11
-    assert _rows(plan)[1] == (noon, 1, 3, 2, reference)
+    assert daily_rows[0][:5] == (
+        datetime.combine(target, time.min),
+        measured_mwh,
+        closest_mwh,
+        closest_mwh - measured_mwh,
+        reference,
+    )
+    assert incomplete_row[:5] == (
+        datetime.combine(incomplete_day, time.min),
+        None,
+        daylight_hours * fallback_power_mw,
+        None,
+        fallback_slot.replace(tzinfo=None),
+    )
+    assert [row[3] for row in target_hours] == [closest_power_mw] * daylight_hours
+    assert [row[5] for row in target_hours] == [reference] * daylight_hours
+    assert _rows(plan)[1] == (noon, meter_hour_mwh, planned_hour_mwh, closest_power_mw, reference)
 
 
 @pytest.mark.django_db(transaction=True)
