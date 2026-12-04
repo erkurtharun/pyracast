@@ -62,7 +62,7 @@ from pyracast.errors import DomainError, ErrorCode
 from pyracast.forecasts.models import RequestAttempt
 from pyracast.forecasts.revalidation import RevalidationOutcome, revalidate_account
 from pyracast.forecasts.validation import validate_binding
-from pyracast.incidents.models import IncidentRevision, PlantIncident
+from pyracast.incidents.models import IncidentRevision, OutageCandidate, PlantIncident
 from pyracast.notifications import outbox
 from pyracast.notifications.models import (
     DeliveryRecipient,
@@ -170,6 +170,7 @@ KEPT = {
     "incidents.PlantIncident.created_by": HISTORY,
     "incidents.PlantIncident.updated_by": HISTORY,
     "incidents.IncidentRevision.actor": HISTORY,
+    "incidents.OutageCandidate.reviewed_by": HISTORY,
     "notifications.ReminderSchedule.configured_by": HISTORY,
     "metering.EpiasConnection.connected_by": HISTORY,
     "change_requests.ChangeRequest.proposed_by": HISTORY,
@@ -537,6 +538,30 @@ def test_erasure_leaves_no_personal_data_and_keeps_the_history_that_points_at_th
         cost_recorded_at=NOW,
         cost_recorded_by=person,
     )
+    observed_from = NOW - timedelta(hours=2)
+    observed_through = NOW - timedelta(hours=1)
+    OutageCandidate.objects.create(
+        plant=seed.plant,
+        kind="short_stop",
+        status="recovered",
+        priority="red",
+        starts_at=observed_from,
+        ends_at=observed_through,
+        observed_through=observed_through,
+        actual_mwh=0,
+        expected_mwh=1,
+        severity=1,
+        evidence={},
+        evidence_start=observed_from,
+        evidence_end=observed_through,
+        evaluated_at=NOW,
+        algorithm_version="outage-review-test",
+        tracked_from=observed_from,
+        tracked_through=observed_through,
+        review_status="rejected",
+        reviewed_at=NOW,
+        reviewed_by=person,
+    )
     before = pointing_at(person)
     assert rows_holding(PERSONAL) == [
         "account_emailaddress.email",
@@ -573,6 +598,7 @@ def test_erasure_leaves_no_personal_data_and_keeps_the_history_that_points_at_th
         "admin.LogEntry.user",
         "change_requests.ChangeRequest.proposed_by",
         "incidents.IncidentRevision.actor",
+        "incidents.OutageCandidate.reviewed_by",
         "incidents.PlantIncident.created_by",
         "incidents.PlantIncident.updated_by",
         "notifications.ReminderSchedule.configured_by",

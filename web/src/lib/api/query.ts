@@ -100,7 +100,11 @@ export type Loaded<T> = {
 };
 
 // `enabled: false` only reads what another reader of the same request stored.
-type Polling = { poll?: number | false; enabled?: boolean };
+type Polling = {
+    poll?: number | false;
+    enabled?: boolean;
+    pauseAutomaticRefresh?: boolean;
+};
 
 export function answered<T>(read: () => Promise<Fetched<T>>) {
     return async (): Promise<Stored<T>> => {
@@ -192,7 +196,7 @@ async function withSentAt<T>(
 function useLoaded<T>(
     path: string,
     options: object,
-    { poll = false, enabled = true }: Polling,
+    { poll = false, enabled = true, pauseAutomaticRefresh = false }: Polling,
     read: (url: string) => Promise<Fetched<T>>,
 ): Loaded<T> {
     const owner = useOwner();
@@ -203,10 +207,13 @@ function useLoaded<T>(
         queryKey,
         enabled,
         queryFn: answered(() => withSentAt(read, url)),
+        ...(pauseAutomaticRefresh
+            ? { refetchOnWindowFocus: false, refetchOnReconnect: false }
+            : {}),
         refetchInterval: (query) => {
             const stored = query.state.data;
             return pollInterval(
-                poll,
+                pauseAutomaticRefresh ? false : poll,
                 stored && "requests" in stored ? stored.requests : 1,
             );
         },

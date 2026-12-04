@@ -473,6 +473,9 @@ msgstr "Sayaç verileri"
 msgid "Shadow forecasts"
 msgstr "Gölge tahminler"
 
+msgid "Outage detection"
+msgstr "Kesinti tespiti"
+
 msgid "Past-day calculation"
 msgstr "Geriye dönük hesap"
 
@@ -1822,6 +1825,12 @@ msgstr "İstenen öğe bulunamadı."
 
 msgid "This could not be saved right now. Try again in a moment."
 msgstr "Şu anda kaydedilemedi. Biraz sonra tekrar deneyin."
+
+msgid "The potential outage changed. Review its current evidence and try again."
+msgstr "Olası kesinti değişti. Güncel kanıtları inceleyip tekrar deneyin."
+
+msgid "Choose an outage period that overlaps the potential outage's observed evidence."
+msgstr "Olası kesintinin gözlem kanıtlarıyla örtüşen bir kesinti dönemi seçin."
 
 msgid "This outage is no longer ongoing."
 msgstr "Bu kesinti artık devam etmiyor."

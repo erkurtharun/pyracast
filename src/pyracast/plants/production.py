@@ -171,9 +171,14 @@ def production_timezone(plant: Plant) -> str:
 
 
 def native_production_days(
-    plant: Plant, start_date: date, end_date: date, now: datetime
+    plant: Plant,
+    start_date: date,
+    end_date: date,
+    now: datetime,
+    *,
+    configuration: PlantConfiguration | None = None,
 ) -> NativeProduction:
-    configuration = _current_configuration(plant)
+    configuration = configuration or _current_configuration(plant)
     location = configuration.binding if configuration else plant.region
     zone = location.timezone
     range_start, _ = local_day_bounds(start_date, zone)

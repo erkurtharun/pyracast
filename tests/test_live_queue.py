@@ -7,6 +7,7 @@ from types import SimpleNamespace
 
 import dramatiq
 import pytest
+from django.utils import timezone
 from dramatiq import Worker
 
 from pyracast.background.broker import make_broker
@@ -17,8 +18,14 @@ from pyracast.forecasts.models import (
     ForecastSnapshot,
     RequestAttempt,
 )
-from pyracast.orchestration.kinds import COLLECTION
+from pyracast.incidents.detection_state import DetectionDataStatus, OutageDetectionScan
+from pyracast.incidents.models import OutageCandidate
+from pyracast.method_forecasts.models import OutageShadowSample
+from pyracast.method_forecasts.outage_runtime import dispatch_outage_detection
+from pyracast.method_forecasts.outage_shadow_runtime import dispatch_outage_shadow
+from pyracast.orchestration.kinds import COLLECTION, OUTAGE_DETECTION, OUTAGE_SHADOW
 from tests.support.domain import NOW, make_system
+from tests.support.plant_operations import make_plant
 
 
 @pytest.mark.skipif(
@@ -105,3 +112,58 @@ def test_rabbitmq_actuals_redelivery_archives_once_with_one_provider_request(
     assert attempt.purpose == "estimated_actuals"
     assert attempt.outcome == "succeeded"
     assert RequestAttempt.objects.count() == requests + 1
+
+
+@pytest.mark.skipif(
+    os.environ.get("PYRACAST_LIVE_QUEUE") != "1",
+    reason="requires a configured RabbitMQ server and PYRACAST_LIVE_QUEUE=1",
+)
+@pytest.mark.django_db(transaction=True)
+def test_rabbitmq_delivers_both_outage_jobs_and_redelivery_is_safe(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _, plant = make_plant(monkeypatch)
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    sample = OutageShadowSample.objects.create(
+        plant=plant, target_date=NOW.date() - timedelta(days=2), next_attempt_at=NOW
+    )
+    broker = make_broker()
+    queue = f"test_outages_{uuid.uuid4().hex}"
+    actors = {
+        kind.actor: dramatiq.actor(
+            broker=broker,
+            actor_name=f"{queue}_{kind.actor}",
+            queue_name=queue,
+            max_retries=0,
+        )(kind.make_actor(broker).fn)
+        for kind in (OUTAGE_DETECTION, OUTAGE_SHADOW)
+    }
+    detector = actors[OUTAGE_DETECTION.actor]
+    shadow = actors[OUTAGE_SHADOW.actor]
+    worker = Worker(broker, queues={queue}, worker_threads=1, worker_timeout=100)
+    worker.start()
+    try:
+        assert dispatch_outage_detection(detector, now=NOW) == 1
+        scan = OutageDetectionScan.objects.get(plant=plant)
+        assert dispatch_outage_shadow(shadow, now=NOW) == 1
+        detector.send(scan.pk)
+        shadow.send(sample.pk)
+        broker.join(queue, timeout=10000)
+        joined = Thread(target=worker.join, daemon=True)
+        joined.start()
+        joined.join(timeout=10)
+        assert not joined.is_alive(), "RabbitMQ outage worker did not finish within ten seconds."
+    finally:
+        worker.stop(timeout=10000)
+        broker.close()
+
+    scan.refresh_from_db()
+    sample.refresh_from_db()
+    assert scan.evaluated_at == NOW
+    assert scan.claimed_until is None
+    assert scan.data_status == DetectionDataStatus.MISSING_PRODUCTION
+    assert not OutageCandidate.objects.filter(plant=plant).exists()
+    assert sample.evaluated_at == NOW
+    assert sample.attempts == 1
+    assert sample.result is not None
+    assert sample.result["summary"]["status"] == "no_paired_hours"

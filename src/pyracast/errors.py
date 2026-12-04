@@ -69,6 +69,8 @@ class ErrorCode(models.TextChoices):
     LOCATION_CHANGE_ALREADY_PENDING = "location_change_already_pending"
     LOCATION_CHANGE_ALREADY_REVIEWED = "location_change_already_reviewed"
     INCIDENT_REVISION_CHANGED = "incident_revision_changed"
+    OUTAGE_CANDIDATE_CHANGED = "outage_candidate_changed"
+    OUTAGE_CANDIDATE_UNRELATED = "outage_candidate_unrelated"
     IDEMPOTENCY_KEY_REUSED = "idempotency_key_reused"
     PENDING_REQUEST_LIMIT = "pending_request_limit"
     PRODUCTION_REVISION_CHANGED = "production_revision_changed"
@@ -206,6 +208,12 @@ MESSAGES: Mapping[ErrorCode, StrPromise] = {
     ),
     ErrorCode.INCIDENT_REVISION_CHANGED: _(
         "The outage changed in the meantime. Check its current values and save again."
+    ),
+    ErrorCode.OUTAGE_CANDIDATE_CHANGED: _(
+        "The potential outage changed. Review its current evidence and try again."
+    ),
+    ErrorCode.OUTAGE_CANDIDATE_UNRELATED: _(
+        "Choose an outage period that overlaps the potential outage's observed evidence."
     ),
     ErrorCode.IDEMPOTENCY_KEY_REUSED: UNEXPECTED,
     ErrorCode.PENDING_REQUEST_LIMIT: _(

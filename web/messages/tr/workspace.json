@@ -295,6 +295,85 @@
         "status": "Durum",
         "cancelledOutages": "{count, plural, one {# hatalı kayıt} other {# hatalı kayıt}}"
     },
+    "OutageCandidates": {
+        "heading": "Olası kesintiler",
+        "loading": "Olası kesintiler kontrol ediliyor…",
+        "review": "İncele",
+        "reviewCandidate": "Olası kesintiyi incele",
+        "kinds": {
+            "short_stop": "Olası kısa süreli duruş",
+            "persistent_derating": "Olası uzun süreli üretim düşüşü"
+        },
+        "priorities": {
+            "red": "Yüksek öncelik",
+            "yellow": "Orta öncelik"
+        },
+        "states": {
+            "ongoing": "Hâlâ gözleniyor",
+            "recovered": "Üretim toparlandı",
+            "stale": "Veriler güncel değil"
+        },
+        "recheckRequired": "Geçmiş veriler yeniden incelenmeli",
+        "provisional": "Geçici üretim verisi",
+        "start": "Tahmini başlangıç",
+        "end": "Tahmini bitiş",
+        "endUnknown": "Bitiş belirlenemedi",
+        "actual": "Ölçülen enerji",
+        "expected": "Beklenen enerji",
+        "evidence": "Dayanak veriler",
+        "lastObservation": "Son gözlem zamanı",
+        "comparisonCoverage": "{hours} saat karşılaştırıldı · {start} – {end}",
+        "expectedLow": "Alt tahmin",
+        "productionSource": "Üretim verisinin kaynağı",
+        "referenceSource": "Beklenen enerjinin kaynağı",
+        "sourceUnavailable": "Veri yok",
+        "lastEvaluation": "Son değerlendirme",
+        "sources": {
+            "manual": "Girilen ölçümler",
+            "settlement_injection": "Uzlaştırma ölçümleri",
+            "realtime_generation": "Gerçek zamanlı üretim",
+            "solcast_estimated_actuals": "Solcast gerçekleşen üretim tahmini",
+            "dwd_mtg_open_meteo": "DWD/MTG/Open-Meteo tahmini"
+        },
+        "dataStatus": {
+            "pending": "Otomatik kesinti tespiti için ilk değerlendirme bekleniyor.",
+            "missing_reference": "Otomatik kesinti tespiti için beklenen üretim tahmini gerekiyor.",
+            "missing_production": "Otomatik kesinti tespiti için yakın tarihli üretim ölçümü gerekiyor.",
+            "missing_weather": "Otomatik kesinti tespiti için yakın tarihli kar ve don verileri gerekiyor.",
+            "insufficient_support": "Kesinti kontrolü için karşılaştırılabilir veri aralığı yetersiz.",
+            "unsupported_configuration": "Otomatik kesinti tespiti için uyumlu tesis teknik bilgileri gerekiyor."
+        },
+        "lastUsable": "Kullanılabilir en son veri {time} tarihine ait.",
+        "comparisonHelp": "Enerji toplamları karşılaştırılabilir aralıklara aittir. Kesinti kaydetmeden önce ölçümleri beklenen üretimle karşılaştırın.",
+        "actions": {
+            "confirm": "Kesinti olarak onayla",
+            "link": "Mevcut kesintiye bağla",
+            "reject": "Adayı reddet"
+        },
+        "submit": {
+            "confirm": "Kesintiyi kaydet",
+            "link": "Kesintiyi bağla",
+            "reject": "Adayı reddet"
+        },
+        "decisions": {
+            "confirmed": "Aday, kesinti olarak kaydedildi.",
+            "linked": "Aday mevcut kesintiye bağlandı.",
+            "rejected": "Kesinti adayı reddedildi."
+        },
+        "updatedEvidence": "İnceleme sırasında veriler değişti. Göndermeden önce güncel verileri kontrol edin. Girdikleriniz korundu.",
+        "acceptEvidence": "Güncel verilerle devam et",
+        "permissionChanged": "Bu adayı çalışma alanı yöneticisi inceleyebilir.",
+        "candidateUnavailable": "Bu adaya şu anda erişilemiyor.",
+        "noMatchingOutages": "Gözlem aralığıyla çakışan kesinti kaydı bulunamadı.",
+        "outagesUnavailable": "Kesinti kayıtlarına şu anda erişilemiyor.",
+        "confirmHelp": "Kaydetmeden önce gerçek başlangıcı, bitişi, nedeni ve kapasiteyi kontrol edin. Kesinti sürüyorsa bitişi boş bırakın.",
+        "rejectHelp": "Veriler bir kesintiyi desteklemiyorsa bu adayı reddedin.",
+        "recordedOutage": "Mevcut kesinti",
+        "chooseOutage": "Bir kesinti kaydı seçin",
+        "outageOption": "{title} · {time}",
+        "reasonOptional": "Gerekçe (isteğe bağlı)",
+        "backToChoices": "Karar seçeneklerine dön"
+    },
     "RecycleBin": {
         "deletePlant": "Santrali sil",
         "deletePlantConfirmation": "Santrali sil",

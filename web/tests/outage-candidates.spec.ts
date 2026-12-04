@@ -1,0 +1,463 @@
+import { expect, test, type Page } from "./support/test";
+import { accessibilityViolations } from "./support/accessibility";
+import { errorBody } from "./support/errors";
+import {
+    activeOutage,
+    focusWindow,
+    now,
+    openPlant,
+    serveOutages,
+    signIn,
+} from "./support/plant-screens";
+import { answer, paged } from "./support/workspace";
+import type { components } from "../src/lib/schema";
+
+type Schemas = components["schemas"];
+type Candidate = Schemas["OutageCandidate"];
+
+const recovered: Candidate = {
+    id: 1,
+    revision: 1,
+    kind: "short_stop",
+    status: "recovered",
+    review_status: "pending",
+    priority: "yellow",
+    starts_at: "2026-11-09T08:00:00Z",
+    ends_at: "2026-11-09T10:00:00Z",
+    observed_through: "2026-11-09T10:00:00Z",
+    comparison_start: "2026-11-09T08:00:00Z",
+    comparison_end: "2026-11-09T10:00:00Z",
+    actual_mwh: 0.12,
+    expected_mwh: 2.2,
+    expected_lower_mwh: 1.8,
+    severity: 0.945,
+    evidence_start: "2026-11-09T07:00:00Z",
+    evidence_end: "2026-11-09T11:00:00Z",
+    evaluated_at: "2026-11-10T11:00:00Z",
+    algorithm_version: "outage-v1",
+    recheck_requested_at: null,
+    reference_source: "solcast_estimated_actuals",
+    meter_sources: ["settlement_injection"],
+    compared_hours: 2,
+    incident_id: null,
+    reviewed_at: null,
+    decision_reason: "",
+};
+
+const sustained: Candidate = {
+    ...recovered,
+    id: 2,
+    kind: "persistent_derating",
+    status: "ongoing",
+    priority: "red",
+    starts_at: "2026-07-13T07:00:00Z",
+    ends_at: null,
+    observed_through: "2026-11-09T12:00:00Z",
+    comparison_start: "2026-11-02T07:00:00Z",
+    comparison_end: "2026-11-09T12:00:00Z",
+    evidence_start: "2026-07-13T07:00:00Z",
+    evidence_end: "2026-11-09T12:00:00Z",
+    actual_mwh: 22.57,
+    expected_mwh: 38.18,
+    expected_lower_mwh: 34.4,
+    compared_hours: 28,
+    meter_sources: ["manual", "realtime_generation"],
+};
+
+function candidatePage(
+    rows: Candidate[],
+    data_status: Schemas["OutageCandidatePage"]["data_status"] = "available",
+) {
+    return answer("OutageCandidatePage", {
+        ...paged(rows),
+        data_status,
+        evaluated_at: recovered.evaluated_at,
+        last_usable_at:
+            data_status === "missing_production"
+                ? null
+                : recovered.observed_through,
+        processed_through: "2026-11-09",
+    });
+}
+
+async function serveCandidates(
+    page: Page,
+    read: () => ReturnType<typeof candidatePage>,
+) {
+    await page.route("**/plants/21/outage-candidates/", (route) =>
+        route.fulfill({ json: read() }),
+    );
+}
+
+const article = (page: Page, name = "Possible short stop") =>
+    page.getByRole("article", { name });
+
+test("possible outages pause automatic refreshes during a review and keep manual Retry", async ({
+    page,
+}) => {
+    await page.clock.install({ time: now });
+    await signIn(page);
+    await serveOutages(page, []);
+    let reads = 0;
+    let unavailable = false;
+    await page.route("**/plants/21/outage-candidates/", (route) => {
+        reads++;
+        return unavailable
+            ? route.abort("internetdisconnected")
+            : route.fulfill({ json: candidatePage([recovered]) });
+    });
+    await openPlant(page, "Outages");
+    const candidate = article(page);
+    const refreshError = page
+        .getByRole("region", { name: "Possible outages" })
+        .getByRole("alert")
+        .filter({ hasText: "Could not refresh" });
+    await expect(candidate).toBeVisible();
+
+    function visibility(value: "hidden" | "visible") {
+        return page.evaluate((visibilityState) => {
+            Object.defineProperty(document, "visibilityState", {
+                configurable: true,
+                value: visibilityState,
+            });
+            document.dispatchEvent(
+                new Event("visibilitychange", { bubbles: true }),
+            );
+        }, value);
+    }
+
+    const first = reads;
+    await visibility("hidden");
+    await page.clock.runFor(125_000);
+    expect(reads).toBe(first);
+    await visibility("visible");
+    await expect.poll(() => reads).toBeGreaterThan(first);
+
+    const review = candidate.getByRole("button", {
+        name: "Review",
+        exact: true,
+    });
+    await review.click();
+    const duringReview = reads;
+    await page.clock.runFor(125_000);
+    await focusWindow(page);
+    await page.clock.runFor(100);
+    expect(reads).toBe(duringReview);
+    await candidate.getByRole("button", { name: "Close", exact: true }).click();
+
+    unavailable = true;
+    await page.clock.runFor(125_000);
+    await expect(refreshError).toContainText("Pyracast could not be reached.");
+    await review.click();
+    unavailable = false;
+    await refreshError.getByRole("button", { name: "Try again" }).click();
+    await expect(refreshError).toHaveCount(0);
+    await expect(
+        candidate.getByRole("heading", { name: "Review possible outage" }),
+    ).toBeVisible();
+});
+
+test("an administrator checks evidence and records an edited, open outage", async ({
+    page,
+}) => {
+    await signIn(page);
+    await page.clock.setFixedTime(now);
+    const outages: Schemas["IncidentListOutput"][] = [];
+    await serveOutages(page, outages);
+    let rows = [
+        { ...sustained, recheck_requested_at: now.toISOString() },
+        recovered,
+    ];
+    await serveCandidates(page, () => candidatePage(rows));
+    await page.route(
+        "**/plants/21/outage-candidates/2/confirm/",
+        async (route) => {
+            expect(route.request().headers()["x-csrftoken"]).toBe(
+                "signed-token",
+            );
+            const values = route
+                .request()
+                .postDataJSON() as Schemas["OutageCandidateConfirm"];
+            expect(values).toEqual({
+                expected_revision: 1,
+                kind: "grid",
+                title: "Reduced grid export",
+                notes: "",
+                starts_at: "2026-07-14T06:00:00.000Z",
+                ends_at: null,
+                available_dc_mw: null,
+                available_inverter_mw: null,
+                available_export_mw: 1.5,
+            });
+            outages.push({
+                ...activeOutage,
+                kind: values.kind,
+                title: values.title,
+                starts_at: values.starts_at,
+                available_dc_mw: null,
+                available_inverter_mw: null,
+                available_export_mw: 1.5,
+            });
+            const saved = {
+                ...sustained,
+                revision: 2,
+                review_status: "confirmed",
+                incident_id: activeOutage.id,
+                reviewed_at: now.toISOString(),
+            } as const;
+            rows = [saved, recovered];
+            await route.fulfill({ json: answer("OutageCandidate", saved) });
+        },
+    );
+    await openPlant(page, "Outages");
+
+    const candidate = article(page, "Possible sustained underproduction");
+    await expect(candidate.getByText("End undetermined")).toBeVisible();
+    await expect(candidate.getByText("High priority")).toBeVisible();
+    await expect(candidate.getByText("Provisional production")).toBeVisible();
+    await expect(
+        candidate.getByText("Historical evidence needs rechecking"),
+    ).toBeVisible();
+    await expect(candidate.getByText("22.57 MWh")).toBeVisible();
+    await expect(candidate.getByText("38.18 MWh")).toBeVisible();
+    const energyWindow = candidate.getByText(/28 compared hours/);
+    await expect(energyWindow).toBeVisible();
+    await expect(energyWindow).toContainText(/2 Nov.*9 Nov/);
+    await candidate.getByText("Evidence", { exact: true }).click();
+    await expect(
+        candidate.getByText("Real-time generation", { exact: false }),
+    ).toBeVisible();
+    await candidate
+        .getByRole("button", { name: "Review", exact: true })
+        .click();
+    await expect(
+        candidate.getByRole("heading", { name: "Review possible outage" }),
+    ).toBeFocused();
+    await expect(
+        page.getByRole("button", { name: "Report outage" }),
+    ).toBeDisabled();
+    await candidate.getByRole("button", { name: "Confirm as outage" }).click();
+    const form = candidate.getByRole("region", { name: "Confirm as outage" });
+    await expect(form.getByLabel("Type")).toHaveValue("");
+    await expect(form.getByLabel("End (optional)")).toHaveValue("");
+    await expect(form.getByLabel("Effect")).toHaveValue("unknown");
+    await form.getByLabel("Type").selectOption("grid");
+    await form.getByLabel("Title").fill("Reduced grid export");
+    await form.getByLabel("Start", { exact: true }).fill("2026-07-14T09:00");
+    await form.getByLabel("Effect").selectOption("reduced");
+    await form.getByLabel("Power that can still be exported (MW)").fill("1.5");
+    expect(await accessibilityViolations(page, ".outage-candidates")).toEqual(
+        [],
+    );
+    await form.getByRole("button", { name: "Record outage" }).click();
+    await expect(
+        page.getByText("Outage recorded from candidate."),
+    ).toBeFocused();
+    await expect(candidate).toHaveCount(0);
+    await expect(
+        page.getByRole("heading", { name: "Reduced grid export" }),
+    ).toBeVisible();
+});
+
+test("an administrator links only an overlapping recorded outage", async ({
+    page,
+}) => {
+    await signIn(page);
+    await page.clock.setFixedTime(now);
+    const atBoundary = {
+        ...activeOutage,
+        id: 52,
+        title: "Later outage",
+        starts_at: recovered.observed_through,
+    };
+    await serveOutages(page, [activeOutage, atBoundary]);
+    let row = recovered;
+    await serveCandidates(page, () => candidatePage([row]));
+    await page.route(
+        "**/plants/21/outage-candidates/1/link/",
+        async (route) => {
+            expect(route.request().postDataJSON()).toEqual({
+                expected_revision: 1,
+                incident_id: 51,
+            });
+            row = {
+                ...row,
+                revision: 2,
+                review_status: "linked",
+                incident_id: 51,
+                reviewed_at: now.toISOString(),
+            };
+            await route.fulfill({ json: answer("OutageCandidate", row) });
+        },
+    );
+    await openPlant(page, "Outages");
+    const candidate = article(page);
+    await candidate
+        .getByRole("button", { name: "Review", exact: true })
+        .click();
+    await candidate.getByRole("button", { name: "Close", exact: true }).click();
+    await expect(
+        candidate.getByRole("button", { name: "Review", exact: true }),
+    ).toBeFocused();
+    await candidate
+        .getByRole("button", { name: "Review", exact: true })
+        .click();
+    await candidate
+        .getByRole("button", { name: "Link to recorded outage" })
+        .click();
+    const picker = candidate.getByLabel("Recorded outage", { exact: true });
+    await expect(
+        picker.getByRole("option", { name: /Later outage/ }),
+    ).toHaveCount(0);
+    await picker.selectOption("51");
+    await candidate
+        .getByRole("button", { name: "Link outage", exact: true })
+        .click();
+    await expect(
+        page.getByText("Candidate linked to recorded outage."),
+    ).toBeFocused();
+    await expect(
+        page.getByRole("heading", { name: activeOutage.title }),
+    ).toBeVisible();
+});
+
+test("a stale decision requires reviewing the current candidate before resubmitting", async ({
+    page,
+}) => {
+    await signIn(page);
+    await page.clock.setFixedTime(now);
+    await serveOutages(page, []);
+    let row = recovered;
+    await serveCandidates(page, () => candidatePage([row]));
+    let allowAnswer: () => void = () => {};
+    const waitForAnswer = new Promise<void>((resolve) => {
+        allowAnswer = resolve;
+    });
+    await page.route(
+        "**/plants/21/outage-candidates/1/reject/",
+        async (route) => {
+            const body = route
+                .request()
+                .postDataJSON() as Schemas["OutageCandidateReject"];
+            expect(body.reason).toBe("Checked meter logs");
+            if (row.revision === 1) {
+                expect(body.expected_revision).toBe(1);
+                await waitForAnswer;
+                row = { ...row, revision: 2, priority: "red", status: "stale" };
+                await route.fulfill({
+                    status: 409,
+                    json: answer("OutageCandidateConflict", {
+                        ...errorBody(
+                            "outage_candidate_changed",
+                            "This candidate changed.",
+                        ),
+                        current: row,
+                    }),
+                });
+                return;
+            }
+            expect(body.expected_revision).toBe(2);
+            row = {
+                ...row,
+                revision: 3,
+                review_status: "rejected",
+                decision_reason: body.reason,
+                reviewed_at: now.toISOString(),
+            };
+            await route.fulfill({ json: answer("OutageCandidate", row) });
+        },
+    );
+    await openPlant(page, "Outages");
+    const candidate = article(page);
+    await candidate
+        .getByRole("button", { name: "Review", exact: true })
+        .click();
+    await candidate.getByRole("button", { name: "Reject candidate" }).click();
+    const form = candidate.getByRole("region", { name: "Reject candidate" });
+    const reason = form.getByLabel("Reason (optional)");
+    await reason.fill("Checked meter logs");
+    await form.getByRole("button", { name: "Reject candidate" }).click();
+    await expect(form.getByRole("button", { name: "Saving…" })).toBeDisabled();
+    await expect(form.getByRole("button", { name: "Close" })).toBeDisabled();
+    allowAnswer();
+    await expect(
+        candidate.getByText("Evidence out of date", { exact: true }),
+    ).toBeVisible();
+    await expect(
+        form.getByText(/The evidence changed while you were reviewing/),
+    ).toBeVisible();
+    await expect(
+        form.getByRole("button", { name: "Reject candidate" }),
+    ).toHaveCount(0);
+    await expect(reason).toHaveValue("Checked meter logs");
+    await form.getByRole("button", { name: "Use updated evidence" }).click();
+    await form.getByRole("button", { name: "Reject candidate" }).click();
+    await expect(page.getByText("Candidate rejected.")).toBeFocused();
+});
+
+test("a viewer reads Turkish candidate evidence on a narrow screen without decision controls", async ({
+    page,
+}) => {
+    await page.setViewportSize({ width: 375, height: 812 });
+    await signIn(page, { language: "tr", role: "viewer" });
+    await page.clock.setFixedTime(now);
+    await serveOutages(page, []);
+    await serveCandidates(page, () =>
+        candidatePage([sustained, recovered], "missing_production"),
+    );
+    await openPlant(page, "Kesintiler");
+    const panel = page.getByRole("region", { name: "Olası kesintiler" });
+    await expect(
+        panel.getByText(
+            "Otomatik kesinti tespiti için yakın tarihli üretim ölçümü gerekiyor.",
+        ),
+    ).toBeVisible();
+    const candidate = article(page, "Olası uzun süreli üretim düşüşü");
+    await expect(candidate.getByText("Yüksek öncelik")).toBeVisible();
+    await expect(candidate.getByText("Geçici üretim verisi")).toBeVisible();
+    await expect(candidate.getByText("Bitiş belirlenemedi")).toBeVisible();
+    await expect(candidate.getByText(/28 saat karşılaştırıldı/)).toBeVisible();
+    await candidate.getByText("Dayanak veriler", { exact: true }).click();
+    await expect(
+        candidate.getByText("Solcast gerçekleşen üretim tahmini"),
+    ).toBeVisible();
+    await expect(panel.getByRole("button", { name: "İncele" })).toHaveCount(0);
+    expect(
+        await page.evaluate(() => document.documentElement.scrollWidth),
+    ).toBe(375);
+    expect(await accessibilityViolations(page, ".outage-candidates")).toEqual(
+        [],
+    );
+});
+
+test("a failed candidate read can be retried and a healthy empty result leaves the ordinary ledger", async ({
+    page,
+}) => {
+    await signIn(page);
+    await page.clock.setFixedTime(now);
+    await serveOutages(page, []);
+    let reads = 0;
+    await page.route("**/plants/21/outage-candidates/", (route) => {
+        reads++;
+        return reads === 1
+            ? route.fulfill({
+                  status: 503,
+                  json: errorBody(
+                      "busy",
+                      "Outage detection is temporarily unavailable.",
+                  ),
+              })
+            : route.fulfill({ json: candidatePage([]) });
+    });
+    await openPlant(page, "Outages");
+    const panel = page.getByRole("region", { name: "Possible outages" });
+    await expect(
+        panel.getByText("Outage detection is temporarily unavailable."),
+    ).toBeVisible();
+    await panel.getByRole("button", { name: "Try again" }).click();
+    await expect(panel).toHaveCount(0);
+    await expect(
+        page.getByRole("button", { name: "Report outage" }),
+    ).toBeEnabled();
+    await expect(page.getByText("No outages recorded.")).toBeVisible();
+});

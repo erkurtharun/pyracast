@@ -20,7 +20,7 @@ from pyracast.irradiance import local_day_bounds
 from pyracast.openmeteo.access import Mode
 from pyracast.openmeteo.series import Point
 from pyracast.plants.measurements import select_plant_meter
-from pyracast.plants.models import PlantMethodFacts
+from pyracast.plants.models import MethodIssue, PlantMethodFacts
 
 from .assemble import (
     StoredWeather,
@@ -191,3 +191,30 @@ def prepare(
     if meter_known_by is not None:
         manifest["meter_known_by"] = meter_known_by.isoformat()
     return Prepared(inputs, manifest, runs, elevations, dropped)
+
+
+def prepare_recorded_issue(row: MethodIssue) -> Prepared:
+    stored = row.inputs
+    facts = plant_facts_from_recorded_site(stored["site"], row.facts)
+    return prepare(
+        WeatherSite(facts, row.facts, row.reference_at, Mode(row.mode)),
+        datetime.fromisoformat(stored["as_of"]),
+        {},
+        snapshot_ids=stored["meter_snapshot_ids"],
+        weather_ids=stored["weather_ids"],
+        target_days=(
+            tuple(date.fromisoformat(day) for day in stored["target_days"])
+            if "target_days" in stored
+            else None
+        ),
+        meter_known_by=(
+            datetime.fromisoformat(stored["meter_known_by"]) if "meter_known_by" in stored else None
+        ),
+    )
+
+
+def recorded_inputs_match(row: MethodIssue, replay: Prepared) -> bool:
+    return (
+        all(replay.manifest[key] == row.inputs[key] for key in ("history_sha256", "meter_sha256"))
+        and replay.target_runs[row.target_date.isoformat()] == row.inputs["target_runs"]
+    )
