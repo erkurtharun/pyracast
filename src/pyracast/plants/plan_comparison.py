@@ -456,13 +456,10 @@ def plan_comparison(
     live = {
         plan.target_date: plan.live_issue_id for plan in plans if plan.live_issue_id is not None
     }
-    match mode:
-        case "live":
-            selected_ids = live
-        case "historical":
-            selected_ids = historical
-        case "automatic":
-            selected_ids = historical | live
+    if mode == "automatic":
+        selected_ids = historical | live
+    else:
+        selected_ids = live if mode == "live" else historical
     issues = comparison_issues_by_id(plant.pk, set(selected_ids.values()))
     production_by_day = {day.date: day for day in production.days}
     reports = {}
