@@ -1,25 +1,36 @@
 """The console data boundary is a release condition."""
 
 import re
+from decimal import Decimal
 from html import escape
 from urllib.parse import unquote_plus
 
 import pytest
 from django.contrib.admin import SimpleListFilter
+from django.contrib.auth.models import User
 from django.contrib.contenttypes.models import ContentType
 from django.db import connection
 from django.db.models import Model
+from django.test import Client
 from django.test.utils import CaptureQueriesContext
 from django.urls import URLPattern, reverse
 
 from pyracast.accounts.models import (
+    Membership,
     OutboundMail,
     Tenant,
     WorkspaceAdminChange,
     WorkspaceMemberRemoval,
+    WorkspaceRole,
 )
 from pyracast.connections.models import SiteBinding
 from pyracast.forecasts.models import CollectionJob, DispatcherStatus, RequestAttempt
+from pyracast.metering.models import (
+    OfficialScheduleHour,
+    OfficialScheduleMapping,
+    OfficialScheduleSnapshot,
+    OfficialScheduleUnit,
+)
 from pyracast.notifications.models import (
     NotificationDelivery,
     NotificationDeliveryError,
@@ -104,6 +115,7 @@ PAGES = (
     ("workspace_plant", ("region_id",), 200),
     ("workspace_plant_details", ("region_id",), 200),
     ("workspace_historical_import", ("region_id",), 200),
+    ("workspace_official_schedules", ("region_id",), 200),
     ("workspace_retrospective", ("region_id",), 200),
     ("workspace_retrospective_progress", ("region_id",), 200),
     ("workspace_retrospective_preview", ("region_id",), 200),
@@ -242,6 +254,56 @@ def test_the_console_keeps_customer_values_out_of_pages_and_records(
     assert not leaks, "\n".join(leaks)
     detail = client.get(record_url(NotificationDelivery, "change", console_records.delivery.pk))
     assert '<div class="readonly">1</div>' in detail.content.decode()
+
+
+def test_first_kgup_console_keeps_provider_values_scoped_to_the_selected_plant(
+    console_records: ConsoleRecords,
+) -> None:
+    system = console_records.system
+    other_tenant = Tenant.objects.create(name="Unrelated workspace")
+    other_member = User.objects.create_user(username="unrelated-member")
+    Membership.objects.create(user=other_member, tenant=other_tenant, role=WorkspaceRole.ADMIN)
+    other_region = submit_region(
+        other_member,
+        other_tenant.pk,
+        name="Unrelated region",
+        latitude=41,
+        longitude=30,
+        timezone="Europe/Istanbul",
+    )
+    other_plant = Plant.objects.create(region=other_region, name=other_region.name)
+    for plant, name, eic in (
+        (console_records.plant, "Selected market unit", "40W0000000000001"),
+        (other_plant, "Unrelated market unit", "40W0000000000002"),
+    ):
+        mapping = OfficialScheduleMapping.objects.create(plant=plant, starts_on=NOW.date())
+        OfficialScheduleUnit.objects.create(
+            mapping=mapping, organization_id=42, uevcb_id=51, uevcb_eic=eic, name=name
+        )
+        snapshot = OfficialScheduleSnapshot.objects.create(
+            mapping=mapping, target_date=NOW.date(), retrieved_at=NOW, content_sha256="0" * 64
+        )
+        OfficialScheduleHour.objects.create(
+            snapshot=snapshot, interval_start=NOW, planned_mwh=Decimal(str(MARKER_METER))
+        )
+
+    url = reverse("admin:workspace_official_schedules", args=(system.region.pk,))
+    client, _ = verified_admin()
+    response = client.get(url)
+    assert response.status_code == 200
+    html = response.content.decode()
+    assert "Selected market unit" in html
+    assert "40W0000000000001" in html
+    assert "Unrelated market unit" not in html
+    assert "40W0000000000002" not in html
+    assert not leaked_markers(html)
+
+    outsider = Client()
+    outsider.force_login(other_member)
+    denied = outsider.get(url)
+    assert denied.status_code == 302
+    assert denied.headers["Location"].startswith(reverse("admin:login") + "?")
+    assert b"Selected market unit" not in denied.content
 
 
 @pytest.mark.parametrize(

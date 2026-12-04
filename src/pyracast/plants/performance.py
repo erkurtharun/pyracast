@@ -28,8 +28,14 @@ from pyracast.plants.issued_forecasts import (
     retrospective_options,
 )
 from pyracast.plants.method_outlook import Issue, past_method_issue, retrospective_value
-from pyracast.plants.models import MethodIssue, MethodIssueOrigin, Plant
-from pyracast.plants.plan_comparison import PlanMode, PlanReplayVerifier, plan_comparison
+from pyracast.plants.models import MethodIssue, MethodIssueOrigin, Plant, PlantConfiguration
+from pyracast.plants.plan_comparison import (
+    PlanMode,
+    PlanReplayVerifier,
+    PlanSource,
+    plan_comparison,
+)
+from pyracast.plants.plan_source import OfficialPlanRead
 from pyracast.plants.production import (
     NativeProductionDay,
     native_production_days,
@@ -57,44 +63,59 @@ def plant_production_comparison(
     plant_id: int,
     *,
     verify_plan_replays: PlanReplayVerifier,
+    official_plan_read: OfficialPlanRead | None = None,
     start_date: date | None = None,
     end_date: date | None = None,
     forecast_time: time | None = None,
     plan_mode: PlanMode = "live",
+    plan_source: PlanSource | None = None,
 ) -> dict[str, Any]:
     with read_snapshot():
         tenant_membership(actor, tenant_id)
         region = Region.objects.active().get(pk=region_id, tenant_id=tenant_id)
-        plant = Plant.objects.get(pk=plant_id, region=region)
+        plants = Plant.objects.select_related("current_configuration__binding__provider_account")
+        plant = plants.get(pk=plant_id, region=region)
         plant.region = region
         return production_comparison(
             plant,
+            configuration=plant.current_configuration,
             verify_plan_replays=verify_plan_replays,
+            official_plan_read=official_plan_read,
             start_date=start_date,
             end_date=end_date,
             forecast_time=forecast_time,
             plan_mode=plan_mode,
+            plan_source=plan_source,
         )
 
 
 def production_comparison(
     plant: Plant,
     *,
+    configuration: PlantConfiguration | None = None,
     verify_plan_replays: PlanReplayVerifier,
+    official_plan_read: OfficialPlanRead | None = None,
     start_date: date | None = None,
     end_date: date | None = None,
     forecast_time: time | None = None,
     plan_mode: PlanMode = "live",
+    plan_source: PlanSource | None = None,
 ) -> dict[str, Any]:
     now = timezone.now()
     today = plant_today(plant, now)
     first, last = _validated_range(start_date, end_date, today)
     with stored_data("plant", plant.pk, first, "production"):
-        production = native_production_days(plant, first, last, now)
+        production = native_production_days(plant, first, last, now, configuration=configuration)
     dates = tuple(row.date for row in production.days)
     figures, times = _forecast_figures(plant, dates, now, today, forecast_time)
     plan_summary, plan_days = plan_comparison(
-        plant, production, now, plan_mode, verify_plan_replays
+        plant,
+        production,
+        now,
+        plan_mode,
+        verify_plan_replays,
+        source=plan_source,
+        official_read=official_plan_read,
     )
     days = [
         _day(plant.pk, row, figures[row.date]) | {"plan_comparison": plan_days.get(row.date)}

@@ -6,6 +6,9 @@
 {% block heading %}{{ title }}{% endblock %}
 {% block lead %}<p class="lead"><a href="{% url 'admin:workspace_tenant' region.tenant_id %}">{{ region.tenant.name }}</a> · {{ region.plant_name }}{% if region.plant_name != region.name %} · {{ region.name }}{% endif %}</p>{% endblock %}
 {% block content %}
+  {% if region.timezone == "Europe/Istanbul" and region.status == "approved" %}
+    <p><a class="text-link" href="{% url 'admin:workspace_official_schedules' region.pk %}">{% translate "Official first KGÜP" %}</a></p>
+  {% endif %}
   {% translate "Progress is updating again." as recovered %}
   <p class="visually-hidden" role="status" data-retrospective-announcement data-recovered="{{ recovered }}"></p>
   <div class="retrospective" data-retrospective-content>

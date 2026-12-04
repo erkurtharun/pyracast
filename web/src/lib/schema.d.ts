@@ -849,6 +849,13 @@ export interface components {
             | "provider_secret_rotated"
             | "provider_cooldown_cleared";
         /**
+         * @description * `available` - available
+         *     * `missing_mapping` - missing_mapping
+         *     * `missing_plan` - missing_plan
+         * @enum {string}
+         */
+        AvailabilityEnum: "available" | "missing_mapping" | "missing_plan";
+        /**
          * @description * `manual` - Manual
          *     * `realtime_generation` - Real-time generation
          *     * `settlement_injection` - Settlement injection
@@ -2281,12 +2288,21 @@ export interface components {
             days: components["schemas"]["PerformanceDay"][];
         };
         PlanComparisonDayOutput: {
-            source: components["schemas"]["ProductionPlanSourceEnum"];
+            source: components["schemas"]["SourceEnum"];
             source_version: string;
-            measurement_basis: components["schemas"]["MeasurementBasisEnum"];
+            measurement_basis:
+                | (
+                      | components["schemas"]["MeasurementBasisEnum"]
+                      | components["schemas"]["NullEnum"]
+                  )
+                | null;
             measurement_basis_matches: boolean;
             /** Format: date-time */
-            decision_at: string;
+            decision_at: string | null;
+            /** Format: date-time */
+            comparison_cutoff_at: string;
+            /** Format: date-time */
+            retrieved_at: string | null;
             /** Format: date-time */
             forecast_slot_at: string | null;
             /** Format: date-time */
@@ -2325,6 +2341,8 @@ export interface components {
         };
         PlanComparisonOutput: {
             mode: components["schemas"]["PlanComparisonOutputModeEnum"];
+            source: components["schemas"]["SourceEnum"];
+            availability: components["schemas"]["AvailabilityEnum"];
             live_forecast_days: number;
             historical_forecast_days: number;
             historical_assumed_days: number;
@@ -3188,6 +3206,12 @@ export interface components {
          * @enum {string}
          */
         SnapshotSourceKindEnum: "forecast" | "estimated_actuals";
+        /**
+         * @description * `epias_first_kgup` - epias_first_kgup
+         *     * `company` - company
+         * @enum {string}
+         */
+        SourceEnum: "epias_first_kgup" | "company";
         /**
          * @description * `collection_overdue` - Collection Overdue
          * @enum {string}
@@ -5998,6 +6022,11 @@ export interface operations {
                  *     * `historical` - historical
                  */
                 plan_mode?: "live" | "historical";
+                /**
+                 * @description * `epias_first_kgup` - epias_first_kgup
+                 *     * `company` - company
+                 */
+                plan_source?: "epias_first_kgup" | "company";
                 start_date?: string;
             };
             header?: never;
@@ -6084,6 +6113,11 @@ export interface operations {
                  *     * `historical` - historical
                  */
                 plan_mode?: "live" | "historical";
+                /**
+                 * @description * `epias_first_kgup` - epias_first_kgup
+                 *     * `company` - company
+                 */
+                plan_source?: "epias_first_kgup" | "company";
                 start_date?: string;
             };
             header?: never;

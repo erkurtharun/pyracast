@@ -24,6 +24,7 @@ export function PlantPlanComparison({
     const format = useFormat();
     const id = useId();
     const summary = data.plan_comparison;
+    const official = summary.source === "epias_first_kgup";
     const delta = summary.absolute_error_reduction_mwh;
     const historical = summary.mode === "historical";
     const days = data.days
@@ -33,6 +34,8 @@ export function PlantPlanComparison({
                 : [],
         )
         .toReversed();
+    const basisUnverified =
+        official && summary.incompatible_plan_days === days.length;
 
     const size = Math.abs(delta ?? 0);
     const amount =
@@ -63,23 +66,30 @@ export function PlantPlanComparison({
                     </Select>
                 )}
             </div>
-            <p className="plan-verdict">
-                {delta == null
-                    ? t(
-                          historical
-                              ? "plan_no_historical_match"
-                              : "plan_no_live_match",
-                      )
-                    : t("plan_verdict", {
-                          direction:
-                              delta > 0
-                                  ? "lower"
-                                  : delta < 0
-                                    ? "higher"
-                                    : "equal",
-                          amount,
-                      })}
-            </p>
+            {!basisUnverified && (
+                <p className="plan-verdict">
+                    {delta == null
+                        ? t(
+                              historical
+                                  ? "plan_no_historical_match"
+                                  : official
+                                    ? "official_plan_no_live_match"
+                                    : "plan_no_live_match",
+                          )
+                        : t("plan_verdict", {
+                              direction:
+                                  delta > 0
+                                      ? "lower"
+                                      : delta < 0
+                                        ? "higher"
+                                        : "equal",
+                              amount,
+                          })}
+                </p>
+            )}
+            {official && (
+                <p className="fine">{t("official_plan_cutoff_help")}</p>
+            )}
             <p className="fine">
                 {t("plan_coverage", {
                     matched: summary.matched_hours,
@@ -92,17 +102,30 @@ export function PlantPlanComparison({
             </p>
             {summary.incompatible_plan_days > 0 && (
                 <p className="fine">
-                    {t("plan_meter_mismatch", {
-                        count: summary.incompatible_plan_days,
-                    })}
+                    {t(
+                        official
+                            ? "official_plan_meter_mismatch"
+                            : "plan_meter_mismatch",
+                        {
+                            count: summary.incompatible_plan_days,
+                        },
+                    )}
                 </p>
             )}
             {delta != null && (
                 <>
-                    <PlanCosts scenario={summary.financial_scenario} />
+                    {!official && (
+                        <PlanCosts scenario={summary.financial_scenario} />
+                    )}
                     <dl className="plan-errors">
                         <div>
-                            <dt>{t("plan_deviation")}</dt>
+                            <dt>
+                                {t(
+                                    official
+                                        ? "official_plan_deviation"
+                                        : "plan_deviation",
+                                )}
+                            </dt>
                             <dd>
                                 {format.rounded(
                                     summary.plan_absolute_error_mwh,
@@ -126,7 +149,7 @@ export function PlantPlanComparison({
             )}
             <PlanHours
                 options={days}
-                timezone={data.timezone}
+                timezone={official ? "Europe/Istanbul" : data.timezone}
                 historical={historical}
                 assumedDays={summary.historical_assumed_days}
             />
@@ -220,14 +243,24 @@ function PlanHours({
                 </div>
             )}
             <p className="fine">
-                {t("plan_decision", {
-                    time: format.time(plan.decision_at, timezone),
-                })}
+                {plan.source === "epias_first_kgup"
+                    ? t("official_plan_cutoff", {
+                          time: format.time(
+                              plan.comparison_cutoff_at,
+                              timezone,
+                          ),
+                      })
+                    : plan.decision_at &&
+                      t("plan_decision", {
+                          time: format.time(plan.decision_at, timezone),
+                      })}
                 {moment &&
                     ` · ${t(historical ? "plan_reference" : "plan_issued", { time: format.time(moment, timezone) })}`}
                 {historical &&
                     plan.forecast_calculated_at &&
                     ` · ${t("plan_calculated", { time: format.time(plan.forecast_calculated_at, timezone) })}`}
+                {plan.retrieved_at &&
+                    ` · ${t("official_plan_retrieved", { time: format.time(plan.retrieved_at, timezone) })}`}
             </p>
             {historical && plan.forecast_configuration_assumed && (
                 <p className="fine">{t("plan_assumed_day")}</p>
@@ -275,7 +308,13 @@ function PlanHourTable({
                     <tr>
                         <th scope="col">{interval("time_interval")}</th>
                         <th scope="col">{t("plan_actual")}</th>
-                        <th scope="col">{t("plan_column")}</th>
+                        <th scope="col">
+                            {t(
+                                plan.source === "epias_first_kgup"
+                                    ? "official_plan"
+                                    : "plan_column",
+                            )}
+                        </th>
                         <th scope="col">Pyracast</th>
                     </tr>
                 </thead>
@@ -310,18 +349,20 @@ function PlanHourTable({
                         </tr>
                     ))}
                 </tbody>
-                <tfoot>
-                    <tr>
-                        <th scope="row">
-                            {t("plan_matched_total", {
-                                count: plan.matched_hours,
-                            })}
-                        </th>
-                        {cell(plan.matched_actual_energy_mwh)}
-                        {cell(plan.matched_planned_energy_mwh)}
-                        {cell(plan.matched_forecast_energy_mwh)}
-                    </tr>
-                </tfoot>
+                {(plan.source === "company" || plan.matched_hours > 0) && (
+                    <tfoot>
+                        <tr>
+                            <th scope="row">
+                                {t("plan_matched_total", {
+                                    count: plan.matched_hours,
+                                })}
+                            </th>
+                            {cell(plan.matched_actual_energy_mwh)}
+                            {cell(plan.matched_planned_energy_mwh)}
+                            {cell(plan.matched_forecast_energy_mwh)}
+                        </tr>
+                    </tfoot>
+                )}
             </table>
         </ScrollRegion>
     );

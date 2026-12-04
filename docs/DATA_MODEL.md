@@ -20,7 +20,7 @@ no model and is not shown.
 
 ## Overview
 
-75 tables and 146 single-column foreign keys.
+82 tables and 156 single-column foreign keys.
 
 ```mermaid
 erDiagram
@@ -74,6 +74,13 @@ erDiagram
     metering_epiasconnection
     metering_epiasconnectionrevision
     metering_epiassnapshot
+    metering_officialschedulebasis
+    metering_officialschedulehour
+    metering_officialschedulejob
+    metering_officialschedulemapping
+    metering_officialschedulesnapshot
+    metering_officialscheduleunit
+    metering_schedulediscoveryjob
     hosted_weather_hostedrun
     method_forecasts_methodcheck
     method_forecasts_methodslotjob
@@ -212,6 +219,16 @@ erDiagram
     plants_plantconfiguration ||--o{ metering_epiassnapshot : "configuration_id"
     metering_epiasconnection ||--o{ metering_epiassnapshot : "connection_id"
     metering_epiascollectionjob ||--o{ metering_epiassnapshot : "job_id"
+    metering_officialschedulemapping ||--o{ metering_officialschedulebasis : "mapping_id"
+    auth_user ||--o{ metering_officialschedulebasis : "confirmed_by_id"
+    metering_officialschedulesnapshot ||--o{ metering_officialschedulehour : "snapshot_id"
+    metering_officialschedulemapping ||--o{ metering_officialschedulejob : "mapping_id"
+    metering_epiasconnectionrevision |o--o{ metering_officialschedulemapping : "connection_revision_id"
+    auth_user |o--o{ metering_officialschedulemapping : "configured_by_id"
+    plants_plant ||--o{ metering_officialschedulemapping : "plant_id"
+    metering_officialschedulemapping ||--o{ metering_officialschedulesnapshot : "mapping_id"
+    metering_officialschedulemapping ||--o{ metering_officialscheduleunit : "mapping_id"
+    metering_epiasconnectionrevision ||--o| metering_schedulediscoveryjob : "connection_revision_id"
     method_forecasts_methodslotjob ||--o{ method_forecasts_methodcheck : "job_id"
     plants_plant ||--o{ method_forecasts_methodslotjob : "plant_id"
     plants_plant ||--o{ method_forecasts_outageshadowsample : "plant_id"
@@ -1412,6 +1429,78 @@ erDiagram
         bigint job_id FK "references metering_epiascollectionjob.id"
         date target_date
     }
+    metering_officialschedulebasis {
+        bigint id PK
+        date starts_on
+        varchar_16 measurement_basis
+        timestamp_with_time_zone confirmed_at
+        bigint mapping_id FK "references metering_officialschedulemapping.id"
+        integer confirmed_by_id FK "references auth_user.id"
+    }
+    metering_officialschedulehour {
+        bigint id PK
+        timestamp_with_time_zone interval_start
+        numeric_15_6 planned_mwh
+        bigint snapshot_id FK "references metering_officialschedulesnapshot.id"
+    }
+    metering_officialschedulejob {
+        bigint id PK
+        date target_date
+        timestamp_with_time_zone available_at
+        timestamp_with_time_zone retry_until "nullable"
+        timestamp_with_time_zone dispatched_at "nullable"
+        timestamp_with_time_zone provider_pause_until "nullable"
+        timestamp_with_time_zone recheck_requested_at "nullable"
+        uuid lease_token "nullable"
+        timestamp_with_time_zone lease_expires_at "nullable"
+        varchar_20 status
+        varchar_40 last_error
+        smallint attempts
+        timestamp_with_time_zone created_at
+        bigint mapping_id FK "references metering_officialschedulemapping.id"
+    }
+    metering_officialschedulemapping {
+        bigint id PK
+        date starts_on
+        date ends_before "nullable"
+        varchar_16 measurement_basis "nullable"
+        timestamp_with_time_zone created_at
+        timestamp_with_time_zone revoked_at "nullable"
+        varchar_12 source
+        varchar_16 plant_eic "nullable"
+        bigint pms_plant_id "nullable"
+        bigint connection_revision_id FK "nullable; references metering_epiasconnectionrevision.id"
+        integer configured_by_id FK "nullable; references auth_user.id"
+        bigint plant_id FK "references plants_plant.id"
+    }
+    metering_officialschedulesnapshot {
+        bigint id PK
+        date target_date
+        timestamp_with_time_zone retrieved_at
+        varchar_64 content_sha256
+        jsonb unit_series
+        bigint mapping_id FK "references metering_officialschedulemapping.id"
+    }
+    metering_officialscheduleunit {
+        bigint id PK
+        bigint organization_id
+        bigint uevcb_id
+        varchar_16 uevcb_eic
+        varchar_300 name
+        bigint mapping_id FK "references metering_officialschedulemapping.id"
+    }
+    metering_schedulediscoveryjob {
+        bigint id PK
+        timestamp_with_time_zone available_at
+        timestamp_with_time_zone dispatched_at "nullable"
+        timestamp_with_time_zone provider_pause_until "nullable"
+        uuid lease_token "nullable"
+        timestamp_with_time_zone lease_expires_at "nullable"
+        varchar_20 status
+        varchar_24 last_error
+        smallint attempts
+        bigint connection_revision_id FK, UK "references metering_epiasconnectionrevision.id"
+    }
     plants_plantconfiguration ||--o{ metering_epiascollectionjob : "configuration_id"
     plants_plant ||--o{ metering_epiascollectionjob : "plant_id"
     metering_epiasconnection ||--o{ metering_epiascollectionjob : "connection_id"
@@ -1421,6 +1510,16 @@ erDiagram
     plants_plantconfiguration ||--o{ metering_epiassnapshot : "configuration_id"
     metering_epiasconnection ||--o{ metering_epiassnapshot : "connection_id"
     metering_epiascollectionjob ||--o{ metering_epiassnapshot : "job_id"
+    metering_officialschedulemapping ||--o{ metering_officialschedulebasis : "mapping_id"
+    auth_user ||--o{ metering_officialschedulebasis : "confirmed_by_id"
+    metering_officialschedulesnapshot ||--o{ metering_officialschedulehour : "snapshot_id"
+    metering_officialschedulemapping ||--o{ metering_officialschedulejob : "mapping_id"
+    metering_epiasconnectionrevision |o--o{ metering_officialschedulemapping : "connection_revision_id"
+    auth_user |o--o{ metering_officialschedulemapping : "configured_by_id"
+    plants_plant ||--o{ metering_officialschedulemapping : "plant_id"
+    metering_officialschedulemapping ||--o{ metering_officialschedulesnapshot : "mapping_id"
+    metering_officialschedulemapping ||--o{ metering_officialscheduleunit : "mapping_id"
+    metering_epiasconnectionrevision ||--o| metering_schedulediscoveryjob : "connection_revision_id"
 ```
 
 ### Constraints and indexes
@@ -1467,6 +1566,61 @@ erDiagram
 - `epiassnapshot_job_connection_configuration_fk`: `FOREIGN KEY (job_id, connection_id, configuration_id) REFERENCES metering_epiascollectionjob (id, connection_id, configuration_id) DEFERRABLE INITIALLY DEFERRED`
 - `epiassnapshot_source_kind_chk`: `CHECK ("source_kind" IN ('realtime_generation', 'settlement_injection'))`
 - column check (name generated by PostgreSQL): `CHECK ("attempt" >= 0)`
+
+#### `metering_officialschedulebasis`
+
+- `officialschedulebasis_date_idx`: `INDEX ("mapping_id", "starts_on" DESC, "confirmed_at" DESC)`
+- `officialschedulebasis_immutable`: `TRIGGER BEFORE UPDATE FOR EACH ROW EXECUTE FUNCTION refuse_officialschedulebasis_update()`
+- `officialschedulebasis_measurement_basis_chk`: `CHECK ("measurement_basis" IN ('net_export', 'ac_generation'))`
+
+#### `metering_officialschedulehour`
+
+- `officialschedulehour_immutable`: `TRIGGER BEFORE UPDATE FOR EACH ROW EXECUTE FUNCTION refuse_officialschedulehour_update()`
+- `officialschedulehour_interval_start_chk`: `CHECK (MOD(EXTRACT(EPOCH FROM "interval_start" AT TIME ZONE 'UTC'), 3600) = 0.0)`
+- `officialschedulehour_planned_mwh_chk`: `CHECK (("planned_mwh" >= 0 AND "planned_mwh" < 1E+9))`
+- `officialschedulehour_snapshot_start_uniq`: `UNIQUE ("snapshot_id", "interval_start")`
+
+#### `metering_officialschedulejob`
+
+- `officialschedulejob_due_idx`: `INDEX ("available_at", "id") WHERE "status" IN ('pending', 'running')`
+- `officialschedulejob_last_error_chk`: `CHECK ("last_error" IN ('', 'retry_window_expired', 'attempts_exhausted', 'epias_provider_failure', 'epias_credentials_missing', 'epias_credentials_rejected', 'unpublished_data', 'partial_data'))`
+- `officialschedulejob_lease_chk`: `CHECK ((("lease_expires_at" IS NOT NULL AND "lease_token" IS NOT NULL AND "status" IN ('running')) OR ("lease_expires_at" IS NULL AND "lease_token" IS NULL AND NOT ("status" IN ('running')))))`
+- `officialschedulejob_mapping_day_uniq`: `UNIQUE ("mapping_id", "target_date")`
+- `officialschedulejob_status_chk`: `CHECK ("status" IN ('pending', 'running', 'succeeded', 'failed', 'superseded', 'awaiting_publication'))`
+- column check (name generated by PostgreSQL): `CHECK ("attempts" >= 0)`
+
+#### `metering_officialschedulemapping`
+
+- `officialschedulemapping_ends_before_chk`: `CHECK (("ends_before" IS NULL OR "ends_before" > ("starts_on")))`
+- `officialschedulemapping_identity_guard`: `TRIGGER BEFORE INSERT OR UPDATE FOR EACH ROW EXECUTE FUNCTION guard_officialschedulemapping_identity()`
+- `officialschedulemapping_measurement_basis_chk`: `CHECK ("measurement_basis" IN ('net_export', 'ac_generation'))`
+- `officialschedulemapping_plant_period_excl`: `EXCLUDE USING GIST ("plant_id" WITH =, "source" WITH =, (DATERANGE("starts_on", "ends_before", '[)')) WITH &&) WHERE ("revoked_at" IS NULL)`
+- `officialschedulemapping_provenance_chk`: `CHECK ((("connection_revision_id" IS NULL AND "plant_eic" IS NULL AND "pms_plant_id" IS NULL AND "source" = 'manual') OR ("configured_by_id" IS NULL AND "connection_revision_id" IS NOT NULL AND "measurement_basis" IS NULL AND "plant_eic" IS NOT NULL AND "plant_eic"::text ~ '^[A-Z0-9-]{16}$' AND "pms_plant_id" >= 1 AND "pms_plant_id" IS NOT NULL AND "source" = 'epias_pms')))`
+- `officialschedulemapping_source_chk`: `CHECK ("source" IN ('manual', 'epias_pms'))`
+- column check (name generated by PostgreSQL): `CHECK ("pms_plant_id" >= 0)`
+
+#### `metering_officialschedulesnapshot`
+
+- `officialschedulesnapshot_content_sha256_chk`: `CHECK ("content_sha256"::text ~ '^[0-9a-f]{64}$')`
+- `officialschedulesnapshot_immutable`: `TRIGGER BEFORE UPDATE FOR EACH ROW EXECUTE FUNCTION refuse_officialschedulesnapshot_update()`
+- `officialschedulesnapshot_retrieval_uniq`: `UNIQUE ("mapping_id", "target_date", "retrieved_at")`
+
+#### `metering_officialscheduleunit`
+
+- `officialscheduleunit_identity_chk`: `CHECK (("organization_id" >= 1 AND "uevcb_eic"::text ~ '^[A-Z0-9-]{16}$' AND "uevcb_id" >= 1))`
+- `officialscheduleunit_immutable`: `TRIGGER BEFORE UPDATE FOR EACH ROW EXECUTE FUNCTION refuse_officialscheduleunit_update()`
+- `officialscheduleunit_mapping_eic_uniq`: `UNIQUE ("mapping_id", "uevcb_eic")`
+- `officialscheduleunit_mapping_id_uniq`: `UNIQUE ("mapping_id", "uevcb_id")`
+- column check (name generated by PostgreSQL): `CHECK ("organization_id" >= 0)`
+- column check (name generated by PostgreSQL): `CHECK ("uevcb_id" >= 0)`
+
+#### `metering_schedulediscoveryjob`
+
+- `schedulediscoveryjob_due_idx`: `INDEX ("available_at", "id") WHERE "status" IN ('pending', 'running')`
+- `schedulediscoveryjob_last_error_chk`: `CHECK ("last_error" IN ('', 'unmatched', 'ambiguous', 'mapping_changed', 'provider_failure', 'credentials_unavailable'))`
+- `schedulediscoveryjob_lease_chk`: `CHECK ((("lease_expires_at" IS NOT NULL AND "lease_token" IS NOT NULL AND "status" IN ('running')) OR ("lease_expires_at" IS NULL AND "lease_token" IS NULL AND NOT ("status" IN ('running')))))`
+- `schedulediscoveryjob_status_chk`: `CHECK ("status" IN ('pending', 'running', 'succeeded', 'failed', 'superseded', 'awaiting_publication'))`
+- column check (name generated by PostgreSQL): `CHECK ("attempts" >= 0)`
 
 ## hosted_weather (`pyracast.hosted_weather`)
 

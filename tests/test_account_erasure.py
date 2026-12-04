@@ -173,6 +173,8 @@ KEPT = {
     "incidents.OutageCandidate.reviewed_by": HISTORY,
     "notifications.ReminderSchedule.configured_by": HISTORY,
     "metering.EpiasConnection.connected_by": HISTORY,
+    "metering.OfficialScheduleBasis.confirmed_by": HISTORY,
+    "metering.OfficialScheduleMapping.configured_by": HISTORY,
     "change_requests.ChangeRequest.proposed_by": HISTORY,
     "change_requests.ChangeRequest.reviewed_by": HISTORY,
 }
@@ -497,6 +499,7 @@ def test_every_relation_to_an_account_is_erased_or_kept_for_a_stated_reason() ->
 def test_erasure_leaves_no_personal_data_and_keeps_the_history_that_points_at_the_account(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    from pyracast.metering.models import OfficialScheduleMapping
     from pyracast.plants.models import ForecastSeries, PublishedSeries
 
     seed = seeded(monkeypatch)
@@ -518,6 +521,9 @@ def test_erasure_leaves_no_personal_data_and_keeps_the_history_that_points_at_th
         recorded_at=NOW,
         actor=person,
         reason="Publish the new series",
+    )
+    OfficialScheduleMapping.objects.create(
+        plant=seed.plant, starts_on=NOW.date(), configured_by=person
     )
     plan = PlantProductionPlan.objects.create(
         plant=seed.plant,
@@ -605,6 +611,7 @@ def test_erasure_leaves_no_personal_data_and_keeps_the_history_that_points_at_th
         "plants.PlantConfiguration.created_by",
         "plants.PlantEvent.actor",
         "plants.PlantMethodFacts.actor",
+        "metering.OfficialScheduleMapping.configured_by",
         "plants.PlantProductionPlan.recorded_by",
         "plants.PlantProductionPlanHour.cost_recorded_by",
         "plants.PlantSubmission.submitted_by",

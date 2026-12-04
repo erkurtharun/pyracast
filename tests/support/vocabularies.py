@@ -42,7 +42,17 @@ from pyracast.incidents.detection_state import (
 )
 from pyracast.incidents.models import OutageCandidate, PlantIncident
 from pyracast.incidents.operations import save_incident
-from pyracast.metering.models import EpiasCollectionJob, EpiasSnapshot
+from pyracast.metering.models import (
+    EpiasCollectionJob,
+    EpiasConnectionRevision,
+    EpiasSnapshot,
+    OfficialScheduleJob,
+    ScheduleDiscoveryJob,
+)
+from pyracast.metering.official_schedule_models import (
+    OfficialScheduleBasis,
+    OfficialScheduleMapping,
+)
 from pyracast.notifications.models import (
     DeliveryRecipient,
     NotificationDelivery,
@@ -321,6 +331,42 @@ def _plant_configuration(monkeypatch: pytest.MonkeyPatch) -> models.Model:
     return PlantConfiguration.objects.get(plant=make_plant(monkeypatch)[1])
 
 
+def _official_schedule_mapping(monkeypatch: pytest.MonkeyPatch) -> OfficialScheduleMapping:
+    system, plant = make_plant(monkeypatch)
+    return OfficialScheduleMapping.objects.create(
+        plant=plant, starts_on=NOW.date(), configured_by=system.admin
+    )
+
+
+def _official_schedule_basis(monkeypatch: pytest.MonkeyPatch) -> OfficialScheduleBasis:
+    mapping = _official_schedule_mapping(monkeypatch)
+    assert mapping.configured_by is not None
+    return OfficialScheduleBasis.objects.create(
+        mapping=mapping,
+        starts_on=mapping.starts_on,
+        measurement_basis=MeasurementBasis.NET_EXPORT,
+        confirmed_by=mapping.configured_by,
+        confirmed_at=NOW,
+    )
+
+
+def _official_schedule_job(monkeypatch: pytest.MonkeyPatch) -> OfficialScheduleJob:
+    mapping = _official_schedule_mapping(monkeypatch)
+    return OfficialScheduleJob.objects.create(
+        mapping=mapping, target_date=mapping.starts_on, available_at=NOW
+    )
+
+
+def _official_schedule_discovery_job(
+    monkeypatch: pytest.MonkeyPatch,
+) -> ScheduleDiscoveryJob:
+    connection = connected(monkeypatch)[2]
+    revision = EpiasConnectionRevision.objects.get(
+        connection=connection, revision=connection.revision
+    )
+    return ScheduleDiscoveryJob.objects.create(connection_revision=revision, available_at=NOW)
+
+
 def _production_plan(monkeypatch: pytest.MonkeyPatch) -> models.Model:
     system, plant = make_plant(monkeypatch)
     return PlantProductionPlan.objects.create(
@@ -519,6 +565,20 @@ STORED_VOCABULARIES = (
     StoredVocabulary(EpiasCollectionJob, "status", _epias_job, retired=("retry",)),
     StoredVocabulary(EpiasCollectionJob, "last_error", _epias_job, retired=("upstream_error",)),
     StoredVocabulary(EpiasSnapshot, "source_kind", _epias_snapshot),
+    StoredVocabulary(OfficialScheduleJob, "status", _official_schedule_job),
+    StoredVocabulary(OfficialScheduleJob, "last_error", _official_schedule_job),
+    StoredVocabulary(ScheduleDiscoveryJob, "status", _official_schedule_discovery_job),
+    StoredVocabulary(
+        ScheduleDiscoveryJob,
+        "last_error",
+        _official_schedule_discovery_job,
+        published=False,
+    ),
+    StoredVocabulary(OfficialScheduleMapping, "measurement_basis", _official_schedule_mapping),
+    StoredVocabulary(
+        OfficialScheduleMapping, "source", _official_schedule_mapping, published=False
+    ),
+    StoredVocabulary(OfficialScheduleBasis, "measurement_basis", _official_schedule_basis),
     StoredVocabulary(PlantSubmission, "measurement_basis", _plant_submission),
     StoredVocabulary(PlantSubmission, "mounting_type", _plant_submission),
     StoredVocabulary(PlantConfiguration, "measurement_basis", _plant_configuration),
@@ -918,6 +978,10 @@ FREE_TEXT = frozenset(
         ("metering.EpiasSnapshot", "endpoint"),
         ("metering.EpiasSnapshot", "normalization_policy"),
         ("metering.EpiasSnapshot", "content_sha256"),
+        ("metering.OfficialScheduleMapping", "plant_eic"),
+        ("metering.OfficialScheduleSnapshot", "content_sha256"),
+        ("metering.OfficialScheduleUnit", "uevcb_eic"),
+        ("metering.OfficialScheduleUnit", "name"),
         ("plants.Plant", "name"),
         ("plants.PlantProductionPlan", "source_version"),
         ("plants.PlantProductionPlanHour", "currency"),

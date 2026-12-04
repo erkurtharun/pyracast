@@ -3519,3 +3519,291 @@ msgid "Choose up to %(days)s day."
 msgid_plural "Choose up to %(days)s days."
 msgstr[0] "En çok %(days)s gün seçebilirsiniz."
 msgstr[1] "En çok %(days)s gün seçebilirsiniz."
+
+msgid "Official first KGÜP"
+msgstr "Resmî ilk KGÜP"
+
+msgid "First effective date"
+msgstr "İlk geçerlilik tarihi"
+
+msgid "First date outside this mapping"
+msgstr "Eşleme kapsamı dışındaki ilk tarih"
+
+msgid "Organization ID"
+msgstr "Kuruluş kimliği"
+
+msgid "UEVÇB ID"
+msgstr "UEVÇB kimliği"
+
+msgid "UEVÇB EIC"
+msgstr "UEVÇB EIC kodu"
+
+msgid "Additional market units"
+msgstr "Ek piyasa birimleri"
+
+msgid "For each additional unit, enter its organization ID, UEVÇB ID and EIC on one line, separated by commas."
+msgstr "Her ek birim için kuruluş kimliğini, UEVÇB kimliğini ve EIC kodunu aynı satıra virgülle ayırarak girin."
+
+msgid "Verified measurement basis"
+msgstr "Doğrulanmış ölçüm esası"
+
+msgid "Unspecified"
+msgstr "Belirtilmedi"
+
+msgid "Select a basis only when you have verified how the market plan measures energy."
+msgstr "Ölçüm esasını, piyasa planında enerjinin nasıl ölçüldüğünü doğruladığınızda seçin."
+
+msgid "Enter one organization ID, UEVÇB ID and UEVÇB EIC per line."
+msgstr "Her satıra bir kuruluş kimliği, bir UEVÇB kimliği ve bir UEVÇB EIC kodu girin."
+
+msgid "Enter between one and %(maximum)s market units."
+msgstr "Bir ile %(maximum)s arasında piyasa birimi girin."
+
+msgid "From"
+msgstr "Başlangıç"
+
+msgid "Through"
+msgstr "Son gün (dahil)"
+
+msgid "Saved day"
+msgstr "Arşivlenmiş gün"
+
+msgid "Choose up to %(days)s days through today."
+msgstr "Bugün dahil en fazla %(days)s günlük bir aralık seçin."
+
+msgid "Choose up to 366 days through today."
+msgstr "Bugün dahil en fazla 366 günlük bir aralık seçin."
+
+msgid "Every requested day needs a verified UEVÇB mapping."
+msgstr "İstenen her gün için doğrulanmış bir UEVÇB eşlemesi gerekir."
+
+msgid "Choose a saved day with a current verified mapping."
+msgstr "Geçerli ve doğrulanmış bir eşlemeye sahip arşivlenmiş bir gün seçin."
+
+msgid "EPİAŞ access is unavailable. Check the platform provider credentials."
+msgstr "EPİAŞ erişimi yok. Platformun sağlayıcı kimlik bilgilerini kontrol edin."
+
+msgid "The organization, UEVÇB ID and EIC do not match the catalog on the effective date."
+msgstr "Kuruluş, UEVÇB kimliği ve EIC kodu geçerlilik tarihindeki katalogla eşleşmiyor."
+
+msgid "Check the market unit IDs and EICs. Enter each unit only once."
+msgstr "Piyasa birimi kimliklerini ve EIC kodlarını kontrol edin. Her birimi bir kez girin."
+
+msgid "Choose a valid effective date range."
+msgstr "Geçerli bir tarih aralığı seçin."
+
+msgid "This market unit is already used by another plant in this workspace on the requested dates."
+msgstr "Bu piyasa birimi, istenen tarihlerde bu çalışma alanındaki başka bir santralde kullanılıyor."
+
+msgid "The dates overlap another verified mapping. Choose a new effective date or revoke the incorrect mapping."
+msgstr "Tarihler doğrulanmış başka bir eşlemeyle çakışıyor. Yeni bir geçerlilik tarihi seçin veya hatalı eşlemeyi iptal edin."
+
+msgid "The market catalog could not be verified. Try again later."
+msgstr "Piyasa kataloğu doğrulanamadı. Daha sonra tekrar deneyin."
+
+msgid "The plant changed while its market units were verified."
+msgstr "Piyasa birimleri doğrulanırken santral bilgileri değişti."
+
+msgid "Market units verified. Collection will start automatically."
+msgstr "Piyasa birimleri doğrulandı. Toplama otomatik başlayacak."
+
+msgid "The market unit mapping was revoked."
+msgstr "Piyasa birimi eşlemesi iptal edildi."
+
+msgid "The plant changed while history was requested."
+msgstr "Geçmiş veriler istenirken santral bilgileri değişti."
+
+msgid "The plant changed while rechecking was requested."
+msgstr "Yeniden doğrulama istenirken santral bilgileri değişti."
+
+msgid "Verification queued for the saved day."
+msgstr "Arşivlenmiş gün için doğrulama sıraya alındı."
+
+msgid "Verification is already queued or was requested recently."
+msgstr "Doğrulama zaten sırada veya yakın zamanda istendi."
+
+msgid "Publication and collection"
+msgstr "Yayın ve veri toplama"
+
+msgid "Pyracast checks for tomorrow's first official daily generation plan from 16:00 Türkiye time. Delayed or incomplete publication is retried."
+msgstr "Pyracast, yarının ilk resmî günlük üretim programını Türkiye saatiyle 16.00'dan itibaren kontrol eder. Yayın gecikir veya eksik olursa tekrar dener."
+
+msgid "Tomorrow's plan"
+msgstr "Yarının programı"
+
+msgid "Incomplete publication"
+msgstr "Eksik yayın"
+
+msgid "Collection failed"
+msgstr "Veri toplama başarısız"
+
+msgid "Awaiting collection or publication"
+msgstr "Veri toplama veya yayın bekleniyor"
+
+msgid "Waiting for the publication window"
+msgstr "Yayın saati bekleniyor"
+
+msgid "No verified mapping for this date"
+msgstr "Bu tarih için doğrulanmış eşleme yok"
+
+msgid "Latest archived plan"
+msgstr "Arşivdeki en yeni program"
+
+msgid "Verified market unit mappings"
+msgstr "Doğrulanmış piyasa birimi eşlemeleri"
+
+msgid "before %(end)s"
+msgstr "%(end)s öncesi"
+
+msgid "Revoked"
+msgstr "İptal edildi"
+
+msgid "Revoke this mapping"
+msgstr "Bu eşlemeyi iptal et"
+
+msgid "No market units verified yet."
+msgstr "Henüz bir piyasa birimi doğrulanmadı."
+
+msgid "Official EPİAŞ UEVÇB catalog reference"
+msgstr "Resmî EPİAŞ UEVÇB katalog başvurusu"
+
+msgid "Verify and save mapping"
+msgstr "Eşlemeyi doğrula ve kaydet"
+
+msgid "Official plan history"
+msgstr "Resmî program geçmişi"
+
+msgid "History fills automatically for up to 366 days within verified mapping periods. Request an earlier period or retry missing days in batches of up to 366 days."
+msgstr "Geçmiş veriler, doğrulanmış eşleme dönemlerinde 366 güne kadar otomatik doldurulur. Daha eski bir dönem isteyebilir veya eksik günleri en fazla 366 günlük aralıklarla yeniden deneyebilirsiniz."
+
+msgid "Recent history has %(archived)s archived days and %(pending)s queued or running days."
+msgstr "Yakın geçmişte %(archived)s gün arşivlendi, %(pending)s gün sırada veya işleniyor."
+
+msgid "Collect history for these dates"
+msgstr "Bu tarihlerin geçmişini topla"
+
+msgid "Requested days"
+msgstr "İstenen günler"
+
+msgid "Archived days"
+msgstr "Arşivlenen günler"
+
+msgid "Missing days"
+msgstr "Eksik günler"
+
+msgid "Queued or running"
+msgstr "Sırada veya işleniyor"
+
+msgid "Unpublished or incomplete"
+msgstr "Yayımlanmamış veya eksik"
+
+msgid "Without a verified mapping"
+msgstr "Doğrulanmış eşlemesi olmayan"
+
+msgid "Refresh progress"
+msgstr "İlerlemeyi yenile"
+
+msgid "Verify a saved day again"
+msgstr "Arşivlenmiş bir günü yeniden doğrula"
+
+msgid "Request a fresh market check for one archived day. A verified correction is saved as a new revision."
+msgstr "Arşivlenmiş tek bir günün piyasa verilerini yeniden kontrol edin. Doğrulanmış düzeltme yeni sürüm olarak kaydedilir."
+
+msgid "Verify saved day again"
+msgstr "Arşivlenmiş günü yeniden doğrula"
+
+msgid "EPİAŞ organization ID"
+msgstr "EPİAŞ kuruluş kimliği"
+
+msgid "Catalog date"
+msgstr "Katalog tarihi"
+
+msgid "UEVÇB ID or EIC"
+msgstr "UEVÇB kimliği veya EIC kodu"
+
+msgid "Leave empty to list market units for this organization."
+msgstr "Bu kuruluşun piyasa birimlerini listelemek için boş bırakın."
+
+msgid "Choose a valid catalog date."
+msgstr "Geçerli bir katalog tarihi seçin."
+
+msgid "Enter the exact numeric UEVÇB ID or its full EIC."
+msgstr "Sayısal UEVÇB kimliğini veya EIC kodunun tamamını girin."
+
+msgid "Find market units"
+msgstr "Piyasa birimlerini bul"
+
+msgid "Choose a unit from the EPİAŞ catalog"
+msgstr "EPİAŞ kataloğundan bir birim seçin"
+
+msgid "Choose a market unit from the catalog results."
+msgstr "Katalog sonuçlarından bir piyasa birimi seçin."
+
+msgid "Use the exact unit ID or EIC to find a unit beyond these results."
+msgstr "Bu sonuçların dışında kalan bir birim için tam birim kimliğini veya EIC kodunu kullanın."
+
+msgid "Use selected unit"
+msgstr "Seçilen birimi kullan"
+
+msgid "No matching verifiable units were found for this organization and date."
+msgstr "Bu kuruluş ve tarih için eşleşen doğrulanabilir birim bulunamadı."
+
+msgid "Confirm the market unit and dates"
+msgstr "Piyasa birimini ve tarihleri onaylayın"
+
+msgid "Unpublished"
+msgstr "Yayımlanmadı"
+
+msgid "No verified market unit matched"
+msgstr "Doğrulanmış piyasa birimi eşleşmedi"
+
+msgid "Multiple market units or organizations matched"
+msgstr "Birden fazla piyasa birimi veya kuruluş eşleşti"
+
+msgid "Market catalog request failed"
+msgstr "Piyasa kataloğu isteği başarısız oldu"
+
+msgid "EPİAŞ access unavailable"
+msgstr "EPİAŞ erişimi yok"
+
+msgid "An enabled EPİAŞ production connection is checked automatically for a matching official plan."
+msgstr "Etkin EPİAŞ üretim bağlantısı, eşleşen resmî program için otomatik olarak kontrol edilir."
+
+msgid "Automatic verification"
+msgstr "Otomatik doğrulama"
+
+msgid "Check the market unit in the catalog below."
+msgstr "Aşağıdaki katalogdan piyasa birimini kontrol edin."
+
+msgid "Verified from the EPİAŞ production connection"
+msgstr "EPİAŞ üretim bağlantısından doğrulandı"
+
+msgid "Confirm measured-energy comparison basis"
+msgstr "Ölçülen enerji karşılaştırma esasını doğrula"
+
+msgid "Choose the verified basis"
+msgstr "Doğrulanmış esası seçin"
+
+msgid "Confirm basis"
+msgstr "Ölçüm esasını doğrula"
+
+msgid "The plant changed while its measurement basis was confirmed."
+msgstr "Ölçüm esası doğrulanırken santral bilgileri değişti."
+
+msgid "Measurement basis confirmed for the effective date."
+msgstr "Ölçüm esası geçerlilik tarihi için doğrulandı."
+
+msgid "The verified market unit mapping changed"
+msgstr "Doğrulanmış piyasa birimi eşlemesi değişti"
+
+msgid "Set a new effective mapping with the verified market units to resume daily collection."
+msgstr "Günlük toplamayı yeniden başlatmak için doğrulanmış piyasa birimleriyle yeni bir geçerlilik tarihli eşleme oluşturun."
+
+msgid "Plant EIC"
+msgstr "Santral EIC kodu"
+
+msgid "Market catalog plant ID"
+msgstr "Piyasa kataloğu santral kimliği"
+
+msgid "Manually verified mapping"
+msgstr "Operatör tarafından doğrulanan eşleme"

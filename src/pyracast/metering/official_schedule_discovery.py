@@ -1,0 +1,275 @@
+import logging
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from functools import partial
+from uuid import UUID
+
+from django.db import transaction
+from django.db.models import Exists, F, OuterRef, Q, QuerySet
+from django.utils import timezone
+from dramatiq import Actor
+
+from pyracast.background.actor import fresh_connections
+from pyracast.background.claims import claim_unless_contended
+from pyracast.background.clock import Clock
+from pyracast.background.deadlines import ACTORS, DISPATCH_RESERVATION, LAST_REQUEST_START
+from pyracast.background.failures import BACK_OFF, log_failure, publish_after
+from pyracast.background.lease import owns, release, take
+from pyracast.background.retry_policy import PROVIDER_JOB
+from pyracast.epias import TIMEZONE, EpiasCredentialsError, EpiasError
+from pyracast.metering import official_schedules
+from pyracast.metering.models import (
+    EpiasConnectionRevision,
+    EpiasJobStatus,
+    OfficialScheduleDiscoveryError,
+    OfficialScheduleJob,
+    OfficialScheduleMapping,
+    ScheduleDiscoveryJob,
+)
+from pyracast.metering.official_schedule_gate import due, provider_available, provider_cooldown
+from pyracast.plants.models import active_plant
+from pyracast.provider_retry import next_retry_at
+from pyracast.regions.models import approved_at_current_revision
+
+DISCOVERY_ACTOR = "discover_first_kgup"
+DISCOVERY_BATCH = 12
+DISCOVERY_RETRY = timedelta(hours=1)
+logger = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True, slots=True)
+class DiscoveryLease:
+    job_id: int
+    connection_revision_id: int
+    connection_id: int
+    revision: int
+    token: UUID
+
+
+def _revisions() -> QuerySet[EpiasConnectionRevision]:
+    return EpiasConnectionRevision.objects.filter(
+        active_plant("connection__plant__"),
+        approved_at_current_revision("connection__plant__region__"),
+        connection__plant__region__timezone=TIMEZONE.key,
+        connection__enabled=True,
+        connection__revision=F("revision"),
+        connection__provider_plant_id=F("provider_plant_id"),
+        connection__eic=F("eic"),
+    )
+
+
+def _current_mappings(now: datetime) -> QuerySet[OfficialScheduleMapping]:
+    local_day = now.astimezone(TIMEZONE).date()
+    return OfficialScheduleMapping.objects.filter(
+        Q(ends_before__isnull=True) | Q(ends_before__gt=local_day),
+        starts_on__lte=local_day,
+        revoked_at__isnull=True,
+    )
+
+
+def _enqueue(now: datetime) -> None:
+    existing = (
+        _current_mappings(now)
+        .filter(plant_id=OuterRef("connection__plant_id"))
+        .filter(Q(connection_revision__isnull=True) | Q(connection_revision_id=OuterRef("pk")))
+    )
+    revoked = OfficialScheduleMapping.objects.filter(
+        connection_revision_id=OuterRef("pk"), revoked_at__isnull=False
+    )
+    identifiers = (
+        _revisions()
+        .filter(
+            Q(official_schedule_discovery__isnull=True)
+            | Q(official_schedule_discovery__status=EpiasJobStatus.SUPERSEDED)
+        )
+        .filter(~Exists(existing), ~Exists(revoked))
+        .order_by("pk")
+        .values_list("pk", flat=True)[:DISCOVERY_BATCH]
+    )
+    revisions = list(identifiers)
+    ScheduleDiscoveryJob.objects.filter(
+        connection_revision_id__in=revisions, status=EpiasJobStatus.SUPERSEDED
+    ).update(
+        status=EpiasJobStatus.PENDING,
+        available_at=now,
+        dispatched_at=None,
+        attempts=0,
+        last_error="",
+    )
+    ScheduleDiscoveryJob.objects.bulk_create(
+        [
+            ScheduleDiscoveryJob(connection_revision_id=identifier, available_at=now)
+            for identifier in revisions
+        ],
+        ignore_conflicts=True,
+    )
+
+
+def _save_outcome(
+    job: ScheduleDiscoveryJob,
+    status: EpiasJobStatus,
+    reason: OfficialScheduleDiscoveryError | str = "",
+) -> None:
+    release(job)
+    job.status = status
+    job.last_error = reason
+    job.save()
+
+
+@transaction.atomic
+def _claim(job_id: int, now: datetime) -> DiscoveryLease | None:
+    if not provider_available(now):
+        return None
+    job = (
+        ScheduleDiscoveryJob.objects.select_for_update(of=("self",))
+        .select_related("connection_revision__connection")
+        .filter(pk=job_id)
+        .first()
+    )
+    if (
+        job is None
+        or job.status not in (EpiasJobStatus.PENDING, EpiasJobStatus.RUNNING)
+        or job.available_at > now
+    ):
+        return None
+    revision = job.connection_revision
+    active = _current_mappings(now).filter(plant_id=revision.connection.plant_id)
+    if (
+        not _revisions().filter(pk=revision.pk).exists()
+        or active.filter(connection_revision__isnull=True).exists()
+    ):
+        _save_outcome(job, EpiasJobStatus.SUPERSEDED)
+    elif active.filter(connection_revision=revision).exists():
+        _save_outcome(job, EpiasJobStatus.SUCCEEDED)
+    elif PROVIDER_JOB.exhausted(job.attempts):
+        _save_outcome(job, EpiasJobStatus.FAILED, OfficialScheduleDiscoveryError.PROVIDER_FAILURE)
+    else:
+        token = take(job, EpiasJobStatus.RUNNING, now, ACTORS[DISCOVERY_ACTOR].lease)
+        job.save()
+        return DiscoveryLease(job.pk, revision.pk, revision.connection_id, revision.revision, token)
+    return None
+
+
+def _leased_job(lease: DiscoveryLease, now: datetime) -> ScheduleDiscoveryJob | None:
+    job = (
+        ScheduleDiscoveryJob.objects.select_for_update(of=("self",)).filter(pk=lease.job_id).first()
+    )
+    if job is not None and owns(job, lease.token, EpiasJobStatus.RUNNING, now):
+        return job
+    return None
+
+
+@transaction.atomic
+def _finish(
+    lease: DiscoveryLease, now: datetime, *, verified: bool, error: Exception | None
+) -> bool:
+    job = _leased_job(lease, now)
+    if job is None:
+        return False
+    if not _revisions().filter(pk=lease.connection_revision_id).exists() or (
+        not verified and error is None
+    ):
+        _save_outcome(job, EpiasJobStatus.SUPERSEDED)
+        return False
+    if verified:
+        _save_outcome(job, EpiasJobStatus.SUCCEEDED)
+        return True
+    if isinstance(error, EpiasCredentialsError):
+        job.attempts -= 1
+        job.available_at = now + BACK_OFF
+        job.provider_pause_until = job.available_at
+        _save_outcome(
+            job, EpiasJobStatus.PENDING, OfficialScheduleDiscoveryError.CREDENTIALS_UNAVAILABLE
+        )
+        return False
+    reason = OfficialScheduleDiscoveryError.PROVIDER_FAILURE
+    job.provider_pause_until, rate_limited = provider_cooldown(now, error)
+    job.attempts -= int(rate_limited)
+    if isinstance(error, EpiasError):
+        identities = {
+            "epias_schedule_discovery_unmatched": OfficialScheduleDiscoveryError.UNMATCHED,
+            "epias_schedule_discovery_ambiguous": OfficialScheduleDiscoveryError.AMBIGUOUS,
+            "epias_schedule_unit_scope_overlap": OfficialScheduleDiscoveryError.AMBIGUOUS,
+        }
+        reason = identities.get(str(error), reason)
+    exhausted = PROVIDER_JOB.exhausted(job.attempts)
+    if (not isinstance(error, EpiasError) or error.retryable) and not exhausted:
+        retry_at = next_retry_at(
+            now, job.attempts, minimum_seconds=int(DISCOVERY_RETRY.total_seconds())
+        )
+        job.available_at = max(job.provider_pause_until or now, retry_at)
+        _save_outcome(job, EpiasJobStatus.PENDING, reason)
+    else:
+        _save_outcome(job, EpiasJobStatus.FAILED, reason)
+    return False
+
+
+def run_official_schedule_discovery(job_id: int, *, now: datetime | None = None) -> bool:
+    clock = Clock(now or timezone.now())
+    lease = claim_unless_contended(DISCOVERY_ACTOR, job_id, lambda: _claim(job_id, clock.now()))
+    if lease is None:
+        return False
+    verified = False
+    error = None
+    try:
+        verified = (
+            official_schedules.discover_official_schedule_mapping(
+                lease.connection_id,
+                lease.revision,
+                now=clock.now(),
+                deadline=clock.started + LAST_REQUEST_START.total_seconds(),
+                may_publish=lambda: _leased_job(lease, clock.now()) is not None,
+            )
+            is not None
+        )
+    except Exception as failed:
+        error = failed
+        log_failure(logger, "official_schedule_discovery_failed", failed, job=job_id)
+    return _finish(lease, clock.now(), verified=verified, error=error)
+
+
+@fresh_connections
+def deliver_official_schedule_discovery(job_id: int) -> None:
+    run_official_schedule_discovery(job_id)
+
+
+@transaction.atomic
+def _reserve(now: datetime) -> list[int]:
+    if (
+        not provider_available(now)
+        or OfficialScheduleJob.objects.filter(
+            retry_until__gt=now,
+            status=EpiasJobStatus.PENDING,
+            available_at__lte=now,
+            dispatched_at__gt=now - DISPATCH_RESERVATION,
+        ).exists()
+    ):
+        return []
+    ids = list(
+        ScheduleDiscoveryJob.objects.filter(due(now))
+        .select_for_update(skip_locked=True)
+        .order_by("available_at", "pk")
+        .values_list("pk", flat=True)[:1]
+    )
+    ScheduleDiscoveryJob.objects.filter(pk__in=ids).update(dispatched_at=now)
+    return ids
+
+
+def dispatch_official_schedule_discovery(actor: Actor[[int], None], *, now: datetime) -> int:
+    return publish_after(
+        partial(_enqueue, now),
+        partial(_reserve, now),
+        actor,
+        logger=logger,
+        phase="official_schedule_discovery",
+    )
+
+
+def official_schedule_discovery_status(
+    plant_id: int, *, now: datetime
+) -> ScheduleDiscoveryJob | None:
+    if _current_mappings(now).filter(plant_id=plant_id, connection_revision__isnull=True).exists():
+        return None
+    return ScheduleDiscoveryJob.objects.filter(
+        connection_revision__in=_revisions().filter(connection__plant_id=plant_id)
+    ).first()

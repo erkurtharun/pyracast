@@ -951,7 +951,8 @@ fieldset {
     width: 100%;
     min-width: 0;
 }
-.comparison-time {
+.comparison-time,
+.comparison-plan-source {
     flex: 0 1 180px;
     width: 100%;
     min-width: 0;
@@ -1142,7 +1143,8 @@ fieldset {
     .comparison-custom input {
         font-size: 16px;
     }
-    .comparison-filters:has(.comparison-time) .comparison-range {
+    .comparison-range,
+    .comparison-filters:has(.comparison-time) .comparison-plan-source {
         grid-column: 1 / -1;
     }
     .comparison-export {

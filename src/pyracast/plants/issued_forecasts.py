@@ -23,6 +23,7 @@ from .models import (
     Plant,
     PlantConfiguration,
     PlantProductionPlan,
+    ProductionPlanSource,
 )
 
 if TYPE_CHECKING:
@@ -174,33 +175,47 @@ def comparison_issues_by_id(plant_id: int, ids: Collection[int]) -> dict[int, Me
     )
 
 
-def plans_with_issue_ids(
-    plant: Plant, first: date, last: date, *, known_by: datetime
-) -> tuple[WithAnnotations[PlantProductionPlan, _PlanIssueIds], ...]:
-    candidates = MethodIssue.objects.filter(
-        plant_id=OuterRef("plant_id"),
-        target_date=OuterRef("target_date"),
-        configuration__measurement_basis=OuterRef("measurement_basis"),
+def _plan_candidates(known_by: datetime) -> QuerySet[MethodIssue]:
+    return MethodIssue.objects.filter(
         status=MethodIssueStatus.ISSUED,
         version=ForecastSeries.OPEN_BLEND_V2,
         mode="paid",
         issued_at__lte=known_by,
     )
-    live = candidates.filter(
+
+
+def _live_plan_candidates(candidates: QuerySet[MethodIssue]) -> QuerySet[MethodIssue]:
+    return candidates.filter(
         origin=MethodIssueOrigin.LIVE,
-        issued_at__lte=OuterRef("decision_at"),
         issued_at__lt=F("cutoff_at"),
     ).order_by("-issued_at", "-slot_at", "-pk")
-    historical = candidates.filter(
+
+
+def _historical_plan_candidates(candidates: QuerySet[MethodIssue]) -> QuerySet[MethodIssue]:
+    return candidates.filter(
         Q(diagnostics__contains={"configuration_assumed": True})
         | Q(diagnostics__contains={"configuration_assumed": False}),
         origin=MethodIssueOrigin.RETROSPECTIVE,
-        slot_at__lte=OuterRef("decision_at"),
         inputs__has_key="target_runs",
     ).order_by("-slot_at", "-issued_at", "-pk")
+
+
+def plans_with_issue_ids(
+    plant: Plant, first: date, last: date, *, known_by: datetime
+) -> tuple[WithAnnotations[PlantProductionPlan, _PlanIssueIds], ...]:
+    candidates = _plan_candidates(known_by).filter(
+        plant_id=OuterRef("plant_id"),
+        target_date=OuterRef("target_date"),
+        configuration__measurement_basis=OuterRef("measurement_basis"),
+    )
+    live = _live_plan_candidates(candidates).filter(issued_at__lte=OuterRef("decision_at"))
+    historical = _historical_plan_candidates(candidates).filter(
+        slot_at__lte=OuterRef("decision_at")
+    )
     rows = (
         PlantProductionPlan.objects.filter(
             plant=plant,
+            source=ProductionPlanSource.COMPANY,
             target_date__range=(first, last),
             decision_at__lte=known_by,
             recorded_at__lte=known_by,
@@ -214,6 +229,33 @@ def plans_with_issue_ids(
         )
     )
     return tuple(rows)
+
+
+def official_plan_issue_ids(
+    plant_id: int, cutoffs: Mapping[date, tuple[datetime, str]], *, known_by: datetime
+) -> tuple[dict[date, int], dict[date, list[int]]]:
+    if not cutoffs:
+        return {}, {}
+    candidates = _plan_candidates(known_by).filter(
+        plant_id=plant_id,
+        target_date__in=cutoffs,
+        configuration__measurement_basis__in={basis for _, basis in cutoffs.values()},
+    )
+    live: dict[date, int] = {}
+    for day, basis, issued_at, pk in _live_plan_candidates(candidates).values_list(
+        "target_date", "configuration__measurement_basis", "issued_at", "pk"
+    ):
+        cutoff, verified_basis = cutoffs[day]
+        if basis == verified_basis and issued_at <= cutoff:
+            live.setdefault(day, pk)
+    historical: defaultdict[date, list[int]] = defaultdict(list)
+    for day, basis, slot_at, pk in _historical_plan_candidates(candidates).values_list(
+        "target_date", "configuration__measurement_basis", "slot_at", "pk"
+    ):
+        cutoff, verified_basis = cutoffs[day]
+        if basis == verified_basis and slot_at <= cutoff:
+            historical[day].append(pk)
+    return live, dict(historical)
 
 
 def plan_replay_issues(plant_id: int, ids: Collection[int]) -> QuerySet[MethodIssue]:

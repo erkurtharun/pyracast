@@ -7,6 +7,11 @@ from dramatiq import Actor, Broker
 from pyracast.background.actor import fresh_connections, job_actor
 from pyracast.forecasts.revalidation import deliver_revalidation
 from pyracast.forecasts.runtime import deliver
+from pyracast.metering.official_schedule_discovery import (
+    DISCOVERY_ACTOR,
+    deliver_official_schedule_discovery,
+)
+from pyracast.metering.official_schedule_runtime import ACTOR, deliver_official_schedule
 from pyracast.metering.runtime import deliver_epias
 from pyracast.method_forecasts.outage_runtime import deliver_outage_detection
 from pyracast.method_forecasts.outage_shadow_runtime import deliver_outage_shadow
@@ -34,6 +39,10 @@ CALIBRATION = JobKind("calibrate_plant", "calibration", deliver_calibration)
 REMINDER = JobKind("send_forecast_reminder", MAIL_QUEUE, deliver_notification)
 OUTBOUND_MAIL = JobKind("send_outbound_mail", MAIL_QUEUE, deliver_outbound_mail)
 METERING = JobKind("collect_epias", "epias", deliver_epias)
+OFFICIAL_SCHEDULE = JobKind(ACTOR, METERING.queue, deliver_official_schedule)
+OFFICIAL_SCHEDULE_DISCOVERY = JobKind(
+    DISCOVERY_ACTOR, METERING.queue, deliver_official_schedule_discovery
+)
 REVALIDATION = JobKind("revalidate_provider_account", "default", deliver_revalidation)
 METHOD_ISSUE = JobKind("issue_method_forecast", "method", deliver_method_issue)
 RETROSPECTIVE_UNIT = JobKind(
@@ -49,6 +58,8 @@ KINDS = (
     REMINDER,
     OUTBOUND_MAIL,
     METERING,
+    OFFICIAL_SCHEDULE,
+    OFFICIAL_SCHEDULE_DISCOVERY,
     REVALIDATION,
     METHOD_ISSUE,
     RETROSPECTIVE_UNIT,

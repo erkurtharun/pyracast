@@ -4,6 +4,24 @@ from django.db.models import F, Q
 from django.utils.translation import gettext_lazy
 
 from pyracast.db import choices_check, lease_check
+from pyracast.metering.official_schedule_models import (
+    OfficialScheduleBasis as OfficialScheduleBasis,
+)
+from pyracast.metering.official_schedule_models import (
+    OfficialScheduleHour as OfficialScheduleHour,
+)
+from pyracast.metering.official_schedule_models import (
+    OfficialScheduleMapping as OfficialScheduleMapping,
+)
+from pyracast.metering.official_schedule_models import (
+    OfficialScheduleSnapshot as OfficialScheduleSnapshot,
+)
+from pyracast.metering.official_schedule_models import (
+    OfficialScheduleSource as OfficialScheduleSource,
+)
+from pyracast.metering.official_schedule_models import (
+    OfficialScheduleUnit as OfficialScheduleUnit,
+)
 
 
 class EpiasSourceKind(models.TextChoices):
@@ -171,4 +189,79 @@ class EpiasSnapshot(models.Model):
                 fields=("connection", "target_date", "available_at"),
                 name="%(class)s_connection_idx",
             ),
+        )
+
+
+class OfficialScheduleJob(models.Model):
+    mapping = models.ForeignKey(
+        OfficialScheduleMapping, on_delete=models.CASCADE, related_name="collection_jobs"
+    )
+    target_date = models.DateField()
+    available_at = models.DateTimeField()
+    retry_until = models.DateTimeField(null=True)
+    dispatched_at = models.DateTimeField(null=True)
+    provider_pause_until = models.DateTimeField(null=True, db_index=True)
+    recheck_requested_at = models.DateTimeField(null=True)
+    lease_token = models.UUIDField(null=True)
+    lease_expires_at = models.DateTimeField(null=True)
+    status = models.CharField(max_length=20, choices=EpiasJobStatus, default=EpiasJobStatus.PENDING)
+    last_error = models.CharField(max_length=40, choices=EpiasJobError, blank=True, default="")
+    attempts = models.PositiveSmallIntegerField(default=0)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        indexes = (
+            models.Index(
+                fields=("available_at", "id"),
+                condition=Q(status__in=(EpiasJobStatus.PENDING, EpiasJobStatus.RUNNING)),
+                name="%(class)s_due_idx",
+            ),
+        )
+        constraints = (
+            models.UniqueConstraint(
+                fields=("mapping", "target_date"), name="%(class)s_mapping_day_uniq"
+            ),
+            choices_check("status", EpiasJobStatus),
+            choices_check("last_error", EpiasJobError, blank=True),
+            lease_check((EpiasJobStatus.RUNNING,)),
+        )
+
+
+class OfficialScheduleDiscoveryError(models.TextChoices):
+    UNMATCHED = "unmatched", gettext_lazy("No verified market unit matched")
+    AMBIGUOUS = "ambiguous", gettext_lazy("Multiple market units or organizations matched")
+    MAPPING_CHANGED = "mapping_changed", gettext_lazy("The verified market unit mapping changed")
+    PROVIDER_FAILURE = "provider_failure", gettext_lazy("Market catalog request failed")
+    CREDENTIALS_UNAVAILABLE = "credentials_unavailable", gettext_lazy("EPİAŞ access unavailable")
+
+
+class ScheduleDiscoveryJob(models.Model):
+    connection_revision = models.OneToOneField(
+        EpiasConnectionRevision,
+        on_delete=models.PROTECT,
+        related_name="official_schedule_discovery",
+    )
+    available_at = models.DateTimeField()
+    dispatched_at = models.DateTimeField(null=True)
+    provider_pause_until = models.DateTimeField(null=True, db_index=True)
+    lease_token = models.UUIDField(null=True)
+    lease_expires_at = models.DateTimeField(null=True)
+    status = models.CharField(max_length=20, choices=EpiasJobStatus, default=EpiasJobStatus.PENDING)
+    last_error = models.CharField(
+        max_length=24, choices=OfficialScheduleDiscoveryError, blank=True, default=""
+    )
+    attempts = models.PositiveSmallIntegerField(default=0)
+
+    class Meta:
+        indexes = (
+            models.Index(
+                fields=("available_at", "id"),
+                condition=Q(status__in=(EpiasJobStatus.PENDING, EpiasJobStatus.RUNNING)),
+                name="schedulediscoveryjob_due_idx",
+            ),
+        )
+        constraints = (
+            choices_check("status", EpiasJobStatus),
+            choices_check("last_error", OfficialScheduleDiscoveryError, blank=True),
+            lease_check((EpiasJobStatus.RUNNING,)),
         )

@@ -538,6 +538,68 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
         ("metering", "0003_lease_check_and_snapshot_trigger"),
     ),
     RowTrigger(
+        "officialschedulemapping_identity_guard",
+        "metering_officialschedulemapping",
+        "BEFORE INSERT OR UPDATE",
+        "guard_officialschedulemapping_identity",
+        """
+            BEGIN
+                IF TG_OP = 'INSERT' THEN
+                    IF NEW.source = 'epias_pms' AND NOT EXISTS (
+                        SELECT 1 FROM metering_epiasconnectionrevision AS revision
+                        JOIN metering_epiasconnection AS connection
+                            ON connection.id = revision.connection_id
+                        WHERE revision.id = NEW.connection_revision_id
+                            AND connection.plant_id = NEW.plant_id
+                            AND revision.eic = NEW.plant_eic
+                    ) THEN
+                        RAISE EXCEPTION 'Official schedule connection belongs to another identity'
+                            USING ERRCODE = '23514';
+                    END IF;
+                    RETURN NEW;
+                END IF;
+                IF NEW.plant_id IS DISTINCT FROM OLD.plant_id
+                   OR NEW.starts_on IS DISTINCT FROM OLD.starts_on
+                   OR NEW.measurement_basis IS DISTINCT FROM OLD.measurement_basis
+                   OR NEW.created_at IS DISTINCT FROM OLD.created_at
+                   OR NEW.source IS DISTINCT FROM OLD.source
+                   OR NEW.plant_eic IS DISTINCT FROM OLD.plant_eic
+                   OR NEW.pms_plant_id IS DISTINCT FROM OLD.pms_plant_id
+                   OR NEW.connection_revision_id IS DISTINCT FROM OLD.connection_revision_id
+                   OR (OLD.revoked_at IS NOT NULL AND
+                       NEW.revoked_at IS DISTINCT FROM OLD.revoked_at)
+                   OR (OLD.ends_before IS NOT NULL AND
+                       (NEW.ends_before IS NULL OR NEW.ends_before > OLD.ends_before))
+                THEN
+                    RAISE EXCEPTION 'Official schedule mapping identity is immutable'
+                        USING ERRCODE = '23514';
+                END IF;
+                RETURN NEW;
+            END;
+            """,
+        ("metering", "0006_official_plant_schedules"),
+    ),
+    _immutable(
+        "metering_officialschedulebasis",
+        "Recorded KGUP measurement-basis confirmations",
+        ("metering", "0006_official_plant_schedules"),
+    ),
+    _immutable(
+        "metering_officialscheduleunit",
+        "Recorded KGUP unit identities",
+        ("metering", "0006_official_plant_schedules"),
+    ),
+    _immutable(
+        "metering_officialschedulesnapshot",
+        "Archived first KGUP snapshots",
+        ("metering", "0006_official_plant_schedules"),
+    ),
+    _immutable(
+        "metering_officialschedulehour",
+        "Archived first KGUP schedule hours",
+        ("metering", "0006_official_plant_schedules"),
+    ),
+    RowTrigger(
         "hostedrun_immutable",
         "hosted_weather_hostedrun",
         "BEFORE DELETE OR UPDATE",

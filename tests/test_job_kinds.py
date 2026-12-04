@@ -5,7 +5,7 @@ import pytest
 from dramatiq.brokers.stub import StubBroker
 
 from pyracast.background.deadlines import ACTORS
-from pyracast.background.failures import PhaseOutcome
+from pyracast.background.failures import ItemsFailedError, PhaseOutcome
 from pyracast.forecasts.models import DispatcherPhase
 from pyracast.orchestration import dispatcher, kinds
 from pyracast.orchestration.kinds import KINDS, QUEUES, WORKER_QUEUES, register_actors
@@ -21,6 +21,13 @@ def test_each_job_kind_has_one_actor_on_its_queue_that_dramatiq_never_retries() 
         assert actors[kind.actor].options["max_retries"] == 0
     assert set(QUEUES) == {kind.queue for kind in KINDS}
     assert set(WORKER_QUEUES) == set(QUEUES) - {kinds.MAIL_QUEUE}
+    assert (
+        kinds.METERING.queue
+        == kinds.OFFICIAL_SCHEDULE.queue
+        == kinds.OFFICIAL_SCHEDULE_DISCOVERY.queue
+        == "epias"
+    )
+    assert kinds.OUTAGE_DETECTION.queue == kinds.OUTAGE_SHADOW.queue == "outages"
 
 
 def test_the_dispatcher_publishes_every_job_kind_in_exactly_one_stored_phase(
@@ -45,6 +52,8 @@ def test_the_dispatcher_publishes_every_job_kind_in_exactly_one_stored_phase(
         ("dispatch_outage_shadow", 0),
         ("dispatch_calibrations", 0),
         ("dispatch_epias", 0),
+        ("dispatch_official_schedule", 0),
+        ("dispatch_official_schedule_discovery", 0),
     ):
         monkeypatch.setattr(dispatcher, name, publisher(name, result))
     for step in ("purge_expired", "warn_before_purge"):
@@ -67,5 +76,33 @@ def test_the_dispatcher_publishes_every_job_kind_in_exactly_one_stored_phase(
         "outage_detection",
     ]
     assert {name for name, _operation in phases} == set(DispatcherPhase.values)
+    assert list(received)[-6:] == [
+        "dispatch_epias",
+        "dispatch_official_schedule",
+        "dispatch_official_schedule_discovery",
+        "dispatch_retrospective",
+        "dispatch_outage_detection",
+        "dispatch_outage_shadow",
+    ]
     published = [actor for given in received.values() for actor in given]
     assert sorted(map(id, published)) == sorted(map(id, actors.values()))
+
+
+def test_kgup_dispatch_failure_preserves_production_publications(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    actors = register_actors(StubBroker())
+    production = MagicMock(return_value=4)
+    official_error = ItemsFailedError(2)
+    official_error.published = 3
+    monkeypatch.setattr(dispatcher, "dispatch_epias", production)
+    monkeypatch.setattr(
+        dispatcher, "dispatch_official_schedule", MagicMock(side_effect=official_error)
+    )
+    discovery = MagicMock(return_value=5)
+    monkeypatch.setattr(dispatcher, "dispatch_official_schedule_discovery", discovery)
+    monkeypatch.setattr(dispatcher, "close_old_connections", MagicMock())
+    metering = dict(dispatcher.phases(actors, NOW))["metering"]
+    assert metering() == PhaseOutcome(published=12, error="items_failed:2")
+    production.assert_called_once_with(actors[kinds.METERING.actor])
+    discovery.assert_called_once_with(actors[kinds.OFFICIAL_SCHEDULE_DISCOVERY.actor], now=NOW)
