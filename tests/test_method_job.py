@@ -201,7 +201,7 @@ def test_issued_and_replayed_training_keep_hours_under_an_outage_of_unknown_capa
         )
         for row in seeded
     )
-    save_incident(
+    incident = save_incident(
         system.member,
         system.tenant.pk,
         system.region.pk,
@@ -227,6 +227,23 @@ def test_issued_and_replayed_training_keep_hours_under_an_outage_of_unknown_capa
         assert ("unknown_outage_impact" in scenario["result"]["quality_flags"]) is (
             export_mw is None
         )
+    monkeypatch.setattr(timezone, "now", lambda: SLOT + timedelta(minutes=1))
+    save_incident(
+        system.member,
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        incident_id=incident.pk,
+        expected_revision=incident.revision,
+        kind=incident.kind,
+        title=incident.title,
+        notes=incident.notes,
+        starts_at=incident.starts_at,
+        ends_at=incident.ends_at,
+        available_dc_mw=incident.available_dc_mw,
+        available_inverter_mw=incident.available_inverter_mw,
+        available_export_mw=0 if export_mw is None else None,
+    )
     output = StringIO()
     call_command(
         "forecast_method_status",

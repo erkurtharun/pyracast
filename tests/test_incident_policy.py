@@ -14,11 +14,21 @@ from pyracast.plants.incident_policy import excluded_periods, limit_applies
         (0, None, None, True),
         (65, None, None, True),
         (130, None, None, True),
+        (None, 0, None, True),
         (None, 85, None, True),
         (None, None, 0, True),
         (None, None, 50, True),
     ],
-    ids=["unknown", "zero-dc", "partial-dc", "full-dc", "inverter", "zero-export", "export"],
+    ids=[
+        "unknown",
+        "zero-dc",
+        "partial-dc",
+        "full-dc",
+        "zero-inverter",
+        "inverter",
+        "zero-export",
+        "export",
+    ],
 )
 def test_an_outage_limit_applies_when_any_remaining_capacity_is_stated(
     dc_mw: float | None, inverter_mw: float | None, export_mw: float | None, applies: bool

@@ -25,7 +25,7 @@ from pyracast.metering.models import (
     EpiasSnapshot,
 )
 from pyracast.plants.forecast_sources import compose_snapshots
-from pyracast.plants.incident_policy import ExcludedPeriods
+from pyracast.plants.incident_policy import ExcludedPeriods, limit_applies
 from pyracast.plants.measurement_policy import (
     MEASUREMENT_POLICY as MEASUREMENT_POLICY,
 )
@@ -225,6 +225,7 @@ def _select_sources(
     production_snapshot_ids: list[int] | None = None,
     incident_revision_ids: list[int] | None = None,
     policy: str = MEASUREMENT_POLICY,
+    applied_limits_only: bool = False,
 ) -> dict[int, MeasurementSelection]:
     manual: dict[int, list[ProductionObservation]] = {row.pk: [] for row in configurations}
     for observation in observation_heads(
@@ -251,6 +252,8 @@ def _select_sources(
         if incident_revision_ids is None
         else pinned_incidents(plant_id, incident_revision_ids)
     )
+    if applied_limits_only:
+        incidents = tuple(row for row in incidents if limit_applies(row))
     return {
         row.pk: _combine(start, end, manual[row.pk], providers[row.pk], incidents)
         for row in configurations
@@ -311,7 +314,12 @@ def select_plant_meter(
     if not configurations or cutoff <= start:
         return [], 0
     selected = _select_sources(
-        configurations, start, end, cutoff, production_snapshot_ids=snapshot_ids
+        configurations,
+        start,
+        end,
+        cutoff,
+        production_snapshot_ids=snapshot_ids,
+        applied_limits_only=True,
     )
     hours: dict[datetime, Measurement] = {}
     dropped = 0
