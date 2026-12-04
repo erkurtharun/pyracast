@@ -580,7 +580,7 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
         ("metering", "0006_official_plant_schedules"),
     ),
     _immutable(
-        "metering_officialschedulebasisconfirmation",
+        "metering_officialschedulebasis",
         "Recorded KGUP measurement-basis confirmations",
         ("metering", "0006_official_plant_schedules"),
     ),

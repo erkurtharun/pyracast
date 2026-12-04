@@ -22,9 +22,9 @@ from pyracast.metering.models import (
     EpiasConnectionRevision,
     EpiasJobStatus,
     OfficialScheduleDiscoveryError,
-    OfficialScheduleDiscoveryJob,
     OfficialScheduleJob,
     OfficialScheduleMapping,
+    ScheduleDiscoveryJob,
 )
 from pyracast.metering.official_schedule_gate import (
     RATE_LIMIT_RECOVERY,
@@ -92,7 +92,7 @@ def _enqueue(now: datetime) -> None:
         .values_list("pk", flat=True)[:DISCOVERY_BATCH]
     )
     revisions = list(identifiers)
-    OfficialScheduleDiscoveryJob.objects.filter(
+    ScheduleDiscoveryJob.objects.filter(
         connection_revision_id__in=revisions, status=EpiasJobStatus.SUPERSEDED
     ).update(
         status=EpiasJobStatus.PENDING,
@@ -101,9 +101,9 @@ def _enqueue(now: datetime) -> None:
         attempts=0,
         last_error="",
     )
-    OfficialScheduleDiscoveryJob.objects.bulk_create(
+    ScheduleDiscoveryJob.objects.bulk_create(
         [
-            OfficialScheduleDiscoveryJob(connection_revision_id=identifier, available_at=now)
+            ScheduleDiscoveryJob(connection_revision_id=identifier, available_at=now)
             for identifier in revisions
         ],
         ignore_conflicts=True,
@@ -111,7 +111,7 @@ def _enqueue(now: datetime) -> None:
 
 
 def _save_outcome(
-    job: OfficialScheduleDiscoveryJob,
+    job: ScheduleDiscoveryJob,
     status: EpiasJobStatus,
     reason: OfficialScheduleDiscoveryError | str = "",
 ) -> None:
@@ -126,7 +126,7 @@ def _claim(job_id: int, now: datetime) -> DiscoveryLease | None:
     if not provider_available(now):
         return None
     job = (
-        OfficialScheduleDiscoveryJob.objects.select_for_update(of=("self",))
+        ScheduleDiscoveryJob.objects.select_for_update(of=("self",))
         .select_related("connection_revision__connection")
         .filter(pk=job_id)
         .first()
@@ -155,11 +155,9 @@ def _claim(job_id: int, now: datetime) -> DiscoveryLease | None:
     return None
 
 
-def _leased_job(lease: DiscoveryLease, now: datetime) -> OfficialScheduleDiscoveryJob | None:
+def _leased_job(lease: DiscoveryLease, now: datetime) -> ScheduleDiscoveryJob | None:
     job = (
-        OfficialScheduleDiscoveryJob.objects.select_for_update(of=("self",))
-        .filter(pk=lease.job_id)
-        .first()
+        ScheduleDiscoveryJob.objects.select_for_update(of=("self",)).filter(pk=lease.job_id).first()
     )
     if job is not None and owns(job, lease.token, EpiasJobStatus.RUNNING, now):
         return job
@@ -256,12 +254,12 @@ def _reserve(now: datetime) -> list[int]:
     ):
         return []
     ids = list(
-        OfficialScheduleDiscoveryJob.objects.filter(due(now))
+        ScheduleDiscoveryJob.objects.filter(due(now))
         .select_for_update(skip_locked=True)
         .order_by("available_at", "pk")
         .values_list("pk", flat=True)[:1]
     )
-    OfficialScheduleDiscoveryJob.objects.filter(pk__in=ids).update(dispatched_at=now)
+    ScheduleDiscoveryJob.objects.filter(pk__in=ids).update(dispatched_at=now)
     return ids
 
 
@@ -277,9 +275,9 @@ def dispatch_official_schedule_discovery(actor: Actor[[int], None], *, now: date
 
 def official_schedule_discovery_status(
     plant_id: int, *, now: datetime
-) -> OfficialScheduleDiscoveryJob | None:
+) -> ScheduleDiscoveryJob | None:
     if _current_mappings(now).filter(plant_id=plant_id, connection_revision__isnull=True).exists():
         return None
-    return OfficialScheduleDiscoveryJob.objects.filter(
+    return ScheduleDiscoveryJob.objects.filter(
         connection_revision__in=_revisions().filter(connection__plant_id=plant_id)
     ).first()

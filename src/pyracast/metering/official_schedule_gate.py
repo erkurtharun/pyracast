@@ -8,8 +8,8 @@ from pyracast.background.lease import claimable, holding
 from pyracast.epias import EpiasError
 from pyracast.metering.models import (
     EpiasJobStatus,
-    OfficialScheduleDiscoveryJob,
     OfficialScheduleJob,
+    ScheduleDiscoveryJob,
 )
 from pyracast.provider_retry import MAX_RETRY_AT, rate_limit_retry_after
 
@@ -37,7 +37,7 @@ def provider_window(now: datetime) -> tuple[bool, datetime | None]:
         cursor.execute("SELECT pg_try_advisory_xact_lock(%s)", [SOURCE_LOCK])
         if cursor.fetchone() != (True,):
             return False, None
-    models = (OfficialScheduleJob, OfficialScheduleDiscoveryJob)
+    models = (OfficialScheduleJob, ScheduleDiscoveryJob)
     paused_until = max(
         (
             pause

@@ -14,9 +14,9 @@ from pyracast.metering.models import (
     EpiasConnectionRevision,
     EpiasJobError,
     EpiasJobStatus,
-    OfficialScheduleDiscoveryJob,
     OfficialScheduleJob,
     OfficialScheduleMapping,
+    ScheduleDiscoveryJob,
 )
 from pyracast.metering.official_schedule_discovery import (
     dispatch_official_schedule_discovery,
@@ -68,7 +68,7 @@ def _collection(plant: Plant, *, retry_until: datetime | None = None) -> Officia
     )
 
 
-def _discovery(plant: Plant, actor: User) -> OfficialScheduleDiscoveryJob:
+def _discovery(plant: Plant, actor: User) -> ScheduleDiscoveryJob:
     meter = EpiasConnection.objects.create(
         plant=plant,
         provider_plant_id=831,
@@ -83,9 +83,7 @@ def _discovery(plant: Plant, actor: User) -> OfficialScheduleDiscoveryJob:
         eic=meter.eic,
         connected_at=NOW,
     )
-    return OfficialScheduleDiscoveryJob.objects.create(
-        connection_revision=revision, available_at=NOW
-    )
+    return ScheduleDiscoveryJob.objects.create(connection_revision=revision, available_at=NOW)
 
 
 @pytest.mark.parametrize(
@@ -134,7 +132,7 @@ def test_rate_limited_job_uses_its_own_backoff_and_recovers_on_a_later_day(
     system, plant = plant_site
     target: ModuleType
     if kind == "discovery":
-        job: OfficialScheduleJob | OfficialScheduleDiscoveryJob = _discovery(plant, system.admin)
+        job: OfficialScheduleJob | ScheduleDiscoveryJob = _discovery(plant, system.admin)
         run = run_official_schedule_discovery
         target = official_schedules
         method = "discover_official_schedule_mapping"

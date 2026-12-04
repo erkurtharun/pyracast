@@ -5,7 +5,7 @@ from django.utils.translation import gettext_lazy
 
 from pyracast.db import choices_check, lease_check
 from pyracast.metering.official_schedule_models import (
-    OfficialScheduleBasisConfirmation as OfficialScheduleBasisConfirmation,
+    OfficialScheduleBasis as OfficialScheduleBasis,
 )
 from pyracast.metering.official_schedule_models import (
     OfficialScheduleHour as OfficialScheduleHour,
@@ -235,7 +235,7 @@ class OfficialScheduleDiscoveryError(models.TextChoices):
     CREDENTIALS_UNAVAILABLE = "credentials_unavailable", gettext_lazy("EPİAŞ access unavailable")
 
 
-class OfficialScheduleDiscoveryJob(models.Model):
+class ScheduleDiscoveryJob(models.Model):
     connection_revision = models.OneToOneField(
         EpiasConnectionRevision,
         on_delete=models.PROTECT,
@@ -257,7 +257,7 @@ class OfficialScheduleDiscoveryJob(models.Model):
             models.Index(
                 fields=("available_at", "id"),
                 condition=Q(status__in=(EpiasJobStatus.PENDING, EpiasJobStatus.RUNNING)),
-                name="officialdiscovery_due_idx",
+                name="schedulediscoveryjob_due_idx",
             ),
         )
         constraints = (

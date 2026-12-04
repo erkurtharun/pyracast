@@ -42,11 +42,11 @@ from pyracast.metering.models import (
     EpiasCollectionJob,
     EpiasConnectionRevision,
     EpiasSnapshot,
-    OfficialScheduleDiscoveryJob,
     OfficialScheduleJob,
+    ScheduleDiscoveryJob,
 )
 from pyracast.metering.official_schedule_models import (
-    OfficialScheduleBasisConfirmation,
+    OfficialScheduleBasis,
     OfficialScheduleMapping,
 )
 from pyracast.notifications.models import (
@@ -334,10 +334,10 @@ def _official_schedule_mapping(monkeypatch: pytest.MonkeyPatch) -> OfficialSched
     )
 
 
-def _official_schedule_basis(monkeypatch: pytest.MonkeyPatch) -> OfficialScheduleBasisConfirmation:
+def _official_schedule_basis(monkeypatch: pytest.MonkeyPatch) -> OfficialScheduleBasis:
     mapping = _official_schedule_mapping(monkeypatch)
     assert mapping.configured_by is not None
-    return OfficialScheduleBasisConfirmation.objects.create(
+    return OfficialScheduleBasis.objects.create(
         mapping=mapping,
         starts_on=mapping.starts_on,
         measurement_basis=MeasurementBasis.NET_EXPORT,
@@ -355,14 +355,12 @@ def _official_schedule_job(monkeypatch: pytest.MonkeyPatch) -> OfficialScheduleJ
 
 def _official_schedule_discovery_job(
     monkeypatch: pytest.MonkeyPatch,
-) -> OfficialScheduleDiscoveryJob:
+) -> ScheduleDiscoveryJob:
     connection = connected(monkeypatch)[2]
     revision = EpiasConnectionRevision.objects.get(
         connection=connection, revision=connection.revision
     )
-    return OfficialScheduleDiscoveryJob.objects.create(
-        connection_revision=revision, available_at=NOW
-    )
+    return ScheduleDiscoveryJob.objects.create(connection_revision=revision, available_at=NOW)
 
 
 def _production_plan(monkeypatch: pytest.MonkeyPatch) -> models.Model:
@@ -553,9 +551,9 @@ STORED_VOCABULARIES = (
     StoredVocabulary(EpiasSnapshot, "source_kind", _epias_snapshot),
     StoredVocabulary(OfficialScheduleJob, "status", _official_schedule_job),
     StoredVocabulary(OfficialScheduleJob, "last_error", _official_schedule_job),
-    StoredVocabulary(OfficialScheduleDiscoveryJob, "status", _official_schedule_discovery_job),
+    StoredVocabulary(ScheduleDiscoveryJob, "status", _official_schedule_discovery_job),
     StoredVocabulary(
-        OfficialScheduleDiscoveryJob,
+        ScheduleDiscoveryJob,
         "last_error",
         _official_schedule_discovery_job,
         published=False,
@@ -564,9 +562,7 @@ STORED_VOCABULARIES = (
     StoredVocabulary(
         OfficialScheduleMapping, "source", _official_schedule_mapping, published=False
     ),
-    StoredVocabulary(
-        OfficialScheduleBasisConfirmation, "measurement_basis", _official_schedule_basis
-    ),
+    StoredVocabulary(OfficialScheduleBasis, "measurement_basis", _official_schedule_basis),
     StoredVocabulary(PlantSubmission, "measurement_basis", _plant_submission),
     StoredVocabulary(PlantSubmission, "mounting_type", _plant_submission),
     StoredVocabulary(PlantConfiguration, "measurement_basis", _plant_configuration),

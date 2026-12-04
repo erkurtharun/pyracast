@@ -25,12 +25,12 @@ from pyracast.forecast_method.contract import Member
 from pyracast.irradiance import local_day_bounds
 from pyracast.metering.models import (
     EpiasJobStatus,
-    OfficialScheduleDiscoveryJob,
     OfficialScheduleHour,
     OfficialScheduleJob,
     OfficialScheduleMapping,
     OfficialScheduleSnapshot,
     OfficialScheduleUnit,
+    ScheduleDiscoveryJob,
 )
 from pyracast.metering.operations import connect_epias
 from pyracast.orchestration.dispatcher import phases
@@ -143,7 +143,7 @@ def test_existing_verified_epias_connection_bootstraps_archived_plans_for_compar
     actors = register_actors(StubBroker())
     dispatch_metering = dict(phases(actors, NOW))["metering"]
     assert not dispatch_metering().error
-    discovery = OfficialScheduleDiscoveryJob.objects.get()
+    discovery = ScheduleDiscoveryJob.objects.get()
     assert discovery.dispatched_at == NOW
     assert discovery.connection_revision.connection_id == connected.connection.pk
     actors[OFFICIAL_SCHEDULE_DISCOVERY.actor](discovery.pk)

@@ -173,7 +173,7 @@ KEPT = {
     "incidents.OutageCandidate.reviewed_by": HISTORY,
     "notifications.ReminderSchedule.configured_by": HISTORY,
     "metering.EpiasConnection.connected_by": HISTORY,
-    "metering.OfficialScheduleBasisConfirmation.confirmed_by": HISTORY,
+    "metering.OfficialScheduleBasis.confirmed_by": HISTORY,
     "metering.OfficialScheduleMapping.configured_by": HISTORY,
     "change_requests.ChangeRequest.proposed_by": HISTORY,
     "change_requests.ChangeRequest.reviewed_by": HISTORY,

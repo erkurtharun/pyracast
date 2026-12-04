@@ -24,7 +24,7 @@ from pyracast.forecasts.models import CollectionJob, DispatcherStatus
 from pyracast.metering.models import (
     EpiasCollectionJob,
     EpiasJobStatus,
-    OfficialScheduleDiscoveryJob,
+    ScheduleDiscoveryJob,
 )
 from pyracast.method_forecasts import retrospective_runtime
 from pyracast.method_forecasts.models import RetrospectiveUnit
@@ -940,7 +940,7 @@ def test_cycle_publishes_newly_due_epias_jobs_before_considering_retrospective_w
         EpiasCollectionJob.objects.filter(connection=meter).values_list("pk", flat=True)
     )
     assert production_ids
-    discovery = OfficialScheduleDiscoveryJob.objects.get(connection_revision__connection=meter)
+    discovery = ScheduleDiscoveryJob.objects.get(connection_revision__connection=meter)
     assert sorted((message.actor_name, int(message.args[0])) for message in sent[:-1]) == [
         (METERING.actor, job_id) for job_id in sorted(production_ids)
     ]

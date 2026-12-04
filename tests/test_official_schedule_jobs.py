@@ -28,10 +28,10 @@ from pyracast.metering.models import (
     EpiasJobError,
     EpiasJobStatus,
     OfficialScheduleDiscoveryError,
-    OfficialScheduleDiscoveryJob,
     OfficialScheduleJob,
     OfficialScheduleMapping,
     OfficialScheduleSnapshot,
+    ScheduleDiscoveryJob,
 )
 from pyracast.metering.official_schedule_discovery import (
     dispatch_official_schedule_discovery,
@@ -619,7 +619,7 @@ def test_existing_production_connection_bootstraps_recent_history_and_basis_can_
     plans = OFFICIAL_SCHEDULE.make_actor(broker)
     assert dispatch_official_schedule_discovery(discovery, now=NOW) == 1
     assert dispatch_official_schedule_discovery(discovery, now=NOW) == 0
-    job = OfficialScheduleDiscoveryJob.objects.get(connection_revision__connection=meter)
+    job = ScheduleDiscoveryJob.objects.get(connection_revision__connection=meter)
     discovery(job.pk)
     job.refresh_from_db()
     assert job.status == EpiasJobStatus.SUCCEEDED
@@ -674,7 +674,7 @@ def test_discovery_defers_to_manual_mapping_and_later_connection_revision(
     assert dispatch_official_schedule_discovery(discovery, now=NOW) == 0
     assert revoke_official_schedule(manual.pk, actor=system.admin)
     assert dispatch_official_schedule_discovery(discovery, now=NOW) == 1
-    old_job = OfficialScheduleDiscoveryJob.objects.get(connection_revision__connection=meter)
+    old_job = ScheduleDiscoveryJob.objects.get(connection_revision__connection=meter)
 
     def replace_connection() -> None:
         meter.revision += 1
@@ -694,7 +694,7 @@ def test_discovery_defers_to_manual_mapping_and_later_connection_revision(
     assert not OfficialScheduleMapping.objects.filter(revoked_at__isnull=True).exists()
     provider.before_discovery = lambda: None
     assert dispatch_official_schedule_discovery(discovery, now=NOW) == 1
-    new_job = OfficialScheduleDiscoveryJob.objects.get(connection_revision__revision=2)
+    new_job = ScheduleDiscoveryJob.objects.get(connection_revision__revision=2)
     assert run_official_schedule_discovery(new_job.pk, now=NOW)
 
 
@@ -709,7 +709,7 @@ def test_discovery_retry_after_applies_to_collection_and_ambiguous_needs_operato
     )
     discovery = OFFICIAL_SCHEDULE_DISCOVERY.make_actor(StubBroker())
     assert dispatch_official_schedule_discovery(discovery, now=NOW) == 1
-    job = OfficialScheduleDiscoveryJob.objects.get(connection_revision__connection=meter)
+    job = ScheduleDiscoveryJob.objects.get(connection_revision__connection=meter)
     provider.catalog_error = EpiasError("provider_limit", retry_after_seconds=7200)
     assert not run_official_schedule_discovery(job.pk, now=NOW)
     job.refresh_from_db()
@@ -736,7 +736,7 @@ def test_confirmed_current_identity_change_holds_daily_until_effective_manual_ma
     meter = connect(plant, system.admin)
     discovery = OFFICIAL_SCHEDULE_DISCOVERY.make_actor(StubBroker())
     assert dispatch_official_schedule_discovery(discovery, now=NOW) == 1
-    discovery_job = OfficialScheduleDiscoveryJob.objects.get(connection_revision__connection=meter)
+    discovery_job = ScheduleDiscoveryJob.objects.get(connection_revision__connection=meter)
     assert run_official_schedule_discovery(discovery_job.pk, now=NOW)
     mapping = OfficialScheduleMapping.objects.get(plant=plant)
     enqueue_official_schedule_jobs(NOW)
@@ -787,7 +787,7 @@ def test_daily_reservation_precedes_discovery_and_discovery_precedes_history(
     assert reserve_official_schedule_jobs(NOW) == [daily.pk]
     actor = OFFICIAL_SCHEDULE_DISCOVERY.make_actor(StubBroker())
     assert dispatch_official_schedule_discovery(actor, now=NOW) == 0
-    job = OfficialScheduleDiscoveryJob.objects.get(connection_revision__connection=meter)
+    job = ScheduleDiscoveryJob.objects.get(connection_revision__connection=meter)
     assert job.dispatched_at is None
     assert reserve_official_schedule_jobs(NOW) == []
     assert run_official_schedule_job(daily.pk, now=NOW)
@@ -811,7 +811,7 @@ def test_discovery_credentials_and_transport_errors_retry_with_bounded_attempts(
     meter = connect(plant, system.admin)
     actor = OFFICIAL_SCHEDULE_DISCOVERY.make_actor(StubBroker())
     assert dispatch_official_schedule_discovery(actor, now=NOW) == 1
-    job = OfficialScheduleDiscoveryJob.objects.get(connection_revision__connection=meter)
+    job = ScheduleDiscoveryJob.objects.get(connection_revision__connection=meter)
     provider.catalog_error = EpiasCredentialsError(CREDENTIALS_MISSING)
     assert not run_official_schedule_discovery(job.pk, now=NOW)
     job.refresh_from_db()
@@ -842,7 +842,7 @@ def test_exhausted_or_unavailable_discovery_cannot_start_another_provider_reques
     meter = connect(plant, system.admin)
     actor = OFFICIAL_SCHEDULE_DISCOVERY.make_actor(StubBroker())
     assert dispatch_official_schedule_discovery(actor, now=NOW) == 1
-    job = OfficialScheduleDiscoveryJob.objects.get(connection_revision__connection=meter)
+    job = ScheduleDiscoveryJob.objects.get(connection_revision__connection=meter)
     job.available_at = NOW + DAY
     job.save(update_fields=("available_at",))
     assert not run_official_schedule_discovery(job.pk, now=NOW)
@@ -871,10 +871,10 @@ def test_superseded_discovery_lease_cannot_publish_and_is_recoverable(
     meter = connect(plant, system.admin)
     actor = OFFICIAL_SCHEDULE_DISCOVERY.make_actor(StubBroker())
     assert dispatch_official_schedule_discovery(actor, now=NOW) == 1
-    job = OfficialScheduleDiscoveryJob.objects.get(connection_revision__connection=meter)
+    job = ScheduleDiscoveryJob.objects.get(connection_revision__connection=meter)
 
     def expire_lease() -> None:
-        OfficialScheduleDiscoveryJob.objects.filter(pk=job.pk).update(lease_expires_at=NOW)
+        ScheduleDiscoveryJob.objects.filter(pk=job.pk).update(lease_expires_at=NOW)
 
     provider.before_discovery = expire_lease
     assert not run_official_schedule_discovery(job.pk, now=NOW)

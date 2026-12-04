@@ -21,9 +21,9 @@ from pyracast.metering.models import (
     EpiasJobError,
     EpiasJobStatus,
     OfficialScheduleDiscoveryError,
-    OfficialScheduleDiscoveryJob,
     OfficialScheduleJob,
     OfficialScheduleSnapshot,
+    ScheduleDiscoveryJob,
 )
 from pyracast.metering.official_schedule_gate import (
     RATE_LIMIT_RECOVERY,
@@ -196,7 +196,7 @@ def _finish(lease: JobLease, now: datetime, error: Exception | None, *, collecte
             and job.retry_until is not None
             and job.mapping.connection_revision_id is not None
         ):
-            OfficialScheduleDiscoveryJob.objects.update_or_create(
+            ScheduleDiscoveryJob.objects.update_or_create(
                 connection_revision_id=job.mapping.connection_revision_id,
                 defaults={
                     "status": EpiasJobStatus.FAILED,
@@ -282,7 +282,7 @@ def reserve_official_schedule_jobs(now: datetime) -> list[int]:
             _defer_unstarted_daily_job(now, paused_until)
         return []
     candidates = OfficialScheduleJob.objects.filter(due(now))
-    if OfficialScheduleDiscoveryJob.objects.filter(due(now)).exists():
+    if ScheduleDiscoveryJob.objects.filter(due(now)).exists():
         candidates = candidates.filter(retry_until__isnull=False)
     ids = list(
         candidates.select_for_update(skip_locked=True)

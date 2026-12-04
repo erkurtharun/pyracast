@@ -13,7 +13,7 @@ class Migration(migrations.Migration):
 
     operations: ClassVar = [
         migrations.CreateModel(
-            name="OfficialScheduleDiscoveryJob",
+            name="ScheduleDiscoveryJob",
             fields=[
                 (
                     "id",
@@ -71,7 +71,7 @@ class Migration(migrations.Migration):
                     models.Index(
                         condition=models.Q(("status__in", ("pending", "running"))),
                         fields=["available_at", "id"],
-                        name="officialdiscovery_due_idx",
+                        name="schedulediscoveryjob_due_idx",
                     )
                 ],
                 "constraints": [
@@ -89,7 +89,7 @@ class Migration(migrations.Migration):
                                 ],
                             )
                         ),
-                        name="officialschedulediscoveryjob_status_chk",
+                        name="schedulediscoveryjob_status_chk",
                     ),
                     models.CheckConstraint(
                         condition=models.Q(
@@ -105,7 +105,7 @@ class Migration(migrations.Migration):
                                 ],
                             )
                         ),
-                        name="officialschedulediscoveryjob_last_error_chk",
+                        name="schedulediscoveryjob_last_error_chk",
                     ),
                     models.CheckConstraint(
                         condition=models.Q(
@@ -121,7 +121,7 @@ class Migration(migrations.Migration):
                             ),
                             _connector="OR",
                         ),
-                        name="officialschedulediscoveryjob_lease_chk",
+                        name="schedulediscoveryjob_lease_chk",
                     ),
                 ],
             },

@@ -27,7 +27,7 @@ from pyracast.epias import (
 from pyracast.metering.client import get_epias_client
 from pyracast.metering.models import (
     EpiasConnectionRevision,
-    OfficialScheduleBasisConfirmation,
+    OfficialScheduleBasis,
     OfficialScheduleHour,
     OfficialScheduleMapping,
     OfficialScheduleSnapshot,
@@ -395,7 +395,7 @@ def _publish_discovery(
 @transaction.atomic
 def confirm_official_schedule_basis(
     mapping_id: int, *, actor: User, starts_on: date, measurement_basis: MeasurementBasis
-) -> OfficialScheduleBasisConfirmation:
+) -> OfficialScheduleBasis:
     require_platform_admin(actor)
     require_platform_admin(User.objects.select_for_update(no_key=True).get(pk=actor.pk))
     candidate = _mappings().filter(pk=mapping_id).select_related("plant__region").first()
@@ -412,7 +412,7 @@ def confirm_official_schedule_basis(
     )
     if mapping is None:
         raise EpiasError("invalid_epias_schedule_period", retryable=False)
-    confirmations = OfficialScheduleBasisConfirmation.objects.filter(mapping=mapping)
+    confirmations = OfficialScheduleBasis.objects.filter(mapping=mapping)
     latest = confirmations.filter(starts_on=starts_on).order_by("-confirmed_at", "-pk").first()
     if latest is not None and latest.measurement_basis == measurement_basis:
         return latest
@@ -625,7 +625,7 @@ def official_schedule_hours(
         .distinct("mapping_id", "target_date")
         .values("pk")
     )
-    confirmations = OfficialScheduleBasisConfirmation.objects.filter(
+    confirmations = OfficialScheduleBasis.objects.filter(
         mapping_id=OuterRef("snapshot__mapping_id"),
         starts_on__lte=OuterRef("snapshot__target_date"),
     )

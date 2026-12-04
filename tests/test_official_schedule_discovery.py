@@ -14,7 +14,7 @@ from pyracast.errors import ForbiddenError
 from pyracast.metering.models import (
     EpiasConnection,
     EpiasConnectionRevision,
-    OfficialScheduleBasisConfirmation,
+    OfficialScheduleBasis,
     OfficialScheduleMapping,
     OfficialScheduleSnapshot,
     OfficialScheduleSource,
@@ -228,7 +228,7 @@ def test_discovery_archives_dated_plant_evidence_and_audits_basis_separately(
     assert {row.measurement_basis for row in updated} == {MeasurementBasis.NET_EXPORT}
     assert {row.snapshot_id for row in updated} == {snapshot.pk}
     with pytest.raises(IntegrityError, match="confirmations are immutable"):
-        OfficialScheduleBasisConfirmation.objects.filter(pk=confirmation.pk).update(
+        OfficialScheduleBasis.objects.filter(pk=confirmation.pk).update(
             measurement_basis=MeasurementBasis.AC_GENERATION
         )
 

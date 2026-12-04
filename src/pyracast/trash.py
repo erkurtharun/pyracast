@@ -37,13 +37,13 @@ from pyracast.metering.models import (
     EpiasConnection,
     EpiasConnectionRevision,
     EpiasSnapshot,
-    OfficialScheduleBasisConfirmation,
-    OfficialScheduleDiscoveryJob,
+    OfficialScheduleBasis,
     OfficialScheduleHour,
     OfficialScheduleJob,
     OfficialScheduleMapping,
     OfficialScheduleSnapshot,
     OfficialScheduleUnit,
+    ScheduleDiscoveryJob,
 )
 from pyracast.method_forecasts.models import (
     MethodCheck,
@@ -259,10 +259,10 @@ def _purge_epias_history(plant: Plant, budget: _Budget) -> None:
     _delete(OfficialScheduleSnapshot.objects.filter(mapping__plant=plant), budget)
     _delete(OfficialScheduleUnit.objects.filter(mapping__plant=plant), budget)
     _delete(OfficialScheduleJob.objects.filter(mapping__plant=plant), budget)
-    _delete(OfficialScheduleBasisConfirmation.objects.filter(mapping__plant=plant), budget)
+    _delete(OfficialScheduleBasis.objects.filter(mapping__plant=plant), budget)
     _delete(OfficialScheduleMapping.objects.filter(plant=plant), budget)
     _delete(
-        OfficialScheduleDiscoveryJob.objects.filter(connection_revision__connection__plant=plant),
+        ScheduleDiscoveryJob.objects.filter(connection_revision__connection__plant=plant),
         budget,
     )
     _delete(EpiasConnectionRevision.objects.filter(connection__plant=plant), budget)

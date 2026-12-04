@@ -83,7 +83,7 @@ class OfficialScheduleMapping(models.Model):
         )
 
 
-class OfficialScheduleBasisConfirmation(models.Model):
+class OfficialScheduleBasis(models.Model):
     mapping = models.ForeignKey(
         OfficialScheduleMapping, on_delete=models.PROTECT, related_name="basis_confirmations"
     )
@@ -98,7 +98,8 @@ class OfficialScheduleBasisConfirmation(models.Model):
         constraints = (choices_check("measurement_basis", MeasurementBasis),)
         indexes = (
             models.Index(
-                fields=("mapping", "-starts_on", "-confirmed_at"), name="officialbasis_scope_idx"
+                fields=("mapping", "-starts_on", "-confirmed_at"),
+                name="officialschedulebasis_date_idx",
             ),
         )
 

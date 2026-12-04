@@ -282,7 +282,7 @@ class Migration(migrations.Migration):
             ),
         ),
         migrations.CreateModel(
-            name="OfficialScheduleBasisConfirmation",
+            name="OfficialScheduleBasis",
             fields=[
                 (
                     "id",
@@ -323,13 +323,13 @@ class Migration(migrations.Migration):
                 "constraints": [
                     models.CheckConstraint(
                         condition=models.Q(measurement_basis__in=["net_export", "ac_generation"]),
-                        name="officialschedulebasisconfirmation_measurement_basis_chk",
+                        name="officialschedulebasis_measurement_basis_chk",
                     ),
                 ],
                 "indexes": [
                     models.Index(
                         fields=("mapping", "-starts_on", "-confirmed_at"),
-                        name="officialbasis_scope_idx",
+                        name="officialschedulebasis_date_idx",
                     ),
                 ],
             },
