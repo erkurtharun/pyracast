@@ -679,13 +679,14 @@ def _outage_candidates(read: SeriesReads) -> set[int]:
         evidence_start=NOW - 4 * HOUR,
         evidence_end=NOW,
     )
-    stored = dict(
+    stored = tuple(
         OutageCandidate.objects.filter(plant=read.plant).values_list(
-            "pk", "evidence__reference_source"
+            "pk", "evidence__reference_source", "algorithm_version"
         )
     )
-    assert sorted(stored.values()) == sorted(OutageReferenceSource.values)
-    return set(stored)
+    assert sorted(source for _, source, _ in stored) == sorted(OutageReferenceSource.values)
+    assert {algorithm for _, _, algorithm in stored} == {STOP_ALGORITHM, DERATING_ALGORITHM}
+    return {pk for pk, _, _ in stored}
 
 
 def _route_queries(route: str) -> Iterator[dict[str, str]]:

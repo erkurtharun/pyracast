@@ -276,6 +276,10 @@
             "short_stop": "Possible short stop",
             "persistent_derating": "Possible sustained underproduction"
         },
+        "recordTitles": {
+            "short_stop": "Short stop",
+            "persistent_derating": "Sustained underproduction"
+        },
         "priorities": {
             "red": "High priority",
             "yellow": "Medium priority"
@@ -336,7 +340,7 @@
         "candidateUnavailable": "This candidate is currently unavailable.",
         "noMatchingOutages": "No recorded outage overlaps the observed period.",
         "outagesUnavailable": "Recorded outages are currently unavailable.",
-        "confirmHelp": "Check the start and end; leave the end blank if the outage is still going on. Change the type only if you know the cause. If you do not know how much capacity is still in service, keep Effect unknown.",
+        "confirmHelp": "Check the start and end times. Leave the end empty while the outage continues.",
         "rejectHelp": "Reject this candidate if the evidence does not support an outage.",
         "recordedOutage": "Recorded outage",
         "chooseOutage": "Choose a recorded outage",

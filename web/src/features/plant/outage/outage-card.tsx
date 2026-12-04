@@ -3,19 +3,13 @@ import { useTranslations } from "next-intl";
 import { useRef, useState } from "react";
 import { PendingApproval } from "@/features/inbox/pending-approval";
 import { DisplayError } from "@/lib/api/errors";
-import { toPlantInput } from "@/lib/format/time";
 import { useFormat } from "@/lib/format/use-format";
-import {
-    ActionForm,
-    CheckboxField,
-    Field,
-    formText,
-    type Submitted,
-} from "@/ui/form";
+import { ActionForm, CheckboxField, formText, type Submitted } from "@/ui/form";
 import { Notice } from "@/ui/ui";
 import { StatusTag, useLabel } from "@/ui/vocabulary";
 import type { Outage, OutageChange, OutageControls, Workflow } from "./model";
 import {
+    OutageTimeField,
     plantInstant,
     ProposalReason,
     repeatsWith,
@@ -264,11 +258,11 @@ function ResolveOutageForm({
                 onSubmit={(data) => onSubmit(changeOf(data))}
             >
                 {!direct && <ProposalReason />}
-                <Field
+                <OutageTimeField
                     label={t("resolvedAt")}
                     name="ends_at"
-                    type="datetime-local"
-                    defaultValue={toPlantInput(openedAt, timezone)}
+                    timezone={timezone}
+                    filledFrom={openedAt}
                     required
                 />
             </ActionForm>

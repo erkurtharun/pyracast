@@ -9,7 +9,7 @@ import {
     serveOutages,
     signIn,
 } from "./support/plant-screens";
-import { answer, paged } from "./support/workspace";
+import { answer, paged, plant, region } from "./support/workspace";
 import type { components } from "../src/lib/schema";
 
 type Schemas = components["schemas"];
@@ -274,22 +274,9 @@ test("an administrator records a possible outage with the default type and unkno
     await serveOutages(page, []);
     let row = sustained;
     await serveCandidates(page, () => candidatePage([row]));
-    const title = "Possible sustained underproduction";
     await page.route(
         "**/plants/21/outage-candidates/2/confirm/",
         async (route) => {
-            expect(route.request().method()).toBe("POST");
-            expect(route.request().postDataJSON()).toEqual({
-                expected_revision: 1,
-                kind: "other",
-                title,
-                notes: "",
-                starts_at: "2026-07-13T07:00:00.000Z",
-                ends_at: null,
-                available_dc_mw: null,
-                available_inverter_mw: null,
-                available_export_mw: null,
-            });
             row = {
                 ...row,
                 revision: 2,
@@ -302,7 +289,7 @@ test("an administrator records a possible outage with the default type and unkno
     );
     await openPlant(page, "Outages");
 
-    const candidate = article(page, title);
+    const candidate = article(page, "Possible sustained underproduction");
     await candidate
         .getByRole("button", { name: "Review", exact: true })
         .click();
@@ -313,7 +300,7 @@ test("an administrator records a possible outage with the default type and unkno
     await expect
         .soft(
             form.getByText(
-                "Check the start and end; leave the end blank if the outage is still going on. Change the type only if you know the cause. If you do not know how much capacity is still in service, keep Effect unknown.",
+                "Check the start and end times. Leave the end empty while the outage continues.",
                 { exact: true },
             ),
         )
@@ -327,10 +314,84 @@ test("an administrator records a possible outage with the default type and unkno
     expect(await accessibilityViolations(page, ".outage-candidates")).toEqual(
         [],
     );
+    const sent = page.waitForRequest(
+        "**/plants/21/outage-candidates/2/confirm/",
+    );
     await form.getByRole("button", { name: "Record outage" }).click();
+    const request = await sent;
+    expect(request.method()).toBe("POST");
+    expect.soft(request.postDataJSON()).toEqual({
+        expected_revision: 1,
+        kind: "other",
+        title: "Sustained underproduction",
+        notes: "",
+        starts_at: "2026-07-13T07:00:00.000Z",
+        ends_at: null,
+        available_dc_mw: null,
+        available_inverter_mw: null,
+        available_export_mw: null,
+    });
     await expect(
         page.getByText("Outage recorded from candidate."),
     ).toBeFocused();
+});
+
+test("confirming an outage keeps the suggested start in the second occurrence of a repeated hour", async ({
+    page,
+}) => {
+    await signIn(page);
+    await page.clock.setFixedTime(now);
+    await page.route("**/api/tenants/1/sites/", (route) =>
+        route.fulfill({
+            json: answer(
+                "PaginatedSiteOutputList",
+                paged([{ ...region, timezone: "Europe/Berlin", plant }]),
+            ),
+        }),
+    );
+    await serveOutages(page, []);
+    const starts = "2026-10-25T01:00:00Z";
+    const ends = "2026-10-25T03:00:00Z";
+    const row = {
+        ...recovered,
+        starts_at: starts,
+        ends_at: ends,
+        observed_through: ends,
+        comparison_start: starts,
+        comparison_end: ends,
+        evidence_start: starts,
+        evidence_end: ends,
+    };
+    await serveCandidates(page, () => candidatePage([row]));
+    await page.route("**/plants/21/outage-candidates/1/confirm/", (route) =>
+        route.fulfill({
+            json: answer("OutageCandidate", {
+                ...row,
+                revision: 2,
+                review_status: "confirmed",
+                incident_id: activeOutage.id,
+                reviewed_at: now.toISOString(),
+            }),
+        }),
+    );
+    await openPlant(page, "Outages");
+    const candidate = article(page);
+    await candidate
+        .getByRole("button", { name: "Review", exact: true })
+        .click();
+    await candidate.getByRole("button", { name: "Confirm as outage" }).click();
+    const form = candidate.getByRole("region", { name: "Confirm as outage" });
+    await expect(form.getByLabel("Start", { exact: true })).toHaveValue(
+        "2026-10-25T02:00",
+    );
+
+    const sent = page.waitForRequest(
+        "**/plants/21/outage-candidates/1/confirm/",
+    );
+    await form.getByRole("button", { name: "Record outage" }).click();
+    expect((await sent).postDataJSON()).toMatchObject({
+        starts_at: "2026-10-25T01:00:00.000Z",
+    });
 });
 
 for (const { scenario, outages, recordedText } of [
@@ -415,14 +476,16 @@ test("the review omits Link and explains an unavailable outage list", async ({
     ).toHaveCount(0);
 });
 
-test("an administrator sees only actionable choices on a narrow Turkish screen", async ({
+test("an administrator can review and open the confirmation on a narrow Turkish screen", async ({
     page,
 }) => {
     await page.setViewportSize({ width: 375, height: 812 });
     await signIn(page, { language: "tr" });
     await page.clock.setFixedTime(now);
     await serveOutages(page, []);
-    await serveCandidates(page, () => candidatePage([recovered]));
+    await serveCandidates(page, () =>
+        candidatePage([{ ...recovered, status: "ongoing", ends_at: null }]),
+    );
     await openPlant(page, "Kesintiler");
     await expect(page.getByText("Kayıtlı kesinti yok.")).toBeVisible();
 
@@ -445,6 +508,39 @@ test("an administrator sees only actionable choices on a narrow Turkish screen",
     await expect(
         choices.getByRole("button", { name: "Mevcut kesintiye bağla" }),
     ).toHaveCount(0);
+    await expect(
+        choices.getByText(
+            "Gözlem aralığıyla çakışan kesinti kaydı bulunamadı.",
+        ),
+    ).toHaveCount(0);
+
+    await choices
+        .getByRole("button", { name: "Kesinti olarak onayla" })
+        .click();
+    const form = candidate.getByRole("region", {
+        name: "Kesinti olarak onayla",
+    });
+    await expect(form.getByLabel("Tür").locator("option:checked")).toHaveText(
+        "Diğer",
+    );
+    await expect(form.getByLabel("Etki").locator("option:checked")).toHaveText(
+        "Etkisi bilinmiyor",
+    );
+    await expect(form.getByLabel("Bitiş (isteğe bağlı)")).toHaveValue("");
+    await expect
+        .soft(form.getByLabel("Başlık"))
+        .toHaveValue("Kısa süreli duruş");
+    await expect
+        .soft(
+            form.getByText(
+                "Başlangıç ve bitiş saatlerini kontrol edin. Kesinti sürüyorsa bitişi boş bırakın.",
+                { exact: true },
+            ),
+        )
+        .toBeVisible();
+    expect(
+        await page.evaluate(() => document.documentElement.scrollWidth),
+    ).toBe(375);
 });
 
 test("an administrator links only an overlapping recorded outage", async ({
@@ -534,6 +630,47 @@ test("focus returns to the review heading when a refresh removes the focused Lin
     await expect(page.getByText("No outages recorded.")).toBeVisible();
     await expect.soft(link).toHaveCount(0);
     await expect(heading).toBeFocused();
+});
+
+test("focus moves to Back to decisions when a refresh empties the open Link form", async ({
+    page,
+}) => {
+    await signIn(page);
+    const outages = [activeOutage];
+    await serveOutages(page, outages);
+    await serveCandidates(page, () => candidatePage([recovered]));
+    const linkRequests: string[] = [];
+    page.on("request", (request) => {
+        if (request.url().endsWith("/outage-candidates/1/link/"))
+            linkRequests.push(request.method());
+    });
+    await openPlant(page, "Outages");
+
+    const candidate = article(page);
+    await candidate
+        .getByRole("button", { name: "Review", exact: true })
+        .click();
+    await candidate
+        .getByRole("button", { name: "Link to recorded outage" })
+        .click();
+    const submit = candidate.getByRole("button", {
+        name: "Link outage",
+        exact: true,
+    });
+    await submit.focus();
+    await expect(submit).toBeFocused();
+
+    outages.length = 0;
+    await page.clock.runFor(5_000);
+    await focusWindow(page);
+    await expect(
+        candidate.getByText("No recorded outage overlaps the observed period."),
+    ).toBeVisible();
+    await expect(submit).toHaveCount(0);
+    await expect
+        .soft(candidate.getByRole("button", { name: "Back to decisions" }))
+        .toBeFocused();
+    expect(linkRequests).toEqual([]);
 });
 
 test("focus goes to Close when the reviewer loses permission with Link focused", async ({
