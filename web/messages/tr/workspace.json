@@ -276,6 +276,10 @@
             "short_stop": "Olası kısa süreli duruş",
             "persistent_derating": "Olası uzun süreli üretim düşüşü"
         },
+        "recordTitles": {
+            "short_stop": "Kısa süreli duruş",
+            "persistent_derating": "Uzun süreli üretim düşüşü"
+        },
         "priorities": {
             "red": "Yüksek öncelik",
             "yellow": "Orta öncelik"
@@ -336,7 +340,7 @@
         "candidateUnavailable": "Bu adaya şu anda erişilemiyor.",
         "noMatchingOutages": "Gözlem aralığıyla çakışan kesinti kaydı bulunamadı.",
         "outagesUnavailable": "Kesinti kayıtlarına şu anda erişilemiyor.",
-        "confirmHelp": "Kaydetmeden önce gerçek başlangıcı, bitişi, nedeni ve kapasiteyi kontrol edin. Kesinti sürüyorsa bitişi boş bırakın.",
+        "confirmHelp": "Başlangıç ve bitiş saatlerini kontrol edin. Kesinti sürüyorsa bitişi boş bırakın.",
         "rejectHelp": "Veriler bir kesintiyi desteklemiyorsa bu adayı reddedin.",
         "recordedOutage": "Mevcut kesinti",
         "chooseOutage": "Bir kesinti kaydı seçin",

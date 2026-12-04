@@ -8002,10 +8002,6 @@
                         "format": "date-time",
                         "readOnly": true
                     },
-                    "algorithm_version": {
-                        "type": "string",
-                        "readOnly": true
-                    },
                     "meter_sources": {
                         "type": "array",
                         "items": {
@@ -8061,7 +8057,6 @@
                 },
                 "required": [
                     "actual_mwh",
-                    "algorithm_version",
                     "compared_hours",
                     "comparison_end",
                     "comparison_start",

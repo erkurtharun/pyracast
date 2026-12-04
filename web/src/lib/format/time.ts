@@ -7,7 +7,7 @@ export type IntervalBounds = readonly [start: string, end: string];
 const DAY_MS = 86_400_000;
 const LONG_MONTH_LANGUAGES = new Set(["tr"]);
 
-function instant(value: Instant): Date | null {
+export function instant(value: Instant): Date | null {
     if (value == null) return null;
     const date = value instanceof Date ? value : new Date(value);
     return Number.isFinite(date.getTime()) ? date : null;

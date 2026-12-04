@@ -2081,6 +2081,41 @@ test("a lost resolution whose outage list is then refused is told beside the ref
     expect(server.applied()).toBe(1);
 });
 
+test("a lost outage report sent again after opening another outage form makes one outage", async ({
+    page,
+}) => {
+    await page.clock.install({ time: now });
+    await signIn(page);
+    const server = await serveOutageWrites(page, answers("cut"), [
+        {
+            ...activeOutage,
+            status: "resolved",
+            ends_at: "2026-11-09T10:00:00Z",
+        },
+    ]);
+    await openPlant(page, "Outages");
+    const { form, save } = await reportOutage(page);
+    await save.click();
+    await expectUnconfirmed(form, true);
+    await outageReadsAnswered(page);
+    await outageCard(page)
+        .getByRole("button", { name: labels.en.editReport, exact: true })
+        .click();
+    await expect(form).toHaveCount(0);
+    await page.clock.runFor(1_000);
+    await reportOutage(page);
+    await expectUnconfirmed(form, true);
+    await save.click();
+    await expect(form).toHaveCount(0);
+    await expect(page.getByRole("heading", { name: "Grid fault" })).toHaveCount(
+        1,
+    );
+    expect(server.writes).toHaveLength(2);
+    expect(server.writes[1]).toEqual(server.writes[0]);
+    expect(server.writes[0]?.body.starts_at).toBe(now.toISOString());
+    expect(server.applied()).toBe(1);
+});
+
 for (const action of ["Set", "Remove entered value"] as const)
     test(`a lost ${action === "Set" ? "change" : "Remove entered value"} whose day stopped being shown at midnight names the plant date of its interval beside its repeat, and the repeat applies once`, async ({
         page,

@@ -1,6 +1,6 @@
 "use client";
 import { useTranslations } from "next-intl";
-import { useEffect, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import type { PlantScope } from "@/lib/api";
 import { api } from "@/lib/api/client";
 import { ApiError, DisplayError, UnconfirmedError } from "@/lib/api/errors";
@@ -15,7 +15,12 @@ import {
 } from "@/ui/form";
 import { Notice } from "@/ui/ui";
 import type { OutageRow } from "./model";
-import { OutageFields, outageValues, type Ceilings } from "./outage-editor";
+import {
+    OutageFields,
+    outageValues,
+    useHeldFocus,
+    type Ceilings,
+} from "./outage-editor";
 
 type Candidate = components["schemas"]["OutageCandidate"];
 type Decision = "confirm" | "link" | "reject";
@@ -111,7 +116,18 @@ export function CandidateReview({
     const headingId = useId();
     const heading = useRef<HTMLHeadingElement>(null);
     const close = useRef<HTMLButtonElement>(null);
+    const decisionForm = useRef<HTMLDivElement>(null);
+    const back = useRef<HTMLButtonElement>(null);
     const options = linkable(candidate, outages ?? []);
+    const actions = (["confirm", "link", "reject"] as const).filter(
+        (action) => action !== "link" || options.length > 0,
+    );
+    const restoreLinkFocus = useCallback((button: HTMLButtonElement | null) => {
+        if (!button) return;
+        return () => {
+            if (document.activeElement === button) heading.current?.focus();
+        };
+    }, []);
     const [entry, setEntry] = useState<{
         decision: Decision;
         candidate: Candidate;
@@ -122,11 +138,18 @@ export function CandidateReview({
     const settled = candidate.review_status !== "pending";
     const changed = revision !== candidate.revision;
     const usable = permitted && !settled;
+    const emptyLink = decision === "link" && options.length === 0;
+    const outageNotice =
+        usable && (emptyLink || (!entry && !outages))
+            ? t(outages ? "noMatchingOutages" : "outagesUnavailable")
+            : null;
+    useHeldFocus(emptyLink && !busy ? outageNotice : null, decisionForm, back);
     useEffect(() => {
         heading.current?.focus();
     }, [decision]);
     useEffect(() => {
-        if (!usable && document.activeElement === document.body)
+        const active = document.activeElement;
+        if (!usable && (active === document.body || active === heading.current))
             close.current?.focus();
     }, [usable]);
 
@@ -196,15 +219,16 @@ export function CandidateReview({
             ) : null}
             {!entry && usable && (
                 <div className="button-group">
-                    {(["confirm", "link", "reject"] as const).map((action) => (
+                    {actions.map((action) => (
                         <button
                             className="button secondary"
                             type="button"
                             key={action}
+                            ref={
+                                action === "link" ? restoreLinkFocus : undefined
+                            }
                             disabled={
-                                changed ||
-                                (action === "confirm" && !ceilings) ||
-                                (action === "link" && !options.length)
+                                changed || (action === "confirm" && !ceilings)
                             }
                             onClick={() =>
                                 setEntry({ decision: action, candidate })
@@ -218,72 +242,82 @@ export function CandidateReview({
             {usable && !ceilings && (!entry || decision === "confirm") && (
                 <p className="fine">{outagesText("configurationRequired")}</p>
             )}
-            {usable && !options.length && (!entry || decision === "link") && (
-                <p className="fine">
-                    {t(outages ? "noMatchingOutages" : "outagesUnavailable")}
-                </p>
-            )}
+            {outageNotice && <p className="fine">{outageNotice}</p>}
             {entry && (
-                <ActionForm
-                    permitted={
-                        usable &&
-                        !changed &&
-                        (decision !== "confirm" || !!ceilings) &&
-                        (decision !== "link" || options.length > 0)
-                    }
-                    success={null}
-                    submit={t(`submit.${entry.decision}`)}
-                    variant={decision === "reject" ? "secondary" : "primary"}
-                    onSubmit={submit}
-                >
-                    {entry.decision === "confirm" ? (
-                        <>
-                            <p className="fine">{t("confirmHelp")}</p>
-                            <OutageFields
-                                candidate={{
-                                    starts_at: entry.candidate.starts_at,
-                                    ends_at: entry.candidate.ends_at,
-                                    title: t(`kinds.${entry.candidate.kind}`),
-                                }}
-                                timezone={timezone}
-                                ceilings={ceilings}
-                            />
-                        </>
-                    ) : entry.decision === "link" ? (
-                        <Select
-                            label={t("recordedOutage")}
-                            name="incident_id"
-                            defaultValue=""
-                            required
-                        >
-                            <option value="">{t("chooseOutage")}</option>
-                            {options.map((outage) => (
-                                <option key={outage.id} value={outage.id}>
-                                    {t("outageOption", {
-                                        title: outage.title,
-                                        time: format.time(
-                                            outage.starts_at,
-                                            timezone,
+                <div ref={decisionForm}>
+                    <ActionForm
+                        permitted={
+                            usable &&
+                            !changed &&
+                            (decision !== "confirm" || !!ceilings) &&
+                            !emptyLink
+                        }
+                        success={null}
+                        submit={t(`submit.${entry.decision}`)}
+                        variant={
+                            decision === "reject" ? "secondary" : "primary"
+                        }
+                        onSubmit={submit}
+                    >
+                        {entry.decision === "confirm" ? (
+                            <>
+                                <p className="fine">{t("confirmHelp")}</p>
+                                <OutageFields
+                                    candidate={{
+                                        starts_at: entry.candidate.starts_at,
+                                        ends_at: entry.candidate.ends_at,
+                                        title: t(
+                                            `recordTitles.${entry.candidate.kind}`,
                                         ),
-                                    })}
-                                </option>
-                            ))}
-                        </Select>
-                    ) : (
-                        <>
-                            <p className="fine">{t("rejectHelp")}</p>
-                            <TextAreaField
-                                label={t("reasonOptional")}
-                                name="reason"
-                                maxLength={2000}
-                            />
-                        </>
-                    )}
-                </ActionForm>
+                                    }}
+                                    timezone={timezone}
+                                    ceilings={ceilings}
+                                />
+                            </>
+                        ) : entry.decision === "link" ? (
+                            !emptyLink && (
+                                <Select
+                                    label={t("recordedOutage")}
+                                    name="incident_id"
+                                    defaultValue=""
+                                    required
+                                >
+                                    <option value="">
+                                        {t("chooseOutage")}
+                                    </option>
+                                    {options.map((outage) => (
+                                        <option
+                                            key={outage.id}
+                                            value={outage.id}
+                                        >
+                                            {t("outageOption", {
+                                                title: outage.title,
+                                                time: format.time(
+                                                    outage.starts_at,
+                                                    timezone,
+                                                ),
+                                            })}
+                                        </option>
+                                    ))}
+                                </Select>
+                            )
+                        ) : (
+                            <>
+                                <p className="fine">{t("rejectHelp")}</p>
+                                <TextAreaField
+                                    label={t("reasonOptional")}
+                                    name="reason"
+                                    maxLength={2000}
+                                />
+                            </>
+                        )}
+                    </ActionForm>
+                </div>
             )}
             <div className="button-group">
                 {entry && usable && (
                     <button
+                        ref={back}
                         className="button secondary"
                         type="button"
                         disabled={busy}

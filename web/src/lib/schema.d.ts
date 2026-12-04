@@ -2000,7 +2000,6 @@ export interface components {
             readonly evidence_end: string;
             /** Format: date-time */
             readonly evaluated_at: string;
-            readonly algorithm_version: string;
             readonly meter_sources: string[];
             /** Format: date-time */
             readonly comparison_start: string | null;
