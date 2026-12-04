@@ -306,8 +306,8 @@
         },
         "dataStatus": {
             "pending": "Otomatik kesinti tespiti için ilk değerlendirme bekleniyor.",
-            "reference_unverified": "Bu santralin beklenen enerjisi kontrol edilene kadar otomatik kesinti tespiti beklemede.",
-            "missing_reference": "Bu dönem için beklenen enerji hesaplanamıyor.",
+            "reference_unverified": "Pyracast bu santralin beklenen enerjisini kontrol edene kadar otomatik kesinti tespiti beklemede.",
+            "missing_reference": "Son saatlerin bazıları için beklenen enerji hesaplanamadı.",
             "missing_production": "Otomatik kesinti tespiti için yakın tarihli üretim ölçümü gerekiyor.",
             "missing_weather": "Otomatik kesinti tespiti için yakın tarihli kar ve don verileri gerekiyor.",
             "insufficient_support": "Kesinti kontrolü için karşılaştırılabilir veri aralığı yetersiz.",

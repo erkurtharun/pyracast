@@ -1,5 +1,6 @@
 import json
 import re
+import unicodedata
 from collections.abc import Iterator
 from datetime import UTC, time, timedelta
 from email.message import Message
@@ -426,7 +427,9 @@ COMPARISON_EXPORT_ROUTE = (
 
 
 def _name_tokens(text: str) -> str:
-    return re.sub(r"[\W_]+", " ", text.casefold()).strip()
+    decomposed = unicodedata.normalize("NFKD", text.casefold())
+    unmarked = "".join(char for char in decomposed if unicodedata.category(char) != "Mn")
+    return re.sub(r"[\W_]+", " ", unmarked.replace("\N{LATIN SMALL LETTER DOTLESS I}", "i")).strip()
 
 
 PROVIDER_NAMES = sorted(
@@ -444,9 +447,11 @@ PROVIDER_NAMES = sorted(
             "AIFS",
             "ECMWF",
             "NOAA",
+            "NCEP",
             "open blend",
             *[member.value for member in Member],
             *[model.value for model in Model],
+            *[domain for model in Model for domain in model.domains],
             *ForecastSeries.values,
             *ForecastSeries.labels,
             *OutageReferenceSource.values,
@@ -459,6 +464,41 @@ PROVIDER_NAMES = sorted(
 def provider_names(text: str) -> list[str]:
     padded = f" {_name_tokens(text)} "
     return [name for name in PROVIDER_NAMES if f" {name} " in padded]
+
+
+def _json_strings(node: Any) -> Iterator[str]:
+    if isinstance(node, dict):
+        for key, value in node.items():
+            yield str(key)
+            yield from _json_strings(value)
+    elif isinstance(node, list):
+        for value in node:
+            yield from _json_strings(value)
+    elif isinstance(node, str):
+        yield node
+
+
+@pytest.mark.parametrize(
+    ("encoded", "expected"),
+    [
+        (r'{"notice": "Source:\u00a0Solcast"}', ["solcast"]),
+        (r'{"notice:\nDWD": true}', ["dwd"]),
+        ('"İFS"', ["ifs"]),
+        ('"AİFS"', ["aifs"]),
+        ('"\N{LATIN SMALL LETTER DOTLESS I}con"', ["icon"]),
+        ('"dwd_mtg_open_meteo"', ["dwd", "dwd mtg open meteo", "mtg", "open meteo"]),
+        ('["NCEP", "ncep_gfs013"]', ["ncep", "ncep gfs013"]),
+        ('"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"', []),
+        ('"aZ7qDWD9k2sOLCASTx4kM0tG9b1Qf5U8Lx3yI9A7c6VeX8j1pH2m4rT0wN3k6s5u"', []),
+        ('"EPİAŞ"', []),
+        ('"KGÜP"', []),
+    ],
+)
+def test_weather_source_names_are_found_in_decoded_customer_text(
+    encoded: str, expected: list[str]
+) -> None:
+    strings = _json_strings(json.loads(encoded))
+    assert sorted({name for value in strings for name in provider_names(value)}) == expected
 
 
 def _schema_fields(node: Any) -> Iterator[str]:
@@ -501,7 +541,7 @@ def test_customer_schema_fields_are_an_allowlist() -> None:
         for operation in operations.values():
             fields.update(parameter["name"] for parameter in operation.get("parameters", ()))
     assert fields == CUSTOMER_FIELDS
-    assert provider_names(json.dumps(schema, ensure_ascii=False)) == []
+    assert sorted({name for value in _json_strings(schema) for name in provider_names(value)}) == []
 
 
 def _stored_reference_manifest(binding_id: int, administrator_id: int) -> dict[str, Any]:
@@ -647,18 +687,22 @@ def _route_queries(route: str) -> Iterator[dict[str, str]]:
         for offset in (-1, 1):
             yield {"date": local_day(offset).isoformat()}
     elif route == COMPARISON_EXPORT_ROUTE or route.endswith("/performance/"):
-        day = local_day(-1).isoformat()
-        for mode, source in (
-            ("live", "company"),
-            ("automatic", "epias_first_kgup"),
-            ("historical", "company"),
+        for offset, mode, source in (
+            (-1, "live", "company"),
+            (-1, "automatic", "epias_first_kgup"),
+            (-2, "automatic", "epias_first_kgup"),
+            (-1, "historical", "company"),
+            (-1, "historical", "epias_first_kgup"),
         ):
+            day = local_day(offset).isoformat()
             yield {"start_date": day, "end_date": day, "plan_mode": mode, "plan_source": source}
     else:
         yield {}
 
 
-def _workbook_strings(content: bytes, disposition: str) -> set[str]:
+def _workbook_strings(
+    content: bytes, disposition: str, retrospective_notice: str | None
+) -> set[str]:
     header = Message()
     header["Content-Disposition"] = disposition
     filename = header.get_filename()
@@ -668,6 +712,10 @@ def _workbook_strings(content: bytes, disposition: str) -> set[str]:
     try:
         _, _, plan = workbook.worksheets
         assert plan.max_row > 1
+        if retrospective_notice is not None:
+            comment = plan["E2"].comment
+            assert comment is not None
+            assert retrospective_notice in comment.text
         for sheet in workbook.worksheets:
             strings.add(sheet.title)
             for row in sheet.iter_rows():
@@ -698,8 +746,11 @@ def test_customer_surfaces_never_name_a_weather_source(series_reads: SeriesReads
     read.issue(-1, issued_at=plan_day_start(read, -1) - 13 * HOUR)
     read.issue(1)
     retrospective_plan_issue(read, -1, time(8))
-    official_day(read, official_mapping(read, MeasurementBasis.NET_EXPORT), -1)
-    company_plan(read, -1, {12: 12})
+    retrospective_plan_issue(read, -2, time(8))
+    mapping = official_mapping(read, MeasurementBasis.NET_EXPORT)
+    for offset in (-1, -2):
+        official_day(read, mapping, offset)
+    company_plan(read, -1, {12: 12}, priced=True)
     candidate_ids = _outage_candidates(read)
 
     values = {
@@ -711,7 +762,10 @@ def test_customer_surfaces_never_name_a_weather_source(series_reads: SeriesReads
     routes = sorted(_get_routes(get_resolver().url_patterns))
     assert len(routes) == 19
     hits: dict[str, list[str]] = {}
-    for language in ("en", "tr"):
+    for language, retrospective_notice in (
+        ("en", "Calculated retrospectively on"),
+        ("tr", "geriye dönük olarak hesapland\N{LATIN SMALL LETTER DOTLESS I}"),
+    ):
         for route in routes:
             path = "/" + route
             for name, value in values.items():
@@ -723,10 +777,13 @@ def test_customer_surfaces_never_name_a_weather_source(series_reads: SeriesReads
                 assert response.headers["Content-Language"] == language, surface
                 if route == COMPARISON_EXPORT_ROUTE:
                     strings = _workbook_strings(
-                        response.content, response.headers["Content-Disposition"]
+                        response.content,
+                        response.headers["Content-Disposition"],
+                        retrospective_notice
+                        if query["start_date"] == local_day(-2).isoformat()
+                        else None,
                     )
                     _assert_private_fields_absent("\n".join(strings), strings, surface)
-                    names = sorted({name for value in strings for name in provider_names(value)})
                 else:
                     data = response.json()
                     if route.endswith("/outage-candidates/"):
@@ -741,8 +798,8 @@ def test_customer_surfaces_never_name_a_weather_source(series_reads: SeriesReads
                         assert data["plan_comparison"]["matched_hours"] > 0
                     content = response.content.decode()
                     _assert_private_fields_absent(content, set(_keys(data)), surface)
-                    names = provider_names(content)
-                if names:
+                    strings = set(_json_strings(data))
+                if names := sorted({name for value in strings for name in provider_names(value)}):
                     hits[surface] = names
 
         messages = Path(__file__).resolve().parents[1] / "web" / "messages" / language
@@ -751,8 +808,11 @@ def test_customer_surfaces_never_name_a_weather_source(series_reads: SeriesReads
         for catalog in catalogs:
             content = catalog.read_text(encoding="utf-8")
             surface = f"web/messages/{language}/{catalog.name}"
-            _assert_private_fields_absent(content, set(_keys(json.loads(content))), surface)
-            if names := provider_names(content):
+            data = json.loads(content)
+            _assert_private_fields_absent(content, set(_keys(data)), surface)
+            if names := sorted(
+                {name for value in _json_strings(data) for name in provider_names(value)}
+            ):
                 hits[surface] = names
     assert hits == {}
 

@@ -14,7 +14,7 @@ import type { components } from "../src/lib/schema";
 
 type Schemas = components["schemas"];
 type Candidate = Schemas["OutageCandidate"];
-const weatherName = /solcast|open-?meteo|\bdwd\b|\bmtg\b/i;
+const weatherName = /solcast|open[ _-]?meteo|(?<![a-z])(?:dwd|mtg)(?![a-z])/i;
 
 const recovered: Candidate = {
     id: 1,
@@ -443,9 +443,9 @@ const referenceNotice = {
         evidence: "Evidence",
         sourceLabel: "Expected energy source",
         reference_unverified:
-            "Automatic outage detection is on hold until the expected energy for this plant has been checked.",
+            "Automatic outage detection is on hold until Pyracast has checked the expected energy for this plant.",
         missing_reference:
-            "Expected energy cannot be calculated for this period.",
+            "Expected energy could not be calculated for some recent hours.",
     },
     tr: {
         tab: "Kesintiler",
@@ -454,8 +454,9 @@ const referenceNotice = {
         evidence: "Dayanak veriler",
         sourceLabel: "Beklenen enerjinin kaynağı",
         reference_unverified:
-            "Bu santralin beklenen enerjisi kontrol edilene kadar otomatik kesinti tespiti beklemede.",
-        missing_reference: "Bu dönem için beklenen enerji hesaplanamıyor.",
+            "Pyracast bu santralin beklenen enerjisini kontrol edene kadar otomatik kesinti tespiti beklemede.",
+        missing_reference:
+            "Son saatlerin bazıları için beklenen enerji hesaplanamadı.",
     },
 } as const;
 

@@ -397,6 +397,7 @@ def test_member_visibility_admin_review_and_normal_incident_exclusion() -> None:
     accepted = admin.post(target, changed, content_type="application/json")
     assert accepted.status_code == 200, accepted.json()
     decision = accepted.json()
+    assert set(decision) == set(listed)
     assert decision["review_status"] == "confirmed"
     assert decision["revision"] == 2
     assert decision["status"] == "stale"
