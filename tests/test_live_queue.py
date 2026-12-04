@@ -18,7 +18,12 @@ from pyracast.forecasts.models import (
     ForecastSnapshot,
     RequestAttempt,
 )
-from pyracast.incidents.detection_state import DetectionDataStatus, OutageDetectionScan
+from pyracast.incidents.detection_state import (
+    DetectionDataStatus,
+    OutageDetectionScan,
+    OutageReferenceDecision,
+    OutageReferenceSource,
+)
 from pyracast.incidents.models import OutageCandidate
 from pyracast.method_forecasts.models import OutageShadowSample
 from pyracast.method_forecasts.outage_runtime import dispatch_outage_detection
@@ -124,6 +129,12 @@ def test_rabbitmq_delivers_both_outage_jobs_and_redelivery_is_safe(
 ) -> None:
     _, plant = make_plant(monkeypatch)
     monkeypatch.setattr(timezone, "now", lambda: NOW)
+    assert plant.current_configuration_id is not None
+    OutageReferenceDecision.objects.create(
+        configuration_id=plant.current_configuration_id,
+        source=OutageReferenceSource.SOLCAST,
+        evidence={},
+    )
     sample = OutageShadowSample.objects.create(
         plant=plant, target_date=NOW.date() - timedelta(days=2), next_attempt_at=NOW
     )

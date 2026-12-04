@@ -10,6 +10,7 @@ from django.db import IntegrityError, connections, transaction
 from django.test import Client
 from django.utils import timezone
 from psycopg.errors import ForeignKeyViolation
+from pytest_django.fixtures import DjangoAssertNumQueries
 
 from pyracast.accounts.models import Membership, Tenant
 from pyracast.incidents.candidates import Interval, pending_intervals_as_of, sync_signals
@@ -17,6 +18,7 @@ from pyracast.incidents.detection_state import OutageDetectionScan
 from pyracast.incidents.evidence import select_incidents
 from pyracast.incidents.models import IncidentRevision, OutageCandidate, OutageCandidateEvidence
 from pyracast.incidents.rescan import flag_signals_for_rescan
+from pyracast.metering.models import EpiasConnectionRevision
 from pyracast.plants.incident_policy import excluded_periods
 from pyracast.plants.models import Plant
 from pyracast.plants.operations import create_plant
@@ -24,7 +26,9 @@ from pyracast.plants.outage_signals import OutageSignal, SignalStatus
 from pyracast.plants.parameters import PlantParameters
 from pyracast.trash import RETENTION, purge_expired, restore_region, trash_region
 from tests.support.domain import NOW, System, make_system
+from tests.support.historical_production_identity import record_identity
 from tests.support.incident_calibration import incident
+from tests.support.metering import connect
 from tests.support.plant_operations import make_plant
 from tests.support.trash_operations import sibling
 
@@ -108,6 +112,131 @@ def reviewed_incident(*, start: datetime, end: datetime, revision: int = 1) -> d
         "ends_at": end.isoformat(),
         "available_dc_mw": 6,
     }
+
+
+def test_current_meter_scope_controls_scan_status_without_hiding_old_candidates(
+    monkeypatch: pytest.MonkeyPatch, django_assert_max_num_queries: DjangoAssertNumQueries
+) -> None:
+    system, plant = make_plant(monkeypatch)
+    configuration_id = plant.current_configuration_id
+    assert configuration_id is not None
+    connection = connect(plant, system.admin)
+    meter = EpiasConnectionRevision.objects.get(connection=connection, revision=connection.revision)
+    reading = signal((START, START + HOUR))
+    record(
+        plant,
+        replace(
+            reading,
+            evidence={
+                **reading.evidence,
+                "configuration_id": configuration_id,
+                "meter_identity_revision_id": meter.pk,
+            },
+        ),
+    )
+    scan = OutageDetectionScan.objects.create(
+        plant=plant,
+        configuration_id=configuration_id,
+        next_scan_at=NOW,
+        data_status="available",
+        processed_through=NOW.date() - DAY,
+        evaluated_at=NOW,
+        last_usable_at=NOW - HOUR,
+        checkpoint={"meter_identity": meter.pk},
+    )
+    client = client_for(system.member)
+    path = f"{scoped_path(plant)}outage-candidates/"
+    with django_assert_max_num_queries(24):
+        before = client.get(path).json()
+    assert before["data_status"] == "available"
+    assert before["last_usable_at"] is not None
+
+    connection.revision += 1
+    connection.provider_plant_id += 1
+    connection.eic = "CORRECTED"
+    record_identity(monkeypatch, connection, NOW + HOUR)
+    with django_assert_max_num_queries(14) as queries:
+        after = client.get(path).json()
+    [meter_query] = [
+        row["sql"] for row in queries if "metering_epiasconnectionrevision" in row["sql"]
+    ]
+    assert "incidents_outagedetectionscan" in meter_query
+    assert after["data_status"] == "reference_unverified"
+    assert after["last_usable_at"] is None
+    assert after["evaluated_at"] is None
+    assert after["processed_through"] is None
+    assert after["results"] == before["results"]
+    assert after["results"][0]["reference_source"] == "solcast_estimated_actuals"
+    scan.refresh_from_db()
+    assert scan.data_status == "available"
+
+
+@pytest.mark.parametrize("offset", [timedelta(), HOUR])
+@pytest.mark.parametrize("prior_source", ["solcast_estimated_actuals", None])
+def test_reviewing_old_reference_does_not_steal_current_candidate_recovery(
+    offset: timedelta,
+    prior_source: str | None,
+) -> None:
+    system = make_system(approved=True)
+    plant = create(system)
+    old_packet = signal((START, START + 4 * HOUR))
+    new_packet = signal((START + offset, START + 4 * HOUR))
+    old = replace(old_packet, evidence={**old_packet.evidence, "reference_source": prior_source})
+    current = replace(
+        new_packet, evidence={**new_packet.evidence, "reference_source": "dwd_mtg_open_meteo"}
+    )
+    record(plant, old, current)
+    prior = OutageCandidate.objects.get(evidence__reference_source=prior_source)
+    active = OutageCandidate.objects.get(evidence__reference_source="dwd_mtg_open_meteo")
+    reject = client_for(system.member).post(
+        f"{scoped_path(plant)}outage-candidates/{prior.pk}/reject/",
+        {"expected_revision": prior.revision, "reason": "Old transfer is unsuitable"},
+        content_type="application/json",
+    )
+    assert reject.status_code == 200
+
+    recovery = START + 5 * HOUR
+    record(plant, replace(current, starts_at=START, status="recovered", ends_at=recovery))
+
+    active.refresh_from_db()
+    prior.refresh_from_db()
+    assert active.review_status == "pending"
+    assert active.status == "recovered"
+    assert active.ends_at == recovery
+    assert prior.review_status == "rejected"
+    assert prior.ends_at is None
+    assert OutageCandidate.objects.filter(plant=plant).count() == 2
+
+
+def test_unpinned_provider_support_cannot_merge_into_manual_measurements() -> None:
+    system = make_system(approved=True)
+    plant = create(system)
+    previous = signal((START, START + 4 * HOUR))
+    updated = signal((START + HOUR, START + 5 * HOUR), starts_at=START)
+    scope = {
+        "configuration_id": plant.current_configuration_id,
+        "measurement_basis": "net_export",
+    }
+    record(plant, replace(previous, evidence={**previous.evidence, **scope}))
+    record(
+        plant,
+        replace(
+            updated,
+            evidence={
+                **updated.evidence,
+                **scope,
+                "meter_sources": ["manual"],
+                "meter_identity_revision_id": None,
+            },
+        ),
+    )
+
+    previous_row = OutageCandidate.objects.get(evidence__meter_sources=["realtime_generation"])
+    updated_row = OutageCandidate.objects.get(evidence__meter_sources=["manual"])
+    assert previous_row.tracked_support == [[START.isoformat(), (START + 4 * HOUR).isoformat()]]
+    assert updated_row.tracked_support == [
+        [(START + HOUR).isoformat(), (START + 5 * HOUR).isoformat()]
+    ]
 
 
 def test_history_preserves_gaps_and_the_evidence_known_at_each_decision(
@@ -214,7 +343,7 @@ def test_member_visibility_admin_review_and_normal_incident_exclusion() -> None:
     path = f"{scoped_path(plant)}outage-candidates/"
     assert Client().get(path).status_code == 401
     assert outsider.get(path).status_code == 403
-    assert member.get(path).json()["data_status"] == "pending"
+    assert member.get(path).json()["data_status"] == "reference_unverified"
     configuration = plant.current_configuration
     assert configuration is not None
     OutageDetectionScan.objects.update_or_create(

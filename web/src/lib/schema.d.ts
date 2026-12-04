@@ -1126,7 +1126,8 @@ export interface components {
         /**
          * @description * `pending` - Pending
          *     * `available` - Evidence available
-         *     * `missing_reference` - Estimated actuals unavailable
+         *     * `reference_unverified` - Outage reference unverified
+         *     * `missing_reference` - Selected outage reference unavailable
          *     * `missing_production` - Measured production unavailable
          *     * `missing_weather` - Snow and frost conditions unavailable
          *     * `insufficient_support` - Insufficient comparable intervals
@@ -1136,6 +1137,7 @@ export interface components {
         DetectionDataStatusEnum:
             | "pending"
             | "available"
+            | "reference_unverified"
             | "missing_reference"
             | "missing_production"
             | "missing_weather"

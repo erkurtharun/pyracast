@@ -2,6 +2,7 @@ from datetime import datetime
 
 from django.db.models import OuterRef, Subquery
 
+from pyracast.incidents.detection_state import OutageReferenceSource
 from pyracast.incidents.models import (
     OutageCandidate,
     OutageCandidateEvidence,
@@ -11,12 +12,17 @@ from pyracast.incidents.models import (
 
 
 def flag_signals_for_rescan(
-    plant_id: int, *, configuration_id: int, from_at: datetime, requested_at: datetime
+    plant_id: int,
+    *,
+    configuration_id: int,
+    from_at: datetime,
+    requested_at: datetime,
+    other_than: OutageReferenceSource | None = None,
 ) -> int:
     versions = OutageCandidateEvidence.objects.filter(
         candidate_id=OuterRef("pk"), revision=OuterRef("revision")
     ).values("support")
-    candidates = list(
+    rows = (
         OutageCandidate.objects.select_for_update()
         .filter(
             plant_id=plant_id,
@@ -27,6 +33,9 @@ def flag_signals_for_rescan(
         .annotate(recheck_support=Subquery(versions))
         .order_by("pk")
     )
+    if other_than is not None:
+        rows = rows.exclude(evidence__reference_source=other_than)
+    candidates = list(rows)
     replacements = []
     for candidate in candidates:
         candidate.evidence = {

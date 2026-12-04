@@ -6,6 +6,7 @@ from django.db.models import F, Q
 
 from pyracast.db import choices_check
 from pyracast.incidents.detection_state import OutageDetectionScan as OutageDetectionScan
+from pyracast.incidents.detection_state import OutageReferenceDecision as OutageReferenceDecision
 from pyracast.plants.models import TsTzRange
 
 
