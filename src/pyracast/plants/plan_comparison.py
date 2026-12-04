@@ -1,13 +1,15 @@
 from collections import defaultdict
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
 from math import fsum, isfinite
 from typing import TYPE_CHECKING, Literal, TypedDict
+from zoneinfo import ZoneInfo
 
 from pyracast.epias import TIMEZONE as _MARKET_ZONE
 from pyracast.forecasts.faults import CALCULATION_FAULTS, log_fault
+from pyracast.forecasts.selection import ForecastOption, automatic_selection, update_time
 from pyracast.irradiance import local_day_bounds
 from pyracast.plants.compared_hours import compared_hours, finite_mean
 from pyracast.plants.issued_forecasts import (
@@ -34,13 +36,36 @@ from pyracast.plants.plan_source import OfficialPlanHour, OfficialPlanHours, Off
 if TYPE_CHECKING:
     from pyracast.plants.production import NativeProduction, NativeProductionDay
 
-type PlanMode = Literal["live", "historical"]
+type PlanMode = Literal["live", "historical", "automatic"]
 type PlanSource = Literal["epias_first_kgup", "company"]
 type PlanAvailability = Literal["available", "missing_mapping", "missing_plan"]
 type PlanReplayVerifier = Callable[[int, set[int]], dict[int, bool]]
-PLAN_MODES = ("live", "historical")
+PLAN_MODES = ("live", "historical", "automatic")
 PLAN_SOURCES = ("epias_first_kgup", "company")
 HOUR = timedelta(hours=1)
+
+
+@dataclass(frozen=True, slots=True)
+class AutomaticPlanForecasts:
+    options: Mapping[date, tuple[ForecastOption, ...]]
+    at: time | None
+    zone: ZoneInfo
+
+    def select(
+        self, day: date, live: Sequence[int], historical: Sequence[int]
+    ) -> tuple[int | None, Sequence[int]]:
+        options = tuple(
+            option
+            for option in self.options.get(day, ())
+            if self.at is None or update_time(option, self.zone) == self.at
+        )
+        live_ids, historical_ids = set(live), set(historical)
+        chosen = automatic_selection(
+            tuple(option for option in options if option.forecast_id in live_ids), None
+        )
+        return chosen.forecast_id, [
+            option.forecast_id for option in options if option.forecast_id in historical_ids
+        ]
 
 
 class PlanComparisonHour(TypedDict):
@@ -202,6 +227,7 @@ def _hours(
     forecast: dict[tuple[datetime, datetime], float],
     *,
     include_actual: bool,
+    daylight_only: bool,
 ) -> tuple[_PlanHour, ...]:
     by_start = {row.starts_at.astimezone(UTC): row for row in rows}
     starts = [{"start": start.isoformat(), "end": (start + HOUR).isoformat()} for start in by_start]
@@ -217,7 +243,7 @@ def _hours(
             surplus_cost=by_start[hour.start].surplus_cost_per_mwh,
             currency=by_start[hour.start].currency,
         )
-        for hour in compared_hours(starts, production, daylight_only=False)
+        for hour in compared_hours(starts, production, daylight_only=daylight_only)
     )
 
 
@@ -238,8 +264,9 @@ def _day_report(
     configuration_assumed: bool | None,
 ) -> PlanComparisonDay:
     start, end = local_day_bounds(plan.target_date, timezone)
-    complete = len(hours) * HOUR == end - start and all(
-        hour.start == start + index * HOUR for index, hour in enumerate(hours)
+    plan_starts = sorted(amount.starts_at.astimezone(UTC) for amount in plan.amounts)
+    complete = len(plan_starts) * HOUR == end - start and all(
+        moment == start + index * HOUR for index, moment in enumerate(plan_starts)
     )
     live = issue is not None and issue.origin == MethodIssueOrigin.LIVE
     return {
@@ -256,7 +283,9 @@ def _day_report(
         "forecast_configuration_assumed": configuration_assumed,
         "planned_hours": len(hours),
         "matched_hours": len(matched),
-        "planned_energy_mwh": _sum(float(hour.planned) for hour in hours) if complete else None,
+        "planned_energy_mwh": _sum(float(amount.energy_mwh) for amount in plan.amounts)
+        if complete
+        else None,
         "matched_actual_energy_mwh": _sum(float(hour.actual_mwh) for hour in matched)
         if matched
         else None,
@@ -326,6 +355,7 @@ def _official_plans(
     production: NativeProduction,
     now: datetime,
     read_hours: OfficialPlanHours,
+    automatic: AutomaticPlanForecasts | None,
 ) -> tuple[_Plan, ...]:
     start, _ = local_day_bounds(production.days[0].date, _MARKET_ZONE.key)
     _, end = local_day_bounds(production.days[-1].date, _MARKET_ZONE.key)
@@ -347,23 +377,31 @@ def _official_plans(
         else {},
         known_by=now,
     )
-    return tuple(
-        _Plan(
-            target_date=day,
-            source="epias_first_kgup",
-            source_version="first",
-            basis=hours[0].measurement_basis,
-            basis_matches=plant_basis is not None
-            and production.timezone == _MARKET_ZONE.key
-            and hours[0].measurement_basis == plant_basis,
-            cutoff=cutoffs[day],
-            retrieved_at=hours[0].retrieved_at,
-            live_issue_id=live.get(day),
-            historical_issue_ids=historical.get(day, []),
-            amounts=tuple(_PlanAmount(hour.interval_start, hour.planned_mwh) for hour in hours),
+    plans = []
+    for day, hours in rows.items():
+        live_ids, historical_ids = live.get(day, []), historical.get(day, [])
+        live_id, historical_candidates = (
+            automatic.select(day, live_ids, historical_ids)
+            if automatic is not None
+            else (next(iter(live_ids), None), historical_ids)
         )
-        for day, hours in rows.items()
-    )
+        plans.append(
+            _Plan(
+                target_date=day,
+                source="epias_first_kgup",
+                source_version="first",
+                basis=hours[0].measurement_basis,
+                basis_matches=plant_basis is not None
+                and production.timezone == _MARKET_ZONE.key
+                and hours[0].measurement_basis == plant_basis,
+                cutoff=cutoffs[day],
+                retrieved_at=hours[0].retrieved_at,
+                live_issue_id=live_id,
+                historical_issue_ids=historical_candidates,
+                amounts=tuple(_PlanAmount(hour.interval_start, hour.planned_mwh) for hour in hours),
+            )
+        )
+    return tuple(plans)
 
 
 def _selected_plans(
@@ -372,10 +410,11 @@ def _selected_plans(
     now: datetime,
     source: PlanSource | None,
     official_read: OfficialPlanRead | None,
+    automatic: AutomaticPlanForecasts | None,
 ) -> tuple[PlanSource, PlanAvailability, tuple[_Plan, ...]]:
     availability: PlanAvailability = "missing_mapping"
     if source != "company" and official_read is not None and official_read.configured(plant):
-        official = _official_plans(plant, production, now, official_read.hours)
+        official = _official_plans(plant, production, now, official_read.hours, automatic)
         if official:
             return "epias_first_kgup", "available", official
         availability = "missing_plan"
@@ -395,8 +434,13 @@ def plan_comparison(
     *,
     source: PlanSource | None,
     official_read: OfficialPlanRead | None,
+    automatic_forecasts: AutomaticPlanForecasts | None,
 ) -> tuple[PlanComparisonSummary, dict[date, PlanComparisonDay]]:
-    source, availability, plans = _selected_plans(plant, production, now, source, official_read)
+    if mode == "automatic":
+        source = "epias_first_kgup"
+    source, availability, plans = _selected_plans(
+        plant, production, now, source, official_read, automatic_forecasts
+    )
     verified = verify_plan_replays(
         plant.pk, {pk for plan in plans for pk in plan.historical_issue_ids}
     )
@@ -406,12 +450,17 @@ def plan_comparison(
         if (pk := next((pk for pk in plan.historical_issue_ids if pk in verified), None))
         is not None
     }
-    selected_ids = (
-        {plan.target_date: plan.live_issue_id for plan in plans} if mode == "live" else historical
-    )
-    issues = comparison_issues_by_id(
-        plant.pk, {pk for pk in selected_ids.values() if pk is not None}
-    )
+    live = {
+        plan.target_date: plan.live_issue_id for plan in plans if plan.live_issue_id is not None
+    }
+    match mode:
+        case "live":
+            selected_ids = live
+        case "historical":
+            selected_ids = historical
+        case "automatic":
+            selected_ids = historical | live
+    issues = comparison_issues_by_id(plant.pk, set(selected_ids.values()))
     production_by_day = {day.date: day for day in production.days}
     reports = {}
     all_matched = []
@@ -426,6 +475,7 @@ def plan_comparison(
             day,
             _forecast_by_interval(issue),
             include_actual=plan.basis_matches or source == "epias_first_kgup",
+            daylight_only=mode == "automatic",
         )
         paired = (
             [(hour, match) for hour in hours if (match := hour.scenario_hour()) is not None]
@@ -451,7 +501,7 @@ def plan_comparison(
             "mode": mode,
             "source": source,
             "availability": availability,
-            "live_forecast_days": sum(plan.live_issue_id is not None for plan in plans),
+            "live_forecast_days": len(live),
             "historical_forecast_days": len(historical),
             "historical_assumed_days": sum(verified[pk] for pk in historical.values()),
             "incompatible_plan_days": sum(

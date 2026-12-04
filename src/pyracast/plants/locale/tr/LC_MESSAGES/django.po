@@ -71,6 +71,15 @@ msgstr "İlk KGÜP simülasyonu"
 msgid "First KGÜP (MWh)"
 msgstr "İlk KGÜP (MWh)"
 
+msgid "Plan comparison"
+msgstr "Plan karşılaştırması"
+
+msgid "Plant plan / KGÜP (MWh)"
+msgstr "Santral planı / KGÜP (MWh)"
+
+msgid "Automatic plan comparison requires First KGÜP."
+msgstr "Otomatik plan karşılaştırması için İlk KGÜP gerekir."
+
 msgid "Comparison cutoff"
 msgstr "Karşılaştırma kesiti"
 

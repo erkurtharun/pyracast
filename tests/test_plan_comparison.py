@@ -266,24 +266,183 @@ def _official_mapping(read: SeriesReads, basis: MeasurementBasis | None) -> Offi
 
 
 def _official_snapshot(read: SeriesReads, basis: MeasurementBasis | None) -> datetime:
-    mapping = _official_mapping(read, basis)
+    return _official_day(read, _official_mapping(read, basis), -1)
+
+
+def _official_day(
+    read: SeriesReads,
+    mapping: OfficialScheduleMapping,
+    offset: int,
+    *,
+    energy: Mapping[int, int] | None = None,
+) -> datetime:
     retrieved = NOW - HOUR
     snapshot = OfficialScheduleSnapshot.objects.create(
         mapping=mapping,
-        target_date=local_day(-1),
+        target_date=local_day(offset),
         retrieved_at=retrieved,
         content_sha256="a" * 64,
     )
-    start = _start(read, -1)
+    start = _start(read, offset)
+    amounts = {12: 12} if energy is None else energy
     OfficialScheduleHour.objects.bulk_create(
         OfficialScheduleHour(
             snapshot=snapshot,
             interval_start=start + index * HOUR,
-            planned_mwh=Decimal(12 if index == 12 else 0),
+            planned_mwh=Decimal(amounts.get(index, 0)),
         )
         for index in range(24)
     )
     return retrieved
+
+
+def test_automatic_kgup_keeps_daylight_rows_and_the_complete_official_day(
+    series_reads: SeriesReads,
+) -> None:
+    read = series_reads
+    cutoff = datetime.combine(local_day(-2), time(12), MARKET_ZONE)
+    mapping = _official_mapping(read, MeasurementBasis.NET_EXPORT)
+    retrieved = _official_day(read, mapping, -1, energy={3: 5, 12: 12})
+    chosen = read.issue(-1, slot_at=cutoff - HOUR, issued_at=cutoff, power_mw=9)
+    later = read.issue(-1, slot_at=cutoff, issued_at=cutoff + timedelta(minutes=1), power_mw=20)
+    read.meter(-1, 8, by_hour={7: 0, 17: 0})
+    query = {"plan_mode": "automatic", "plan_source": "epias_first_kgup"}
+
+    answer = read.read("performance", **query)
+    [day] = answer["days"]
+    plan = day["plan_comparison"]
+    local_hours = [
+        datetime.fromisoformat(row["start"]).astimezone(MARKET_ZONE).hour for row in plan["hours"]
+    ]
+    assert local_hours == list(range(7, 18))
+    assert plan["planned_hours"] == answer["plan_comparison"]["planned_hours"] == 11
+    assert plan["planned_energy_mwh"] == 17
+    assert OfficialScheduleHour.objects.filter(snapshot__mapping=mapping).count() == 24
+    assert plan["hours"][0]["planned_energy_mwh"] == plan["hours"][0]["actual_energy_mwh"] == 0
+    assert plan["hours"][-1]["planned_energy_mwh"] == plan["hours"][-1]["actual_energy_mwh"] == 0
+    noon = plan["hours"][local_hours.index(12)]
+    assert (noon["planned_energy_mwh"], noon["actual_energy_mwh"], noon["forecast_energy_mwh"]) == (
+        12,
+        8,
+        9,
+    )
+    assert parse_datetime(plan["forecast_issued_at"]) == chosen.issued_at
+    assert parse_datetime(day["issue"]["issued_at"]) == later.issued_at
+    assert answer["plan_comparison"]["financial_scenario"]["savings"] is None
+
+    at_later_slot = read.read("performance", forecast_time="12:00", **query)
+    assert parse_datetime(at_later_slot["days"][0]["issue"]["issued_at"]) == later.issued_at
+    assert at_later_slot["days"][0]["plan_comparison"]["forecast_issued_at"] is None
+    assert at_later_slot["plan_comparison"]["matched_hours"] == 0
+    at_earlier_slot = read.read("performance", forecast_time="11:00", **query)
+    assert parse_datetime(at_earlier_slot["days"][0]["issue"]["issued_at"]) == chosen.issued_at
+    assert at_earlier_slot["days"][0]["plan_comparison"] == plan
+
+    unmatched_response = read.client.get(
+        read.path("performance/export"),
+        query | {"forecast_time": "12:00"},
+        headers={"Accept-Language": "en"},
+    )
+    assert unmatched_response.status_code == 200
+    unmatched_workbook = load_workbook(BytesIO(unmatched_response.content))
+    assert unmatched_workbook.sheetnames == ["Daily comparison", "Hourly comparison"]
+    assert unmatched_workbook["Hourly comparison"]["D7"].value == 20
+    assert unmatched_workbook["Hourly comparison"]["G7"].value == 12
+
+    for language, daily_title, hourly_title, plan_title in (
+        ("en", "Daily comparison", "Hourly comparison", "Plan comparison"),
+        (
+            "tr",
+            "Günlük karş\u0131laşt\u0131rma",
+            "Saatlik karş\u0131laşt\u0131rma",
+            "Plan karş\u0131laşt\u0131rmas\u0131",
+        ),
+    ):
+        response = read.client.get(
+            read.path("performance/export"), query, headers={"Accept-Language": language}
+        )
+        assert response.status_code == 200
+        workbook = load_workbook(BytesIO(response.content))
+        assert workbook[daily_title]["F2"].value == 17
+        hourly = workbook[hourly_title]
+        assert hourly.tables["HourlyComparison"].ref == "A1:G12"
+        assert [hourly[f"{column}7"].value for column in "CDEG"] == [8, 20, 12, 12]
+        assert [hourly[f"G{row}"].value for row in (2, 12)] == [0, 0]
+        sheet = workbook[plan_title]
+        assert sheet.max_row == plan["matched_hours"] + 1
+        rows = list(sheet.iter_rows(min_row=2, values_only=True))
+        noon_row = next(row for row in rows if row[0] == datetime.combine(local_day(-1), time(12)))
+        assert noon_row[1:] == (
+            8,
+            12,
+            9,
+            chosen.slot_at.astimezone(MARKET_ZONE).replace(tzinfo=None),
+        )
+    assert parse_datetime(plan["retrieved_at"]) == retrieved
+
+
+def test_automatic_kgup_keeps_verified_past_hours_when_live_days_are_added(
+    series_reads: SeriesReads,
+) -> None:
+    read = series_reads
+    mapping = _official_mapping(read, MeasurementBasis.NET_EXPORT)
+    for offset in (-3, -2, -1):
+        _official_day(read, mapping, offset)
+        read.meter(offset, 8)
+    verified = retrospective_plan_issue(read, -3, time(8, 40), power_mw=6, assumed=True)
+    unverified = read.retrospective(-3, time(9, 40), power_mw=40)
+    live = read.issue(
+        -2, issued_at=datetime.combine(local_day(-3), time(10), MARKET_ZONE), power_mw=9
+    )
+    read.issue(
+        -2,
+        slot_at=datetime.combine(local_day(-3), time(9), MARKET_ZONE),
+        issued_at=datetime.combine(local_day(-3), time(11), MARKET_ZONE),
+        power_mw=40,
+    )
+    retrospective_plan_issue(read, -1, time(8, 40), power_mw=40, assumed=False)
+    query = {"plan_mode": "automatic"}
+    old_query = {
+        "start_date": local_day(-3).isoformat(),
+        "end_date": local_day(-3).isoformat(),
+        **query,
+    }
+    old = read.read("performance", **old_query)
+    mixed = read.read("performance", **(old_query | {"end_date": local_day(-1).isoformat()}))
+    historic_day, live_day, missing_day = mixed["days"]
+    historic_plan = historic_day["plan_comparison"]
+    assert historic_day == old["days"][0]
+    assert parse_datetime(historic_day["forecast_slot_at"]) == unverified.slot_at
+    assert parse_datetime(historic_plan["forecast_slot_at"]) == verified.slot_at
+    assert parse_datetime(historic_plan["forecast_calculated_at"]) == verified.issued_at
+    assert historic_plan["forecast_configuration_assumed"] is True
+    assert historic_plan["forecast_issued_at"] is None
+    assert historic_plan["matched_hours"] > 0
+    assert parse_datetime(live_day["issue"]["issued_at"]) == live.issued_at
+    assert parse_datetime(live_day["plan_comparison"]["forecast_issued_at"]) == live.issued_at
+    assert missing_day["plan_comparison"]["forecast_slot_at"] is None
+    assert mixed["plan_comparison"]["historical_forecast_days"] == 1
+    assert mixed["plan_comparison"]["live_forecast_days"] == 1
+    assert mixed["plan_comparison"]["matched_hours"] == (
+        old["plan_comparison"]["matched_hours"] + live_day["plan_comparison"]["matched_hours"]
+    )
+
+    response = read.client.get(
+        read.path("performance/export"),
+        old_query | {"end_date": local_day(-1).isoformat()},
+        headers={"Accept-Language": "en"},
+    )
+    assert response.status_code == 200
+    workbook = load_workbook(BytesIO(response.content))
+    sheet = workbook["Plan comparison"]
+    assert sheet.max_row == mixed["plan_comparison"]["matched_hours"] + 1
+    assert sheet["E2"].value == verified.slot_at.astimezone(MARKET_ZONE).replace(tzinfo=None)
+    plan_only = next(
+        row
+        for row in workbook["Hourly comparison"].iter_rows(min_row=2, values_only=True)
+        if row[0] == datetime.combine(local_day(-1), time(12))
+    )
+    assert plan_only[2:] == (8, None, None, None, 12)
 
 
 @pytest.mark.parametrize("historical", [False, True])
@@ -410,6 +569,16 @@ def test_first_kgup_distinguishes_unmapped_and_unavailable_and_keeps_company_his
     _plan(read, -1, {12: 20})
     summary, _ = _comparison(read)
     assert summary["source"] == "company"
+    automatic = read.read("performance", plan_mode="automatic")
+    assert automatic["plan_comparison"]["source"] == "epias_first_kgup"
+    assert automatic["plan_comparison"]["availability"] == "missing_mapping"
+    assert automatic["days"][0]["plan_comparison"] is None
+    assert (
+        read.client.get(
+            read.path("performance"), {"plan_mode": "automatic", "plan_source": "company"}
+        ).status_code
+        == 400
+    )
     for reason in ("missing_mapping", "missing_plan"):
         result = read.read("performance", plan_source="epias_first_kgup")
         assert result["days"][0]["plan_comparison"] is None

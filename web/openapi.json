@@ -3857,12 +3857,12 @@
                         "in": "query",
                         "name": "plan_mode",
                         "schema": {
-                            "enum": ["live", "historical"],
+                            "enum": ["live", "historical", "automatic"],
                             "type": "string",
                             "default": "live",
                             "minLength": 1
                         },
-                        "description": "* `live` - live\n* `historical` - historical"
+                        "description": "* `live` - live\n* `historical` - historical\n* `automatic` - automatic"
                     },
                     {
                         "in": "query",
@@ -4012,12 +4012,12 @@
                         "in": "query",
                         "name": "plan_mode",
                         "schema": {
-                            "enum": ["live", "historical"],
+                            "enum": ["live", "historical", "automatic"],
                             "type": "string",
                             "default": "live",
                             "minLength": 1
                         },
-                        "description": "* `live` - live\n* `historical` - historical"
+                        "description": "* `live` - live\n* `historical` - historical\n* `automatic` - automatic"
                     },
                     {
                         "in": "query",
@@ -8952,9 +8952,9 @@
                 ]
             },
             "PlanComparisonOutputModeEnum": {
-                "enum": ["live", "historical"],
+                "enum": ["live", "historical", "automatic"],
                 "type": "string",
-                "description": "* `live` - live\n* `historical` - historical"
+                "description": "* `live` - live\n* `historical` - historical\n* `automatic` - automatic"
             },
             "PlanFinancialScenarioOutput": {
                 "type": "object",

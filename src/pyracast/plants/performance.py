@@ -13,7 +13,7 @@ from pyracast.accounts.authorization import tenant_membership
 from pyracast.db import read_snapshot
 from pyracast.errors import UNKNOWN_FORECAST_TIME
 from pyracast.forecasts.faults import CALCULATION_FAULTS, log_fault, stored_data
-from pyracast.forecasts.selection import day_total, update_times
+from pyracast.forecasts.selection import ForecastOption, day_total, update_times
 from pyracast.plants.compared_hours import (
     ComparedHour,
     compared_hours,
@@ -30,6 +30,7 @@ from pyracast.plants.issued_forecasts import (
 from pyracast.plants.method_outlook import Issue, past_method_issue, retrospective_value
 from pyracast.plants.models import MethodIssue, MethodIssueOrigin, Plant, PlantConfiguration
 from pyracast.plants.plan_comparison import (
+    AutomaticPlanForecasts,
     PlanMode,
     PlanReplayVerifier,
     PlanSource,
@@ -107,7 +108,7 @@ def production_comparison(
     with stored_data("plant", plant.pk, first, "production"):
         production = native_production_days(plant, first, last, now, configuration=configuration)
     dates = tuple(row.date for row in production.days)
-    figures, times = _forecast_figures(plant, dates, now, today, forecast_time)
+    figures, times, forecast_options = _forecast_figures(plant, dates, now, today, forecast_time)
     plan_summary, plan_days = plan_comparison(
         plant,
         production,
@@ -116,6 +117,11 @@ def production_comparison(
         verify_plan_replays,
         source=plan_source,
         official_read=official_plan_read,
+        automatic_forecasts=AutomaticPlanForecasts(
+            forecast_options, forecast_time, ZoneInfo(plant.region.timezone)
+        )
+        if plan_mode == "automatic"
+        else None,
     )
     days = [
         _day(plant.pk, row, figures[row.date]) | {"plan_comparison": plan_days.get(row.date)}
@@ -162,7 +168,7 @@ def _forecast_figures(
     now: datetime,
     today: date,
     forecast_time: time | None,
-) -> tuple[dict[date, Figure], tuple[time, ...]]:
+) -> tuple[dict[date, Figure], tuple[time, ...], dict[date, tuple[ForecastOption, ...]]]:
     zone = ZoneInfo(plant.region.timezone)
     historical = retrospective_options(plant.pk, dates[0], dates[-1], today, known_by=now)
     available = historical | issue_options(plant.pk, dates, known_by=now, today=today)
@@ -190,6 +196,7 @@ def _forecast_figures(
         dict.fromkeys(dates, Figure(None, missing))
         | {day: _method_figure(issues[pk]) for day, pk in selected.items()},
         times,
+        available,
     )
 
 

@@ -346,6 +346,12 @@ class PerformanceQuery(InputSerializer):
     def validate_forecast_time(self, value: str) -> time:
         return time.fromisoformat(value)
 
+    def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:
+        if attrs["plan_mode"] == "automatic" and attrs.get("plan_source") == "company":
+            message = gettext("Automatic plan comparison requires First KGÜP.")
+            raise serializers.ValidationError({"plan_source": message})
+        return attrs
+
 
 class IssueOutput(serializers.Serializer[Any]):
     slot_at = serializers.DateTimeField()
