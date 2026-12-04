@@ -1,6 +1,5 @@
-from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
-from datetime import UTC, date, datetime, timedelta
+from datetime import date, timedelta
 from decimal import Decimal
 from re import search
 
@@ -15,13 +14,8 @@ from pyracast.background.deadlines import DISPATCH_RESERVATION
 from pyracast.epias import (
     CREDENTIALS_MISSING,
     CREDENTIALS_REJECTED,
-    TIMEZONE,
-    EpiasClient,
     EpiasCredentialsError,
     EpiasError,
-    EpiasScheduleUnit,
-    OfficialKgupDay,
-    OfficialKgupHour,
 )
 from pyracast.metering import official_schedules
 from pyracast.metering.models import (
@@ -54,7 +48,6 @@ from pyracast.metering.official_schedule_scheduler import (
     request_official_schedule_recheck,
 )
 from pyracast.metering.official_schedules import (
-    OfficialScheduleUnitInput,
     configure_official_schedule,
     revoke_official_schedule,
 )
@@ -65,123 +58,24 @@ from pyracast.platform_admin import official_schedules as schedules_console
 from tests.support.api import verified_admin
 from tests.support.domain import NOW, System
 from tests.support.metering import connect
-from tests.support.plant_operations import make_plant
+from tests.support.official_schedule_jobs import (
+    MOVED_UNIT,
+    TODAY,
+    UNIT,
+    JobProvider,
+    manual_mapping,
+)
+from tests.support.official_schedule_jobs import setup as setup
 from tests.support.trash_operations import sibling_plant
 
 pytestmark = pytest.mark.django_db(transaction=True)
-
-TODAY = NOW.astimezone(TIMEZONE).date()
-UNIT = OfficialScheduleUnitInput(31, 841, "40W000000000841Z")
-MOVED_UNIT = OfficialScheduleUnitInput(31, 999, "40W000000000999Z")
-
-
-class JobProvider(EpiasClient):
-    def __init__(self) -> None:
-        self.requests: list[date] = []
-        self.retrieved_at = NOW
-        self.result = Decimal("0")
-        self.available_hours = 24
-        self.before_reply: Callable[[], None] = lambda: None
-        self.error: EpiasError | None = None
-        self.catalog_error: EpiasError | None = None
-        self.discovery_days: list[date] = []
-        self.changed_days: set[date] = set()
-        self.organization_lookups = 0
-        self.known_units: tuple[OfficialScheduleUnitInput, ...] = (UNIT,)
-        self.before_discovery: Callable[[], None] = lambda: None
-
-    def schedule_units(
-        self, organization_id: int, target_date: date, *, deadline: float | None = None
-    ) -> tuple[EpiasScheduleUnit, ...]:
-        if self.catalog_error is not None:
-            raise self.catalog_error
-        assert organization_id == UNIT.organization_id
-        return tuple(
-            EpiasScheduleUnit(unit.uevcb_id, unit.uevcb_eic, "Verified solar block")
-            for unit in self.known_units
-        )
-
-    def pms_plant_id(
-        self, plant_eic: str, target_date: date, *, deadline: float | None = None
-    ) -> int:
-        self.discovery_days.append(target_date)
-        self.before_discovery()
-        if self.catalog_error is not None:
-            raise self.catalog_error
-        return 22
-
-    def pms_schedule_units(
-        self, pms_plant_id: int, target_date: date, *, deadline: float | None = None
-    ) -> tuple[EpiasScheduleUnit, ...]:
-        assert pms_plant_id == 22
-        unit = MOVED_UNIT if target_date in self.changed_days else UNIT
-        return (EpiasScheduleUnit(unit.uevcb_id, unit.uevcb_eic, "Verified solar block"),)
-
-    def schedule_organizations(
-        self, target_date: date, *, deadline: float | None = None
-    ) -> tuple[int, ...]:
-        self.organization_lookups += 1
-        return (UNIT.organization_id,)
-
-    def bulk_schedule_units(
-        self, organization_ids: Sequence[int], target_date: date, *, deadline: float | None = None
-    ) -> tuple[tuple[int, EpiasScheduleUnit], ...]:
-        return tuple(
-            (identifier, unit)
-            for identifier in organization_ids
-            for unit in self.schedule_units(identifier, target_date)
-        )
-
-    def first_kgup(
-        self,
-        organization_id: int,
-        uevcb_id: int,
-        target_date: date,
-        *,
-        deadline: float | None = None,
-    ) -> OfficialKgupDay:
-        self.requests.append(target_date)
-        self.before_reply()
-        if self.error is not None:
-            raise self.error
-        midnight = datetime.combine(target_date, datetime.min.time(), TIMEZONE).astimezone(UTC)
-        return OfficialKgupDay(
-            organization_id,
-            uevcb_id,
-            target_date,
-            self.retrieved_at,
-            tuple(
-                OfficialKgupHour(midnight + timedelta(hours=hour), self.result)
-                for hour in range(self.available_hours)
-            ),
-        )
-
-
-@pytest.fixture
-def setup(monkeypatch: pytest.MonkeyPatch) -> tuple[System, Plant, JobProvider]:
-    system, plant = make_plant(monkeypatch)
-    provider = JobProvider()
-    monkeypatch.setattr(official_schedules, "get_epias_client", lambda: provider)
-    return system, plant, provider
-
-
-def _mapping(
-    system: System, plant: Plant, unit: OfficialScheduleUnitInput = UNIT
-) -> OfficialScheduleMapping:
-    return configure_official_schedule(
-        plant.pk,
-        actor=system.admin,
-        starts_on=TODAY - 6 * DAY,
-        ends_before=None,
-        units=(unit,),
-    )
 
 
 def test_daily_scheduler_prioritizes_tomorrow_after_istanbul_publication(
     setup: tuple[System, Plant, JobProvider],
 ) -> None:
     system, plant, provider = setup
-    mapping = _mapping(system, plant)
+    mapping = manual_mapping(system, plant)
     broker = StubBroker()
     actor = OFFICIAL_SCHEDULE.make_actor(broker)
     earlier = NOW - timedelta(minutes=1)
@@ -208,7 +102,7 @@ def test_publication_gaps_retry_then_allow_backfill(
     setup: tuple[System, Plant, JobProvider], hours: int, reason: EpiasJobError
 ) -> None:
     system, plant, provider = setup
-    mapping = _mapping(system, plant)
+    mapping = manual_mapping(system, plant)
     provider.available_hours = hours
     day = TODAY - DAY
     assert queue_official_schedule_backfill(system.admin, plant.pk, day, day, now=NOW) == 1
@@ -234,7 +128,7 @@ def test_single_active_request_and_retry_after_delay_other_plants(
     setup: tuple[System, Plant, JobProvider],
 ) -> None:
     system, plant, provider = setup
-    mapping = _mapping(system, plant)
+    mapping = manual_mapping(system, plant)
     first_day, second_day = TODAY - 2 * DAY, TODAY - DAY
     assert (
         queue_official_schedule_backfill(system.admin, plant.pk, first_day, second_day, now=NOW)
@@ -273,7 +167,7 @@ def test_revoked_mapping_cannot_publish_from_inflight_response(
     setup: tuple[System, Plant, JobProvider],
 ) -> None:
     system, plant, provider = setup
-    mapping = _mapping(system, plant)
+    mapping = manual_mapping(system, plant)
     day = TODAY - DAY
     assert queue_official_schedule_backfill(system.admin, plant.pk, day, day, now=NOW) == 1
     job = OfficialScheduleJob.objects.get(mapping=mapping, target_date=day)
@@ -292,7 +186,7 @@ def test_operator_rechecks_one_saved_plan_without_duplicating_unchanged_snapshot
     setup: tuple[System, Plant, JobProvider],
 ) -> None:
     system, plant, provider = setup
-    mapping = _mapping(system, plant)
+    mapping = manual_mapping(system, plant)
     day = TODAY - DAY
     assert queue_official_schedule_backfill(system.admin, plant.pk, day, day, now=NOW) == 1
     job = OfficialScheduleJob.objects.get(mapping=mapping, target_date=day)
@@ -335,14 +229,16 @@ def test_platform_operator_maps_and_requests_covered_history(
     assert OfficialScheduleMapping.objects.get().configured_by == actor
     history = client.get(url).content
     assert b"Verified market unit in use" in history
-    assert b"Fetch missing days" in history
+    assert b"Fetch missing days" in client.get(f"{url}?advanced=1").content
     assert b'name="uevcb_id"' not in history
     rejected = client.post(url, {"action": "backfill", "first": first - DAY, "last": last})
     assert rejected.status_code == 400
     assert b"Every requested day needs a verified" in rejected.content
     accepted = client.post(url, {"action": "backfill", "first": first, "last": last}, follow=True)
     assert accepted.status_code == 200
-    assert accepted.redirect_chain == [(f"{url}?first={first}&last={last}#history-result", 302)]
+    assert accepted.redirect_chain == [
+        (f"{url}?advanced=1&first={first}&last={last}#history-result", 302)
+    ]
     assert accepted.context["progress"].requested == accepted.context["progress"].queued == 2
     assert accepted.context["progress"].missing == 2
     assert b"Collection progress" in accepted.content
@@ -371,7 +267,7 @@ def test_history_screen_tracks_connection_and_verification_state(
     )
     page = client.get(url).content.decode()
     assert "Collection is available for previously verified dates." in page
-    assert "Fetch missing days" in page
+    assert "Fetch missing days" in client.get(f"{url}?advanced=1").content.decode()
     assert revoke_official_schedule(historical.pk, actor=system.admin)
 
     meter = connect(plant, system.admin)
@@ -395,7 +291,7 @@ def test_missing_and_rejected_credentials_pause_without_spending_attempts(
     setup: tuple[System, Plant, JobProvider],
 ) -> None:
     system, plant, provider = setup
-    mapping = _mapping(system, plant)
+    mapping = manual_mapping(system, plant)
     day = TODAY - DAY
     queue_official_schedule_backfill(system.admin, plant.pk, day, day, now=NOW)
     job = OfficialScheduleJob.objects.get(mapping=mapping)
@@ -421,7 +317,7 @@ def test_archived_terminal_or_unavailable_job_reconciles_without_a_provider_call
     setup: tuple[System, Plant, JobProvider],
 ) -> None:
     system, plant, provider = setup
-    mapping = _mapping(system, plant)
+    mapping = manual_mapping(system, plant)
     far_past = TODAY - 6 * DAY
     queue_official_schedule_backfill(system.admin, plant.pk, far_past, TODAY, now=NOW)
     rows = list(OfficialScheduleJob.objects.filter(mapping=mapping).order_by("target_date"))
@@ -459,7 +355,7 @@ def test_lost_broker_reservation_is_repeated_and_actor_delivers(
     setup: tuple[System, Plant, JobProvider],
 ) -> None:
     system, plant, provider = setup
-    mapping = _mapping(system, plant)
+    mapping = manual_mapping(system, plant)
     day = TODAY - DAY
     queue_official_schedule_backfill(system.admin, plant.pk, day, day, now=NOW)
     job = OfficialScheduleJob.objects.get(mapping=mapping)
@@ -477,7 +373,7 @@ def test_advisory_gate_and_replaced_lease_prevent_a_stale_publish(
     setup: tuple[System, Plant, JobProvider],
 ) -> None:
     system, plant, provider = setup
-    mapping = _mapping(system, plant)
+    mapping = manual_mapping(system, plant)
     day = TODAY - DAY
     queue_official_schedule_backfill(system.admin, plant.pk, day, day, now=NOW)
     job = OfficialScheduleJob.objects.get(mapping=mapping)
@@ -509,7 +405,7 @@ def test_schedule_name_authority_visible_and_unchanged_plan_recheck_is_coalesced
     setup: tuple[System, Plant, JobProvider],
 ) -> None:
     system, plant, provider = setup
-    mapping = _mapping(system, plant)
+    mapping = manual_mapping(system, plant)
     day = TODAY - DAY
     client, _actor = verified_admin()
     url = reverse("admin:workspace_official_schedules", args=(system.region.pk,))
@@ -728,7 +624,7 @@ def test_existing_production_connection_bootstraps_recent_history_and_basis_can_
     url = reverse("admin:workspace_official_schedules", args=(system.region.pk,))
     page = client.get(url)
     assert "Plans are collected automatically from your EPİAŞ connection." in page.content.decode()
-    assert b"Fetch missing days" in page.content
+    assert b"Fetch missing days" in client.get(f"{url}?advanced=1").content
     assert b"Confirm measured-energy comparison basis" not in page.content
     assert b"Verify saved day again" not in page.content
     advanced = client.get(f"{url}?advanced=1")
@@ -754,7 +650,7 @@ def test_existing_production_connection_bootstraps_recent_history_and_basis_can_
     changed = client.get(url).content.decode()
     assert f'href="{url}?advanced=1#catalog-title"' in changed
     assert "Plans are collected automatically from your EPİAŞ connection." not in changed
-    assert "Fetch missing days" in changed
+    assert "Fetch missing days" in client.get(f"{url}?advanced=1").content.decode()
     job.last_error = ""
     job.save(update_fields=("last_error",))
     assert revoke_official_schedule(mapping.pk, actor=system.admin)
@@ -769,7 +665,7 @@ def test_discovery_defers_to_manual_mapping_and_later_connection_revision(
     system, plant, provider = setup
     meter = connect(plant, system.admin)
     discovery = OFFICIAL_SCHEDULE_DISCOVERY.make_actor(StubBroker())
-    manual = _mapping(system, plant)
+    manual = manual_mapping(system, plant)
     assert dispatch_official_schedule_discovery(discovery, now=NOW) == 0
     assert revoke_official_schedule(manual.pk, actor=system.admin)
     assert dispatch_official_schedule_discovery(discovery, now=NOW) == 1
@@ -802,7 +698,7 @@ def test_discovery_retry_after_applies_to_collection_and_ambiguous_needs_operato
 ) -> None:
     system, plant, provider = setup
     meter = connect(plant, system.admin)
-    manual = _mapping(system, sibling_plant(system))
+    manual = manual_mapping(system, sibling_plant(system))
     due = OfficialScheduleJob.objects.create(
         mapping=manual, target_date=TODAY - DAY, available_at=NOW
     )
@@ -877,7 +773,7 @@ def test_daily_reservation_precedes_discovery_and_discovery_precedes_history(
     system, plant, provider = setup
     meter = connect(plant, system.admin)
     provider.known_units = (UNIT, MOVED_UNIT)
-    manual = _mapping(system, sibling_plant(system), MOVED_UNIT)
+    manual = manual_mapping(system, sibling_plant(system), MOVED_UNIT)
     daily = OfficialScheduleJob.objects.create(
         mapping=manual,
         target_date=TODAY + DAY,
@@ -995,7 +891,7 @@ def test_console_disallows_basis_confirmation_outside_the_automatic_mapping_scop
     setup: tuple[System, Plant, JobProvider], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     system, plant, _provider = setup
-    mapping = _mapping(system, plant)
+    mapping = manual_mapping(system, plant)
     client, _actor = verified_admin()
     url = reverse("admin:workspace_official_schedules", args=(system.region.pk,))
     payload = {

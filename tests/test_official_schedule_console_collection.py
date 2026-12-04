@@ -1,0 +1,339 @@
+from datetime import timedelta
+from re import search
+from uuid import uuid4
+
+import pytest
+from django.urls import reverse
+from django.utils import timezone
+from django.utils.dateformat import format as format_date
+
+from pyracast.epias import EpiasError
+from pyracast.metering.models import (
+    EpiasConnectionRevision,
+    EpiasJobError,
+    EpiasJobStatus,
+    OfficialScheduleDiscoveryError,
+    OfficialScheduleJob,
+    OfficialScheduleSnapshot,
+    ScheduleDiscoveryJob,
+)
+from pyracast.metering.official_schedule_runtime import (
+    reserve_official_schedule_jobs,
+    run_official_schedule_job,
+)
+from pyracast.metering.official_schedule_scheduler import (
+    DAY,
+    enqueue_official_schedule_jobs,
+    queue_official_schedule_backfill,
+)
+from pyracast.metering.official_schedules import configure_official_schedule
+from pyracast.plants.models import Plant
+from tests.support.api import verified_admin
+from tests.support.domain import NOW, System
+from tests.support.metering import connect
+from tests.support.official_schedule import automatic_mapping, stored_snapshot
+from tests.support.official_schedule_jobs import (
+    MOVED_UNIT,
+    TODAY,
+    UNIT,
+    JobProvider,
+    manual_mapping,
+)
+from tests.support.official_schedule_jobs import setup as setup
+from tests.support.trash_operations import sibling_plant
+
+pytestmark = pytest.mark.django_db(transaction=True)
+
+
+@pytest.mark.parametrize(
+    ("received", "failed_offset", "show_progress", "review"),
+    [
+        (6, None, True, False),
+        (10, None, False, False),
+        (10, 1, False, False),
+        (9, 0, False, False),
+        (6, None, False, True),
+    ],
+    ids=["waiting", "complete", "complete-with-missed-tomorrow", "settled", "mapping-review"],
+)
+def test_past_plan_coverage_shows_progress_only_while_collection_can_continue(
+    setup: tuple[System, Plant, JobProvider],
+    received: int,
+    failed_offset: int | None,
+    show_progress: bool,
+    review: bool,
+) -> None:
+    system, plant, _ = setup
+    first = TODAY - 9 * DAY
+    mapping = automatic_mapping(system, plant, first, NOW)
+    for offset in range(received):
+        stored_snapshot(mapping, first + offset * DAY, NOW)
+    if received == 6:
+        for offset in (6, 7):
+            OfficialScheduleJob.objects.create(
+                mapping=mapping, target_date=first + offset * DAY, available_at=NOW
+            )
+    if review:
+        ScheduleDiscoveryJob.objects.create(
+            connection_revision=mapping.connection_revision,
+            status=EpiasJobStatus.FAILED,
+            last_error=OfficialScheduleDiscoveryError.MAPPING_CHANGED,
+            available_at=NOW,
+        )
+    if failed_offset is not None:
+        failed_day = TODAY + failed_offset * DAY
+        OfficialScheduleJob.objects.create(
+            mapping=mapping,
+            target_date=failed_day,
+            status=EpiasJobStatus.FAILED,
+            available_at=NOW,
+        )
+
+    client, _ = verified_admin()
+    response = client.get(reverse("admin:workspace_official_schedules", args=(system.region.pk,)))
+    assert response.status_code == 200
+    page = response.content.decode()
+    past_plans = page.split("Past plans</h2>", 1)[1].split("</section>", 1)[0]
+    first_label = format_date(first, "j M Y")
+    if received == 10:
+        assert f"All 10 days since {first_label} received." in past_plans
+    else:
+        assert f"Received {received} of 10 days since {first_label}." in past_plans
+    progress = search(r"<progress\b[^>]*>", past_plans)
+    if show_progress:
+        assert progress is not None
+        assert 'value="6"' in progress[0]
+        assert 'max="10"' in progress[0]
+        assert 'aria-label="Plans received"' in progress[0]
+        description = search(r'aria-describedby="([^"]+)"', progress[0])
+        assert description is not None
+        assert f'id="{description[1]}"' in past_plans
+    else:
+        assert progress is None
+    assert ("Collection continues in the background." in past_plans) == show_progress
+    if failed_offset is not None:
+        label = format_date(TODAY + failed_offset * DAY, "j M Y")
+        assert "Plans not received" in page
+        assert f"Could not collect the plan: {label}" in page
+        assert label not in past_plans
+
+
+def test_coverage_excludes_days_on_a_replaced_connection_revision(
+    setup: tuple[System, Plant, JobProvider],
+) -> None:
+    system, plant, _ = setup
+    first = TODAY - 9 * DAY
+    old = automatic_mapping(system, plant, first, NOW)
+    revision = old.connection_revision
+    assert revision is not None
+    meter = revision.connection
+    meter.revision += 1
+    meter.save(update_fields=("revision",))
+    EpiasConnectionRevision.objects.create(
+        connection=meter,
+        revision=meter.revision,
+        provider_plant_id=meter.provider_plant_id,
+        eic=meter.eic,
+        connected_at=NOW,
+    )
+    current_first = first + 2 * DAY
+    old.ends_before = current_first
+    old.save(update_fields=("ends_before",))
+    stored_snapshot(old, first, NOW)
+    configure_official_schedule(
+        plant.pk, actor=system.admin, starts_on=current_first, ends_before=None, units=(UNIT,)
+    )
+
+    client, _ = verified_admin()
+    response = client.get(reverse("admin:workspace_official_schedules", args=(system.region.pk,)))
+    assert response.status_code == 200
+    first_label = format_date(current_first, "j M Y")
+    assert f"Received 0 of 8 days since {first_label}." in response.content.decode()
+
+
+def test_coverage_limits_collection_to_366_days_through_today(
+    setup: tuple[System, Plant, JobProvider],
+) -> None:
+    system, plant, _ = setup
+    automatic_mapping(system, plant, TODAY - 400 * DAY, NOW)
+
+    client, _ = verified_admin()
+    response = client.get(reverse("admin:workspace_official_schedules", args=(system.region.pk,)))
+    assert response.status_code == 200
+    first_label = format_date(TODAY - 365 * DAY, "j M Y")
+    assert f"Received 0 of 366 days since {first_label}." in response.content.decode()
+
+
+def test_permanent_daily_failure_is_not_requeued_by_the_scheduler(
+    setup: tuple[System, Plant, JobProvider],
+) -> None:
+    system, plant, provider = setup
+    mapping = manual_mapping(system, plant)
+    enqueue_official_schedule_jobs(NOW)
+    job = OfficialScheduleJob.objects.get(mapping=mapping, target_date=TODAY + DAY)
+    provider.error = EpiasError("epias_request_failed", retryable=False, http_status=400)
+    assert not run_official_schedule_job(job.pk, now=NOW)
+    for current in (NOW, NOW + DAY, NOW + 2 * DAY):
+        enqueue_official_schedule_jobs(current)
+        job.refresh_from_db()
+        assert (job.status, job.attempts) == (EpiasJobStatus.FAILED, 1)
+    assert provider.requests == [TODAY + DAY]
+
+
+def test_retry_restores_missed_days_and_keeps_daily_priority_and_provider_pause(
+    setup: tuple[System, Plant, JobProvider], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    system, plant, provider = setup
+    mapping = manual_mapping(system, plant)
+    yesterday, tomorrow = TODAY - DAY, TODAY + DAY
+    queue_official_schedule_backfill(system.admin, plant.pk, yesterday, yesterday, now=NOW)
+    history = OfficialScheduleJob.objects.get(mapping=mapping, target_date=yesterday)
+    provider.available_hours = 0
+    for _ in range(3):
+        assert not run_official_schedule_job(history.pk, now=history.available_at)
+        history.refresh_from_db()
+    assert (history.status, history.attempts) == (EpiasJobStatus.AWAITING_PUBLICATION, 3)
+
+    current = history.available_at + timedelta(minutes=1)
+    monkeypatch.setattr(timezone, "now", lambda: current)
+    enqueue_official_schedule_jobs(current)
+    daily = OfficialScheduleJob.objects.get(mapping=mapping, target_date=tomorrow)
+    deadline = daily.retry_until
+    assert deadline is not None
+    assert deadline > current
+    provider.error = EpiasError("epias_request_failed", retryable=False, http_status=400)
+    assert not run_official_schedule_job(daily.pk, now=current)
+    daily.refresh_from_db()
+    assert (daily.status, daily.attempts) == (EpiasJobStatus.FAILED, 1)
+    pause_until = current + timedelta(minutes=2)
+    daily.provider_pause_until = pause_until
+    daily.dispatched_at = current
+    daily.save(update_fields=("provider_pause_until", "dispatched_at"))
+
+    archived_day = TODAY - 5 * DAY
+    stored_snapshot(mapping, archived_day, NOW)
+    archived = OfficialScheduleJob.objects.create(
+        mapping=mapping, target_date=archived_day, available_at=NOW, status=EpiasJobStatus.FAILED
+    )
+    pending = OfficialScheduleJob.objects.get(mapping=mapping, target_date=TODAY)
+    running = OfficialScheduleJob.objects.get(mapping=mapping, target_date=TODAY - 2 * DAY)
+    running.status = EpiasJobStatus.RUNNING
+    running.lease_token = uuid4()
+    running.lease_expires_at = current + timedelta(minutes=1)
+    running.save(update_fields=("status", "lease_token", "lease_expires_at"))
+    provider.known_units = (UNIT, MOVED_UNIT)
+    other_mapping = manual_mapping(system, sibling_plant(system), MOVED_UNIT)
+    other = OfficialScheduleJob.objects.create(
+        mapping=other_mapping,
+        target_date=yesterday,
+        available_at=NOW,
+        status=EpiasJobStatus.FAILED,
+    )
+    untouched = OfficialScheduleJob.objects.filter(
+        pk__in=(archived.pk, pending.pk, running.pk, other.pk)
+    )
+    original = list(untouched.order_by("pk").values())
+
+    client, _ = verified_admin()
+    url = reverse("admin:workspace_official_schedules", args=(system.region.pk,))
+    page = client.get(url).content.decode()
+    assert "Plans not received" in page
+    failure = f"Could not collect the plan: {format_date(tomorrow, 'j M Y')}"
+    unpublished = f"EPİAŞ did not publish a complete plan: {format_date(yesterday, 'j M Y')}"
+    assert page.index(failure) < page.index(unpublished)
+    assert "These days are not tried again automatically." in page
+    assert "Try 2 days again" in page
+
+    retried = client.post(url, {"action": "retry"}, follow=True)
+    assert retried.redirect_chain == [(url, 302)]
+    assert b"2 days will be tried again." in retried.content
+    for job in (daily, history):
+        job.refresh_from_db()
+        assert (job.status, job.attempts, job.last_error) == (EpiasJobStatus.PENDING, 0, "")
+        assert job.dispatched_at is None
+        assert job.available_at == current
+    assert daily.retry_until == deadline
+    assert daily.provider_pause_until == pause_until
+    assert history.retry_until is None
+    assert list(untouched.order_by("pk").values()) == original
+    stale = client.post(url, {"action": "retry"}, follow=True)
+    assert stale.redirect_chain == [(url, 302)]
+    assert b"No day is waiting to be tried again." in stale.content
+
+    provider.error = None
+    provider.available_hours = 24
+    assert reserve_official_schedule_jobs(current) == []
+    assert reserve_official_schedule_jobs(pause_until) == [daily.pk]
+    assert run_official_schedule_job(daily.pk, now=pause_until)
+    assert OfficialScheduleSnapshot.objects.filter(mapping=mapping, target_date=tomorrow).exists()
+
+
+@pytest.mark.parametrize(
+    ("reason", "retryable"),
+    [
+        (OfficialScheduleDiscoveryError.MAPPING_CHANGED, False),
+        (OfficialScheduleDiscoveryError.UNMATCHED, True),
+    ],
+)
+def test_retry_follows_the_mapping_for_the_missed_day_during_review(
+    setup: tuple[System, Plant, JobProvider],
+    reason: OfficialScheduleDiscoveryError,
+    retryable: bool,
+) -> None:
+    system, plant, _ = setup
+    yesterday = TODAY - DAY
+    if retryable:
+        meter = connect(plant, system.admin)
+        revision = EpiasConnectionRevision.objects.get(connection=meter, revision=meter.revision)
+        mapping = configure_official_schedule(
+            plant.pk, actor=system.admin, starts_on=yesterday, ends_before=TODAY, units=(UNIT,)
+        )
+    else:
+        mapping = automatic_mapping(system, plant, yesterday, NOW)
+        revision = mapping.connection_revision
+        assert revision is not None
+    ScheduleDiscoveryJob.objects.update_or_create(
+        connection_revision=revision,
+        defaults={"last_error": reason, "status": EpiasJobStatus.FAILED, "available_at": NOW},
+    )
+    job = OfficialScheduleJob.objects.create(
+        mapping=mapping,
+        target_date=yesterday,
+        status=EpiasJobStatus.FAILED,
+        last_error=EpiasJobError.PROVIDER_FAILURE,
+        attempts=1,
+        available_at=NOW,
+        retry_until=NOW,
+    )
+
+    client, _ = verified_admin()
+    url = reverse("admin:workspace_official_schedules", args=(system.region.pk,))
+    page = client.get(url).content
+    assert b"Review mapping" in page
+    assert (b"Plans not received" in page) == retryable
+    retried = client.post(url, {"action": "retry"}, follow=True)
+    assert retried.redirect_chain == [(url, 302)]
+    job.refresh_from_db()
+    if retryable:
+        assert b"1 day will be tried again." in retried.content
+        assert (job.status, job.attempts, job.retry_until) == (EpiasJobStatus.PENDING, 0, None)
+    else:
+        assert b"No day is waiting to be tried again." in retried.content
+        assert (job.status, job.attempts, job.retry_until) == (EpiasJobStatus.FAILED, 1, NOW)
+
+
+def test_retry_requires_a_recent_operator_proof(setup: tuple[System, Plant, JobProvider]) -> None:
+    system, plant, _ = setup
+    mapping = manual_mapping(system, plant)
+    job = OfficialScheduleJob.objects.create(
+        mapping=mapping,
+        target_date=TODAY - DAY,
+        status=EpiasJobStatus.FAILED,
+        attempts=1,
+        available_at=NOW,
+    )
+    client, _ = verified_admin(confirmed=False)
+    url = reverse("admin:workspace_official_schedules", args=(system.region.pk,))
+    assert client.post(url, {"action": "retry"}).status_code == 403
+    job.refresh_from_db()
+    assert (job.status, job.attempts) == (EpiasJobStatus.FAILED, 1)
