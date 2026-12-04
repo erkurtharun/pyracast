@@ -1,4 +1,3 @@
-from collections.abc import Mapping
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
 from io import BytesIO
@@ -22,14 +21,11 @@ from pyracast.epias import (
     OfficialKgupHour,
 )
 from pyracast.forecast_method.contract import Member
-from pyracast.irradiance import local_day_bounds
 from pyracast.metering.models import (
     EpiasJobStatus,
     OfficialScheduleHour,
     OfficialScheduleJob,
     OfficialScheduleMapping,
-    OfficialScheduleSnapshot,
-    OfficialScheduleUnit,
     ScheduleDiscoveryJob,
 )
 from pyracast.metering.operations import connect_epias
@@ -41,14 +37,20 @@ from pyracast.orchestration.kinds import (
 )
 from pyracast.plants.models import (
     MeasurementBasis,
-    PlantProductionPlan,
-    PlantProductionPlanHour,
     ProductionObservation,
-    ProductionPlanSource,
 )
 from tests.support.domain import NOW
 from tests.support.invariants import stored_again
-from tests.support.series_reads import HOUR, SeriesReads, local_day, retrospective_plan_issue
+from tests.support.series_reads import (
+    HOUR,
+    SeriesReads,
+    company_plan,
+    local_day,
+    official_day,
+    official_mapping,
+    plan_day_start,
+    retrospective_plan_issue,
+)
 from tests.support.series_reads import series_reads_fixture as series_reads_fixture
 from tests.support.settlement_calibration import settlement
 
@@ -207,93 +209,14 @@ def test_existing_verified_epias_connection_bootstraps_archived_plans_for_compar
     assert [sheet[f"{column}14"].value for column in "BCDE"] == [12, 18, 9, None]
 
 
-def _start(read: SeriesReads, offset: int) -> datetime:
-    return local_day_bounds(local_day(offset), read.system.binding.timezone)[0]
-
-
-def _plan(
-    read: SeriesReads,
-    offset: int,
-    energy: Mapping[int, int],
-    *,
-    priced: bool = False,
-) -> PlantProductionPlan:
-    start = _start(read, offset)
-    plan = PlantProductionPlan.objects.create(
-        plant=read.plant,
-        target_date=local_day(offset),
-        decision_at=start - 12 * HOUR,
-        measurement_basis=MeasurementBasis.NET_EXPORT,
-        source=ProductionPlanSource.COMPANY,
-        source_version="dispatch-sheet-1",
-        recorded_by=read.system.member,
-    )
-    PlantProductionPlanHour.objects.bulk_create(
-        PlantProductionPlanHour(
-            plan=plan,
-            starts_at=start + hour * HOUR,
-            energy_mwh=Decimal(value),
-            shortfall_cost_per_mwh=Decimal(10) if priced else None,
-            surplus_cost_per_mwh=Decimal(4) if priced else None,
-            currency="TRY" if priced else None,
-            cost_recorded_at=NOW if priced else None,
-            cost_recorded_by=read.system.member if priced else None,
-        )
-        for hour, value in energy.items()
-    )
-    return plan
-
-
 def _comparison(read: SeriesReads, mode: str = "live") -> tuple[dict[str, Any], dict[str, Any]]:
     data = read.read("performance", plan_mode=mode)
     [day] = data["days"]
     return data["plan_comparison"], day
 
 
-def _official_mapping(read: SeriesReads, basis: MeasurementBasis | None) -> OfficialScheduleMapping:
-    mapping = OfficialScheduleMapping.objects.create(
-        plant=read.plant,
-        starts_on=local_day(-30),
-        measurement_basis=basis,
-    )
-    OfficialScheduleUnit.objects.create(
-        mapping=mapping,
-        organization_id=17,
-        uevcb_id=29,
-        uevcb_eic="40W0123456789ABC",
-    )
-    return mapping
-
-
 def _official_snapshot(read: SeriesReads, basis: MeasurementBasis | None) -> datetime:
-    return _official_day(read, _official_mapping(read, basis), -1)
-
-
-def _official_day(
-    read: SeriesReads,
-    mapping: OfficialScheduleMapping,
-    offset: int,
-    *,
-    energy: Mapping[int, int] | None = None,
-) -> datetime:
-    retrieved = NOW - HOUR
-    snapshot = OfficialScheduleSnapshot.objects.create(
-        mapping=mapping,
-        target_date=local_day(offset),
-        retrieved_at=retrieved,
-        content_sha256="a" * 64,
-    )
-    start = _start(read, offset)
-    amounts = {12: 12} if energy is None else energy
-    OfficialScheduleHour.objects.bulk_create(
-        OfficialScheduleHour(
-            snapshot=snapshot,
-            interval_start=start + index * HOUR,
-            planned_mwh=Decimal(amounts.get(index, 0)),
-        )
-        for index in range(24)
-    )
-    return retrieved
+    return official_day(read, official_mapping(read, basis), -1)
 
 
 def test_automatic_kgup_keeps_daylight_rows_and_the_complete_official_day(
@@ -301,8 +224,8 @@ def test_automatic_kgup_keeps_daylight_rows_and_the_complete_official_day(
 ) -> None:
     read = series_reads
     cutoff = datetime.combine(local_day(-2), time(12), MARKET_ZONE)
-    mapping = _official_mapping(read, MeasurementBasis.NET_EXPORT)
-    retrieved = _official_day(read, mapping, -1, energy={3: 5, 12: 12})
+    mapping = official_mapping(read, MeasurementBasis.NET_EXPORT)
+    retrieved = official_day(read, mapping, -1, energy={3: 5, 12: 12})
     chosen = read.issue(-1, slot_at=cutoff - HOUR, issued_at=cutoff, power_mw=9)
     later = read.issue(-1, slot_at=cutoff, issued_at=cutoff + timedelta(minutes=1), power_mw=20)
     read.meter(-1, 8, by_hour={7: 0, 17: 0})
@@ -387,10 +310,10 @@ def test_automatic_kgup_keeps_verified_past_hours_when_live_days_are_added(
     assumed: bool,
 ) -> None:
     read = series_reads
-    mapping = _official_mapping(read, MeasurementBasis.NET_EXPORT)
+    mapping = official_mapping(read, MeasurementBasis.NET_EXPORT)
     read.retrospective(-4, time(8, 40), power_mw=7)
     for offset in (-3, -2, -1):
-        _official_day(read, mapping, offset, energy={} if offset == -3 else None)
+        official_day(read, mapping, offset, energy={} if offset == -3 else None)
         read.meter(offset, 8)
     verified = retrospective_plan_issue(read, -3, time(8, 40), power_mw=6, assumed=assumed)
     unverified = read.retrospective(-3, time(9, 40), power_mw=40)
@@ -502,7 +425,7 @@ def test_automatic_kgup_exports_plain_comparison_without_an_official_plan(
     region = read.system.region
     region.timezone = region_timezone
     region.save(update_fields=["timezone"])
-    _official_mapping(read, MeasurementBasis.NET_EXPORT)
+    official_mapping(read, MeasurementBasis.NET_EXPORT)
     read.issue(-1, power_mw=11)
     read.meter(-1, 8)
     query = {"plan_mode": "automatic"}
@@ -533,8 +456,8 @@ def test_first_kgup_selects_forecast_as_of_market_cutoff_and_exports_provenance(
 ) -> None:
     read = series_reads
     cutoff = datetime.combine(local_day(-2), time(12), MARKET_ZONE)
-    firm = _plan(read, -1, {12: 30}, priced=True)
-    _plan(read, -2, {12: 10})
+    firm = company_plan(read, -1, {12: 30}, priced=True)
+    company_plan(read, -2, {12: 10})
     retrieved = _official_snapshot(read, MeasurementBasis.NET_EXPORT)
     chosen = read.issue(-1, slot_at=cutoff - HOUR, issued_at=cutoff, power_mw=9)
     later = read.issue(-1, slot_at=cutoff, issued_at=cutoff + timedelta(minutes=1), power_mw=20)
@@ -647,7 +570,7 @@ def test_first_kgup_distinguishes_unmapped_and_unavailable_and_keeps_company_his
     series_reads: SeriesReads,
 ) -> None:
     read = series_reads
-    _plan(read, -1, {12: 20})
+    company_plan(read, -1, {12: 20})
     summary, _ = _comparison(read)
     assert summary["source"] == "company"
     automatic = read.read("performance", plan_mode="automatic")
@@ -666,7 +589,7 @@ def test_first_kgup_distinguishes_unmapped_and_unavailable_and_keeps_company_his
         assert result["plan_comparison"]["source"] == "epias_first_kgup"
         assert result["plan_comparison"]["availability"] == reason
         if reason == "missing_mapping":
-            _official_mapping(read, None)
+            official_mapping(read, None)
     assert read.client.get(read.path("performance"), {"plan_source": "dpp"}).status_code == 400
     assert (
         read.client.get(
@@ -681,12 +604,12 @@ def test_plan_compares_both_errors_and_costs_on_identical_hours_with_earlier_liv
     series_reads: SeriesReads,
 ) -> None:
     read = series_reads
-    plan = _plan(read, -1, {12: 18, 13: 2, 14: 0}, priced=True)
+    plan = company_plan(read, -1, {12: 18, 13: 2, 14: 0}, priced=True)
     early = read.issue(-1, issued_at=plan.decision_at, power_mw=10)
     later = read.issue(-1, issued_at=plan.decision_at + timedelta(minutes=1), power_mw=20)
     read.meter(-1, energy_mwh=8)
     ProductionObservation.objects.filter(
-        plant=read.plant, starts_at=_start(read, -1) + 14 * HOUR
+        plant=read.plant, starts_at=plan_day_start(read, -1) + 14 * HOUR
     ).delete()
 
     summary, day = _comparison(read)
@@ -725,7 +648,7 @@ def test_historical_mode_uses_only_retrospective_reference_before_company_decisi
     series_reads: SeriesReads, assumed: bool
 ) -> None:
     read = series_reads
-    plan = _plan(read, -1, dict.fromkeys(range(24), 1))
+    plan = company_plan(read, -1, dict.fromkeys(range(24), 1))
     old = retrospective_plan_issue(read, -1, time(8, 0), power_mw=3, assumed=assumed)
     retrospective_plan_issue(read, -1, time(14, 0), power_mw=5)
     read.meter(-1, energy_mwh=0)
@@ -756,7 +679,7 @@ def test_replay_requires_retained_weather_with_a_cycle_before_the_decision(
     series_reads: SeriesReads, defect: str
 ) -> None:
     read = series_reads
-    _plan(read, -1, {12: 10})
+    company_plan(read, -1, {12: 10})
     read.meter(-1, energy_mwh=8)
     if defect == "missing_manifest":
         read.retrospective(-1, time(8, 0), power_mw=3)
@@ -779,7 +702,7 @@ def test_a_malformed_newest_replay_falls_back_to_auditable_older_weather(
     series_reads: SeriesReads,
 ) -> None:
     read = series_reads
-    _plan(read, -1, {12: 10})
+    company_plan(read, -1, {12: 10})
     read.meter(-1, energy_mwh=8)
     older = retrospective_plan_issue(read, -1, time(8, 0), power_mw=3, assumed=False)
     newer = retrospective_plan_issue(read, -1, time(9, 0), power_mw=4, assumed=True)
@@ -797,7 +720,7 @@ def test_a_plan_remains_visible_without_any_eligible_forecast_or_meter_but_is_te
     series_reads: SeriesReads,
 ) -> None:
     read = series_reads
-    _plan(read, -1, {12: 0})
+    company_plan(read, -1, {12: 0})
     summary, day = _comparison(read)
     assert (summary["planned_hours"], summary["matched_hours"]) == (1, 0)
     assert summary["plan_absolute_error_mwh"] is None
@@ -818,7 +741,7 @@ def test_incomplete_or_duplicate_forecast_hours_cannot_score(
     series_reads: SeriesReads, duplicate: bool
 ) -> None:
     read = series_reads
-    plan = _plan(read, -1, {12: 3, 13: 4})
+    plan = company_plan(read, -1, {12: 3, 13: 4})
     read.issue(
         -1,
         issued_at=plan.decision_at,
@@ -840,7 +763,7 @@ def test_two_large_actuals_keep_plan_mae_finite_when_absolute_totals_overflow(
     series_reads: SeriesReads,
 ) -> None:
     read = series_reads
-    plan = _plan(read, -1, {12: 4, 13: 4}, priced=True)
+    plan = company_plan(read, -1, {12: 4, 13: 4}, priced=True)
     read.issue(-1, issued_at=plan.decision_at, power_mw=7)
     read.meter(-1, energy_mwh=0, by_hour={12: 1e308, 13: 1e308})
 
@@ -858,7 +781,7 @@ def test_hourly_forecast_beyond_a_float_does_not_hide_the_company_plan(
     series_reads: SeriesReads,
 ) -> None:
     read = series_reads
-    plan = _plan(read, -1, {12: 0})
+    plan = company_plan(read, -1, {12: 0})
     issue = read.issue(-1, issued_at=plan.decision_at)
     assert issue.payloads is not None
     issue.payloads["60"]["intervals"][12]["energy_mwh"] = 10**310
@@ -875,8 +798,8 @@ def test_mismatched_basis_preserves_the_imported_company_values_and_suppresses_m
     series_reads: SeriesReads,
 ) -> None:
     read = series_reads
-    plan = _plan(read, -1, {12: 12})
-    start = _start(read, -1)
+    plan = company_plan(read, -1, {12: 12})
+    start = plan_day_start(read, -1)
     read.issue(-1, issued_at=plan.decision_at)
     read.meter(-1, energy_mwh=5)
     response = read.client.post(
@@ -913,12 +836,12 @@ def test_parts_whose_actual_sum_overflows_leave_the_other_hours_scoreable(
     series_reads: SeriesReads,
 ) -> None:
     read = series_reads
-    plan = _plan(read, -1, {12: 0, 13: 0}, priced=True)
+    plan = company_plan(read, -1, {12: 0, 13: 0}, priced=True)
     read.issue(-1, issued_at=plan.decision_at, power_mw=0)
     read.meter(-1, energy_mwh=0)
     configuration = read.plant.current_configuration
     assert configuration is not None
-    start = _start(read, -1) + 12 * HOUR
+    start = plan_day_start(read, -1) + 12 * HOUR
     half_hour = timedelta(minutes=30)
     ProductionObservation.objects.filter(plant=read.plant, starts_at=start).delete()
     for begin in (start, start + half_hour):
