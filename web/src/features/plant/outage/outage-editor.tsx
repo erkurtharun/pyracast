@@ -44,6 +44,13 @@ const IMPACTS = ["total", "reduced", "unknown"] as const;
 type Translate = ReturnType<typeof useTranslations<"Outages">>;
 type OutageTimeName = "starts_at" | "ends_at";
 
+export function startOfCurrentMinute(): number {
+    const millisecondsPerMinute = 60_000;
+    return (
+        Math.floor(Date.now() / millisecondsPerMinute) * millisecondsPerMinute
+    );
+}
+
 function originalInstantName(name: OutageTimeName) {
     return `${name}_original_instant`;
 }
@@ -198,7 +205,7 @@ export function OutageFields({
         candidate ? "unknown" : capacityImpact(outage),
     );
     const blankHelp = useId();
-    const [openedAt] = useState(Date.now);
+    const [openedAt] = useState(startOfCurrentMinute);
     const ceiling = (value?: number | null) =>
         value == null
             ? undefined

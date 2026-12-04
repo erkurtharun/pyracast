@@ -13,6 +13,7 @@ import {
     plantInstant,
     ProposalReason,
     repeatsWith,
+    startOfCurrentMinute,
     useHeldFocus,
     type Repeats,
 } from "./outage-editor";
@@ -221,7 +222,7 @@ function ResolveOutageForm({
 }: FormProps & { onClose: () => void }) {
     const t = useTranslations("Outages");
     const proposals = useTranslations("ChangeRequests");
-    const [openedAt] = useState(Date.now);
+    const [openedAt] = useState(startOfCurrentMinute);
     const container = useRef<HTMLDivElement>(null);
     const closeButton = useRef<HTMLButtonElement>(null);
     useHeldFocus(hold, container, closeButton);
