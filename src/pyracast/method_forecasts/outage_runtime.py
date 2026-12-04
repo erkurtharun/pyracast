@@ -22,11 +22,11 @@ from pyracast.incidents.detection_state import (
     OutageDetectionScan,
     OutageReferenceDecision,
     OutageReferenceSource,
+    current_outage_meter_revisions,
 )
 from pyracast.incidents.models import OutageCandidate, OutageCandidateKind, OutageReviewStatus
 from pyracast.incidents.rescan import flag_signals_for_rescan
 from pyracast.irradiance import local_day_bounds
-from pyracast.metering.models import EpiasConnection, EpiasConnectionRevision
 from pyracast.method_forecasts.outage_reference_benchmark import ReferenceBenchmark, scope_digest
 from pyracast.method_forecasts.outage_sources import (
     ReferenceHours,
@@ -158,30 +158,26 @@ def dispatch_outage_detection(actor: Actor[[int], None], *, now: datetime) -> in
 
 
 def _meter_identity(configuration: PlantConfiguration) -> tuple[int | None, datetime | None]:
-    if configuration.measurement_basis != "net_export":
+    meter = current_outage_meter_revisions(configuration).only("revision", "connected_at").first()
+    if meter is None:
         return None, None
-    connection = (
-        EpiasConnection.objects.filter(plant_id=configuration.plant_id, enabled=True)
-        .values_list("pk", "revision")
-        .first()
-    )
-    if connection is None:
-        return None, None
-    identity = (
-        EpiasConnectionRevision.objects.filter(connection_id=connection[0], revision=connection[1])
-        .values_list("pk", "connected_at")
-        .first()
-    )
-    return identity if identity is not None else (None, None)
+    # A plant's first verified meter can supply authorized historical readings.
+    return meter.pk, meter.connected_at if meter.revision > 1 else None
 
 
-def _historical_limit(configuration: PlantConfiguration, today: date) -> date:
+def _historical_limit(
+    configuration: PlantConfiguration, today: date, meter_starts_at: datetime | None = None
+) -> date:
     first = today - MAX_HISTORY
     if configuration.binding.installation_date is not None:
         first = max(first, configuration.binding.installation_date)
+    zone = ZoneInfo(configuration.binding.timezone)
     if configuration.revision > 1:
-        zone = ZoneInfo(configuration.binding.timezone)
         first = max(first, configuration.created_at.astimezone(zone).date())
+    if meter_starts_at is not None:
+        day = meter_starts_at.astimezone(zone).date()
+        start, _ = local_day_bounds(day, zone.key)
+        first = max(first, day + DAY if meter_starts_at > start else day)
     return first
 
 
@@ -209,7 +205,7 @@ def record_outage_reference(
     Region.objects.select_for_update().filter(pk=region_id).first()
     plant = _eligible_plants().select_for_update(of=("self",)).get(pk=plant_id)
     configuration = cast(PlantConfiguration, plant.current_configuration)
-    identity, connected_at = _meter_identity(configuration)
+    identity, meter_starts_at = _meter_identity(configuration)
     if configuration.pk != configuration_id or identity != meter_identity_id:
         raise ValidationError(
             "The outage benchmark no longer matches the plant configuration or meter."
@@ -242,17 +238,15 @@ def record_outage_reference(
     )
     if current is not None and current.source == source and state["reference_source"] == source:
         return decision
-    if not scope_matches or state["reference_source"] != source:
+    if (
+        not scope_matches
+        or state["reference_source"] != source
+        or (current is None and meter_starts_at is not None)
+    ):
         zone_name = configuration.binding.timezone
         zone = ZoneInfo(zone_name)
         today = now.astimezone(zone).date()
-        rewind = _historical_limit(configuration, today)
-        if (
-            not scope_matches
-            and checkpoint.get("detector") is not None
-            and connected_at is not None
-        ):
-            rewind = max(rewind, connected_at.astimezone(zone).date())
+        rewind = _historical_limit(configuration, today, meter_starts_at)
         flag_signals_for_rescan(
             plant_id,
             configuration_id=configuration_id,
@@ -262,8 +256,9 @@ def record_outage_reference(
         )
         state = {**initial_checkpoint(), "reference_source": source}
         scan.configuration = configuration
-        scan.processed_through = rewind - DAY
+        scan.processed_through = rewind - DAY if rewind <= today else None
         scan.last_usable_at = None
+        scan.evaluated_at = None
         scan.checkpoint = StoredCheckpoint(
             detector=state, meter_identity=identity, recheck_until=(today - DAY).isoformat()
         )
@@ -282,10 +277,10 @@ def request_outage_rescan(actor: User, plant_id: int, *, from_day: date, now: da
     configuration = cast(PlantConfiguration, plant.current_configuration)
     zone = ZoneInfo(configuration.binding.timezone)
     today = now.astimezone(zone).date()
-    earliest = _historical_limit(configuration, today)
+    identity, meter_starts_at = _meter_identity(configuration)
+    earliest = _historical_limit(configuration, today, meter_starts_at)
     if not earliest <= from_day < today:
         raise ValidationError(f"Choose a completed local day from {earliest} up to {today - DAY}.")
-    identity, _ = _meter_identity(configuration)
     scan, _ = OutageDetectionScan.objects.select_for_update().get_or_create(
         plant=plant, defaults={"configuration": configuration, "next_scan_at": now}
     )
@@ -359,7 +354,7 @@ def _claim(scan_id: int, now: datetime) -> ScanClaim | None:
         return None
     zone = ZoneInfo(configuration.binding.timezone)
     today = now.astimezone(zone).date()
-    identity, connected_at = _meter_identity(configuration)
+    identity, meter_starts_at = _meter_identity(configuration)
     checkpoint = cast(StoredCheckpoint, scan.checkpoint)
     same_scope = (
         configuration.pk == scan.configuration_id and checkpoint.get("meter_identity") == identity
@@ -373,11 +368,9 @@ def _claim(scan_id: int, now: datetime) -> ScanClaim | None:
         state = {**initial_checkpoint(), "reference_source": source}
         previous = None
         usable = None
-    first = _historical_limit(configuration, today)
-    if not same_scope and checkpoint.get("detector") is not None and connected_at is not None:
-        first = max(first, connected_at.astimezone(zone).date())
+    first = _historical_limit(configuration, today, meter_starts_at)
     if previous is not None:
-        first = previous + DAY
+        first = max(first, previous + DAY)
     last = min(today - DAY, first + (MAX_BATCH_DAYS - 1) * DAY)
     lease_end = now + LEASE
     recheck_until = checkpoint.get("recheck_until")

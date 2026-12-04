@@ -18,15 +18,17 @@ from django.db.models import (
     Value,
 )
 from django.db.models.functions import Cast
+from django.db.models.lookups import IsNull
 from django.utils import timezone
 from dramatiq import Actor
 
 from pyracast.background.deadlines import DISPATCH_RESERVATION, LEASE
 from pyracast.background.failures import BACK_OFF, log_failure, queue_full
 from pyracast.db import read_snapshot
+from pyracast.incidents.candidates import with_evidence_meter
 from pyracast.incidents.models import OutageCandidateEvidence
 from pyracast.method_forecasts.models import OutageShadowSample
-from pyracast.method_forecasts.outage_shadow import evaluate_outage_shadow
+from pyracast.method_forecasts.outage_shadow import evaluate_outage_shadow, with_outage_scope
 from pyracast.method_forecasts.retrospective_throttle import update_windows
 from pyracast.plants.models import (
     MethodIssue,
@@ -94,7 +96,7 @@ def _new_pairs(now: datetime) -> list[tuple[int, date]]:
         .order_by("-revision")
         .values("pk")[:1]
     )
-    pending = (
+    pending = with_evidence_meter(
         OutageCandidateEvidence.objects.filter(
             pk=Subquery(latest_evidence),
             shadow_eligible=True,
@@ -109,10 +111,22 @@ def _new_pairs(now: datetime) -> list[tuple[int, date]]:
             Q(candidate__reviewed_at__isnull=True)
             | Q(candidate__reviewed_at__gte=OuterRef("reference_at"))
         )
-        .exclude(support=[])
+        .filter(
+            Q(
+                candidate__evidence__reference_source=Func(
+                    OuterRef("outage_reference_source"),
+                    function="TO_JSONB",
+                    output_field=JSONField(),
+                )
+            )
+            | IsNull(OuterRef("outage_reference_source"), True)
+        )
+        .exclude(support=[]),
+        OuterRef("outage_meter_identity_id"),
     )
     return list(
-        issues.filter(~Exists(enrolled), Exists(pending), pk=Subquery(latest))
+        with_outage_scope(issues)
+        .filter(~Exists(enrolled), Exists(pending), pk=Subquery(latest))
         .order_by("target_date", "plant_id")
         .values_list("plant_id", "target_date")[:BATCH]
     )

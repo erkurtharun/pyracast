@@ -1,6 +1,24 @@
+from typing import TYPE_CHECKING
+
 from django.db import models
 
 from pyracast.db import choices_check
+from pyracast.metering.models import EpiasConnectionRevision
+
+if TYPE_CHECKING:
+    from pyracast.plants.models import PlantConfiguration
+
+
+def current_outage_meter_revisions(
+    configuration: PlantConfiguration | None,
+) -> models.QuerySet[EpiasConnectionRevision]:
+    if configuration is None or configuration.measurement_basis != "net_export":
+        return EpiasConnectionRevision.objects.none()
+    return EpiasConnectionRevision.objects.filter(
+        connection__plant_id=configuration.plant_id,
+        connection__enabled=True,
+        revision=models.F("connection__revision"),
+    )
 
 
 class DetectionDataStatus(models.TextChoices):

@@ -2,23 +2,41 @@ from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
 from math import isclose
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, TypedDict, cast
 from zoneinfo import ZoneInfo
 
-from django.db.models import F
+from django.db.models import (
+    Case,
+    CharField,
+    Exists,
+    F,
+    Func,
+    JSONField,
+    OuterRef,
+    QuerySet,
+    Subquery,
+    Value,
+    When,
+)
+from django.db.models.functions import Cast, Coalesce
 
 from pyracast.forecast_method.contract import DayForecast, MeterHour, MethodInput
 from pyracast.forecasts.faults import log_fault
 from pyracast.incidents.candidates import Interval, pending_intervals_as_of
+from pyracast.incidents.detection_state import OutageReferenceDecision
 from pyracast.irradiance import local_day_bounds
+from pyracast.metering.models import EpiasConnectionRevision
 from pyracast.plants.compared_hours import compared_hours, finite_mean
 from pyracast.plants.method_outlook import retrospective_value
 from pyracast.plants.models import (
+    MeasurementBasis,
     MethodIssue,
     MethodIssueOrigin,
     MethodIssueStatus,
     Plant,
     PlantConfiguration,
+    PlantEvent,
+    PlantEventAction,
 )
 from pyracast.plants.numerics import PowerInterval, forecast
 from pyracast.plants.production import native_production_days
@@ -27,6 +45,18 @@ from . import issue
 from .assemble import slot_day
 from .gate import HOUR
 from .inputs import prepare_recorded_issue, recorded_inputs_match
+
+if TYPE_CHECKING:
+    from django_stubs_ext import WithAnnotations
+
+
+class OutageIssueScope(TypedDict):
+    outage_meter_identity_id: int | None
+    outage_reference_source: str | None
+
+
+type ScopedMethodIssue = WithAnnotations[MethodIssue, OutageIssueScope]
+
 
 MAX_SHADOW_DAYS = 7
 _DAY = timedelta(days=1)
@@ -151,7 +181,45 @@ def _score(
     )
 
 
-def _evaluate_issue(row: MethodIssue, now: datetime) -> Trial:
+def with_outage_scope(issues: QuerySet[MethodIssue]) -> QuerySet[ScopedMethodIssue]:
+    disconnected = PlantEvent.objects.filter(
+        plant_id=OuterRef("connection__plant_id"),
+        action=PlantEventAction.EPIAS_DISCONNECTED,
+        details__revision=Func(OuterRef("revision"), function="TO_JSONB", output_field=JSONField()),
+        created_at__gte=OuterRef("connected_at"),
+        created_at__lt=OuterRef(OuterRef("reference_at")),
+    )
+    meters = (
+        EpiasConnectionRevision.objects.filter(
+            connection__plant_id=OuterRef("plant_id"), connected_at__lt=OuterRef("reference_at")
+        )
+        .annotate(active_id=Case(When(Exists(disconnected), then=Value(None)), default=F("pk")))
+        .order_by("-connected_at", "-revision")
+    )
+    scoped = issues.annotate(
+        outage_meter_identity_id=Case(
+            When(
+                configuration__measurement_basis=MeasurementBasis.NET_EXPORT,
+                then=Subquery(meters.values("active_id")[:1]),
+            )
+        )
+    )
+    decisions = (
+        OutageReferenceDecision.objects.filter(
+            configuration_id=OuterRef("configuration_id"), decided_at__lt=OuterRef("reference_at")
+        )
+        .alias(decision_meter=Coalesce(Cast("meter_identity_id", CharField()), Value("")))
+        .filter(
+            decision_meter=Coalesce(
+                Cast(OuterRef("outage_meter_identity_id"), CharField()), Value("")
+            )
+        )
+        .order_by("-decided_at", "-pk")
+    )
+    return scoped.annotate(outage_reference_source=Subquery(decisions.values("source")[:1]))
+
+
+def _evaluate_issue(row: ScopedMethodIssue, now: datetime) -> Trial:
     report = Trial(row.target_date, "inputs_unavailable", row.pk, row.reference_at)
     if "as_of" not in row.inputs:
         return report
@@ -169,6 +237,8 @@ def _evaluate_issue(row: MethodIssue, now: datetime) -> Trial:
             first=first,
             last=row.reference_at,
             configuration_id=configuration.pk,
+            meter_identity_revision_id=row.outage_meter_identity_id,
+            reference_source=row.outage_reference_source,
         )
         if not support:
             return replace(report, status="no_candidates")
@@ -200,8 +270,10 @@ def _evaluate_issue(row: MethodIssue, now: datetime) -> Trial:
         return replace(report, status="invalid_data")
 
 
-def _day_ahead(plant: Plant, first: date, last: date, now: datetime) -> dict[date, MethodIssue]:
-    rows = (
+def _day_ahead(
+    plant: Plant, first: date, last: date, now: datetime
+) -> dict[date, ScopedMethodIssue]:
+    rows = with_outage_scope(
         MethodIssue.objects.filter(
             plant=plant,
             origin=MethodIssueOrigin.LIVE,
@@ -214,7 +286,7 @@ def _day_ahead(plant: Plant, first: date, last: date, now: datetime) -> dict[dat
         .select_related("configuration__binding", "facts", "plant")
         .order_by("target_date", "-slot_at", "-issued_at", "-pk")
     )
-    selected: dict[date, MethodIssue] = {}
+    selected: dict[date, ScopedMethodIssue] = {}
     for row in rows:
         configuration = cast(PlantConfiguration, row.configuration)
         if slot_day(row.reference_at, configuration.binding.timezone) + _DAY == row.target_date:

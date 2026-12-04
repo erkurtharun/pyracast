@@ -8,6 +8,8 @@ from typing import Any
 import pytest
 from django.core.management import call_command
 from django.core.management.base import CommandError
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
 from pyracast.forecast_method.contract import (
@@ -19,9 +21,12 @@ from pyracast.forecast_method.contract import (
     MethodOutput,
 )
 from pyracast.incidents.candidates import sync_signals
+from pyracast.incidents.detection_state import OutageReferenceDecision, OutageReferenceSource
 from pyracast.incidents.models import OutageCandidate, OutageCandidateEvidence, PlantIncident
 from pyracast.irradiance import local_day_bounds
-from pyracast.method_forecasts import issue
+from pyracast.metering.models import EpiasConnectionRevision
+from pyracast.metering.operations import disconnect_epias
+from pyracast.method_forecasts import issue, outage_shadow_runtime
 from pyracast.method_forecasts.assemble import hours_on
 from pyracast.method_forecasts.inputs import WeatherSite, prepare
 from pyracast.method_forecasts.outage_shadow import evaluate_outage_shadow
@@ -31,6 +36,7 @@ from pyracast.plants.models import MethodIssue, Plant, PlantConfiguration, Produ
 from pyracast.plants.outage_signals import OutageSignal
 from tests.support.domain import System
 from tests.support.invariants import stored_again
+from tests.support.metering import connect
 from tests.support.method_issues import LIVE_SLOT, enroll, neutral_plant
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -113,6 +119,9 @@ def publish(
     *,
     at: datetime = LIVE_SLOT - HOUR,
     configuration_id: int | None = None,
+    meter_identity_revision_id: int | None = None,
+    source: OutageReferenceSource = OutageReferenceSource.SOLCAST,
+    meter_sources: tuple[str, ...] = (),
 ) -> None:
     signal = OutageSignal(
         kind="persistent_derating",
@@ -126,6 +135,9 @@ def publish(
         evidence={
             "configuration_id": configuration_id or archived.configuration.pk,
             "measurement_basis": archived.configuration.measurement_basis,
+            "meter_identity_revision_id": meter_identity_revision_id,
+            "reference_source": source,
+            "meter_sources": list(meter_sources),
             "comparison_intervals": [
                 [begin.isoformat(), (begin + HOUR).isoformat()] for begin in starts
             ],
@@ -202,6 +214,117 @@ def test_operator_pairs_only_valid_daylight_and_never_writes(
     assert OutageCandidate.objects.get().review_status == "pending"
     assert OutageCandidateEvidence.objects.count() == 2
     assert not PlantIncident.objects.exists()
+
+
+@pytest.mark.parametrize(
+    ("change_at", "reconnect", "matching_revision"),
+    [
+        (-30, True, False),
+        (0, True, True),
+        (30, True, True),
+        (-30, False, False),
+        (30, False, True),
+    ],
+)
+def test_shadow_scope_uses_the_meter_at_the_forecast_reference(
+    archived: Archived,
+    monkeypatch: pytest.MonkeyPatch,
+    change_at: int,
+    reconnect: bool,
+    matching_revision: bool,
+) -> None:
+    actor, plant = archived.system.admin, archived.plant
+    with monkeypatch.context() as clock:
+        clock.setattr(timezone, "now", lambda: LIVE_SLOT - 4 * DAY)
+        meter = connect(plant, actor)
+    first_identity = EpiasConnectionRevision.objects.get(connection=meter)
+    publish(
+        archived,
+        monkeypatch,
+        (archived.training[0], archived.training[2]),
+        meter_identity_revision_id=first_identity.pk,
+    )
+    with monkeypatch.context() as clock:
+        clock.setattr(timezone, "now", lambda: LIVE_SLOT + timedelta(minutes=change_at))
+        assert disconnect_epias(plant.pk, actor=actor)
+        if reconnect:
+            replacement = connect(plant, actor)
+            assert replacement.eic == meter.eic
+            assert replacement.revision > first_identity.revision
+
+    [day] = score(archived)["days"]
+    assert day["status"] == ("no_paired_hours" if matching_revision else "no_candidates")
+    assert day["excluded_training_hours"] == (2 if matching_revision else 0)
+    with CaptureQueriesContext(connection) as queries:
+        admitted = outage_shadow_runtime._new_pairs(NOW)
+    assert len(queries) == 1
+    assert admitted == ([(plant.pk, TARGET)] if matching_revision else [])
+
+
+@pytest.mark.parametrize(
+    ("decision_at", "exclusions"),
+    [(-30, 1), (0, 2), (30, 2)],
+)
+def test_shadow_scope_uses_only_the_reference_source_selected_at_that_time(
+    archived: Archived,
+    monkeypatch: pytest.MonkeyPatch,
+    decision_at: int,
+    exclusions: int,
+) -> None:
+    with monkeypatch.context() as clock:
+        clock.setattr(timezone, "now", lambda: LIVE_SLOT - 4 * DAY)
+        meter = connect(archived.plant, archived.system.admin)
+        identity = EpiasConnectionRevision.objects.get(connection=meter)
+        OutageReferenceDecision.objects.create(
+            configuration=archived.configuration,
+            meter_identity=identity,
+            source=OutageReferenceSource.SOLCAST,
+            evidence={},
+        )
+    publish(
+        archived,
+        monkeypatch,
+        (archived.training[0], archived.training[2]),
+        meter_identity_revision_id=identity.pk,
+    )
+    with monkeypatch.context() as clock:
+        clock.setattr(timezone, "now", lambda: LIVE_SLOT + timedelta(minutes=decision_at))
+        OutageReferenceDecision.objects.create(
+            configuration=archived.configuration,
+            meter_identity=identity,
+            source=OutageReferenceSource.SATELLITE,
+            evidence={},
+        )
+    [old_only] = score(archived)["days"]
+    if decision_at < 0:
+        assert old_only["status"] == "no_candidates"
+        assert outage_shadow_runtime._new_pairs(NOW) == []
+    publish(
+        archived,
+        monkeypatch,
+        (archived.training[1],),
+        at=LIVE_SLOT - timedelta(minutes=15),
+        meter_identity_revision_id=identity.pk,
+        source=OutageReferenceSource.SATELLITE,
+    )
+    [day] = score(archived)["days"]
+    assert day["excluded_training_hours"] == exclusions
+    assert outage_shadow_runtime._new_pairs(NOW) == [(archived.plant.pk, TARGET)]
+
+
+@pytest.mark.parametrize("provider", ["settlement_injection", "realtime_generation"])
+def test_shadow_scope_does_not_guess_the_meter_of_unpinned_provider_evidence(
+    archived: Archived, monkeypatch: pytest.MonkeyPatch, provider: str
+) -> None:
+    publish(
+        archived,
+        monkeypatch,
+        (archived.training[0],),
+        meter_sources=(provider,),
+    )
+    [day] = score(archived)["days"]
+    assert day["status"] == "no_candidates"
+    assert outage_shadow_runtime._new_pairs(NOW) == []
 
 
 @pytest.mark.parametrize(

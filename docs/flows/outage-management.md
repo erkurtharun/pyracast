@@ -49,14 +49,31 @@ hex digest. Use the same serialization for `scope_sha256` over an object with th
 `plant_id` and `configuration_id`, plus `meter_identity_id` as an integer or JSON null.
 The scope digest protects against selecting the wrong report during operations.
 
+`pyracast build_outage_reference_benchmark` reads hourly JSON from standard input and writes the
+aggregate report to standard output. Pipe the output of the authorized measurement export into
+this command and save only the report for `select_outage_reference`. The input object supplies
+`benchmark_id`, `fit_through`, `holdout_start`, `holdout_end`, and three independently scoped
+series named `measured`, `solcast` and `satellite`. Each series supplies a `scope` object with
+`plant_id`, `configuration_id`, and `meter_identity_id`, plus an `hours` array. A reference row
+has the shape `{"start":"2026-10-04T09:00:00Z","end":"2026-10-04T10:00:00Z","mwh":1.2}`.
+Each measured row also requires a boolean `eligible`. Apply one physical daylight, clipping and
+operating-condition policy to both sources using this flag, before examining prediction errors.
+Supply independently fitted reference estimates in MWh on the same production basis as the meter.
+The command joins complete UTC hours by interval, omits absent, null and ineligible hours from
+both scores, and rejects duplicate intervals, scope mismatches and samples outside the holdout.
+A measured zero is an observation. Only weekly sums, benchmark metadata and digests leave the
+command. It uses the same acceptance checks as the recording command.
+
 The command derives hourly MAE and mean bias from pooled errors and paired hours. WAPE divides
 total absolute error by the same measured energy for both sources. The lower-MAE source must also
 win at least two-thirds of the included weeks. The automatic decision requires at least 48 paired
 hours across three distinct weeks. These minimums define evidence accepted by the automation.
 An inconclusive report leaves the existing decision history intact.
 
-The initial scan can cover 400 days, in batches of at most 11 plant-local days. It checks recent
-data every two hours. Two consecutive deep shortfalls in strong sunlight, including a near-zero
+The initial scan can cover 400 days, in batches of at most 11 plant-local days. The first verified
+meter can contribute authorized historical readings. A replacement meter revision starts on the
+first full local day covered by that revision. The worker checks recent data every two hours.
+Two consecutive deep shortfalls in strong sunlight, including a near-zero
 production hour, can open a short-stop candidate. A persistent loss needs at least seven
 comparable days with a deficit greater than 15% within fourteen calendar days. A borderline
 reading keeps the earlier low days in that window. A comparable day at or above 93% of expected
@@ -95,8 +112,11 @@ scan.
 
 The dispatcher's outage phase reserves an evaluation for recent completed dates with a paid,
 issued day-ahead forecast and pending candidate evidence published before its forecast reference
-time. It considers delivery dates two through eight UTC calendar days back and stores one
-evaluation per plant and date. Reservation and execution leases live in PostgreSQL on the
+time. Both admission and replay use the forecast's technical details, the meter attached at that
+time and the reference source selected by then. Earlier evidence can still qualify before a source
+decision is recorded if its meter scope is known. It considers delivery dates two through eight
+UTC calendar days back and stores one evaluation per plant and date. Reservation and execution
+leases live in PostgreSQL on the
 `OutageShadowSample` row. The `evaluate_outage_shadow` actor runs on the `outages` queue, retries
 failed attempts after a back-off and publishes only while its lease still holds for an active plant.
 

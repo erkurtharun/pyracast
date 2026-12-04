@@ -650,7 +650,7 @@ def test_four_month_old_history_collected_for_current_epias_identity_is_eligible
     rebound = _claim(scan.pk, changed_at)
     assert rebound is not None
     assert rebound.measured_identity != claim.measured_identity
-    assert rebound.start_day == changed_at.date()
+    assert rebound.start_day == changed_at.date() + DAY
     rebound_result = evaluate_claim(rebound, changed_at)
     assert rebound_result.signals == []
 
