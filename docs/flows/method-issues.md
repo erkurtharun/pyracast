@@ -138,7 +138,10 @@ or writing an issue.
   the fixed 24-hour archive. Disabling `REQUEST_PREVIOUS` stops the optional request while
   preserving selection from held weather for replay.
 - Meter and outage evidence are bounded by the reference. Only valid whole meter hours reach
-  the method. Replay uses the reference and the recorded weather and meter row IDs.
+  the method. Training leaves out a valid whole meter hour if any overlapping recorded outage
+  states a remaining capacity, including zero. An outage with unknown remaining capacity does
+  not remove an hour.
+  Replay uses the reference and the recorded weather and meter row IDs.
 - The actor limit is 210 s and the lease is 300 s. Completed checks return their attempt.
   Crashes and compute failures spend attempts within the five-attempt budget.
 - Keep `empty` and `invalid` outcomes readable in stored checks when rolling back the response

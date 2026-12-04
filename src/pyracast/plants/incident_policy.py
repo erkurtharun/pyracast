@@ -8,6 +8,15 @@ from pyracast.plants.models import CalibrationRun
 type ExcludedPeriods = tuple[tuple[datetime, datetime], ...]
 
 
+def limit_applies(row: IncidentEvidence) -> bool:
+    # An outage with no stated capacity applies no limit, so its meter hours stay in training.
+    return (
+        row.available_dc_mw is not None
+        or row.available_inverter_mw is not None
+        or row.available_export_mw is not None
+    )
+
+
 def incident_period(
     starts_at: datetime, ends_at: datetime | None, cancelled_at: datetime | None
 ) -> tuple[datetime, datetime | None] | None:
