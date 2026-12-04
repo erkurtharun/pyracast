@@ -1,11 +1,14 @@
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING, Any, cast
+from itertools import chain
+from typing import TYPE_CHECKING, Any, Literal, cast
 
 from django.contrib.auth.models import User
 from django.db import transaction
-from django.db.models import Q, Subquery
+from django.db.models import CharField, OuterRef, Q, QuerySet, Subquery, Value
+from django.db.models.fields.json import KeyTextTransform
+from django.db.models.functions import Cast, Coalesce
 from django.utils import timezone
 
 from pyracast.accounts.authorization import tenant_membership
@@ -27,6 +30,7 @@ if TYPE_CHECKING:
 type Interval = tuple[datetime, datetime]
 
 RED_DEFICIT = 0.50
+_UNPINNED_PROVIDER_METER = object()
 
 
 class StaleCandidateError(ConflictError):
@@ -74,10 +78,21 @@ def _current_support(row: OutageCandidate) -> tuple[Interval, ...]:
 
 
 def _scope(evidence: dict[str, object]) -> tuple[object, ...]:
-    return tuple(
-        evidence.get(key)
-        for key in ("configuration_id", "measurement_basis", "meter_identity_revision_id")
-    )
+    identity = evidence.get("meter_identity_revision_id")
+    meter_sources = evidence.get("meter_sources")
+    if (
+        identity is None
+        and isinstance(meter_sources, list)
+        and any(
+            source in ("realtime_generation", "settlement_injection") for source in meter_sources
+        )
+    ):
+        identity = _UNPINNED_PROVIDER_METER
+    return evidence.get("configuration_id"), evidence.get("measurement_basis"), identity
+
+
+def _reference_scope(evidence: dict[str, object]) -> tuple[object, object]:
+    return evidence.get("reference_source"), evidence.get("reference_model")
 
 
 def _overlaps(first: Iterable[Interval], second: tuple[Interval, ...]) -> bool:
@@ -99,21 +114,23 @@ def _same_event(
 ) -> OutageCandidate | None:
     rows = OutageCandidate.objects.filter(plant_id=plant_id, kind=signal.kind).order_by("pk")
     scope = _scope(signal.evidence)
-    same_start = rows.filter(Q(tracked_from=signal.starts_at) | Q(starts_at=signal.starts_at))
-    exact = next((row for row in same_start if _scope(row.evidence) == scope), None)
-    if exact is not None:
-        return exact
+    reference = _reference_scope(signal.evidence)
+    same_start = Q(tracked_from=signal.starts_at) | Q(starts_at=signal.starts_at)
     overlaps = rows.filter(
         tracked_through__gt=signal.starts_at, tracked_from__lt=signal.observed_through
-    )
-    return next(
-        (
-            row
-            for row in overlaps
-            if _scope(row.evidence) == scope and _overlaps(_intervals(row.tracked_support), packet)
-        ),
-        None,
-    )
+    ).exclude(same_start)
+    reviewed = None
+    for row in chain(
+        rows.filter(same_start),
+        (row for row in overlaps if _overlaps(_intervals(row.tracked_support), packet)),
+    ):
+        if _scope(row.evidence) != scope:
+            continue
+        if _reference_scope(row.evidence) == reference:
+            return row
+        if reviewed is None and row.review_status != OutageReviewStatus.PENDING:
+            reviewed = row
+    return reviewed
 
 
 def _record_signal(
@@ -132,6 +149,8 @@ def _record_signal(
         else max(row.tracked_through, signal.observed_through)
     )
     if row is not None and row.review_status != OutageReviewStatus.PENDING:
+        if _reference_scope(row.evidence) != _reference_scope(signal.evidence):
+            return
         tracked = _encode(_merge((*_intervals(row.tracked_support), *packet)))
         if tracked != row.tracked_support:
             row.tracked_from = tracked_from
@@ -256,6 +275,36 @@ def sync_signals(
         _record_signal(plant_id, signal, evaluated_at, evidence_start, evidence_end)
 
 
+def with_evidence_meter(
+    versions: QuerySet[OutageCandidateEvidence], meter_identity: int | OuterRef | None
+) -> QuerySet[OutageCandidateEvidence]:
+    expected = (
+        Coalesce(Cast(meter_identity, CharField()), Value(""))
+        if isinstance(meter_identity, OuterRef)
+        else ""
+        if meter_identity is None
+        else str(meter_identity)
+    )
+    return (
+        versions.alias(
+            evidence_meter=Coalesce(
+                KeyTextTransform("meter_identity_revision_id", "candidate__evidence"),
+                Value(""),
+                output_field=CharField(),
+            )
+        )
+        .filter(evidence_meter=expected)
+        .exclude(
+            Q(evidence_meter="")
+            & Q(candidate__evidence__meter_sources__isnull=False)
+            & (
+                Q(candidate__evidence__meter_sources__contains=["settlement_injection"])
+                | Q(candidate__evidence__meter_sources__contains=["realtime_generation"])
+            )
+        )
+    )
+
+
 def pending_intervals_as_of(
     plant_id: int,
     *,
@@ -263,6 +312,8 @@ def pending_intervals_as_of(
     first: datetime,
     last: datetime,
     configuration_id: int | None = None,
+    meter_identity_revision_id: int | Literal["any"] | None = "any",
+    reference_source: str | None = None,
 ) -> tuple[Interval, ...]:
     if first >= last:
         return ()
@@ -276,12 +327,15 @@ def pending_intervals_as_of(
         .filter(Q(candidate__reviewed_at__isnull=True) | Q(candidate__reviewed_at__gt=known_by))
         .order_by("candidate_id", "-revision")
         .distinct("candidate_id")
-        .values("pk")
     )
     if configuration_id is not None:
         versions = versions.filter(candidate__evidence__configuration_id=configuration_id)
+    if meter_identity_revision_id != "any":
+        versions = with_evidence_meter(versions, meter_identity_revision_id)
+    if reference_source is not None:
+        versions = versions.filter(candidate__evidence__reference_source=reference_source)
     supports = OutageCandidateEvidence.objects.filter(
-        pk__in=Subquery(versions), shadow_eligible=True
+        pk__in=Subquery(versions.values("pk")), shadow_eligible=True
     ).values_list("support", flat=True)
     return _merge(
         (max(start, first), min(end, last))

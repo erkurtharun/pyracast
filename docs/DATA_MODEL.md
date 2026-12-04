@@ -20,7 +20,7 @@ no model and is not shown.
 
 ## Overview
 
-81 tables and 154 single-column foreign keys.
+82 tables and 156 single-column foreign keys.
 
 ```mermaid
 erDiagram
@@ -60,6 +60,7 @@ erDiagram
     incidents_outagecandidate
     incidents_outagecandidateevidence
     incidents_outagedetectionscan
+    incidents_outagereferencedecision
     incidents_plantincident
     notifications_deliveryrecipient
     notifications_notificationdelivery
@@ -191,6 +192,8 @@ erDiagram
     incidents_outagecandidate ||--o{ incidents_outagecandidateevidence : "candidate_id"
     plants_plantconfiguration ||--o{ incidents_outagedetectionscan : "configuration_id"
     plants_plant ||--o| incidents_outagedetectionscan : "plant_id"
+    plants_plantconfiguration ||--o{ incidents_outagereferencedecision : "configuration_id"
+    metering_epiasconnectionrevision |o--o{ incidents_outagereferencedecision : "meter_identity_id"
     auth_user ||--o{ incidents_plantincident : "created_by_id"
     plants_plantconfiguration ||--o{ incidents_plantincident : "declared_configuration_id"
     plants_plant ||--o{ incidents_plantincident : "plant_id"
@@ -1097,6 +1100,14 @@ erDiagram
         bigint configuration_id FK "references plants_plantconfiguration.id"
         bigint plant_id FK, UK "references plants_plant.id"
     }
+    incidents_outagereferencedecision {
+        bigint id PK
+        varchar_30 source
+        timestamp_with_time_zone decided_at
+        jsonb evidence
+        bigint configuration_id FK "references plants_plantconfiguration.id"
+        bigint meter_identity_id FK "nullable; references metering_epiasconnectionrevision.id"
+    }
     incidents_plantincident {
         bigint id PK
         varchar_20 kind
@@ -1125,6 +1136,8 @@ erDiagram
     incidents_outagecandidate ||--o{ incidents_outagecandidateevidence : "candidate_id"
     plants_plantconfiguration ||--o{ incidents_outagedetectionscan : "configuration_id"
     plants_plant ||--o| incidents_outagedetectionscan : "plant_id"
+    plants_plantconfiguration ||--o{ incidents_outagereferencedecision : "configuration_id"
+    metering_epiasconnectionrevision |o--o{ incidents_outagereferencedecision : "meter_identity_id"
     auth_user ||--o{ incidents_plantincident : "created_by_id"
     plants_plantconfiguration ||--o{ incidents_plantincident : "declared_configuration_id"
     plants_plant ||--o{ incidents_plantincident : "plant_id"
@@ -1160,7 +1173,11 @@ erDiagram
 #### `incidents_outagedetectionscan`
 
 - `outagedetectionscan_configuration_plant_fk`: `FOREIGN KEY (configuration_id, plant_id) REFERENCES plants_plantconfiguration (id, plant_id) DEFERRABLE INITIALLY DEFERRED`
-- `outagedetectionscan_data_status_chk`: `CHECK ("data_status" IN ('pending', 'available', 'missing_reference', 'missing_production', 'missing_weather', 'insufficient_support', 'unsupported_configuration'))`
+- `outagedetectionscan_data_status_chk`: `CHECK ("data_status" IN ('pending', 'available', 'reference_unverified', 'missing_reference', 'missing_production', 'missing_weather', 'insufficient_support', 'unsupported_configuration'))`
+
+#### `incidents_outagereferencedecision`
+
+- `outagereferencedecision_source_chk`: `CHECK ("source" IN ('solcast_estimated_actuals', 'dwd_mtg_open_meteo'))`
 
 #### `incidents_plantincident`
 

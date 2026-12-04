@@ -430,6 +430,60 @@ test("a viewer reads Turkish candidate evidence on a narrow screen without decis
     );
 });
 
+const referenceNotice = {
+    en: {
+        tab: "Outages",
+        panel: "Possible outages",
+        candidate: "Possible short stop",
+        evidence: "Evidence",
+        source: "Solcast estimated actuals",
+        reference_unverified:
+            "The irradiance source for outage detection at this plant has not been verified yet.",
+        missing_reference:
+            "The selected irradiance source has no usable data for this period.",
+    },
+    tr: {
+        tab: "Kesintiler",
+        panel: "Olası kesintiler",
+        candidate: "Olası kısa süreli duruş",
+        evidence: "Dayanak veriler",
+        source: "Solcast gerçekleşen üretim tahmini",
+        reference_unverified:
+            "Bu santral için kesinti tespitinde kullanılacak ışınım kaynağı henüz doğrulanmadı.",
+        missing_reference:
+            "Seçilen ışınım kaynağında bu dönem için kullanılabilir veri yok.",
+    },
+} as const;
+
+for (const language of ["en", "tr"] as const) {
+    const copy = referenceNotice[language];
+    for (const status of [
+        "reference_unverified",
+        "missing_reference",
+    ] as const) {
+        test(`outage reference status ${status} keeps earlier evidence visible in ${language}`, async ({
+            page,
+        }) => {
+            await signIn(page, { language });
+            await page.clock.setFixedTime(now);
+            await serveOutages(page, []);
+            await serveCandidates(page, () =>
+                candidatePage([recovered], status),
+            );
+
+            await openPlant(page, copy.tab);
+            const panel = page.getByRole("region", { name: copy.panel });
+            await expect(panel.getByText(copy[status])).toBeVisible();
+            const priorCandidate = article(page, copy.candidate);
+            await expect(priorCandidate).toBeVisible();
+            await priorCandidate
+                .getByText(copy.evidence, { exact: true })
+                .click();
+            await expect(priorCandidate.getByText(copy.source)).toBeVisible();
+        });
+    }
+}
+
 test("a failed candidate read can be retried and a healthy empty result leaves the ordinary ledger", async ({
     page,
 }) => {

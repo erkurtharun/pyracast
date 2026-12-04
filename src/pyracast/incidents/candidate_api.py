@@ -1,6 +1,8 @@
 from typing import Any, cast
 
-from django.db.models import Case, Value, When
+from django.db.models import Case, CharField, F, Subquery, Value, When
+from django.db.models.fields.json import KeyTextTransform
+from django.db.models.functions import Cast, Coalesce
 from drf_spectacular.utils import OpenApiParameter, extend_schema, extend_schema_serializer
 from rest_framework import serializers
 from rest_framework.request import Request
@@ -16,7 +18,11 @@ from pyracast.incidents.candidates import (
     StaleCandidateError,
     review_candidate,
 )
-from pyracast.incidents.detection_state import DetectionDataStatus, OutageDetectionScan
+from pyracast.incidents.detection_state import (
+    DetectionDataStatus,
+    OutageDetectionScan,
+    current_outage_meter_revisions,
+)
 from pyracast.incidents.models import OutageCandidate, OutagePriority, OutageReviewStatus
 from pyracast.plants.api import ScopedView
 
@@ -133,9 +139,21 @@ class OutageCandidatesView(ScopedView[OutageCandidate]):
         )
         page = cast(list[OutageCandidate], self.paginate_queryset(rows))
         response = self.get_paginated_response(OutageCandidateOutput(page, many=True).data)
+        active_meter = current_outage_meter_revisions(plant.current_configuration).values("pk")[:1]
         scan = (
             OutageDetectionScan.objects.filter(
                 plant=plant, configuration_id=plant.current_configuration_id
+            )
+            .alias(
+                scan_meter=Coalesce(
+                    KeyTextTransform("meter_identity", "checkpoint"),
+                    Value(""),
+                    output_field=CharField(),
+                )
+            )
+            .filter(
+                configuration_id=F("plant__current_configuration_id"),
+                scan_meter=Coalesce(Cast(Subquery(active_meter), CharField()), Value("")),
             )
             .values("data_status", "evaluated_at", "last_usable_at", "processed_through")
             .first()
@@ -145,7 +163,7 @@ class OutageCandidatesView(ScopedView[OutageCandidate]):
             if scan is not None
             else {
                 "data_status": (
-                    DetectionDataStatus.PENDING
+                    DetectionDataStatus.REFERENCE_UNVERIFIED
                     if plant.current_configuration_id is not None
                     else DetectionDataStatus.UNSUPPORTED_CONFIGURATION
                 ),

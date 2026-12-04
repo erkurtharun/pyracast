@@ -35,7 +35,11 @@ from pyracast.forecasts.models import (
 )
 from pyracast.forecasts.quota import reserve_account_request
 from pyracast.incidents.api import IncidentInput
-from pyracast.incidents.detection_state import OutageDetectionScan
+from pyracast.incidents.detection_state import (
+    OutageDetectionScan,
+    OutageReferenceDecision,
+    OutageReferenceSource,
+)
 from pyracast.incidents.models import OutageCandidate, PlantIncident
 from pyracast.incidents.operations import save_incident
 from pyracast.metering.models import (
@@ -510,6 +514,18 @@ def _outage_scan(monkeypatch: pytest.MonkeyPatch) -> models.Model:
     )
 
 
+def _outage_reference_decision(monkeypatch: pytest.MonkeyPatch) -> models.Model:
+    _, plant = make_plant(monkeypatch)
+    configuration = plant.current_configuration
+    assert configuration is not None
+    return OutageReferenceDecision.objects.bulk_create(
+        [
+            OutageReferenceDecision(configuration=configuration, source=source, evidence={})
+            for source in OutageReferenceSource
+        ]
+    )[0]
+
+
 STORED_VOCABULARIES = (
     StoredVocabulary(Membership, "role", _membership),
     StoredVocabulary(WorkspaceInvitation, "role", _invitation),
@@ -587,6 +603,9 @@ STORED_VOCABULARIES = (
     StoredVocabulary(OutageCandidate, "priority", _outage_candidate),
     StoredVocabulary(OutageCandidate, "review_status", _outage_candidate),
     StoredVocabulary(OutageDetectionScan, "data_status", _outage_scan),
+    StoredVocabulary(
+        OutageReferenceDecision, "source", _outage_reference_decision, published=False
+    ),
     StoredVocabulary(ReminderSchedule, "language", _reminder_schedule),
     StoredVocabulary(ReminderRecipient, "role", _reminder_recipient),
     StoredVocabulary(ReminderMemberRole, "role", _member_role),

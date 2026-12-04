@@ -418,6 +418,7 @@ def test_upgrade_keeps_every_row_and_builds_the_fresh_catalog(
     assert after.pop("incidents_outagecandidate") == []
     assert after.pop("incidents_outagecandidateevidence") == []
     assert after.pop("incidents_outagedetectionscan") == []
+    assert after.pop("incidents_outagereferencedecision") == []
     assert after.pop("method_forecasts_outageshadowsample") == []
     assert after.pop("plants_plantproductionplan") == []
     assert after.pop("plants_plantproductionplanhour") == []
