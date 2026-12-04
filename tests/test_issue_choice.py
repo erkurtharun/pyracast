@@ -110,7 +110,8 @@ def test_forecast_choices_follow_issued_options_for_every_plant(
     default = read.read("performance", start_date=day, end_date=day)
     timed = read.read("performance", start_date=day, end_date=day, forecast_time="09:50")
     assert default["forecast_times"] == timed["forecast_times"] == ["09:50", "08:50"]
-    assert default["days"][0]["issue"] == timed["days"][0]["issue"] == manual["issue"]
+    assert default["days"][0]["issue"] == automatic["issue"]
+    assert timed["days"][0]["issue"] == manual["issue"]
     assert "rule" not in default["days"][0]
     assert timed["forecast_time"] == "09:50"
 
