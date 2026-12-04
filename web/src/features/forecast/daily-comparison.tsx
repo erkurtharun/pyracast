@@ -92,12 +92,7 @@ export function DailyComparison({
                                 <th scope="col">{t("measured_mwh")}</th>
                                 <th scope="col">{t("shown_mwh")}</th>
                                 {hasPlan && (
-                                    <th
-                                        scope="col"
-                                        aria-label={t("plant_plan_mwh")}
-                                    >
-                                        {t("plant_plan")}
-                                    </th>
+                                    <th scope="col">{t("plant_plan_mwh")}</th>
                                 )}
                                 <th scope="col">{t("error_mwh")}</th>
                             </tr>

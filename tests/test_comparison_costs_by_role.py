@@ -85,15 +85,15 @@ def test_workspace_administrator_sees_modeled_plan_costs(
     assert [
         Decimal(hour["savings"]) if hour["savings"] is not None else None for hour in hours
     ] == [
-        80,
-        4,
+        Decimal(80),
+        Decimal(4),
         None,
     ]
     scenario = answer["plan_comparison"]["financial_scenario"]
     assert (scenario["status"], scenario["currency"], Decimal(scenario["savings"])) == (
         "available",
         "TRY",
-        84,
+        Decimal(84),
     )
     header, first, *_ = _plan_rows(priced_plan.client, priced_plan, plan_query)
     assert header[-2:] == ("Estimated cost reduction", "Currency")

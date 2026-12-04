@@ -146,6 +146,24 @@ def test_undated_comparison_falls_back_to_yesterday_when_only_an_older_day_match
     assert (answer["requested_days"], answer["matched_days"]) == (1, 0)
 
 
+def test_undated_comparison_validates_forecast_time_on_the_fallback_day(
+    series_reads: SeriesReads,
+) -> None:
+    read = series_reads
+    day = local_day(-1).isoformat()
+    zone = ZoneInfo(read.system.binding.timezone)
+    read.issue(-2, issued_at=datetime.combine(local_day(-3), time(8, 50), zone))
+    read.meter(-1)
+    query = {"forecast_time": "08:50"}
+
+    undated = read.client.get(read.path("performance"), query)
+    dated = read.client.get(read.path("performance"), query | {"start_date": day, "end_date": day})
+
+    assert undated.status_code == dated.status_code == 400
+    assert undated.json() == dated.json()
+    assert set(undated.json()["fields"]) == {"forecast_time"}
+
+
 @pytest.mark.parametrize(
     ("first", "last", "count"),
     [

@@ -1,7 +1,7 @@
 "use client";
 import { useTranslations } from "next-intl";
 import dynamic from "next/dynamic";
-import { useEffect, useEffectEvent, useId, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import type { PlantScope } from "@/lib/api";
 import { useApiQuery, type Loaded } from "@/lib/api/query";
 import { plantDay } from "@/lib/format/time";
@@ -26,6 +26,13 @@ const PlantPlanComparison = dynamic(() =>
 );
 
 type Performance = components["schemas"]["PerformanceOutput"];
+type Day = Performance["days"][number];
+
+function hasHourlyValues(day: Day, hasPlan: boolean) {
+    return (
+        day.hours.length > 0 || (hasPlan && !!day.plan_comparison?.hours.length)
+    );
+}
 
 export function ForecastPerformance({
     scope,
@@ -49,7 +56,7 @@ export function ForecastPerformance({
     const timePicker = useRef<HTMLDivElement>(null);
     const { start: first, end: last, time } = address;
     const latest = shiftDay(plantDay(timezone), -1);
-    const period = { start: first ?? latest, end: last ?? latest };
+    const period = first && last ? { start: first, end: last } : undefined;
     const resource = useApiQuery(
         "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/performance/",
         {
@@ -63,6 +70,17 @@ export function ForecastPerformance({
         },
     );
     const { data } = resource;
+    const summary = data?.plan_comparison;
+    const plan =
+        summary?.source === "epias_first_kgup" &&
+        summary.availability !== "not_applicable"
+            ? summary
+            : undefined;
+    const hasPlan = plan?.availability === "available";
+    const hourlyDays =
+        data?.days
+            .filter((day) => hasHourlyValues(day, hasPlan))
+            .toReversed() ?? [];
     useShownDays(data?.start_date, data?.end_date);
     const [lastTimes, setLastTimes] = useState<string[]>([]);
     if (data?.forecast_times && data.forecast_times !== lastTimes) {
@@ -103,15 +121,16 @@ export function ForecastPerformance({
             time: next || undefined,
         });
     }
-    const timeControl = (times.length > 1 || time !== undefined) && (
-        <div className="comparison-time" ref={timePicker}>
-            <ForecastTimeControl
-                choices={choices}
-                value={time}
-                onChoose={chooseTime}
-            />
-        </div>
-    );
+    const timeControl = (period || data) &&
+        (times.length > 1 || time !== undefined) && (
+            <div className="comparison-time" ref={timePicker}>
+                <ForecastTimeControl
+                    choices={choices}
+                    value={time}
+                    onChoose={chooseTime}
+                />
+            </div>
+        );
     return (
         <section className="panel">
             <div className="section-heading">
@@ -119,24 +138,38 @@ export function ForecastPerformance({
             </div>
             <ComparisonPeriod
                 period={period}
+                defaultDay={data?.end_date ?? latest}
                 latest={latest}
                 picker={periodPicker}
                 onChoose={(next) =>
-                    show({ ...next, day: undefined, time: undefined })
+                    show({
+                        start: next?.start,
+                        end: next?.end,
+                        day: undefined,
+                        time: undefined,
+                    })
                 }
             >
                 {timeControl}
-                {data && (
-                    <ComparisonExport
-                        key={`${data.start_date}/${data.end_date}/${data.forecast_time ?? ""}`}
-                        scope={scope}
-                        data={data}
-                        unavailable={navigationPending}
-                    />
-                )}
+                {data &&
+                    (hourlyDays.length > 0 ||
+                        data.days.some(
+                            (day) =>
+                                day.measured_energy_mwh != null ||
+                                day.predicted_energy_mwh != null,
+                        )) && (
+                        <ComparisonExport
+                            key={`${data.start_date}/${data.end_date}/${data.forecast_time ?? ""}`}
+                            scope={scope}
+                            data={data}
+                            unavailable={navigationPending}
+                        />
+                    )}
             </ComparisonPeriod>
             <PerformanceResults
                 resource={resource}
+                plan={plan}
+                hourlyDays={hourlyDays}
                 selectedDay={address.day}
                 onChooseDay={(day) => keep({ day })}
             />
@@ -146,10 +179,14 @@ export function ForecastPerformance({
 
 function PerformanceResults({
     resource,
+    plan,
+    hourlyDays,
     selectedDay,
     onChooseDay,
 }: {
     resource: Loaded<Performance>;
+    plan?: Performance["plan_comparison"];
+    hourlyDays: readonly Day[];
     selectedDay?: string;
     onChooseDay: (day: string) => void;
 }) {
@@ -165,20 +202,15 @@ function PerformanceResults({
                   end: format.day(data.end_date),
               }));
     const single = data?.requested_days === 1 ? data.days[0] : undefined;
-    const summary = data?.plan_comparison;
-    const plan =
-        summary?.source === "epias_first_kgup" &&
-        summary.availability !== "not_applicable"
-            ? summary
-            : undefined;
     const hasPlan = plan?.availability === "available";
     const slot = single?.forecast_slot_at ?? single?.issue?.slot_at;
-    const ratio = data?.matched_days
-        ? data.daily_energy_difference_ratio
+    const planTotal = hasPlan
+        ? single?.plan_comparison?.planned_energy_mwh
         : undefined;
-    const ratioStat = ratio !== undefined && (
-        <ForecastErrorRate ratio={ratio} />
-    );
+    const matchedDays = (data?.matched_days ?? 0) > 0;
+    const matchedHours = (data?.matched_hours ?? 0) > 0;
+    const showPlanTotal =
+        single && hasPlan && (matchedDays || planTotal != null);
     const energyStat = (label: string, value: number | null | undefined) => (
         <Stat label={label} value={format.rounded(value, "MWh")} unit="MWh" />
     );
@@ -191,19 +223,6 @@ function PerformanceResults({
                 day.plan_comparison?.hours.some(
                     (hour) => hour.provisional_production,
                 )),
-    );
-    const hourlyDays = days
-        .filter(
-            (day) =>
-                day.hours.length > 0 ||
-                (hasPlan && !!day.plan_comparison?.hours.length),
-        )
-        .toReversed();
-    const hasDailyValues = days.some(
-        (day) =>
-            day.measured_energy_mwh != null ||
-            day.predicted_energy_mwh != null ||
-            (hasPlan && day.plan_comparison?.planned_energy_mwh != null),
     );
     const notCompared = (data?.requested_days ?? 0) - (data?.matched_days ?? 0);
     const unavailableDates = t("unavailable_dates", { count: notCompared });
@@ -218,6 +237,10 @@ function PerformanceResults({
         dates.push(format.day(day.date));
         missingReasons.set(reason, dates);
     }
+    const soleReason =
+        data?.matched_days === 0 && missingReasons.size === 1
+            ? missingReasons.keys().next().value
+            : undefined;
     return (
         <>
             <div className="comparison-result-bar">
@@ -230,7 +253,7 @@ function PerformanceResults({
                             className="comparison-result-time"
                             dateTime={slot}
                         >
-                            {t("forecast_reference", {
+                            {t("forecast_time_value", {
                                 reference: format.time(slot, data.timezone),
                             })}
                         </time>
@@ -247,28 +270,48 @@ function PerformanceResults({
                                 )}
                             </p>
                         )}
-                        {single &&
-                            (single.measured_energy_mwh != null ||
-                                single.predicted_energy_mwh != null ||
-                                hasPlan) && (
-                                <div
-                                    className={`stats ${ratioStat ? "comparison-metrics" : "comparison-totals"}`}
-                                    data-plant-plan={hasPlan ? "" : undefined}
-                                >
-                                    {energyStat(
-                                        t("daily_actual"),
-                                        single.measured_energy_mwh,
-                                    )}
-                                    {energyStat(
-                                        t("daily_forecast"),
-                                        single.predicted_energy_mwh,
-                                    )}
-                                    {hasPlan &&
-                                        energyStat(
-                                            t("plant_plan"),
-                                            single.plan_comparison
-                                                ?.planned_energy_mwh,
+                        {(matchedHours || matchedDays || showPlanTotal) && (
+                            <div className="stats comparison-metrics">
+                                {matchedHours && (
+                                    // For one-hour intervals, the mean energy error in MWh equals the mean power error in MW.
+                                    <Stat
+                                        label={t("hourly_error")}
+                                        value={format.rounded(
+                                            data.hourly_mae_mwh,
+                                            "MW",
                                         )}
+                                        unit="MW"
+                                        note={t("compared_hours", {
+                                            count: data.matched_hours,
+                                        })}
+                                    />
+                                )}
+                                {matchedDays &&
+                                    data.daily_energy_difference_ratio !==
+                                        undefined && (
+                                        <Stat
+                                            label={t("daily_error_rate")}
+                                            value={energyDifferencePercent(
+                                                data.daily_energy_difference_ratio,
+                                                format.percent,
+                                            )}
+                                        />
+                                    )}
+                                {single && matchedDays && (
+                                    <>
+                                        {energyStat(
+                                            t("daily_actual"),
+                                            single.measured_energy_mwh,
+                                        )}
+                                        {energyStat(
+                                            t("daily_forecast"),
+                                            single.predicted_energy_mwh,
+                                        )}
+                                    </>
+                                )}
+                                {showPlanTotal &&
+                                    energyStat(t("plant_plan"), planTotal)}
+                                {single && matchedDays && (
                                     <Stat
                                         label={t("daily_difference")}
                                         value={format.signed(
@@ -277,83 +320,61 @@ function PerformanceResults({
                                         )}
                                         unit="MWh"
                                     />
-                                    {ratioStat}
-                                </div>
-                            )}
+                                )}
+                                {!single && matchedDays && (
+                                    <>
+                                        <Stat
+                                            label={t("matched_days")}
+                                            value={data.matched_days}
+                                        />
+                                        {energyStat(
+                                            t("daylight_energy_error"),
+                                            data.daily_mae_mwh,
+                                        )}
+                                        <DifferenceStat
+                                            label={t("daylight_energy_bias")}
+                                            value={format.signed(
+                                                data.daily_bias_mwh,
+                                                2,
+                                            )}
+                                            meaning={(direction) =>
+                                                t("difference_meaning", {
+                                                    direction,
+                                                })
+                                            }
+                                        />
+                                    </>
+                                )}
+                            </div>
+                        )}
                         {plan && (
                             <PlantPlanComparison
                                 summary={plan}
                                 days={data.days}
+                                timezone={data.timezone}
+                                daySlot={slot}
                             />
                         )}
-                        {!single && data.matched_days > 0 && (
-                            <div className="stats comparison-metrics">
-                                {ratioStat}
-                                <Stat
-                                    label={t("matched_days")}
-                                    value={data.matched_days}
-                                />
-                                {energyStat(
-                                    t("daylight_energy_error"),
-                                    data.daily_mae_mwh,
-                                )}
-                                <DifferenceStat
-                                    label={t("daylight_energy_bias")}
-                                    value={format.signed(
-                                        data.daily_bias_mwh,
-                                        2,
-                                    )}
-                                    meaning={(direction) =>
-                                        t("difference_meaning", {
-                                            direction,
-                                        })
-                                    }
-                                />
-                            </div>
-                        )}
-                        {data.matched_days === 0 && (
-                            <Notice>
-                                {t(
-                                    data.forecast_time == null &&
-                                        !data.days.some(
-                                            (day) =>
-                                                day.issue ||
-                                                day.predicted_energy_mwh !=
-                                                    null ||
-                                                day.hours.some(
-                                                    (hour) =>
-                                                        hour.predicted_energy_mwh !=
-                                                        null,
-                                                ) ||
-                                                day.reason ===
-                                                    "invalid_forecast_data",
-                                        )
-                                        ? "no_forecast_to_compare"
-                                        : "no_complete_production_and_reference_pairs_are",
-                                )}
-                            </Notice>
-                        )}
-                        {missingReasons.size > 0 && (
-                            <details
-                                open={
-                                    data.matched_days === 0 &&
-                                    data.requested_days <= 31
-                                }
-                            >
-                                <summary>{unavailableDates}</summary>
-                                <ul>
-                                    {[...missingReasons].map(
-                                        ([reason, dates]) => (
-                                            <li key={reason}>
-                                                {t("reason_dates", {
-                                                    reason,
-                                                    dates: dates.join(", "),
-                                                })}
-                                            </li>
-                                        ),
-                                    )}
-                                </ul>
-                            </details>
+                        {soleReason ? (
+                            <Notice>{soleReason}</Notice>
+                        ) : (
+                            missingReasons.size > 0 && (
+                                <details open={!matchedDays}>
+                                    <summary>{unavailableDates}</summary>
+                                    <ul>
+                                        {[...missingReasons].map(
+                                            ([reason, dates]) => (
+                                                <li key={reason}>
+                                                    {t("reason_dates", {
+                                                        reason,
+                                                        dates: dates.join(", "),
+                                                    })}
+                                                </li>
+                                            ),
+                                        )}
+                                    </ul>
+                                </details>
+                            )
                         )}
                         {!single && (
                             <DailyComparison
@@ -364,58 +385,18 @@ function PerformanceResults({
                             />
                         )}
                         <HourlyComparison
+                            key={`${data.start_date}/${data.end_date}`}
                             days={hourlyDays}
                             single={!!single}
                             hasPlan={hasPlan}
                             timezone={data.timezone}
                             selected={selectedDay}
-                            open={
-                                !!single ||
-                                selectedDay !== undefined ||
-                                !hasDailyValues
-                            }
-                            error={data.hourly_mae_mwh}
-                            matchedHours={data.matched_hours}
                             onChoose={onChooseDay}
                         />
                     </>
                 )}
             </Resource>
         </>
-    );
-}
-
-function ForecastErrorRate({ ratio }: { ratio: number | null }) {
-    const t = useTranslations("ForecastPerformance");
-    const format = useFormat();
-    const descriptionId = useId();
-    const [expanded, setExpanded] = useState(false);
-    return (
-        <div className="stat comparison-error-rate">
-            <span>{t("forecast_error_rate")}</span>
-            <strong>{energyDifferencePercent(ratio, format.percent)}</strong>
-            <button
-                type="button"
-                className="comparison-error-rate-help"
-                aria-label={t("forecast_error_rate_help")}
-                aria-describedby={expanded ? descriptionId : undefined}
-                popoverTarget={descriptionId}
-            >
-                <span aria-hidden="true">i</span>
-            </button>
-            <p
-                className="fine comparison-error-rate-description"
-                id={descriptionId}
-                popover="auto"
-                onToggle={(event) => setExpanded(event.newState === "open")}
-            >
-                {t(
-                    ratio === null
-                        ? "forecast_error_rate_zero"
-                        : "forecast_error_rate_formula",
-                )}
-            </p>
-        </div>
     );
 }
 

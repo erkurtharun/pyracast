@@ -119,7 +119,7 @@ def test_automatic_workbook_scores_the_closest_forecast_in_daily_hourly_and_plan
         datetime.combine(target, time.min),
         measured_mwh,
         closest_mwh,
-        planned_hour_mwh,
+        None,
         closest_mwh - measured_mwh,
         reference,
     )
@@ -132,6 +132,9 @@ def test_automatic_workbook_scores_the_closest_forecast_in_daily_hourly_and_plan
         fallback_slot.replace(tzinfo=None),
     )
     assert [row[3] for row in target_hours] == [closest_power_mw] * daylight_hours
+    assert [(row[0], row[4]) for row in target_hours if row[4] is not None] == [
+        (noon, planned_hour_mwh)
+    ]
     assert [row[6] for row in target_hours] == [reference] * daylight_hours
     assert _rows(plan)[1] == (noon, meter_hour_mwh, closest_power_mw, planned_hour_mwh, reference)
 

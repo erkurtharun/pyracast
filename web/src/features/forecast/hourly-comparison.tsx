@@ -5,7 +5,6 @@ import { useFormat } from "@/lib/format/use-format";
 import type { components } from "@/lib/schema";
 import { Select } from "@/ui/form";
 import { ScrollRegion } from "@/ui/scroll-region";
-import { Stat } from "@/ui/ui";
 import { ComparisonDate } from "./comparison-date";
 
 type Day = components["schemas"]["PerformanceDay"];
@@ -52,9 +51,6 @@ export function HourlyComparison({
     hasPlan,
     timezone,
     selected,
-    open,
-    error,
-    matchedHours,
     onChoose,
 }: {
     days: readonly Day[];
@@ -62,9 +58,6 @@ export function HourlyComparison({
     hasPlan: boolean;
     timezone: string;
     selected?: string;
-    open: boolean;
-    error: number | null | undefined;
-    matchedHours: number;
     onChoose: (date: string) => void;
 }) {
     const t = useTranslations("ForecastPerformance");
@@ -82,16 +75,8 @@ export function HourlyComparison({
     const date = selected ?? latest.date;
     const day = days.find((entry) => entry.date === date);
     return (
-        <details open={open}>
+        <details open>
             <summary>{t("hourly_comparison")}</summary>
-            <div className="stats comparison-hourly-metrics">
-                <Stat
-                    label={t("hourly_error")}
-                    value={format.rounded(error, "MWh")}
-                    unit="MWh"
-                />
-                <Stat label={t("matched_hours")} value={matchedHours} />
-            </div>
             {(days.length > 1 || !day) && (
                 <div className="forecast-time">
                     <Select

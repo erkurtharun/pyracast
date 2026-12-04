@@ -8928,7 +8928,12 @@
                         "nullable": true
                     },
                     "financial_scenario": {
-                        "$ref": "#/components/schemas/PlanFinancialScenarioOutput"
+                        "allOf": [
+                            {
+                                "$ref": "#/components/schemas/PlanFinancialScenarioOutput"
+                            }
+                        ],
+                        "nullable": true
                     }
                 },
                 "required": [
