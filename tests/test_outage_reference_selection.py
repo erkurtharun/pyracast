@@ -23,6 +23,7 @@ from pyracast.incidents.detection_state import (
     OutageReferenceSource,
 )
 from pyracast.incidents.models import OutageCandidate, OutageCandidateEvidence
+from pyracast.irradiance import local_day_bounds
 from pyracast.metering.models import EpiasConnectionRevision
 from pyracast.method_forecasts.outage_reference_benchmark import (
     ReferenceBenchmark,
@@ -49,10 +50,9 @@ from tests.support.trash_operations import sibling_plant
 DAY = timedelta(days=1)
 HOUR = timedelta(hours=1)
 FIRST = datetime(2026, 10, 5, tzinfo=UTC)
-LAST = FIRST + 21 * DAY
 
 
-def benchmark(winner: OutageReferenceSource) -> ReferenceBenchmark:
+def benchmark(winner: OutageReferenceSource, *, first: datetime = FIRST) -> ReferenceBenchmark:
     weeks = []
     for offset, hours, actual, lower in ((0, 16, 80, 2), (1, 18, 90, 9), (2, 30, 150, 21)):
         solcast, satellite = (lower, hours)
@@ -60,7 +60,7 @@ def benchmark(winner: OutageReferenceSource) -> ReferenceBenchmark:
             solcast, satellite = satellite, solcast
         weeks.append(
             WeeklyErrors(
-                FIRST.date() + offset * 7 * DAY,
+                first.date() + offset * 7 * DAY,
                 hours,
                 actual,
                 solcast,
@@ -69,7 +69,9 @@ def benchmark(winner: OutageReferenceSource) -> ReferenceBenchmark:
                 -1,
             )
         )
-    return ReferenceBenchmark("fixture-v1", "a" * 64, "b" * 64, FIRST, FIRST, LAST, tuple(weeks))
+    return ReferenceBenchmark(
+        "fixture-v1", "a" * 64, "b" * 64, first, first, first + 21 * DAY, tuple(weeks)
+    )
 
 
 def test_scope_digest_uses_the_documented_canonical_object() -> None:
@@ -235,15 +237,21 @@ def test_verified_meter_identity_limits_the_decision_and_respects_plant_purge(
     cutover_day = (NOW + DAY).astimezone(zone).date()
     later = datetime.combine(cutover_day, datetime.min.time(), zone) if at_midnight else NOW + DAY
     first_complete_day = cutover_day if at_midnight else cutover_day + DAY
+    first_hour, _ = local_day_bounds(first_complete_day, zone.key)
+    holdout_monday = first_hour.date() + timedelta(days=14 - first_hour.weekday())
+    holdout_start = datetime.combine(holdout_monday, datetime.min.time(), UTC)
+    replacement_fit = benchmark(OutageReferenceSource.SATELLITE, first=holdout_start)
+    approved_at = replacement_fit.holdout_end + HOUR
     record_identity(monkeypatch, connection, later)
-    claim = _claim(scan.pk, later)
+    monkeypatch.setattr(timezone, "now", lambda: approved_at)
+    claim = _claim(scan.pk, approved_at)
     assert claim is not None
     assert claim.measured_identity != meter.pk
     assert claim.reference_source is None
-    result = evaluate_claim(claim, later)
+    result = evaluate_claim(claim, approved_at)
     assert result.status == "reference_unverified"
     if publish_first:
-        _publish(claim, result, later)
+        _publish(claim, result, approved_at)
         scan = OutageDetectionScan.objects.get(pk=scan.pk)
         assert scan.checkpoint["meter_identity"] == claim.measured_identity
         assert scan.processed_through is None
@@ -253,12 +261,22 @@ def test_verified_meter_identity_limits_the_decision_and_respects_plant_purge(
             configuration_id=configuration_id,
             meter_identity_id=meter.pk,
             benchmark=fit,
-            now=later,
+            now=approved_at,
         )
     assert OutageReferenceDecision.objects.get() == decision
 
     current_identity = claim.measured_identity
     assert current_identity is not None
+    replacement_scope = scope_digest(plant.pk, configuration_id, current_identity)
+    with pytest.raises(ValidationError, match="holdout begins before"):
+        record_outage_reference(
+            plant.pk,
+            configuration_id=configuration_id,
+            meter_identity_id=current_identity,
+            benchmark=replace(fit, scope_sha256=replacement_scope),
+            now=approved_at,
+        )
+    assert OutageReferenceDecision.objects.get() == decision
     if legacy_checkpoint:
         OutageDetectionScan.objects.filter(pk=scan.pk).update(
             processed_through=cutover_day - 2 * DAY,
@@ -271,8 +289,17 @@ def test_verified_meter_identity_limits_the_decision_and_respects_plant_purge(
             },
         )
     replacement = replace(
-        fit, scope_sha256=scope_digest(plant.pk, configuration_id, current_identity)
+        replacement_fit, fit_through=holdout_start - DAY, scope_sha256=replacement_scope
     )
+    with pytest.raises(ValidationError, match="fit ends before"):
+        record_outage_reference(
+            plant.pk,
+            configuration_id=configuration_id,
+            meter_identity_id=current_identity,
+            benchmark=replace(replacement, fit_through=first_hour - HOUR),
+            now=approved_at,
+        )
+    assert OutageReferenceDecision.objects.get() == decision
 
     def select_replacement() -> OutageReferenceDecision:
         return record_outage_reference(
@@ -280,31 +307,31 @@ def test_verified_meter_identity_limits_the_decision_and_respects_plant_purge(
             configuration_id=configuration_id,
             meter_identity_id=current_identity,
             benchmark=replacement,
-            now=later,
+            now=approved_at,
         )
 
     if publish_first:
         current = select_replacement()
     else:
         current, _ = behind_open_transaction(
-            select_replacement, lambda: _publish(claim, result, later)
+            select_replacement, lambda: _publish(claim, result, approved_at)
         )
     assert current.pk != decision.pk
     scan = OutageDetectionScan.objects.get(pk=scan.pk)
-    assert scan.processed_through == (cutover_day - DAY if at_midnight else None)
+    assert scan.processed_through == first_complete_day - DAY
     assert scan.last_usable_at is None
     assert scan.evaluated_at is None
     assert scan.checkpoint["detector"]["reference_source"] == OutageReferenceSource.SATELLITE
-    verified = _claim(scan.pk, later)
+    verified = _claim(scan.pk, approved_at)
     assert verified is not None
     assert verified.start_day == first_complete_day
     with pytest.raises(ValidationError, match="completed local day"):
         request_outage_rescan(
-            system.admin, plant.pk, from_day=first_complete_day - DAY, now=later + 2 * DAY
+            system.admin, plant.pk, from_day=first_complete_day - DAY, now=approved_at
         )
 
     trash_region(system.member, system.tenant.pk, system.region.pk)
-    assert purge_expired(later + RETENTION + DAY)["plants"] == 1
+    assert purge_expired(approved_at + RETENTION + DAY)["plants"] == 1
     assert not OutageReferenceDecision.objects.exists()
 
 

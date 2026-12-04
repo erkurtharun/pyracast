@@ -72,7 +72,8 @@ An inconclusive report leaves the existing decision history intact.
 
 The initial scan can cover 400 days, in batches of at most 11 plant-local days. The first verified
 meter can contribute authorized historical readings. A replacement meter revision starts on the
-first full local day covered by that revision. The worker checks recent data every two hours.
+first full local day covered by that revision. A replacement's benchmark holdout must start and
+its fit must end on or after that boundary. The worker checks recent data every two hours.
 Two consecutive deep shortfalls in strong sunlight, including a near-zero
 production hour, can open a short-stop candidate. A persistent loss needs at least seven
 comparable days with a deficit greater than 15% within fourteen calendar days. A borderline

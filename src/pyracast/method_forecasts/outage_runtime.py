@@ -165,6 +165,12 @@ def _meter_identity(configuration: PlantConfiguration) -> tuple[int | None, date
     return meter.pk, meter.connected_at if meter.revision > 1 else None
 
 
+def _first_full_meter_day(meter_starts_at: datetime, zone: ZoneInfo) -> date:
+    day = meter_starts_at.astimezone(zone).date()
+    start, _ = local_day_bounds(day, zone.key)
+    return day + DAY if meter_starts_at > start else day
+
+
 def _historical_limit(
     configuration: PlantConfiguration, today: date, meter_starts_at: datetime | None = None
 ) -> date:
@@ -175,9 +181,7 @@ def _historical_limit(
     if configuration.revision > 1:
         first = max(first, configuration.created_at.astimezone(zone).date())
     if meter_starts_at is not None:
-        day = meter_starts_at.astimezone(zone).date()
-        start, _ = local_day_bounds(day, zone.key)
-        first = max(first, day + DAY if meter_starts_at > start else day)
+        first = max(first, _first_full_meter_day(meter_starts_at, zone))
     return first
 
 
@@ -214,6 +218,16 @@ def record_outage_reference(
         raise ValidationError(
             "The outage benchmark report belongs to a different measurement scope."
         )
+    if meter_starts_at is not None:
+        zone = ZoneInfo(configuration.binding.timezone)
+        first_day = _first_full_meter_day(meter_starts_at, zone)
+        first_hour, _ = local_day_bounds(first_day, zone.key)
+        if benchmark.holdout_start < first_hour:
+            raise ValidationError(
+                "The holdout begins before the replacement meter's first full day."
+            )
+        if benchmark.fit_through < first_hour:
+            raise ValidationError("The fit ends before the replacement meter's first full day.")
     current = _decision(configuration_id, identity)
     if current is not None and current.source == source and current.evidence == evidence:
         return current
