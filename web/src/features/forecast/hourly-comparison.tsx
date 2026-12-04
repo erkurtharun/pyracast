@@ -173,7 +173,6 @@ function HourlyTable({
             <ScrollRegion label={t("hourly_comparison")}>
                 <table
                     className="comparison-values"
-                    data-plant-plan={hasPlan ? "" : undefined}
                     ref={tableRef}
                     tabIndex={-1}
                 >

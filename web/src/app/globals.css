@@ -1649,7 +1649,7 @@ details details {
     white-space: normal;
 }
 @media (width < 600px) {
-    .comparison-values[data-plant-plan] :is(th, td) {
+    .comparison-values :is(th, td) {
         padding-inline: var(--space-1);
     }
 }
