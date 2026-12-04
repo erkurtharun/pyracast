@@ -16,6 +16,10 @@ from rest_framework.response import Response
 
 from pyracast.api.errors import current_on_conflict
 from pyracast.change_requests.queries import with_own_pending_requests
+from pyracast.metering.official_schedules import (
+    official_schedule_configured,
+    official_schedule_hours,
+)
 from pyracast.method_forecasts.plan_replay import verified_plan_replays
 from pyracast.plants import operations
 from pyracast.plants.comparison_workbook import (
@@ -27,6 +31,7 @@ from pyracast.plants.comparison_workbook import (
 from pyracast.plants.history import plant_outlook
 from pyracast.plants.models import Plant
 from pyracast.plants.performance import plant_production_comparison
+from pyracast.plants.plan_source import OfficialPlanRead
 from pyracast.plants.plant_days import plant_days
 from pyracast.plants.production import production_history
 from pyracast.plants.production_changes import (
@@ -54,6 +59,8 @@ from pyracast.plants.serializers import (
     ProductionQuery,
 )
 from pyracast.regions.models import Region
+
+OFFICIAL_PLAN_READ = OfficialPlanRead(official_schedule_configured, official_schedule_hours)
 
 
 class ScopedView[ModelT: Model](GenericAPIView[ModelT]):
@@ -184,7 +191,10 @@ class PerformanceView(ScopedView[Plant]):
         data = PerformanceQuery(data=request.query_params)
         data.is_valid(raise_exception=True)
         result = plant_production_comparison(
-            *scope, verify_plan_replays=verified_plan_replays, **data.validated_data
+            *scope,
+            verify_plan_replays=verified_plan_replays,
+            official_plan_read=OFFICIAL_PLAN_READ,
+            **data.validated_data,
         )
         return Response(PerformanceOutput(result).data)
 
@@ -209,7 +219,10 @@ class PerformanceExportView(ScopedView[Plant]):
         result = cast(
             ComparisonWorkbookData,
             plant_production_comparison(
-                *scope, verify_plan_replays=verified_plan_replays, **query.validated_data
+                *scope,
+                verify_plan_replays=verified_plan_replays,
+                official_plan_read=OFFICIAL_PLAN_READ,
+                **query.validated_data,
             ),
         )
         return HttpResponse(

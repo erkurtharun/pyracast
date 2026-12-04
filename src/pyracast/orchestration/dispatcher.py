@@ -20,6 +20,8 @@ from pyracast.background.failures import (
 from pyracast.forecasts.models import DispatcherStatus
 from pyracast.forecasts.revalidation import dispatch_revalidations
 from pyracast.forecasts.runtime import dispatch_collections
+from pyracast.metering.official_schedule_discovery import dispatch_official_schedule_discovery
+from pyracast.metering.official_schedule_runtime import dispatch_official_schedule
 from pyracast.metering.runtime import dispatch_epias
 from pyracast.method_forecasts.retrospective_runtime import dispatch_retrospective
 from pyracast.method_forecasts.scheduler import awaiting_method_issue, dispatch_method_issues
@@ -29,6 +31,8 @@ from pyracast.orchestration.kinds import (
     COLLECTION,
     METERING,
     METHOD_ISSUE,
+    OFFICIAL_SCHEDULE,
+    OFFICIAL_SCHEDULE_DISCOVERY,
     OUTBOUND_MAIL,
     REMINDER,
     RETROSPECTIVE_UNIT,
@@ -101,6 +105,32 @@ def _retention() -> PhaseOutcome:
     return PhaseOutcome()
 
 
+def _metering(
+    production: Actor[[int], None],
+    schedules: Actor[[int], None],
+    discovery: Actor[[int], None],
+    now: datetime,
+) -> PhaseOutcome:
+    published = 0
+    failure = ""
+    for dispatch in (
+        partial(dispatch_epias, production),
+        partial(dispatch_official_schedule, schedules, now=now),
+        partial(dispatch_official_schedule_discovery, discovery, now=now),
+    ):
+        try:
+            published += dispatch() or 0
+        except ItemsFailedError as error:
+            published += error.published or 0
+            failure = failure or f"items_failed:{error.count}"
+            close_old_connections()
+        except Exception as error:
+            log_failure(logger, "metering_publish_failed", error)
+            failure = failure or type(error).__name__
+            close_old_connections()
+    return PhaseOutcome(published=published, error=failure)
+
+
 def phases(actors: Mapping[str, Actor[[int], None]], now: datetime) -> tuple[Phase, ...]:
     return (
         ("method", partial(dispatch_method_issues, actors[METHOD_ISSUE.actor], now=now)),
@@ -121,7 +151,16 @@ def phases(actors: Mapping[str, Actor[[int], None]], now: datetime) -> tuple[Pha
         ),
         ("calibration", _published(partial(dispatch_calibrations, actors[CALIBRATION.actor]))),
         ("retention", _retention),
-        ("metering", _published(partial(dispatch_epias, actors[METERING.actor]))),
+        (
+            "metering",
+            partial(
+                _metering,
+                actors[METERING.actor],
+                actors[OFFICIAL_SCHEDULE.actor],
+                actors[OFFICIAL_SCHEDULE_DISCOVERY.actor],
+                now,
+            ),
+        ),
         (
             "retrospective",
             _published(partial(dispatch_retrospective, actors[RETROSPECTIVE_UNIT.actor])),

@@ -10,7 +10,10 @@ import { accessibilityViolations } from "./support/accessibility";
 const comparison = `${plantPath}/production/?view=comparison`;
 const date = "2026-11-11";
 const day = {
+    source: "company" as const,
     decision_at: "2026-11-10T08:45:00Z",
+    comparison_cutoff_at: "2026-11-10T08:45:00Z",
+    retrieved_at: null,
     forecast_slot_at: "2026-11-10T07:00:00Z",
     forecast_issued_at: "2026-11-10T07:06:00Z",
     planned_hours: 3,
@@ -47,6 +50,8 @@ const money = {
 } as const;
 const summary = {
     mode: "live",
+    source: "company",
+    availability: "available",
     live_forecast_days: 1,
     historical_forecast_days: 1,
     planned_hours: 3,
@@ -57,6 +62,187 @@ const summary = {
     absolute_error_reduction_mwh: 2,
     financial_scenario: money,
 } as const;
+
+test("First KGÜP keeps its source, comparison cutoff and export when a CSV plan also exists", async ({
+    page,
+}) => {
+    await page.setViewportSize({ width: 360, height: 800 });
+    await mockHourlyComparison(page, "tr", "viewer");
+    await page.route("**/plants/21/performance/**", (route) => {
+        const query = new URL(route.request().url()).searchParams;
+        const official = query.get("plan_source") !== "company";
+        const source = official ? "epias_first_kgup" : "company";
+        return route.fulfill({
+            json: answer("PerformanceOutput", {
+                ...methodComparison(),
+                days: [
+                    {
+                        ...missingPerformanceDay(date),
+                        plan_comparison: official
+                            ? {
+                                  ...day,
+                                  source,
+                                  decision_at: null,
+                                  comparison_cutoff_at: "2026-11-10T09:00:00Z",
+                                  retrieved_at: "2026-11-12T03:25:00Z",
+                              }
+                            : day,
+                    },
+                ],
+                plan_comparison: { ...summary, source },
+            }),
+        });
+    });
+    await page.goto(comparison);
+    const source = page.getByRole("combobox", { name: "Plan kaynağı" });
+    const report = page.getByRole("article", {
+        name: "Santral planıyla karşılaştırma",
+    });
+    await expect(source).toHaveValue("epias_first_kgup");
+    await expect(report.getByText("İlk KGÜP mutlak sapması")).toBeVisible();
+    await expect(report.getByText(/tahmini dengesizlik maliyeti/)).toHaveCount(
+        0,
+    );
+    await report.getByText("Günlük ve saatlik değerler").click();
+    await expect(
+        report.getByRole("columnheader", { name: "İlk KGÜP" }),
+    ).toBeVisible();
+    await expect(
+        report.getByText(
+            /Karşılaştırma kesiti.*12:00.*EPİAŞ’tan alınma.*06:25/,
+        ),
+    ).toBeVisible();
+    await expect(report.getByText(/Plan bildirimi/)).toHaveCount(0);
+    expect(await accessibilityViolations(page)).toEqual([]);
+
+    await source.selectOption("company");
+    await expect(page).toHaveURL(/plan_source=company/);
+    await expect(source).toHaveValue("company");
+    await expect(
+        report.getByText("Santral planı mutlak sapması"),
+    ).toBeVisible();
+    await expect(
+        report.getByText(/tahmini dengesizlik maliyeti/),
+    ).toBeVisible();
+    await source.selectOption("epias_first_kgup");
+    await expect(page).toHaveURL(/plan_source=epias_first_kgup/);
+    await expect(report.getByText("İlk KGÜP mutlak sapması")).toBeVisible();
+
+    await page.route("**/performance/export/**", (route) =>
+        route.fulfill({
+            contentType:
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            body: "workbook",
+        }),
+    );
+    const request = page.waitForRequest("**/performance/export/**");
+    await page.getByRole("button", { name: "Excel indir" }).click();
+    expect(new URL((await request).url()).searchParams.get("plan_source")).toBe(
+        "epias_first_kgup",
+    );
+});
+
+test("an unverified official metering basis preserves the three hourly values without a score", async ({
+    page,
+}) => {
+    await mockHourlyComparison(page, "tr", "viewer");
+    await page.route("**/plants/21/performance/**", (route) =>
+        route.fulfill({
+            json: answer("PerformanceOutput", {
+                ...methodComparison(),
+                days: [
+                    {
+                        ...missingPerformanceDay(date),
+                        plan_comparison: {
+                            ...day,
+                            source: "epias_first_kgup",
+                            decision_at: null,
+                            measurement_basis: null,
+                            measurement_basis_matches: false,
+                            matched_hours: 0,
+                            matched_actual_energy_mwh: null,
+                            matched_planned_energy_mwh: null,
+                            matched_forecast_energy_mwh: null,
+                            hours: day.hours.map((hour, index) =>
+                                index === 1
+                                    ? {
+                                          ...hour,
+                                          actual_energy_mwh: 8,
+                                          planned_energy_mwh: 12,
+                                          forecast_energy_mwh: 9,
+                                      }
+                                    : hour,
+                            ),
+                        },
+                    },
+                ],
+                plan_comparison: {
+                    ...summary,
+                    source: "epias_first_kgup",
+                    incompatible_plan_days: 1,
+                    matched_hours: 0,
+                    absolute_error_reduction_mwh: null,
+                },
+            }),
+        }),
+    );
+    await page.goto(comparison);
+    const report = page.getByRole("article", {
+        name: "Santral planıyla karşılaştırma",
+    });
+    await expect(
+        report.getByText(/ortak ölçüm esası doğrulanana kadar/),
+    ).toBeVisible();
+    await report.getByText("Günlük ve saatlik değerler").click();
+    await expect(
+        report.getByRole("table").getByRole("columnheader"),
+    ).toHaveText(["Saat", "Gerçekleşen", "İlk KGÜP", "Pyracast"]);
+    await expect(report.locator("tbody tr").nth(1).locator("td")).toHaveText([
+        "8,00",
+        "12,00",
+        "9,00",
+    ]);
+    await expect(report.locator("tfoot")).toHaveCount(0);
+    await expect(report.getByText("İlk KGÜP mutlak sapması")).toHaveCount(0);
+});
+
+test("the official plan distinguishes an unavailable mapping from an empty period", async ({
+    page,
+}) => {
+    await mockApi(page);
+    await page.route("**/plants/21/performance/**", (route) => {
+        const query = new URL(route.request().url()).searchParams;
+        const availability = query.has("start_date")
+            ? "missing_plan"
+            : "missing_mapping";
+        return route.fulfill({
+            json: answer("PerformanceOutput", {
+                ...methodComparison(),
+                plan_comparison: {
+                    ...summary,
+                    source: "epias_first_kgup",
+                    availability,
+                    planned_hours: 0,
+                },
+            }),
+        });
+    });
+
+    await page.goto(comparison);
+    await expect(
+        page.getByText(
+            "First KGÜP is waiting for the plant's EPİAŞ unit mapping.",
+        ),
+    ).toBeVisible();
+    await page
+        .getByRole("combobox", { name: "Date range" })
+        .selectOption("last_week");
+    await expect(
+        page.getByText(
+            "EPİAŞ First KGÜP records are unavailable for this period.",
+        ),
+    ).toBeVisible();
+});
 
 test("the plant plan compares the same hours and distinguishes a zero plan from missing measurements on mobile", async ({
     page,

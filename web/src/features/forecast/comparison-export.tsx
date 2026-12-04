@@ -47,6 +47,7 @@ export function ComparisonExport({
                         data.plan_comparison?.mode === "historical"
                             ? "historical"
                             : undefined,
+                    plan_source: data.plan_comparison?.source,
                 },
             });
             const { blob, disposition } = await sendDownload(

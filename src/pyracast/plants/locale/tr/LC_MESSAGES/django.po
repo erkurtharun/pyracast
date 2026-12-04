@@ -62,6 +62,27 @@ msgstr "karsilastirma"
 msgid "Submitted plan"
 msgstr "Bildirilen plan"
 
+msgid "First KGÜP"
+msgstr "İlk KGÜP"
+
+msgid "First KGÜP simulation"
+msgstr "İlk KGÜP simülasyonu"
+
+msgid "First KGÜP (MWh)"
+msgstr "İlk KGÜP (MWh)"
+
+msgid "Comparison cutoff"
+msgstr "Karşılaştırma kesiti"
+
+msgid "Forecast publication time"
+msgstr "Tahmin yayın zamanı"
+
+msgid "EPİAŞ retrieval time"
+msgstr "EPİAŞ’tan alınma zamanı"
+
+msgid "Deviation requires a verified common metering basis and all three hourly values."
+msgstr "Sapma hesabı için ölçüm esasının eşleşmesi ve üç saatlik değerin de bulunması gerekir."
+
 msgid "Simulation calculated on %(moment)s."
 msgstr "Simülasyon %(moment)s tarihinde hesaplandı."
 

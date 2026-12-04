@@ -11,8 +11,10 @@ from django.test.utils import CaptureQueriesContext
 
 from pyracast.accounts.models import Membership, Tenant
 from pyracast.method_forecasts.plan_replay import verified_plan_replays
+from pyracast.plants.api import OFFICIAL_PLAN_READ
 from pyracast.plants.models import Plant
 from pyracast.plants.performance import production_comparison
+from pyracast.plants.plan_comparison import PlanSource
 from pyracast.regions.models import Region
 from tests.support.domain import NOW, System
 from tests.support.plant_operations import make_plant
@@ -117,7 +119,10 @@ def test_comparison_validates_a_calendar_year_of_inclusive_past_dates(
 
 
 @pytest.mark.parametrize("days", [10, 365])
-def test_comparison_has_a_fixed_query_budget(series_reads: SeriesReads, days: int) -> None:
+@pytest.mark.parametrize("source", [None, "company"])
+def test_comparison_has_a_fixed_query_budget(
+    series_reads: SeriesReads, days: int, source: PlanSource | None
+) -> None:
     read = series_reads
     for offset in range(-10, 0):
         read.meter(offset)
@@ -129,8 +134,10 @@ def test_comparison_has_a_fixed_query_budget(series_reads: SeriesReads, days: in
         answer = production_comparison(
             read.plant,
             verify_plan_replays=verified_plan_replays,
+            official_plan_read=OFFICIAL_PLAN_READ,
             start_date=local_day(-days),
             end_date=local_day(-1),
+            plan_source=source,
         )
     statements = [query["sql"] for query in queries]
     assert not any("plants_publishedseries" in sql for sql in statements)
@@ -141,7 +148,12 @@ def test_comparison_has_a_fixed_query_budget(series_reads: SeriesReads, days: in
         )
         == 3
     )
-    assert len(queries) <= 8
+    mapping_lookups = [
+        sql for sql in statements if 'FROM "metering_officialschedulemapping"' in sql
+    ]
+    assert len(mapping_lookups) == (1 if source is None else 0)
+    assert not any('FROM "metering_officialschedulehour"' in sql for sql in statements)
+    assert len(queries) - len(mapping_lookups) <= 8
     assert answer["requested_days"] == days
     assert answer["matched_days"] == 10
 

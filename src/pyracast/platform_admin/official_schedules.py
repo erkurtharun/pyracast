@@ -1,0 +1,360 @@
+from datetime import date
+from time import monotonic
+from typing import TYPE_CHECKING, cast
+
+from django import forms
+from django.contrib import messages
+from django.contrib.auth.models import User
+from django.core.exceptions import ObjectDoesNotExist, ValidationError
+from django.http import Http404, HttpRequest, HttpResponse, QueryDict
+from django.shortcuts import get_object_or_404, redirect
+from django.template.response import TemplateResponse
+from django.urls import reverse
+from django.utils import timezone
+from django.utils.translation import gettext as _
+from django.utils.translation import gettext_lazy
+from django.views.decorators.http import require_http_methods
+
+from pyracast.epias import TIMEZONE, EpiasCredentialsError, EpiasError
+from pyracast.metering import official_schedules as schedule_operations
+from pyracast.metering.models import OfficialScheduleMapping
+from pyracast.metering.official_schedule_discovery import official_schedule_discovery_status
+from pyracast.metering.official_schedule_scheduler import (
+    DAY,
+    HISTORY_DAYS,
+    queue_official_schedule_backfill,
+    request_official_schedule_recheck,
+)
+from pyracast.metering.official_schedule_status import (
+    schedule_progress,
+    schedule_recheck,
+    schedule_status,
+)
+from pyracast.metering.official_schedules import (
+    MAX_SCHEDULE_UNITS,
+    OfficialScheduleUnitInput,
+    configure_official_schedule,
+    revoke_official_schedule,
+)
+from pyracast.plants.models import MeasurementBasis, Plant
+from pyracast.platform_admin.official_schedule_catalog import ScheduleCatalogForm
+from pyracast.regions.models import Region, approved_at_current_revision
+
+if TYPE_CHECKING:
+    from pyracast.platform_admin.site import PlatformAdminSite
+
+MAX_INPUT_LENGTH = 60 * MAX_SCHEDULE_UNITS
+
+
+class ScheduleMappingForm(forms.Form):
+    starts_on = forms.DateField(
+        label=gettext_lazy("First effective date"),
+        widget=forms.DateInput(format="%Y-%m-%d", attrs={"type": "date"}),
+    )
+    ends_before = forms.DateField(
+        label=gettext_lazy("First date outside this mapping"),
+        required=False,
+        widget=forms.DateInput(format="%Y-%m-%d", attrs={"type": "date"}),
+    )
+    organization_id = forms.IntegerField(
+        label=gettext_lazy("Organization ID"), min_value=1, max_value=2**63 - 1
+    )
+    uevcb_id = forms.IntegerField(label=gettext_lazy("UEVÇB ID"), min_value=1, max_value=2**63 - 1)
+    uevcb_eic = forms.RegexField(
+        r"^[a-zA-Z0-9-]{16}$", label=gettext_lazy("UEVÇB EIC"), max_length=16
+    )
+    additional_units = forms.CharField(
+        label=gettext_lazy("Additional market units"),
+        required=False,
+        max_length=MAX_INPUT_LENGTH,
+        help_text=gettext_lazy(
+            "For each additional unit, enter its organization ID, UEVÇB ID and EIC "
+            "on one line, separated by commas."
+        ),
+        widget=forms.Textarea(attrs={"rows": 3, "spellcheck": "false"}),
+    )
+    basis = forms.ChoiceField(
+        label=gettext_lazy("Verified measurement basis"),
+        choices=[("", gettext_lazy("Unspecified")), *MeasurementBasis.choices],
+        required=False,
+        help_text=gettext_lazy(
+            "Select a basis only when you have verified how the market plan measures energy."
+        ),
+    )
+
+    def clean_additional_units(self) -> tuple[OfficialScheduleUnitInput, ...]:
+        units = []
+        for row in self.cleaned_data["additional_units"].splitlines():
+            if not row.strip():
+                continue
+            try:
+                organization, unit, eic = (field.strip() for field in row.split(","))
+                if not organization.isascii() or not unit.isascii():
+                    raise ValueError
+                units.append(OfficialScheduleUnitInput(int(organization), int(unit), eic.upper()))
+            except ValueError as error:
+                raise ValidationError(
+                    _("Enter one organization ID, UEVÇB ID and UEVÇB EIC per line.")
+                ) from error
+        if len(units) >= MAX_SCHEDULE_UNITS:
+            raise ValidationError(
+                _("Enter between one and %(maximum)s market units."),
+                params={"maximum": MAX_SCHEDULE_UNITS},
+            )
+        return tuple(units)
+
+
+class ScheduleBasisForm(forms.Form):
+    mapping = forms.IntegerField(min_value=1, max_value=2**63 - 1)
+    starts_on = forms.DateField()
+    basis = forms.ChoiceField(choices=MeasurementBasis.choices)
+
+
+class ScheduleUnitChoice(forms.Form):
+    effective_date = forms.DateField()
+    organization_id = forms.IntegerField(min_value=1, max_value=2**63 - 1)
+    unit = forms.RegexField(r"^[1-9][0-9]{0,18},[A-Z0-9-]{16}$")
+
+    def mapping_initial(self) -> dict[str, object]:
+        unit_id, eic = self.cleaned_data["unit"].split(",")
+        return {
+            "starts_on": self.cleaned_data["effective_date"],
+            "organization_id": self.cleaned_data["organization_id"],
+            "uevcb_id": unit_id,
+            "uevcb_eic": eic,
+        }
+
+
+class ScheduleBackfillForm(forms.Form):
+    first = forms.DateField(
+        label=gettext_lazy("From"),
+        widget=forms.DateInput(format="%Y-%m-%d", attrs={"type": "date"}),
+    )
+    last = forms.DateField(
+        label=gettext_lazy("Through"),
+        widget=forms.DateInput(format="%Y-%m-%d", attrs={"type": "date"}),
+    )
+
+    def __init__(self, data: QueryDict | None, *, today: date) -> None:
+        super().__init__(data)
+        self.today = today
+
+    def clean(self) -> dict[str, object]:
+        values = super().clean() or {}
+        first, last = values.get("first"), values.get("last")
+        if (
+            isinstance(first, date)
+            and isinstance(last, date)
+            and (not 0 <= (last - first).days < HISTORY_DAYS or last > self.today)
+        ):
+            raise ValidationError(
+                _("Choose up to %(days)s days through today."), params={"days": HISTORY_DAYS}
+            )
+        return values
+
+
+class ScheduleRecheckForm(forms.Form):
+    day = forms.DateField(
+        label=gettext_lazy("Saved day"),
+        widget=forms.DateInput(format="%Y-%m-%d", attrs={"type": "date"}),
+    )
+
+
+def _mapping_error(error: EpiasError) -> str:
+    if isinstance(error, EpiasCredentialsError):
+        return _("EPİAŞ access is unavailable. Check the platform provider credentials.")
+    known = {
+        "epias_schedule_identity_mismatch": _(
+            "The organization, UEVÇB ID and EIC do not match the catalog on the effective date."
+        ),
+        "invalid_epias_schedule_mapping": _(
+            "Check the market unit IDs and EICs. Enter each unit only once."
+        ),
+        "invalid_epias_schedule_period": _("Choose a valid effective date range."),
+        "epias_schedule_unit_scope_overlap": _(
+            "This market unit is already used by another plant in this workspace "
+            "on the requested dates."
+        ),
+        "epias_schedule_mapping_overlap": _(
+            "The dates overlap another verified mapping. Choose a new effective date "
+            "or revoke the incorrect mapping."
+        ),
+    }
+    return known.get(str(error), _("The market catalog could not be verified. Try again later."))
+
+
+def _mapping_id(value: str) -> int:
+    try:
+        identifier = int(value)
+    except ValueError as error:
+        raise Http404 from error
+    if not 1 <= identifier < 2**63:
+        raise Http404
+    return identifier
+
+
+@require_http_methods(["GET", "POST"])
+def official_schedules(
+    request: HttpRequest, region_id: int, *, site: PlatformAdminSite
+) -> HttpResponse:
+    region = get_object_or_404(Region.objects.active().select_related("tenant"), pk=region_id)
+    plant = get_object_or_404(
+        Plant.objects.active().filter(
+            approved_at_current_revision("region__"), region__timezone=TIMEZONE.key
+        ),
+        region=region,
+    )
+    now = timezone.now()
+    today = now.astimezone(TIMEZONE).date()
+    action = request.POST.get("action")
+    mapping_form = ScheduleMappingForm(request.POST if action == "map" else None)
+    basis_form = ScheduleBasisForm(request.POST if action == "confirm_basis" else None)
+    catalog_form = ScheduleCatalogForm(
+        request.POST if action == "catalog" else None, auto_id="id_catalog_%s"
+    )
+    catalog = None
+    catalog_notice = ""
+    status = 200 if request.method == "GET" else 400
+    backfill_values = (
+        request.POST
+        if action == "backfill"
+        else (request.GET if "first" in request.GET or "last" in request.GET else None)
+    )
+    backfill_form = ScheduleBackfillForm(backfill_values, today=today)
+    recheck_values = (
+        request.POST if action == "recheck" else request.GET if "day" in request.GET else None
+    )
+    recheck_form = ScheduleRecheckForm(recheck_values)
+    target = reverse("admin:workspace_official_schedules", args=(region.pk,))
+    if request.method == "POST":
+        actor = cast(User, request.user)
+        if action == "catalog" and catalog_form.is_valid():
+            try:
+                catalog = catalog_form.lookup(actor=actor)
+            except EpiasError as error:
+                catalog_form.add_error(None, _mapping_error(error))
+            else:
+                status = 200
+        if action == "select":
+            selection = ScheduleUnitChoice(request.POST)
+            if selection.is_valid():
+                mapping_form = ScheduleMappingForm(initial=selection.mapping_initial())
+                status = 200
+            else:
+                catalog_notice = _("Choose a market unit from the catalog results.")
+        if action == "map" and mapping_form.is_valid():
+            data = mapping_form.cleaned_data
+            try:
+                configure_official_schedule(
+                    plant.pk,
+                    actor=actor,
+                    starts_on=data["starts_on"],
+                    ends_before=data["ends_before"],
+                    units=(
+                        OfficialScheduleUnitInput(
+                            data["organization_id"], data["uevcb_id"], data["uevcb_eic"].upper()
+                        ),
+                        *data["additional_units"],
+                    ),
+                    measurement_basis=MeasurementBasis(data["basis"]) if data["basis"] else None,
+                    deadline=monotonic() + 12,
+                )
+            except EpiasError as error:
+                mapping_form.add_error(None, _mapping_error(error))
+            except ObjectDoesNotExist:
+                mapping_form.add_error(
+                    None, _("The plant changed while its market units were verified.")
+                )
+            else:
+                messages.success(
+                    request, _("Market units verified. Collection will start automatically.")
+                )
+                return redirect(target)
+        if action == "confirm_basis" and basis_form.is_valid():
+            data = basis_form.cleaned_data
+            mapping = get_object_or_404(OfficialScheduleMapping, plant=plant, pk=data["mapping"])
+            try:
+                schedule_operations.confirm_official_schedule_basis(
+                    mapping.pk,
+                    actor=actor,
+                    starts_on=data["starts_on"],
+                    measurement_basis=MeasurementBasis(data["basis"]),
+                )
+            except EpiasError as error:
+                basis_form.add_error(None, _mapping_error(error))
+            except ObjectDoesNotExist:
+                basis_form.add_error(
+                    None, _("The plant changed while its measurement basis was confirmed.")
+                )
+            else:
+                messages.success(request, _("Measurement basis confirmed for the effective date."))
+                return redirect(target)
+        if action == "revoke":
+            mapping = get_object_or_404(
+                OfficialScheduleMapping,
+                plant=plant,
+                pk=_mapping_id(request.POST.get("mapping", "")),
+            )
+            if revoke_official_schedule(mapping.pk, actor=actor):
+                messages.success(request, _("The market unit mapping was revoked."))
+            return redirect(target)
+        if action == "backfill" and backfill_form.is_valid():
+            first, last = (backfill_form.cleaned_data[key] for key in ("first", "last"))
+            try:
+                queue_official_schedule_backfill(actor, plant.pk, first, last, now=now)
+            except ValidationError as error:
+                backfill_form.add_error(None, error)
+            except ObjectDoesNotExist:
+                backfill_form.add_error(None, _("The plant changed while history was requested."))
+            else:
+                return redirect(f"{target}?first={first.isoformat()}&last={last.isoformat()}")
+        if action == "recheck" and recheck_form.is_valid():
+            day = recheck_form.cleaned_data["day"]
+            try:
+                queued = request_official_schedule_recheck(actor, plant.pk, day, now=now)
+            except ValidationError as error:
+                recheck_form.add_error(None, error)
+            except ObjectDoesNotExist:
+                recheck_form.add_error(None, _("The plant changed while rechecking was requested."))
+            else:
+                if queued:
+                    messages.success(request, _("Verification queued for the saved day."))
+                else:
+                    messages.info(
+                        request, _("Verification is already queued or was requested recently.")
+                    )
+                return redirect(f"{target}?day={day.isoformat()}")
+    recent_progress = schedule_progress(plant, today - (HISTORY_DAYS - 1) * DAY, today)
+    progress = None
+    if backfill_form.is_valid():
+        progress = schedule_progress(
+            plant, backfill_form.cleaned_data["first"], backfill_form.cleaned_data["last"]
+        )
+    return TemplateResponse(
+        request,
+        "admin/workspace/official_schedules.html",
+        {
+            **site.each_context(request),
+            "region": region,
+            "workspace_section": "plants",
+            "mapping_form": mapping_form,
+            "basis_form": basis_form,
+            "basis_choices": MeasurementBasis.choices,
+            "discovery": official_schedule_discovery_status(plant.pk, now=now),
+            "catalog_form": catalog_form,
+            "catalog": catalog,
+            "catalog_notice": catalog_notice,
+            "backfill_form": backfill_form,
+            "progress": progress,
+            "recent_progress": recent_progress,
+            "recheck_form": recheck_form,
+            "recheck_job": schedule_recheck(plant, recheck_form.cleaned_data["day"])
+            if recheck_form.is_valid()
+            else None,
+            "schedules": schedule_status(plant, now),
+            "mappings": OfficialScheduleMapping.objects.filter(plant=plant)
+            .prefetch_related("units", "basis_confirmations")
+            .order_by("-starts_on", "-pk"),
+        },
+        status=status,
+    )

@@ -29,7 +29,13 @@ from pyracast.plants.issued_forecasts import (
 )
 from pyracast.plants.method_outlook import Issue, past_method_issue, retrospective_value
 from pyracast.plants.models import MethodIssue, MethodIssueOrigin, Plant
-from pyracast.plants.plan_comparison import PlanMode, PlanReplayVerifier, plan_comparison
+from pyracast.plants.plan_comparison import (
+    PlanMode,
+    PlanReplayVerifier,
+    PlanSource,
+    plan_comparison,
+)
+from pyracast.plants.plan_source import OfficialPlanRead
 from pyracast.plants.production import (
     NativeProductionDay,
     native_production_days,
@@ -57,10 +63,12 @@ def plant_production_comparison(
     plant_id: int,
     *,
     verify_plan_replays: PlanReplayVerifier,
+    official_plan_read: OfficialPlanRead | None = None,
     start_date: date | None = None,
     end_date: date | None = None,
     forecast_time: time | None = None,
     plan_mode: PlanMode = "live",
+    plan_source: PlanSource | None = None,
 ) -> dict[str, Any]:
     with read_snapshot():
         tenant_membership(actor, tenant_id)
@@ -70,10 +78,12 @@ def plant_production_comparison(
         return production_comparison(
             plant,
             verify_plan_replays=verify_plan_replays,
+            official_plan_read=official_plan_read,
             start_date=start_date,
             end_date=end_date,
             forecast_time=forecast_time,
             plan_mode=plan_mode,
+            plan_source=plan_source,
         )
 
 
@@ -81,10 +91,12 @@ def production_comparison(
     plant: Plant,
     *,
     verify_plan_replays: PlanReplayVerifier,
+    official_plan_read: OfficialPlanRead | None = None,
     start_date: date | None = None,
     end_date: date | None = None,
     forecast_time: time | None = None,
     plan_mode: PlanMode = "live",
+    plan_source: PlanSource | None = None,
 ) -> dict[str, Any]:
     now = timezone.now()
     today = plant_today(plant, now)
@@ -94,7 +106,13 @@ def production_comparison(
     dates = tuple(row.date for row in production.days)
     figures, times = _forecast_figures(plant, dates, now, today, forecast_time)
     plan_summary, plan_days = plan_comparison(
-        plant, production, now, plan_mode, verify_plan_replays
+        plant,
+        production,
+        now,
+        plan_mode,
+        verify_plan_replays,
+        source=plan_source,
+        official_read=official_plan_read,
     )
     days = [
         _day(plant.pk, row, figures[row.date]) | {"plan_comparison": plan_days.get(row.date)}

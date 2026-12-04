@@ -15,6 +15,7 @@ from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.table import Table, TableStyleInfo
 from openpyxl.worksheet.worksheet import Worksheet
 
+from pyracast.epias import TIMEZONE
 from pyracast.plants.compared_hours import ComparedHour
 from pyracast.plants.plan_comparison import PlanComparisonDay, PlanMode
 
@@ -144,19 +145,24 @@ def _sheet(
 
 
 def _plan_rows(
-    plans: Sequence[PlanComparisonDay], zone: ZoneInfo, priced: bool
+    plans: Sequence[PlanComparisonDay], zone: ZoneInfo, *, official: bool, priced: bool
 ) -> Iterator[tuple[Value, ...]]:
     for plan in plans:
-        decision = _moment_cell(plan["decision_at"].astimezone(zone))
-        slot = plan["forecast_slot_at"]
+        cutoff = _moment_cell(plan["comparison_cutoff_at"].astimezone(zone))
+        slot = (
+            plan["forecast_issued_at"] or plan["forecast_slot_at"]
+            if official
+            else plan["forecast_slot_at"]
+        )
         reference = _moment_cell(slot.astimezone(zone)) if slot is not None else None
+        retrieved = plan["retrieved_at"]
         for hour in plan["hours"]:
             start, end = hour["start"].astimezone(zone), hour["end"].astimezone(zone)
             actual, forecast = hour["actual_energy_mwh"], hour["forecast_energy_mwh"]
             planned = hour["planned_energy_mwh"]
             difference = (
                 abs(planned - actual) - abs(forecast - actual)
-                if actual is not None and forecast is not None
+                if plan["measurement_basis_matches"] and actual is not None and forecast is not None
                 else None
             )
             row = (
@@ -165,23 +171,37 @@ def _plan_rows(
                 actual,
                 forecast,
                 difference,
-                decision,
+                cutoff,
                 reference,
             )
-            yield (*row, hour["savings"], hour["currency"]) if priced else row
+            if official:
+                yield (*row, _moment_cell(retrieved.astimezone(zone)) if retrieved else None)
+            elif priced:
+                yield (*row, hour["savings"], hour["currency"])
+            else:
+                yield row
 
 
 def _plan_sheet(workbook: Workbook, data: ComparisonWorkbookData, zone: ZoneInfo) -> None:
     plans = [plan for day in data["days"] if (plan := day.get("plan_comparison")) is not None]
     if not plans:
         return
-    priced = any(hour["savings"] is not None for plan in plans for hour in plan["hours"])
     summary = data.get("plan_comparison")
     historical = summary is not None and summary["mode"] == "historical"
-    sheet = workbook.create_sheet(_("Plan simulation") if historical else _("Submitted plan"))
+    official = plans[0]["source"] == "epias_first_kgup"
+    if official:
+        zone = TIMEZONE
+    priced = not official and any(
+        hour["savings"] is not None for plan in plans for hour in plan["hours"]
+    )
+    if official:
+        title = _("First KGÜP simulation") if historical else _("First KGÜP")
+    else:
+        title = _("Plan simulation") if historical else _("Submitted plan")
+    sheet = workbook.create_sheet(title)
     columns = [
         (_("Hour starting"), 34, ""),
-        (_("Plant plan (MWh)"), 22, _ENERGY),
+        (_("First KGÜP (MWh)") if official else _("Plant plan (MWh)"), 22, _ENERGY),
         (_("Actual (MWh)"), 20, _ENERGY),
         (
             _("Simulated forecast (MWh)") if historical else _("Pyracast forecast (MWh)"),
@@ -189,12 +209,30 @@ def _plan_sheet(workbook: Workbook, data: ComparisonWorkbookData, zone: ZoneInfo
             _ENERGY,
         ),
         (_("Reduction in deviation (MWh)"), 29, _ENERGY),
-        (_("Plan submission time"), 34, ""),
-        (_("Forecast reference time"), 34, ""),
+        (_("Comparison cutoff") if official else _("Plan submission time"), 34, ""),
+        (
+            _("Forecast publication time")
+            if official and not historical
+            else _("Forecast reference time"),
+            34,
+            "",
+        ),
     ]
+    if official:
+        columns.append((_("EPİAŞ retrieval time"), 34, ""))
     if priced:
         columns.extend([(_("Estimated cost reduction"), 28, "#,##0.00"), (_("Currency"), 14, "")])
-    _sheet(sheet, "PlantPlanComparison", columns, _plan_rows(plans, zone, priced))
+    _sheet(
+        sheet,
+        "PlantPlanComparison",
+        columns,
+        _plan_rows(plans, zone, official=official, priced=priced),
+    )
+    if official and any(not plan["measurement_basis_matches"] for plan in plans):
+        sheet["E1"].comment = Comment(
+            _("Deviation requires a verified common metering basis and all three hourly values."),
+            "Pyracast",
+        )
     if historical:
         first_row = 2
         for plan in plans:

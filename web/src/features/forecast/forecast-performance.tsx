@@ -15,6 +15,7 @@ import { plantDay } from "@/lib/format/time";
 import { useFormat } from "@/lib/format/use-format";
 import type { PlantAddress } from "@/lib/routes";
 import type { components } from "@/lib/schema";
+import { Select } from "@/ui/form";
 import { Resource } from "@/ui/resource";
 import { useCodeLabel } from "@/ui/vocabulary";
 import { Notice, Stat } from "@/ui/ui";
@@ -68,6 +69,7 @@ export function ForecastPerformance({
                 end_date: last,
                 forecast_time: time,
                 plan_mode: address.planMode,
+                plan_source: address.planSource,
             },
         },
     );
@@ -136,10 +138,33 @@ export function ForecastPerformance({
                     show({ ...next, day: undefined, time: undefined })
                 }
             >
+                <div className="comparison-plan-source">
+                    <Select
+                        label={t("plan_source")}
+                        value={
+                            address.planSource ??
+                            data?.plan_comparison?.source ??
+                            "epias_first_kgup"
+                        }
+                        onChange={(event) =>
+                            show({
+                                planSource:
+                                    event.target.value === "company"
+                                        ? "company"
+                                        : "epias_first_kgup",
+                            })
+                        }
+                    >
+                        <option value="epias_first_kgup">
+                            {t("official_plan")}
+                        </option>
+                        <option value="company">{t("company_plan")}</option>
+                    </Select>
+                </div>
                 {!hasPlan && timeControl}
                 {data && (
                     <ComparisonExport
-                        key={`${data.start_date}/${data.end_date}/${data.forecast_time ?? ""}/${data.plan_comparison?.mode ?? ""}`}
+                        key={`${data.start_date}/${data.end_date}/${data.forecast_time ?? ""}/${data.plan_comparison?.mode ?? ""}/${data.plan_comparison?.source ?? ""}`}
                         scope={scope}
                         data={data}
                         unavailable={navigationPending}
@@ -262,7 +287,18 @@ function PerformanceResults({
                             />
                         ) : (
                             data.plan_comparison && (
-                                <p className="fine">{t("plan_missing")}</p>
+                                <p className="fine">
+                                    {t(
+                                        data.plan_comparison.source ===
+                                            "company"
+                                            ? "plan_missing"
+                                            : data.plan_comparison
+                                                    .availability ===
+                                                "missing_mapping"
+                                              ? "official_plan_missing_mapping"
+                                              : "official_plan_missing",
+                                    )}
+                                </p>
                             )
                         )}
                         <History

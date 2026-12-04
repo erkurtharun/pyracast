@@ -52,6 +52,8 @@ ACTORS: dict[str, ActorBound] = {
     "issue_method_forecast": ActorBound(LEASE, TIME_LIMIT),
     "compute_retrospective_unit": ActorBound(LEASE, TIME_LIMIT),
     "collect_epias": ActorBound(LEASE, TIME_LIMIT),
+    "collect_first_kgup": ActorBound(LEASE, TIME_LIMIT),
+    "discover_first_kgup": ActorBound(LEASE, TIME_LIMIT),
     "calibrate_plant": ActorBound(LEASE, TIME_LIMIT),
     "revalidate_provider_account": ActorBound(LEASE, TIME_LIMIT),
     "send_forecast_reminder": ActorBound(LEASE, None),

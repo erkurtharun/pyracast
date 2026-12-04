@@ -417,6 +417,13 @@ def test_upgrade_keeps_every_row_and_builds_the_fresh_catalog(
     assert after.pop("plants_publishedseries") == []
     assert after.pop("plants_plantproductionplan") == []
     assert after.pop("plants_plantproductionplanhour") == []
+    assert after.pop("metering_officialschedulehour") == []
+    assert after.pop("metering_officialschedulebasisconfirmation") == []
+    assert after.pop("metering_officialschedulediscoveryjob") == []
+    assert after.pop("metering_officialschedulejob") == []
+    assert after.pop("metering_officialschedulemapping") == []
+    assert after.pop("metering_officialschedulesnapshot") == []
+    assert after.pop("metering_officialscheduleunit") == []
     assert [after.pop(table) for table in RECIPIENT_TABLES] == [[], [], []]
     revisions = after.pop("metering_epiasconnectionrevision")
     assert [

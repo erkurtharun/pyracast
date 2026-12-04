@@ -5,7 +5,7 @@ import pytest
 from dramatiq.brokers.stub import StubBroker
 
 from pyracast.background.deadlines import ACTORS
-from pyracast.background.failures import PhaseOutcome
+from pyracast.background.failures import ItemsFailedError, PhaseOutcome
 from pyracast.forecasts.models import DispatcherPhase
 from pyracast.orchestration import dispatcher, kinds
 from pyracast.orchestration.kinds import KINDS, QUEUES, WORKER_QUEUES, register_actors
@@ -43,6 +43,8 @@ def test_the_dispatcher_publishes_every_job_kind_in_exactly_one_stored_phase(
         ("dispatch_retrospective", 0),
         ("dispatch_calibrations", 0),
         ("dispatch_epias", 0),
+        ("dispatch_official_schedule", 0),
+        ("dispatch_official_schedule_discovery", 0),
     ):
         monkeypatch.setattr(dispatcher, name, publisher(name, result))
     for step in ("purge_expired", "warn_before_purge"):
@@ -66,3 +68,23 @@ def test_the_dispatcher_publishes_every_job_kind_in_exactly_one_stored_phase(
     assert {name for name, _operation in phases} == set(DispatcherPhase.values)
     published = [actor for given in received.values() for actor in given]
     assert sorted(map(id, published)) == sorted(map(id, actors.values()))
+
+
+def test_kgup_dispatch_failure_preserves_production_publications(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    actors = register_actors(StubBroker())
+    production = MagicMock(return_value=4)
+    official_error = ItemsFailedError(2)
+    official_error.published = 3
+    monkeypatch.setattr(dispatcher, "dispatch_epias", production)
+    monkeypatch.setattr(
+        dispatcher, "dispatch_official_schedule", MagicMock(side_effect=official_error)
+    )
+    monkeypatch.setattr(
+        dispatcher, "dispatch_official_schedule_discovery", MagicMock(return_value=0)
+    )
+    monkeypatch.setattr(dispatcher, "close_old_connections", MagicMock())
+    metering = dict(dispatcher.phases(actors, NOW))["metering"]
+    assert metering() == PhaseOutcome(published=7, error="items_failed:2")
+    production.assert_called_once_with(actors[kinds.METERING.actor])

@@ -34,7 +34,6 @@ from pyracast.plants.models import (
     PlantConfiguration,
     PlantSubmission,
     ProductionObservation,
-    ProductionPlanSource,
 )
 from pyracast.plants.parameters import (
     AZIMUTH_LIMIT_DEGREES,
@@ -46,6 +45,7 @@ from pyracast.plants.parameters import (
 )
 from pyracast.plants.plan_comparison import (
     PLAN_MODES,
+    PLAN_SOURCES,
     PlanComparisonDay,
     PlanComparisonHour,
     PlanComparisonSummary,
@@ -341,6 +341,7 @@ class PerformanceQuery(InputSerializer):
         error_messages={"invalid": UNKNOWN_FORECAST_TIME, "blank": UNKNOWN_FORECAST_TIME},
     )
     plan_mode = SingleChoice(choices=PLAN_MODES, default="live")
+    plan_source = SingleChoice(choices=PLAN_SOURCES, required=False)
 
     def validate_forecast_time(self, value: str) -> time:
         return time.fromisoformat(value)
@@ -382,11 +383,13 @@ class PlanComparisonHourOutput(serializers.Serializer[PlanComparisonHour]):
 
 
 class PlanComparisonDayOutput(serializers.Serializer[PlanComparisonDay]):
-    source = serializers.ChoiceField(choices=ProductionPlanSource.choices)  # type: ignore[assignment]
+    source = serializers.ChoiceField(choices=PLAN_SOURCES)  # type: ignore[assignment]
     source_version = serializers.CharField(allow_blank=True)
-    measurement_basis = serializers.ChoiceField(choices=MeasurementBasis.choices)
+    measurement_basis = serializers.ChoiceField(choices=MeasurementBasis.choices, allow_null=True)
     measurement_basis_matches = serializers.BooleanField()
-    decision_at = serializers.DateTimeField()
+    decision_at = serializers.DateTimeField(allow_null=True)
+    comparison_cutoff_at = serializers.DateTimeField()
+    retrieved_at = serializers.DateTimeField(allow_null=True)
     forecast_slot_at = serializers.DateTimeField(allow_null=True)
     forecast_issued_at = serializers.DateTimeField(allow_null=True)
     forecast_calculated_at = serializers.DateTimeField(allow_null=True)
@@ -422,6 +425,8 @@ class PlanFinancialScenarioOutput(serializers.Serializer[PlanFinancialScenario])
 
 class PlanComparisonOutput(serializers.Serializer[PlanComparisonSummary]):
     mode = serializers.ChoiceField(choices=PLAN_MODES)
+    source = serializers.ChoiceField(choices=PLAN_SOURCES)  # type: ignore[assignment]
+    availability = serializers.ChoiceField(choices=("available", "missing_mapping", "missing_plan"))
     live_forecast_days = serializers.IntegerField()
     historical_forecast_days = serializers.IntegerField()
     historical_assumed_days = serializers.IntegerField()

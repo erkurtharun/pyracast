@@ -3357,6 +3357,16 @@
                         "description": "* `live` - live\n* `historical` - historical"
                     },
                     {
+                        "in": "query",
+                        "name": "plan_source",
+                        "schema": {
+                            "enum": ["epias_first_kgup", "company"],
+                            "type": "string",
+                            "minLength": 1
+                        },
+                        "description": "* `epias_first_kgup` - epias_first_kgup\n* `company` - company"
+                    },
+                    {
                         "in": "path",
                         "name": "plant_id",
                         "schema": {
@@ -3500,6 +3510,16 @@
                             "minLength": 1
                         },
                         "description": "* `live` - live\n* `historical` - historical"
+                    },
+                    {
+                        "in": "query",
+                        "name": "plan_source",
+                        "schema": {
+                            "enum": ["epias_first_kgup", "company"],
+                            "type": "string",
+                            "minLength": 1
+                        },
+                        "description": "* `epias_first_kgup` - epias_first_kgup\n* `company` - company"
                     },
                     {
                         "in": "path",
@@ -5190,6 +5210,11 @@
                 ],
                 "type": "string",
                 "description": "* `region_created` - Plant sent for approval\n* `region_renamed` - Plant renamed\n* `location_change_requested` - Location change requested\n* `location_change_approved` - Location change approved\n* `location_change_rejected` - Location change rejected\n* `location_change_withdrawn` - Location change withdrawn\n* `location_change_rebased` - Location change request moved to the new revision\n* `binding_configured` - Provider connection configured\n* `connection_validated` - Provider connection validated\n* `connection_validation_failed` - Provider connection validation failed\n* `region_approved` - Plant approved\n* `region_rejected` - Plant not approved\n* `region_suspended` - Plant suspended\n* `region_resubmitted` - Plant sent for approval again\n* `region_trashed` - Plant moved to recycle bin\n* `region_restored` - Plant restored\n* `collection_schedule_updated` - Forecast update times changed\n* `reminder_schedule_updated` - Forecast email updated\n* `historical_reference_imported` - Historical reference imported\n* `reference_capacity_normalized` - Reference capacity normalized\n* `provider_account_created` - Provider account created\n* `provider_secret_rotated` - Provider key rotated\n* `provider_cooldown_cleared` - Provider request pause cleared"
+            },
+            "AvailabilityEnum": {
+                "enum": ["available", "missing_mapping", "missing_plan"],
+                "type": "string",
+                "description": "* `available` - available\n* `missing_mapping` - missing_mapping\n* `missing_plan` - missing_plan"
             },
             "BaselineSourceKindEnum": {
                 "enum": [
@@ -7811,20 +7836,38 @@
                 "type": "object",
                 "properties": {
                     "source": {
-                        "$ref": "#/components/schemas/ProductionPlanSourceEnum"
+                        "$ref": "#/components/schemas/SourceEnum"
                     },
                     "source_version": {
                         "type": "string"
                     },
                     "measurement_basis": {
-                        "$ref": "#/components/schemas/MeasurementBasisEnum"
+                        "nullable": true,
+                        "oneOf": [
+                            {
+                                "$ref": "#/components/schemas/MeasurementBasisEnum"
+                            },
+                            {
+                                "$ref": "#/components/schemas/NullEnum"
+                            }
+                        ]
                     },
                     "measurement_basis_matches": {
                         "type": "boolean"
                     },
                     "decision_at": {
                         "type": "string",
+                        "format": "date-time",
+                        "nullable": true
+                    },
+                    "comparison_cutoff_at": {
+                        "type": "string",
                         "format": "date-time"
+                    },
+                    "retrieved_at": {
+                        "type": "string",
+                        "format": "date-time",
+                        "nullable": true
                     },
                     "forecast_slot_at": {
                         "type": "string",
@@ -7879,6 +7922,7 @@
                     }
                 },
                 "required": [
+                    "comparison_cutoff_at",
                     "decision_at",
                     "forecast_calculated_at",
                     "forecast_configuration_assumed",
@@ -7893,6 +7937,7 @@
                     "measurement_basis_matches",
                     "planned_energy_mwh",
                     "planned_hours",
+                    "retrieved_at",
                     "source",
                     "source_version"
                 ]
@@ -7961,6 +8006,12 @@
                     "mode": {
                         "$ref": "#/components/schemas/PlanComparisonOutputModeEnum"
                     },
+                    "source": {
+                        "$ref": "#/components/schemas/SourceEnum"
+                    },
+                    "availability": {
+                        "$ref": "#/components/schemas/AvailabilityEnum"
+                    },
                     "live_forecast_days": {
                         "type": "integer"
                     },
@@ -8013,6 +8064,7 @@
                 },
                 "required": [
                     "absolute_error_reduction_mwh",
+                    "availability",
                     "financial_scenario",
                     "forecast_absolute_error_mwh",
                     "forecast_hourly_mae_mwh",
@@ -8025,7 +8077,8 @@
                     "plan_absolute_error_mwh",
                     "plan_hourly_mae_mwh",
                     "planned_hours",
-                    "provisional_hours"
+                    "provisional_hours",
+                    "source"
                 ]
             },
             "PlanComparisonOutputModeEnum": {
@@ -10439,6 +10492,11 @@
                 "enum": ["forecast", "estimated_actuals"],
                 "type": "string",
                 "description": "* `forecast` - Forecast\n* `estimated_actuals` - Estimated actuals"
+            },
+            "SourceEnum": {
+                "enum": ["epias_first_kgup", "company"],
+                "type": "string",
+                "description": "* `epias_first_kgup` - epias_first_kgup\n* `company` - company"
             },
             "StaleReasonEnum": {
                 "enum": ["collection_overdue"],

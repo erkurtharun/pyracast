@@ -20,6 +20,11 @@
     <a class="btn btn--quiet" href="{% url 'admin:workspace_historical_import' region.pk %}">{% translate "Import historical data" %}</a>
     {% if imports %}<ul>{% for record in imports %}<li>{{ record.source_name }} · {% translate "Intervals" %}: {{ record.interval_count }} · <time datetime="{{ record.created_at|date:'c' }}">{{ record.created_at|date:"j M Y, H:i T" }}</time> · {{ record.imported_by.get_username }}</li>{% endfor %}</ul>{% endif %}
   </section>
+  {% if official_schedules_available %}
+    <section class="panel">
+      <a class="btn btn--quiet" href="{% url 'admin:workspace_official_schedules' region.pk %}">{% translate "Official first KGÜP" %}</a>
+    </section>
+  {% endif %}
   {% if retrospective_available %}
     <section class="panel">
       <a class="btn btn--quiet" href="{% url 'admin:workspace_retrospective' region.pk %}">{% translate "Generation estimates for past days" %}</a>

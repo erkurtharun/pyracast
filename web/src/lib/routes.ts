@@ -21,6 +21,7 @@ export type PlantAddress = {
     end?: string;
     time?: string;
     planMode?: "historical";
+    planSource?: "epias_first_kgup" | "company";
     day?: string;
 };
 const datedSections: readonly PlantSection[] = ["forecast", "production"];
@@ -57,6 +58,7 @@ export const routes = {
             time,
             day,
             planMode,
+            planSource,
         }: PlantAddress = {},
     ) {
         const query = new URLSearchParams();
@@ -83,6 +85,7 @@ export const routes = {
         if (comparison && day && isDay(day)) query.set("day", day);
         if (comparison && planMode === "historical")
             query.set("plan_mode", planMode);
+        if (comparison && planSource) query.set("plan_source", planSource);
         const search = query.toString();
         return `${workspace(tenant)}plants/${site}/${section}/${search ? `?${search}` : ""}`;
     },
@@ -140,12 +143,16 @@ export function plantAddress(
         const start = params.get("start");
         const end = params.get("end");
         const day = params.get("day");
-        const comparison = {
+        const planSource = params.get("plan_source");
+        const comparison: PlantAddress = {
             ...date,
             view,
             ...(day && isDay(day) ? { day } : {}),
             ...(params.get("plan_mode") === "historical"
                 ? { planMode: "historical" as const }
+                : {}),
+            ...(planSource === "epias_first_kgup" || planSource === "company"
+                ? { planSource }
                 : {}),
         };
         if (!start || !end || !isDay(start) || !isDay(end) || start > end)

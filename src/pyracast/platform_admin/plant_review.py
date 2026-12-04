@@ -20,7 +20,7 @@ from rest_framework.exceptions import ValidationError as APIValidationError
 from pyracast.connections.contracts import ProviderError
 from pyracast.connections.models import SiteBinding
 from pyracast.connections.setup import SetupOutcome, save_provider_setup
-from pyracast.epias import EpiasCredentialsError, EpiasError
+from pyracast.epias import TIMEZONE, EpiasCredentialsError, EpiasError
 from pyracast.errors import ConflictError, DomainError, ErrorCode
 from pyracast.forecasts.models import HistoricalReferenceImport
 from pyracast.forecasts.quota import QuotaExceededError, RequestDeferredError
@@ -365,6 +365,12 @@ def _render(request: HttpRequest, site: PlatformAdminSite, page: PlantPage) -> T
             "imports": HistoricalReferenceImport.objects.filter(binding__region=page.region)
             .select_related("imported_by")
             .order_by("-created_at", "-pk")[:20],
+            "official_schedules_available": plant is not None
+            and page.region.status == RegionStatus.APPROVED
+            and page.region.timezone == TIMEZONE.key
+            and binding is not None
+            and page.region.approved_binding_id == binding.pk
+            and page.region.revision == binding.region_revision,
             "retrospective_available": plant is not None
             and (computable_period(plant, timezone.now()) is not None or has_requests(plant)),
             "active_provider_delay": bool(

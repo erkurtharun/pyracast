@@ -37,6 +37,7 @@ from pyracast.platform_admin.navigation import (
     console_path,
     sign_in,
 )
+from pyracast.platform_admin.official_schedules import official_schedules
 from pyracast.platform_admin.plants import new_plant, plant_details_page
 from pyracast.platform_admin.read_models import overview_context
 from pyracast.platform_admin.records import register_records
@@ -127,6 +128,11 @@ class PlatformAdminSite(admin.AdminSite):
                 f"{PLANT}historical-import/",
                 partial(historical_import, site=self),
                 "workspace_historical_import",
+            ),
+            (
+                f"{PLANT}official-schedules/",
+                partial(official_schedules, site=self),
+                "workspace_official_schedules",
             ),
             (
                 f"{PLANT}retrospective/",
