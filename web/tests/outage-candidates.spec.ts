@@ -13,7 +13,7 @@ import { answer, paged } from "./support/workspace";
 import type { components } from "../src/lib/schema";
 
 type Schemas = components["schemas"];
-type Candidate = Omit<Schemas["OutageCandidate"], "reference_source">;
+type Candidate = Schemas["OutageCandidate"];
 const weatherName = /solcast|open-?meteo|\bdwd\b|\bmtg\b/i;
 
 const recovered: Candidate = {

@@ -8006,11 +8006,6 @@
                         "type": "string",
                         "readOnly": true
                     },
-                    "reference_source": {
-                        "type": "string",
-                        "readOnly": true,
-                        "nullable": true
-                    },
                     "meter_sources": {
                         "type": "array",
                         "items": {
@@ -8084,7 +8079,6 @@
                     "observed_through",
                     "priority",
                     "recheck_requested_at",
-                    "reference_source",
                     "review_status",
                     "reviewed_at",
                     "revision",

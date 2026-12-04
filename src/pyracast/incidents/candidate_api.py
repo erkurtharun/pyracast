@@ -42,9 +42,6 @@ class OutageCandidateReject(RevisionInput):
 @extend_schema_serializer(component_name="OutageCandidate")
 class OutageCandidateOutput(serializers.ModelSerializer[OutageCandidate]):
     incident_id = serializers.IntegerField(allow_null=True, read_only=True)
-    reference_source = serializers.CharField(
-        source="evidence.reference_source", allow_null=True, default=None, read_only=True
-    )
     meter_sources = serializers.ListField(
         source="evidence.meter_sources", child=serializers.CharField(), default=list, read_only=True
     )
@@ -84,7 +81,6 @@ class OutageCandidateOutput(serializers.ModelSerializer[OutageCandidate]):
             "evidence_end",
             "evaluated_at",
             "algorithm_version",
-            "reference_source",
             "meter_sources",
             "comparison_start",
             "comparison_end",

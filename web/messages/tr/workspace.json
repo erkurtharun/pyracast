@@ -297,20 +297,17 @@
         "comparisonCoverage": "{hours} saat karşılaştırıldı · {start} – {end}",
         "expectedLow": "Alt tahmin",
         "productionSource": "Üretim verisinin kaynağı",
-        "referenceSource": "Beklenen enerjinin kaynağı",
         "sourceUnavailable": "Veri yok",
         "lastEvaluation": "Son değerlendirme",
         "sources": {
             "manual": "Girilen ölçümler",
             "settlement_injection": "Uzlaştırma ölçümleri",
-            "realtime_generation": "Gerçek zamanlı üretim",
-            "solcast_estimated_actuals": "Solcast gerçekleşen üretim tahmini",
-            "dwd_mtg_open_meteo": "DWD/MTG/Open-Meteo tahmini"
+            "realtime_generation": "Gerçek zamanlı üretim"
         },
         "dataStatus": {
             "pending": "Otomatik kesinti tespiti için ilk değerlendirme bekleniyor.",
-            "reference_unverified": "Bu santral için kesinti tespitinde kullanılacak ışınım kaynağı henüz doğrulanmadı.",
-            "missing_reference": "Seçilen ışınım kaynağında bu dönem için kullanılabilir veri yok.",
+            "reference_unverified": "Bu santralin beklenen enerjisi kontrol edilene kadar otomatik kesinti tespiti beklemede.",
+            "missing_reference": "Bu dönem için beklenen enerji hesaplanamıyor.",
             "missing_production": "Otomatik kesinti tespiti için yakın tarihli üretim ölçümü gerekiyor.",
             "missing_weather": "Otomatik kesinti tespiti için yakın tarihli kar ve don verileri gerekiyor.",
             "insufficient_support": "Kesinti kontrolü için karşılaştırılabilir veri aralığı yetersiz.",
