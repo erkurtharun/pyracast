@@ -14,7 +14,7 @@
     {% with action_title=show_history|yesno:"schedule-action-title,history-title" %}
     <section class="panel panel--narrow" aria-labelledby="{{ action_title }}">
       <h2 id="{{ action_title }}" tabindex="-1">{% translate "Action needed" %}</h2>
-      {% if collection.status == "review" or collection.status == "stopped" %}
+      {% if review_mapping %}
         <h3>{% translate "Market unit" %}</h3>
         <p>{% if collection.status == "stopped" %}{% translate "The market unit could not be verified." %}{% else %}{% translate "The market unit needs review." %}{% endif %}</p>
         <a class="text-link" href="{{ advanced_url }}#catalog-title">{% translate "Review mapping" %}</a>
@@ -77,12 +77,12 @@
         </p>
         {% if show_progress %}
           <progress value="{{ coverage.received|unlocalize }}" max="{{ coverage.expected|unlocalize }}" aria-label="{% translate 'Plans received' %}" aria-describedby="plans-received"></progress>
+          <p>{% translate "Collection continues in the background." %}</p>
         {% endif %}
-        {% if show_progress %}<p>{% translate "Collection continues in the background." %}</p>{% endif %}
       {% endif %}
     </section>
   {% endif %}
-  {% if collection.status != "review" %}
+  {% if not review_mapping %}
     <p><a class="text-link" href="{{ advanced_url }}">{% translate "Advanced options" %}</a></p>
   {% endif %}
 {% endblock %}

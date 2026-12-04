@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 from datetime import date, datetime, time
 from decimal import Decimal
-from re import DOTALL, search
+from re import DOTALL, findall, search
 from typing import TYPE_CHECKING
 
 import pytest
@@ -12,8 +12,8 @@ from django.test import Client, override_settings
 from django.urls import reverse
 from django.utils.formats import date_format
 
-from pyracast.epias import TIMEZONE, EpiasError
-from pyracast.metering import official_schedule_status, official_schedules
+from pyracast.epias import TIMEZONE
+from pyracast.metering import official_schedule_status
 from pyracast.metering.models import (
     EpiasJobStatus,
     OfficialScheduleBasis,
@@ -25,7 +25,7 @@ from pyracast.metering.models import (
     ScheduleDiscoveryJob,
 )
 from pyracast.metering.official_schedule_scheduler import DAY
-from pyracast.metering.official_schedules import official_schedule_hours
+from pyracast.metering.official_schedules import official_schedule_hours, revoke_official_schedule
 from pyracast.plants.models import MeasurementBasis
 from tests.support.api import verified_admin
 from tests.support.budgets import captured_statements
@@ -187,6 +187,7 @@ def test_only_stopped_verification_needs_the_operator(
         assert "The market unit could not be verified." in html
         assert "Past plans" not in html
         assert "Review mapping" in html
+        assert "Advanced options" not in html
     else:
         assert "Action needed" not in html
         assert "EP\u0130A\u015e verification is currently unavailable." in html
@@ -270,6 +271,32 @@ def test_advanced_confirmation_receipt_shows_which_stored_days_it_covers(
     assert list(
         mapping.basis_confirmations.order_by("starts_on").values_list("starts_on", flat=True)
     ) == [FIRST, later]
+
+
+def test_dated_confirmation_can_correct_a_basis_for_the_same_effective_date(
+    console: tuple[Client, str, OfficialScheduleMapping],
+) -> None:
+    client, url, mapping = console
+    _store_hours(_store_plans(mapping, TODAY))
+    _record(mapping, FIRST, when=NOW - DAY)
+
+    response = client.post(
+        url,
+        {"action": "confirm_basis", "mapping": mapping.pk, "basis": INVERTER, "starts_on": FIRST},
+    )
+    assert response.status_code == 302
+    assert response.headers["Location"] == f"{url}?advanced=1"
+    assert _receipt(response) == [
+        f"Measurement basis confirmed from {_label(FIRST)} for 1 stored plan day."
+    ]
+    assert list(
+        mapping.basis_confirmations.filter(starts_on=FIRST)
+        .order_by("confirmed_at")
+        .values_list("measurement_basis", flat=True)
+    ) == [GRID, INVERTER]
+    start = datetime.combine(TODAY, time.min, TIMEZONE)
+    [hour] = official_schedule_hours(mapping.plant, start, start + DAY)
+    assert hour.measurement_basis == INVERTER
 
 
 @pytest.mark.parametrize("closed", [False, True])
@@ -414,22 +441,75 @@ def test_schedule_actions_and_collection_use_turkish(
     assert "günün 6 günü al\u0131nd\u0131" in html
 
 
-def test_refused_stored_basis_keeps_the_selection_in_its_item(
-    console: tuple[Client, str, OfficialScheduleMapping], monkeypatch: pytest.MonkeyPatch
+def test_revoked_mapping_redirects_a_stored_basis_confirmation_with_information(
+    console: tuple[Client, str, OfficialScheduleMapping],
 ) -> None:
     client, url, mapping = console
     _store_plans(mapping, TODAY)
+    assert BASIS_ITEM in _page(client.get(url))
+    revision = mapping.connection_revision
+    assert revision is not None
+    assert revoke_official_schedule(mapping.pk, actor=revision.connection.connected_by)
 
-    def mapping_changed(*args: object, **kwargs: object) -> None:
-        raise EpiasError("invalid_epias_schedule_period", retryable=False)
-
-    monkeypatch.setattr(official_schedules, "confirm_official_schedule_basis", mapping_changed)
     response = _confirm(client, url, mapping, basis=INVERTER)
-    assert response.status_code == 400
-    item = _page(response).split(BASIS_ITEM, 1)[1].split("Past plans", 1)[0]
-    assert "Choose a valid effective date range." in item
-    assert search(r'<input[^>]*value="ac_generation"[^>]*checked', item)
+    assert response.status_code == 302
+    assert response.headers["Location"] == url
+    [message] = get_messages(response.wsgi_request)
+    assert message.tags == "info"
+    assert str(message) == "The plant changed while its measurement basis was confirmed."
+    assert BASIS_ITEM not in _page(client.get(url))
     assert not mapping.basis_confirmations.exists()
+
+
+def test_each_automatic_mapping_has_its_own_basis_item_and_confirmation(
+    console: tuple[Client, str, OfficialScheduleMapping],
+) -> None:
+    client, url, closed = console
+    closed.ends_before = TODAY - 2 * DAY
+    closed.save(update_fields=("ends_before",))
+    current = OfficialScheduleMapping.objects.create(
+        plant=closed.plant,
+        starts_on=closed.ends_before,
+        source=closed.source,
+        connection_revision=closed.connection_revision,
+        plant_eic=closed.plant_eic,
+        pms_plant_id=closed.pms_plant_id,
+    )
+    _store_plans(closed, FIRST)
+    _store_plans(current, TODAY - DAY, TODAY)
+    html = _page(client.get(url))
+    _, first_item, second_item = html.split(BASIS_ITEM)
+    assert "1 stored plan day is not compared" in first_item
+    assert "2 stored plan days are not compared" in second_item
+    ids = findall(r'<input[^>]*type="radio"[^>]*id="([^"]+)"', first_item + second_item)
+    assert len(ids) == len(set(ids)) == 4
+
+    response = _confirm(client, url, current)
+    assert response.status_code == 400
+    _, first_item, second_item = _page(response).split(BASIS_ITEM)
+    assert "Choose what the plan measures." not in first_item
+    assert "data-error-summary" not in first_item
+    error = search(r"data-error-summary[^>]*>.*?</div>", second_item, flags=DOTALL)
+    assert error is not None
+    assert (
+        f'href="#{ids[2]}">What does the plan measure?: Choose what the plan measures.' in error[0]
+    )
+
+    response = _confirm(client, url, current, basis=INVERTER)
+    assert response.status_code == 302
+    assert _receipt(response) == [
+        f"Measurement basis confirmed from {_label(current.starts_on)} for 2 stored plan days."
+    ]
+    assert current.basis_confirmations.get().measurement_basis == INVERTER
+    assert not closed.basis_confirmations.exists()
+    assert _page(client.get(url)).count(BASIS_ITEM) == 1
+    response = _confirm(client, url, closed, basis=GRID)
+    assert response.status_code == 302
+    assert _receipt(response) == [
+        f"Measurement basis confirmed from {_label(FIRST)} for 1 stored plan day."
+    ]
+    assert closed.basis_confirmations.get().measurement_basis == GRID
+    assert BASIS_ITEM not in _page(client.get(url))
 
 
 def test_a_confirmation_without_a_mapping_shows_a_recoverable_error(

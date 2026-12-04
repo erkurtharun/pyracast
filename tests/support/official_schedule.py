@@ -9,6 +9,7 @@ from pyracast.metering.models import (
     OfficialScheduleSnapshot,
     OfficialScheduleSource,
 )
+from pyracast.metering.official_schedules import OfficialScheduleUnitInput
 from pyracast.plants.approval import approve_region
 from pyracast.plants.models import Plant
 from pyracast.plants.parameters import PlantParameters
@@ -16,14 +17,23 @@ from pyracast.plants.sites import submit_site
 from pyracast.regions.operations import configure_binding
 from tests.support.domain import FakeAdapter, System
 
+_DEFAULT_UNIT = OfficialScheduleUnitInput(31, 843, "40W000000000843U")
+
 
 def automatic_mapping(
-    system: System, plant: Plant, first: date, now: datetime
+    system: System,
+    plant: Plant,
+    first: date,
+    now: datetime,
+    *,
+    provider_plant_id: int = 788,
+    plant_eic: str = "40W000000000788C",
+    unit: OfficialScheduleUnitInput = _DEFAULT_UNIT,
 ) -> OfficialScheduleMapping:
     connection = EpiasConnection.objects.create(
         plant=plant,
-        provider_plant_id=788,
-        eic="40W000000000788Y",
+        provider_plant_id=provider_plant_id,
+        eic=plant_eic,
         name=plant.region.name,
         connected_by=system.admin,
     )
@@ -40,10 +50,13 @@ def automatic_mapping(
         source=OfficialScheduleSource.EPIAS_PMS,
         connection_revision=revision,
         plant_eic=revision.eic,
-        pms_plant_id=71,
+        pms_plant_id=provider_plant_id,
     )
     mapping.units.create(
-        organization_id=31, uevcb_id=843, uevcb_eic="40W000000000843Z", name=plant.region.name
+        organization_id=unit.organization_id,
+        uevcb_id=unit.uevcb_id,
+        uevcb_eic=unit.uevcb_eic,
+        name=plant.region.name,
     )
     return mapping
 
@@ -61,14 +74,18 @@ def verified_schedule(
     first: date,
     now: datetime,
     *,
-    name: str = "Verified solar plant",
-    site_id: str = "verified-solar-plant",
+    name: str,
+    site_id: str,
+    latitude: float,
+    provider_plant_id: int,
+    plant_eic: str,
+    unit: OfficialScheduleUnitInput,
 ) -> OfficialScheduleMapping:
     region = submit_site(
         system.member,
         system.tenant.pk,
         PlantParameters(name=name, dc_capacity_mw=15, export_limit_mw=10),
-        latitude=39,
+        latitude=latitude,
         longitude=29,
         timezone=TIMEZONE.key,
     )
@@ -82,4 +99,12 @@ def verified_schedule(
     )
     validate_binding(system.admin, binding.pk, FakeAdapter(), now)
     approve_region(system.admin, region.pk, binding.pk, now)
-    return automatic_mapping(system, Plant.objects.get(region=region), first, now)
+    return automatic_mapping(
+        system,
+        Plant.objects.get(region=region),
+        first,
+        now,
+        provider_plant_id=provider_plant_id,
+        plant_eic=plant_eic,
+        unit=unit,
+    )

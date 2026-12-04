@@ -28,8 +28,8 @@ from pyracast.metering.official_schedule_scheduler import (
     collection_days,
     eligible_collection_mappings,
     eligible_mappings,
-    missed_schedule_jobs,
-    settled_schedule_jobs,
+    mapping_change_holds,
+    settled_collection_jobs,
 )
 from pyracast.plants.models import MeasurementBasis, Plant
 
@@ -105,6 +105,13 @@ class ScheduleCoverage:
     expected: int
     received: int
     waiting: int
+
+
+@dataclass(frozen=True, slots=True)
+class ScheduleCollectionFacts:
+    coverage: ScheduleCoverage | None
+    missed: tuple[MissedScheduleDay, ...]
+    review_needed: bool
 
 
 def schedule_collection(
@@ -207,48 +214,44 @@ def basis_periods(
     return tuple(reversed(periods))
 
 
-def missed_schedule_days(plant: Plant, today: date) -> tuple[MissedScheduleDay, ...]:
-    rows = (
-        missed_schedule_jobs(plant.pk, today)
-        .order_by("-target_date")
-        .values_list("target_date", "status")
-    )
-    return tuple(
-        MissedScheduleDay(day, status == EpiasJobStatus.AWAITING_PUBLICATION)
-        for day, status in rows
-    )
-
-
-def schedule_coverage(plant: Plant, today: date) -> ScheduleCoverage | None:
+def schedule_collection_facts(plant: Plant, today: date) -> ScheduleCollectionFacts:
     floor = today - (HISTORY_DAYS - 1) * DAY
-    earliest = (
-        eligible_collection_mappings()
-        .filter(plant=plant)
-        .order_by("starts_on")
-        .values_list("starts_on", flat=True)
-        .first()
-    )
-    first = max(floor, earliest or floor)
-    days = collection_days(plant.pk, first, today)
-    if not days:
-        return None
+    tomorrow = today + DAY
+    days = collection_days(plant.pk, floor, tomorrow)
     expected = {(mapping.pk, day) for day, mapping in days.items()}
     archived = (
         OfficialScheduleSnapshot.objects.filter(
             mapping_id__in={mapping.pk for mapping in days.values()},
-            target_date__range=(first, today),
+            target_date__range=(floor, tomorrow),
         )
         .values_list("mapping_id", "target_date")
         .distinct()
     )
-    received = expected.intersection(archived)
-    settled = set(settled_schedule_jobs(days).values_list("mapping_id", "target_date"))
-    return ScheduleCoverage(
-        first=first,
-        expected=len(expected),
-        received=len(received),
-        waiting=len(expected - received - settled),
+    received = {day for _, day in expected.intersection(archived)}
+    settled = set()
+    missed = []
+    for day, status, is_missed in settled_collection_jobs(days):
+        settled.add(day)
+        if is_missed:
+            missed.append(MissedScheduleDay(day, status == EpiasJobStatus.AWAITING_PUBLICATION))
+    missing = days.keys() - received
+    review_needed = (
+        mapping_change_holds()
+        .filter(connection_revision_id__in={days[day].connection_revision_id for day in missing})
+        .exists()
     )
+    past = days.keys() - {tomorrow}
+    coverage = (
+        ScheduleCoverage(
+            first=min(past),
+            expected=len(past),
+            received=len(past & received),
+            waiting=len(past - received - settled),
+        )
+        if past
+        else None
+    )
+    return ScheduleCollectionFacts(coverage, tuple(missed), review_needed)
 
 
 def schedule_progress(plant: Plant, first: date, last: date) -> OfficialScheduleProgress:

@@ -1,8 +1,10 @@
+from collections.abc import Callable
 from datetime import timedelta
 from re import search
 from uuid import uuid4
 
 import pytest
+from django.db import connection
 from django.urls import reverse
 from django.utils import timezone
 from django.utils.dateformat import format as format_date
@@ -362,6 +364,63 @@ def test_coverage_is_hidden_for_a_mapping_that_ended_before_the_collection_windo
     assert b"<progress" not in response.content
 
 
+def test_coverage_starts_on_the_first_collectable_day_in_the_window(
+    setup: tuple[System, Plant, JobProvider],
+) -> None:
+    system, plant, _ = setup
+    configure_official_schedule(
+        plant.pk,
+        actor=system.admin,
+        starts_on=TODAY - 400 * DAY,
+        ends_before=TODAY - 366 * DAY,
+        units=(UNIT,),
+    )
+    first = TODAY - 9 * DAY
+    automatic_mapping(system, plant, first, NOW)
+    client, _ = verified_admin()
+    url = reverse("admin:workspace_official_schedules", args=(system.region.pk,))
+    assert f"Received 0 of 10 days since {format_date(first, 'j M Y')}." in (
+        client.get(url).content.decode()
+    )
+
+
+def test_coverage_and_missed_days_agree_when_a_job_fails_during_the_request(
+    setup: tuple[System, Plant, JobProvider],
+) -> None:
+    system, plant, _ = setup
+    mapping = configure_official_schedule(
+        plant.pk, actor=system.admin, starts_on=TODAY, ends_before=None, units=(UNIT,)
+    )
+    job = OfficialScheduleJob.objects.create(mapping=mapping, target_date=TODAY, available_at=NOW)
+    updated = False
+
+    def fail_job_after_read(
+        execute: Callable[[str, object, bool, dict[str, object]], object],
+        sql: str,
+        params: object,
+        many: bool,
+        context: dict[str, object],
+    ) -> object:
+        nonlocal updated
+        result = execute(sql, params, many, context)
+        if not updated and sql.startswith("SELECT") and f'FROM "{job._meta.db_table}"' in sql:
+            updated = True
+            OfficialScheduleJob.objects.filter(pk=job.pk).update(status=EpiasJobStatus.FAILED)
+        return result
+
+    client, _ = verified_admin()
+    url = reverse("admin:workspace_official_schedules", args=(system.region.pk,))
+    with connection.execute_wrapper(fail_job_after_read):
+        html = client.get(url).content.decode()
+    assert updated
+    assert "Plans not received" not in html
+    assert "<progress" in html
+
+    html = client.get(url).content.decode()
+    assert "Try 1 day again" in html
+    assert "<progress" not in html
+
+
 def test_missed_dates_show_five_per_reason_and_retry_all_days(
     setup: tuple[System, Plant, JobProvider],
 ) -> None:
@@ -436,6 +495,55 @@ def test_an_older_day_with_a_manual_mapping_today_shows_progress_only_if_it_can_
     assert ("<progress" in html) == waiting
     assert ("Collection continues in the background." in html) == waiting
     assert "Plans not received" not in html
+    assert ("<h3>Market unit</h3>" in html) == (not waiting)
+    assert ("The market unit needs review." in html) == (not waiting)
+    assert ("Review mapping" in html) == (not waiting)
+    assert (f'href="{url}?advanced=1#catalog-title"' in html) == (not waiting)
+    assert ("Advanced options" in html) == waiting
+
+
+@pytest.mark.parametrize(
+    ("offset", "resolution"),
+    [(-1, "manual"), (-1, "stored"), (1, "stored")],
+    ids=["manual-override", "stored-past-day", "stored-tomorrow"],
+)
+def test_mapping_review_disappears_when_a_held_day_is_resolved(
+    setup: tuple[System, Plant, JobProvider], offset: int, resolution: str
+) -> None:
+    system, plant, _ = setup
+    held_day = TODAY + offset * DAY
+    automatic = automatic_mapping(system, plant, held_day, NOW)
+    configure_official_schedule(
+        plant.pk,
+        actor=system.admin,
+        starts_on=TODAY,
+        ends_before=TODAY + DAY if offset > 0 else None,
+        units=(UNIT,),
+    )
+    revision_id = automatic.connection_revision_id
+    assert revision_id is not None
+    ScheduleDiscoveryJob.objects.create(
+        connection_revision_id=revision_id,
+        status=EpiasJobStatus.FAILED,
+        last_error=OfficialScheduleDiscoveryError.MAPPING_CHANGED,
+        available_at=NOW,
+    )
+    client, _ = verified_admin()
+    url = reverse("admin:workspace_official_schedules", args=(system.region.pk,))
+    html = client.get(url).content.decode()
+    assert "Review mapping" in html
+    assert "<progress" not in html
+
+    if resolution == "manual":
+        configure_official_schedule(
+            plant.pk, actor=system.admin, starts_on=held_day, ends_before=TODAY, units=(UNIT,)
+        )
+    else:
+        stored_snapshot(automatic, held_day, NOW)
+    html = client.get(url).content.decode()
+    assert "Review mapping" not in html
+    assert "Advanced options" in html
+    assert "<progress" in html
 
 
 def test_range_errors_do_not_link_to_hidden_fields_when_collection_is_unavailable(

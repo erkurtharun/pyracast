@@ -18,6 +18,7 @@ from pyracast.metering.models import (
     OfficialScheduleJob,
     OfficialScheduleMapping,
 )
+from pyracast.metering.official_schedules import OfficialScheduleUnitInput
 from pyracast.plants.approval import approve_region
 from pyracast.plants.operations import create_plant
 from pyracast.plants.parameters import PlantParameters
@@ -65,9 +66,27 @@ def test_operator_recovers_market_catalog_and_queues_bounded_history(
     monkeypatch.setattr(official_schedules, "get_epias_client", lambda: catalog)
     today = now.astimezone(TIMEZONE).date()
     first, last = today - timedelta(days=2), today - timedelta(days=1)
-    verified = verified_schedule(system, first, now)
+    verified = verified_schedule(
+        system,
+        first,
+        now,
+        name="Verified solar plant",
+        site_id="verified-solar-plant",
+        latitude=39,
+        provider_plant_id=788,
+        plant_eic="40W000000000788C",
+        unit=OfficialScheduleUnitInput(31, 843, "40W000000000843U"),
+    )
     basis = verified_schedule(
-        system, first, now, name="Basis solar plant", site_id="basis-solar-plant"
+        system,
+        first,
+        now,
+        name="Basis solar plant",
+        site_id="basis-solar-plant",
+        latitude=38,
+        provider_plant_id=789,
+        plant_eic="40W000000000789A",
+        unit=OfficialScheduleUnitInput(31, 844, "40W000000000844S"),
     )
     stored_snapshot(basis, first, now)
     stored_snapshot(basis, last, now)

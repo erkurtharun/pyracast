@@ -1,3 +1,4 @@
+from collections.abc import Iterable
 from datetime import date, datetime, time, timedelta
 from functools import reduce
 from operator import or_
@@ -18,6 +19,7 @@ from pyracast.metering.models import (
     OfficialScheduleMapping,
     OfficialScheduleSnapshot,
     OfficialScheduleSource,
+    ScheduleDiscoveryJob,
 )
 from pyracast.metering.official_schedule_precedence import (
     preferred_schedule_days,
@@ -61,23 +63,26 @@ def eligible_collection_mappings() -> QuerySet[OfficialScheduleMapping]:
     )
 
 
-def _unarchived_without_mapping_change(
-    jobs: QuerySet[OfficialScheduleJob],
-) -> QuerySet[OfficialScheduleJob]:
+def mapping_change_holds() -> QuerySet[ScheduleDiscoveryJob]:
+    return ScheduleDiscoveryJob.objects.filter(
+        last_error=OfficialScheduleDiscoveryError.MAPPING_CHANGED
+    )
+
+
+def _unarchived_without_mapping_change() -> Q:
     archived = OfficialScheduleSnapshot.objects.filter(
         mapping_id=OuterRef("mapping_id"), target_date=OuterRef("target_date")
     )
     changed = OfficialScheduleMapping.objects.filter(
         pk=OuterRef("mapping_id"),
-        connection_revision__official_schedule_discovery__last_error=(
-            OfficialScheduleDiscoveryError.MAPPING_CHANGED
-        ),
+        connection_revision_id__in=mapping_change_holds().values("connection_revision_id"),
     )
-    return jobs.filter(~Exists(archived), ~Exists(changed))
+    return Q(~Exists(archived), ~Exists(changed))
 
 
 def _resumable_jobs(jobs: QuerySet[OfficialScheduleJob]) -> QuerySet[OfficialScheduleJob]:
-    return _unarchived_without_mapping_change(jobs).filter(
+    return jobs.filter(
+        _unarchived_without_mapping_change(),
         status=EpiasJobStatus.SUPERSEDED,
         last_error__in=("", EpiasJobError.PROVIDER_FAILURE),
         recheck_requested_at__isnull=True,
@@ -236,20 +241,30 @@ def _jobs_for_collection_days(
     return OfficialScheduleJob.objects.filter(selected_days)
 
 
-def settled_schedule_jobs(
+def _missed_job() -> Q:
+    return Q(status__in=MISSED_STATUSES) & _unarchived_without_mapping_change()
+
+
+def settled_collection_jobs(
     days: dict[date, OfficialScheduleMapping],
-) -> QuerySet[OfficialScheduleJob]:
+) -> Iterable[tuple[date, str, bool]]:
     resumable = _resumable_jobs(OfficialScheduleJob.objects.filter(pk=OuterRef("pk")))
-    return _jobs_for_collection_days(days).filter(
-        Q(status__in=MISSED_STATUSES) | (Q(status=EpiasJobStatus.SUPERSEDED) & ~Exists(resumable))
+    return (
+        _jobs_for_collection_days(days)
+        .filter(
+            Q(status__in=MISSED_STATUSES)
+            | (Q(status=EpiasJobStatus.SUPERSEDED) & ~Exists(resumable))
+        )
+        .annotate(missed=_missed_job())
+        .order_by("-target_date")
+        .values_list("target_date", "status", "missed")
     )
 
 
 def missed_schedule_jobs(plant_id: int, today: date) -> QuerySet[OfficialScheduleJob]:
     first = today - (HISTORY_DAYS - 1) * DAY
     days = collection_days(plant_id, first, today + DAY)
-    jobs = _jobs_for_collection_days(days).filter(status__in=MISSED_STATUSES)
-    return _unarchived_without_mapping_change(jobs)
+    return _jobs_for_collection_days(days).filter(_missed_job())
 
 
 @transaction.atomic

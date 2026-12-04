@@ -33,9 +33,8 @@ from pyracast.metering.official_schedule_status import (
     UnconfirmedPlanDays,
     basis_periods,
     confirmed_plan_days,
-    missed_schedule_days,
     schedule_collection,
-    schedule_coverage,
+    schedule_collection_facts,
     schedule_progress,
     schedule_recheck,
     schedule_status,
@@ -245,6 +244,11 @@ def _confirm_basis(
         if str(error) == "official_schedule_basis_confirmed":
             messages.info(request, _mapping_error(error))
             return redirect(redirect_url)
+        if starts_on is None and str(error) == "invalid_epias_schedule_period":
+            messages.info(
+                request, _("The plant changed while its measurement basis was confirmed.")
+            )
+            return redirect(redirect_url)
         form.add_error(None, _mapping_error(error))
     except ObjectDoesNotExist:
         form.add_error(None, _("The plant changed while its measurement basis was confirmed."))
@@ -416,22 +420,21 @@ def official_schedules(
                     request, _("Market units verified. Collection will start automatically.")
                 )
                 return redirect(advanced_url)
+        confirmation_response = None
         if action == "confirm_basis" and basis_form.is_valid():
-            response = _confirm_basis(
+            confirmation_response = _confirm_basis(
                 request,
                 plant,
                 basis_form,
                 starts_on=basis_form.cleaned_data["starts_on"],
                 redirect_url=advanced_url,
             )
-            if response is not None:
-                return response
-        if action == "confirm_stored_basis" and stored_basis_form.is_valid():
-            response = _confirm_basis(
+        elif action == "confirm_stored_basis" and stored_basis_form.is_valid():
+            confirmation_response = _confirm_basis(
                 request, plant, stored_basis_form, starts_on=None, redirect_url=history_url
             )
-            if response is not None:
-                return response
+        if confirmation_response is not None:
+            return confirmation_response
         if action == "revoke":
             mapping = get_object_or_404(
                 OfficialScheduleMapping,
@@ -537,26 +540,27 @@ def official_schedules(
         stored_basis_form.auto_id = f"id_stored_{mapping_id}_%s"
     pending = unconfirmed_plan_days(plant)
     basis_items = _stored_basis_items(pending, stored_basis_form)
-    missed = missed_schedule_days(plant, today)
-    coverage = schedule_coverage(plant, today) if collection.history_available else None
-    source_needs_attention = collection.status in ("review", "stopped", "disconnected")
+    facts = schedule_collection_facts(plant, today)
+    review_mapping = collection.status in ("review", "stopped") or facts.review_needed
+    source_needs_attention = review_mapping or collection.status == "disconnected"
     return TemplateResponse(
         request,
         "admin/workspace/official_schedules.html",
         {
             **context,
-            "attention": source_needs_attention or basis_items or missed,
-            "show_history": not source_needs_attention or coverage is not None,
+            "attention": source_needs_attention or basis_items or facts.missed,
+            "review_mapping": review_mapping,
+            "show_history": not source_needs_attention or facts.coverage is not None,
             "basis_items": basis_items,
             "unplaced_basis_form": stored_basis_form
             if stored_basis_form.errors
             and all(form is not stored_basis_form for _, _, form in basis_items)
             else None,
-            "missed_count": len(missed),
-            "missed_lines": _missed_lines(missed),
-            "coverage": coverage,
-            "show_progress": coverage is not None
-            and coverage.waiting > 0
+            "missed_count": len(facts.missed),
+            "missed_lines": _missed_lines(facts.missed),
+            "coverage": facts.coverage,
+            "show_progress": facts.coverage is not None
+            and facts.coverage.waiting > 0
             and not source_needs_attention,
         },
         status=status,
