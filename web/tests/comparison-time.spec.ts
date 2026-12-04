@@ -167,7 +167,7 @@ for (const language of ["en", "tr"] as const) {
             const filename = `pyracast-2026-11-10-2026-11-11-${words.suffix}.xlsx`;
             expect(await fileName()).toBe(filename);
             expect(exports).toEqual([
-                "?start_date=2026-11-10&end_date=2026-11-11",
+                "?start_date=2026-11-10&end_date=2026-11-11&plan_mode=automatic",
             ]);
             await expect(rangeSelect).toHaveValue("applied_custom");
             await expect(start).toBeHidden();
@@ -234,7 +234,7 @@ for (const language of ["en", "tr"] as const) {
             ).toBeVisible();
             expect(await fileName()).toBe(filename);
             expect(exports.at(-1)).toBe(
-                "?start_date=2026-11-10&end_date=2026-11-11&forecast_time=08%3A50",
+                "?start_date=2026-11-10&end_date=2026-11-11&forecast_time=08%3A50&plan_mode=automatic",
             );
             for (const width of [390, 320]) {
                 await page.setViewportSize({ width, height: 844 });
@@ -333,7 +333,7 @@ test("invalid drafts stay in the form and a refused address restores the default
     await rangeSelect.selectOption("custom_range");
     await expect(start).toHaveValue("2026-11-11");
     await expect(table).toBeVisible();
-    expect(requests.at(-1)?.toString()).toBe("");
+    expect(requests.at(-1)?.toString()).toBe("plan_mode=automatic");
 });
 
 for (const returnToRefused of [false, true]) {

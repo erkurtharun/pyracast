@@ -443,7 +443,10 @@ test("a historical forecast keeps its hourly values when production is missing",
         has: page.locator("summary", { hasText: "Hourly comparison" }),
     });
     await expect(hourly).toHaveJSProperty("open", true);
-    await expect(hourly.locator("caption")).toContainText("10 Nov 2026, 09:00");
+    await expect(hourly.locator("caption")).toHaveText("11 Nov 2026");
+    await expect(
+        page.getByRole("status").filter({ hasText: "Forecast reference" }),
+    ).toContainText("Forecast reference 10 Nov 2026, 09:00");
     const row = hourly.getByRole("row").filter({
         has: page.getByRole("rowheader", { name: "07:00–08:00", exact: true }),
     });
