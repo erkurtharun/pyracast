@@ -166,6 +166,7 @@ def _finish(
     job = _leased_job(lease, now)
     if job is None:
         return False
+    job.provider_pause_until, rate_limited = provider_cooldown(now, error)
     if not _revisions().filter(pk=lease.connection_revision_id).exists() or (
         not verified and error is None
     ):
@@ -183,7 +184,6 @@ def _finish(
         )
         return False
     reason = OfficialScheduleDiscoveryError.PROVIDER_FAILURE
-    job.provider_pause_until, rate_limited = provider_cooldown(now, error)
     job.attempts -= int(rate_limited)
     if isinstance(error, EpiasError):
         identities = {

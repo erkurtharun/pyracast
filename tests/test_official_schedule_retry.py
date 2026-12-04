@@ -16,6 +16,7 @@ from pyracast.metering.models import (
     EpiasJobStatus,
     OfficialScheduleJob,
     OfficialScheduleMapping,
+    OfficialScheduleSnapshot,
     ScheduleDiscoveryJob,
 )
 from pyracast.metering.official_schedule_discovery import (
@@ -123,6 +124,74 @@ def test_provider_cooldown_honors_actual_retry_after_as_a_shared_limit(
     assert dispatch_official_schedule_discovery(discovery_actor, now=shared) == 1
     second.refresh_from_db()
     assert second.dispatched_at == shared
+
+
+@pytest.mark.parametrize("archived", [False, True])
+@pytest.mark.parametrize("status", [429, 503])
+def test_collection_cooldown_survives_mapping_or_archive_changes(
+    plant_site: tuple[System, Plant],
+    monkeypatch: pytest.MonkeyPatch,
+    archived: bool,
+    status: int,
+) -> None:
+    system, plant = plant_site
+    first = _collection(plant)
+    second = _discovery(sibling_plant(system), system.admin)
+    error = _http_error(status, 60)
+    resume = NOW + timedelta(minutes=1)
+
+    def throttled(*_args: object, **_kwargs: object) -> None:
+        assert not run_official_schedule_discovery(second.pk, now=NOW)
+        if archived:
+            OfficialScheduleSnapshot.objects.create(
+                mapping=first.mapping,
+                target_date=first.target_date,
+                retrieved_at=NOW,
+                content_sha256="0" * 64,
+            )
+        else:
+            assert official_schedules.revoke_official_schedule(first.mapping_id, actor=system.admin)
+        raise error
+
+    monkeypatch.setattr(official_schedule_runtime, "collect_official_schedule", throttled)
+    monkeypatch.setattr(
+        official_schedules, "discover_official_schedule_mapping", lambda *_a, **_kw: object()
+    )
+    assert run_official_schedule_job(first.pk, now=NOW) == archived
+    first.refresh_from_db()
+    assert first.status == (EpiasJobStatus.SUCCEEDED if archived else EpiasJobStatus.SUPERSEDED)
+    assert not run_official_schedule_discovery(second.pk, now=resume - timedelta(microseconds=1))
+    assert run_official_schedule_discovery(second.pk, now=resume)
+    assert first.provider_pause_until == resume
+
+
+@pytest.mark.parametrize("status", [429, 503])
+def test_discovery_cooldown_survives_connection_revision_change(
+    plant_site: tuple[System, Plant], monkeypatch: pytest.MonkeyPatch, status: int
+) -> None:
+    system, plant = plant_site
+    first = _discovery(plant, system.admin)
+    second = _collection(sibling_plant(system))
+    error = _http_error(status, 60)
+    resume = NOW + timedelta(minutes=1)
+
+    def throttled(*_args: object, **_kwargs: object) -> None:
+        assert not run_official_schedule_job(second.pk, now=NOW)
+        meter = first.connection_revision.connection
+        meter.revision += 1
+        meter.save(update_fields=("revision",))
+        raise error
+
+    monkeypatch.setattr(official_schedules, "discover_official_schedule_mapping", throttled)
+    monkeypatch.setattr(
+        official_schedule_runtime, "collect_official_schedule", lambda *_a, **_kw: object()
+    )
+    assert not run_official_schedule_discovery(first.pk, now=NOW)
+    first.refresh_from_db()
+    assert first.status == EpiasJobStatus.SUPERSEDED
+    assert not run_official_schedule_job(second.pk, now=resume - timedelta(microseconds=1))
+    assert run_official_schedule_job(second.pk, now=resume)
+    assert first.provider_pause_until == resume
 
 
 @pytest.mark.parametrize("kind", ["discovery", "history"])
@@ -244,8 +313,8 @@ def test_daily_job_keeps_its_window_when_the_next_retry_fits(
     assert NOW + timedelta(minutes=30) <= job.available_at < NOW + timedelta(minutes=31)
 
 
-@pytest.mark.parametrize("retry_after", [165, 7200])
-def test_daily_rate_limit_past_the_last_dispatch_preserves_one_historical_job(
+@pytest.mark.parametrize("retry_after", [5, 165, 7200])
+def test_daily_rate_limit_preserves_cooldown_and_one_historical_job(
     plant_site: tuple[System, Plant],
     monkeypatch: pytest.MonkeyPatch,
     retry_after: int,
@@ -269,6 +338,8 @@ def test_daily_rate_limit_past_the_last_dispatch_preserves_one_historical_job(
     assert pause == NOW + timedelta(seconds=retry_after)
     assert reserve_official_schedule_jobs(pause - timedelta(microseconds=1)) == []
     assert job.available_at >= max(NOW + timedelta(minutes=30), pause)
+    assert reserve_official_schedule_jobs(deadline) == []
+    assert reserve_official_schedule_jobs(job.available_at - timedelta(microseconds=1)) == []
     assert reserve_official_schedule_jobs(job.available_at) == [job.pk]
 
     def recovered(*_args: object, **_kwargs: object) -> object:
