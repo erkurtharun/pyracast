@@ -858,6 +858,10 @@ def test_new_technical_revision_supersedes_a_scan_before_publication(
         plant=plant,
         region_id=plant.region_id,
         binding=system.binding,
+        region_revision=system.binding.region_revision,
+        latitude=system.binding.latitude,
+        longitude=system.binding.longitude,
+        timezone=system.binding.timezone,
         revision=2,
         dc_capacity_mw=120,
         inverter_capacity_mw=100,
@@ -1026,7 +1030,7 @@ def test_unsupported_satellite_archive_bounds_do_not_consume_a_request() -> None
     from pyracast.plants.models import PlantConfiguration
 
     start = datetime(2025, 10, 1, tzinfo=UTC)
-    configuration = PlantConfiguration(binding=SiteBinding(latitude=40, longitude=30))
+    configuration = PlantConfiguration(latitude=40, longitude=30, timezone="Europe/Istanbul")
     claim = ScanClaim(
         scan_id=1,
         configuration=configuration,

@@ -2,7 +2,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 from django.apps.registry import Apps
-from django.db import connection
+from django.db import connection, models
 from django.db.migrations.executor import MigrationExecutor
 from django.utils import timezone
 
@@ -40,7 +40,8 @@ def _previous_schema() -> Apps:
 
 
 def _legacy_delivery(apps: Apps, schedule_id: int, binding_id: int, when: datetime) -> int:
-    delivery = apps.get_model("notifications", "NotificationDelivery")._default_manager.create(
+    model: type[models.Model] = apps.get_model("notifications", "NotificationDelivery")
+    delivery = model._default_manager.create(
         schedule_id=schedule_id,
         binding_id=binding_id,
         scheduled_for=when,

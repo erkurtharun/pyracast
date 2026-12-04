@@ -258,7 +258,7 @@ class SeriesReads:
         day = local_day(offset)
         configuration = self.plant.current_configuration
         assert configuration is not None
-        start, _ = local_day_bounds(day, configuration.binding.timezone)
+        start, _ = local_day_bounds(day, configuration.timezone)
         declared_at = issued_at or min(NOW - HOUR, start - HOUR)
         scheduled_at = slot_at or declared_at
         payloads, scenarios, steps = (
@@ -317,7 +317,7 @@ class SeriesReads:
         day = local_day(offset)
         configuration = self.plant.current_configuration
         assert configuration is not None
-        zone = configuration.binding.timezone
+        zone = configuration.timezone
         slot = datetime.combine(day - timedelta(days=1), clock, ZoneInfo(zone))
         start, _ = local_day_bounds(day, zone)
         issued_at = calculated_at or NOW
@@ -365,9 +365,10 @@ class SeriesReads:
     ) -> tuple[dict[str, Any], dict[str, Any], list[dict[str, object]]]:
         configuration = self.plant.current_configuration
         assert configuration is not None
-        binding = configuration.binding
-        start, end = local_day_bounds(day, binding.timezone)
-        daylight = daylight_window(day, binding.timezone, binding.latitude, binding.longitude)
+        start, end = local_day_bounds(day, configuration.timezone)
+        daylight = daylight_window(
+            day, configuration.timezone, configuration.latitude, configuration.longitude
+        )
         steps = tuple(
             PowerInterval(start + hour * HOUR, start + (hour + 1) * HOUR, power_mw)
             for hour in range((end - start) // HOUR)

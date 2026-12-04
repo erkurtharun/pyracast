@@ -474,8 +474,7 @@
             "suspended": "Forecasts for this plant are stopped. Write to Pyracast: {contact}"
         },
         "PlantEditBlock": {
-            "suspended": "The plant is suspended, so its technical details cannot be changed. Write to Pyracast: {contact}",
-            "connection_unavailable": "The plant's technical details cannot be changed now. Write to Pyracast: {contact}"
+            "suspended": "The plant is suspended, so its technical details cannot be changed. Write to Pyracast: {contact}"
         }
     }
 }

@@ -27,7 +27,7 @@ from pyracast.regions.models import (
 )
 from pyracast.regions.operations import request_location_change, submit_region
 from tests.support.api import verified_admin
-from tests.support.domain import System, make_system
+from tests.support.domain import System, make_system, seed_binding
 from tests.support.errors import raises_code
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -95,7 +95,7 @@ def test_an_occupied_target_is_refused_at_submission_through_the_api() -> None:
 def test_a_target_another_plant_already_requested_is_refused_at_submission() -> None:
     system = make_system(approved=True)
     other = second_region(system)
-    operations.configure_binding(
+    seed_binding(
         system.admin,
         other.pk,
         provider_account_id=system.account.pk,

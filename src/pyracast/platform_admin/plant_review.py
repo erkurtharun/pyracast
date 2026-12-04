@@ -5,7 +5,7 @@ from typing import TYPE_CHECKING, Any, cast
 from django import forms
 from django.contrib import messages
 from django.contrib.auth.models import User
-from django.core.exceptions import ObjectDoesNotExist, ValidationError
+from django.core.exceptions import NON_FIELD_ERRORS, ObjectDoesNotExist, ValidationError
 from django.db.models import QuerySet
 from django.http import Http404, HttpRequest, HttpResponse
 from django.shortcuts import get_object_or_404, redirect
@@ -30,6 +30,7 @@ from pyracast.metering.operations import connect_epias, disconnect_epias
 from pyracast.method_forecasts.retrospective import computable_period, has_requests
 from pyracast.plants.approval import (
     BLOCKER_MESSAGES,
+    DECLARATION_CHANGED,
     ReviewDecision,
     ReviewSnapshot,
     approval_blockers,
@@ -57,7 +58,7 @@ from pyracast.regions.models import (
     active_region,
 )
 from pyracast.regions.operations import approve_location_change, reject_location_change
-from pyracast.regions.review import TRANSITIONS
+from pyracast.regions.review import SETUP_CHANGED, STATUS_CHANGED, TRANSITIONS
 
 if TYPE_CHECKING:
     from pyracast.platform_admin.site import PlatformAdminSite
@@ -68,6 +69,7 @@ type Action = Callable[[HttpRequest, PlantPage], Notice | None]
 SETUP_REFUSED = gettext_lazy(
     "The setup could not be applied. Check the values or reload if the plant or account changed."
 )
+RELOAD_PLANT = "reload_plant"
 
 
 @dataclass(frozen=True)
@@ -127,9 +129,7 @@ def _page(request: HttpRequest, region_id: int, action: str | None) -> PlantPage
         .filter(region=region, region_revision=region.revision)
         .first()
     )
-    plants = Plant.objects.filter(region=region).select_related(
-        "current_configuration__binding__region"
-    )
+    plants = Plant.objects.filter(region=region).select_related("current_configuration")
     plant = plants.first()
     connection = EpiasConnection.objects.filter(plant=plant).first() if plant else None
     data = form_data(request)
@@ -179,7 +179,12 @@ def _applied(
     except ProviderError as error:
         form.add_error(None, validation_failure_message(error))
     except ConflictError as refusal:
-        form.add_error(None, str(refusal.message))
+        code = (
+            RELOAD_PLANT
+            if refusal.message in (SETUP_CHANGED, STATUS_CHANGED, DECLARATION_CHANGED)
+            else refusal.code
+        )
+        form.add_error(None, ValidationError(refusal.message, code=code))
     except ValidationError as refusal:
         form.add_error(None, " ".join(refusal.messages) if named else str(SETUP_REFUSED))
     except ObjectDoesNotExist, APIValidationError:
@@ -221,6 +226,9 @@ def validate(request: HttpRequest, page: PlantPage) -> Notice | None:
 
     def run() -> Notice | None:
         current = form.current_binding(page.region)
+        if current is None:
+            form.add_error(None, str(SETUP_REFUSED))
+            return None
         # The page names the validation it saw, so a repeated submit spends no second request.
         if current.validated_at != form.cleaned_data["expected_validated_at"]:
             form.add_error(
@@ -231,7 +239,13 @@ def validate(request: HttpRequest, page: PlantPage) -> Notice | None:
                 ),
             )
             return None
-        validate_binding(_actor(request), current.pk, adapter_for(current), timezone.now())
+        validate_binding(
+            _actor(request),
+            current.pk,
+            adapter_for(current),
+            timezone.now(),
+            credential_revision=form.cleaned_data["credential_revision"],
+        )
         return messages.SUCCESS, _(
             "The current provider connection is validated. The plant can now be approved."
         )
@@ -252,15 +266,18 @@ def approve(request: HttpRequest, page: PlantPage) -> Notice | None:
             form.cleaned_data["declaration"],
         )
         approval = approve_region(
-            _actor(request), page.region.pk, current.pk, timezone.now(), seen=seen
+            _actor(request),
+            page.region.pk,
+            current.pk if current else None,
+            timezone.now(),
+            seen=seen,
+            credential_revision=form.cleaned_data["credential_revision"],
         )
         if approval.changed:
-            return messages.SUCCESS, _(
-                "Plant approved. The first saved forecast is being prepared."
-            )
+            return messages.SUCCESS, _("Plant approved.")
         return messages.INFO, _("This plant is already approved.")
 
-    return _applied(form, run)
+    return _applied(form, run, named=True)
 
 
 def unknown(request: HttpRequest, page: PlantPage) -> None:
@@ -348,6 +365,10 @@ def _render(request: HttpRequest, site: PlatformAdminSite, page: PlantPage) -> T
         review["plant_summary"],
         plant_name=next((plant.name for plant, _record in shown), page.region.name),
     )
+    approved = (
+        page.region.status == RegionStatus.APPROVED
+        and page.region.approved_revision == page.region.revision
+    )
     return TemplateResponse(
         request,
         "admin/regions/region/setup.html",
@@ -366,11 +387,12 @@ def _render(request: HttpRequest, site: PlatformAdminSite, page: PlantPage) -> T
             .select_related("imported_by")
             .order_by("-created_at", "-pk")[:20],
             "official_schedules_available": plant is not None
-            and page.region.status == RegionStatus.APPROVED
-            and page.region.timezone == TIMEZONE.key
-            and binding is not None
-            and page.region.approved_binding_id == binding.pk
-            and page.region.revision == binding.region_revision,
+            and approved
+            and page.region.timezone == TIMEZONE.key,
+            "forecast_details_missing": plant is not None
+            and approved
+            and review["update_zone_qualified"]
+            and not Plant.objects.forecast_enrollment(page.region.pk),
             "retrospective_available": plant is not None
             and (computable_period(plant, timezone.now()) is not None or has_requests(plant)),
             "active_provider_delay": bool(
@@ -380,6 +402,8 @@ def _render(request: HttpRequest, site: PlatformAdminSite, page: PlantPage) -> T
             ),
             "setup_form": page.setup_form,
             "action_form": page.action_form,
+            "setup_reload": page.setup_form.has_error(NON_FIELD_ERRORS, RELOAD_PLANT),
+            "action_reload": page.action_form.has_error(NON_FIELD_ERRORS, RELOAD_PLANT),
             "epias_form": page.epias_form,
             "epias_connection": page.epias_connection,
             "can_connect_epias": bool(
@@ -387,7 +411,9 @@ def _render(request: HttpRequest, site: PlatformAdminSite, page: PlantPage) -> T
                 and plant.current_configuration
                 and configuration_is_current(plant.current_configuration)
             ),
-            "can_approve": binding is not None and not blockers,
+            "can_approve": not blockers
+            if binding
+            else any(record is not None for _, record in shown),
             "approvable": (page.region.status, RegionStatus.APPROVED) in TRANSITIONS,
             "approval_blockers": [BLOCKER_MESSAGES[blocker] for blocker in blockers],
         },

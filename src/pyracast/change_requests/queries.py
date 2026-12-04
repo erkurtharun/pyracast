@@ -61,7 +61,7 @@ def _with_triage(rows: QuerySet[ChangeRequest]) -> QuerySet[ChangeRequest]:
     ).values("snapshot")
     return rows.select_related(
         "plant__region",
-        "configuration__binding",
+        "configuration",
         "proposed_by",
         "reviewed_by",
         "incident_change",
@@ -78,7 +78,7 @@ def _moment(value: str | None) -> datetime | None:
 
 
 def _triage(row: Any) -> dict[str, Any]:
-    triage = {"timezone": row.configuration.binding.timezone}
+    triage = {"timezone": row.configuration.timezone}
     if row.kind == ChangeRequestKind.PRODUCTION:
         return {
             **triage,

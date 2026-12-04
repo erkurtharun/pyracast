@@ -144,9 +144,7 @@ def test_live_selection_excludes_otherwise_eligible_retrospective_issues(
         assert newer.issued_at < newer.cutoff_at < NOW
         assert only.issued_at < only.cutoff_at < NOW
         plant_id = series_reads.plant.pk
-        issued = issued_days(
-            plant_id, first, last, binding=series_reads.system.binding, known_by=NOW
-        )
+        issued = issued_days(plant_id, first, last, known_by=NOW)
         assert {day: row.issue for day, row in issued.items()} == {first: live}
         published = {}
         for day in (first, last):

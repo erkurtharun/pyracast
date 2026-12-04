@@ -165,9 +165,9 @@ def test_approved_plant_without_a_site_shows_its_first_issue(
     html = get_html(site_free.client, url, language)
     assert empty not in html
     assert missing not in html
-    assert re.search(rf"<dt>{latest}</dt>\s*<dd>.*?{timestamp}.*?</dd>", html, re.S)
+    assert re.search(rf"<dt>{latest}</dt>\s*<dd>.*?{re.escape(timestamp)}.*?</dd>", html, re.S)
     listing = get_html(site_free.client, reverse("admin:workspace_plants"), language)
-    assert re.search(rf'<td data-label="{latest}">.*?{timestamp}.*?</td>', listing, re.S)
+    assert re.search(rf'<td data-label="{latest}">.*?{re.escape(timestamp)}.*?</td>', listing, re.S)
 
 
 @pytest.fixture

@@ -46,8 +46,8 @@ def power_intervals(
     source_intervals: tuple[dict[str, Any], ...] | None = None,
 ) -> tuple[PowerInterval, ...]:
     result = []
-    capacity = configuration.binding.capacity_kw
-    if not isfinite(capacity) or capacity <= 0:
+    binding = configuration.binding
+    if binding is None or not isfinite(binding.capacity_kw) or binding.capacity_kw <= 0:
         raise ValueError("Invalid reference capacity")
     for row in snapshot_rows(snapshot) if source_intervals is None else source_intervals:
         with snapshot_row(row, snapshot.pk):
@@ -119,8 +119,9 @@ def forecast_daylight(
     target_date: date,
     source_intervals: list[dict[str, Any]] | tuple[dict[str, Any], ...],
 ) -> tuple[Daylight, TimeWindows]:
-    binding = configuration.binding
-    daylight = daylight_window(target_date, binding.timezone, binding.latitude, binding.longitude)
+    daylight = daylight_window(
+        target_date, configuration.timezone, configuration.latitude, configuration.longitude
+    )
     windows = daylight_energy_windows(
         daylight,
         (
@@ -154,7 +155,7 @@ def forecast_payload(
     *,
     model_version: str,
 ) -> dict[str, object]:
-    start, end = local_day_bounds(target_date, configuration.binding.timezone)
+    start, end = local_day_bounds(target_date, configuration.timezone)
     selected = snapshot_rows(snapshot)
     intervals = power_intervals(
         snapshot, configuration, model_version=model_version, source_intervals=selected
@@ -335,10 +336,10 @@ def missing_forecast(plant: Plant, target_date: date, now: datetime) -> dict[str
     configuration = next(
         (
             candidate
-            for candidate in PlantConfiguration.objects.select_related("binding")
-            .filter(plant=plant, created_at__lte=now)
-            .order_by("-created_at", "-pk")
-            if candidate.created_at < forecast_cutoff(target_date, candidate.binding)
+            for candidate in PlantConfiguration.objects.filter(
+                plant=plant, created_at__lte=now
+            ).order_by("-created_at", "-pk")
+            if candidate.created_at < forecast_cutoff(target_date, candidate)
         ),
         None,
     )

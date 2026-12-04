@@ -71,7 +71,8 @@ or writing an issue.
 
 - `plants.issue_choice.chosen_days` reads paid live options for every requested day through
   `issue_options` in one statement. Issues must be known at read time and, for a past day,
-  issued strictly before its stored cutoff. Options are ordered by newest label first, so an
+  issued strictly before its stored cutoff. Today and later days require the issue's saved
+  configuration location to match the plant's current location. Options are ordered by newest label first, so an
   eligible catch-up replaces the morning row and displays its own update time. The chosen
   issues are loaded together after selection. A day with no eligible method issue carries an
   empty result. The forecast for today and later days is stale when more than one day and
@@ -81,7 +82,7 @@ or writing an issue.
 - Generation, the days response and Comparison use the shared selector. The days response
   supplies the saved offline figures. Generation, its CSV filename and the saved page use
   the issue's update time. Stored `ForecastIssuance` rows have no customer forecast reader.
-- The forecast email uses `issued_days` to select both days.
+- The forecast email uses `issued_days` to select issues for both days at the current location.
   It bounds the update by the send slot and the issue time by the preparation deadline and
   uses the issue's saved 60-minute figures. The email waits only for the morning window and
   judges freshness by the morning reference. If today's update fails, the email uses the
@@ -105,7 +106,8 @@ or writing an issue.
 
 ## Rules and invariants
 
-- A morning starts on or after the first facts revision and current approval slot. Method jobs from
+- A morning starts on or after the first facts revision and the current region revision's approval time.
+  This applies to plants approved without a provider site. Method jobs from
   former update times become stale without requesting weather. Provider forecasts and paired
   actuals due at 05:40 UTC wait while the morning job is active in its window, up to the first
   catch-up check at 06:25 UTC. Provider account state and quota affect only provider collection.

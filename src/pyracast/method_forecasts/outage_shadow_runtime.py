@@ -56,7 +56,7 @@ def _new_pairs(now: datetime) -> list[tuple[int, date]]:
     today = now.astimezone(UTC).date()
     ref_day = Cast(
         Func(
-            F("configuration__binding__timezone"),
+            F("configuration__timezone"),
             F("reference_at"),
             function="TIMEZONE",
             output_field=DateTimeField(),

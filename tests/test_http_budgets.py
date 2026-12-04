@@ -193,7 +193,7 @@ def test_reminder_settings_reads_do_not_grow_with_delivery_recipients(workspace:
             slot = next(slots)
             delivery = NotificationDelivery.objects.create(
                 schedule=schedule,
-                binding=system.binding,
+                region_revision=system.binding.region_revision,
                 scheduled_for=slot,
                 available_at=slot,
                 preparation_deadline=slot,
@@ -210,7 +210,7 @@ def test_reminder_settings_reads_do_not_grow_with_delivery_recipients(workspace:
     assert_scale_invariant(seed, read, small=1, large=4)
 
 
-def test_reminder_settings_add_only_the_approval_and_enrollment_reads(
+def test_reminder_settings_add_only_the_enrollment_read(
     workspace: Workspace, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     system = workspace.system
@@ -229,4 +229,4 @@ def test_reminder_settings_add_only_the_approval_and_enrollment_reads(
     Region.objects.filter(pk=system.region.pk).update(timezone="Europe/Berlin")
     without_clock = read(None)
     Region.objects.filter(pk=system.region.pk).update(timezone="Europe/Istanbul")
-    assert read("08:40") == without_clock + 2
+    assert read("08:40") == without_clock + 1

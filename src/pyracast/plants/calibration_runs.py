@@ -2,6 +2,7 @@ import uuid
 from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
+from typing import cast
 
 from django.contrib.auth.models import User
 from django.db import models
@@ -59,8 +60,8 @@ def current_activation(
 def pin_inputs(
     configuration: PlantConfiguration, first: date, last: date, cutoff: datetime, watermark: int
 ) -> RunInputs:
-    start, _ = local_day_bounds(first, configuration.binding.timezone)
-    _, end = local_day_bounds(last, configuration.binding.timezone)
+    start, _ = local_day_bounds(first, configuration.timezone)
+    _, end = local_day_bounds(last, configuration.timezone)
     rows, snapshot_ids = select_measurements(
         configuration, start, end, cutoff, observation_id_cutoff=watermark
     )
@@ -90,7 +91,7 @@ def create_run(
     run = CalibrationRun.objects.create(
         plant=plant,
         configuration=configuration,
-        binding=configuration.binding,
+        binding_id=cast("int", configuration.binding_id),
         comparison_activation=comparison,
         requested_by=requested_by,
         measurement_selection_policy=MEASUREMENT_POLICY,

@@ -7,7 +7,6 @@ from django.conf import LazySettings
 from django.utils import timezone
 
 from pyracast.forecast_method.contract import Member
-from pyracast.forecasts.models import CollectionJob
 from pyracast.irradiance import local_day_bounds
 from pyracast.method_forecasts.gate import gate_run
 from pyracast.method_forecasts.runtime import deliver_method_issue
@@ -43,9 +42,8 @@ def test_today_uses_the_latest_successful_update_and_past_days_use_pre_cutoff_va
     day = read.facts.recorded_at.date() + 10 * DAY
     early, late = update_at(day, time(8, 40)), update_at(day, time(9, 25))
     approved_at = early - 3 * DAY
-    CollectionJob.objects.filter(binding=read.system.binding, endpoint="forecasts").update(
-        scheduled_for=approved_at, available_at=approved_at, target_date=approved_at.date() + DAY
-    )
+    read.system.region.approved_at = approved_at
+    read.system.region.save(update_fields=("approved_at",))
     prior_early = read.issue(0, issued_at=early - DAY)
     prior_late = read.issue(0, issued_at=late - DAY)
     recorded_access(monkeypatch, settings)
@@ -96,18 +94,11 @@ def test_today_uses_the_latest_successful_update_and_past_days_use_pre_cutoff_va
         ]
         assert shown["selection"]["forecast_id"] == same_day[0].pk
         assert days_by_date(read)[day.isoformat()]["issue"] == shown["issue"]
-        assert (
-            issued_days(read.plant.pk, day, day, binding=read.system.binding, known_by=now)[
-                day
-            ].issue
-            == same_day[0]
-        )
+        assert issued_days(read.plant.pk, day, day, known_by=now)[day].issue == same_day[0]
 
     tomorrow = day + DAY
     next_day = read.forecast(1)
-    selected = issued_days(
-        read.plant.pk, tomorrow, tomorrow, binding=read.system.binding, known_by=now
-    )[tomorrow].issue
+    selected = issued_days(read.plant.pk, tomorrow, tomorrow, known_by=now)[tomorrow].issue
     assert selected is not None
     assert (selected.slot_at, selected.reference_at) == (late, early)
     assert next_day["selection"]["forecast_id"] == selected.pk

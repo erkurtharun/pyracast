@@ -35,6 +35,7 @@ from pyracast.regions.operations import configure_binding, submit_region
 from tests.support.account_sessions import totp_clock
 from tests.support.api import verified_admin
 from tests.support.auth_lifecycle import totp_code
+from tests.support.domain import seed_binding
 from tests.support.jobs import collect
 
 pytestmark = pytest.mark.django_db
@@ -56,7 +57,7 @@ def region_input() -> dict[str, Any]:
 
 def setup_binding(operator: User, region_id: int) -> SiteBinding:
     account = create_account(operator, provider="fixture", external_account_id="canonical")
-    return configure_binding(
+    return seed_binding(
         operator,
         region_id,
         provider_account_id=account.pk,
@@ -113,6 +114,7 @@ def test_fixture_workflow_and_freshness(customer: tuple[Client, User, Tenant]) -
         approve_region(operator, region.pk, binding.pk, timezone.now())
     validate_binding(operator, binding.pk, adapter_for(binding), timezone.now())
     job = approve_region(operator, region.pk, binding.pk, timezone.now()).job
+    assert job is not None
     path = (
         f"/api/tenants/{tenant.pk}/regions/{region.pk}/plants/{plant.pk}/"
         f"forecast/?date={job.target_date}"

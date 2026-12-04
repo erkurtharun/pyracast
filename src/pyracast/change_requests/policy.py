@@ -54,7 +54,7 @@ def inbox_requests(membership: Membership, scope: str) -> QuerySet[ChangeRequest
 
 def request_for(membership: Membership, request_id: int, *, lock: bool = False) -> ChangeRequest:
     rows = visible_requests(membership).select_related(
-        "plant__region", "configuration__binding", "proposed_by", "reviewed_by"
+        "plant__region", "configuration", "proposed_by", "reviewed_by"
     )
     if lock:
         rows = rows.select_for_update(of=("self",))

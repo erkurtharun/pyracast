@@ -11,6 +11,7 @@ from pyracast.accounts.models import Membership, Tenant
 from pyracast.connections.contracts import ProviderError
 from pyracast.connections.models import ProviderAccount, SiteBinding
 from pyracast.connections.operations import create_account
+from pyracast.errors import ConflictError
 from pyracast.forecasts.models import CollectionJob, RequestAttempt, RequestPurpose
 from pyracast.forecasts.quota import QuotaExceededError, reserve_request
 from pyracast.forecasts.validation import validate_binding
@@ -23,6 +24,7 @@ from pyracast.regions.operations import (
     submit_region,
     validate_location,
 )
+from pyracast.regions.review import SETUP_CHANGED
 from tests.support.domain import NOW, FakeAdapter, make_system, provider_key
 from tests.support.providers import replace_key
 
@@ -85,8 +87,9 @@ def test_revision_invalidates_approval_and_preserves_previous_configuration() ->
     assert (changed.revision, changed.status, changed.approved_binding_id) == (2, "pending", None)
     system.binding.refresh_from_db()
     assert (system.binding.latitude, system.binding.region_revision) == (40, 1)
-    with pytest.raises(SiteBinding.DoesNotExist):
+    with pytest.raises(ConflictError) as refusal:
         approve_region(system.admin, changed.pk, system.binding.pk, NOW)
+    assert refusal.value.message == SETUP_CHANGED
 
 
 @pytest.mark.parametrize(
@@ -199,6 +202,8 @@ def test_approval_is_atomic_idempotent_and_permissions_checked() -> None:
     duplicate = approve_region(
         system.admin, system.region.pk, system.binding.pk, NOW + timedelta(seconds=1)
     ).job
+    assert first is not None
+    assert duplicate is not None
     assert first.pk == duplicate.pk
     assert first.target_date.isoformat() == "2026-11-10"
     assert AuditEvent.objects.filter(action="region_approved").count() == 1
@@ -214,13 +219,16 @@ def test_approval_is_atomic_idempotent_and_permissions_checked() -> None:
         approve_region(system.admin, system.region.pk, system.binding.pk, NOW.replace(tzinfo=None))
 
 
-def test_an_approved_region_keeps_its_binding_in_the_database() -> None:
+@pytest.mark.parametrize("field", ["approved_revision", "approved_at"])
+def test_an_approved_region_requires_approval_metadata_in_the_database(field: str) -> None:
     system = make_system(approved=True)
-    with pytest.raises(IntegrityError, match="region_status_approved_binding_chk"):
-        Region.objects.filter(pk=system.region.pk).update(approved_binding=None)
-    Region.objects.filter(pk=system.region.pk).update(status="suspended", approved_binding=None)
-    with pytest.raises(IntegrityError, match="region_status_approved_binding_chk"):
-        Region.objects.filter(pk=system.region.pk).update(status="approved")
+    region = Region.objects.filter(pk=system.region.pk)
+    region.update(approved_binding=None)
+    with pytest.raises(IntegrityError, match="region_status_approved_revision_chk"):
+        region.update(**{field: None})
+    region.update(status="suspended", **{field: None})
+    with pytest.raises(IntegrityError, match="region_status_approved_revision_chk"):
+        region.update(status="approved")
 
 
 def test_utc_quota_is_conservative_and_resets_on_utc_midnight() -> None:

@@ -692,7 +692,7 @@ def test_workspace_page_orders_its_sections_and_points_to_the_next_step() -> Non
     assert "Panel capacity (MWp)</th>" in html
     assert '<td data-label="Panel capacity (MWp)">1.5</td>' in html
     assert "In review" in html
-    assert "Not configured" in html
+    assert "Not configured" not in html
     assert html.count(f'href="/admin/plants/{region.pk}/"') == 1
     assert owner.email in html
     assert viewer.email in html

@@ -11,8 +11,9 @@ from pyracast.connections.models import ProviderAccount, SiteBinding
 from pyracast.connections.operations import create_account
 from pyracast.forecasts.validation import validate_binding
 from pyracast.plants.approval import approve_region
-from pyracast.regions.models import Region
-from pyracast.regions.operations import configure_binding, submit_region
+from pyracast.regions.audit import record_audit
+from pyracast.regions.models import AuditAction, Region
+from pyracast.regions.operations import submit_region
 
 NOW = datetime(2026, 11, 9, 13, tzinfo=UTC)
 
@@ -48,6 +49,39 @@ class System:
     binding: SiteBinding
 
 
+def seed_binding(
+    actor: User,
+    region_id: int,
+    *,
+    provider_account_id: int,
+    site_id: str,
+    capacity_kw: float,
+    capacity_semantics_verified: bool = True,
+    **settings: object,
+) -> SiteBinding:
+    region = Region.objects.get(pk=region_id)
+    binding = SiteBinding.objects.create(
+        region=region,
+        region_revision=region.revision,
+        provider_account_id=provider_account_id,
+        site_id=site_id,
+        capacity_kw=capacity_kw,
+        capacity_semantics_verified=capacity_semantics_verified,
+        latitude=region.latitude,
+        longitude=region.longitude,
+        timezone=region.timezone,
+        **({"settings_verification_reference": "fixture-development-only"} | settings),
+    )
+    record_audit(
+        AuditAction.BINDING_CONFIGURED,
+        actor=actor,
+        region=region,
+        revision=region.revision,
+        details={"binding_id": binding.pk},
+    )
+    return binding
+
+
 def make_system(*, approved: bool = False) -> System:
     member = User.objects.create(username="member")
     admin = User.objects.create(username="admin", is_staff=True, is_superuser=True)
@@ -57,7 +91,7 @@ def make_system(*, approved: bool = False) -> System:
         member, tenant.pk, name="Site", latitude=40, longitude=29, timezone="Europe/Istanbul"
     )
     account = create_account(admin, provider="fixture", external_account_id="customer", api_key="")
-    binding = configure_binding(
+    binding = seed_binding(
         admin,
         region.pk,
         provider_account_id=account.pk,

@@ -722,11 +722,7 @@ CATALOGUE: dict[str | tuple[str, str], str] = {
     ),
     "JSON or CSV, up to 7 MiB.": "JSON veya CSV, en fazla 7 MiB.",
     "Plant saved.": "Santral kaydedildi.",
-    "Plant saved. The plant is back in review with its corrected location. Set up its provider "
-    "connection again.": (
-        "Santral kaydedildi. Santral düzeltilen konumuyla yeniden incelemede. Sağlay\u0131c\u0131 "
-        "bağlant\u0131s\u0131n\u0131 yeniden kurun."
-    ),
+    "Location saved. Plant in review.": "Konum kaydedildi. Santral incelemede.",
     "Show recent and open work": "Yak\u0131n zamandaki ve aç\u0131k işleri göster",
     "This limit pauses the forecast email of the plants listed above. Confirm to save it.": (
         "Bu s\u0131n\u0131r yukar\u0131daki santrallerin tahmin e-postas\u0131n\u0131 "

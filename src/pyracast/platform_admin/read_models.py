@@ -57,6 +57,7 @@ from pyracast.orchestration.delivery_health import (
     read_broker,
 )
 from pyracast.plants.calibration_runs import OPEN_STATUSES as OPEN_CALIBRATIONS
+from pyracast.plants.issued_forecasts import latest_current_issue_at
 from pyracast.plants.models import CalibrationError, CalibrationStatus, Plant
 from pyracast.platform_admin.forms import ReviewDecisionForm, WorkspaceSettingsForm
 from pyracast.platform_admin.health import PRESENTATION, presented, summarize_health
@@ -92,7 +93,7 @@ class PlantSummary:
     longitude: float
     timezone: str
     connection: str
-    last_collected_at: datetime | None
+    latest_issue_at: datetime | None
     review_url: str
     issue_reasons: tuple[str, ...] = ()
     issue_time: datetime | None = None
@@ -128,6 +129,7 @@ def own_check(issue: str, scopes: frozenset[Scope]) -> Check | None:
 
 class WorkspaceAnnotations(TypedDict):
     workspace_plant_name: str | None
+    workspace_has_provider_history: bool
     workspace_binding_id: int | None
     workspace_binding_health: str | None
     workspace_validated_at: datetime | None
@@ -138,12 +140,12 @@ class WorkspaceAnnotations(TypedDict):
     workspace_authentication_failed_revision: int | None
     workspace_request_blocked_until: datetime | None
     workspace_last_collected_at: datetime | None
+    workspace_latest_issue_at: datetime | None
 
 
 def workspace_regions() -> QuerySet[WithAnnotations[Region, WorkspaceAnnotations]]:
-    binding = SiteBinding.objects.filter(
-        region_id=OuterRef("pk"), region_revision=OuterRef("revision")
-    )
+    history = SiteBinding.objects.filter(region_id=OuterRef("pk"))
+    binding = history.filter(region_revision=OuterRef("revision"))
     snapshot = ForecastSnapshot.objects.filter(
         binding_id=OuterRef("approved_binding_id"),
         source_kind=SnapshotSourceKind.FORECAST,
@@ -157,6 +159,7 @@ def workspace_regions() -> QuerySet[WithAnnotations[Region, WorkspaceAnnotations
             workspace_plant_name=Subquery(
                 Plant.objects.filter(region_id=OuterRef("pk")).order_by("pk").values("name")[:1]
             ),
+            workspace_has_provider_history=Exists(history),
             workspace_binding_id=Subquery(binding.values("pk")[:1]),
             workspace_binding_health=Subquery(binding.values("health")[:1]),
             workspace_validated_at=Subquery(binding.values("validated_at")[:1]),
@@ -175,6 +178,7 @@ def workspace_regions() -> QuerySet[WithAnnotations[Region, WorkspaceAnnotations
                 binding.values("provider_account__request_blocked_until")[:1]
             ),
             workspace_last_collected_at=Subquery(snapshot.values("collected_at")[:1]),
+            workspace_latest_issue_at=latest_current_issue_at(OuterRef("pk")),
         )
         .order_by("-created_at", "-pk")
     )
@@ -277,8 +281,8 @@ def listed_because(
         return details, None
     if issue == "regions_without_recent_forecasts":
         if region.workspace_last_collected_at is None:
-            return (_("No forecast saved yet"),), None
-        return (_("Last forecast"),), region.workspace_last_collected_at
+            return (_("No provider forecast yet."),), None
+        return (_("Last provider forecast"),), region.workspace_last_collected_at
     if issue == "provider_cooldowns":
         return (str(LISTED_BECAUSE[issue]),), region.workspace_request_blocked_until
     return (str(LISTED_BECAUSE[issue]),), None
@@ -295,7 +299,7 @@ def summarize_plant(
     issue_reasons, issue_time = listed_because(issue, region, now, details) if issue else ((), None)
     connection = gettext_noop("Healthy")
     if region.workspace_binding_id is None:
-        connection = gettext_noop("Not configured")
+        connection = gettext_noop("Not configured") if region.workspace_has_provider_history else ""
     elif (
         not region.workspace_account_enabled
         or region.workspace_authorized_at is None
@@ -326,7 +330,7 @@ def summarize_plant(
         longitude=region.longitude,
         timezone=region.timezone,
         connection=connection,
-        last_collected_at=region.workspace_last_collected_at,
+        latest_issue_at=region.workspace_latest_issue_at,
         review_url=reverse("admin:workspace_plant", args=(region.pk,)),
         issue_reasons=issue_reasons,
         issue_time=issue_time,
@@ -751,7 +755,7 @@ def review_context(region_id: int) -> dict[str, Any]:
     return {
         "plant_summary": summary,
         "update_zone_qualified": qualified_zone(region.timezone),
-        "last_collected_at": summary.last_collected_at,
+        "has_provider_history": region.workspace_has_provider_history,
         "recent_collections": work["collections"],
         "recent_deliveries": work["deliveries"],
         "recent_activity": recent_activity_context(region.pk),

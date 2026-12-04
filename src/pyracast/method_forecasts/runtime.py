@@ -30,7 +30,7 @@ from pyracast.plants.models import (
     PlantMethodFacts,
 )
 from pyracast.provider_retry import next_retry_at
-from pyracast.regions.models import Region
+from pyracast.regions.models import Region, RegionStatus
 from pyracast.update_clock import catch_up_checks, check_deadline, is_morning, window_checks
 
 from . import issue
@@ -244,6 +244,9 @@ def _claim(scope: Scope) -> Lease | None:
         ):
             return None
         region = job.plant.region
+        if region.status == RegionStatus.PENDING:
+            _end(job, SlotStatus.STALE, now, "region_changed")
+            return None
         start = update_start(region)
         if start is None:
             return None
@@ -266,7 +269,6 @@ def _claim(scope: Scope) -> Lease | None:
         facts.plant = job.plant
         configuration = (
             PlantConfiguration.objects.filter(plant_id=job.plant_id, created_at__lte=job.slot_at)
-            .select_related("binding")
             .order_by("-revision")
             .first()
         )

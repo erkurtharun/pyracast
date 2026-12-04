@@ -39,7 +39,9 @@ def neutral_plant(monkeypatch: pytest.MonkeyPatch) -> tuple[System, Plant]:
     system.binding.save(update_fields=("latitude", "longitude"))
     assert plant.current_configuration_id is not None
     PlantConfiguration.objects.filter(pk=plant.current_configuration_id).update(
-        mounting_type=MountingType.TRACKING
+        latitude=system.region.latitude,
+        longitude=system.region.longitude,
+        mounting_type=MountingType.TRACKING,
     )
     return system, plant
 

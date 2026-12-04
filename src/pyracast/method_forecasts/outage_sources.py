@@ -46,7 +46,7 @@ def solcast_hours(
     configuration: PlantConfiguration, start: datetime, end: datetime, cutoff: datetime
 ) -> dict[datetime, tuple[ReferencePiece, ...]]:
     binding = configuration.binding
-    if reference_problems(binding):
+    if binding is None or reference_problems(binding):
         return {}
     snapshots = (
         ForecastSnapshot.objects.filter(
@@ -158,8 +158,7 @@ def _measurement_evidence(hour: datetime, rows: list[Measurement]) -> PowerEvide
 def satellite_request(
     configuration: PlantConfiguration, start: datetime, end: datetime
 ) -> SatelliteRequest | None:
-    binding = configuration.binding
-    if not (-38 <= binding.latitude <= 65 and -20 <= binding.longitude < 60):
+    if not (-38 <= configuration.latitude <= 65 and -20 <= configuration.longitude < 60):
         return None
     utc_hours = _full_hours(max(start, SATELLITE_START), end)
     if not utc_hours:
@@ -174,7 +173,12 @@ def satellite_request(
         tilt = str(configuration.surface_tilt_degrees)
         azimuth = str(configuration.surface_azimuth_degrees - 180)
     return SatelliteRequest(
-        binding.latitude, binding.longitude, tilt, azimuth, utc_hours[0], utc_hours[-1] + HOUR
+        configuration.latitude,
+        configuration.longitude,
+        tilt,
+        azimuth,
+        utc_hours[0],
+        utc_hours[-1] + HOUR,
     )
 
 
@@ -186,9 +190,8 @@ def comparable_day(
     *,
     source: str,
 ) -> tuple[DetectionHour, ...]:
-    binding = configuration.binding
-    start, end = local_day_bounds(day, binding.timezone)
-    observer = Observer(binding.latitude, binding.longitude)
+    start, end = local_day_bounds(day, configuration.timezone)
+    observer = Observer(configuration.latitude, configuration.longitude)
     solar = references.satellite.hours if references.satellite is not None else {}
     result = []
     for hour in _full_hours(start, end):

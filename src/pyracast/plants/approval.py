@@ -15,7 +15,7 @@ from pyracast.accounts.authorization import authorize_workspace_admin, require_p
 from pyracast.accounts.event_mail import enqueue_review_mail
 from pyracast.connections.models import BindingHealth, Provider, ProviderAccount, SiteBinding
 from pyracast.errors import ConflictError, DomainError, ErrorCode
-from pyracast.forecasts.models import CollectionJob
+from pyracast.forecasts.models import CollectionEndpoint, CollectionJob
 from pyracast.plants.models import (
     CONFIGURATION_PARAMETERS,
     Plant,
@@ -90,7 +90,7 @@ class ReviewSnapshot:
 
 @dataclass(frozen=True)
 class Approval:
-    job: CollectionJob
+    job: CollectionJob | None
     changed: bool
 
 
@@ -152,46 +152,63 @@ def _require_seen(region: Region, seen: ReviewSnapshot | None) -> None:
 def approve_region(
     actor: User,
     region_id: int,
-    binding_id: int,
+    binding_id: int | None,
     now: datetime,
     *,
     seen: ReviewSnapshot | None = None,
+    credential_revision: int | None = None,
 ) -> Approval:
-    """Approves the current binding. `seen` is what the operator's page showed; a console
-    approval passes it so a later decision or declaration change refuses the approval."""
     require_platform_admin(actor)
     if now.tzinfo is None:
         raise ValidationError("An aware timestamp is required.")
     with transaction.atomic():
         region = Region.objects.active().select_for_update().get(pk=region_id)
-        binding = SiteBinding.objects.get(
-            pk=binding_id, region=region, region_revision=region.revision
-        )
-        account = ProviderAccount.objects.select_for_update().get(pk=binding.provider_account_id)
-        blockers = approval_blockers(binding, account)
-        if blockers:
-            raise ConflictError(ErrorCode.CONFLICT, BLOCKER_MESSAGES[blockers[0]])
-        if region.status == RegionStatus.APPROVED and region.approved_binding_id == binding.pk:
-            return Approval(
-                CollectionJob.objects.filter(binding=binding).earliest("created_at"), False
+        binding = SiteBinding.objects.filter(region=region, region_revision=region.revision).first()
+        if (binding.pk if binding is not None else None) != binding_id:
+            raise ConflictError(ErrorCode.CONFLICT, SETUP_CHANGED)
+        if binding is not None:
+            account = ProviderAccount.objects.select_for_update().get(
+                pk=binding.provider_account_id
             )
+            if (
+                credential_revision is not None
+                and account.credential_revision != credential_revision
+            ):
+                raise ConflictError(ErrorCode.CONFLICT, SETUP_CHANGED)
+            blockers = approval_blockers(binding, account)
+            if blockers:
+                raise ConflictError(ErrorCode.CONFLICT, BLOCKER_MESSAGES[blockers[0]])
+        if region.status == RegionStatus.APPROVED and region.approved_revision == region.revision:
+            job = (
+                CollectionJob.objects.filter(binding=binding, endpoint=CollectionEndpoint.FORECASTS)
+                .order_by("created_at", "pk")
+                .first()
+                if binding is not None
+                else None
+            )
+            return Approval(job, False)
         _require_seen(region, seen)
         list(Plant.objects.select_for_update().filter(region=region))
-        if seen is not None and seen.declaration != declaration_fingerprint(region.pk):
+        records = declarations(region.pk)
+        if seen is not None and seen.declaration != fingerprint_of(records):
             raise ConflictError(ErrorCode.CONFLICT, DECLARATION_CHANGED)
-        set_review_status(region, RegionStatus.APPROVED, binding=binding)
-        activate_submitted_plants(actor, region, binding)
+        if binding is None and not any(record is not None for _, record in records):
+            raise DomainError(ErrorCode.PLANT_SUBMISSION_REQUIRED)
+        set_review_status(region, RegionStatus.APPROVED, binding=binding, now=now)
+        activate_submitted_plants(actor, region)
         event = record_audit(
             actor=actor,
             region=region,
             action=AuditAction.REGION_APPROVED,
             revision=region.revision,
-            details={"binding_id": binding.pk},
+            details={"binding_id": binding_id},
         )
         enqueue_review_mail(region.tenant_id, event.pk, RegionStatus.APPROVED, now)
+        if binding is None:
+            return Approval(None, True)
         job, _ = CollectionJob.objects.get_or_create(
             binding=binding,
-            endpoint="forecasts",
+            endpoint=CollectionEndpoint.FORECASTS,
             scheduled_for=now,
             defaults={
                 "target_date": now.astimezone(ZoneInfo(region.timezone)).date() + timedelta(days=1),

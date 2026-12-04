@@ -24,7 +24,7 @@ from pyracast.mail.errors import (
     SendCancelledError,
 )
 from pyracast.mail.send import send
-from pyracast.notifications.eligibility import binding_can_notify
+from pyracast.notifications.eligibility import revision_can_notify
 from pyracast.notifications.mail import build_message, build_unavailable_message
 from pyracast.notifications.models import (
     NotificationDelivery,
@@ -62,6 +62,8 @@ def list_refusal(resolved: Resolved, limit: int) -> str:
 def _authorize(delivery: NotificationDelivery, limit: int) -> tuple[Resolved | None, str]:
     """What permits the delivery, its addresses narrowed in the database, or the skip reason."""
     schedule = delivery.schedule
+    if not revision_can_notify(schedule.region_id, delivery.region_revision):
+        return None, NotificationDeliveryError.SCHEDULE_OR_AUTHORITY_CHANGED
     clock = delivery.scheduled_for.astimezone(ZoneInfo(schedule.region.timezone)).strftime("%H:%M")
     if not schedule.enabled or clock not in schedule.times:
         return None, NotificationDeliveryError.CANCELLED_BY_SETTINGS_CHANGE
@@ -71,8 +73,6 @@ def _authorize(delivery: NotificationDelivery, limit: int) -> tuple[Resolved | N
     addresses = narrow_recipients(delivery, resolved.addresses)
     if not addresses:
         return None, NotificationDeliveryError.NO_RECIPIENTS
-    if schedule.region_id != delivery.binding.region_id or not binding_can_notify(delivery.binding):
-        return None, NotificationDeliveryError.SCHEDULE_OR_AUTHORITY_CHANGED
     return replace(resolved, addresses=addresses), ""
 
 

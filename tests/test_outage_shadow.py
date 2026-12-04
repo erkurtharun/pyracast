@@ -66,7 +66,7 @@ def archived(monkeypatch: pytest.MonkeyPatch) -> Archived:
     facts = enroll(system, plant, monkeypatch)
     assert plant.current_configuration is not None
     configuration = plant.current_configuration
-    zone = configuration.binding.timezone
+    zone = configuration.timezone
     start, _ = local_day_bounds(LIVE_SLOT.date() - 2 * DAY, zone)
     training = (start + 9 * HOUR, start + 10 * HOUR, start + 11 * HOUR)
     monkeypatch.setattr(timezone, "now", lambda: LIVE_SLOT - DAY)
@@ -165,7 +165,7 @@ def test_operator_pairs_only_valid_daylight_and_never_writes(
     at_first, gap, at_last = archived.training
     publish(archived, monkeypatch, (at_first, at_last))
     publish(archived, monkeypatch, (at_first, gap, at_last), at=LIVE_SLOT)
-    local_start, _ = local_day_bounds(TARGET, archived.configuration.binding.timezone)
+    local_start, _ = local_day_bounds(TARGET, archived.configuration.timezone)
     for hour, quality in ((0, "valid"), (9, "valid"), (10, "invalid"), (11, "curtailed")):
         at = local_start + hour * HOUR
         ProductionObservation.objects.create(
@@ -437,13 +437,13 @@ def test_missing_day_ahead_issue_and_invalid_operator_requests(archived: Archive
 
 
 def test_a_same_day_issue_is_outside_the_trial(archived: Archived) -> None:
-    start, _ = local_day_bounds(TARGET, archived.configuration.binding.timezone)
+    start, _ = local_day_bounds(TARGET, archived.configuration.timezone)
     same_day = start + HOUR
     stored_again(archived.row, reference_at=same_day, slot_at=same_day, issued_at=same_day)
     assert score(archived)["days"][0]["status"] == "no_day_ahead_issue"
 
 
 def test_the_historical_local_day_must_be_complete(archived: Archived) -> None:
-    _, end = local_day_bounds(TARGET, archived.configuration.binding.timezone)
+    _, end = local_day_bounds(TARGET, archived.configuration.timezone)
     archived.plant.region.timezone = "Asia/Tokyo"
     assert score(archived, now=end - HOUR)["days"][0]["status"] == "target_not_complete"

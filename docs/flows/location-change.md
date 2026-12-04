@@ -1,6 +1,6 @@
 # Request a site location change and review it
 
-A workspace administrator asks to move a plant's `Region` (coordinates and IANA timezone) from the plant's Location settings and may withdraw the request while it is pending. A platform administrator approves or rejects it in the operator console. Rejection and withdrawal change only the request. Approval rewrites the region, bumps its `revision`, resets it to `pending` and drops `approved_binding`, so setup, validation and approval must be repeated before collection resumes. A plant that was never approved and has no connection for its location moves at once, without review.
+A workspace administrator asks to move a plant's `Region` (coordinates and IANA timezone) from the plant's Location settings and may withdraw the request while it is pending. A platform administrator approves or rejects it in the operator console. Rejection and withdrawal change only the request. Approval rewrites the region, bumps its `revision`, sets it to `pending` and clears `approved_revision`, `approved_at` and `approved_binding`. The plant needs approval again at the new location. A plant that was never approved and has no connection for its location moves at once, without review.
 
 ## Entry points
 
@@ -51,7 +51,7 @@ sequenceDiagram
     else approve and target taken
         O-->>D: "location_already_exists, request stays pending"
     else approve
-        O->>DB: "move region, revision plus one, status pending, approved_binding null, request approved, AuditEvent"
+        O->>DB: "move region, revision plus one, status pending, clear approval fields, request approved, AuditEvent"
     else reject
         O->>DB: "request rejected, AuditEvent"
     end
@@ -63,10 +63,10 @@ sequenceDiagram
 | Table | R/W | What |
 | --- | --- | --- |
 | `regions_regionlocationchangerequest` | R/W | Insert with `base_revision`, canonical coordinates, `reason`; a binding replacement moves `base_revision` of the pending row; a decision or withdrawal sets `status`, `reviewed_at`, `decision_reason` and, for approve or reject, `reviewed_by` |
-| `regions_region` | R/W | Locked. Approval rewrites location, timezone, `revision`, `status`, `approved_binding`; `revision` is the guard. Other active regions of the tenant are read for the occupancy check |
+| `regions_region` | R/W | Locked. Approval rewrites location, timezone, `revision`, `status` and the three approval fields. The location revision guards the change. Other active regions of the tenant are read for the occupancy check |
 | `regions_auditevent` | R/W | `location_change_requested`, `_approved`, `_rejected`, `_withdrawn`, each naming the request in `details.request_id`, and `_rebased` (binding replacement); each carries the region revision as it stands after the step. A `region_approved` row marks a plant as once approved |
 | `accounts_tenant`, `accounts_membership` | R | Tenant row locked by every request, withdrawal and decision; administrator membership read by the route policy and `authorize_workspace_admin` |
-| `connections_sitebinding` | R | Read for the first-setup check only; the old binding keeps its coordinates and stops matching `region_revision` |
+| `connections_sitebinding` | R | Read for the first-setup check only; old bindings and configurations keep their recorded location |
 
 ## Authorization
 
@@ -97,7 +97,7 @@ sequenceDiagram
 - Lock order is tenant row, region row, request row for request, withdrawal, approve and reject alike. `configure_binding` and `approve_region` lock only the region and so serialize with a review. A target is checked against other active regions and pending requests of the tenant at request time, and against active regions again at approval, after the status and revision checks.
 - When `configure_binding` replaces a binding it bumps `revision` and moves the pending request's `base_revision` along (`location_change_rebased`), so the request stays approvable and the customer's replay at the new revision returns it; a pending request therefore always matches its region. A decision on a page opened before that sees `region_revision_changed` with the setup-changed message.
 - Idempotency: an identical pending request (values, reason, revision) returns the existing row with 201; a repeated decision or withdrawal returns the stored row and the console says "already approved/rejected". A request moved at once (never-approved plant) is approved by its own administrator. Coordinates are rounded half-up to 6 decimals before storing and comparing; the decision note is trimmed and limited to 500 characters.
-- Approval always sets `pending`, including from `rejected` and `suspended`. Everything gated by `binding_is_current` (`src/pyracast/connections/currency.py`: status `approved`, the binding's `region_revision`, `approved_binding_id`, provider account enabled and authorized) stops: forecast dispatch (`forecasts/scheduler.py`), reminder dispatch (`binding_can_notify`) and EPIAS dispatch (`configuration_is_current`). Queued work is not cancelled: a forecast job turns `stale` (`binding_not_current`) at claim or instead of publishing, an EPIAS job turns `superseded` at claim, failure or publish, and a pending reminder delivery becomes `skipped` (`schedule_or_authority_changed`) when processed. `approve_region` accepts only bindings of the current revision, created by `configure_binding` with the new coordinates. A request has no expiry; it stays pending until an operator decides or the administrator withdraws it.
+- Approval always sets `pending`, including from `rejected` and `suspended`. The dispatcher can still publish an outstanding morning job while the plant is in review. Its worker closes it as `stale` (`region_changed`) when claimed. A provider forecast job turns `stale` (`binding_not_current`) at claim or publication. An EPİAŞ job turns `superseded` at claim, failure or publication. A delivery from the previous revision becomes `skipped` (`schedule_or_authority_changed`) at claim or the transmit marker. At reapproval a replacement provider site, if saved, must match the current revision and pass validation. The console warns that the plant will need approval again at its new location. A request stays pending until an operator decides or the administrator withdraws it.
 
 ## Tests
 

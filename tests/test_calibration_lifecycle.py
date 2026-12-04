@@ -50,7 +50,7 @@ def test_a_run_superseded_at_claim_records_its_reason(monkeypatch: pytest.Monkey
 @pytest.mark.parametrize(
     ("change", "reason"),
     [
-        ("configuration_is_current", "configuration_changed"),
+        ("provider_configuration_is_current", "configuration_changed"),
         ("binding", "binding_changed"),
         ("production_identity_current", "production_source_changed"),
         ("exclusions_changed", "outage_history_changed"),

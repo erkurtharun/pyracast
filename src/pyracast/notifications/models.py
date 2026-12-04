@@ -8,7 +8,6 @@ from django.utils.text import capfirst
 from django.utils.translation import gettext_lazy
 
 from pyracast.accounts.models import Language, Membership
-from pyracast.connections.models import SiteBinding
 from pyracast.db import TIME_ITEMS, choices_check, json_shape_check, lease_check
 from pyracast.forecasts.models import ForecastSnapshot
 from pyracast.plants.models import MethodIssue
@@ -251,7 +250,7 @@ class NotificationDelivery(models.Model):
     language = models.CharField(max_length=2, choices=Language, default=Language.EN)
     snapshot = models.ForeignKey(ForecastSnapshot, on_delete=models.PROTECT, null=True)
     method_issue = models.ForeignKey(MethodIssue, on_delete=models.PROTECT, null=True)
-    binding = models.ForeignKey(SiteBinding, on_delete=models.PROTECT)
+    region_revision = models.PositiveIntegerField(gettext_lazy("Location revision"))
     preparation_deadline = models.DateTimeField()
     # The rendered mail; the retention sweep clears it on ended deliveries, the columns below stay.
     prepared_message = models.JSONField(null=True)

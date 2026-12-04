@@ -23,8 +23,8 @@ from pyracast.notifications.operations import configure_reminders, invalid_recip
 from pyracast.notifications.scheduler import enqueue_due
 from pyracast.plants.approval import approve_region
 from pyracast.regions.models import Region
-from pyracast.regions.operations import configure_binding, submit_region
-from tests.support.domain import NOW, FakeAdapter, System
+from pyracast.regions.operations import submit_region
+from tests.support.domain import NOW, FakeAdapter, System, seed_binding
 from tests.support.notification_recipient_validation import recipient
 from tests.support.notifications import SLOT, candidates, configured, schedule_addresses, store
 
@@ -38,7 +38,7 @@ def another_tenant_schedule(system: System) -> ReminderSchedule:
     region = submit_region(
         user, tenant.pk, name="Healthy site", latitude=41, longitude=30, timezone="Europe/Istanbul"
     )
-    binding = configure_binding(
+    binding = seed_binding(
         system.admin,
         region.pk,
         provider_account_id=system.account.pk,

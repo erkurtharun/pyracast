@@ -25,9 +25,8 @@ from pyracast.plants.operations import create_plant
 from pyracast.plants.parameters import PlantParameters
 from pyracast.plants.sites import submit_site
 from pyracast.platform_admin import official_schedule_catalog
-from pyracast.regions.operations import configure_binding
 from tests.support.browser import Gateway, run_spec, seed_accounts
-from tests.support.domain import FakeAdapter, System
+from tests.support.domain import FakeAdapter, System, seed_binding
 
 pytestmark = pytest.mark.django_db(transaction=True, databases=["default", "auth_cache"])
 
@@ -58,7 +57,7 @@ def _verified_schedule(system: System, first: date, now: datetime) -> OfficialSc
         longitude=29,
         timezone=TIMEZONE.key,
     )
-    binding = configure_binding(
+    binding = seed_binding(
         system.admin,
         region.pk,
         provider_account_id=system.account.pk,

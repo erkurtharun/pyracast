@@ -363,6 +363,8 @@ def test_shared_account_protects_each_plants_morning_slot() -> None:
     )
     other.status = "approved"
     other.approved_binding = binding
+    other.approved_revision = binding.region_revision
+    other.approved_at = NOW
     other.save()
     CollectionJob.objects.create(
         binding=binding,
@@ -464,7 +466,11 @@ def test_inactive_collection_does_not_block_shared_account_history_budget(inacti
     if inactive != "stale_binding":
         region.status = "approved"
         region.approved_binding = inactive_binding
-        region.save(update_fields=("status", "approved_binding"))
+        region.approved_revision = inactive_binding.region_revision
+        region.approved_at = NIGHT + timedelta(hours=1)
+        region.save(
+            update_fields=("status", "approved_binding", "approved_revision", "approved_at")
+        )
     if inactive != "unbootstrapped_region":
         CollectionJob.objects.create(
             binding=inactive_binding,

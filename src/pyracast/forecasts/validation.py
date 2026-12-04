@@ -36,6 +36,7 @@ from pyracast.forecasts.timing import (
 )
 from pyracast.regions.audit import record_audit
 from pyracast.regions.models import AuditAction, Region, RegionStatus, active_region
+from pyracast.regions.review import SETUP_CHANGED
 
 logger = logging.getLogger(__name__)
 
@@ -61,7 +62,7 @@ def validate_binding(
         active_region("region__"), pk=binding_id
     )
     if credential_revision not in {None, binding.provider_account.credential_revision}:
-        raise ValidationError("Configuration changed during validation.")
+        raise ConflictError(ErrorCode.CONFLICT, SETUP_CHANGED)
     if binding.provider_account.provider == Provider.SOLCAST and (
         not binding.settings_verification_reference or binding.installation_date is None
     ):

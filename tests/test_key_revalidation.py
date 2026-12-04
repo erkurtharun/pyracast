@@ -61,7 +61,12 @@ def second_plant(system: System, name: str = "Second site", longitude: int = 30)
         validated_credential_revision=1,
         capacity_semantics_verified=True,
     )
-    Region.objects.filter(pk=region.pk).update(status="approved", approved_binding=binding)
+    Region.objects.filter(pk=region.pk).update(
+        status="approved",
+        approved_binding=binding,
+        approved_revision=binding.region_revision,
+        approved_at=NOW,
+    )
     return binding
 
 

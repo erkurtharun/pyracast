@@ -194,7 +194,7 @@ def delivery_at(
 ) -> NotificationDelivery:
     delivery = NotificationDelivery.objects.create(
         schedule=template.schedule,
-        binding=template.binding,
+        region_revision=template.region_revision,
         scheduled_for=scheduled_for,
         preparation_deadline=scheduled_for,
         available_at=scheduled_for,

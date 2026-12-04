@@ -8,6 +8,7 @@ from django.core.exceptions import ValidationError
 from django.db import connection, connections, transaction
 from django.db.models import Field, FloatField, Value
 from django.db.models.functions import Cast
+from django.utils import timezone
 
 from pyracast.errors import ConflictError
 from pyracast.forecasts.validation import validate_binding
@@ -57,11 +58,15 @@ def test_the_transition_table_holds_exactly_the_review_rules() -> None:
 
 @pytest.mark.parametrize(("source", "target"), list(itertools.product(S, S)))
 def test_a_review_status_moves_only_along_the_transition_table(
-    source: RegionStatus, target: RegionStatus
+    source: RegionStatus, target: RegionStatus, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
     system = make_system()
     Region.objects.filter(pk=system.region.pk).update(
-        status=source, approved_binding=system.binding if source in KEEP_BINDING else None
+        status=source,
+        approved_binding=system.binding if source in KEEP_BINDING else None,
+        approved_revision=1 if source in KEEP_BINDING else None,
+        approved_at=NOW if source in KEEP_BINDING else None,
     )
     region = Region.objects.get(pk=system.region.pk)
 
@@ -70,6 +75,9 @@ def test_a_review_status_moves_only_along_the_transition_table(
         region.refresh_from_db()
         assert region.status == target
         assert (region.approved_binding_id is not None) == (target in KEEP_BINDING)
+        assert (region.approved_revision, region.approved_at) == (
+            (1, NOW) if target in KEEP_BINDING else (None, None)
+        )
     else:
         with pytest.raises(ConflictError):
             set_review_status(region, target, binding=system.binding)
@@ -145,6 +153,8 @@ def test_a_repeated_approval_reports_that_nothing_changed() -> None:
     second = approve_region(system.admin, system.region.pk, system.binding.pk, NOW)
 
     assert (first.changed, second.changed) == (True, False)
+    assert first.job is not None
+    assert second.job is not None
     assert first.job.pk == second.job.pk
 
 

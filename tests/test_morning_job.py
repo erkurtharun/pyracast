@@ -617,8 +617,8 @@ def test_approval_after_the_reference_opens_the_first_job_the_next_morning(
     morning: Morning,
 ) -> None:
     morning_version(morning)
-    first = CollectionJob.objects.filter(binding=morning.system.binding, endpoint="forecasts")
-    first.update(scheduled_for=REFERENCE + MINUTE, available_at=REFERENCE + MINUTE)
+    morning.system.region.approved_at = REFERENCE + MINUTE
+    morning.system.region.save(update_fields=("approved_at",))
     old = pending_slot(morning.plant, REFERENCE)
     morning.cycle(REFERENCE + TICK)
     old.refresh_from_db()

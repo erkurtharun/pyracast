@@ -51,7 +51,7 @@ def test_historical_health_reasons_are_visible_and_link_to_the_matching_records(
     schedule = ReminderSchedule.objects.create(region=system.region, effective_from=NOW)
     delivery = NotificationDelivery.objects.create(
         schedule=schedule,
-        binding=system.binding,
+        region_revision=system.binding.region_revision,
         scheduled_for=NOW,
         preparation_deadline=NOW + PREPARATION_GRACE,
         available_at=NOW,
@@ -181,7 +181,7 @@ def test_metering_periods_publication_waits_and_email_content_are_distinct(
     schedule = ReminderSchedule.objects.create(region=system.region, effective_from=NOW)
     NotificationDelivery.objects.create(
         schedule=schedule,
-        binding=system.binding,
+        region_revision=system.binding.region_revision,
         scheduled_for=NOW,
         preparation_deadline=NOW + PREPARATION_GRACE,
         available_at=NOW,

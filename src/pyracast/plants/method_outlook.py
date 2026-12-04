@@ -76,7 +76,6 @@ def method_outlook(
         scenario = None
     result = deepcopy(stored)
     configuration = cast(PlantConfiguration, issue.configuration)
-    binding = configuration.binding
     if past:
         result["quality_flags"].append("archived_forecast")
     if configuration.pk != plant.current_configuration_id:
@@ -85,7 +84,7 @@ def method_outlook(
     outlook = {
         "plant_id": plant.pk,
         "date": target_date.isoformat(),
-        "timezone": binding.timezone,
+        "timezone": configuration.timezone,
         "as_of": (min(now, issue.cutoff_at) if past else now).astimezone(UTC).isoformat(),
         "configuration_id": configuration.pk,
         "freshness": "archived" if past else "stale" if stale else "fresh",
@@ -98,7 +97,7 @@ def method_outlook(
     }
     if steps is not None:
         daylight = daylight_window(
-            target_date, binding.timezone, binding.latitude, binding.longitude
+            target_date, configuration.timezone, configuration.latitude, configuration.longitude
         )
         power = MethodDayPower(steps, daylight)
         outlook["outage_scenario"] = incident_scenario(

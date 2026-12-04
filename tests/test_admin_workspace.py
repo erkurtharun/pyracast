@@ -147,13 +147,10 @@ def test_workspace_search_filters_pagination_and_safe_cross_company_summaries() 
     assert len(overview["review_plants"]) == 1
 
 
-def test_connection_validation_and_saved_data_are_independent_of_approval() -> None:
+def test_connection_validation_and_latest_forecast_are_independent_of_provider_collection() -> None:
     system = make_system(approved=True)
-    snapshot = recent_forecast(system)
-    assert (
-        summarize_plant(workspace_regions().get(pk=system.region.pk)).last_collected_at
-        == snapshot.collected_at
-    )
+    recent_forecast(system)
+    assert summarize_plant(workspace_regions().get(pk=system.region.pk)).latest_issue_at is None
     assert summarize_plant(workspace_regions().get(pk=system.region.pk)).connection == "Healthy"
     system.account.authentication_failed_revision = system.account.credential_revision
     system.account.save(update_fields=("authentication_failed_revision",))
@@ -207,9 +204,9 @@ def test_connection_validation_and_saved_data_are_independent_of_approval() -> N
         tenant=system.tenant, name="Empty", latitude=1, longitude=1, timezone="UTC"
     )
     summary = summarize_plant(workspace_regions().get(pk=empty.pk))
-    assert summary.connection == "Not configured"
+    assert summary.connection == ""
     assert summary.plant_name == "Empty"
-    assert summary.last_collected_at is None
+    assert summary.latest_issue_at is None
 
 
 def test_workspace_gets_render_without_provider_or_mail_io(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -393,7 +390,7 @@ def test_operations_show_safe_recent_records_and_recorded_dispatch_health() -> N
     )
     delivery = NotificationDelivery.objects.create(
         schedule=schedule,
-        binding=system.binding,
+        region_revision=system.binding.region_revision,
         scheduled_for=now,
         preparation_deadline=now + PREPARATION_GRACE,
         available_at=now,
@@ -445,7 +442,7 @@ def test_recent_work_uses_the_plant_name_with_a_location_fallback() -> None:
     )
     NotificationDelivery.objects.create(
         schedule=schedule,
-        binding=system.binding,
+        region_revision=system.binding.region_revision,
         scheduled_for=now,
         preparation_deadline=now + PREPARATION_GRACE,
         available_at=now,

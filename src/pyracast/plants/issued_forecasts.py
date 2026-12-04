@@ -9,7 +9,6 @@ from django.db.models import F, OuterRef, Q, QuerySet, Subquery, Value
 from django.db.models.fields.json import KeyTransform
 from django.db.models.functions import Coalesce
 
-from pyracast.connections.models import SiteBinding
 from pyracast.forecasts.faults import DamagedStoredDataError, decoding, log_fault
 from pyracast.forecasts.selection import ForecastOption, day_total, is_day_ahead
 from pyracast.plants.forecast_archive import forecast_cutoff
@@ -57,7 +56,27 @@ def _eligible_issues(plant_id: int, known_by: datetime) -> QuerySet[MethodIssue]
         status=MethodIssueStatus.ISSUED,
         mode="paid",
         issued_at__lte=known_by,
-    ).select_related("configuration__binding")
+    ).select_related("configuration")
+
+
+def issue_at_current_location() -> Q:
+    return Q(
+        configuration__latitude=F("plant__region__latitude"),
+        configuration__longitude=F("plant__region__longitude"),
+        configuration__timezone=F("plant__region__timezone"),
+    )
+
+
+def latest_current_issue_at(region_id: OuterRef) -> Subquery:
+    issues = MethodIssue.objects.filter(
+        issue_at_current_location(),
+        plant__region_id=region_id,
+        version=ForecastSeries.OPEN_BLEND_V2,
+        origin=MethodIssueOrigin.LIVE,
+        status=MethodIssueStatus.ISSUED,
+        mode="paid",
+    ).order_by("-issued_at", "-pk")
+    return Subquery(issues.values("issued_at")[:1])
 
 
 def issued_days(
@@ -65,16 +84,13 @@ def issued_days(
     first: date,
     last: date,
     *,
-    binding: SiteBinding,
     known_by: datetime,
     slot_until: datetime | None = None,
 ) -> dict[date, Issued]:
     issues = _eligible_issues(plant_id, known_by).filter(
+        issue_at_current_location(),
         version=ForecastSeries.OPEN_BLEND_V2,
         target_date__range=(first, last),
-        configuration__binding__latitude=binding.latitude,
-        configuration__binding__longitude=binding.longitude,
-        configuration__binding__timezone=binding.timezone,
     )
     if slot_until is not None:
         issues = issues.filter(slot_at__lte=slot_until)
@@ -89,7 +105,8 @@ def issue_options(
     issues = (
         _eligible_issues(plant_id, known_by)
         .filter(
-            Q(target_date__gte=today) | Q(issued_at__lt=F("cutoff_at")),
+            (Q(target_date__gte=today) & issue_at_current_location())
+            | Q(target_date__lt=today, issued_at__lt=F("cutoff_at")),
             version=ForecastSeries.OPEN_BLEND_V2,
             target_date__in=target_dates,
         )
@@ -97,9 +114,9 @@ def issue_options(
             "target_date",
             "slot_at",
             "issued_at",
-            "configuration__binding__timezone",
-            "configuration__binding__latitude",
-            "configuration__binding__longitude",
+            "configuration__timezone",
+            "configuration__latitude",
+            "configuration__longitude",
         )
         .annotate(
             daylight=KeyTransform("daylight", hourly),
@@ -117,10 +134,10 @@ def issue_options(
         except DamagedStoredDataError as damage:
             log_fault("plant", plant_id, day, "options", damage)
             continue
-        binding = cast(PlantConfiguration, issue.configuration).binding
-        key = (binding.pk, day)
+        configuration = cast(PlantConfiguration, issue.configuration)
+        key = (configuration.pk, day)
         if key not in cutoffs:
-            cutoffs[key] = forecast_cutoff(day - timedelta(days=1), binding)
+            cutoffs[key] = forecast_cutoff(day - timedelta(days=1), configuration)
         by_day[day].append(
             ForecastOption(
                 issue.pk,
@@ -153,9 +170,7 @@ def _check_summary(summary: Mapping[str, object]) -> None:
 
 def issues_by_id(plant_id: int, ids: Collection[int]) -> dict[int, MethodIssue]:
     return (
-        MethodIssue.objects.filter(plant_id=plant_id)
-        .select_related("configuration__binding")
-        .in_bulk(ids)
+        MethodIssue.objects.filter(plant_id=plant_id).select_related("configuration").in_bulk(ids)
     )
 
 

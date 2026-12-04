@@ -420,7 +420,7 @@ def test_a_location_correction_returns_the_plant_to_review_with_both_audit_event
     ) >= {AuditAction.LOCATION_CHANGE_REQUESTED, AuditAction.LOCATION_CHANGE_APPROVED}
     assert PlantConfiguration.objects.get(plant=plant).revision == 1
     html = client.get(response["Location"]).content.decode()
-    assert "The plant is back in review with its corrected location." in html
+    assert "Location saved. Plant in review." in html
 
     edited = client.post(
         url,
@@ -629,10 +629,7 @@ def test_a_details_page_opened_before_an_approval_cannot_save_onto_the_approved_
     assert (configuration.revision, configuration.dc_capacity_mw) == (1, 130)
 
 
-BLOCKED_FOR_OPERATOR = (
-    "Technical details cannot change while the plant is suspended or its data connection is "
-    "not current. Approve the plant again or validate its connection first."
-)
+BLOCKED_FOR_OPERATOR = "Approve the suspended plant again before changing its technical details."
 
 
 def test_a_blocked_details_save_tells_the_operator_what_to_do_and_saves_nothing() -> None:

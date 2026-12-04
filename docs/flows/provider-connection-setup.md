@@ -1,6 +1,6 @@
 # Configure and validate a plant's provider account and site binding
 
-A platform administrator opens a plant's review page in the `/admin/` console, saves a Solcast account (an existing one, or a new one with a write-only encrypted key) plus a site binding for the region's current revision, then presses Validate, which spends one counted Solcast request. Success marks the binding validated for the account's current key revision, which unlocks approval (the separate `plant-approval` flow); changing an existing binding instead opens a new pending region revision and removes approval, while saving the same values keeps the binding and approval.
+A plant with a provider site at any revision exposes provider setup on its review page in the `/admin/` console. The platform administrator can save a Solcast account (an existing one, or a new one with a write-only encrypted key) plus a site binding for the region's current revision. Validate appears when the current revision has a site. It spends one counted Solcast request and records validation for the account's current key revision, which unlocks approval (the separate `plant-approval` flow). Plants with no provider history go directly through plant approval.
 
 ## Entry points
 
@@ -35,10 +35,12 @@ sequenceDiagram
         F->>DB: "enabled Solcast ProviderAccount FOR UPDATE, check key revision"
     end
     F->>O: "configure_binding"
-    alt latest binding of this revision has the same setup columns
+    alt plant has never had a site
+        O-->>F: "setup changed, rollback"
+    else latest binding of this revision has the same setup columns
         O-->>F: "existing SiteBinding, nothing written"
     else changed setup
-        O->>DB: "if a binding exists for this revision: revision+1, pending, approved_binding NULL, rebase pending location request"
+        O->>DB: "if this revision has a binding or was approved: revision+1, pending, clear approval, rebase pending location request"
         O->>DB: "insert SiteBinding, audit binding_configured"
     end
     alt stale field, duplicate account or rule violation
@@ -73,7 +75,7 @@ sequenceDiagram
 
 | Table | R/W | What |
 | --- | --- | --- |
-| `regions_region` | R/W | Locked `FOR UPDATE` by configure and by both validation transactions; a changed reconfigure bumps `revision`, sets `status = pending`, clears `approved_binding` |
+| `regions_region` | R/W | Locked `FOR UPDATE` by configure and by both validation transactions. A changed setup on a bound or approved revision bumps `revision`, sets `status = pending` and clears the approval fields. |
 | `connections_sitebinding` | R/W | One insert per changed configure, pinned to `region_revision` and copying region coordinates and timezone; validation writes `validated_at`, `validated_credential_revision`, `health` |
 | `connections_provideraccount` | R/W | Insert for a new account (canonical identity, Fernet `encrypted_api_key`, keyed `api_key_fingerprint`, `daily_quota`, `authorized_by/at`); locked for selection and reservation; 401 sets `authentication_failed_revision`, 402 and 429 set `request_blocked_until` |
 | `forecasts_requestattempt` | R/W | Daily count per account and UTC day; one row per validation (`purpose = validation`) or script run (`inspect_settings`, `inspect_forecast`); `outcome` uncertain, succeeded or failed, with `http_status` on failure |
@@ -98,7 +100,8 @@ sequenceDiagram
 | POST without a recent authenticator confirmation | 403 confirmation page, nothing stored; a typed key is entered again |
 | Form field errors (new account without identity, key, reference or quota; quota outside 1..10; account not selectable; attestation unchecked; hidden fields missing) | 400, field errors, key never re-rendered |
 | Configure: stale revision, binding id or key revision; duplicate new identity; invalid key format; a key another account already holds ("This API key is already stored on the account ..."); `configure_binding` rule (for example capacity 0) | 400 with the operation's own reason; the whole transaction rolls back. A region or account that vanished shows "The setup could not be applied..." |
-| Validate: stale revision, binding id or key revision; unknown `action`; binding without attestation | 400 "The setup could not be applied..." and no attempt row; missing hidden fields name "Reload this page" |
+| Configure or validate: stale plant revision, binding or credential revision | 400 with the reason and a "Reload plant" link for a changed setup. No provider request is made. |
+| Validate: no site, unknown `action` or binding without attestation | 400 "The setup could not be applied..." and no attempt row. A missing required hidden field has its own reload link. |
 | Validate: page opened before the last validation | 400 "validated after this page opened", no provider request |
 | Validate: unanswered validation of the same binding younger than one minute | 400 "being validated now", no second request |
 | Validate: account blocked for its current key revision after a 401 | 400 "Update the private API key before validating this connection again." No attempt row |
@@ -115,7 +118,7 @@ sequenceDiagram
 
 - Lock order is Region, then ProviderAccount, then the latest CollectionJob: configure (existing account only; a new account is inserted), validation (reservation under the region lock, then the commit), approval. A reservation for collection locks only ProviderAccount. `lock_timeout=5s` comes from the connection options in `settings.py`.
 - Optimistic concurrency: configure carries `expected_revision`, `expected_binding_id` and `existing_account` as `id:credential_revision`; validate carries `binding_id`, `expected_revision`, `credential_revision` and `expected_validated_at`. A double submit of the first setup fails the binding check instead of creating revision 2.
-- The first binding of a revision does not change the region. A save whose setup columns (account, site, capacities, basis, attestation, angles, losses, installation date, reference, coordinates and timezone) equal the latest binding of the revision returns that binding without writing a binding, revision or audit event; the console says "Nothing changed.". Any other later save creates revision N+1, returns the region to pending, drops approval at once and moves a pending location request to the new revision (`location_change_rebased`); an approved plant stops collecting (`binding_is_current` fails) until it is validated and approved again.
+- A region with a site history can save a replacement for its new pending location revision. On an approved revision or one with a current binding, a changed setup creates revision N+1, returns the region to pending, clears approval and moves a pending location request to the new revision (`location_change_rebased`). Matching setup columns (account, site, capacities, basis, attestation, angles, losses, installation date, reference, coordinates and timezone) keep the existing binding, revision and approval. The console says "Nothing changed.".
 - Validation only proves access: `SolcastProvider.validate` fetches the forecast window and discards it. Site correctness rests on operator attestation (`settings_verification_reference`, installation date, `capacity_semantics_verified` for a horizontal reference); the attestation, the resource ID and the stored key are checked again before any quota is spent.
 - Quota: one `RequestAttempt` per request, counted per account and UTC day against `daily_quota` (1..10, shared by every plant on the account). The reservation commits before HTTP; no transaction is open during the call (5 s connect, 20 s read, 30 s for the whole body, no redirects). The attempt is `succeeded` once the provider answered, even when the commit then refuses a changed setup. Validating an approved plant keeps the forecast reserve (`keep_forecast_reserve`, see `provider-quota-and-backoff`); a pending plant's validation does not.
 - 401 blocks the account for the current `credential_revision` until the key is replaced; 429 extends `request_blocked_until` (provider `Retry-After`, else 900 s, plus jitter), 402 until the next UTC day; other failures only set binding `health = error` (and only when `refuses_binding`), which nothing but a later successful validation resets.

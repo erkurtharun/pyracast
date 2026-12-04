@@ -172,7 +172,7 @@ class NotificationDeliveryAdmin(ReadOnlyAdmin):
         "status",
         "available_at",
         "attempts",
-        "binding",
+        "region_revision",
         "snapshot",
         "preparation_deadline",
         "transmit_started_at",

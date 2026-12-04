@@ -34,7 +34,7 @@ sequenceDiagram
 
 | Tables | Use |
 | --- | --- |
-| `accounts_membership`, `regions_region`, `plants_plant`, `plants_plantconfiguration`, `connections_sitebinding` | Authorize and identify the plant, its zone and its issued configuration. |
+| `accounts_membership`, `regions_region`, `plants_plant`, `plants_plantconfiguration` | Authorize and identify the plant, its zone and its issued configuration. |
 | `plants_methodissue` | Select eligible updates, chosen payloads and the latest eligible estimate. |
 | `incidents_plantincident`, `incidents_incidentrevision` | Find applicable revisions for current forecasts and production. |
 | `plants_productionobservation`, `metering_epiassnapshot` | Read measured figures for past-day selection and the saved production window. |
@@ -42,6 +42,7 @@ sequenceDiagram
 ## Rules and invariants
 
 - For every plant and requested date, `plants.issue_choice.chosen_days` reads eligible options from `plants_methodissue` through `issue_options` and loads the selected issues in one batch. Options are live paid issues of the active forecast method, issued by the read time.
+- For today and later days, the issued configuration's latitude, longitude and time zone must match the plant's current location. Past-day figures retain the location recorded in their issued configuration.
 - A past day's offered updates are live issues made strictly before the day's cutoff. Automatic chooses the day-ahead issue closest to measured production, then falls back to the latest day-ahead issue or newest offered update. Best forecast compares every offered issue. Today and later use the newest slot. Issues are ordered by slot, issue time and ID, newest first. A manual read chooses an offered ID for the day. The options carry `forecast_id`, `fetched_at` and `slot_at`. The selection names the mode, rule and shown ID. An update-time label comes from the selected issue. The API returns `closest_to_production` when at least two eligible totals compete against measured production, including zero. A single usable total can decide the choice with rule `latest`. The screen presents the selected forecast's data time.
 - A result and its issue are delivered together. `issue` gives `slot_at` and `issued_at`. The result gives the time bounds, resolution, operating limit, energy and coverage summaries, quality flags, daylight, intervals and the declared plant configuration. Each interval contains its time bounds, mean power, energy, coverage and flags. A daylight input coverage figure is null when the issued result has no separate input coverage figure.
 - The past read uses the issue's frozen outage scenario. Today and later calculate any current outage scenario from the issue steps and reported limits available to the plant. The serializer projects the public result fields in both figures after the calculation. A scenario gives its evaluation time, status, incident revision IDs, incidents and result.

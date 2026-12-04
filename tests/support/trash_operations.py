@@ -86,12 +86,15 @@ def sibling(system: System) -> tuple[Region, SiteBinding]:
     binding = SiteBinding.objects.get(pk=system.binding.pk)
     binding.pk = None
     binding.region = region
+    binding.region_revision = region.revision
     binding.latitude = region.latitude
     binding.longitude = region.longitude
     binding.timezone = region.timezone
     binding.save()
     region.status = RegionStatus.APPROVED
     region.approved_binding = binding
+    region.approved_revision = region.revision
+    region.approved_at = NOW
     region.save()
     return region, binding
 

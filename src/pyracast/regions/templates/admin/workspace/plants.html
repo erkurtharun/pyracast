@@ -40,7 +40,7 @@
               {% if health_filter %}<th scope="col">{% translate "Why listed" %}</th>{% endif %}
               <th scope="col">{% translate "Review" context "review status" %}</th>
               <th scope="col">{% translate "Connection" %}</th>
-              <th scope="col">{% translate "Last provider forecast" %}</th>
+              <th scope="col">{% translate "Latest forecast" %}</th>
               <th scope="col">{% translate "Location" %}</th>
               <th scope="col"><span class="visually-hidden">{% translate "Open" %}</span></th>
             </tr>
@@ -69,12 +69,12 @@
                     <span class="row-meta">{% translate "Revision" %} {{ plant.revision }}</span>
                   </span>
                 </td>
-                <td data-label="{% translate "Connection" %}"><span class="badge badge--{{ plant.connection|slugify }}">{% translate plant.connection %}</span></td>
-                <td data-label="{% translate "Last provider forecast" %}">
-                  {% if plant.last_collected_at %}
-                    <time datetime="{{ plant.last_collected_at|date:'c' }}">{{ plant.last_collected_at|date:"j M Y, H:i T" }}</time>
+                {% if plant.connection %}<td data-label="{% translate "Connection" %}"><span class="badge badge--{{ plant.connection|slugify }}">{% translate plant.connection %}</span></td>{% else %}<td class="cell-empty"></td>{% endif %}
+                <td data-label="{% translate "Latest forecast" %}">
+                  {% if plant.latest_issue_at %}
+                    <time datetime="{{ plant.latest_issue_at|date:'c' }}">{{ plant.latest_issue_at|date:"j M Y, H:i T" }}</time>
                   {% else %}
-                    <span class="muted">{% translate "None saved yet" %}</span>
+                    <span class="muted">{% translate "No forecast yet." %}</span>
                   {% endif %}
                 </td>
                 <td data-label="{% translate "Location" %}">

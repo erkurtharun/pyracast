@@ -57,7 +57,9 @@ def another_region(
     )
     region.status = "approved"
     region.approved_binding = binding
-    region.save(update_fields=["status", "approved_binding"])
+    region.approved_revision = region.revision
+    region.approved_at = NOW
+    region.save(update_fields=["status", "approved_binding", "approved_revision", "approved_at"])
     return region, binding
 
 
@@ -141,7 +143,7 @@ def delivery(
     )
     return NotificationDelivery.objects.create(
         schedule=ReminderSchedule.objects.create(region=region, effective_from=NOW),
-        binding=SiteBinding.objects.get(region=schedule.region),
+        region_revision=region.revision,
         scheduled_for=scheduled,
         preparation_deadline=scheduled + PREPARATION_GRACE,
         available_at=available,

@@ -160,7 +160,7 @@ def incident_scenario(
     )
     if method_day is None:
         configuration = configurations.select_related("binding").get()
-        start, end = local_day_bounds(target_date, configuration.binding.timezone)
+        start, end = local_day_bounds(target_date, configuration.timezone)
         if evidence_changed is None and outlook["calibration_id"] is not None:
             calibration = CalibrationRun.objects.select_related("binding").get(
                 pk=outlook["calibration_id"], configuration=configuration

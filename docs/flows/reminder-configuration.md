@@ -12,7 +12,7 @@ Any workspace member opens a plant's Settings, "Forecast email" tab, and reads t
 
 The first read offers 09:00 with email off and leaves the database untouched. The dispatcher reads saved schedules only. A saved empty send-time list stays empty.
 
-The settings and preview answers include the nullable `morning_update` clock. At most two additional reads check the binding's original approval job and whether the plant has enrolled by the time of the answer. For a qualified and enrolled plant in Istanbul the clock is 08:40, including its first scheduled morning. Other plants get null.
+The settings and preview answers include the nullable `morning_update` clock. The region's approval moment and the plant's enrollment determine the clock. For a qualified and enrolled plant in Istanbul the clock is 08:40, including its first scheduled morning. Other plants get null.
 
 In an enabled email schedule a complete time earlier than the morning clock shows "Sends the forecast made yesterday". The editor updates the hint as the time changes and uses it as the input's accessible description. Members read the same hint below each applicable saved time. An off schedule or a null clock hides the hint. The editor offers another row while the schedule has fewer than ten.
 
@@ -38,7 +38,7 @@ sequenceDiagram
         V-->>U: "403 or 404"
     else "row found, or unsaved default: off at 09:00 in the request language"
         V->>D: "payload reads: limit, people once, choices, state, 20 deliveries"
-        V->>D: "_morning_update reads the approval job (forecasts_collectionjob) and enrollment (plants_plant and plants_plantmethodfacts)"
+        V->>D: "_morning_update uses region approval and reads plant enrollment"
         V-->>U: "200 payload, addresses and placements only for administrators"
     end
     A->>U: "Save"
@@ -85,9 +85,7 @@ sequenceDiagram
 | `notifications_notificationsettings` | R/W | Singleton limit row: read `FOR SHARE` and created if missing on PUT and preview, plain read for every payload |
 | `accounts_tenant`, `accounts_membership` | R | Tenant `FOR UPDATE` in `tenant_membership`; role checks; every membership of the workspace with its activity and administrator flag, in one statement (`recipients.workspaces`): GET reads it once in its snapshot; a PUT or a preview reads it at most once in `configure_reminders` (entries, ties, limit, disclosure check, audit counts), and up to once more while the answer is built (`overview.reminder_overview`, read only when the save goes on to build it) |
 | `auth_user`, `account_emailaddress` | R | Active flag, primary email, verified addresses, in that same statement |
-| `regions_region` | R | `FOR UPDATE` on PUT and preview; timezone, status, `approved_binding` |
-| `connections_sitebinding` | R | Approved binding and the region revision it names (`regions.models.approved_at_current_revision`) |
-| `forecasts_collectionjob` | R | `_morning_update` checks the current binding's approval forecast job. |
+| `regions_region` | R | `FOR UPDATE` on PUT and preview; time zone, status, `approved_revision` and `approved_at` |
 | `plants_plant`, `plants_plantmethodfacts` | R | `_morning_update` checks enrollment from method facts recorded by the time of the answer. |
 | `notifications_notificationdelivery`, `notifications_deliveryrecipient`, `plants_methodissue` | R | Newest 20 deliveries, the update time of tomorrow's issue, addresses and each address's role |
 | `regions_auditevent` | W | `reminder_schedule_updated` with `schedule_revision`, `visible_recipients` and `visible_outside` for every real change |
@@ -113,7 +111,7 @@ sequenceDiagram
 | Visible result whose `disclosure` is missing or differs from the digest of what is about to be saved | 409 `reminder_disclosure_changed` ("The recipients changed in the meantime. Check them and save again."), nothing written |
 | Two recipients with one key; enabled with no address and no workspace inclusion | 400 `duplicate_recipients`; `recipient_required` (field `recipients`) |
 | Duplicate times, enabled without times or more than ten times at the application boundary | 400 `duplicate_reminder_times`; `reminder_time_required`; `too_many_reminder_times` (field `times`) |
-| Switching reminders on without an approved current binding | 400 `plant_not_approved` (field `enabled`) |
+| Switching reminders on before approval at the current location | 400 `plant_not_approved` (field `enabled`) |
 | Effective recipient count above the limit, unless it shrinks or an unchanged disabled save | 400 `recipient_limit_exceeded` (field `recipients`) |
 | Row lock not granted within 5 s (`lock_timeout`) | 503 `busy`, `Retry-After: 1`; the UI does not retry |
 | GET fails in the UI | The reader's one failure line with Try again replaces the panel |

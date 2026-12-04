@@ -15,7 +15,13 @@ from pyracast.forecasts.models import CollectionJob
 from pyracast.metering.models import EpiasCollectionJob
 from pyracast.method_forecasts.models import MethodSlotJob, SlotStatus
 from pyracast.method_forecasts.runtime import deliver_method_issue
-from pyracast.plants.approval import decide_review
+from pyracast.method_forecasts.scheduler import _pending
+from pyracast.notifications.jobs import process_notification
+from pyracast.notifications.models import NotificationDelivery
+from pyracast.notifications.operations import configure_reminders
+from pyracast.notifications.preparation import prepare_delivery
+from pyracast.notifications.scheduler import enqueue_due
+from pyracast.plants.approval import approve_region, decide_review
 from pyracast.plants.operations import plant_edit_block, revise_plant
 from pyracast.plants.parameters import PlantParameters
 from pyracast.regions.models import AuditAction, AuditEvent, Region, RegionStatus
@@ -30,6 +36,7 @@ from tests.support.ob4 import (
     site_free_approval,
 )
 from tests.support.ob4 import site_free as site_free
+from tests.support.plant_operations import make_plant
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -43,12 +50,21 @@ def test_approval_saves_the_submitted_plant_and_sends_one_notice(site_free: Site
 
     assert response.redirect_chain == [(url, 302)], response.context["action_form"].errors
     assert [str(message) for message in response.context["messages"]] == ["Plant approved."]
-    assert Region.objects.values_list(
-        "status", "approved_revision", "approved_at", "approved_binding_id"
-    ).get(pk=region.pk) == (RegionStatus.APPROVED, 1, APPROVED_AT, None)
-    assert site_free.plant.configurations.values_list(
-        "revision", "region_revision", "latitude", "longitude", "timezone", "binding_id"
-    ).get() == (1, 1, 39, 35, "Europe/Istanbul", None)
+    region.refresh_from_db()
+    assert (region.status, region.approved_revision, region.approved_at) == (
+        RegionStatus.APPROVED,
+        1,
+        APPROVED_AT,
+    )
+    assert region.approved_binding_id is None
+    configuration = site_free.plant.configurations.get()
+    assert (configuration.revision, configuration.region_revision) == (1, 1)
+    assert (configuration.latitude, configuration.longitude, configuration.timezone) == (
+        39,
+        35,
+        "Europe/Istanbul",
+    )
+    assert configuration.binding_id is None
     events = AuditEvent.objects.filter(region=region, action=AuditAction.REGION_APPROVED)
     mail = OutboundMail.objects.filter(kind=OutboundMailKind.PLANT_APPROVED)
     assert events.get().details == {"binding_id": None}
@@ -106,6 +122,21 @@ def test_reapproval_keeps_its_time_until_the_location_changes(
     assert approvals.get() == (1, APPROVED_AT)
 
     job = MethodSlotJob.objects.create(plant=site_free.plant, slot_at=MORNING, available_at=MORNING)
+    configure_reminders(
+        site_free.member,
+        site_free.tenant.pk,
+        region.pk,
+        language="en",
+        enabled=True,
+        recipients=["forecast@example.com"],
+        times=["09:00"],
+        now=APPROVED_AT,
+    )
+    reminder = MORNING.replace(hour=6, minute=0)
+    (delivery_id,) = enqueue_due(reminder)
+    delivery = NotificationDelivery.objects.get(pk=delivery_id)
+    assert prepare_delivery(delivery, reminder + timedelta(minutes=15))
+
     moved_at = MORNING.replace(hour=8, minute=0)
     monkeypatch.setattr(timezone, "now", lambda: moved_at)
     correct_location(
@@ -124,13 +155,20 @@ def test_reapproval_keeps_its_time_until_the_location_changes(
         None,
         (None, None),
     )
+    assert job.pk in _pending(moved_at)
+    deliver_method_issue(job.pk)
+    job.refresh_from_db()
+    assert (job.status, job.last_error) == (SlotStatus.STALE, "region_changed")
+    assert not process_notification(delivery_id, moved_at)
+    delivery.refresh_from_db()
+    assert delivery.region_revision == 1
+    assert (delivery.status, delivery.last_error) == ("skipped", "schedule_or_authority_changed")
+    assert delivery.transmit_started_at is None
+
     next_approval = moved_at + timedelta(hours=1)
     monkeypatch.setattr(timezone, "now", lambda: next_approval)
     assert approve_without_site(site_free).status_code == 302
     assert approvals.get() == (2, next_approval)
-    deliver_method_issue(job.pk)
-    job.refresh_from_db()
-    assert (job.status, job.last_error) == (SlotStatus.STALE, "region_changed")
 
 
 def test_a_plant_cannot_gain_its_first_provider_site(site_free: SiteFree) -> None:
@@ -156,6 +194,44 @@ def test_a_plant_cannot_gain_its_first_provider_site(site_free: SiteFree) -> Non
     ).exists()
 
 
+def test_a_replacement_site_reopens_a_plant_approved_after_a_move(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, plant = make_plant(monkeypatch)
+    region = system.region
+    correct_location(
+        system.admin,
+        region.pk,
+        expected_revision=region.revision,
+        latitude=41,
+        longitude=29,
+        timezone=region.timezone,
+    )
+    approval = approve_region(system.admin, region.pk, None, timezone.now())
+    assert approval.changed
+    assert approval.job is None
+
+    replacement = configure_binding(
+        system.admin,
+        region.pk,
+        provider_account_id=system.account.pk,
+        site_id="replacement",
+        capacity_kw=1,
+        capacity_semantics_verified=True,
+    )
+
+    region.refresh_from_db()
+    assert (region.status, region.revision, replacement.region_revision) == (
+        RegionStatus.PENDING,
+        3,
+        3,
+    )
+    assert region.approved_at is None
+    assert region.approved_revision is None
+    assert region.approved_binding_id is None
+    assert plant.configurations.get(revision=2).binding_id is None
+
+
 def test_the_api_schema_has_no_provider_edit_block() -> None:
     schema = Path("web/openapi.json").read_text(encoding="utf-8")
     assert "connection_unavailable" not in schema
@@ -176,9 +252,15 @@ def test_approved_plant_can_save_technical_details_and_connect_metering(
         site_free.plant.pk,
         PlantParameters(name=site_free.plant.name, dc_capacity_mw=110, export_limit_mw=76),
     )
-    assert plant.configurations.values_list(
-        "region_revision", "latitude", "longitude", "timezone", "binding_id", "dc_capacity_mw"
-    ).get(revision=2) == (1, 39, 35, "Europe/Istanbul", None, 110)
+    configuration = plant.configurations.get(revision=2)
+    assert (
+        configuration.region_revision,
+        configuration.latitude,
+        configuration.longitude,
+        configuration.timezone,
+        configuration.dc_capacity_mw,
+    ) == (1, 39, 35, "Europe/Istanbul", 110)
+    assert configuration.binding_id is None
 
     metering = FixtureClient()
     connection = connect(plant, site_free.operator, metering)

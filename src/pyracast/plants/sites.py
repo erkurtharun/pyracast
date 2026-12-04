@@ -40,11 +40,7 @@ class Site:
 
 
 def site_queryset(tenant_id: int) -> QuerySet[Region]:
-    return (
-        with_review_outcome(Region.objects.active().filter(tenant_id=tenant_id))
-        .select_related("approved_binding__provider_account")
-        .order_by("id")
-    )
+    return with_review_outcome(Region.objects.active().filter(tenant_id=tenant_id)).order_by("id")
 
 
 def sites(regions: Sequence[Region]) -> list[Site]:

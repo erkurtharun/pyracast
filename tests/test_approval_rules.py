@@ -26,7 +26,7 @@ from tests.support.plant_operations import make_plant
 pytestmark = pytest.mark.django_db(transaction=True)
 
 REASON = "The declared capacity does not match the grid licence."
-APPROVED = "Plant approved. The first saved forecast is being prepared."
+APPROVED = "Plant approved."
 ALREADY_APPROVED = "This plant is already approved."
 DECLARATION_CHANGED = (
     "The declared plant details changed after this page opened. "
@@ -288,6 +288,7 @@ def activated(plant: Plant) -> tuple[int, int, float]:
     plant.refresh_from_db()
     configuration = plant.current_configuration
     assert configuration is not None
+    assert configuration.binding_id is not None
     return configuration.binding_id, configuration.revision, configuration.dc_capacity_mw
 
 

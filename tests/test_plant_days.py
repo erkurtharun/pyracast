@@ -323,7 +323,7 @@ def test_a_daylight_saving_day_has_one_row_per_local_hour(
     SiteBinding.objects.filter(pk=system.binding.pk).update(timezone="Europe/Berlin")
     system.binding.timezone = "Europe/Berlin"
     PlantConfiguration.objects.filter(plant=plant).update(
-        created_at=datetime(2025, 6, 1, tzinfo=UTC)
+        created_at=datetime(2025, 6, 1, tzinfo=UTC), timezone="Europe/Berlin"
     )
     plant.refresh_from_db()
     start, end = local_day_bounds(day, "Europe/Berlin")
@@ -808,6 +808,7 @@ def test_a_26_hour_day_answers_all_52_half_hourly_rows_of_its_native_read(
     Region.objects.filter(pk=system.region.pk).update(timezone=zone)
     SiteBinding.objects.filter(pk=system.binding.pk).update(timezone=zone)
     system.binding.timezone = zone
+    PlantConfiguration.objects.filter(plant=plant).update(timezone=zone)
     start, end = local_day_bounds(day, zone)
     assert end - start == timedelta(hours=26)
     monkeypatch.setattr(timezone, "now", lambda: end + timedelta(hours=12))

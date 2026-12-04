@@ -10,6 +10,7 @@ def tracking_modeled(configuration: PlantConfiguration) -> bool:
     binding = configuration.binding
     return (
         configuration.mounting_type == "tracking"
+        and binding is not None
         and binding.dc_capacity_kw is not None
         and binding.dc_capacity_kw > 0
         and 0 <= binding.losses_percent < 100
@@ -54,6 +55,8 @@ def reference_power_mw(
     if model_version != MODEL_VERSION and model_version not in tracking.MODELS:
         raise ValueError("Unknown transfer model")
     binding = configuration.binding
+    if binding is None:
+        raise ValueError("Missing reference site")
     power_mw = power_kw / binding.capacity_kw * configuration.dc_capacity_mw
     if (
         model_version == MODEL_VERSION
@@ -63,5 +66,5 @@ def reference_power_mw(
         return power_mw
     loss_free = power_kw / binding.dc_capacity_kw / (1 - binding.losses_percent / 100)
     return power_mw * tracking.interval_gain(
-        start, end, loss_free, binding.latitude, binding.longitude, model=model_version
+        start, end, loss_free, configuration.latitude, configuration.longitude, model=model_version
     )

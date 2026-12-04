@@ -111,7 +111,7 @@ def latest_measurement_day(
     *,
     policy: str = MEASUREMENT_POLICY,
 ) -> date | None:
-    zone = ZoneInfo(configuration.binding.timezone)
+    zone = ZoneInfo(configuration.timezone)
     last_manual = (
         observation_heads(cutoff=cutoff, observation_id_cutoff=observation_id_cutoff)
         .filter(
@@ -148,7 +148,7 @@ def latest_measurement_day(
         while day >= first_day:
             if manual_day is not None and day <= manual_day:
                 return manual_day
-            start, end = local_day_bounds(day, configuration.binding.timezone)
+            start, end = local_day_bounds(day, configuration.timezone)
             if day not in seen and end <= completed_before:
                 rows, _ = select_measurements(
                     configuration,
@@ -480,7 +480,7 @@ def selection_fingerprint(
     *,
     policy: str = MEASUREMENT_POLICY,
 ) -> tuple[str, dict[str, object]]:
-    zone = ZoneInfo(configuration.binding.timezone)
+    zone = ZoneInfo(configuration.timezone)
     days = sorted({r.starts_at.astimezone(zone).date() for r in rows})
     references: dict[str, object] = {}
     reference_content: dict[str, Any] = {}
@@ -503,7 +503,7 @@ def selection_fingerprint(
             and snapshot.job.endpoint == CollectionEndpoint.ESTIMATED_ACTUALS
             and snapshot.job.reference_import_id is None
         ):
-            start, end = local_day_bounds(day, configuration.binding.timezone)
+            start, end = local_day_bounds(day, configuration.timezone)
             composition = source.composition or compose_snapshots([snapshot], start, end)
             reference_content[day.isoformat()] = {
                 "intervals": [

@@ -178,7 +178,7 @@ def test_approved_plant_without_site_issues_and_shares_its_morning_forecast(
         reader.force_login(member)
         for day, workbook_total in ((FORECAST_DAY, "C11"), (FORECAST_DAY + DAY, "C10")):
             forecast = reader.get(
-                f"{plant_path}/forecast/", {"date": day.isoformat(), "resolution_minutes": 60}
+                f"{plant_path}/forecast/", {"date": day.isoformat(), "resolution_minutes": "60"}
             )
             assert forecast.status_code == 200, forecast.content
             assert forecast.json()["result"]["energy_mwh"] == pytest.approx(

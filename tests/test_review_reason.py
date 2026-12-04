@@ -10,13 +10,13 @@ from django.urls import reverse
 from django.utils import timezone
 
 from pyracast.accounts.models import Membership, Tenant, WorkspaceRole
-from pyracast.connections.models import SiteBinding
 from pyracast.errors import ConflictError
 from pyracast.forecasts.validation import validate_binding
 from pyracast.plants.approval import ReviewDecision, approve_region
 from pyracast.plants.models import PlantSubmission
 from pyracast.regions.models import AuditAction, AuditEvent, Region, RegionStatus
 from pyracast.regions.operations import configure_binding, submit_region
+from pyracast.regions.review import SETUP_CHANGED
 from tests.support.admin_setup import admin_system, form_fields, review_snapshot, submitted_plant
 from tests.support.api import verified_admin
 from tests.support.concurrency import behind_open_transaction
@@ -459,7 +459,7 @@ def test_reject_read_edit_resubmit_and_approve_through_the_real_api() -> None:
     assert (read["status"], read["review_reason"]) == (RegionStatus.REJECTED, REASON)
     assert edited.status_code == 200, edited.content
     assert (resubmitted.status_code, resubmitted.json()["status"]) == (200, RegionStatus.PENDING)
-    assert approved == ["Plant approved. The first saved forecast is being prepared."]
+    assert approved == ["Plant approved."]
     assert (final["status"], final["review_reason"]) == (RegionStatus.APPROVED, None)
     assert final["plant"]["current_configuration"]["dc_capacity_mw"] == 3.9
 
@@ -500,6 +500,7 @@ def test_a_resubmitted_plant_whose_revision_moves_keeps_no_earlier_approved_bind
     assert (resubmitted.status, resubmitted.approved_binding_id) == (RegionStatus.PENDING, None)
     assert (moved.revision, replacement.region_revision) == (resubmitted.revision + 1,) * 2
     assert (moved.status, moved.approved_binding_id) == (RegionStatus.PENDING, None)
-    with pytest.raises(SiteBinding.DoesNotExist):
+    with pytest.raises(ConflictError) as refusal:
         approve_region(system.admin, system.region.pk, system.binding.pk, timezone.now())
+    assert refusal.value.message == SETUP_CHANGED
     assert status_of(system.region) == RegionStatus.PENDING

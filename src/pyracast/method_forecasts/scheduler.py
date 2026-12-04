@@ -19,8 +19,10 @@ from pyracast.background.failures import (
 from pyracast.background.lease import claimable, holding
 from pyracast.forecast_method.contract import Member
 from pyracast.forecasts.jobs.ready import slot_bound_jobs
-from pyracast.forecasts.timing import approval_job_time, update_start
+from pyracast.forecasts.timing import update_start
+from pyracast.plants.issued_forecasts import issue_at_current_location
 from pyracast.plants.models import (
+    ForecastSeries,
     MethodIssue,
     MethodIssueOrigin,
     MethodIssueStatus,
@@ -28,7 +30,7 @@ from pyracast.plants.models import (
     PlantMethodFacts,
     active_plant,
 )
-from pyracast.regions.models import approved_at_current_revision
+from pyracast.regions.models import RegionStatus, approved_at_current_revision
 from pyracast.update_clock import (
     MORNING_UTC,
     QUALIFIED_ZONES,
@@ -79,7 +81,7 @@ def _schedule_enrolled(now: datetime) -> None:
     enrolled = (
         PlantMethodFacts.objects.filter(active_plant("plant__"))
         .exclude(plant_id__in=DEFERRED.active(now))
-        .select_related("plant__region__approved_binding")
+        .select_related("plant__region")
         .order_by("plant_id", "recorded_at", "pk")
         .distinct("plant_id")
     )
@@ -101,12 +103,15 @@ def issuable() -> Q:
     )
 
 
-def due_slot_jobs(now: datetime) -> QuerySet[MethodSlotJob]:
+def _claimable_slots(now: datetime) -> QuerySet[MethodSlotJob]:
     return MethodSlotJob.objects.filter(
-        issuable(),
         Q(status__in=WAITING) | claimable(SlotStatus.RUNNING, now),
         available_at__lte=now,
     )
+
+
+def due_slot_jobs(now: datetime) -> QuerySet[MethodSlotJob]:
+    return _claimable_slots(now).filter(issuable())
 
 
 def awaiting_method_issue(now: datetime) -> Q:
@@ -135,9 +140,12 @@ def regions_missing_tomorrow(now: datetime) -> QuerySet[Plant, int]:
     reference = missing_tomorrow_reference(now)
     enrolled = PlantMethodFacts.objects.filter(plant_id=OuterRef("pk"), recorded_at__lte=reference)
     saved = MethodIssue.objects.filter(
+        issue_at_current_location(),
         plant_id=OuterRef("pk"),
         origin=MethodIssueOrigin.LIVE,
         status=MethodIssueStatus.ISSUED,
+        version=ForecastSeries.OPEN_BLEND_V2,
+        mode="paid",
         reference_at__gte=reference,
         issued_at__lte=now,
     )
@@ -147,12 +155,11 @@ def regions_missing_tomorrow(now: datetime) -> QuerySet[Plant, int]:
         missing |= Q(~Exists(saved.filter(target_date=day)), region__timezone=zone)
     return (
         Plant.objects.active()
-        .alias(update_from=approval_job_time(OuterRef("region__approved_binding_id")))
         .filter(
             approved_at_current_revision("region__"),
             Exists(enrolled),
             missing,
-            update_from__lte=reference,
+            region__approved_at__lte=reference,
         )
         .values_list("region_id", flat=True)
     )
@@ -260,8 +267,10 @@ def unreadable_weather(now: datetime) -> QuerySet[MethodCheck]:
 
 
 def _pending(now: datetime) -> list[int]:
+    reopened = active_plant("plant__") & Q(plant__region__status=RegionStatus.PENDING)
     return list(
-        due_slot_jobs(now)
+        _claimable_slots(now)
+        .filter(issuable() | reopened)
         .order_by("available_at", "pk")
         .values_list("pk", flat=True)[:PUBLISH_BATCH]
     )
