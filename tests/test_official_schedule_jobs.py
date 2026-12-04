@@ -554,6 +554,7 @@ def test_catalog_lets_operator_select_an_exact_unit_and_save_after_revalidation(
         ("map", "configure_official_schedule"),
         ("backfill", "queue_official_schedule_backfill"),
         ("recheck", "request_official_schedule_recheck"),
+        ("retry", "retry_missed_official_schedules"),
     ],
 )
 def test_console_reports_a_plant_that_changed_during_an_operation(
@@ -579,6 +580,7 @@ def test_console_reports_a_plant_that_changed_during_an_operation(
         },
         "backfill": {"first": TODAY - DAY, "last": TODAY - DAY},
         "recheck": {"day": TODAY - DAY},
+        "retry": {},
     }
     response = client.post(url, payload[action] | {"action": action})
     assert response.status_code == 400

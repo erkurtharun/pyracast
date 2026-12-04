@@ -394,7 +394,7 @@ def _publish_discovery(
 
 @transaction.atomic
 def confirm_official_schedule_basis(
-    mapping_id: int, *, actor: User, starts_on: date, measurement_basis: MeasurementBasis
+    mapping_id: int, *, actor: User, starts_on: date | None, measurement_basis: MeasurementBasis
 ) -> OfficialScheduleBasis:
     require_platform_admin(actor)
     require_platform_admin(User.objects.select_for_update(no_key=True).get(pk=actor.pk))
@@ -404,21 +404,23 @@ def confirm_official_schedule_basis(
     Tenant.objects.select_for_update().filter(pk=candidate.plant.region.tenant_id).first()
     Region.objects.select_for_update().filter(pk=candidate.plant.region_id).first()
     Plant.objects.select_for_update().filter(pk=candidate.plant_id).first()
-    mapping = (
-        _mappings()
-        .filter(_covering(starts_on), pk=mapping_id, source=OfficialScheduleSource.EPIAS_PMS)
-        .select_for_update(of=("self",))
-        .first()
-    )
+    mappings = _mappings().filter(pk=mapping_id, source=OfficialScheduleSource.EPIAS_PMS)
+    if starts_on is not None:
+        mappings = mappings.filter(_covering(starts_on))
+    mapping = mappings.select_for_update(of=("self",)).first()
     if mapping is None:
         raise EpiasError("invalid_epias_schedule_period", retryable=False)
+    first = mapping.starts_on if starts_on is None else starts_on
     confirmations = OfficialScheduleBasis.objects.filter(mapping=mapping)
-    latest = confirmations.filter(starts_on=starts_on).order_by("-confirmed_at", "-pk").first()
-    if latest is not None and latest.measurement_basis == measurement_basis:
-        return latest
+    latest = confirmations.filter(starts_on=first).order_by("-confirmed_at", "-pk").first()
+    if latest is not None:
+        if latest.measurement_basis == measurement_basis:
+            return latest
+        if starts_on is None:
+            raise EpiasError("official_schedule_basis_confirmed", retryable=False)
     return confirmations.create(
         mapping=mapping,
-        starts_on=starts_on,
+        starts_on=first,
         measurement_basis=measurement_basis,
         confirmed_by=actor,
         confirmed_at=timezone.now(),

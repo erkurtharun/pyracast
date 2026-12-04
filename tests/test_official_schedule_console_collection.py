@@ -74,8 +74,10 @@ def test_past_plan_coverage_shows_progress_only_while_collection_can_continue(
                 mapping=mapping, target_date=first + offset * DAY, available_at=NOW
             )
     if review:
+        revision = mapping.connection_revision
+        assert revision is not None
         ScheduleDiscoveryJob.objects.create(
-            connection_revision=mapping.connection_revision,
+            connection_revision=revision,
             status=EpiasJobStatus.FAILED,
             last_error=OfficialScheduleDiscoveryError.MAPPING_CHANGED,
             available_at=NOW,
@@ -107,7 +109,7 @@ def test_past_plan_coverage_shows_progress_only_while_collection_can_continue(
         assert 'aria-label="Plans received"' in progress[0]
         description = search(r'aria-describedby="([^"]+)"', progress[0])
         assert description is not None
-        assert f'id="{description[1]}"' in past_plans
+        assert past_plans.index(f'id="{description[1]}"') < progress.start()
     else:
         assert progress is None
     assert ("Collection continues in the background." in past_plans) == show_progress
@@ -282,6 +284,7 @@ def test_retry_follows_the_mapping_for_the_missed_day_during_review(
 ) -> None:
     system, plant, _ = setup
     yesterday = TODAY - DAY
+    revision: EpiasConnectionRevision | None
     if retryable:
         meter = connect(plant, system.admin)
         revision = EpiasConnectionRevision.objects.get(connection=meter, revision=meter.revision)
@@ -291,7 +294,7 @@ def test_retry_follows_the_mapping_for_the_missed_day_during_review(
     else:
         mapping = automatic_mapping(system, plant, yesterday, NOW)
         revision = mapping.connection_revision
-        assert revision is not None
+    assert revision is not None
     ScheduleDiscoveryJob.objects.update_or_create(
         connection_revision=revision,
         defaults={"last_error": reason, "status": EpiasJobStatus.FAILED, "available_at": NOW},
@@ -337,3 +340,114 @@ def test_retry_requires_a_recent_operator_proof(setup: tuple[System, Plant, JobP
     assert client.post(url, {"action": "retry"}).status_code == 403
     job.refresh_from_db()
     assert (job.status, job.attempts) == (EpiasJobStatus.FAILED, 1)
+
+
+def test_coverage_is_hidden_for_a_mapping_that_ended_before_the_collection_window(
+    setup: tuple[System, Plant, JobProvider],
+) -> None:
+    system, plant, _ = setup
+    configure_official_schedule(
+        plant.pk,
+        actor=system.admin,
+        starts_on=TODAY - 400 * DAY,
+        ends_before=TODAY - 366 * DAY,
+        units=(UNIT,),
+    )
+    client, _ = verified_admin()
+    url = reverse("admin:workspace_official_schedules", args=(system.region.pk,))
+    response = client.get(url)
+    assert response.status_code == 200
+    assert b"Collection is available for previously verified dates." in response.content
+    assert b'id="plans-received"' not in response.content
+    assert b"<progress" not in response.content
+
+
+def test_missed_dates_show_five_per_reason_and_retry_all_days(
+    setup: tuple[System, Plant, JobProvider],
+) -> None:
+    system, plant, _ = setup
+    mapping = automatic_mapping(system, plant, TODAY - 20 * DAY, NOW)
+    failed = tuple(TODAY + (1 - offset) * DAY for offset in range(7))
+    unpublished = tuple(TODAY - (offset + 7) * DAY for offset in range(6))
+    OfficialScheduleJob.objects.bulk_create(
+        OfficialScheduleJob(mapping=mapping, target_date=day, available_at=NOW, status=status)
+        for status, days in (
+            (EpiasJobStatus.FAILED, failed),
+            (EpiasJobStatus.AWAITING_PUBLICATION, unpublished),
+        )
+        for day in days
+    )
+    client, _ = verified_admin()
+    url = reverse("admin:workspace_official_schedules", args=(system.region.pk,))
+    html = client.get(url).content.decode()
+    for days, remaining in ((failed, 2), (unpublished, 1)):
+        listed = ", ".join(format_date(day, "j M Y") for day in days[:5])
+        assert f"{listed} and {remaining} more" in html
+    assert "Try 13 days again" in html
+    response = client.post(url, {"action": "retry"}, follow=True)
+    assert b"13 days will be tried again." in response.content
+    assert (
+        OfficialScheduleJob.objects.filter(mapping=mapping, status=EpiasJobStatus.PENDING).count()
+        == 13
+    )
+
+
+@pytest.mark.parametrize(
+    ("status", "reason", "waiting"),
+    [
+        (EpiasJobStatus.FAILED, OfficialScheduleDiscoveryError.MAPPING_CHANGED, False),
+        (EpiasJobStatus.SUPERSEDED, OfficialScheduleDiscoveryError.MAPPING_CHANGED, False),
+        (EpiasJobStatus.SUPERSEDED, OfficialScheduleDiscoveryError.UNMATCHED, True),
+    ],
+)
+def test_an_older_day_with_a_manual_mapping_today_shows_progress_only_if_it_can_resume(
+    setup: tuple[System, Plant, JobProvider],
+    status: EpiasJobStatus,
+    reason: OfficialScheduleDiscoveryError,
+    waiting: bool,
+) -> None:
+    system, plant, _ = setup
+    automatic = automatic_mapping(system, plant, TODAY - DAY, NOW)
+    manual = configure_official_schedule(
+        plant.pk, actor=system.admin, starts_on=TODAY, ends_before=None, units=(UNIT,)
+    )
+    stored_snapshot(manual, TODAY, NOW)
+    revision = automatic.connection_revision
+    assert revision is not None
+    ScheduleDiscoveryJob.objects.update_or_create(
+        connection_revision=revision,
+        defaults={
+            "status": EpiasJobStatus.FAILED,
+            "last_error": reason,
+            "available_at": NOW,
+        },
+    )
+    OfficialScheduleJob.objects.create(
+        mapping=automatic,
+        target_date=TODAY - DAY,
+        status=status,
+        available_at=NOW,
+        retry_until=NOW + DAY,
+    )
+    client, _ = verified_admin()
+    url = reverse("admin:workspace_official_schedules", args=(system.region.pk,))
+    html = client.get(url).content.decode()
+    assert f"Received 1 of 2 days since {format_date(TODAY - DAY, 'j M Y')}." in html
+    assert ("<progress" in html) == waiting
+    assert ("Collection continues in the background." in html) == waiting
+    assert "Plans not received" not in html
+
+
+def test_range_errors_do_not_link_to_hidden_fields_when_collection_is_unavailable(
+    setup: tuple[System, Plant, JobProvider],
+) -> None:
+    system, _, _ = setup
+    client, _ = verified_admin()
+    url = reverse("admin:workspace_official_schedules", args=(system.region.pk,))
+    response = client.get(url, {"first": TODAY.isoformat()})
+    assert response.status_code == 200
+    assert b"Through: This field is required." in response.content
+    assert b'href="#id_last"' not in response.content
+    assert b"Fetch missing days" not in response.content
+    assert b'href="' + url.encode() + b'#history-title"' in response.content
+    assert b'id="history-title" tabindex="-1">Action needed' in client.get(url).content

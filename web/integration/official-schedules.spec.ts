@@ -234,9 +234,10 @@ test("a platform operator fetches plant schedule history after manual or automat
         await inverter.press("Space");
         await inverter.press("ArrowLeft");
         await expect(grid).toBeChecked();
-        await action
-            .getByRole("button", { name: "Confirm basis" })
-            .press("Enter");
+        const confirm = action.getByRole("button", { name: "Confirm basis" });
+        await page.keyboard.press("Tab");
+        await expect(confirm).toBeFocused();
+        await page.keyboard.press("Enter");
         await expect(
             page.getByText(
                 /Measurement basis confirmed from .* for 2 stored plan days\./,

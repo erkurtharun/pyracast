@@ -1,4 +1,6 @@
 from datetime import date, datetime, time, timedelta
+from functools import reduce
+from operator import or_
 
 from django.contrib.auth.models import User
 from django.core.exceptions import ValidationError
@@ -31,6 +33,7 @@ HISTORY_DAYS = 366
 HISTORY_PER_CYCLE = 24
 HISTORY_PER_MAPPING = 3
 RECHECK_WAIT = timedelta(hours=1)
+MISSED_STATUSES = (EpiasJobStatus.FAILED, EpiasJobStatus.AWAITING_PUBLICATION)
 
 
 def eligible_mappings() -> QuerySet[OfficialScheduleMapping]:
@@ -58,7 +61,9 @@ def eligible_collection_mappings() -> QuerySet[OfficialScheduleMapping]:
     )
 
 
-def _resumable_jobs(jobs: QuerySet[OfficialScheduleJob]) -> QuerySet[OfficialScheduleJob]:
+def _unarchived_without_mapping_change(
+    jobs: QuerySet[OfficialScheduleJob],
+) -> QuerySet[OfficialScheduleJob]:
     archived = OfficialScheduleSnapshot.objects.filter(
         mapping_id=OuterRef("mapping_id"), target_date=OuterRef("target_date")
     )
@@ -68,9 +73,11 @@ def _resumable_jobs(jobs: QuerySet[OfficialScheduleJob]) -> QuerySet[OfficialSch
             OfficialScheduleDiscoveryError.MAPPING_CHANGED
         ),
     )
-    return jobs.filter(
-        ~Exists(archived),
-        ~Exists(changed),
+    return jobs.filter(~Exists(archived), ~Exists(changed))
+
+
+def _resumable_jobs(jobs: QuerySet[OfficialScheduleJob]) -> QuerySet[OfficialScheduleJob]:
+    return _unarchived_without_mapping_change(jobs).filter(
         status=EpiasJobStatus.SUPERSEDED,
         last_error__in=("", EpiasJobError.PROVIDER_FAILURE),
         recheck_requested_at__isnull=True,
@@ -198,10 +205,66 @@ def _lock_plant(actor: User, plant_id: int) -> None:
 def _selected_dates(
     mappings: list[OfficialScheduleMapping], first: date, last: date
 ) -> dict[int, set[date]]:
+    return _dates_by_mapping(preferred_schedule_days(mappings, first, last))
+
+
+def _dates_by_mapping(days: dict[date, OfficialScheduleMapping]) -> dict[int, set[date]]:
     dates: dict[int, set[date]] = {}
-    for day, mapping in preferred_schedule_days(mappings, first, last).items():
+    for day, mapping in days.items():
         dates.setdefault(mapping.pk, set()).add(day)
     return dates
+
+
+def collection_days(plant_id: int, first: date, last: date) -> dict[date, OfficialScheduleMapping]:
+    mappings = eligible_collection_mappings().filter(
+        Q(ends_before__isnull=True) | Q(ends_before__gt=first),
+        plant_id=plant_id,
+        starts_on__lte=last,
+    )
+    return preferred_schedule_days(mappings, first, last)
+
+
+def _jobs_for_collection_days(
+    days: dict[date, OfficialScheduleMapping],
+) -> QuerySet[OfficialScheduleJob]:
+    dates = _dates_by_mapping(days)
+    selected_days = reduce(
+        or_,
+        (Q(mapping_id=mapping_id, target_date__in=days) for mapping_id, days in dates.items()),
+        Q(pk__in=()),
+    )
+    return OfficialScheduleJob.objects.filter(selected_days)
+
+
+def settled_schedule_jobs(
+    days: dict[date, OfficialScheduleMapping],
+) -> QuerySet[OfficialScheduleJob]:
+    resumable = _resumable_jobs(OfficialScheduleJob.objects.filter(pk=OuterRef("pk")))
+    return _jobs_for_collection_days(days).filter(
+        Q(status__in=MISSED_STATUSES) | (Q(status=EpiasJobStatus.SUPERSEDED) & ~Exists(resumable))
+    )
+
+
+def missed_schedule_jobs(plant_id: int, today: date) -> QuerySet[OfficialScheduleJob]:
+    first = today - (HISTORY_DAYS - 1) * DAY
+    days = collection_days(plant_id, first, today + DAY)
+    jobs = _jobs_for_collection_days(days).filter(status__in=MISSED_STATUSES)
+    return _unarchived_without_mapping_change(jobs)
+
+
+@transaction.atomic
+def retry_missed_official_schedules(actor: User, plant_id: int, *, now: datetime) -> int:
+    _lock_plant(actor, plant_id)
+    jobs = missed_schedule_jobs(plant_id, now.astimezone(TIMEZONE).date())
+    locked = list(jobs.select_for_update().order_by("pk").values_list("pk", flat=True))
+    return jobs.filter(pk__in=locked).update(
+        status=EpiasJobStatus.PENDING,
+        attempts=0,
+        last_error="",
+        dispatched_at=None,
+        available_at=now,
+        retry_until=Case(When(retry_until__gt=now, then=F("retry_until")), default=Value(None)),
+    )
 
 
 def resume_shadowed_schedule_jobs(

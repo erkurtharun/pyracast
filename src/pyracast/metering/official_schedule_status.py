@@ -1,13 +1,16 @@
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import date, datetime
-from typing import Literal
+from typing import TYPE_CHECKING, Literal, TypedDict
 
-from django.db.models import Q
+from django.db.models import Count, F, OuterRef, Q, QuerySet, Subquery
+from django.db.models.functions import Least
 
 from pyracast.epias import TIMEZONE
 from pyracast.metering.models import (
     EpiasConnection,
     EpiasJobStatus,
+    OfficialScheduleBasis,
     OfficialScheduleDiscoveryError,
     OfficialScheduleJob,
     OfficialScheduleSnapshot,
@@ -21,10 +24,17 @@ from pyracast.metering.official_schedule_precedence import (
 )
 from pyracast.metering.official_schedule_scheduler import (
     DAY,
+    HISTORY_DAYS,
+    collection_days,
     eligible_collection_mappings,
     eligible_mappings,
+    missed_schedule_jobs,
+    settled_schedule_jobs,
 )
-from pyracast.plants.models import Plant
+from pyracast.plants.models import MeasurementBasis, Plant
+
+if TYPE_CHECKING:
+    from django_stubs_ext import WithAnnotations
 
 
 @dataclass(frozen=True)
@@ -51,7 +61,14 @@ class OfficialScheduleStatus:
 
 
 type CollectionStatus = Literal[
-    "verified", "manual", "review", "unavailable", "pending", "historical", "disconnected"
+    "verified",
+    "manual",
+    "review",
+    "stopped",
+    "unavailable",
+    "pending",
+    "historical",
+    "disconnected",
 ]
 
 
@@ -59,6 +76,35 @@ type CollectionStatus = Literal[
 class OfficialScheduleCollection:
     status: CollectionStatus
     history_available: bool
+
+
+@dataclass(frozen=True, slots=True)
+class UnconfirmedPlanDays:
+    mapping_id: int
+    days: int
+    starts_on: date
+    ends_before: date | None
+
+
+@dataclass(frozen=True, slots=True)
+class BasisPeriod:
+    first: date
+    ends_before: date | None
+    basis: MeasurementBasis
+
+
+@dataclass(frozen=True, slots=True)
+class MissedScheduleDay:
+    day: date
+    unpublished: bool
+
+
+@dataclass(frozen=True, slots=True)
+class ScheduleCoverage:
+    first: date
+    expected: int
+    received: int
+    waiting: int
 
 
 def schedule_collection(
@@ -79,6 +125,12 @@ def schedule_collection(
         status = "review"
     elif source == OfficialScheduleSource.EPIAS_PMS:
         status = "verified"
+    elif (
+        discovery
+        and discovery.status == EpiasJobStatus.FAILED
+        and reason == OfficialScheduleDiscoveryError.PROVIDER_FAILURE
+    ):
+        status = "stopped"
     elif reason in (
         OfficialScheduleDiscoveryError.PROVIDER_FAILURE,
         OfficialScheduleDiscoveryError.CREDENTIALS_UNAVAILABLE,
@@ -93,6 +145,110 @@ def schedule_collection(
     else:
         status = "disconnected"
     return OfficialScheduleCollection(status, history_available)
+
+
+class StoredDayScope(TypedDict):
+    scope_end: date | None
+
+
+def _stored_days_before_confirmation(
+    snapshots: QuerySet[OfficialScheduleSnapshot], *, after: date | None = None
+) -> QuerySet[WithAnnotations[OfficialScheduleSnapshot, StoredDayScope]]:
+    confirmations = OfficialScheduleBasis.objects.filter(mapping_id=OuterRef("mapping_id"))
+    if after is not None:
+        confirmations = confirmations.filter(starts_on__gt=after)
+    next_start = confirmations.order_by("starts_on").values("starts_on")[:1]
+    return (
+        preferred_schedule_snapshots(snapshots)
+        .annotate(scope_end=Least("mapping__ends_before", Subquery(next_start)))
+        .filter(Q(scope_end__isnull=True) | Q(target_date__lt=F("scope_end")))
+    )
+
+
+def unconfirmed_plan_days(plant: Plant) -> tuple[UnconfirmedPlanDays, ...]:
+    mappings = eligible_mappings().filter(plant=plant, source=OfficialScheduleSource.EPIAS_PMS)
+    days = _stored_days_before_confirmation(
+        OfficialScheduleSnapshot.objects.filter(mapping__in=mappings)
+    )
+    rows = (
+        days.values("mapping_id", "mapping__starts_on", "scope_end")
+        .annotate(days=Count("target_date", distinct=True))
+        .order_by("mapping__starts_on", "mapping_id")
+        .values_list("mapping_id", "days", "mapping__starts_on", "scope_end")
+    )
+    return tuple(UnconfirmedPlanDays(*row) for row in rows)
+
+
+def confirmed_plan_days(mapping_id: int, starts_on: date) -> int:
+    snapshots = OfficialScheduleSnapshot.objects.filter(
+        mapping_id=mapping_id, target_date__gte=starts_on
+    )
+    days = _stored_days_before_confirmation(snapshots, after=starts_on)
+    return days.values("target_date").distinct().count()
+
+
+def basis_periods(
+    confirmations: Iterable[OfficialScheduleBasis], ends_before: date | None
+) -> tuple[BasisPeriod, ...]:
+    # Match official_schedule_hours when multiple confirmations start on the same day.
+    latest = {
+        record.starts_on: MeasurementBasis(record.measurement_basis)
+        for record in sorted(confirmations, key=lambda record: (record.confirmed_at, record.pk))
+    }
+    periods: list[BasisPeriod] = []
+    for first, basis in sorted(latest.items(), reverse=True):
+        if ends_before is not None and first >= ends_before:
+            continue
+        if periods and periods[-1].basis == basis:
+            periods[-1] = BasisPeriod(first, periods[-1].ends_before, basis)
+        else:
+            periods.append(BasisPeriod(first, ends_before, basis))
+        ends_before = first
+    return tuple(reversed(periods))
+
+
+def missed_schedule_days(plant: Plant, today: date) -> tuple[MissedScheduleDay, ...]:
+    rows = (
+        missed_schedule_jobs(plant.pk, today)
+        .order_by("-target_date")
+        .values_list("target_date", "status")
+    )
+    return tuple(
+        MissedScheduleDay(day, status == EpiasJobStatus.AWAITING_PUBLICATION)
+        for day, status in rows
+    )
+
+
+def schedule_coverage(plant: Plant, today: date) -> ScheduleCoverage | None:
+    floor = today - (HISTORY_DAYS - 1) * DAY
+    earliest = (
+        eligible_collection_mappings()
+        .filter(plant=plant)
+        .order_by("starts_on")
+        .values_list("starts_on", flat=True)
+        .first()
+    )
+    first = max(floor, earliest or floor)
+    days = collection_days(plant.pk, first, today)
+    if not days:
+        return None
+    expected = {(mapping.pk, day) for day, mapping in days.items()}
+    archived = (
+        OfficialScheduleSnapshot.objects.filter(
+            mapping_id__in={mapping.pk for mapping in days.values()},
+            target_date__range=(first, today),
+        )
+        .values_list("mapping_id", "target_date")
+        .distinct()
+    )
+    received = expected.intersection(archived)
+    settled = set(settled_schedule_jobs(days).values_list("mapping_id", "target_date"))
+    return ScheduleCoverage(
+        first=first,
+        expected=len(expected),
+        received=len(received),
+        waiting=len(expected - received - settled),
+    )
 
 
 def schedule_progress(plant: Plant, first: date, last: date) -> OfficialScheduleProgress:
