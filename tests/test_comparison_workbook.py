@@ -1,4 +1,5 @@
 from datetime import UTC, date, datetime, time, timedelta
+from decimal import Decimal
 from io import BytesIO
 from pathlib import Path
 from typing import Any
@@ -11,9 +12,17 @@ from openpyxl import load_workbook
 from openpyxl.worksheet.worksheet import Worksheet
 
 from pyracast.accounts.models import Membership, Tenant, WorkspaceRole
+from pyracast.metering.models import (
+    OfficialScheduleHour,
+    OfficialScheduleMapping,
+    OfficialScheduleSnapshot,
+    OfficialScheduleUnit,
+)
 from pyracast.plants.compared_hours import ComparedHour
 from pyracast.plants.comparison_workbook import comparison_workbook
+from pyracast.plants.models import MeasurementBasis, ProductionObservation
 from pyracast.regions.models import Region
+from tests.support.domain import NOW
 from tests.support.series_reads import SeriesReads, local_day, retrospective_plan_issue
 from tests.support.series_reads import series_reads_fixture as series_reads_fixture
 
@@ -23,6 +32,58 @@ MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
 def _rows(sheet: Worksheet) -> list[tuple[Any, ...]]:
     return list(sheet.values)
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize(
+    ("language", "reference_heading"),
+    [("en", "Forecast reference time"), ("tr", "Tahmin referans zaman\u0131")],
+)
+def test_automatic_workbook_scores_the_closest_forecast_in_daily_hourly_and_plan_rows(
+    series_reads: SeriesReads, language: str, reference_heading: str
+) -> None:
+    read = series_reads
+    target = local_day(-3)
+    slot = datetime.combine(local_day(-4), time(8, 50), ZONE)
+    read.issue(-3, issued_at=slot, power_mw=2)
+    read.issue(-3, issued_at=slot + timedelta(hours=1), power_mw=6)
+    read.issue(-2, issued_at=slot + timedelta(days=1), power_mw=4)
+    read.issue(-1, issued_at=slot + timedelta(days=2), power_mw=2)
+    read.issue(-1, issued_at=slot + timedelta(days=2, hours=1), power_mw=5)
+    for offset in (-3, -2, -1):
+        read.meter(offset, energy_mwh=1)
+    gap = datetime.combine(local_day(-1), time(12), ZONE)
+    ProductionObservation.objects.filter(plant=read.plant, starts_at=gap).delete()
+    mapping = OfficialScheduleMapping.objects.create(
+        plant=read.plant, starts_on=target, measurement_basis=MeasurementBasis.NET_EXPORT
+    )
+    OfficialScheduleUnit.objects.create(
+        mapping=mapping, organization_id=17, uevcb_id=29, uevcb_eic="40W0123456789ABC"
+    )
+    snapshot = OfficialScheduleSnapshot.objects.create(
+        mapping=mapping, target_date=target, retrieved_at=NOW, content_sha256="a" * 64
+    )
+    noon = datetime.combine(target, time(12))
+    OfficialScheduleHour.objects.create(
+        snapshot=snapshot, interval_start=noon.replace(tzinfo=ZONE), planned_mwh=Decimal(3)
+    )
+
+    response = read.client.get(
+        read.path("performance/export"),
+        {
+            "start_date": target.isoformat(),
+            "end_date": local_day(-1).isoformat(),
+            "plan_mode": "automatic",
+        },
+        headers={"Accept-Language": language},
+    )
+    assert response.status_code == 200, response.content
+    daily, hourly, plan = load_workbook(BytesIO(response.content)).worksheets
+    reference = slot.replace(tzinfo=None)
+    assert daily["E1"].value == hourly["F1"].value == plan["E1"].value == reference_heading
+    assert _rows(daily)[1][:5] == (datetime.combine(target, time.min), 24, 22, -2, reference)
+    assert [row[3] for row in _rows(hourly)[1:] if row[0].date() == target] == [2] * 11
+    assert _rows(plan)[1] == (noon, 1, 3, 2, reference)
 
 
 @pytest.mark.django_db(transaction=True)

@@ -14,7 +14,7 @@ from pyracast.plants.models import MethodIssue, ProductionObservation
 from pyracast.plants.performance import production_comparison
 from pyracast.solar import daylight_window
 from tests.support.domain import NOW
-from tests.support.series_reads import SeriesReads, local_day
+from tests.support.series_reads import SeriesReads, days_by_date, local_day
 from tests.support.series_reads import series_reads_fixture as series_reads_fixture
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -428,7 +428,7 @@ def test_comparison_omits_hours_for_a_damaged_forecast(series_reads: SeriesReads
     assert all(hour["measured_energy_mwh"] is None for hour in missing["hours"])
 
 
-def test_automatic_comparison_scores_the_latest_day_ahead_forecast(
+def test_automatic_comparison_scores_the_closest_day_ahead_forecast(
     series_reads: SeriesReads, offered_issues: tuple[MethodIssue, MethodIssue, MethodIssue]
 ) -> None:
     _, latest, tomorrow = offered_issues
@@ -441,17 +441,97 @@ def test_automatic_comparison_scores_the_latest_day_ahead_forecast(
         assert "rule" not in compared
 
 
-def test_automatic_comparison_does_not_choose_the_closest_forecast(
+@pytest.mark.parametrize(
+    ("measured", "older", "newer", "expected"),
+    [
+        (20, 20, 22, 0),
+        (None, 21, 40, 1),
+        (20, 20, 20.000000001, 1),
+        (0, 1, 40, 0),
+        (20, None, None, 2),
+        (20, None, 55, 1),
+    ],
+    ids=["older-closer", "no-meter", "watt-hour-tie", "zero-meter", "older-only", "one-day-ahead"],
+)
+def test_automatic_comparison_scores_the_forecast_shown_for_the_day(
+    series_reads: SeriesReads,
+    measured: float | None,
+    older: float | None,
+    newer: float | None,
+    expected: int,
+) -> None:
+    read = series_reads
+    if measured is not None:
+        _meter_day(read, -1, measured)
+    totals = (older, newer, 22 if expected == 2 else 0)
+    slots = (_slot(-2, 8), _slot(-2, 9), _slot(-3, 9))
+    for slot, total, delay in zip(slots, totals, (67, 0, 0), strict=True):
+        if total is not None:
+            _issue(read, -1, slot, total, delay=delay)
+
+    [compared] = read.compare(-1, -1)
+    forecast = read.forecast(-1)["issue"]
+    saved_day = days_by_date(read)[local_day(-1).isoformat()]
+    total = totals[expected]
+    assert total is not None
+    assert datetime.fromisoformat(forecast["slot_at"]) == slots[expected]
+    assert forecast == saved_day["issue"]
+    assert compared["issue"] == forecast
+    assert datetime.fromisoformat(compared["forecast_slot_at"]) == slots[expected]
+    assert compared["predicted_energy_mwh"] == pytest.approx(total)
+    if measured is None:
+        assert compared["error_mwh"] is None
+    else:
+        assert compared["error_mwh"] == pytest.approx(total - measured, abs=1e-8)
+
+
+def test_automatic_comparison_scores_daily_and_hourly_figures_from_each_days_pick(
     series_reads: SeriesReads,
 ) -> None:
     read = series_reads
-    _meter_day(read, -1, 20)
-    closest = _issue(read, -1, _slot(-2, 8), 20, delay=67)
-    newest = _issue(read, -1, _slot(-2, 9), 22)
-    [compared] = read.compare(-1, -1)
-    assert datetime.fromisoformat(compared["issue"]["slot_at"]) == newest.slot_at
-    assert compared["predicted_energy_mwh"] == pytest.approx(22)
-    assert datetime.fromisoformat(read.forecast(-1)["issue"]["slot_at"]) == closest.slot_at
+    for offset in (-3, -2, -1):
+        read.meter(offset, energy_mwh=1)
+    gap = _slot(-1, 12, 0)
+    ProductionObservation.objects.filter(plant=read.plant, starts_at=gap).delete()
+    for offset, clock, power in ((-3, 8, 2), (-3, 9, 6), (-2, 8, 4), (-1, 8, 2), (-1, 9, 5)):
+        slot = _slot(offset - 1, clock)
+        read.issue(offset, slot_at=slot, issued_at=slot, power_mw=power)
+
+    result = _comparison(read, first=-3)
+    closest, single, incomplete = result["days"]
+    assert result["matched_days"] == 2
+    assert result["daily_mae_mwh"] == pytest.approx((2 + 20) / 2)
+    assert result["daily_bias_mwh"] == pytest.approx((-2 + 20) / 2)
+    assert result["daily_energy_difference_ratio"] == pytest.approx((2 + 20) / (24 + 44))
+    assert result["matched_hours"] == 11 + 11 + 10
+    assert result["hourly_mae_mwh"] == pytest.approx((11 * 1 + 11 * 3 + 10 * 4) / 32)
+    for offset, day in zip((-3, -2, -1), (closest, single, incomplete), strict=True):
+        assert day["issue"] == read.forecast(offset)["issue"]
+    assert [
+        (datetime.fromisoformat(hour["start"]).astimezone(ZONE).hour, hour["predicted_energy_mwh"])
+        for hour in closest["hours"]
+    ] == [(hour, 2) for hour in range(7, 18)]
+    assert incomplete["reason"] == "incomplete_or_invalid_day"
+    assert datetime.fromisoformat(incomplete["forecast_slot_at"]) == _slot(-2, 9)
+
+
+def test_automatic_comparison_scores_the_newest_estimate_when_the_older_is_closer(
+    series_reads: SeriesReads,
+) -> None:
+    read = series_reads
+    _meter_day(read, -2, 24)
+    read.retrospective(-2, time(8, 40), power_mw=2)
+    newest = read.retrospective(-2, time(9, 40), power_mw=5)
+    read.issue(-1)
+
+    [day] = read.compare(-2, -2)
+    assert day["issue"] is None
+    assert "rule" not in day
+    assert datetime.fromisoformat(day["forecast_slot_at"]) == newest.slot_at
+    assert day["predicted_energy_mwh"] == 55
+    assert (
+        day["predicted_energy_mwh"] == read.forecast(-2)["retrospective"]["daylight"]["energy_mwh"]
+    )
 
 
 def test_automatic_comparison_scores_the_same_older_fallback_as_the_forecast_read(
