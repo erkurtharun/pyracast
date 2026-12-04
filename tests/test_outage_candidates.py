@@ -214,7 +214,7 @@ def test_member_visibility_admin_review_and_normal_incident_exclusion() -> None:
     path = f"{scoped_path(plant)}outage-candidates/"
     assert Client().get(path).status_code == 401
     assert outsider.get(path).status_code == 403
-    assert member.get(path).json()["data_status"] == "pending"
+    assert member.get(path).json()["data_status"] == "reference_unverified"
     configuration = plant.current_configuration
     assert configuration is not None
     OutageDetectionScan.objects.update_or_create(

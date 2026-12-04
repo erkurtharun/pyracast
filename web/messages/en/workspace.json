@@ -337,7 +337,8 @@
         },
         "dataStatus": {
             "pending": "Automatic outage detection is waiting for its first evaluation.",
-            "missing_reference": "Automatic outage detection needs an expected production estimate.",
+            "reference_unverified": "The irradiance source for outage detection at this plant has not been verified yet.",
+            "missing_reference": "The selected irradiance source has no usable data for this period.",
             "missing_production": "Automatic outage detection needs recent measured production.",
             "missing_weather": "Automatic outage detection needs recent snow and frost data.",
             "insufficient_support": "There are too few comparable intervals to check for outages.",

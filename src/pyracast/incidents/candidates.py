@@ -80,6 +80,10 @@ def _scope(evidence: dict[str, object]) -> tuple[object, ...]:
     )
 
 
+def _reference_scope(evidence: dict[str, object]) -> tuple[object, object]:
+    return evidence.get("reference_source"), evidence.get("reference_model")
+
+
 def _overlaps(first: Iterable[Interval], second: tuple[Interval, ...]) -> bool:
     return any(start < upper and end > lower for start, end in first for lower, upper in second)
 
@@ -99,8 +103,16 @@ def _same_event(
 ) -> OutageCandidate | None:
     rows = OutageCandidate.objects.filter(plant_id=plant_id, kind=signal.kind).order_by("pk")
     scope = _scope(signal.evidence)
+    reference = _reference_scope(signal.evidence)
+
+    def same_scope(row: OutageCandidate) -> bool:
+        return _scope(row.evidence) == scope and (
+            row.review_status != OutageReviewStatus.PENDING
+            or _reference_scope(row.evidence) == reference
+        )
+
     same_start = rows.filter(Q(tracked_from=signal.starts_at) | Q(starts_at=signal.starts_at))
-    exact = next((row for row in same_start if _scope(row.evidence) == scope), None)
+    exact = next((row for row in same_start if same_scope(row)), None)
     if exact is not None:
         return exact
     overlaps = rows.filter(
@@ -110,7 +122,7 @@ def _same_event(
         (
             row
             for row in overlaps
-            if _scope(row.evidence) == scope and _overlaps(_intervals(row.tracked_support), packet)
+            if same_scope(row) and _overlaps(_intervals(row.tracked_support), packet)
         ),
         None,
     )
@@ -132,6 +144,8 @@ def _record_signal(
         else max(row.tracked_through, signal.observed_through)
     )
     if row is not None and row.review_status != OutageReviewStatus.PENDING:
+        if _reference_scope(row.evidence) != _reference_scope(signal.evidence):
+            return
         tracked = _encode(_merge((*_intervals(row.tracked_support), *packet)))
         if tracked != row.tracked_support:
             row.tracked_from = tracked_from

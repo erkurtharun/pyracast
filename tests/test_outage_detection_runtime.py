@@ -7,7 +7,12 @@ from dramatiq.brokers.stub import StubBroker
 
 from pyracast.connections.models import ProviderAccount, SiteBinding
 from pyracast.connections.secrets import encrypt_secret
-from pyracast.incidents.detection_state import OutageDetectionScan
+from pyracast.incidents.detection_state import (
+    DetectionDataStatus,
+    OutageDetectionScan,
+    OutageReferenceDecision,
+    OutageReferenceSource,
+)
 from pyracast.incidents.models import OutageCandidate, OutageCandidateEvidence
 from pyracast.irradiance import local_day_bounds
 from pyracast.method_forecasts.outage_runtime import (
@@ -16,8 +21,14 @@ from pyracast.method_forecasts.outage_runtime import (
 )
 from pyracast.method_forecasts.outage_sources import solcast_hours
 from pyracast.openmeteo.access import Access
-from pyracast.openmeteo.satellite import SatelliteHour, SatelliteRequest, SatelliteSeries
+from pyracast.openmeteo.satellite import (
+    SATELLITE_MODEL,
+    SatelliteHour,
+    SatelliteRequest,
+    SatelliteSeries,
+)
 from pyracast.plants.models import Plant, ProductionObservation
+from pyracast.plants.outage_signals import DetectionCheckpoint, initial_checkpoint
 from tests.support.domain import NOW, System
 from tests.support.plant_operations import make_plant, snapshot_for
 
@@ -30,6 +41,32 @@ def approved_configuration_id(plant: Plant) -> int:
     configuration_id = plant.current_configuration_id
     assert configuration_id is not None
     return configuration_id
+
+
+def verified_scan(
+    plant: Plant,
+    *,
+    processed_through: date | None = TARGET_DAY - DAY,
+    state: DetectionCheckpoint | None = None,
+    source: OutageReferenceSource = OutageReferenceSource.SATELLITE,
+    identity: int | None = None,
+    status: DetectionDataStatus = DetectionDataStatus.PENDING,
+) -> OutageDetectionScan:
+    configuration_id = approved_configuration_id(plant)
+    OutageReferenceDecision.objects.create(
+        configuration_id=configuration_id, meter_identity_id=identity, source=source, evidence={}
+    )
+    return OutageDetectionScan.objects.create(
+        plant=plant,
+        configuration_id=configuration_id,
+        next_scan_at=NOW,
+        processed_through=processed_through,
+        data_status=status,
+        checkpoint={
+            "detector": {**(state or initial_checkpoint()), "reference_source": source},
+            "meter_identity": identity,
+        },
+    )
 
 
 def readings(
@@ -67,6 +104,7 @@ def test_new_scan_is_scheduled_with_a_durable_dispatch_reservation(
     [queued] = list(broker.queues[actor.queue_name].queue)
     scan = OutageDetectionScan.objects.get(plant=plant)
     assert str(scan.pk).encode() in queued
+    assert scan.data_status == DetectionDataStatus.REFERENCE_UNVERIFIED
     assert dispatch_outage_detection(actor, now=NOW) == 0
     assert OutageDetectionScan.objects.filter(plant=plant).count() == 1
 
@@ -99,12 +137,7 @@ def test_worker_publishes_using_actual_satellite_and_meter_evidence_only(
     snapshot_for(system, TARGET_DAY, power_kw=0.99, available_at=NOW)
     monkeypatch.setattr("pyracast.method_forecasts.outage_runtime.fetch_satellite", response)
     monkeypatch.setattr(timezone, "now", lambda: future)
-    scan = OutageDetectionScan.objects.create(
-        plant=plant,
-        configuration_id=approved_configuration_id(plant),
-        next_scan_at=NOW,
-        processed_through=TARGET_DAY - DAY,
-    )
+    scan = verified_scan(plant)
 
     deliver_outage_detection(scan.pk)
     deliver_outage_detection(scan.pk)
@@ -136,12 +169,7 @@ def test_missing_meter_history_is_visible_without_calling_satellite(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _, plant = make_plant(monkeypatch)
-    scan = OutageDetectionScan.objects.create(
-        plant=plant,
-        configuration_id=approved_configuration_id(plant),
-        next_scan_at=NOW,
-        processed_through=TARGET_DAY - DAY,
-    )
+    scan = verified_scan(plant)
     monkeypatch.setattr(
         "pyracast.method_forecasts.outage_runtime.fetch_satellite",
         lambda *_args, **_kwargs: pytest.fail("Never call for a day without meter readings."),
@@ -219,12 +247,7 @@ def test_two_nights_and_next_day_recovery_preserve_separate_observed_intervals(
         )
 
     monkeypatch.setattr("pyracast.method_forecasts.outage_runtime.fetch_satellite", response)
-    scan = OutageDetectionScan.objects.create(
-        plant=plant,
-        configuration_id=approved_configuration_id(plant),
-        next_scan_at=NOW,
-        processed_through=TARGET_DAY - 2 * DAY,
-    )
+    scan = verified_scan(plant, processed_through=TARGET_DAY - 2 * DAY)
     deliver_outage_detection(scan.pk)
 
     report = OutageCandidate.objects.get(plant=plant)
@@ -250,17 +273,59 @@ def test_worker_reports_a_reference_refusal_and_does_not_advance_recent_missing_
         raise OpenMeteoError("provider_access_denied", retryable=False)
 
     monkeypatch.setattr("pyracast.method_forecasts.outage_runtime.fetch_satellite", reject)
-    scan = OutageDetectionScan.objects.create(
-        plant=plant,
-        configuration_id=approved_configuration_id(plant),
-        next_scan_at=NOW,
-        processed_through=TARGET_DAY - DAY,
-    )
+    scan = verified_scan(plant)
     deliver_outage_detection(scan.pk)
     scan.refresh_from_db()
     assert scan.data_status == "missing_reference"
     assert scan.processed_through == TARGET_DAY - DAY
     assert scan.last_usable_at is None
+    assert not OutageCandidate.objects.filter(plant=plant).exists()
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize(
+    "source",
+    [None, OutageReferenceSource.SOLCAST, OutageReferenceSource.SATELLITE],
+)
+def test_scan_uses_only_the_verified_reference_even_if_it_has_no_data(
+    monkeypatch: pytest.MonkeyPatch, source: OutageReferenceSource | None
+) -> None:
+    system, plant = make_plant(monkeypatch)
+    readings(system, plant, TARGET_DAY, {8, 9})
+    calls: list[OutageReferenceSource] = []
+
+    def no_solcast(*_args: object) -> dict[datetime, tuple[()]]:
+        calls.append(OutageReferenceSource.SOLCAST)
+        return {}
+
+    def no_satellite(*_args: object) -> None:
+        calls.append(OutageReferenceSource.SATELLITE)
+
+    runtime = "pyracast.method_forecasts.outage_runtime"
+    monkeypatch.setattr(f"{runtime}.solcast_hours", no_solcast)
+    monkeypatch.setattr(f"{runtime}._satellite", no_satellite)
+    if source is None:
+        scan = OutageDetectionScan.objects.create(
+            plant=plant,
+            configuration_id=approved_configuration_id(plant),
+            next_scan_at=NOW,
+            processed_through=TARGET_DAY - DAY,
+            checkpoint={
+                "detector": dict(
+                    initial_checkpoint(), reference_source=OutageReferenceSource.SOLCAST
+                ),
+                "meter_identity": None,
+            },
+        )
+    else:
+        scan = verified_scan(plant, source=source)
+
+    deliver_outage_detection(scan.pk)
+
+    scan.refresh_from_db()
+    assert calls == ([] if source is None else [source])
+    assert scan.data_status == ("reference_unverified" if source is None else "missing_reference")
+    assert scan.processed_through == TARGET_DAY - DAY
     assert not OutageCandidate.objects.filter(plant=plant).exists()
 
 
@@ -271,12 +336,7 @@ def test_worker_lease_rejects_duplicate_and_expired_publications(
     from pyracast.method_forecasts.outage_runtime import _claim, _publish, evaluate_claim
 
     system, plant = make_plant(monkeypatch)
-    scan = OutageDetectionScan.objects.create(
-        plant=plant,
-        configuration_id=approved_configuration_id(plant),
-        next_scan_at=NOW,
-        processed_through=TARGET_DAY - DAY,
-    )
+    scan = verified_scan(plant)
     claim = _claim(scan.pk, NOW)
     assert claim is not None
     assert _claim(scan.pk, NOW + timedelta(seconds=1)) is None
@@ -310,12 +370,7 @@ def test_unsupported_cap_does_not_run_a_scan(monkeypatch: pytest.MonkeyPatch) ->
     configuration_id = plant.current_configuration_id
     assert configuration_id is not None
     PlantConfiguration.objects.filter(pk=configuration_id).update(export_limit_mw=None)
-    scan = OutageDetectionScan.objects.create(
-        plant=plant,
-        configuration_id=approved_configuration_id(plant),
-        next_scan_at=NOW,
-        processed_through=TARGET_DAY - DAY,
-    )
+    scan = verified_scan(plant)
     deliver_outage_detection(scan.pk)
     scan.refresh_from_db()
     assert scan.data_status == "unsupported_configuration"
@@ -398,12 +453,7 @@ def test_operator_rescan_retracts_old_shadow_support_and_invalidates_inflight_de
     )
     reviewed_revision = reviewed.revision
 
-    scan = OutageDetectionScan.objects.create(
-        plant=plant,
-        configuration_id=configuration_id,
-        next_scan_at=NOW,
-        processed_through=TARGET_DAY - DAY,
-    )
+    scan = verified_scan(plant, source=OutageReferenceSource.SOLCAST)
     original = _claim(scan.pk, NOW)
     assert original is not None
     evaluation = evaluate_claim(original, NOW)
@@ -476,7 +526,12 @@ def test_four_month_old_history_collected_for_current_epias_identity_is_eligible
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from pyracast.forecasts.models import CollectionJob, ForecastSnapshot, HistoricalReferenceImport
-    from pyracast.metering.models import EpiasCollectionJob, EpiasConnection, EpiasSnapshot
+    from pyracast.metering.models import (
+        EpiasCollectionJob,
+        EpiasConnection,
+        EpiasConnectionRevision,
+        EpiasSnapshot,
+    )
     from pyracast.method_forecasts.outage_runtime import _claim, _publish, evaluate_claim
     from tests.support.historical_production_identity import record_identity
     from tests.support.plant_operations import half_hours
@@ -564,10 +619,11 @@ def test_four_month_old_history_collected_for_current_epias_identity_is_eligible
         raw_payload={},
         content_sha256="b" * 64,
     )
-    scan = OutageDetectionScan.objects.create(
-        plant=plant,
-        configuration_id=configuration_id,
-        next_scan_at=NOW,
+    identity = EpiasConnectionRevision.objects.get(
+        connection=connection, revision=connection.revision
+    )
+    scan = verified_scan(
+        plant, processed_through=None, source=OutageReferenceSource.SOLCAST, identity=identity.pk
     )
     first_claim = _claim(scan.pk, NOW)
     assert first_claim is not None
@@ -632,6 +688,7 @@ def test_rescan_reproduces_a_shorter_stop_from_corrected_readings(
                     "configuration_id": configuration_id,
                     "measurement_basis": "net_export",
                     "reference_source": "dwd_mtg_open_meteo",
+                    "reference_model": SATELLITE_MODEL,
                     "meter_identity_revision_id": None,
                 },
                 "strong-sun-stop-v1",
@@ -656,6 +713,7 @@ def test_rescan_reproduces_a_shorter_stop_from_corrected_readings(
 
     monkeypatch.setattr("pyracast.method_forecasts.outage_runtime.fetch_satellite", response)
     monkeypatch.setattr(timezone, "now", lambda: NOW)
+    verified_scan(plant)
     rewind = request_outage_rescan(system.admin, plant.pk, from_day=TARGET_DAY, now=NOW)
     assert rewind == TARGET_DAY
     scan = OutageDetectionScan.objects.get(plant=plant)
@@ -733,13 +791,7 @@ def test_worker_keeps_frozen_reference_and_does_not_infer_recovery_from_a_meter_
         )
 
     monkeypatch.setattr("pyracast.method_forecasts.outage_runtime.fetch_satellite", response)
-    scan = OutageDetectionScan.objects.create(
-        plant=plant,
-        configuration_id=approved_configuration_id(plant),
-        next_scan_at=NOW,
-        processed_through=first - DAY,
-        checkpoint={"detector": state, "meter_identity": None},
-    )
+    scan = verified_scan(plant, processed_through=first - DAY, state=state)
     deliver_outage_detection(scan.pk)
 
     report = OutageCandidate.objects.get(plant=plant)
@@ -798,12 +850,7 @@ def test_new_technical_revision_supersedes_a_scan_before_publication(
     from pyracast.plants.models import PlantConfiguration
 
     system, plant = make_plant(monkeypatch)
-    scan = OutageDetectionScan.objects.create(
-        plant=plant,
-        configuration_id=approved_configuration_id(plant),
-        next_scan_at=NOW,
-        processed_through=TARGET_DAY - DAY,
-    )
+    scan = verified_scan(plant)
     claim = _claim(scan.pk, NOW)
     assert claim is not None
     result = evaluate_claim(claim, NOW)
@@ -892,6 +939,7 @@ def pending_short_stop(plant: Plant, day: date) -> OutageCandidate:
             "comparison_intervals": [[starts_at.isoformat(), ends_at.isoformat()]],
             "reference_factor": 0.75,
             "reference_source": "dwd_mtg_open_meteo",
+            "reference_model": SATELLITE_MODEL,
             "configuration_id": approved_configuration_id(plant),
             "meter_identity_revision_id": None,
             "measurement_basis": "net_export",
@@ -911,7 +959,6 @@ def test_prior_short_stop_recovers_when_independent_meter_returns(
     settings: LazySettings,
     simultaneous_new_stop: bool,
 ) -> None:
-    from pyracast.plants.outage_signals import initial_checkpoint
 
     system, plant = make_plant(monkeypatch)
     settings.PYRACAST_OPENMETEO_API_KEY = "fake-paid-key"
@@ -945,13 +992,7 @@ def test_prior_short_stop_recovers_when_independent_meter_returns(
     monkeypatch.setattr("pyracast.method_forecasts.outage_runtime.fetch_satellite", response)
     state = initial_checkpoint()
     state["reference_source"] = "dwd_mtg_open_meteo"
-    scan = OutageDetectionScan.objects.create(
-        plant=plant,
-        configuration_id=approved_configuration_id(plant),
-        next_scan_at=NOW,
-        processed_through=TARGET_DAY - DAY,
-        checkpoint={"detector": state, "meter_identity": None},
-    )
+    scan = verified_scan(plant, state=state)
     deliver_outage_detection(scan.pk)
     earlier.refresh_from_db()
     assert earlier.status == "recovered"
@@ -964,19 +1005,13 @@ def test_prior_short_stop_recovers_when_independent_meter_returns(
 def test_unresolved_old_stop_becomes_stale_on_an_empty_scan(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from pyracast.plants.outage_signals import initial_checkpoint
 
     _, plant = make_plant(monkeypatch)
     earlier = pending_short_stop(plant, TARGET_DAY - 10 * DAY)
     state = initial_checkpoint()
     state["reference_source"] = "dwd_mtg_open_meteo"
-    scan = OutageDetectionScan.objects.create(
-        plant=plant,
-        configuration_id=approved_configuration_id(plant),
-        next_scan_at=NOW,
-        processed_through=TARGET_DAY,
-        data_status="available",
-        checkpoint={"detector": state, "meter_identity": None},
+    scan = verified_scan(
+        plant, processed_through=TARGET_DAY, state=state, status=DetectionDataStatus.AVAILABLE
     )
     deliver_outage_detection(scan.pk)
     earlier.refresh_from_db()
@@ -989,7 +1024,6 @@ def test_unresolved_old_stop_becomes_stale_on_an_empty_scan(
 def test_unsupported_satellite_archive_bounds_do_not_consume_a_request() -> None:
     from pyracast.method_forecasts.outage_runtime import ScanClaim, _satellite
     from pyracast.plants.models import PlantConfiguration
-    from pyracast.plants.outage_signals import initial_checkpoint
 
     start = datetime(2025, 10, 1, tzinfo=UTC)
     configuration = PlantConfiguration(binding=SiteBinding(latitude=40, longitude=30))
@@ -1007,6 +1041,7 @@ def test_unsupported_satellite_archive_bounds_do_not_consume_a_request() -> None
         previous=None,
         last_usable_at=None,
         state=initial_checkpoint(),
+        reference_source=OutageReferenceSource.SATELLITE,
     )
     assert _satellite(claim, start, start + DAY) is None
 
@@ -1073,13 +1108,7 @@ def test_worker_records_persistent_recovery_from_three_qualified_days(
         )
 
     monkeypatch.setattr("pyracast.method_forecasts.outage_runtime.fetch_satellite", response)
-    scan = OutageDetectionScan.objects.create(
-        plant=plant,
-        configuration_id=approved_configuration_id(plant),
-        next_scan_at=NOW,
-        processed_through=first_recovery_day - DAY,
-        checkpoint={"detector": state, "meter_identity": None},
-    )
+    scan = verified_scan(plant, processed_through=first_recovery_day - DAY, state=state)
     deliver_outage_detection(scan.pk)
 
     candidate = OutageCandidate.objects.get(plant=plant)
@@ -1096,7 +1125,6 @@ def test_worker_does_not_treat_zero_power_under_dense_cloud_as_a_stop(
     monkeypatch: pytest.MonkeyPatch,
     settings: LazySettings,
 ) -> None:
-    from pyracast.plants.outage_signals import initial_checkpoint
 
     system, plant = make_plant(monkeypatch)
     earlier = pending_short_stop(plant, TARGET_DAY - 2 * DAY)
@@ -1117,13 +1145,7 @@ def test_worker_does_not_treat_zero_power_under_dense_cloud_as_a_stop(
         )
 
     monkeypatch.setattr("pyracast.method_forecasts.outage_runtime.fetch_satellite", clouded)
-    scan = OutageDetectionScan.objects.create(
-        plant=plant,
-        configuration_id=approved_configuration_id(plant),
-        next_scan_at=NOW,
-        processed_through=TARGET_DAY - DAY,
-        checkpoint={"detector": checkpoint, "meter_identity": None},
-    )
+    scan = verified_scan(plant, state=checkpoint)
     deliver_outage_detection(scan.pk)
     scan.refresh_from_db()
     assert scan.processed_through == TARGET_DAY

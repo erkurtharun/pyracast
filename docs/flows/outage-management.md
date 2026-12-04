@@ -18,11 +18,42 @@ A workspace administrator records actual operating periods of a plant (cause, st
 
 ## Production evidence
 
-The outage worker compares complete measured production hours with an independent estimate of
-generation for the same plant and hour. It uses authorized Solcast estimated actuals or DWD
-satellite radiation with the configured commercial Open-Meteo account. The satellite timestamp
-marks the end of the preceding hour. The source, site geometry and measured energy basis must
-remain comparable throughout an episode. [Satellite Radiation API](https://open-meteo.com/en/docs/satellite-radiation-api).
+The outage worker uses one verified generation reference for a plant's current technical
+configuration and EPİAŞ meter identity, when applicable. The candidate sources are authorized
+Solcast estimated actuals and DWD satellite radiation through the commercial Open-Meteo account.
+Satellite timestamps mark the end of the preceding hour.
+[Satellite Radiation API](https://open-meteo.com/en/docs/satellite-radiation-api).
+
+A scope without a reference decision reports `reference_unverified`. A gap in the selected
+reference reports `missing_reference` when meter evidence is available. It leaves those hours
+unassessed, including dates before the selected reference's archive. A decision for a different
+source schedules a bounded rescan and invalidates any
+outstanding lease. The earlier source and evidence remain visible on historic candidates.
+Previously reviewed candidates keep their decisions. Earlier-source pending candidates are flagged
+for review and excluded from new shadow comparisons. Same-source verification keeps its cursor
+and fitted reference when the measurement scope still matches.
+
+Use `pyracast select_outage_reference --plant-id ID --configuration-id ID --benchmark FILE`, with
+`--meter-identity-id ID` for a verified EPİAŞ measurement identity. This privileged command records
+a benchmark decision and its evidence digest. The JSON report supplies `benchmark_id`,
+`scope_sha256`, `evidence_sha256`, offset-aware `fit_through`, `holdout_start`, `holdout_end`, and
+`weekly` rows.
+Each row supplies one UTC ISO Monday `starts_on`, paired `hours`, total `actual_mwh`, and the
+`solcast_absolute`, `solcast_signed`, `satellite_absolute`, and `satellite_signed` error totals
+in MWh. Calculate errors as reference minus measured for the same fully observed UTC hours after
+the fit has ended. Use matching production basis, independent reference estimates and documented
+operating conditions. The report contains aggregate energy and error totals.
+Compute the SHA-256 over the entire report with `evidence_sha256` removed. Serialize it as UTF-8
+JSON with sorted keys, ASCII escapes, and no spaces between separators, then insert the lowercase
+hex digest. Use the same serialization for `scope_sha256` over an object with the integer
+`plant_id` and `configuration_id`, plus `meter_identity_id` as an integer or JSON null.
+The scope digest protects against selecting the wrong report during operations.
+
+The command derives hourly MAE and mean bias from pooled errors and paired hours. WAPE divides
+total absolute error by the same measured energy for both sources. The lower-MAE source must also
+win at least two-thirds of the included weeks. The automatic decision requires at least 48 paired
+hours across three distinct weeks. These minimums define evidence accepted by the automation.
+An inconclusive report leaves the existing decision history intact.
 
 The initial scan can cover 400 days, in batches of at most 11 plant-local days. It checks recent
 data every two hours. Two consecutive deep shortfalls in strong sunlight, including a near-zero

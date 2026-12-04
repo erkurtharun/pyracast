@@ -6,7 +6,8 @@ from pyracast.db import choices_check
 class DetectionDataStatus(models.TextChoices):
     PENDING = "pending", "Pending"
     AVAILABLE = "available", "Evidence available"
-    MISSING_REFERENCE = "missing_reference", "Estimated actuals unavailable"
+    REFERENCE_UNVERIFIED = "reference_unverified", "Outage reference unverified"
+    MISSING_REFERENCE = "missing_reference", "Selected outage reference unavailable"
     MISSING_PRODUCTION = "missing_production", "Measured production unavailable"
     MISSING_WEATHER = "missing_weather", "Snow and frost conditions unavailable"
     INSUFFICIENT_SUPPORT = "insufficient_support", "Insufficient comparable intervals"
@@ -28,3 +29,21 @@ class OutageDetectionScan(models.Model):
 
     class Meta:
         constraints = (choices_check("data_status", DetectionDataStatus),)
+
+
+class OutageReferenceSource(models.TextChoices):
+    SOLCAST = "solcast_estimated_actuals", "Solcast estimated actuals"
+    SATELLITE = "dwd_mtg_open_meteo", "DWD satellite radiation"
+
+
+class OutageReferenceDecision(models.Model):
+    configuration = models.ForeignKey("plants.PlantConfiguration", on_delete=models.PROTECT)
+    meter_identity = models.ForeignKey(
+        "metering.EpiasConnectionRevision", null=True, on_delete=models.PROTECT
+    )
+    source = models.CharField(max_length=30, choices=OutageReferenceSource)
+    decided_at = models.DateTimeField(auto_now_add=True)
+    evidence = models.JSONField()
+
+    class Meta:
+        constraints = (choices_check("source", OutageReferenceSource),)

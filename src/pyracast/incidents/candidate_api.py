@@ -145,7 +145,7 @@ class OutageCandidatesView(ScopedView[OutageCandidate]):
             if scan is not None
             else {
                 "data_status": (
-                    DetectionDataStatus.PENDING
+                    DetectionDataStatus.REFERENCE_UNVERIFIED
                     if plant.current_configuration_id is not None
                     else DetectionDataStatus.UNSUPPORTED_CONFIGURATION
                 ),
