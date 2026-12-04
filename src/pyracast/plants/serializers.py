@@ -44,6 +44,7 @@ from pyracast.plants.parameters import (
     declaration,
 )
 from pyracast.plants.plan_comparison import (
+    PLAN_AVAILABILITIES,
     PLAN_MODES,
     PLAN_SOURCES,
     PlanComparisonDay,
@@ -432,7 +433,7 @@ class PlanFinancialScenarioOutput(serializers.Serializer[PlanFinancialScenario])
 class PlanComparisonOutput(serializers.Serializer[PlanComparisonSummary]):
     mode = serializers.ChoiceField(choices=PLAN_MODES)
     source = serializers.ChoiceField(choices=PLAN_SOURCES)  # type: ignore[assignment]
-    availability = serializers.ChoiceField(choices=("available", "missing_mapping", "missing_plan"))
+    availability = serializers.ChoiceField(choices=PLAN_AVAILABILITIES)
     live_forecast_days = serializers.IntegerField()
     historical_forecast_days = serializers.IntegerField()
     historical_assumed_days = serializers.IntegerField()

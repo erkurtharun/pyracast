@@ -381,18 +381,24 @@ def test_automatic_kgup_keeps_daylight_rows_and_the_complete_official_day(
     assert parse_datetime(plan["retrieved_at"]) == retrieved
 
 
+@pytest.mark.parametrize("assumed", [False, True])
 def test_automatic_kgup_keeps_verified_past_hours_when_live_days_are_added(
     series_reads: SeriesReads,
+    assumed: bool,
 ) -> None:
     read = series_reads
     mapping = _official_mapping(read, MeasurementBasis.NET_EXPORT)
+    read.retrospective(-4, time(8, 40), power_mw=7)
     for offset in (-3, -2, -1):
-        _official_day(read, mapping, offset)
+        _official_day(read, mapping, offset, energy={} if offset == -3 else None)
         read.meter(offset, 8)
-    verified = retrospective_plan_issue(read, -3, time(8, 40), power_mw=6, assumed=True)
+    verified = retrospective_plan_issue(read, -3, time(8, 40), power_mw=6, assumed=assumed)
     unverified = read.retrospective(-3, time(9, 40), power_mw=40)
     live = read.issue(
-        -2, issued_at=datetime.combine(local_day(-3), time(10), MARKET_ZONE), power_mw=9
+        -2,
+        issued_at=datetime.combine(local_day(-3), time(10), MARKET_ZONE),
+        power_mw=9,
+        missing_hour_energy=8,
     )
     read.issue(
         -2,
@@ -408,14 +414,20 @@ def test_automatic_kgup_keeps_verified_past_hours_when_live_days_are_added(
         **query,
     }
     old = read.read("performance", **old_query)
-    mixed = read.read("performance", **(old_query | {"end_date": local_day(-1).isoformat()}))
-    historic_day, live_day, missing_day = mixed["days"]
+    mixed_query = old_query | {
+        "start_date": local_day(-4).isoformat(),
+        "end_date": local_day(-1).isoformat(),
+    }
+    mixed = read.read("performance", **mixed_query)
+    no_plan, historic_day, live_day, missing_day = mixed["days"]
+    assert no_plan["plan_comparison"] is None
+    assert no_plan["predicted_energy_mwh"] > 0
     historic_plan = historic_day["plan_comparison"]
     assert historic_day == old["days"][0]
     assert parse_datetime(historic_day["forecast_slot_at"]) == unverified.slot_at
     assert parse_datetime(historic_plan["forecast_slot_at"]) == verified.slot_at
     assert parse_datetime(historic_plan["forecast_calculated_at"]) == verified.issued_at
-    assert historic_plan["forecast_configuration_assumed"] is True
+    assert historic_plan["forecast_configuration_assumed"] is assumed
     assert historic_plan["forecast_issued_at"] is None
     assert historic_plan["matched_hours"] > 0
     assert parse_datetime(live_day["issue"]["issued_at"]) == live.issued_at
@@ -427,22 +439,91 @@ def test_automatic_kgup_keeps_verified_past_hours_when_live_days_are_added(
         old["plan_comparison"]["matched_hours"] + live_day["plan_comparison"]["matched_hours"]
     )
 
+    for language, titles, calculation, assumption in (
+        (
+            "en",
+            ("Daily comparison", "Hourly comparison", "Plan comparison"),
+            "Calculated retrospectively on",
+            "Uses the earliest saved plant configuration.",
+        ),
+        (
+            "tr",
+            (
+                "Günlük karş\u0131laşt\u0131rma",
+                "Saatlik karş\u0131laşt\u0131rma",
+                "Plan karş\u0131laşt\u0131rmas\u0131",
+            ),
+            "tarihinde geriye dönük olarak hesapland\u0131.",
+            "Santralin en eski kay\u0131tl\u0131",
+        ),
+    ):
+        response = read.client.get(
+            read.path("performance/export"), mixed_query, headers={"Accept-Language": language}
+        )
+        assert response.status_code == 200
+        workbook = load_workbook(BytesIO(response.content))
+        daily, hourly, sheet = (workbook[title] for title in titles)
+        assert sheet.tables["PlantPlanComparison"].ref == f"A1:E{sheet.max_row}"
+        assert sheet.max_row == mixed["plan_comparison"]["matched_hours"] + 1
+        assert [daily[f"F{row}"].value for row in (2, 3)] == [None, 0]
+        assert sheet["E2"].value == verified.slot_at.astimezone(MARKET_ZONE).replace(tzinfo=None)
+        comment = sheet["E2"].comment
+        assert comment is not None
+        assert calculation in comment.text
+        assert (
+            verified.issued_at.astimezone(MARKET_ZONE).isoformat(sep=" ", timespec="minutes")
+            in comment.text
+        )
+        assert (assumption in comment.text) == assumed
+        assert all(sheet[f"E{row}"].comment is None for row in range(3, sheet.max_row + 1))
+        no_plan_row = next(
+            row
+            for row in hourly.iter_rows(min_row=2, values_only=True)
+            if row[0] == datetime.combine(local_day(-4), time(12))
+        )
+        assert no_plan_row[3] == 7
+        assert no_plan_row[6] is None
+        plan_only = next(
+            row
+            for row in hourly.iter_rows(min_row=2, values_only=True)
+            if row[0] == datetime.combine(local_day(-1), time(12))
+        )
+        assert plan_only[2:] == (8, None, None, None, 12)
+
+
+@pytest.mark.parametrize(
+    ("region_timezone", "availability"),
+    [("Europe/Istanbul", "missing_plan"), ("Europe/Berlin", "not_applicable")],
+)
+def test_automatic_kgup_exports_plain_comparison_without_an_official_plan(
+    series_reads: SeriesReads, region_timezone: str, availability: str
+) -> None:
+    read = series_reads
+    region = read.system.region
+    region.timezone = region_timezone
+    region.save(update_fields=["timezone"])
+    _official_mapping(read, MeasurementBasis.NET_EXPORT)
+    read.issue(-1, power_mw=11)
+    read.meter(-1, 8)
+    query = {"plan_mode": "automatic"}
+
+    answer = read.read("performance", **query)
+    assert answer["plan_comparison"]["availability"] == availability
+    assert answer["days"][0]["predicted_energy_mwh"] > 0
+    assert answer["days"][0]["plan_comparison"] is None
+    if region_timezone != "Europe/Istanbul":
+        legacy = read.read("performance", plan_source="epias_first_kgup")
+        assert legacy["plan_comparison"]["availability"] == "missing_mapping"
+        assert legacy["days"] == answer["days"]
+
     response = read.client.get(
-        read.path("performance/export"),
-        old_query | {"end_date": local_day(-1).isoformat()},
-        headers={"Accept-Language": "en"},
+        read.path("performance/export"), query, headers={"Accept-Language": "en"}
     )
     assert response.status_code == 200
     workbook = load_workbook(BytesIO(response.content))
-    sheet = workbook["Plan comparison"]
-    assert sheet.max_row == mixed["plan_comparison"]["matched_hours"] + 1
-    assert sheet["E2"].value == verified.slot_at.astimezone(MARKET_ZONE).replace(tzinfo=None)
-    plan_only = next(
-        row
-        for row in workbook["Hourly comparison"].iter_rows(min_row=2, values_only=True)
-        if row[0] == datetime.combine(local_day(-1), time(12))
-    )
-    assert plan_only[2:] == (8, None, None, None, 12)
+    assert workbook.sheetnames == ["Daily comparison", "Hourly comparison"]
+    assert workbook["Daily comparison"].max_column == 5
+    assert workbook["Hourly comparison"].max_column == 6
 
 
 @pytest.mark.parametrize("historical", [False, True])

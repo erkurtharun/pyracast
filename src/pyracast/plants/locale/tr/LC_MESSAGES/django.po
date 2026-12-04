@@ -95,6 +95,12 @@ msgstr "Sapma hesabı için ölçüm esasının eşleşmesi ve üç saatlik değ
 msgid "Simulation calculated on %(moment)s."
 msgstr "Simülasyon %(moment)s tarihinde hesaplandı."
 
+msgid "Calculated retrospectively on %(moment)s."
+msgstr "%(moment)s tarihinde geriye dönük olarak hesaplandı."
+
+msgid "Uses the earliest saved plant configuration."
+msgstr "Santralin en eski kayıtlı yapılandırması kullanıldı."
+
 msgid "Uses plant settings approved after the forecast reference time."
 msgstr "Tahmin referans zamanından sonra onaylanan santral ayarları kullanıldı."
 

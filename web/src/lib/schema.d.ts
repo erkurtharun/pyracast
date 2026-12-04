@@ -852,9 +852,11 @@ export interface components {
          * @description * `available` - available
          *     * `missing_mapping` - missing_mapping
          *     * `missing_plan` - missing_plan
+         *     * `not_applicable` - not_applicable
          * @enum {string}
          */
-        AvailabilityEnum: "available" | "missing_mapping" | "missing_plan";
+        AvailabilityEnum:
+            "available" | "missing_mapping" | "missing_plan" | "not_applicable";
         /**
          * @description * `manual` - Manual
          *     * `realtime_generation` - Real-time generation

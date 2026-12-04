@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
 from math import fsum, isfinite
-from typing import TYPE_CHECKING, Literal, TypedDict
+from typing import TYPE_CHECKING, Literal, TypedDict, get_args
 from zoneinfo import ZoneInfo
 
 from pyracast.epias import TIMEZONE as _MARKET_ZONE
@@ -38,10 +38,11 @@ if TYPE_CHECKING:
 
 type PlanMode = Literal["live", "historical", "automatic"]
 type PlanSource = Literal["epias_first_kgup", "company"]
-type PlanAvailability = Literal["available", "missing_mapping", "missing_plan"]
+type PlanAvailability = Literal["available", "missing_mapping", "missing_plan", "not_applicable"]
 type PlanReplayVerifier = Callable[[int, set[int]], dict[int, bool]]
 PLAN_MODES = ("live", "historical", "automatic")
 PLAN_SOURCES = ("epias_first_kgup", "company")
+PLAN_AVAILABILITIES: tuple[str, ...] = get_args(PlanAvailability.__value__)
 HOUR = timedelta(hours=1)
 
 
@@ -412,6 +413,8 @@ def _selected_plans(
     official_read: OfficialPlanRead | None,
     automatic: AutomaticPlanForecasts | None,
 ) -> tuple[PlanSource, PlanAvailability, tuple[_Plan, ...]]:
+    if automatic is not None and plant.region.timezone != _MARKET_ZONE.key:
+        return "epias_first_kgup", "not_applicable", ()
     availability: PlanAvailability = "missing_mapping"
     if source != "company" and official_read is not None and official_read.configured(plant):
         official = _official_plans(plant, production, now, official_read.hours, automatic)
