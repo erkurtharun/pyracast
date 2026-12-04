@@ -3,7 +3,7 @@ from datetime import date, datetime, time, timedelta
 from django.contrib.auth.models import User
 from django.core.exceptions import ValidationError
 from django.db import transaction
-from django.db.models import Case, F, Max, Q, QuerySet, Value, When
+from django.db.models import Case, Exists, F, Max, OuterRef, Q, QuerySet, Value, When
 from django.utils.translation import gettext as _
 
 from pyracast.accounts.authorization import require_platform_admin
@@ -57,6 +57,25 @@ def eligible_collection_mappings() -> QuerySet[OfficialScheduleMapping]:
     )
 
 
+def _resumable_jobs(jobs: QuerySet[OfficialScheduleJob]) -> QuerySet[OfficialScheduleJob]:
+    archived = OfficialScheduleSnapshot.objects.filter(
+        mapping_id=OuterRef("mapping_id"), target_date=OuterRef("target_date")
+    )
+    changed = OfficialScheduleMapping.objects.filter(
+        pk=OuterRef("mapping_id"),
+        connection_revision__official_schedule_discovery__last_error=(
+            OfficialScheduleDiscoveryError.MAPPING_CHANGED
+        ),
+    )
+    return jobs.filter(
+        ~Exists(archived),
+        ~Exists(changed),
+        status=EpiasJobStatus.SUPERSEDED,
+        last_error="",
+        recheck_requested_at__isnull=True,
+    )
+
+
 def _history_jobs(
     mapping: OfficialScheduleMapping,
     first: date,
@@ -65,6 +84,7 @@ def _history_jobs(
     *,
     limit: int,
     preferred_dates: set[date] | None = None,
+    resume_superseded: bool = False,
 ) -> list[OfficialScheduleJob]:
     last_covered = last if mapping.ends_before is None else min(last, mapping.ends_before - DAY)
     first_covered = max(first, mapping.starts_on)
@@ -78,10 +98,14 @@ def _history_jobs(
         preferred_dates = _selected_dates([mapping, *overrides], first_covered, last_covered).get(
             mapping.pk, set()
         )
-    available_jobs = set(
-        OfficialScheduleJob.objects.filter(
-            mapping=mapping, target_date__range=(first_covered, last_covered)
-        ).values_list("target_date", flat=True)
+    existing = OfficialScheduleJob.objects.filter(
+        mapping=mapping, target_date__range=(first_covered, last_covered)
+    )
+    available_jobs = set(existing.values_list("target_date", flat=True))
+    suspended = (
+        {job.target_date: job for job in _resumable_jobs(existing).only("target_date")}
+        if resume_superseded
+        else {}
     )
     archived = set(
         OfficialScheduleSnapshot.objects.filter(
@@ -91,14 +115,14 @@ def _history_jobs(
     rows = []
     for offset in range((last_covered - first_covered).days + 1):
         day = last_covered - offset * DAY
-        if (
-            (preferred_dates is None or day in preferred_dates)
-            and day not in available_jobs
-            and day not in archived
-        ):
+        if (preferred_dates is not None and day not in preferred_dates) or day in archived:
+            continue
+        if day in suspended:
+            rows.append(suspended[day])
+        elif day not in available_jobs:
             rows.append(OfficialScheduleJob(mapping=mapping, target_date=day, available_at=now))
-            if len(rows) == limit:
-                break
+        if len(rows) == limit:
+            break
     return rows
 
 
@@ -109,20 +133,21 @@ def enqueue_official_schedule_jobs(now: datetime) -> None:
     daily_jobs: list[OfficialScheduleJob] = []
     for target in targets:
         expires_at = datetime.combine(target, time.min, TIMEZONE) + DAILY_RETRY
-        mappings = (
-            preferred_schedule_mappings(eligible_collection_mappings(), target)
-            .exclude(collection_jobs__target_date=target)
-            .exclude(
-                connection_revision__official_schedule_discovery__last_error=(
-                    OfficialScheduleDiscoveryError.MAPPING_CHANGED
-                )
+        mappings = preferred_schedule_mappings(eligible_collection_mappings(), target).exclude(
+            connection_revision__official_schedule_discovery__last_error=(
+                OfficialScheduleDiscoveryError.MAPPING_CHANGED
             )
         )
+        _resumable_jobs(
+            OfficialScheduleJob.objects.filter(mapping__in=mappings, target_date=target)
+        ).update(status=EpiasJobStatus.PENDING, dispatched_at=None)
         daily_jobs.extend(
             OfficialScheduleJob(
                 mapping_id=identifier, target_date=target, available_at=now, retry_until=expires_at
             )
-            for identifier in mappings.values_list("pk", flat=True)
+            for identifier in mappings.exclude(collection_jobs__target_date=target).values_list(
+                "pk", flat=True
+            )
         )
     OfficialScheduleJob.objects.bulk_create(daily_jobs, ignore_conflicts=True)
     floor = today - (HISTORY_DAYS - 1) * DAY
@@ -146,11 +171,19 @@ def enqueue_official_schedule_jobs(now: datetime) -> None:
                 today - DAY,
                 now,
                 limit=min(HISTORY_PER_MAPPING, HISTORY_PER_CYCLE - len(pending)),
+                resume_superseded=True,
             )
         )
         if len(pending) == HISTORY_PER_CYCLE:
             break
-    OfficialScheduleJob.objects.bulk_create(pending, ignore_conflicts=True)
+    resumed = [job.pk for job in pending if job.pk is not None]
+    if resumed:
+        _resumable_jobs(OfficialScheduleJob.objects.filter(pk__in=resumed)).update(
+            status=EpiasJobStatus.PENDING, dispatched_at=None
+        )
+    OfficialScheduleJob.objects.bulk_create(
+        [job for job in pending if job.pk is None], ignore_conflicts=True
+    )
 
 
 def _lock_plant(actor: User, plant_id: int) -> None:
