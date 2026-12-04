@@ -36,7 +36,8 @@
         <p>{% translate "Set a new effective mapping with the verified market units to resume daily collection." %}</p>
       {% elif discovery.status == "failed" %}<p>{% translate "Check the market unit in the catalog below." %}</p>{% endif %}
     {% endif %}
-    {{ basis_form.errors }}
+    {{ basis_form.non_field_errors }}
+    {{ basis_form.mapping.errors }}
     <ul>
       {% for mapping in mappings %}
         <li>
@@ -57,22 +58,26 @@
             {% for confirmation in mapping.basis_confirmations.all %}
               <p>{{ confirmation.starts_on|date:"j M Y" }} · {{ confirmation.get_measurement_basis_display }}</p>
             {% endfor %}
-            <details>
+            {% with mapping_id=mapping.pk|stringformat:"d" %}
+            <details{% if basis_form.mapping.value == mapping_id %} open{% endif %}>
               <summary>{% translate "Confirm measured-energy comparison basis" %}</summary>
               <form method="post" class="form">
                 {% csrf_token %}
                 <input type="hidden" name="action" value="confirm_basis">
                 <input type="hidden" name="mapping" value="{{ mapping.pk|unlocalize }}">
-                <label>{% translate "First effective date" %} <input type="date" name="starts_on" min="{{ mapping.starts_on|date:'Y-m-d' }}" required></label>
+                <label>{% translate "First effective date" %} <input type="date" name="starts_on" min="{{ mapping.starts_on|date:'Y-m-d' }}"{% if basis_form.mapping.value == mapping_id %} value="{{ basis_form.starts_on.value|default_if_none:'' }}"{% endif %} required></label>
+                {% if basis_form.mapping.value == mapping_id %}{{ basis_form.starts_on.errors }}{% endif %}
                 <label>{% translate "Verified measurement basis" %}
                   <select name="basis" required>
                     <option value="">{% translate "Choose the verified basis" %}</option>
-                    {% for value, label in basis_choices %}<option value="{{ value }}">{{ label }}</option>{% endfor %}
+                    {% for value, label in basis_choices %}<option value="{{ value }}"{% if basis_form.mapping.value == mapping_id and basis_form.basis.value == value %} selected{% endif %}>{{ label }}</option>{% endfor %}
                   </select>
                 </label>
+                {% if basis_form.mapping.value == mapping_id %}{{ basis_form.basis.errors }}{% endif %}
                 <button class="btn btn--quiet" type="submit">{% translate "Confirm basis" %}</button>
               </form>
             </details>
+            {% endwith %}
           {% endif %}
           {% if not mapping.revoked_at %}
             <form method="post">

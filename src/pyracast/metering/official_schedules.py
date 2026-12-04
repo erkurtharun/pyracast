@@ -1,6 +1,5 @@
 import json
 import re
-from collections import defaultdict
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
@@ -35,6 +34,11 @@ from pyracast.metering.models import (
     OfficialScheduleSource,
     OfficialScheduleUnit,
 )
+from pyracast.metering.official_schedule_precedence import (
+    preferred_schedule_mappings,
+    preferred_schedule_snapshots,
+)
+from pyracast.metering.official_schedule_scheduler import resume_shadowed_schedule_jobs
 from pyracast.plants.models import MeasurementBasis, Plant, active_plant
 from pyracast.plants.plan_source import OfficialPlanHour
 from pyracast.regions.models import Region, approved_at_current_revision
@@ -104,8 +108,6 @@ def _verify_units(
     units: Sequence[OfficialScheduleUnitInput],
     target_date: date,
     deadline: float | None,
-    *,
-    unique: bool = False,
 ) -> dict[OfficialScheduleUnitInput, EpiasScheduleUnit]:
     catalogs = {
         identifier: provider.schedule_units(identifier, target_date, deadline=deadline)
@@ -113,16 +115,13 @@ def _verify_units(
     }
     confirmed: dict[OfficialScheduleUnitInput, EpiasScheduleUnit] = {}
     for unit in units:
-        matches = [entry for entry in catalogs[unit.organization_id] if entry.eic == unit.uevcb_eic]
-        if len(matches) != 1 or matches[0].id != unit.uevcb_id:
+        matches = [
+            entry
+            for entry in catalogs[unit.organization_id]
+            if entry.id == unit.uevcb_id or entry.eic == unit.uevcb_eic
+        ]
+        if len(matches) != 1 or (matches[0].id, matches[0].eic) != (unit.uevcb_id, unit.uevcb_eic):
             raise EpiasError("epias_schedule_identity_mismatch", retryable=False)
-        if unique and any(
-            entry.id == unit.uevcb_id or entry.eic == unit.uevcb_eic
-            for organization_id, entries in catalogs.items()
-            if organization_id != unit.organization_id
-            for entry in entries
-        ):
-            raise EpiasError("epias_schedule_discovery_ambiguous", retryable=False)
         confirmed[unit] = matches[0]
     return confirmed
 
@@ -191,11 +190,10 @@ def configure_official_schedule(
             _plant_scope().select_related("region").select_for_update(of=("self",)).get(pk=plant_id)
         )
         _reject_shared_units(plant, ordered, starts_on, ends_before)
-        matching = _mappings().filter(plant=plant)
+        matching = _mappings().filter(plant=plant, source=OfficialScheduleSource.MANUAL)
         exact = matching.filter(starts_on=starts_on, ends_before=ends_before).first()
         if (
             exact is not None
-            and exact.source == OfficialScheduleSource.MANUAL
             and exact.measurement_basis == measurement_basis
             and _units(exact) == ordered
         ):
@@ -206,9 +204,10 @@ def configure_official_schedule(
         conflicts = list(overlapping.order_by("starts_on")[:2])
         if conflicts:
             previous = conflicts[0]
-            if len(conflicts) > 1 or (
-                previous.source == OfficialScheduleSource.MANUAL
-                and (previous.ends_before is not None or previous.starts_on >= starts_on)
+            if (
+                len(conflicts) > 1
+                or previous.ends_before is not None
+                or previous.starts_on >= starts_on
             ):
                 raise EpiasError("epias_schedule_mapping_overlap", retryable=False)
             _close_mapping(previous, starts_on)
@@ -220,6 +219,8 @@ def configure_official_schedule(
             configured_by=actor,
         )
         _save_units(mapping, confirmed)
+        if conflicts and ends_before is not None:
+            resume_shadowed_schedule_jobs(plant.pk, ends_before, None, now=timezone.now())
     return mapping
 
 
@@ -271,21 +272,27 @@ def _discover_units(
     deadline: float | None,
 ) -> dict[OfficialScheduleUnitInput, EpiasScheduleUnit]:
     organizations = provider.schedule_organizations(target_date, deadline=deadline)
-    matches: defaultdict[tuple[int, str], list[tuple[int, EpiasScheduleUnit]]] = defaultdict(list)
+    expected_ids = {identifier for identifier, _ in identities}
+    expected_eics = {eic for _, eic in identities}
+    matches: dict[tuple[int, str], tuple[int, EpiasScheduleUnit]] = {}
     for offset in range(0, len(organizations), SCHEDULE_ORG_BATCH):
         group = organizations[offset : offset + SCHEDULE_ORG_BATCH]
         for organization_id, unit in provider.bulk_schedule_units(
             group, target_date, deadline=deadline
         ):
-            if unit.eic is not None and (unit.id, unit.eic) in identities:
-                matches[unit.id, unit.eic].append((organization_id, unit))
-    if any(len(entries) > 1 for entries in matches.values()):
-        raise EpiasError("epias_schedule_discovery_ambiguous", retryable=False)
+            if unit.id not in expected_ids and unit.eic not in expected_eics:
+                continue
+            if unit.eic is None:
+                raise EpiasError("epias_schedule_discovery_ambiguous", retryable=False)
+            key = unit.id, unit.eic
+            if key not in identities or key in matches:
+                raise EpiasError("epias_schedule_discovery_ambiguous", retryable=False)
+            matches[key] = (organization_id, unit)
     if matches.keys() != identities:
         raise EpiasError("epias_schedule_discovery_unmatched", retryable=False)
     return {
-        OfficialScheduleUnitInput(organization, identifier, eic): unit
-        for (identifier, eic), [(organization, unit)] in matches.items()
+        OfficialScheduleUnitInput(organization_id, identifier, eic): unit
+        for (identifier, eic), (organization_id, unit) in matches.items()
     }
 
 
@@ -310,7 +317,7 @@ def discover_official_schedule_mapping(
     if not re.fullmatch(r"[A-Z0-9-]{16}", source.eic):
         raise EpiasError("epias_schedule_discovery_unmatched", retryable=False)
     plant = source.connection.plant
-    current = _mappings().filter(_covering(day), plant=plant).first()
+    current = preferred_schedule_mappings(_mappings().filter(plant=plant), day).first()
     if current is not None and current.source == OfficialScheduleSource.MANUAL:
         return None
     if current is not None and current.connection_revision_id == source.pk:
@@ -348,16 +355,17 @@ def _publish_discovery(
     ):
         return None
     mappings = _mappings().filter(plant=plant)
-    current = mappings.filter(_covering(day)).first()
+    current = preferred_schedule_mappings(mappings, day).first()
     if current is not None:
         if current.source == OfficialScheduleSource.MANUAL:
             return None
         if current.connection_revision_id == source.pk:
             return current
         _close_mapping(current, day)
+    automatic = mappings.filter(source=OfficialScheduleSource.EPIAS_PMS)
     first = day - timedelta(days=AUTO_HISTORY_DAYS)
     previous_end = (
-        mappings.filter(ends_before__lte=day)
+        automatic.filter(ends_before__lte=day)
         .order_by("-ends_before")
         .values_list("ends_before", flat=True)
         .first()
@@ -365,7 +373,7 @@ def _publish_discovery(
     if previous_end is not None:
         first = max(first, previous_end)
     last = (
-        mappings.filter(starts_on__gt=day)
+        automatic.filter(starts_on__gt=day)
         .order_by("starts_on")
         .values_list("starts_on", flat=True)
         .first()
@@ -432,11 +440,15 @@ def revoke_official_schedule(mapping_id: int, *, actor: User) -> bool:
     Tenant.objects.select_for_update().filter(pk=tenant_id).first()
     Region.objects.select_for_update().filter(pk=region_id).first()
     Plant.objects.select_for_update().filter(pk=plant_id).first()
-    return bool(
-        OfficialScheduleMapping.objects.filter(pk=mapping_id, revoked_at__isnull=True).update(
-            revoked_at=timezone.now()
-        )
-    )
+    mapping = OfficialScheduleMapping.objects.filter(pk=mapping_id, revoked_at__isnull=True).first()
+    if mapping is None:
+        return False
+    now = timezone.now()
+    mapping.revoked_at = now
+    mapping.save(update_fields=("revoked_at",))
+    if mapping.source == OfficialScheduleSource.MANUAL:
+        resume_shadowed_schedule_jobs(plant_id, mapping.starts_on, mapping.ends_before, now=now)
+    return True
 
 
 def _mapping_source_current(mapping: OfficialScheduleMapping) -> bool:
@@ -465,7 +477,10 @@ def collect_official_schedule(
     if target_date > timezone.localdate(timezone=TIMEZONE) + timedelta(days=1):
         raise EpiasError("invalid_epias_schedule_period", retryable=False)
     mapping = (
-        _mappings().filter(_covering(target_date), pk=mapping_id).select_related("plant").first()
+        preferred_schedule_mappings(_mappings(), target_date)
+        .filter(pk=mapping_id)
+        .select_related("plant")
+        .first()
     )
     if mapping is None or not _mapping_source_current(mapping):
         raise EpiasError("epias_schedule_mapping_unavailable", retryable=False)
@@ -474,18 +489,17 @@ def collect_official_schedule(
     provider = client or get_epias_client()
     pms_id = None
     dated_units = units
-    if mapping.plant_eic is not None:
+    if mapping.plant_eic is None:
+        _verify_units(provider, units, target_date, deadline)
+    else:
+        if deadline is None:
+            deadline = monotonic() + DISCOVERY_SECONDS
         pms_id, identities = _pms_identity(provider, mapping.plant_eic, target_date, deadline)
-        identifiers = {eic: identifier for identifier, eic in identities}
-        if identifiers.keys() != {unit.uevcb_eic for unit in units}:
+        if {eic for _, eic in identities} != {unit.uevcb_eic for unit in units}:
             raise EpiasError("epias_schedule_identity_mismatch", retryable=False)
-        dated_units = tuple(
-            OfficialScheduleUnitInput(
-                unit.organization_id, identifiers[unit.uevcb_eic], unit.uevcb_eic
-            )
-            for unit in units
-        )
-    _verify_units(provider, dated_units, target_date, deadline, unique=pms_id is not None)
+        verified = _discover_units(provider, identities, target_date, deadline)
+        dated_by_eic = {unit.uevcb_eic: unit for unit in verified}
+        dated_units = tuple(dated_by_eic[unit.uevcb_eic] for unit in units)
     days = tuple(
         provider.first_kgup(unit.organization_id, unit.uevcb_id, target_date, deadline=deadline)
         for unit in dated_units
@@ -506,8 +520,8 @@ def _publish_schedule(
     Region.objects.select_for_update().filter(pk=mapping.plant.region_id).first()
     Plant.objects.select_for_update().filter(pk=mapping.plant_id).first()
     current = (
-        _mappings()
-        .filter(_covering(target_date), pk=mapping.pk)
+        preferred_schedule_mappings(_mappings(), target_date)
+        .filter(pk=mapping.pk)
         .select_for_update(of=("self",))
         .first()
     )
@@ -597,12 +611,12 @@ def official_schedule_hours(
         raise ValueError("Expected a nonempty interval")
     if known_by is not None and timezone.is_naive(known_by):
         raise ValueError("Expected a timezone-aware retrieval cutoff")
-    newest = OfficialScheduleSnapshot.objects.filter(
-        Q(mapping__ends_before__isnull=True) | Q(mapping__ends_before__gt=F("target_date")),
-        mapping__starts_on__lte=F("target_date"),
-        mapping__in=_mappings().filter(plant=plant).values("pk"),
-        target_date__gte=start.astimezone(TIMEZONE).date(),
-        target_date__lte=(end - HOUR).astimezone(TIMEZONE).date(),
+    newest = preferred_schedule_snapshots(
+        OfficialScheduleSnapshot.objects.filter(
+            mapping__in=_mappings().filter(plant=plant).values("pk"),
+            target_date__gte=start.astimezone(TIMEZONE).date(),
+            target_date__lte=(end - HOUR).astimezone(TIMEZONE).date(),
+        )
     )
     if known_by is not None:
         newest = newest.filter(retrieved_at__lte=known_by)

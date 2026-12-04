@@ -56,7 +56,6 @@ class CatalogServer:
         self.known_units: list[dict[str, object]] = [
             {"id": 841, "eic": UNIT_EIC, "name": "Verified unit"}
         ]
-        self.other_catalogs: dict[int, list[dict[str, object]]] = {}
         self.before_market_directory: Callable[[], None] = lambda: None
 
     def respond(self, request: httpx.Request) -> httpx.Response:
@@ -88,8 +87,8 @@ class CatalogServer:
             assert 1 <= len(body["organizationIds"]) <= 500
             items = [row for row in self.bulk_rows if row["orgId"] in body["organizationIds"]]
         elif url == f"{BASE_URL}/uevcb-list":
-            organization = body["organizationId"]
-            items = self.known_units if organization == 502 else self.other_catalogs[organization]
+            assert body["organizationId"] == 502
+            items = self.known_units
         else:
             assert url == f"{BASE_URL}/dpp-first-version"
             assert (body["organizationId"], body["uevcbId"], body["region"]) == (
@@ -171,7 +170,7 @@ def test_discovery_archives_dated_plant_evidence_and_audits_basis_separately(
         assert repeated == mapping
         assert server.calls == []
         server.pms_units[0]["id"] = 941
-        server.known_units[0]["id"] = 941
+        server.bulk_rows[0]["id"] = 941
         snapshot = collect_official_schedule(mapping.pk, YESTERDAY, client=provider)
         assert snapshot is not None
         assert snapshot.unit_series[0]["pms_plant_id"] == 92
@@ -179,7 +178,10 @@ def test_discovery_archives_dated_plant_evidence_and_audits_basis_separately(
         assert [url.rsplit("/", 1)[-1] for url, _ in server.calls] == [
             "power-plant-list-by-organization-id",
             "uevcb-list-by-power-plant-id",
-            "uevcb-list",
+            "organization-list",
+            "uevcb-list-bulk",
+            "uevcb-list-bulk",
+            "uevcb-list-bulk",
             "dpp-first-version",
         ]
         server.calls.clear()
@@ -257,7 +259,7 @@ def test_missing_or_conflicting_identity_never_creates_a_mapping(
     elif issue == "missing_eic":
         server.pms_units = [{"id": 841, "eic": None}]
     elif issue == "partial_orgs":
-        server.bulk_rows[0]["eic"] = OTHER_EIC
+        server.bulk_rows.clear()
     elif issue == "duplicate_org_match":
         server.bulk_rows.append({"orgId": 3, "id": 841, "eic": UNIT_EIC})
     else:
@@ -333,7 +335,7 @@ def test_saved_manual_scope_and_disabled_or_revoked_sources_skip_discovery(
         assert server.calls == []
 
 
-def test_discovery_clamps_to_earlier_and_later_manual_periods(
+def test_discovery_keeps_automatic_scope_between_and_beyond_manual_periods(
     trusted: tuple[System, Plant, EpiasConnectionRevision],
 ) -> None:
     system, plant, revision = trusted
@@ -356,8 +358,8 @@ def test_discovery_clamps_to_earlier_and_later_manual_periods(
             revision.connection_id, revision.revision, now=NOW, client=provider
         )
     assert discovered is not None
-    assert discovered.starts_on == TODAY - timedelta(days=14)
-    assert discovered.ends_before == TODAY + timedelta(days=7)
+    assert discovered.starts_on == TODAY - timedelta(days=364)
+    assert discovered.ends_before is None
     sibling = sibling_plant(system)
     with pytest.raises(IntegrityError, match="connection belongs to another identity"):
         OfficialScheduleMapping.objects.create(
@@ -413,10 +415,22 @@ def test_discovery_rechecks_manual_priority_at_publication(
             )
 
 
+@pytest.mark.parametrize("same_day", [False, True])
 def test_a_new_verified_meter_revision_ends_the_previous_automatic_scope(
     trusted: tuple[System, Plant, EpiasConnectionRevision],
+    same_day: bool,
 ) -> None:
-    _, _, revision = trusted
+    _, plant, revision = trusted
+    if same_day:
+        OfficialScheduleMapping.objects.create(
+            plant=plant,
+            starts_on=YESTERDAY,
+            ends_before=TODAY,
+            source=OfficialScheduleSource.EPIAS_PMS,
+            connection_revision=revision,
+            plant_eic=PLANT_EIC,
+            pms_plant_id=71,
+        )
     server = CatalogServer()
     with httpx.Client(transport=httpx.MockTransport(server.respond)) as http:
         provider = EpiasClient(http, username=USERNAME, password=PASSWORD)
@@ -424,6 +438,8 @@ def test_a_new_verified_meter_revision_ends_the_previous_automatic_scope(
             revision.connection_id, revision.revision, now=NOW, client=provider
         )
         assert initial is not None
+        if same_day:
+            assert initial.starts_on == TODAY
         EpiasConnection.objects.filter(pk=revision.connection_id).update(revision=2)
         new = EpiasConnectionRevision.objects.create(
             connection_id=revision.connection_id,
@@ -439,7 +455,10 @@ def test_a_new_verified_meter_revision_ends_the_previous_automatic_scope(
     assert newer.connection_revision_id == new.pk
     assert newer.starts_on == TODAY
     initial.refresh_from_db()
-    assert initial.ends_before == TODAY
+    if same_day:
+        assert initial.revoked_at is not None
+    else:
+        assert initial.ends_before == TODAY
 
 
 def test_duplicate_discovery_delivery_returns_its_existing_automatic_mapping(
@@ -466,7 +485,7 @@ def test_duplicate_discovery_delivery_returns_its_existing_automatic_mapping(
     assert OfficialScheduleMapping.objects.get() == recovered
 
 
-def test_historical_archive_rejects_ambiguous_membership_of_known_organizations(
+def test_historical_archive_rejects_ambiguous_membership_across_organizations(
     trusted: tuple[System, Plant, EpiasConnectionRevision],
 ) -> None:
     _, _, revision = trusted
@@ -474,13 +493,13 @@ def test_historical_archive_rejects_ambiguous_membership_of_known_organizations(
     second_unit = {"id": 842, "eic": OTHER_EIC, "name": "Second circuit"}
     server.pms_units.append(second_unit)
     server.bulk_rows.append({"orgId": 3, **second_unit})
-    server.other_catalogs[3] = [second_unit, server.known_units[0]]
     with httpx.Client(transport=httpx.MockTransport(server.respond)) as http:
         provider = EpiasClient(http, username=USERNAME, password=PASSWORD)
         mapping = discover_official_schedule_mapping(
             revision.connection_id, revision.revision, now=NOW, client=provider
         )
         assert mapping is not None
+        server.bulk_rows.append({"orgId": 3, **server.known_units[0]})
         with pytest.raises(EpiasError, match="epias_schedule_discovery_ambiguous"):
             collect_official_schedule(mapping.pk, YESTERDAY, client=provider)
     assert OfficialScheduleSnapshot.objects.count() == 0
@@ -503,7 +522,7 @@ def test_unusable_meter_eic_stops_before_any_provider_request(
     assert server.calls == []
 
 
-def test_explicit_manual_mapping_can_replace_the_automatic_effective_start(
+def test_explicit_manual_mapping_overrides_but_retains_the_automatic_mapping(
     trusted: tuple[System, Plant, EpiasConnectionRevision],
 ) -> None:
     system, plant, revision = trusted
@@ -523,6 +542,7 @@ def test_explicit_manual_mapping_can_replace_the_automatic_effective_start(
             client=provider,
         )
     mapping.refresh_from_db()
-    assert mapping.revoked_at is not None
+    assert mapping.revoked_at is None
+    assert mapping.ends_before is None
     assert verified.source == OfficialScheduleSource.MANUAL
     assert verified.configured_by_id == system.admin.pk

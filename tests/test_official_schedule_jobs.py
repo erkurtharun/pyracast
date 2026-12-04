@@ -638,7 +638,9 @@ def test_existing_production_connection_bootstraps_recent_history_and_basis_can_
     assert run_official_schedule_job(tomorrow.pk, now=NOW)
     assert run_official_schedule_job(yesterday.pk, now=NOW)
     assert OfficialScheduleSnapshot.objects.filter(mapping=mapping).count() == 2
-    assert provider.organization_lookups == 1
+    assert provider.discovery_days == [TODAY, TODAY + DAY, TODAY - DAY]
+    assert provider.organization_lookups == 3
+    assert provider.requests == [TODAY + DAY, TODAY - DAY]
     assert EpiasCollectionJob.objects.filter(connection=meter).count() == pending_production
 
     client, actor = verified_admin()

@@ -30,11 +30,17 @@ CREDENTIALS_REJECTED = "epias_credentials_rejected"
 
 class EpiasError(Exception):
     def __init__(
-        self, code: str, *, retry_after_seconds: int | None = None, retryable: bool = True
+        self,
+        code: str,
+        *,
+        retry_after_seconds: int | None = None,
+        retryable: bool = True,
+        http_status: int | None = None,
     ) -> None:
         super().__init__(code)
         self.retry_after_seconds = retry_after_seconds
         self.retryable = retryable
+        self.http_status = http_status
 
 
 class EpiasCredentialsError(EpiasError):
@@ -340,6 +346,7 @@ class EpiasClient:
             "epias_request_failed",
             retryable=provider_retry.retryable_status(response.status_code)
             or response.status_code == 401,
+            http_status=response.status_code,
             retry_after_seconds=(
                 provider_retry.retry_after_seconds(response.headers.get("Retry-After"))
                 if response.status_code in (429, 503)

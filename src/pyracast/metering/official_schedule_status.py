@@ -1,13 +1,18 @@
 from dataclasses import dataclass
 from datetime import date, datetime
 
-from django.db.models import F, Q
+from django.db.models import Q
 
 from pyracast.epias import TIMEZONE
 from pyracast.metering.models import (
     EpiasJobStatus,
     OfficialScheduleJob,
     OfficialScheduleSnapshot,
+)
+from pyracast.metering.official_schedule_precedence import (
+    preferred_schedule_days,
+    preferred_schedule_mappings,
+    preferred_schedule_snapshots,
 )
 from pyracast.metering.official_schedule_scheduler import (
     DAY,
@@ -46,12 +51,7 @@ def schedule_progress(plant: Plant, first: date, last: date) -> OfficialSchedule
         .filter(Q(ends_before__isnull=True) | Q(ends_before__gt=first))
     )
     covered = {
-        (mapping.pk, mapping.starts_on + offset * DAY)
-        for mapping in mappings
-        for offset in range(
-            max((first - mapping.starts_on).days, 0),
-            (min(last + DAY, mapping.ends_before or last + DAY) - mapping.starts_on).days,
-        )
+        (mapping.pk, day) for day, mapping in preferred_schedule_days(mappings, first, last).items()
     }
     dates = (first, last)
     mapping_ids = [mapping.pk for mapping in mappings]
@@ -91,16 +91,11 @@ def schedule_status(plant: Plant, now: datetime) -> OfficialScheduleStatus:
     local = now.astimezone(TIMEZONE)
     target = local.date() + DAY
     mappings = eligible_mappings().filter(plant=plant)
-    target_mappings = mappings.filter(starts_on__lte=target).filter(
-        Q(ends_before__isnull=True) | Q(ends_before__gt=target)
-    )
-    # Historical mappings can leave out-of-scope snapshots when an open range was closed.
+    target_mappings = preferred_schedule_mappings(mappings, target)
     recent = (
-        OfficialScheduleSnapshot.objects.filter(
-            mapping__in=mappings,
-            target_date__lte=target,
+        preferred_schedule_snapshots(
+            OfficialScheduleSnapshot.objects.filter(mapping__in=mappings, target_date__lte=target)
         )
-        .filter(Q(mapping__ends_before__isnull=True) | Q(mapping__ends_before__gt=F("target_date")))
         .defer("unit_series")
         .order_by("-target_date", "-retrieved_at")
     )
@@ -116,11 +111,7 @@ def schedule_status(plant: Plant, now: datetime) -> OfficialScheduleStatus:
 
 
 def schedule_recheck(plant: Plant, day: date) -> OfficialScheduleJob | None:
-    mappings = (
-        eligible_mappings()
-        .filter(plant=plant, starts_on__lte=day)
-        .filter(Q(ends_before__isnull=True) | Q(ends_before__gt=day))
-    )
+    mappings = preferred_schedule_mappings(eligible_mappings().filter(plant=plant), day)
     return OfficialScheduleJob.objects.filter(
         mapping__in=mappings, target_date=day, recheck_requested_at__isnull=False
     ).first()

@@ -26,7 +26,12 @@ from pyracast.metering.models import (
     OfficialScheduleJob,
     OfficialScheduleMapping,
 )
-from pyracast.metering.official_schedule_gate import due, provider_available
+from pyracast.metering.official_schedule_gate import (
+    RATE_LIMIT_RECOVERY,
+    due,
+    provider_available,
+    provider_cooldown,
+)
 from pyracast.plants.models import active_plant
 from pyracast.provider_retry import next_retry_at
 from pyracast.regions.models import approved_at_current_revision
@@ -185,6 +190,7 @@ def _finish(
         )
         return False
     reason = OfficialScheduleDiscoveryError.PROVIDER_FAILURE
+    job.provider_pause_until, rate_limited = provider_cooldown(now, error)
     if isinstance(error, EpiasError):
         identities = {
             "epias_schedule_discovery_unmatched": OfficialScheduleDiscoveryError.UNMATCHED,
@@ -192,15 +198,16 @@ def _finish(
             "epias_schedule_unit_scope_overlap": OfficialScheduleDiscoveryError.AMBIGUOUS,
         }
         reason = identities.get(str(error), reason)
-        if error.retry_after_seconds is not None:
-            job.provider_pause_until = next_retry_at(now, job.attempts, error.retry_after_seconds)
-    if (not isinstance(error, EpiasError) or error.retryable) and not PROVIDER_JOB.exhausted(
-        job.attempts
-    ):
-        job.available_at = max(
-            job.provider_pause_until or now,
-            next_retry_at(now, job.attempts, minimum_seconds=int(DISCOVERY_RETRY.total_seconds())),
-        )
+    exhausted = PROVIDER_JOB.exhausted(job.attempts)
+    if (not isinstance(error, EpiasError) or error.retryable) and (rate_limited or not exhausted):
+        if exhausted:
+            job.attempts = 0
+            retry_at = now + RATE_LIMIT_RECOVERY
+        else:
+            retry_at = next_retry_at(
+                now, job.attempts, minimum_seconds=int(DISCOVERY_RETRY.total_seconds())
+            )
+        job.available_at = max(job.provider_pause_until or now, retry_at)
         _save_outcome(job, EpiasJobStatus.PENDING, reason)
     else:
         _save_outcome(job, EpiasJobStatus.FAILED, reason)

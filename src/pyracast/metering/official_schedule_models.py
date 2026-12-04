@@ -73,6 +73,7 @@ class OfficialScheduleMapping(models.Model):
                 condition=Q(revoked_at__isnull=True),
                 expressions=(
                     ("plant", RangeOperators.EQUAL),
+                    ("source", RangeOperators.EQUAL),
                     (
                         DateRange("starts_on", "ends_before", RangeBoundary()),
                         RangeOperators.OVERLAPS,

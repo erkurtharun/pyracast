@@ -28,7 +28,7 @@ from pyracast.plants.issued_forecasts import (
     retrospective_options,
 )
 from pyracast.plants.method_outlook import Issue, past_method_issue, retrospective_value
-from pyracast.plants.models import MethodIssue, MethodIssueOrigin, Plant
+from pyracast.plants.models import MethodIssue, MethodIssueOrigin, Plant, PlantConfiguration
 from pyracast.plants.plan_comparison import (
     PlanMode,
     PlanReplayVerifier,
@@ -73,10 +73,12 @@ def plant_production_comparison(
     with read_snapshot():
         tenant_membership(actor, tenant_id)
         region = Region.objects.active().get(pk=region_id, tenant_id=tenant_id)
-        plant = Plant.objects.get(pk=plant_id, region=region)
+        plants = Plant.objects.select_related("current_configuration__binding__provider_account")
+        plant = plants.get(pk=plant_id, region=region)
         plant.region = region
         return production_comparison(
             plant,
+            configuration=plant.current_configuration,
             verify_plan_replays=verify_plan_replays,
             official_plan_read=official_plan_read,
             start_date=start_date,
@@ -90,6 +92,7 @@ def plant_production_comparison(
 def production_comparison(
     plant: Plant,
     *,
+    configuration: PlantConfiguration | None = None,
     verify_plan_replays: PlanReplayVerifier,
     official_plan_read: OfficialPlanRead | None = None,
     start_date: date | None = None,
@@ -102,7 +105,7 @@ def production_comparison(
     today = plant_today(plant, now)
     first, last = _validated_range(start_date, end_date, today)
     with stored_data("plant", plant.pk, first, "production"):
-        production = native_production_days(plant, first, last, now)
+        production = native_production_days(plant, first, last, now, configuration=configuration)
     dates = tuple(row.date for row in production.days)
     figures, times = _forecast_figures(plant, dates, now, today, forecast_time)
     plan_summary, plan_days = plan_comparison(
