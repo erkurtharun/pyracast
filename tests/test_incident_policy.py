@@ -1,8 +1,47 @@
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta, timezone
 
+import pytest
+
 from pyracast.incidents.evidence import IncidentEvidence
-from pyracast.plants.incident_policy import excluded_periods
+from pyracast.plants.incident_policy import excluded_periods, limit_applies
+
+
+@pytest.mark.parametrize(
+    ("dc_mw", "inverter_mw", "export_mw", "applies"),
+    [
+        (None, None, None, False),
+        (0, None, None, True),
+        (65, None, None, True),
+        (130, None, None, True),
+        (None, 85, None, True),
+        (None, None, 0, True),
+        (None, None, 50, True),
+    ],
+    ids=["unknown", "zero-dc", "partial-dc", "full-dc", "inverter", "zero-export", "export"],
+)
+def test_an_outage_limit_applies_when_any_remaining_capacity_is_stated(
+    dc_mw: float | None, inverter_mw: float | None, export_mw: float | None, applies: bool
+) -> None:
+    start = datetime(2026, 11, 4, tzinfo=UTC)
+    record = IncidentEvidence(
+        incident_id=1,
+        revision_id=1,
+        revision=1,
+        recorded_at=start,
+        kind="grid",
+        title="Grid outage",
+        notes="",
+        starts_at=start,
+        ends_at=None,
+        available_dc_mw=dc_mw,
+        available_inverter_mw=inverter_mw,
+        available_export_mw=export_mw,
+        declared_configuration_id=1,
+        cancelled_at=None,
+    )
+
+    assert limit_applies(record) is applies
 
 
 def test_exclusions_clip_merge_and_normalize_active_periods() -> None:

@@ -1,3 +1,4 @@
+import json
 from collections.abc import Iterator
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
@@ -12,11 +13,12 @@ from django.db import connection
 from django.utils import timezone
 
 from pyracast.db import violated_constraint
-from pyracast.forecast_method.contract import Member
+from pyracast.forecast_method.contract import Member, MeterHour
 from pyracast.hosted_weather.models import HostedRun
 from pyracast.incidents.operations import save_incident
 from pyracast.irradiance import local_day_bounds
-from pyracast.plants.models import PlantConfiguration
+from pyracast.method_forecasts.assemble import meter_digest
+from pyracast.plants.models import PlantConfiguration, ProductionObservation
 from pyracast.solar import daylight_window
 from pyracast.update_clock import window_checks
 from tests.support.domain import provider_key
@@ -159,6 +161,84 @@ def test_issued_days_and_outage_scenarios_use_the_region_daylight(
                 assert result["daylight"]["sunset"] == daylight.sunset.isoformat()
                 assert result["daylight"]["status"] == daylight.status
                 assert result["daylight"]["windows"] == windows
+
+
+@pytest.mark.parametrize(
+    ("export_mw", "status"), [(None, "unknown_impact"), (0, "estimated")], ids=["unknown", "stop"]
+)
+def test_issued_and_replayed_training_keep_hours_under_an_outage_of_unknown_capacity(
+    monkeypatch: pytest.MonkeyPatch, export_mw: float | None, status: str
+) -> None:
+    from pyracast.method_forecasts.assemble import slot_day
+    from pyracast.method_forecasts.runtime import deliver_method_issue
+    from pyracast.plants.models import MethodIssue
+
+    system, plant = neutral_plant(monkeypatch)
+    configuration = plant.current_configuration
+    assert configuration is not None
+    enroll(system, plant, monkeypatch)
+    fake_version(monkeypatch)
+    weather_transport(monkeypatch)
+    zone = system.region.timezone
+    day = slot_day(SLOT, zone)
+    start, _ = local_day_bounds(day - timedelta(days=2), zone)
+    end, _ = local_day_bounds(day, zone)
+    hour = timedelta(hours=1)
+    seeded = tuple(
+        MeterHour(start + offset * hour, 26.0) for offset in range((end - start) // hour)
+    )
+    monkeypatch.setattr(timezone, "now", lambda: SLOT - timedelta(minutes=1))
+    ProductionObservation.objects.bulk_create(
+        ProductionObservation(
+            plant=plant,
+            configuration=configuration,
+            starts_at=row.start,
+            ends_at=row.start + hour,
+            energy_mwh=row.energy_mwh,
+            quality="valid",
+            source="Plant meter",
+            recorded_by=system.member,
+        )
+        for row in seeded
+    )
+    save_incident(
+        system.member,
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        kind="grid",
+        title="Grid outage",
+        notes="",
+        starts_at=start,
+        ends_at=None,
+        available_dc_mw=None,
+        available_inverter_mw=None,
+        available_export_mw=export_mw,
+    )
+    monkeypatch.setattr(timezone, "now", lambda: SLOT)
+    deliver_method_issue(pending_slot(plant).pk)
+
+    rows = list(MethodIssue.objects.filter(plant=plant))
+    assert [row.status for row in rows] == ["issued"] * 3
+    for row in rows:
+        assert row.outage_scenarios is not None
+        scenario = row.outage_scenarios["60"]
+        assert scenario["status"] == status
+        assert ("unknown_outage_impact" in scenario["result"]["quality_flags"]) is (
+            export_mw is None
+        )
+    output = StringIO()
+    call_command(
+        "forecast_method_status",
+        username=system.admin.username,
+        plant_id=plant.pk,
+        export_inputs=SLOT,
+        stdout=output,
+    )
+    assert json.loads(output.getvalue())["digests_equal"] is True
+    assert {row.inputs["meter_sha256"] for row in rows} == {
+        meter_digest(seeded if export_mw is None else ())
+    }
 
 
 @pytest.mark.parametrize("answer_kind", ["refused", "incomplete"])

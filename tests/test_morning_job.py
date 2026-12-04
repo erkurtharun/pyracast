@@ -11,6 +11,7 @@ from django.db.models import QuerySet
 from pyracast.background.deadlines import LEASE
 from pyracast.forecast_method.contract import Member
 from pyracast.forecasts.models import CollectionJob
+from pyracast.incidents.operations import save_incident
 from pyracast.irradiance import local_day_bounds
 from pyracast.method_forecasts.gate import gate_run
 from pyracast.method_forecasts.inputs import WeatherSite, prepare
@@ -20,6 +21,7 @@ from pyracast.openmeteo.access import Mode
 from pyracast.orchestration.kinds import COLLECTION
 from pyracast.plants.models import MethodIssue, ProductionObservation
 from pyracast.regions.operations import correct_location
+from pyracast.solar import daylight_window
 from tests.support.method_issues import pending_slot
 from tests.support.morning import (
     AFTER,
@@ -117,9 +119,8 @@ def test_a_run_arriving_during_the_window_issues_at_the_next_check(morning: Morn
     assert_rows(morning.rows(), check=2)
 
 
-def test_a_complete_day_of_meter_readings_is_recorded_at_the_morning_check(
-    morning: Morning,
-) -> None:
+@pytest.fixture
+def morning_with_complete_meter(morning: Morning) -> Morning:
     configuration = morning.plant.current_configuration
     assert configuration is not None
     start, end = local_day_bounds(TODAY - DAY, morning.system.region.timezone)
@@ -137,9 +138,49 @@ def test_a_complete_day_of_meter_readings_is_recorded_at_the_morning_check(
         )
         for offset in range((end - start) // hour)
     )
+    return morning
+
+
+def test_a_complete_day_of_meter_readings_is_recorded_at_the_morning_check(
+    morning_with_complete_meter: Morning,
+) -> None:
+    morning = morning_with_complete_meter
     morning_version(morning)
     morning.cycle(REFERENCE + TICK)
     assert morning.checks().get().meter_day_complete is True
+
+
+@pytest.mark.parametrize(
+    ("export_mw", "complete"), [(None, True), (0, False)], ids=["unknown", "stop"]
+)
+def test_the_morning_meter_check_counts_hours_under_an_outage_of_unknown_capacity(
+    morning_with_complete_meter: Morning, export_mw: float | None, complete: bool
+) -> None:
+    morning = morning_with_complete_meter
+    system = morning.system
+    region = system.region
+    daylight = daylight_window(TODAY - DAY, region.timezone, region.latitude, region.longitude)
+    assert daylight.sunrise is not None
+    assert daylight.sunset is not None
+    save_incident(
+        system.member,
+        system.tenant.pk,
+        region.pk,
+        morning.plant.pk,
+        kind="grid",
+        title="Grid outage",
+        notes="",
+        starts_at=daylight.sunrise,
+        ends_at=daylight.sunset,
+        available_dc_mw=None,
+        available_inverter_mw=None,
+        available_export_mw=export_mw,
+    )
+
+    morning_version(morning)
+    morning.cycle(REFERENCE + TICK)
+
+    assert morning.checks().get().meter_day_complete is complete
 
 
 def test_a_partial_run_delays_only_the_day_with_its_daylight_gap(morning: Morning) -> None:

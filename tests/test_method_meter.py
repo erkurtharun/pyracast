@@ -130,7 +130,7 @@ def test_meter_selection_uses_the_production_and_outages_known_at_the_slot(
             ends_at=hour(index + 1),
             available_dc_mw=None,
             available_inverter_mw=None,
-            available_export_mw=None,
+            available_export_mw=0,
         )
     observation(12, 70)
 
@@ -142,3 +142,94 @@ def test_meter_selection_uses_the_production_and_outages_known_at_the_slot(
     assert dropped == 1
     assert select_plant_meter(plant, start, end, start) == ([], 0)
     assert select_plant_meter(plant, start, end, start - timedelta(days=365)) == ([], 0)
+
+
+@pytest.fixture(
+    params=[
+        pytest.param(
+            (
+                (
+                    (1, 2, None, None),
+                    (3, 4, None, 0),
+                    (4, 5, 0, None),
+                    (5, 6, 65, None),
+                    (6, 7, None, 50),
+                ),
+                (0, 1, 2, 7),
+                (1, 3, 4, 5, 6),
+            ),
+            id="closed-outages",
+        ),
+        pytest.param(
+            (((1, None, None, None),), tuple(range(8)), tuple(range(1, 8))), id="open-unknown"
+        ),
+        pytest.param((((1, None, None, 0),), (0,), tuple(range(1, 8))), id="open-stop"),
+    ],
+)
+def outage_meter(
+    monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest
+) -> tuple[PlantConfiguration, datetime, datetime, tuple[int, ...], tuple[int, ...]]:
+    records, training_hours, outage_hours = request.param
+    system, plant = neutral_plant(monkeypatch)
+    configuration = plant.current_configuration
+    assert configuration is not None
+    connection = EpiasConnection.objects.create(
+        plant=plant,
+        provider_plant_id=2,
+        settlement_plant_id=77,
+        eic="EIC",
+        name="Plant",
+        connected_by=system.member,
+    )
+    acquisition((configuration, connection), values=["26"] * 8 + [None] * 16)
+    start, end = local_day_bounds(DAY, system.region.timezone)
+    monkeypatch.setattr(timezone, "now", lambda: SLOT - timedelta(hours=1))
+    for first, last, dc_mw, export_mw in records:
+        save_incident(
+            system.member,
+            system.tenant.pk,
+            system.region.pk,
+            plant.pk,
+            kind="grid",
+            title="Grid outage",
+            notes="",
+            starts_at=start + timedelta(hours=first),
+            ends_at=None if last is None else start + timedelta(hours=last),
+            available_dc_mw=dc_mw,
+            available_inverter_mw=None,
+            available_export_mw=export_mw,
+        )
+    return configuration, start, end, training_hours, outage_hours
+
+
+def test_training_keeps_meter_under_outages_with_unknown_remaining_capacity(
+    outage_meter: tuple[PlantConfiguration, datetime, datetime, tuple[int, ...], tuple[int, ...]],
+) -> None:
+    from pyracast.plants.measurements import select_plant_meter
+
+    configuration, start, end, training_hours, _ = outage_meter
+    rows, dropped = select_plant_meter(configuration.plant, start, end, SLOT)
+
+    assert [(row.starts_at, row.energy_mwh) for row in rows] == [
+        (start + timedelta(hours=index), 26) for index in training_hours
+    ]
+    assert dropped == 0
+
+
+def test_measurement_readers_label_every_recorded_outage(
+    outage_meter: tuple[PlantConfiguration, datetime, datetime, tuple[int, ...], tuple[int, ...]],
+) -> None:
+    from pyracast.plants.measurements import select_measurements, select_production_measurements
+
+    configuration, start, end, _, outage_hours = outage_meter
+    measured, _ = select_measurements(configuration, start, end, SLOT)
+    production = select_production_measurements(
+        configuration.plant, configuration, start, end, SLOT
+    )
+    expected = [
+        (start + timedelta(hours=index), "outage" if index in outage_hours else "valid")
+        for index in range(8)
+    ]
+
+    assert [(row.starts_at, row.quality) for row in measured] == expected
+    assert [(row.starts_at, row.quality) for row in production.selection.effective] == expected
