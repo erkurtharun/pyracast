@@ -64,6 +64,13 @@ const sustained: Candidate = {
     meter_sources: ["manual", "realtime_generation"],
 };
 
+const atBoundary = {
+    ...activeOutage,
+    id: 52,
+    title: "Later outage",
+    starts_at: recovered.observed_through,
+};
+
 function candidatePage(
     rows: Candidate[],
     data_status: Schemas["OutageCandidatePage"]["data_status"] = "available",
@@ -238,7 +245,7 @@ test("an administrator checks evidence and records an edited, open outage", asyn
     ).toBeDisabled();
     await candidate.getByRole("button", { name: "Confirm as outage" }).click();
     const form = candidate.getByRole("region", { name: "Confirm as outage" });
-    await expect(form.getByLabel("Type")).toHaveValue("");
+    await expect(form.getByLabel("Type")).toHaveValue("other");
     await expect(form.getByLabel("End (optional)")).toHaveValue("");
     await expect(form.getByLabel("Effect")).toHaveValue("unknown");
     await form.getByLabel("Type").selectOption("grid");
@@ -259,17 +266,193 @@ test("an administrator checks evidence and records an edited, open outage", asyn
     ).toBeVisible();
 });
 
+test("an administrator records a possible outage with the default type and unknown effect", async ({
+    page,
+}) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await signIn(page);
+    await page.clock.setFixedTime(now);
+    await serveOutages(page, []);
+    let row = sustained;
+    await serveCandidates(page, () => candidatePage([row]));
+    const title = "Possible sustained underproduction";
+    await page.route(
+        "**/plants/21/outage-candidates/2/confirm/",
+        async (route) => {
+            expect(route.request().method()).toBe("POST");
+            expect(route.request().postDataJSON()).toEqual({
+                expected_revision: 1,
+                kind: "other",
+                title,
+                notes: "",
+                starts_at: "2026-07-13T07:00:00.000Z",
+                ends_at: null,
+                available_dc_mw: null,
+                available_inverter_mw: null,
+                available_export_mw: null,
+            });
+            row = {
+                ...row,
+                revision: 2,
+                review_status: "confirmed",
+                incident_id: activeOutage.id,
+                reviewed_at: now.toISOString(),
+            };
+            await route.fulfill({ json: answer("OutageCandidate", row) });
+        },
+    );
+    await openPlant(page, "Outages");
+
+    const candidate = article(page, title);
+    await candidate
+        .getByRole("button", { name: "Review", exact: true })
+        .click();
+    await candidate.getByRole("button", { name: "Confirm as outage" }).click();
+    const form = candidate.getByRole("region", { name: "Confirm as outage" });
+    const type = form.getByLabel("Type");
+    await expect.soft(type).toHaveValue("other");
+    await expect
+        .soft(
+            form.getByText(
+                "Check the start and end; leave the end blank if the outage is still going on. Change the type only if you know the cause. If you do not know how much capacity is still in service, keep Effect unknown.",
+                { exact: true },
+            ),
+        )
+        .toBeVisible();
+    await expect(
+        type.locator("option").filter({ hasText: /^Choose an outage type\.$/ }),
+    ).toHaveCount(0);
+    await expect(type.locator("option:checked")).toHaveText("Other");
+    await expect(form.getByLabel("Effect")).toHaveValue("unknown");
+    await expect(form.getByLabel("End (optional)")).toHaveValue("");
+    expect(await accessibilityViolations(page, ".outage-candidates")).toEqual(
+        [],
+    );
+    await form.getByRole("button", { name: "Record outage" }).click();
+    await expect(
+        page.getByText("Outage recorded from candidate."),
+    ).toBeFocused();
+});
+
+for (const { scenario, outages, recordedText } of [
+    {
+        scenario: "no outages are recorded",
+        outages: [],
+        recordedText: "No outages recorded.",
+    },
+    {
+        scenario: "the only outage starts at the observation boundary",
+        outages: [atBoundary],
+        recordedText: atBoundary.title,
+    },
+]) {
+    test(`the review omits Link when ${scenario}`, async ({ page }) => {
+        await signIn(page);
+        await page.clock.setFixedTime(now);
+        await serveOutages(page, outages);
+        await serveCandidates(page, () => candidatePage([recovered]));
+        await openPlant(page, "Outages");
+        await expect(
+            page.getByText(recordedText, { exact: true }),
+        ).toBeVisible();
+
+        const candidate = article(page);
+        await candidate
+            .getByRole("button", { name: "Review", exact: true })
+            .click();
+        const choices = candidate.getByRole("region", {
+            name: "Review possible outage",
+        });
+        await expect(
+            choices.getByRole("button", { name: "Confirm as outage" }),
+        ).toBeVisible();
+        await expect(
+            choices.getByRole("button", { name: "Reject candidate" }),
+        ).toBeVisible();
+        await expect
+            .soft(
+                choices.getByRole("button", {
+                    name: "Link to recorded outage",
+                }),
+            )
+            .toHaveCount(0);
+        await expect(
+            choices.getByText(
+                "No recorded outage overlaps the observed period.",
+            ),
+        ).toHaveCount(0);
+    });
+}
+
+test("the review omits Link and explains an unavailable outage list", async ({
+    page,
+}) => {
+    await signIn(page);
+    await page.clock.setFixedTime(now);
+    await page.route("**/plants/21/outages/", (route) =>
+        route.fulfill({
+            status: 503,
+            json: errorBody("busy", "Service is busy."),
+        }),
+    );
+    await serveCandidates(page, () => candidatePage([recovered]));
+    await openPlant(page, "Outages");
+    await expect(
+        page.getByRole("alert").filter({ hasText: "Service is busy." }),
+    ).toBeVisible();
+
+    const candidate = article(page);
+    await candidate
+        .getByRole("button", { name: "Review", exact: true })
+        .click();
+    const choices = candidate.getByRole("region", {
+        name: "Review possible outage",
+    });
+    await expect(
+        choices.getByText("Recorded outages are currently unavailable."),
+    ).toBeVisible();
+    await expect(
+        choices.getByRole("button", { name: "Link to recorded outage" }),
+    ).toHaveCount(0);
+});
+
+test("an administrator sees only actionable choices on a narrow Turkish screen", async ({
+    page,
+}) => {
+    await page.setViewportSize({ width: 375, height: 812 });
+    await signIn(page, { language: "tr" });
+    await page.clock.setFixedTime(now);
+    await serveOutages(page, []);
+    await serveCandidates(page, () => candidatePage([recovered]));
+    await openPlant(page, "Kesintiler");
+    await expect(page.getByText("Kayıtlı kesinti yok.")).toBeVisible();
+
+    const candidate = article(page, "Olası kısa süreli duruş");
+    await candidate
+        .getByRole("button", { name: "İncele", exact: true })
+        .click();
+    const choices = candidate.getByRole("region", {
+        name: "Olası kesintiyi incele",
+    });
+    await expect(
+        choices.getByRole("button", { name: "Kesinti olarak onayla" }),
+    ).toBeVisible();
+    await expect(
+        choices.getByRole("button", { name: "Adayı reddet" }),
+    ).toBeVisible();
+    expect(
+        await page.evaluate(() => document.documentElement.scrollWidth),
+    ).toBe(375);
+    await expect(
+        choices.getByRole("button", { name: "Mevcut kesintiye bağla" }),
+    ).toHaveCount(0);
+});
+
 test("an administrator links only an overlapping recorded outage", async ({
     page,
 }) => {
     await signIn(page);
     await page.clock.setFixedTime(now);
-    const atBoundary = {
-        ...activeOutage,
-        id: 52,
-        title: "Later outage",
-        starts_at: recovered.observed_through,
-    };
     await serveOutages(page, [activeOutage, atBoundary]);
     let row = recovered;
     await serveCandidates(page, () => candidatePage([row]));
@@ -319,6 +502,39 @@ test("an administrator links only an overlapping recorded outage", async ({
     await expect(
         page.getByRole("heading", { name: activeOutage.title }),
     ).toBeVisible();
+});
+
+test("focus returns to the review heading when a refresh removes the focused Link choice", async ({
+    page,
+}) => {
+    await signIn(page);
+    const outages = [activeOutage];
+    await serveOutages(page, outages);
+    await serveCandidates(page, () => candidatePage([recovered]));
+    await openPlant(page, "Outages");
+
+    const candidate = article(page);
+    await candidate
+        .getByRole("button", { name: "Review", exact: true })
+        .click();
+    const heading = candidate.getByRole("heading", {
+        name: "Review possible outage",
+    });
+    const link = candidate.getByRole("button", {
+        name: "Link to recorded outage",
+    });
+    await expect(heading).toBeFocused();
+    await expect(link).toBeEnabled();
+    await page.keyboard.press("Tab");
+    await page.keyboard.press("Tab");
+    await expect(link).toBeFocused();
+
+    outages.length = 0;
+    await page.clock.runFor(5_000);
+    await focusWindow(page);
+    await expect(page.getByText("No outages recorded.")).toBeVisible();
+    await expect.soft(link).toHaveCount(0);
+    await expect(heading).toBeFocused();
 });
 
 test("a stale decision requires reviewing the current candidate before resubmitting", async ({
