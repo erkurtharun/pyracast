@@ -20,12 +20,12 @@ from pyracast.metering import official_schedules as schedule_operations
 from pyracast.metering.models import OfficialScheduleMapping
 from pyracast.metering.official_schedule_discovery import official_schedule_discovery_status
 from pyracast.metering.official_schedule_scheduler import (
-    DAY,
     HISTORY_DAYS,
     queue_official_schedule_backfill,
     request_official_schedule_recheck,
 )
 from pyracast.metering.official_schedule_status import (
+    schedule_collection,
     schedule_progress,
     schedule_recheck,
     schedule_status,
@@ -138,6 +138,8 @@ class ScheduleBackfillForm(forms.Form):
     def __init__(self, data: QueryDict | None, *, today: date) -> None:
         super().__init__(data)
         self.today = today
+        for field in self.fields.values():
+            field.widget.attrs["max"] = today.isoformat()
 
     def clean(self) -> dict[str, object]:
         values = super().clean() or {}
@@ -207,7 +209,13 @@ def official_schedules(
     now = timezone.now()
     today = now.astimezone(TIMEZONE).date()
     action = request.POST.get("action")
+    advanced = action != "backfill" and (
+        request.GET.get("advanced") == "1"
+        or "day" in request.GET
+        or action in ("catalog", "select", "map", "confirm_basis", "revoke", "recheck")
+    )
     mapping_form = ScheduleMappingForm(request.POST if action == "map" else None)
+    selected_unit = action == "map" and request.POST.get("catalog_selection") == "1"
     basis_form = ScheduleBasisForm(request.POST if action == "confirm_basis" else None)
     catalog_form = ScheduleCatalogForm(
         request.POST if action == "catalog" else None, auto_id="id_catalog_%s"
@@ -225,7 +233,8 @@ def official_schedules(
         request.POST if action == "recheck" else request.GET if "day" in request.GET else None
     )
     recheck_form = ScheduleRecheckForm(recheck_values)
-    target = reverse("admin:workspace_official_schedules", args=(region.pk,))
+    history_url = reverse("admin:workspace_official_schedules", args=(region.pk,))
+    advanced_url = f"{history_url}?advanced=1"
     if request.method == "POST":
         actor = cast(User, request.user)
         if action == "catalog" and catalog_form.is_valid():
@@ -239,6 +248,7 @@ def official_schedules(
             selection = ScheduleUnitChoice(request.POST)
             if selection.is_valid():
                 mapping_form = ScheduleMappingForm(initial=selection.mapping_initial())
+                selected_unit = True
                 status = 200
             else:
                 catalog_notice = _("Choose a market unit from the catalog results.")
@@ -269,7 +279,7 @@ def official_schedules(
                 messages.success(
                     request, _("Market units verified. Collection will start automatically.")
                 )
-                return redirect(target)
+                return redirect(advanced_url)
         if action == "confirm_basis" and basis_form.is_valid():
             data = basis_form.cleaned_data
             mapping = get_object_or_404(OfficialScheduleMapping, plant=plant, pk=data["mapping"])
@@ -288,7 +298,7 @@ def official_schedules(
                 )
             else:
                 messages.success(request, _("Measurement basis confirmed for the effective date."))
-                return redirect(target)
+                return redirect(f"{advanced_url}#mappings-title")
         if action == "revoke":
             mapping = get_object_or_404(
                 OfficialScheduleMapping,
@@ -297,7 +307,7 @@ def official_schedules(
             )
             if revoke_official_schedule(mapping.pk, actor=actor):
                 messages.success(request, _("The market unit mapping was revoked."))
-            return redirect(target)
+            return redirect(f"{advanced_url}#mappings-title")
         if action == "backfill" and backfill_form.is_valid():
             first, last = (backfill_form.cleaned_data[key] for key in ("first", "last"))
             try:
@@ -307,7 +317,9 @@ def official_schedules(
             except ObjectDoesNotExist:
                 backfill_form.add_error(None, _("The plant changed while history was requested."))
             else:
-                return redirect(f"{target}?first={first.isoformat()}&last={last.isoformat()}")
+                return redirect(
+                    f"{history_url}?first={first.isoformat()}&last={last.isoformat()}#history-result"
+                )
         if action == "recheck" and recheck_form.is_valid():
             day = recheck_form.cleaned_data["day"]
             try:
@@ -323,8 +335,42 @@ def official_schedules(
                     messages.info(
                         request, _("Verification is already queued or was requested recently.")
                     )
-                return redirect(f"{target}?day={day.isoformat()}")
-    recent_progress = schedule_progress(plant, today - (HISTORY_DAYS - 1) * DAY, today)
+                return redirect(f"{advanced_url}&day={day.isoformat()}#recheck-title")
+    discovery = official_schedule_discovery_status(plant.pk, now=now)
+    context = {
+        **site.each_context(request),
+        "region": region,
+        "plant": plant,
+        "workspace_section": "plants",
+        "history_url": history_url,
+        "advanced_url": advanced_url,
+        "schedules": schedule_status(plant, now),
+    }
+    if advanced:
+        return TemplateResponse(
+            request,
+            "admin/workspace/official_schedule_advanced.html",
+            {
+                **context,
+                "mapping_form": mapping_form,
+                "selected_unit": selected_unit,
+                "manual_entry": request.GET.get("mapping") == "manual",
+                "basis_form": basis_form,
+                "basis_choices": MeasurementBasis.choices,
+                "discovery": discovery,
+                "catalog_form": catalog_form,
+                "catalog": catalog,
+                "catalog_notice": catalog_notice,
+                "recheck_form": recheck_form,
+                "recheck_job": schedule_recheck(plant, recheck_form.cleaned_data["day"])
+                if recheck_form.is_valid()
+                else None,
+                "mappings": OfficialScheduleMapping.objects.filter(plant=plant)
+                .prefetch_related("units", "basis_confirmations")
+                .order_by("-starts_on", "-pk"),
+            },
+            status=status,
+        )
     progress = None
     if backfill_form.is_valid():
         progress = schedule_progress(
@@ -334,27 +380,10 @@ def official_schedules(
         request,
         "admin/workspace/official_schedules.html",
         {
-            **site.each_context(request),
-            "region": region,
-            "workspace_section": "plants",
-            "mapping_form": mapping_form,
-            "basis_form": basis_form,
-            "basis_choices": MeasurementBasis.choices,
-            "discovery": official_schedule_discovery_status(plant.pk, now=now),
-            "catalog_form": catalog_form,
-            "catalog": catalog,
-            "catalog_notice": catalog_notice,
+            **context,
+            "collection": schedule_collection(plant, today, discovery),
             "backfill_form": backfill_form,
             "progress": progress,
-            "recent_progress": recent_progress,
-            "recheck_form": recheck_form,
-            "recheck_job": schedule_recheck(plant, recheck_form.cleaned_data["day"])
-            if recheck_form.is_valid()
-            else None,
-            "schedules": schedule_status(plant, now),
-            "mappings": OfficialScheduleMapping.objects.filter(plant=plant)
-            .prefetch_related("units", "basis_confirmations")
-            .order_by("-starts_on", "-pk"),
         },
         status=status,
     )

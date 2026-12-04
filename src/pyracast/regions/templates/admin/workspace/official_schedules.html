@@ -1,182 +1,71 @@
 {% extends "admin/workspace/base.html" %}
-{% load i18n l10n tz %}
-{% block title %}{% translate "Official first KGÜP" %}{% endblock %}
-{% block heading %}{% translate "Official first KGÜP" %}{% endblock %}
+{% load i18n %}
+{% block title %}{% translate "Plant schedule (KGÜP)" %}{% endblock %}
+{% block heading %}{% translate "Plant schedule (KGÜP)" %}{% endblock %}
 {% block backlink %}<a class="back-link" href="{% url 'admin:workspace_plant' region.pk %}">{% translate "Back to plant" %}</a>{% endblock %}
-{% block lead %}<p class="lead">{{ region.tenant.name }} · {{ region.name }}</p>{% endblock %}
+{% block lead %}<p class="lead">{{ region.tenant.name }} · {{ plant.name }}{% if plant.name != region.name %} · {{ region.name }}{% endif %}</p>{% endblock %}
 {% block content %}
-  <section class="panel" aria-labelledby="publication-title">
-    <h2 id="publication-title">{% translate "Publication and collection" %}</h2>
-    <p>{% translate "Pyracast checks for tomorrow's first official daily generation plan from 16:00 Türkiye time. Delayed or incomplete publication is retried." %}</p>
-    <dl class="facts">
-      <div><dt>{% translate "Tomorrow's plan" %} ({{ schedules.next_date|date:"j M Y" }})</dt>
-        <dd>
-          {% if schedules.next_snapshot %}{% translate "Saved" %}
-          {% elif schedules.next_job.last_error == "partial_data" %}{% translate "Incomplete publication" %}
-          {% elif schedules.next_job.status == "awaiting_publication" %}{% translate "Unpublished" %}
-          {% elif schedules.next_job.status == "failed" %}{% translate "Collection failed" %}
-          {% elif schedules.next_job.last_error %}{{ schedules.next_job.get_last_error_display }}
-          {% elif schedules.next_job %}{% translate "Awaiting collection or publication" %}
-          {% elif schedules.next_mapped %}{% translate "Waiting for the publication window" %}
-          {% else %}{% translate "No verified mapping for this date" %}
-          {% endif %}
-        </dd>
-      </div>
-      <div><dt>{% translate "Latest archived plan" %}</dt>
-        <dd>{% if schedules.latest_archive %}{{ schedules.latest_archive.target_date|date:"j M Y" }} · <time datetime="{{ schedules.latest_archive.retrieved_at|date:'c' }}">{{ schedules.latest_archive.retrieved_at|timezone:"Europe/Istanbul"|date:"j M Y, H:i T" }}</time>{% else %}{% translate "None saved yet" %}{% endif %}</dd>
-      </div>
-    </dl>
-  </section>
-  <section class="panel" aria-labelledby="mappings-title">
-    <h2 id="mappings-title">{% translate "Verified market unit mappings" %}</h2>
-    <p>{% translate "An enabled EPİAŞ production connection is checked automatically for a matching official plan." %}</p>
-    {% if discovery %}
-      <p role="status">{% translate "Automatic verification" %} · {{ discovery.get_status_display }}{% if discovery.last_error %} · {{ discovery.get_last_error_display }}{% endif %}</p>
-      {% if discovery.last_error == "mapping_changed" %}
-        <p>{% translate "Set a new effective mapping with the verified market units to resume daily collection." %}</p>
-      {% elif discovery.status == "failed" %}<p>{% translate "Check the market unit in the catalog below." %}</p>{% endif %}
-    {% endif %}
-    {{ basis_form.non_field_errors }}
-    {{ basis_form.mapping.errors }}
-    <ul>
-      {% for mapping in mappings %}
-        <li>
-          {{ mapping.starts_on|date:"j M Y" }}
-          {% if mapping.ends_before %}— {% blocktranslate with end=mapping.ends_before|date:"j M Y" %}before {{ end }}{% endblocktranslate %}{% endif %}
-          {% if mapping.revoked_at %}· {% translate "Revoked" %}{% endif %}
-          {% if mapping.connection_revision_id %}
-            · {% translate "Verified from the EPİAŞ production connection" %}
-            <p>{% translate "Plant EIC" %} {{ mapping.plant_eic }} · {% translate "Market catalog plant ID" %} {{ mapping.pms_plant_id|unlocalize }}</p>
-          {% else %}· {% translate "Manually verified mapping" %}{% endif %}
-          <ul>
-            {% for unit in mapping.units.all %}
-              <li>{% if unit.name %}{{ unit.name }} · {% endif %}{{ unit.organization_id|unlocalize }} / {{ unit.uevcb_id|unlocalize }} / {{ unit.uevcb_eic }}</li>
-            {% endfor %}
-          </ul>
-          {% if mapping.measurement_basis %}<p>{{ mapping.get_measurement_basis_display }}</p>{% endif %}
-          {% if mapping.connection_revision_id and not mapping.revoked_at %}
-            {% for confirmation in mapping.basis_confirmations.all %}
-              <p>{{ confirmation.starts_on|date:"j M Y" }} · {{ confirmation.get_measurement_basis_display }}</p>
-            {% endfor %}
-            {% with mapping_id=mapping.pk|stringformat:"d" %}
-            <details{% if basis_form.mapping.value == mapping_id %} open{% endif %}>
-              <summary>{% translate "Confirm measured-energy comparison basis" %}</summary>
-              <form method="post" class="form">
-                {% csrf_token %}
-                <input type="hidden" name="action" value="confirm_basis">
-                <input type="hidden" name="mapping" value="{{ mapping.pk|unlocalize }}">
-                <label>{% translate "First effective date" %} <input type="date" name="starts_on" min="{{ mapping.starts_on|date:'Y-m-d' }}"{% if basis_form.mapping.value == mapping_id %} value="{{ basis_form.starts_on.value|default_if_none:'' }}"{% endif %} required></label>
-                {% if basis_form.mapping.value == mapping_id %}{{ basis_form.starts_on.errors }}{% endif %}
-                <label>{% translate "Verified measurement basis" %}
-                  <select name="basis" required>
-                    <option value="">{% translate "Choose the verified basis" %}</option>
-                    {% for value, label in basis_choices %}<option value="{{ value }}"{% if basis_form.mapping.value == mapping_id and basis_form.basis.value == value %} selected{% endif %}>{{ label }}</option>{% endfor %}
-                  </select>
-                </label>
-                {% if basis_form.mapping.value == mapping_id %}{{ basis_form.basis.errors }}{% endif %}
-                <button class="btn btn--quiet" type="submit">{% translate "Confirm basis" %}</button>
-              </form>
-            </details>
-            {% endwith %}
-          {% endif %}
-          {% if not mapping.revoked_at %}
-            <form method="post">
-              {% csrf_token %}
-              <input type="hidden" name="action" value="revoke">
-              <input type="hidden" name="mapping" value="{{ mapping.pk|unlocalize }}">
-              <button class="btn btn--quiet" type="submit">{% translate "Revoke this mapping" %}</button>
-            </form>
-          {% endif %}
-        </li>
-      {% empty %}<li>{% translate "No market units verified yet." %}</li>{% endfor %}
-    </ul>
-    <p><a class="text-link" href="https://seffaflik.epias.com.tr/electricity-service/technical/tr/index.html#_uevcb-list">{% translate "Official EPİAŞ UEVÇB catalog reference" %}</a></p>
-    <form method="post" class="form">
-      {% csrf_token %}
-      <input type="hidden" name="action" value="catalog">
-      {{ catalog_form.as_div }}
-      <button class="btn" type="submit">{% translate "Find market units" %}</button>
-    </form>
-    {% if catalog_notice %}<p class="notice notice--error" role="alert">{{ catalog_notice }}</p>{% endif %}
-    {% if catalog %}
-      {% if catalog.units %}
-        <form method="post" class="form">
-          {% csrf_token %}
-          <input type="hidden" name="action" value="select">
-          <input type="hidden" name="effective_date" value="{{ catalog.effective_date|date:'Y-m-d' }}">
-          <input type="hidden" name="organization_id" value="{{ catalog.organization_id|unlocalize }}">
-          <fieldset>
-            <legend>{% translate "Choose a unit from the EPİAŞ catalog" %}</legend>
-            {% for unit in catalog.units %}
-              <div>
-                <label><input type="radio" name="unit" value="{{ unit.id|unlocalize }},{{ unit.eic }}" required>
-                  {% if unit.name %}{{ unit.name }} · {% endif %}{{ unit.id|unlocalize }} · {{ unit.eic }}
-                </label>
-              </div>
-            {% endfor %}
-          </fieldset>
-          {% if catalog.has_more %}<p>{% translate "Use the exact unit ID or EIC to find a unit beyond these results." %}</p>{% endif %}
-          <button class="btn" type="submit">{% translate "Use selected unit" %}</button>
-        </form>
+  <section class="panel panel--narrow" aria-labelledby="history-title">
+    <h2 id="history-title" tabindex="-1">{% translate "Past plans" %}</h2>
+    <p>
+      {% if collection.status == "verified" %}{% translate "Plans are collected automatically from your EPİAŞ connection." %}
+      {% elif collection.status == "manual" %}{% translate "Verified market unit in use" %}
+      {% elif collection.status == "review" %}
+        {% translate "The market unit needs review." %}
+        <a class="text-link" href="{{ advanced_url }}#catalog-title">{% translate "Review mapping" %}</a>
+      {% elif collection.status == "unavailable" %}{% translate "EPİAŞ verification is currently unavailable." %}
+      {% elif collection.status == "pending" %}{% translate "Verifying the EPİAŞ connection." %}
+      {% elif collection.status == "historical" %}{% translate "Collection is available for previously verified dates." %}
       {% else %}
-        <p role="status">{% translate "No matching verifiable units were found for this organization and date." %}</p>
+        {% translate "No active EPİAŞ connection." %}
+        <a class="text-link" href="{% url 'admin:workspace_plant' region.pk %}#epias-title">{% translate "Open EPİAŞ settings" %}</a>
       {% endif %}
+    </p>
+    {% if collection.history_available or backfill_form.errors %}
+      <form method="post" class="form">
+        {% csrf_token %}
+        {% if backfill_form.errors %}
+          <div class="notice notice--error" role="alert" tabindex="-1" data-error-summary>
+            {% include "admin/workspace/form_errors.html" with form=backfill_form %}
+          </div>
+        {% endif %}
+        <input type="hidden" name="action" value="backfill">
+        <div class="field-grid">
+          {% include "admin/workspace/field.html" with field=backfill_form.first %}
+          {% include "admin/workspace/field.html" with field=backfill_form.last %}
+        </div>
+        <p class="row-meta" id="history-limit">{% translate "Choose up to 366 days through today." %}</p>
+        <div class="form-actions"><button class="btn btn--primary" type="submit" aria-describedby="history-limit">{% translate "Fetch missing days" %}</button></div>
+      </form>
     {% endif %}
-    <h3>{% translate "Confirm the market unit and dates" %}</h3>
-    <form method="post" class="form">
-      {% csrf_token %}
-      <input type="hidden" name="action" value="map">
-      {{ mapping_form.non_field_errors }}
-      {{ mapping_form.starts_on.as_field_group }}
-      {{ mapping_form.ends_before.as_field_group }}
-      {{ mapping_form.organization_id.as_field_group }}
-      {{ mapping_form.uevcb_id.as_field_group }}
-      {{ mapping_form.uevcb_eic.as_field_group }}
-      {{ mapping_form.basis.as_field_group }}
-      <details{% if mapping_form.additional_units.errors %} open{% endif %}>
-        <summary>{% translate "Additional market units" %}</summary>
-        {{ mapping_form.additional_units.as_field_group }}
-      </details>
-      <button class="btn" type="submit">{% translate "Verify and save mapping" %}</button>
-    </form>
   </section>
-  <section class="panel" aria-labelledby="history-title">
-    <h2 id="history-title">{% translate "Official plan history" %}</h2>
-    <p>{% translate "History fills automatically for up to 366 days within verified mapping periods. Request an earlier period or retry missing days in batches of up to 366 days." %}</p>
-    {% blocktranslate with archived=recent_progress.archived pending=recent_progress.queued asvar archive_summary %}Recent history has {{ archived }} archived days and {{ pending }} queued or running days.{% endblocktranslate %}
-    <p>{{ archive_summary }}</p>
-    <form method="post" class="form">
-      {% csrf_token %}
-      <input type="hidden" name="action" value="backfill">
-      {{ backfill_form.as_div }}
-      <button class="btn" type="submit">{% translate "Collect history for these dates" %}</button>
-    </form>
-    {% if progress %}
+  {% if progress %}
+    <section class="panel panel--narrow" aria-labelledby="history-result">
+      <h2 id="history-result" tabindex="-1">{% translate "Collection progress" %}</h2>
+      <p class="row-meta">{{ backfill_form.cleaned_data.first|date:"j M Y" }}{% if backfill_form.cleaned_data.first != backfill_form.cleaned_data.last %} – {{ backfill_form.cleaned_data.last|date:"j M Y" }}{% endif %}</p>
       <div role="status">
         <dl class="facts">
-          <div><dt>{% translate "Requested days" %}</dt><dd>{{ progress.requested }}</dd></div>
-          <div><dt>{% translate "Archived days" %}</dt><dd>{{ progress.archived }}</dd></div>
-          <div><dt>{% translate "Missing days" %}</dt><dd>{{ progress.missing }}</dd></div>
-          <div><dt>{% translate "Queued or running" %}</dt><dd>{{ progress.queued }}</dd></div>
-          <div><dt>{% translate "Unpublished or incomplete" %}</dt><dd>{{ progress.unavailable }}</dd></div>
-          <div><dt>{% translate "Failed" %}</dt><dd>{{ progress.failed }}</dd></div>
+          <div><dt>{% translate "Archived days" %}</dt><dd>{{ progress.archived }} / {{ progress.requested }}</dd></div>
+          {% if progress.queued %}<div><dt>{% translate "Queued or running" %}</dt><dd>{{ progress.queued }}</dd></div>{% endif %}
+          {% if progress.unavailable %}<div><dt>{% translate "Unpublished or incomplete" %}</dt><dd>{{ progress.unavailable }}</dd></div>{% endif %}
+          {% if progress.failed %}<div><dt>{% translate "Failed" %}</dt><dd>{{ progress.failed }}</dd></div>{% endif %}
           {% if progress.unconfigured %}<div><dt>{% translate "Without a verified mapping" %}</dt><dd>{{ progress.unconfigured }}</dd></div>{% endif %}
         </dl>
       </div>
-      {% if progress.queued %}<p><a class="text-link" href="?first={{ backfill_form.cleaned_data.first|date:'Y-m-d' }}&amp;last={{ backfill_form.cleaned_data.last|date:'Y-m-d' }}">{% translate "Refresh progress" %}</a></p>{% endif %}
+      {% if progress.queued %}
+        <p class="row-meta">{% translate "Collection continues in the background." %}</p>
+        <form class="form-actions" method="get" action="{{ history_url }}#history-result">
+          <input type="hidden" name="first" value="{{ backfill_form.cleaned_data.first|date:'Y-m-d' }}">
+          <input type="hidden" name="last" value="{{ backfill_form.cleaned_data.last|date:'Y-m-d' }}">
+          <button class="btn btn--quiet" type="submit">{% translate "Refresh progress" %}</button>
+        </form>
+      {% endif %}
+    </section>
+  {% endif %}
+  <div class="panel--narrow">
+    {% if schedules.latest_archive %}
+      <dl class="facts facts--compact"><div><dt>{% translate "Latest archived plan" %}</dt><dd><time datetime="{{ schedules.latest_archive.target_date|date:'Y-m-d' }}">{{ schedules.latest_archive.target_date|date:"j M Y" }}</time></dd></div></dl>
     {% endif %}
-  </section>
-  <section class="panel" aria-labelledby="recheck-title">
-    <h2 id="recheck-title">{% translate "Verify a saved day again" %}</h2>
-    <p>{% translate "Request a fresh market check for one archived day. A verified correction is saved as a new revision." %}</p>
-    <form method="post" class="form">
-      {% csrf_token %}
-      <input type="hidden" name="action" value="recheck">
-      {{ recheck_form.as_div }}
-      <button class="btn" type="submit">{% translate "Verify saved day again" %}</button>
-    </form>
-    {% if recheck_job %}
-      <p role="status">{{ recheck_job.target_date|date:"j M Y" }} · {{ recheck_job.get_status_display }}{% if recheck_job.last_error %} · {{ recheck_job.get_last_error_display }}{% endif %}</p>
-    {% endif %}
-  </section>
+    {% if collection.status != "review" %}<p><a class="text-link" href="{{ advanced_url }}">{% translate "Advanced options" %}</a></p>{% endif %}
+  </div>
 {% endblock %}

@@ -3520,8 +3520,44 @@ msgid_plural "Choose up to %(days)s days."
 msgstr[0] "En çok %(days)s gün seçebilirsiniz."
 msgstr[1] "En çok %(days)s gün seçebilirsiniz."
 
-msgid "Official first KGÜP"
-msgstr "Resmî ilk KGÜP"
+msgid "Plant schedule (KGÜP)"
+msgstr "Santral planı (KGÜP)"
+
+msgid "Plant schedule advanced options"
+msgstr "Santral planı için gelişmiş seçenekler"
+
+msgid "Back to plan history"
+msgstr "Plan geçmişine dön"
+
+msgid "Advanced options"
+msgstr "Gelişmiş seçenekler"
+
+msgid "Plans are collected automatically from your EPİAŞ connection."
+msgstr "Planlar EPİAŞ bağlantınızdan otomatik alınıyor."
+
+msgid "Verified market unit in use"
+msgstr "Doğrulanmış piyasa birimi kullanılıyor"
+
+msgid "Verifying the EPİAŞ connection."
+msgstr "EPİAŞ bağlantısı doğrulanıyor."
+
+msgid "EPİAŞ verification is currently unavailable."
+msgstr "EPİAŞ doğrulaması şu anda yapılamıyor."
+
+msgid "The market unit needs review."
+msgstr "Piyasa birimi eşleşmesi incelenmeli."
+
+msgid "Review mapping"
+msgstr "Eşleşmeyi incele"
+
+msgid "Collection is available for previously verified dates."
+msgstr "Daha önce doğrulanan tarihler için veri alınabilir."
+
+msgid "No active EPİAŞ connection."
+msgstr "Etkin EPİAŞ bağlantısı yok."
+
+msgid "Open EPİAŞ settings"
+msgstr "EPİAŞ ayarlarını aç"
 
 msgid "First effective date"
 msgstr "İlk geçerlilik tarihi"
@@ -3563,7 +3599,7 @@ msgid "From"
 msgstr "Başlangıç"
 
 msgid "Through"
-msgstr "Son gün (dahil)"
+msgstr "Bitiş (dahil)"
 
 msgid "Saved day"
 msgstr "Arşivlenmiş gün"
@@ -3647,7 +3683,7 @@ msgid "No verified mapping for this date"
 msgstr "Bu tarih için doğrulanmış eşleme yok"
 
 msgid "Latest archived plan"
-msgstr "Arşivdeki en yeni program"
+msgstr "Arşivdeki son plan"
 
 msgid "Verified market unit mappings"
 msgstr "Doğrulanmış piyasa birimi eşlemeleri"
@@ -3670,26 +3706,20 @@ msgstr "Resmî EPİAŞ UEVÇB katalog başvurusu"
 msgid "Verify and save mapping"
 msgstr "Eşlemeyi doğrula ve kaydet"
 
-msgid "Official plan history"
-msgstr "Resmî program geçmişi"
+msgid "Past plans"
+msgstr "Geçmiş planlar"
 
-msgid "History fills automatically for up to 366 days within verified mapping periods. Request an earlier period or retry missing days in batches of up to 366 days."
-msgstr "Geçmiş veriler, doğrulanmış eşleme dönemlerinde 366 güne kadar otomatik doldurulur. Daha eski bir dönem isteyebilir veya eksik günleri en fazla 366 günlük aralıklarla yeniden deneyebilirsiniz."
+msgid "Fetch missing days"
+msgstr "Eksik günleri getir"
 
-msgid "Recent history has %(archived)s archived days and %(pending)s queued or running days."
-msgstr "Yakın geçmişte %(archived)s gün arşivlendi, %(pending)s gün sırada veya işleniyor."
+msgid "Collection progress"
+msgstr "Arşivleme durumu"
 
-msgid "Collect history for these dates"
-msgstr "Bu tarihlerin geçmişini topla"
-
-msgid "Requested days"
-msgstr "İstenen günler"
+msgid "Collection continues in the background."
+msgstr "Arşivleme arka planda sürüyor."
 
 msgid "Archived days"
 msgstr "Arşivlenen günler"
-
-msgid "Missing days"
-msgstr "Eksik günler"
 
 msgid "Queued or running"
 msgstr "Sırada veya işleniyor"
@@ -3733,6 +3763,15 @@ msgstr "Sayısal UEVÇB kimliğini veya EIC kodunun tamamını girin."
 msgid "Find market units"
 msgstr "Piyasa birimlerini bul"
 
+msgid "Search the catalog"
+msgstr "Katalogda ara"
+
+msgid "Market catalog results"
+msgstr "Piyasa kataloğu sonuçları"
+
+msgid "Enter a unit manually"
+msgstr "Birimi elle gir"
+
 msgid "Choose a unit from the EPİAŞ catalog"
 msgstr "EPİAŞ kataloğundan bir birim seçin"
 
@@ -3771,9 +3810,6 @@ msgstr "Etkin EPİAŞ üretim bağlantısı, eşleşen resmî program için otom
 
 msgid "Automatic verification"
 msgstr "Otomatik doğrulama"
-
-msgid "Check the market unit in the catalog below."
-msgstr "Aşağıdaki katalogdan piyasa birimini kontrol edin."
 
 msgid "Verified from the EPİAŞ production connection"
 msgstr "EPİAŞ üretim bağlantısından doğrulandı"

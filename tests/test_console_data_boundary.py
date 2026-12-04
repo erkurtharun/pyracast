@@ -289,7 +289,11 @@ def test_first_kgup_console_keeps_provider_values_scoped_to_the_selected_plant(
 
     url = reverse("admin:workspace_official_schedules", args=(system.region.pk,))
     client, _ = verified_admin()
-    response = client.get(url)
+    history = client.get(url)
+    assert history.status_code == 200
+    assert b"Selected market unit" not in history.content
+    assert not leaked_markers(history.content.decode())
+    response = client.get(f"{url}?advanced=1")
     assert response.status_code == 200
     html = response.content.decode()
     assert "Selected market unit" in html
@@ -300,7 +304,7 @@ def test_first_kgup_console_keeps_provider_values_scoped_to_the_selected_plant(
 
     outsider = Client()
     outsider.force_login(other_member)
-    denied = outsider.get(url)
+    denied = outsider.get(f"{url}?advanced=1")
     assert denied.status_code == 302
     assert denied.headers["Location"].startswith(reverse("admin:login") + "?")
     assert b"Selected market unit" not in denied.content
