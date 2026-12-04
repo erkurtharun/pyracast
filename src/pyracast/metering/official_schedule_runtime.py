@@ -25,13 +25,7 @@ from pyracast.metering.models import (
     OfficialScheduleSnapshot,
     ScheduleDiscoveryJob,
 )
-from pyracast.metering.official_schedule_gate import (
-    RATE_LIMIT_RECOVERY,
-    due,
-    provider_available,
-    provider_cooldown,
-    provider_window,
-)
+from pyracast.metering.official_schedule_gate import due, provider_available, provider_cooldown
 from pyracast.metering.official_schedule_precedence import preferred_schedule_mappings
 from pyracast.metering.official_schedule_scheduler import (
     eligible_collection_mappings,
@@ -103,22 +97,19 @@ def claim_official_schedule(job_id: int, now: datetime) -> JobLease | None:
         return None
     if not _available(job):
         _save_outcome(job, EpiasJobStatus.SUPERSEDED, "")
-    elif _stored(job):
+        return None
+    if _stored(job):
         _save_outcome(job, EpiasJobStatus.SUCCEEDED, "")
-    elif job.retry_until is not None and job.retry_until <= now:
-        status = (
-            EpiasJobStatus.AWAITING_PUBLICATION
-            if job.last_error in (EpiasJobError.UNPUBLISHED_DATA, EpiasJobError.PARTIAL_DATA)
-            else EpiasJobStatus.FAILED
-        )
-        _save_outcome(job, status, job.last_error or EpiasJobError.RETRY_WINDOW_EXPIRED)
-    elif job.retry_until is None and PROVIDER_JOB.exhausted(job.attempts):
+        return None
+    if job.retry_until is not None and job.retry_until <= now:
+        job.retry_until = None
+        job.attempts = 0
+    if job.retry_until is None and PROVIDER_JOB.exhausted(job.attempts):
         _save_outcome(job, EpiasJobStatus.FAILED, EpiasJobError.ATTEMPTS_EXHAUSTED)
-    else:
-        token = take(job, EpiasJobStatus.RUNNING, now, ACTORS[ACTOR].lease)
-        job.save()
-        return JobLease(job, token)
-    return None
+        return None
+    token = take(job, EpiasJobStatus.RUNNING, now, ACTORS[ACTOR].lease)
+    job.save()
+    return JobLease(job, token)
 
 
 def _lease_row(lease: JobLease, now: datetime) -> OfficialScheduleJob | None:
@@ -138,24 +129,14 @@ def _may_publish(lease: JobLease, now: datetime) -> bool:
 
 
 def _collection_retry_at(
-    job: OfficialScheduleJob, now: datetime, next_at: datetime, rate_limited: bool
+    job: OfficialScheduleJob, now: datetime, next_at: datetime
 ) -> datetime | None:
-    exhausted = PROVIDER_JOB.exhausted(job.attempts)
-    if (deadline := job.retry_until) is not None:
-        last_start = deadline - FINAL_RETRY_MARGIN
-        if now < last_start < next_at and (job.provider_pause_until or now) <= last_start:
-            return last_start
-        if next_at < deadline:
-            return next_at
-        if not rate_limited:
-            return None
-        job.retry_until = None
-    elif not exhausted:
-        return next_at
-    elif not rate_limited:
-        return None
-    job.attempts = 0
-    return max(next_at, now + RATE_LIMIT_RECOVERY) if exhausted else next_at
+    if job.retry_until is None:
+        return None if PROVIDER_JOB.exhausted(job.attempts) else next_at
+    last_start = job.retry_until - FINAL_RETRY_MARGIN
+    if now < last_start < next_at and (job.provider_pause_until or now) <= last_start:
+        return last_start
+    return next_at
 
 
 @transaction.atomic
@@ -172,7 +153,6 @@ def _finish(lease: JobLease, now: datetime, error: Exception | None, *, collecte
         _save_outcome(job, EpiasJobStatus.SUCCEEDED, "")
         return True
     retryable = not isinstance(error, EpiasError) or error.retryable
-    rate_limited = False
     if isinstance(error, EpiasCredentialsError):
         job.attempts -= 1
         reason = (
@@ -207,13 +187,14 @@ def _finish(lease: JobLease, now: datetime, error: Exception | None, *, collecte
                 },
             )
         job.provider_pause_until, rate_limited = provider_cooldown(now, error)
+        job.attempts -= int(rate_limited)
         next_at = max(
             job.provider_pause_until or now,
             next_retry_at(
                 now, job.attempts, minimum_seconds=int(PUBLICATION_RETRY.total_seconds())
             ),
         )
-    retry_at = _collection_retry_at(job, now, next_at, rate_limited) if retryable else None
+    retry_at = _collection_retry_at(job, now, next_at) if retryable else None
     if retry_at is not None:
         job.available_at = retry_at
         job.dispatched_at = None
@@ -255,49 +236,28 @@ def deliver_official_schedule(job_id: int) -> None:
     run_official_schedule_job(job_id)
 
 
-def _defer_unstarted_daily_job(now: datetime, paused_until: datetime) -> None:
-    ids = list(
-        OfficialScheduleJob.objects.filter(
-            status=EpiasJobStatus.PENDING,
-            attempts=0,
-            last_error="",
-            retry_until__gt=now,
-            retry_until__lte=paused_until,
-            available_at__lt=F("retry_until"),
-        )
-        .select_for_update(skip_locked=True)
-        .order_by("retry_until", "pk")
-        .values_list("pk", flat=True)[:1]
-    )
-    OfficialScheduleJob.objects.filter(pk__in=ids).update(
-        available_at=paused_until, dispatched_at=None, retry_until=None
-    )
-
-
 @transaction.atomic
 def reserve_official_schedule_jobs(now: datetime) -> list[int]:
-    available, paused_until = provider_window(now)
-    if not available:
-        if paused_until is not None:
-            _defer_unstarted_daily_job(now, paused_until)
+    if not provider_available(now):
         return []
     candidates = OfficialScheduleJob.objects.filter(due(now))
     if ScheduleDiscoveryJob.objects.filter(due(now)).exists():
-        candidates = candidates.filter(retry_until__isnull=False)
+        candidates = candidates.filter(retry_until__gt=now)
     ids = list(
         candidates.select_for_update(skip_locked=True)
         .alias(
+            daily_deadline=Case(When(retry_until__gt=now, then="retry_until")),
             closing_at=Case(
                 When(
                     retry_until__gt=now,
                     retry_until__lte=now + PUBLICATION_RETRY,
                     then="retry_until",
                 )
-            )
+            ),
         )
         .order_by(
             F("closing_at").asc(nulls_last=True),
-            F("retry_until").desc(nulls_last=True),
+            F("daily_deadline").desc(nulls_last=True),
             "available_at",
             "pk",
         )

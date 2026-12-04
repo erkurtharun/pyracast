@@ -2,10 +2,12 @@ from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
+from re import search
 
 import pytest
 from django.core.exceptions import ValidationError
 from django.db import connection, connections, transaction
+from django.test import override_settings
 from django.urls import reverse
 from dramatiq.brokers.stub import StubBroker
 
@@ -366,7 +368,7 @@ def test_missing_and_rejected_credentials_pause_without_spending_attempts(
     assert job.last_error == EpiasJobError.PROVIDER_FAILURE
 
 
-def test_expired_or_archived_job_reconciles_without_a_provider_call(
+def test_archived_terminal_or_unavailable_job_reconciles_without_a_provider_call(
     setup: tuple[System, Plant, JobProvider],
 ) -> None:
     system, plant, provider = setup
@@ -377,10 +379,12 @@ def test_expired_or_archived_job_reconciles_without_a_provider_call(
     OfficialScheduleSnapshot.objects.create(
         mapping=mapping, target_date=rows[0].target_date, retrieved_at=NOW, content_sha256="0" * 64
     )
-    rows[1].retry_until = NOW
+    rows[1].status = EpiasJobStatus.AWAITING_PUBLICATION
     rows[1].last_error = EpiasJobError.PARTIAL_DATA
     rows[1].save()
-    OfficialScheduleJob.objects.filter(pk=rows[2].pk).update(retry_until=NOW)
+    OfficialScheduleJob.objects.filter(pk=rows[2].pk).update(
+        retry_until=NOW, status=EpiasJobStatus.FAILED, last_error=EpiasJobError.PROVIDER_FAILURE
+    )
     OfficialScheduleJob.objects.filter(pk=rows[3].pk).update(attempts=3)
     OfficialScheduleJob.objects.filter(pk=rows[4].pk).update(available_at=NOW + DAY)
 
@@ -390,7 +394,7 @@ def test_expired_or_archived_job_reconciles_without_a_provider_call(
     assert [(job.status, job.last_error) for job in rows[:5]] == [
         (EpiasJobStatus.SUCCEEDED, ""),
         (EpiasJobStatus.AWAITING_PUBLICATION, EpiasJobError.PARTIAL_DATA),
-        (EpiasJobStatus.FAILED, EpiasJobError.RETRY_WINDOW_EXPIRED),
+        (EpiasJobStatus.FAILED, EpiasJobError.PROVIDER_FAILURE),
         (EpiasJobStatus.FAILED, EpiasJobError.ATTEMPTS_EXHAUSTED),
         (EpiasJobStatus.PENDING, ""),
     ]
@@ -472,6 +476,30 @@ def test_schedule_name_authority_visible_and_unchanged_plan_recheck_is_coalesced
     assert client.post(url, {"action": "revoke", "mapping": mapping.pk}).status_code == 302
     assert client.post(url, {"action": "revoke", "mapping": mapping.pk}).status_code == 302
     assert OfficialScheduleSnapshot.objects.filter(mapping=mapping, target_date=day).exists()
+
+
+@override_settings(USE_THOUSAND_SEPARATOR=True)
+def test_console_revokes_a_mapping_from_the_rendered_form_in_turkish(
+    setup: tuple[System, Plant, JobProvider],
+) -> None:
+    system, plant, _provider = setup
+    mapping = OfficialScheduleMapping.objects.create(
+        pk=12_345, plant=plant, starts_on=TODAY - DAY, configured_by=system.admin
+    )
+    client, _actor = verified_admin()
+    url = reverse("admin:workspace_official_schedules", args=(system.region.pk,))
+    response = client.get(url, headers={"Accept-Language": "tr"})
+    assert response.status_code == 200
+    assert response.headers["Content-Language"] == "tr"
+    field = search(
+        rb'name="action" value="revoke">\s*<input type="hidden" name="mapping" value="([^"]+)"',
+        response.content,
+    )
+    assert field is not None
+    response = client.post(url, {"action": "revoke", "mapping": field[1].decode("ascii")})
+    assert response.status_code == 302
+    mapping.refresh_from_db()
+    assert mapping.revoked_at is not None
 
 
 def test_console_checks_market_identity_and_operator_proof_before_queueing(
@@ -783,7 +811,9 @@ def test_daily_reservation_precedes_discovery_and_discovery_precedes_history(
         available_at=NOW,
         retry_until=NOW + DAY,
     )
-    OfficialScheduleJob.objects.create(mapping=manual, target_date=TODAY - DAY, available_at=NOW)
+    history = OfficialScheduleJob.objects.create(
+        mapping=manual, target_date=TODAY - DAY, available_at=NOW, retry_until=NOW
+    )
     assert reserve_official_schedule_jobs(NOW) == [daily.pk]
     actor = OFFICIAL_SCHEDULE_DISCOVERY.make_actor(StubBroker())
     assert dispatch_official_schedule_discovery(actor, now=NOW) == 0
@@ -802,6 +832,10 @@ def test_daily_reservation_precedes_discovery_and_discovery_precedes_history(
     job.refresh_from_db()
     assert job.status == EpiasJobStatus.SUCCEEDED
     assert provider.organization_lookups == 1
+    assert reserve_official_schedule_jobs(NOW) == [history.pk]
+    assert run_official_schedule_job(history.pk, now=NOW)
+    history.refresh_from_db()
+    assert history.retry_until is None
 
 
 def test_discovery_credentials_and_transport_errors_retry_with_bounded_attempts(

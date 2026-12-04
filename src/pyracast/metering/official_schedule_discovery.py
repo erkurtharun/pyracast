@@ -26,12 +26,7 @@ from pyracast.metering.models import (
     OfficialScheduleMapping,
     ScheduleDiscoveryJob,
 )
-from pyracast.metering.official_schedule_gate import (
-    RATE_LIMIT_RECOVERY,
-    due,
-    provider_available,
-    provider_cooldown,
-)
+from pyracast.metering.official_schedule_gate import due, provider_available, provider_cooldown
 from pyracast.plants.models import active_plant
 from pyracast.provider_retry import next_retry_at
 from pyracast.regions.models import approved_at_current_revision
@@ -189,6 +184,7 @@ def _finish(
         return False
     reason = OfficialScheduleDiscoveryError.PROVIDER_FAILURE
     job.provider_pause_until, rate_limited = provider_cooldown(now, error)
+    job.attempts -= int(rate_limited)
     if isinstance(error, EpiasError):
         identities = {
             "epias_schedule_discovery_unmatched": OfficialScheduleDiscoveryError.UNMATCHED,
@@ -197,14 +193,10 @@ def _finish(
         }
         reason = identities.get(str(error), reason)
     exhausted = PROVIDER_JOB.exhausted(job.attempts)
-    if (not isinstance(error, EpiasError) or error.retryable) and (rate_limited or not exhausted):
-        if exhausted:
-            job.attempts = 0
-            retry_at = now + RATE_LIMIT_RECOVERY
-        else:
-            retry_at = next_retry_at(
-                now, job.attempts, minimum_seconds=int(DISCOVERY_RETRY.total_seconds())
-            )
+    if (not isinstance(error, EpiasError) or error.retryable) and not exhausted:
+        retry_at = next_retry_at(
+            now, job.attempts, minimum_seconds=int(DISCOVERY_RETRY.total_seconds())
+        )
         job.available_at = max(job.provider_pause_until or now, retry_at)
         _save_outcome(job, EpiasJobStatus.PENDING, reason)
     else:
@@ -246,7 +238,7 @@ def _reserve(now: datetime) -> list[int]:
     if (
         not provider_available(now)
         or OfficialScheduleJob.objects.filter(
-            retry_until__isnull=False,
+            retry_until__gt=now,
             status=EpiasJobStatus.PENDING,
             available_at__lte=now,
             dispatched_at__gt=now - DISPATCH_RESERVATION,

@@ -83,7 +83,7 @@
             <form method="post">
               {% csrf_token %}
               <input type="hidden" name="action" value="revoke">
-              <input type="hidden" name="mapping" value="{{ mapping.pk }}">
+              <input type="hidden" name="mapping" value="{{ mapping.pk|unlocalize }}">
               <button class="btn btn--quiet" type="submit">{% translate "Revoke this mapping" %}</button>
             </form>
           {% endif %}

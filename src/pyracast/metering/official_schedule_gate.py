@@ -14,7 +14,6 @@ from pyracast.metering.models import (
 from pyracast.provider_retry import MAX_RETRY_AT, rate_limit_retry_after
 
 SOURCE_LOCK = 0x4B475550
-RATE_LIMIT_RECOVERY = timedelta(days=1)
 
 
 def provider_cooldown(now: datetime, error: Exception | None) -> tuple[datetime | None, bool]:
@@ -32,36 +31,16 @@ def provider_cooldown(now: datetime, error: Exception | None) -> tuple[datetime 
     return start + min(timedelta(seconds=delay), MAX_RETRY_AT - start), rate_limited
 
 
-def provider_window(now: datetime) -> tuple[bool, datetime | None]:
+def provider_available(now: datetime) -> bool:
     with connection.cursor() as cursor:
         cursor.execute("SELECT pg_try_advisory_xact_lock(%s)", [SOURCE_LOCK])
         if cursor.fetchone() != (True,):
-            return False, None
-    models = (OfficialScheduleJob, ScheduleDiscoveryJob)
-    paused_until = max(
-        (
-            pause
-            for model in models
-            if (
-                pause := model.objects.filter(provider_pause_until__gt=now)
-                .order_by("-provider_pause_until")
-                .values_list("provider_pause_until", flat=True)
-                .first()
-            )
-            is not None
-        ),
-        default=None,
+            return False
+    blocked = Q(provider_pause_until__gt=now) | holding(EpiasJobStatus.RUNNING, now)
+    return not any(
+        model.objects.filter(blocked).exists()
+        for model in (OfficialScheduleJob, ScheduleDiscoveryJob)
     )
-    if paused_until is not None:
-        return False, paused_until
-    busy = any(
-        model.objects.filter(holding(EpiasJobStatus.RUNNING, now)).exists() for model in models
-    )
-    return not busy, None
-
-
-def provider_available(now: datetime) -> bool:
-    return provider_window(now)[0]
 
 
 def due(now: datetime) -> Q:

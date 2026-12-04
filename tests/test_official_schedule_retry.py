@@ -1,4 +1,4 @@
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta
 from types import ModuleType
 
 import httpx
@@ -59,12 +59,14 @@ def _http_error(status: int, retry_after: int | None) -> EpiasError:
     return caught.value
 
 
-def _collection(plant: Plant, *, retry_until: datetime | None = None) -> OfficialScheduleJob:
+def _collection(
+    plant: Plant, *, retry_until: datetime | None = None, available_at: datetime = NOW
+) -> OfficialScheduleJob:
     mapping = OfficialScheduleMapping.objects.get_or_create(plant=plant, starts_on=YESTERDAY - DAY)[
         0
     ]
     return OfficialScheduleJob.objects.create(
-        mapping=mapping, target_date=YESTERDAY, available_at=NOW, retry_until=retry_until
+        mapping=mapping, target_date=YESTERDAY, available_at=available_at, retry_until=retry_until
     )
 
 
@@ -124,10 +126,12 @@ def test_provider_cooldown_honors_actual_retry_after_as_a_shared_limit(
 
 
 @pytest.mark.parametrize("kind", ["discovery", "history"])
-def test_rate_limited_job_uses_its_own_backoff_and_recovers_on_a_later_day(
+@pytest.mark.parametrize("statuses", [(429, 429, 429), (429, 429, 503, 429, 503, 503)])
+def test_rate_limits_do_not_spend_the_failure_budget(
     plant_site: tuple[System, Plant],
     monkeypatch: pytest.MonkeyPatch,
     kind: str,
+    statuses: tuple[int, ...],
 ) -> None:
     system, plant = plant_site
     target: ModuleType
@@ -141,26 +145,35 @@ def test_rate_limited_job_uses_its_own_backoff_and_recovers_on_a_later_day(
         run = run_official_schedule_job
         target = official_schedule_runtime
         method = "collect_official_schedule"
-    error = _http_error(429, 10)
+    errors = iter(_http_error(status, 10) for status in statuses)
+    calls = 0
 
-    def throttled(*_args: object, **_kwargs: object) -> None:
-        raise error
+    def provider_failure(*_args: object, **_kwargs: object) -> None:
+        nonlocal calls
+        calls += 1
+        raise next(errors)
 
-    monkeypatch.setattr(target, method, throttled)
-    for expected_attempts in (1, 2, 0):
+    monkeypatch.setattr(target, method, provider_failure)
+    failures = 0
+    for status in statuses:
         started = job.available_at
         assert not run(job.pk, now=started)
+        failures += status != 429
         job.refresh_from_db()
-        assert job.status == EpiasJobStatus.PENDING
-        assert job.attempts == expected_attempts
-        pause = job.provider_pause_until
-        assert pause is not None
-        assert pause < job.available_at
-        assert not run(job.pk, now=pause)
-        if expected_attempts:
-            assert timedelta(minutes=30) <= job.available_at - started < 2 * timedelta(hours=1)
+        assert job.attempts == failures
+        if failures == 3:
+            assert job.status == EpiasJobStatus.FAILED
         else:
-            assert job.available_at - started == DAY
+            assert job.status == EpiasJobStatus.PENDING
+            pause = job.provider_pause_until
+            assert pause == started + timedelta(seconds=10)
+            assert not run(job.pk, now=pause)
+            assert timedelta(minutes=30) <= job.available_at - started < timedelta(hours=2)
+    assert calls == len(statuses)
+    if failures == 3:
+        assert not run(job.pk, now=job.available_at + DAY)
+        assert calls == len(statuses)
+        return
 
     def recovered(*_args: object, **_kwargs: object) -> object:
         return object()
@@ -208,7 +221,8 @@ def test_expiring_daily_job_gets_one_last_dispatch(
     assert reserve_official_schedule_jobs(final) == [expiring.pk]
     assert not run_official_schedule_job(expiring.pk, now=final)
     expiring.refresh_from_db()
-    assert expiring.status == EpiasJobStatus.AWAITING_PUBLICATION
+    assert expiring.status == EpiasJobStatus.PENDING
+    assert expiring.available_at >= close
     assert calls == [YESTERDAY, YESTERDAY]
     assert reserve_official_schedule_jobs(final) == [tomorrow.pk]
 
@@ -237,7 +251,8 @@ def test_daily_rate_limit_past_the_last_dispatch_preserves_one_historical_job(
     retry_after: int,
 ) -> None:
     _, plant = plant_site
-    job = _collection(plant, retry_until=NOW + timedelta(minutes=3))
+    deadline = NOW + timedelta(minutes=3)
+    job = _collection(plant, retry_until=deadline)
     error = _http_error(429, retry_after)
 
     def throttled(*_args: object, **_kwargs: object) -> None:
@@ -247,7 +262,7 @@ def test_daily_rate_limit_past_the_last_dispatch_preserves_one_historical_job(
     assert not run_official_schedule_job(job.pk, now=NOW)
     job.refresh_from_db()
     assert job.status == EpiasJobStatus.PENDING
-    assert job.retry_until is None
+    assert job.retry_until == deadline
     assert job.attempts == 0
     pause = job.provider_pause_until
     assert pause is not None
@@ -261,57 +276,107 @@ def test_daily_rate_limit_past_the_last_dispatch_preserves_one_historical_job(
 
     monkeypatch.setattr(official_schedule_runtime, "collect_official_schedule", recovered)
     assert run_official_schedule_job(job.pk, now=job.available_at)
-    job.refresh_from_db()
-    assert (job.status, job.attempts) == (EpiasJobStatus.SUCCEEDED, 1)
+    job = OfficialScheduleJob.objects.get(pk=job.pk)
+    assert (job.status, job.attempts, job.retry_until) == (EpiasJobStatus.SUCCEEDED, 1, None)
     assert (
         OfficialScheduleJob.objects.filter(mapping=job.mapping, target_date=YESTERDAY).count() == 1
     )
 
 
-def test_shared_cooldown_defers_only_unattempted_daily_jobs_in_a_bounded_batch(
-    plant_site: tuple[System, Plant],
-    monkeypatch: pytest.MonkeyPatch,
+def test_unpublished_daily_job_becomes_historical_after_another_plants_cooldown(
+    plant_site: tuple[System, Plant], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     system, plant = plant_site
-    blocked = _collection(plant, retry_until=NOW + timedelta(minutes=3))
-    later = OfficialScheduleJob.objects.create(
-        mapping=blocked.mapping,
-        target_date=YESTERDAY + DAY,
-        available_at=NOW,
-        retry_until=NOW + timedelta(minutes=4),
-    )
-    terminal = OfficialScheduleJob.objects.create(
-        mapping=blocked.mapping,
-        target_date=YESTERDAY - DAY,
-        available_at=NOW,
-        retry_until=NOW + timedelta(minutes=3),
-        last_error=EpiasJobError.PROVIDER_FAILURE,
-        status=EpiasJobStatus.FAILED,
-        attempts=1,
-    )
-    other_plant = _collection(sibling_plant(system))
-    error = _http_error(429, 7200)
+    started = datetime.combine(YESTERDAY + DAY, time(8), TIMEZONE)
+    deadline = started + timedelta(hours=1)
+    blocked = _collection(plant, retry_until=deadline, available_at=started)
+    cooling = _collection(sibling_plant(system), available_at=started)
+    pause_started = started + timedelta(minutes=25)
+    resume = pause_started + timedelta(hours=1)
     calls: list[int] = []
+    replies = iter((None, object()))
+    error = _http_error(429, 3600)
 
-    def throttled(mapping_id: int, _day: date, **_kwargs: object) -> None:
+    def collect(mapping_id: int, _day: date, **_kwargs: object) -> object | None:
         calls.append(mapping_id)
+        if mapping_id == cooling.mapping_id:
+            raise error
+        return next(replies)
+
+    monkeypatch.setattr(official_schedule_runtime, "collect_official_schedule", collect)
+    assert reserve_official_schedule_jobs(started) == [blocked.pk]
+    assert not run_official_schedule_job(blocked.pk, now=started)
+    blocked.refresh_from_db()
+    assert blocked.last_error == EpiasJobError.UNPUBLISHED_DATA
+    assert blocked.attempts == 1
+    assert reserve_official_schedule_jobs(pause_started) == [cooling.pk]
+    assert not run_official_schedule_job(cooling.pk, now=pause_started)
+    assert not run_official_schedule_job(blocked.pk, now=blocked.available_at)
+    assert reserve_official_schedule_jobs(resume - timedelta(microseconds=1)) == []
+    assert calls == [blocked.mapping_id, cooling.mapping_id]
+    assert reserve_official_schedule_jobs(resume) == [blocked.pk]
+    assert run_official_schedule_job(blocked.pk, now=resume)
+    blocked.refresh_from_db()
+    assert (blocked.status, blocked.attempts, blocked.retry_until) == (
+        EpiasJobStatus.SUCCEEDED,
+        1,
+        None,
+    )
+
+
+def test_expired_daily_jobs_from_two_plants_are_reserved_once_each_after_shared_limit(
+    plant_site: tuple[System, Plant], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    system, plant = plant_site
+    deadline = datetime.combine(YESTERDAY + DAY, time(9), TIMEZONE)
+    started = deadline - timedelta(seconds=15)
+    first = _collection(plant, retry_until=deadline, available_at=started)
+    second = _collection(sibling_plant(system), retry_until=deadline, available_at=started)
+    cooling = OfficialScheduleJob.objects.create(
+        mapping=first.mapping, target_date=YESTERDAY - DAY, available_at=started
+    )
+    error = _http_error(429, 60)
+    calls: list[tuple[int, date]] = []
+
+    def collect(mapping_id: int, day: date, **_kwargs: object) -> object:
+        calls.append((mapping_id, day))
+        if day == cooling.target_date:
+            raise error
+        return object()
+
+    monkeypatch.setattr(official_schedule_runtime, "collect_official_schedule", collect)
+    assert not run_official_schedule_job(cooling.pk, now=started)
+    resume = started + timedelta(minutes=1)
+    assert reserve_official_schedule_jobs(resume - timedelta(microseconds=1)) == []
+    for job in (first, second):
+        assert reserve_official_schedule_jobs(resume) == [job.pk]
+        assert run_official_schedule_job(job.pk, now=resume)
+        job.refresh_from_db()
+        assert (job.status, job.attempts, job.retry_until) == (EpiasJobStatus.SUCCEEDED, 1, None)
+    assert calls == [
+        (cooling.mapping_id, cooling.target_date),
+        (first.mapping_id, first.target_date),
+        (second.mapping_id, second.target_date),
+    ]
+    assert reserve_official_schedule_jobs(resume) == []
+    assert OfficialScheduleJob.objects.count() == 3
+
+
+def test_permanent_daily_identity_failure_stays_terminal_after_window_closes(
+    plant_site: tuple[System, Plant], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _, plant = plant_site
+    deadline = NOW + timedelta(hours=1)
+    job = _collection(plant, retry_until=deadline)
+    error = EpiasError("epias_schedule_identity_mismatch", retryable=False)
+
+    def reject(*_args: object, **_kwargs: object) -> None:
         raise error
 
-    monkeypatch.setattr(official_schedule_runtime, "collect_official_schedule", throttled)
-    assert not run_official_schedule_job(other_plant.pk, now=NOW)
-    assert reserve_official_schedule_jobs(NOW) == []
-    blocked.refresh_from_db()
-    terminal.refresh_from_db()
-    resume = NOW + timedelta(hours=2)
-    assert blocked.retry_until is None
-    assert blocked.available_at == resume
-    assert blocked.attempts == 0
-    assert OfficialScheduleJob.objects.get(pk=later.pk).retry_until == NOW + timedelta(minutes=4)
-    assert terminal.status == EpiasJobStatus.FAILED
-    assert reserve_official_schedule_jobs(NOW + timedelta(seconds=30)) == []
-    later.refresh_from_db()
-    assert later.retry_until is None
-    assert later.available_at == resume
-    assert calls == [other_plant.mapping_id]
-    assert reserve_official_schedule_jobs(resume - timedelta(microseconds=1)) == []
-    assert reserve_official_schedule_jobs(resume) == [blocked.pk]
+    monkeypatch.setattr(official_schedule_runtime, "collect_official_schedule", reject)
+    assert reserve_official_schedule_jobs(NOW) == [job.pk]
+    assert not run_official_schedule_job(job.pk, now=NOW)
+    assert reserve_official_schedule_jobs(deadline + DAY) == []
+    assert not run_official_schedule_job(job.pk, now=deadline + DAY)
+    job.refresh_from_db()
+    assert (job.status, job.attempts, job.retry_until) == (EpiasJobStatus.FAILED, 1, deadline)
