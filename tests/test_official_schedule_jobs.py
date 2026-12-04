@@ -333,13 +333,62 @@ def test_platform_operator_maps_and_requests_covered_history(
     assert response.status_code == 200
     assert b"Verified solar block" in response.content
     assert OfficialScheduleMapping.objects.get().configured_by == actor
+    history = client.get(url).content
+    assert b"Verified market unit in use" in history
+    assert b"Fetch missing days" in history
+    assert b'name="uevcb_id"' not in history
     rejected = client.post(url, {"action": "backfill", "first": first - DAY, "last": last})
     assert rejected.status_code == 400
     assert b"Every requested day needs a verified" in rejected.content
     accepted = client.post(url, {"action": "backfill", "first": first, "last": last}, follow=True)
     assert accepted.status_code == 200
+    assert accepted.redirect_chain == [(f"{url}?first={first}&last={last}#history-result", 302)]
     assert accepted.context["progress"].requested == accepted.context["progress"].queued == 2
     assert accepted.context["progress"].missing == 2
+    assert b"Collection progress" in accepted.content
+
+
+def test_history_screen_tracks_connection_and_verification_state(
+    setup: tuple[System, Plant, JobProvider],
+) -> None:
+    system, plant, _provider = setup
+    client, _actor = verified_admin()
+    url = reverse("admin:workspace_official_schedules", args=(system.region.pk,))
+    setup_url = reverse("admin:workspace_plant", args=(system.region.pk,))
+
+    disconnected = client.get(url).content.decode()
+    assert "No active EPİAŞ connection." in disconnected
+    assert f'href="{setup_url}#epias-title"' in disconnected
+    assert "Fetch missing days" not in disconnected
+    assert "Verify saved day again" not in client.get(f"{url}?advanced=1").content.decode()
+
+    historical = configure_official_schedule(
+        plant.pk,
+        actor=system.admin,
+        starts_on=TODAY - 2 * DAY,
+        ends_before=TODAY,
+        units=(UNIT,),
+    )
+    page = client.get(url).content.decode()
+    assert "Collection is available for previously verified dates." in page
+    assert "Fetch missing days" in page
+    assert revoke_official_schedule(historical.pk, actor=system.admin)
+
+    meter = connect(plant, system.admin)
+    pending = client.get(url).content.decode()
+    assert "Verifying the EPİAŞ connection." in pending
+    assert "Open EPİAŞ settings" not in pending
+    assert "Fetch missing days" not in pending
+    assert dispatch_official_schedule_discovery(
+        OFFICIAL_SCHEDULE_DISCOVERY.make_actor(StubBroker()), now=NOW
+    )
+    discovery = ScheduleDiscoveryJob.objects.get(connection_revision__connection=meter)
+    discovery.last_error = OfficialScheduleDiscoveryError.PROVIDER_FAILURE
+    discovery.save(update_fields=("last_error",))
+
+    unavailable = client.get(url).content.decode()
+    assert "EPİAŞ verification is currently unavailable." in unavailable
+    assert "Review mapping" not in unavailable
 
 
 def test_missing_and_rejected_credentials_pause_without_spending_attempts(
@@ -471,6 +520,7 @@ def test_schedule_name_authority_visible_and_unchanged_plan_recheck_is_coalesced
     assert response.context["recheck_job"].status == EpiasJobStatus.PENDING
     assert b"Verification is already queued" in response.content
     assert b"Verified solar block" in response.content
+    assert b"Verify saved day again" in client.get(f"{url}?day={day}").content
     assert client.post(url, {"action": "revoke", "mapping": "bad-id"}).status_code == 404
     assert client.post(url, {"action": "revoke", "mapping": "0"}).status_code == 404
     assert client.post(url, {"action": "revoke", "mapping": mapping.pk}).status_code == 302
@@ -488,7 +538,7 @@ def test_console_revokes_a_mapping_from_the_rendered_form_in_turkish(
     )
     client, _actor = verified_admin()
     url = reverse("admin:workspace_official_schedules", args=(system.region.pk,))
-    response = client.get(url, headers={"Accept-Language": "tr"})
+    response = client.get(f"{url}?advanced=1", headers={"Accept-Language": "tr"})
     assert response.status_code == 200
     assert response.headers["Content-Language"] == "tr"
     field = search(
@@ -583,6 +633,9 @@ def test_catalog_lets_operator_select_an_exact_unit_and_save_after_revalidation(
     assert client.post(url, form | {"action": "select", "unit": "invalid"}).status_code == 400
     selected = client.post(url, form | {"action": "select", "unit": identity})
     assert selected.status_code == 200
+    assert b'type="hidden" name="organization_id" value="31"' in selected.content
+    assert b'type="hidden" name="uevcb_id" value="841"' in selected.content
+    assert b"Find market units" not in selected.content
     assert selected.context["mapping_form"].initial["uevcb_eic"] == UNIT.uevcb_eic
     assert not OfficialScheduleMapping.objects.exists()
 
@@ -674,8 +727,14 @@ def test_existing_production_connection_bootstraps_recent_history_and_basis_can_
     client, actor = verified_admin()
     url = reverse("admin:workspace_official_schedules", args=(system.region.pk,))
     page = client.get(url)
-    assert b"Verified from the EP" in page.content
-    assert b"Confirm measured-energy comparison basis" in page.content
+    assert "Plans are collected automatically from your EPİAŞ connection." in page.content.decode()
+    assert b"Fetch missing days" in page.content
+    assert b"Confirm measured-energy comparison basis" not in page.content
+    assert b"Verify saved day again" not in page.content
+    advanced = client.get(f"{url}?advanced=1")
+    assert b"Verified from the EP" in advanced.content
+    assert b"Confirm measured-energy comparison basis" in advanced.content
+    assert b"Verify saved day again" in advanced.content
     response = client.post(
         url,
         {
@@ -690,6 +749,18 @@ def test_existing_production_connection_bootstraps_recent_history_and_basis_can_
     assert confirmed.confirmed_by == actor
     assert confirmed.starts_on == TODAY - DAY
     assert OfficialScheduleSnapshot.objects.filter(mapping=mapping).count() == 2
+    job.last_error = OfficialScheduleDiscoveryError.MAPPING_CHANGED
+    job.save(update_fields=("last_error",))
+    changed = client.get(url).content.decode()
+    assert f'href="{url}?advanced=1#catalog-title"' in changed
+    assert "Plans are collected automatically from your EPİAŞ connection." not in changed
+    assert "Fetch missing days" in changed
+    job.last_error = ""
+    job.save(update_fields=("last_error",))
+    assert revoke_official_schedule(mapping.pk, actor=system.admin)
+    revoked = client.get(url).content.decode()
+    assert "Review mapping" in revoked
+    assert "Fetch missing days" not in revoked
 
 
 def test_discovery_defers_to_manual_mapping_and_later_connection_revision(
@@ -754,7 +825,9 @@ def test_discovery_retry_after_applies_to_collection_and_ambiguous_needs_operato
     assert not OfficialScheduleMapping.objects.filter(plant=plant).exists()
     client, _actor = verified_admin()
     url = reverse("admin:workspace_official_schedules", args=(system.region.pk,))
-    assert b"Multiple market units or organizations matched" in client.get(url).content
+    assert b"Review mapping" in client.get(url).content
+    advanced = client.get(f"{url}?advanced=1").content
+    assert b"Multiple market units or organizations matched" in advanced
 
 
 def test_confirmed_current_identity_change_holds_daily_until_effective_manual_mapping(

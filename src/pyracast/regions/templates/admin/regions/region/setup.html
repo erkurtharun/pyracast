@@ -22,7 +22,7 @@
   </section>
   {% if official_schedules_available %}
     <section class="panel">
-      <a class="btn btn--quiet" href="{% url 'admin:workspace_official_schedules' region.pk %}">{% translate "Official first KGÜP" %}</a>
+      <a class="btn btn--quiet" href="{% url 'admin:workspace_official_schedules' region.pk %}">{% translate "Plant schedule (KGÜP)" %}</a>
     </section>
   {% endif %}
   {% if retrospective_available %}

@@ -44,6 +44,7 @@ from pyracast.plants.parameters import (
     declaration,
 )
 from pyracast.plants.plan_comparison import (
+    PLAN_AVAILABILITIES,
     PLAN_MODES,
     PLAN_SOURCES,
     PlanComparisonDay,
@@ -346,6 +347,12 @@ class PerformanceQuery(InputSerializer):
     def validate_forecast_time(self, value: str) -> time:
         return time.fromisoformat(value)
 
+    def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:
+        if attrs["plan_mode"] == "automatic" and attrs.get("plan_source") == "company":
+            message = gettext("Automatic plan comparison requires First KGÜP.")
+            raise serializers.ValidationError({"plan_source": message})
+        return attrs
+
 
 class IssueOutput(serializers.Serializer[Any]):
     slot_at = serializers.DateTimeField()
@@ -426,7 +433,7 @@ class PlanFinancialScenarioOutput(serializers.Serializer[PlanFinancialScenario])
 class PlanComparisonOutput(serializers.Serializer[PlanComparisonSummary]):
     mode = serializers.ChoiceField(choices=PLAN_MODES)
     source = serializers.ChoiceField(choices=PLAN_SOURCES)  # type: ignore[assignment]
-    availability = serializers.ChoiceField(choices=("available", "missing_mapping", "missing_plan"))
+    availability = serializers.ChoiceField(choices=PLAN_AVAILABILITIES)
     live_forecast_days = serializers.IntegerField()
     historical_forecast_days = serializers.IntegerField()
     historical_assumed_days = serializers.IntegerField()

@@ -1,569 +1,434 @@
-import { expect, test } from "./support/test";
+import { accessibilityViolations } from "./support/accessibility";
 import {
-    methodComparison,
+    hourlyComparison,
+    methodDate,
     mockHourlyComparison,
     plantPath,
 } from "./support/forecast-series";
-import { answer, missingPerformanceDay, mockApi } from "./support/workspace";
-import { accessibilityViolations } from "./support/accessibility";
+import { expect, test } from "./support/test";
+import { missingPerformanceDay } from "./support/workspace";
 
 const comparison = `${plantPath}/production/?view=comparison`;
-const date = "2026-11-11";
-const day = {
-    source: "company" as const,
-    decision_at: "2026-11-10T08:45:00Z",
-    comparison_cutoff_at: "2026-11-10T08:45:00Z",
-    retrieved_at: null,
-    forecast_slot_at: "2026-11-10T07:00:00Z",
-    forecast_issued_at: "2026-11-10T07:06:00Z",
-    planned_hours: 3,
+const singleDay = `${comparison}&start=${methodDate}&end=${methodDate}`;
+const plantPlan = {
+    source: "epias_first_kgup" as const,
+    measurement_basis_matches: true,
+    forecast_calculated_at: "2026-11-12T08:00:00Z",
+    forecast_configuration_assumed: true,
     matched_hours: 2,
-    matched_actual_energy_mwh: 12,
-    matched_planned_energy_mwh: 15,
-    matched_forecast_energy_mwh: 13,
+    planned_hours: 2,
+    planned_energy_mwh: 20,
     hours: [
         {
-            planned_energy_mwh: 13,
-            forecast_energy_mwh: 11,
-            actual_energy_mwh: 10,
-        },
-        { planned_energy_mwh: 2, forecast_energy_mwh: 2, actual_energy_mwh: 2 },
-        {
+            start: `${methodDate}T03:00:00Z`,
+            end: `${methodDate}T04:00:00Z`,
             planned_energy_mwh: 0,
-            forecast_energy_mwh: null,
-            actual_energy_mwh: null,
+            actual_energy_mwh: 2,
+            forecast_energy_mwh: 0,
+            provisional_production: false,
         },
-    ].map((row, index) => ({
-        ...row,
-        start: `${date}T0${index + 5}:00:00Z`,
-        end: `${date}T0${index + 6}:00:00Z`,
-        provisional_production: index === 0,
-    })),
+        {
+            start: `${methodDate}T04:00:00Z`,
+            end: `${methodDate}T05:00:00Z`,
+            planned_energy_mwh: 11,
+            actual_energy_mwh: 8,
+            forecast_energy_mwh: 9,
+            provisional_production: false,
+        },
+    ],
 };
-const money = {
-    status: "available",
-    reason: null,
-    savings: "30.00",
-    currency: "TRY",
-    matched_hours: 2,
-    priced_hours: 2,
-} as const;
 const summary = {
-    mode: "live",
-    source: "company",
+    mode: "automatic",
+    source: "epias_first_kgup",
     availability: "available",
-    live_forecast_days: 1,
-    historical_forecast_days: 1,
-    planned_hours: 3,
+    planned_hours: 2,
     matched_hours: 2,
-    provisional_hours: 1,
-    plan_absolute_error_mwh: 3,
-    forecast_absolute_error_mwh: 1,
+    historical_assumed_days: 1,
     absolute_error_reduction_mwh: 2,
-    financial_scenario: money,
+    plan_absolute_error_mwh: 5,
+    forecast_absolute_error_mwh: 3,
 } as const;
 
-test("First KGÜP keeps its source, comparison cutoff and export when a CSV plan also exists", async ({
+test("KGÜP adds its daylight hours without changing the selected Pyracast forecast", async ({
     page,
 }) => {
     await page.setViewportSize({ width: 360, height: 800 });
-    await mockHourlyComparison(page, "tr", "viewer");
-    await page.route("**/plants/21/performance/**", (route) => {
-        const query = new URL(route.request().url()).searchParams;
-        const official = query.get("plan_source") !== "company";
-        const source = official ? "epias_first_kgup" : "company";
-        return route.fulfill({
-            json: answer("PerformanceOutput", {
-                ...methodComparison(),
+    const requests = await mockHourlyComparison(
+        page,
+        "tr",
+        "admin",
+        (query) => {
+            const data = hourlyComparison();
+            const current = data.days.at(-1)!;
+            const first = current.hours[0]!;
+            const second = current.hours[1]!;
+            const time = query.get("forecast_time");
+            const forecast = time === "08:50" ? 18 : time === "16:00" ? 22 : 20;
+            const reference =
+                time === "08:50"
+                    ? "2026-11-10T05:50:00Z"
+                    : time === "16:00"
+                      ? "2026-11-10T13:00:00Z"
+                      : "2026-11-10T06:00:00Z";
+            return {
+                ...data,
+                start_date: methodDate,
+                end_date: methodDate,
+                requested_days: 1,
+                matched_days: 1,
+                matched_hours: 2,
+                hourly_mae_mwh: (forecast - 7) / 2,
+                forecast_times: ["08:50", "16:00"],
                 days: [
                     {
-                        ...missingPerformanceDay(date),
-                        plan_comparison: official
-                            ? {
-                                  ...day,
-                                  source,
-                                  decision_at: null,
-                                  comparison_cutoff_at: "2026-11-10T09:00:00Z",
-                                  retrieved_at: "2026-11-12T03:25:00Z",
-                              }
-                            : day,
+                        ...current,
+                        forecast_slot_at: reference,
+                        provisional_production: false,
+                        measured_energy_mwh: 17,
+                        predicted_energy_mwh: forecast + 6,
+                        error_mwh: forecast - 11,
+                        plan_comparison: {
+                            ...plantPlan,
+                            forecast_calculated_at: time
+                                ? plantPlan.forecast_calculated_at
+                                : null,
+                            forecast_configuration_assumed: time !== null,
+                            matched_hours:
+                                time === "16:00" ? 0 : plantPlan.matched_hours,
+                        },
+                        hours: [
+                            {
+                                ...first,
+                                measured_energy_mwh: 8,
+                                predicted_energy_mwh: forecast,
+                                error_mwh: forecast - 8,
+                            },
+                            second,
+                        ],
                     },
                 ],
-                plan_comparison: { ...summary, source },
-            }),
-        });
-    });
-    await page.goto(comparison);
-    const source = page.getByRole("combobox", { name: "Plan kaynağı" });
+                plan_comparison:
+                    time === "16:00"
+                        ? {
+                              ...summary,
+                              matched_hours: 0,
+                              absolute_error_reduction_mwh: null,
+                              plan_absolute_error_mwh: null,
+                              forecast_absolute_error_mwh: null,
+                          }
+                        : summary,
+            };
+        },
+    );
+    await page.goto(
+        `${singleDay}&time=08%3A50&plan_source=company&plan_mode=historical`,
+    );
+
+    const time = page.getByRole("combobox", { name: "Tahmin saati" });
     const report = page.getByRole("article", {
         name: "Santral planıyla karşılaştırma",
     });
-    await expect(source).toHaveValue("epias_first_kgup");
-    await expect(report.getByText("İlk KGÜP mutlak sapması")).toBeVisible();
-    await expect(report.getByText(/tahmini dengesizlik maliyeti/)).toHaveCount(
-        0,
+    const table = page.getByRole("table");
+    const rows = table.locator("tbody tr");
+    await expect(time).toHaveValue("08:50");
+    await expect(table).toHaveCount(1);
+    await expect(table.locator("caption")).toHaveText("11 Kasım 2026");
+    await expect(
+        page.getByText("Tahmin referansı", { exact: false }),
+    ).toContainText("08:50");
+    await expect(
+        table.getByRole("columnheader", {
+            name: "Santral planı (KGÜP), MWh",
+            exact: true,
+        }),
+    ).toBeVisible();
+    await expect(table.getByRole("columnheader")).toHaveText([
+        "Saat",
+        "Gerçekleşen (MWh)",
+        "Pyracast (MWh)",
+        "Santral planı (KGÜP)",
+        "Tahmin − gerçekleşen (MWh)",
+    ]);
+    await expect(rows.getByRole("rowheader")).toHaveText([
+        "06:00–07:00",
+        "07:00–08:00",
+        "08:00–09:00",
+    ]);
+    await expect(rows.nth(0).locator("td")).toHaveText([
+        "2,00",
+        /—/,
+        "0,00",
+        /—/,
+    ]);
+    await expect(rows.nth(1).locator("td")).toHaveText([
+        "8,00",
+        "18,00",
+        "11,00",
+        "+10,00",
+    ]);
+    await expect(rows.nth(2).locator("td").nth(2)).toContainText("Değer yok.");
+    await expect(
+        page.locator(".stat").filter({ hasText: "Santral planı (KGÜP)" }),
+    ).toContainText("20,00");
+    await expect(report).toContainText(
+        "Pyracast ile sapma 2,00 MWh daha düşük",
     );
-    await report.getByText("Günlük ve saatlik değerler").click();
+    await expect(report).toContainText(
+        "Plandaki 2 gündüz saatinden 2 saat karşılaştırıldı.",
+    );
+    const replay = report.getByText(
+        "1 günün tahmini arşivlenmiş hava tahminleriyle sonradan hesaplandı.",
+    );
+    const configuration = report.getByText(/kayıtlı en eski ayarları/);
+    await expect(replay).toBeHidden();
+    await expect(configuration).toBeHidden();
+    const help = report.getByText("Nasıl hesaplanır?", { exact: true });
+    await time.focus();
+    await page.keyboard.press("Tab");
     await expect(
-        report.getByRole("columnheader", { name: "İlk KGÜP" }),
-    ).toBeVisible();
+        page.getByRole("button", { name: "Excel indir" }),
+    ).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(help).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(replay).toBeVisible();
+    await expect(configuration).toBeVisible();
+    await page.keyboard.press("Tab");
     await expect(
-        report.getByText(
-            /Karşılaştırma kesiti.*12:00.*EPİAŞ’tan alınma.*06:25/,
-        ),
-    ).toBeVisible();
-    await expect(report.getByText(/Plan bildirimi/)).toHaveCount(0);
+        page
+            .locator("summary")
+            .getByText("Saatlik karşılaştırma", { exact: true }),
+    ).toBeFocused();
+
+    await table.evaluate((element) => {
+        element.style.minWidth = "480px";
+    });
+    const scroll = page.getByRole("region", { name: "Saatlik karşılaştırma" });
+    await expect(scroll).toHaveAttribute("tabindex", "0");
+    await page.keyboard.press("Tab");
+    await expect(scroll).toBeFocused();
+    await page.keyboard.press("ArrowRight");
+    await expect
+        .poll(() => scroll.evaluate((element) => element.scrollLeft))
+        .toBeGreaterThan(0);
+    await table.evaluate((element) => {
+        element.style.removeProperty("min-width");
+    });
+    await expect(
+        page.getByRole("combobox", {
+            name: /Plan kaynağı|Pyracast tahmini/,
+        }),
+    ).toHaveCount(0);
+    await expect(
+        page.getByRole("button", { name: /planı yükle/i }),
+    ).toHaveCount(0);
+    expect(
+        await page.evaluate(() => document.documentElement.scrollWidth),
+    ).toBe(360);
     expect(await accessibilityViolations(page)).toEqual([]);
 
-    await source.selectOption("company");
-    await expect(page).toHaveURL(/plan_source=company/);
-    await expect(source).toHaveValue("company");
-    await expect(
-        report.getByText("Santral planı mutlak sapması"),
-    ).toBeVisible();
-    await expect(
-        report.getByText(/tahmini dengesizlik maliyeti/),
-    ).toBeVisible();
-    await source.selectOption("epias_first_kgup");
-    await expect(page).toHaveURL(/plan_source=epias_first_kgup/);
-    await expect(report.getByText("İlk KGÜP mutlak sapması")).toBeVisible();
-
-    await page.route("**/performance/export/**", (route) =>
-        route.fulfill({
-            contentType:
-                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-            body: "workbook",
-        }),
+    await time.selectOption("");
+    await expect(rows.nth(1).locator("td").nth(1)).toHaveText("20,00");
+    await expect(replay).toHaveCount(0);
+    await expect(configuration).toHaveCount(0);
+    await expect(page).not.toHaveURL(/plan_source|plan_mode|[?&]time=/);
+    await time.selectOption("16:00");
+    await expect(rows.nth(1).locator("td").nth(1)).toHaveText("22,00");
+    await expect(report.getByText("Pyracast mutlak sapması")).toHaveCount(0);
+    await expect(replay).toHaveCount(0);
+    await expect(configuration).toHaveCount(0);
+    await expect(report).toContainText(
+        "Plandaki 2 gündüz saatinden 0 saat karşılaştırıldı.",
     );
-    const request = page.waitForRequest("**/performance/export/**");
-    await page.getByRole("button", { name: "Excel indir" }).click();
-    expect(new URL((await request).url()).searchParams.get("plan_source")).toBe(
-        "epias_first_kgup",
-    );
-});
-
-test("an unverified official metering basis preserves the three hourly values without a score", async ({
-    page,
-}) => {
-    await mockHourlyComparison(page, "tr", "viewer");
-    await page.route("**/plants/21/performance/**", (route) =>
-        route.fulfill({
-            json: answer("PerformanceOutput", {
-                ...methodComparison(),
-                days: [
-                    {
-                        ...missingPerformanceDay(date),
-                        plan_comparison: {
-                            ...day,
-                            source: "epias_first_kgup",
-                            decision_at: null,
-                            measurement_basis: null,
-                            measurement_basis_matches: false,
-                            matched_hours: 0,
-                            matched_actual_energy_mwh: null,
-                            matched_planned_energy_mwh: null,
-                            matched_forecast_energy_mwh: null,
-                            hours: day.hours.map((hour, index) =>
-                                index === 1
-                                    ? {
-                                          ...hour,
-                                          actual_energy_mwh: 8,
-                                          planned_energy_mwh: 12,
-                                          forecast_energy_mwh: 9,
-                                      }
-                                    : hour,
-                            ),
-                        },
-                    },
-                ],
-                plan_comparison: {
-                    ...summary,
-                    source: "epias_first_kgup",
-                    incompatible_plan_days: 1,
-                    matched_hours: 0,
-                    absolute_error_reduction_mwh: null,
-                },
-            }),
-        }),
-    );
-    await page.goto(comparison);
-    const report = page.getByRole("article", {
-        name: "Santral planıyla karşılaştırma",
-    });
-    await expect(
-        report.getByText(/ortak ölçüm esası doğrulanana kadar/),
-    ).toBeVisible();
-    await report.getByText("Günlük ve saatlik değerler").click();
-    await expect(
-        report.getByRole("table").getByRole("columnheader"),
-    ).toHaveText(["Saat", "Gerçekleşen", "İlk KGÜP", "Pyracast"]);
-    await expect(report.locator("tbody tr").nth(1).locator("td")).toHaveText([
-        "8,00",
-        "12,00",
-        "9,00",
+    expect(requests.map((request) => Object.fromEntries(request))).toEqual([
+        {
+            start_date: methodDate,
+            end_date: methodDate,
+            forecast_time: "08:50",
+            plan_mode: "automatic",
+        },
+        {
+            start_date: methodDate,
+            end_date: methodDate,
+            plan_mode: "automatic",
+        },
+        {
+            start_date: methodDate,
+            end_date: methodDate,
+            forecast_time: "16:00",
+            plan_mode: "automatic",
+        },
     ]);
-    await expect(report.locator("tfoot")).toHaveCount(0);
-    await expect(report.getByText("İlk KGÜP mutlak sapması")).toHaveCount(0);
 });
 
-test("the official plan distinguishes an unavailable mapping from an empty period", async ({
+test("KGÜP describes only the replayed forecast in a mix of published and replayed days", async ({
     page,
 }) => {
-    await mockApi(page);
-    await page.route("**/plants/21/performance/**", (route) => {
-        const query = new URL(route.request().url()).searchParams;
-        const availability = query.has("start_date")
-            ? "missing_plan"
-            : "missing_mapping";
-        return route.fulfill({
-            json: answer("PerformanceOutput", {
-                ...methodComparison(),
-                plan_comparison: {
-                    ...summary,
-                    source: "epias_first_kgup",
-                    availability,
-                    planned_hours: 0,
-                },
-            }),
-        });
+    await mockHourlyComparison(page, "en", "viewer", () => {
+        const data = hourlyComparison();
+        return {
+            ...data,
+            days: data.days.map((day) =>
+                day.date === "2026-11-09"
+                    ? day
+                    : {
+                          ...day,
+                          plan_comparison: {
+                              ...plantPlan,
+                              matched_hours: 1,
+                              forecast_calculated_at:
+                                  day.date === methodDate
+                                      ? plantPlan.forecast_calculated_at
+                                      : null,
+                              forecast_issued_at:
+                                  day.date === methodDate
+                                      ? null
+                                      : (day.issue?.issued_at ?? null),
+                              forecast_configuration_assumed: false,
+                          },
+                      },
+            ),
+            plan_comparison: { ...summary, historical_assumed_days: 0 },
+        };
     });
+    await page.goto(comparison);
+    const report = page.getByRole("article", { name: "Plant plan comparison" });
+    const replay = report.getByText(
+        "The forecast for 1 day was calculated later using archived weather forecasts.",
+    );
+    await expect(replay).toBeHidden();
+    await report.getByText("How is this calculated?").click();
+    await expect(replay).toBeVisible();
+    await expect(
+        report.getByText(/earliest saved plant configuration/),
+    ).toHaveCount(0);
+});
 
+test("unverified KGÜP values remain visible for a plan-only day without a deviation score", async ({
+    page,
+}) => {
+    const data = hourlyComparison();
+    await mockHourlyComparison(page, "en", "viewer", () => ({
+        ...data,
+        matched_days: 2,
+        days: [
+            ...data.days.slice(0, -1),
+            {
+                ...missingPerformanceDay(methodDate),
+                plan_comparison: {
+                    ...plantPlan,
+                    measurement_basis_matches: false,
+                    matched_hours: 0,
+                },
+            },
+        ],
+        plan_comparison: {
+            ...summary,
+            incompatible_plan_days: 1,
+            matched_hours: 0,
+            absolute_error_reduction_mwh: null,
+            plan_absolute_error_mwh: null,
+            forecast_absolute_error_mwh: null,
+        },
+    }));
+    await page.goto(
+        `${comparison}&start=2026-11-09&end=${methodDate}&day=${methodDate}`,
+    );
+    const report = page.getByRole("article", { name: "Plant plan comparison" });
+    await expect(report).toContainText(
+        "1 day was excluded from the deviation calculation",
+    );
+    await expect(report.getByText(/absolute deviation/)).toHaveCount(0);
+
+    const daily = page.getByRole("table", { name: /9 Nov 2026/ });
+    const row = daily.getByRole("row").filter({ hasText: "11 Nov 2026" });
+    await expect(row.getByRole("cell").nth(2)).toHaveText("20.00");
+    await expect(
+        daily
+            .getByRole("row")
+            .filter({ hasText: "10 Nov 2026" })
+            .getByRole("cell")
+            .nth(2),
+    ).toHaveAttribute("aria-label", "No value.");
+
+    const hourly = page.getByRole("table", {
+        name: "11 Nov 2026",
+        exact: true,
+    });
+    await expect(hourly.locator("tbody tr")).toHaveCount(2);
+    await expect(hourly.locator("tbody tr").first().locator("td")).toHaveText([
+        "2.00",
+        /—/,
+        "0.00",
+        /—/,
+    ]);
+    await page
+        .getByRole("combobox", { name: "Day", exact: true })
+        .selectOption("2026-11-10");
+    await expect(page).toHaveURL(/day=2026-11-10/);
+    await expect(
+        page
+            .getByRole("table", { name: /10 Nov 2026/ })
+            .locator("tbody tr")
+            .first()
+            .locator("td")
+            .nth(2),
+    ).toContainText("No value.");
+});
+
+test("the comparison distinguishes an unmapped plant from a period without KGÜP", async ({
+    page,
+}) => {
+    await mockHourlyComparison(page, "en", "viewer", (query) => ({
+        ...hourlyComparison(),
+        plan_comparison: {
+            ...summary,
+            availability: query.has("start_date")
+                ? "missing_plan"
+                : "missing_mapping",
+            planned_hours: 0,
+            matched_hours: 0,
+        },
+    }));
     await page.goto(comparison);
     await expect(
         page.getByText(
-            "First KGÜP is waiting for the plant's EPİAŞ unit mapping.",
+            "The plant needs an EPİAŞ unit mapping to show its plan (KGÜP).",
         ),
     ).toBeVisible();
     await page
         .getByRole("combobox", { name: "Date range" })
         .selectOption("last_week");
     await expect(
-        page.getByText(
-            "EPİAŞ First KGÜP records are unavailable for this period.",
-        ),
+        page.getByText("No plant plan (KGÜP) is available for these dates."),
+    ).toBeVisible();
+    await expect(
+        page.getByRole("columnheader", { name: "Plant plan (KGÜP)" }),
+    ).toHaveCount(0);
+    await expect(
+        page.getByRole("columnheader", { name: "Pyracast (MWh)" }).first(),
     ).toBeVisible();
 });
 
-test("the plant plan compares the same hours and distinguishes a zero plan from missing measurements on mobile", async ({
+test("a plant outside the KGÜP market keeps the normal forecast comparison", async ({
     page,
 }) => {
-    await page.setViewportSize({ width: 360, height: 800 });
-    await mockApi(page);
-    await page.route("**/plants/21/performance/**", (route) =>
-        route.fulfill({
-            json: answer("PerformanceOutput", {
-                ...methodComparison(),
-                days: [
-                    {
-                        ...missingPerformanceDay(date),
-                        plan_comparison: day,
-                    },
-                ],
-                plan_comparison: summary,
-            }),
-        }),
-    );
+    await mockHourlyComparison(page, "en", "viewer", () => ({
+        ...hourlyComparison(),
+        timezone: "Europe/Berlin",
+        plan_comparison: {
+            ...summary,
+            availability: "not_applicable",
+            planned_hours: 0,
+            matched_hours: 0,
+        },
+    }));
     await page.goto(comparison);
-    const report = page.getByRole("article", { name: "Plant plan comparison" });
     await expect(
-        report.getByText("With Pyracast, deviation was 2.00 MWh lower"),
+        page.getByRole("heading", { name: "Comparison", exact: true }),
     ).toBeVisible();
     await expect(
-        report.getByText(/2 of 3 planned hours compared.*1 provisional hour/),
+        page.getByRole("columnheader", { name: "Pyracast (MWh)" }).first(),
     ).toBeVisible();
-    await expect(
-        report.getByText(
-            /Estimated imbalance cost with Pyracast was .*30.00 lower/,
-        ),
-    ).toBeVisible();
-    await report.getByText("Daily and hourly values").click();
-    const table = report.getByRole("table");
-    await expect(table.getByRole("columnheader")).toHaveText([
-        "Time",
-        "Actual",
-        "Plan",
-        "Pyracast",
-    ]);
-    await expect(table.locator("tbody tr").last().locator("td")).toHaveText([
-        "—",
-        "0.00",
-        "—",
-    ]);
-    await expect(table.locator("tfoot tr").locator("th, td")).toHaveText([
-        "Total (2 hours)",
-        "12.00",
-        "15.00",
-        "13.00",
-    ]);
-    expect(
-        await table.evaluate(
-            (el) => el.scrollWidth <= el.parentElement!.clientWidth,
-        ),
-    ).toBe(true);
-    expect(await accessibilityViolations(page)).toEqual([]);
-});
-
-test("a historical simulation can be opened without a live match and its Excel export preserves the calendar month and mode", async ({
-    page,
-}) => {
-    await page.clock.setFixedTime(new Date("2026-12-01T10:00:00Z"));
-    await mockApi(page);
-    await page.route("**/plants/21/performance/**", (route) => {
-        const query = new URL(route.request().url()).searchParams;
-        const historical = query.get("plan_mode") === "historical";
-        return route.fulfill({
-            json: answer("PerformanceOutput", {
-                ...methodComparison(),
-                start_date: query.get("start_date") ?? "2026-11-30",
-                end_date: query.get("end_date") ?? "2026-11-30",
-                days: [
-                    {
-                        ...missingPerformanceDay(date),
-                        plan_comparison: {
-                            ...day,
-                            forecast_configuration_assumed: historical,
-                            forecast_calculated_at: historical
-                                ? "2026-11-27T14:25:00Z"
-                                : null,
-                        },
-                    },
-                ],
-                plan_comparison: {
-                    ...summary,
-                    mode: historical ? "historical" : "live",
-                    live_forecast_days: 0,
-                    historical_assumed_days: 1,
-                    matched_hours: historical ? 2 : 0,
-                    plan_absolute_error_mwh: historical ? 3 : null,
-                    forecast_absolute_error_mwh: historical ? 4 : null,
-                    absolute_error_reduction_mwh: historical ? -1 : null,
-                    financial_scenario: {
-                        ...money,
-                        status: "unavailable",
-                        reason: "missing_costs",
-                        priced_hours: 1,
-                        savings: null,
-                    },
-                },
-            }),
-        });
-    });
-    await page.goto(comparison);
-    const report = page.getByRole("article", { name: "Plant plan comparison" });
-    await expect(
-        report.getByText(/No hours have both a forecast published/),
-    ).toBeVisible();
-    await page
-        .getByRole("combobox", { name: "Date range" })
-        .selectOption("last_calendar_month");
-    await expect(page).toHaveURL(/start=2026-11-01&end=2026-11-30/);
-    const mode = report.getByRole("combobox", { name: "Pyracast forecast" });
-    await mode.focus();
-    await mode.press("End");
-    await expect(
-        report.getByText("With Pyracast, deviation was 1.00 MWh higher"),
-    ).toBeVisible();
-    await expect(
-        report.getByText(/Contract prices cover 1 of 2 hours/),
-    ).toBeVisible();
-    await expect(page).toHaveURL(/plan_mode=historical/);
-    await expect(mode).toBeFocused();
-    await report.getByText("Daily and hourly values").click();
-    await expect(
-        report.getByText(/Simulation reference.*Calculated 27 Nov 2026, 17:25/),
-    ).toBeVisible();
-    await expect(
-        report.getByText("Plant settings for this day were approved later."),
-    ).toBeVisible();
-    await page.route("**/performance/export/**", (route) =>
-        route.fulfill({
-            status: 200,
-            contentType:
-                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-            body: "workbook",
-        }),
-    );
-    const request = page.waitForRequest("**/performance/export/**");
-    await page.getByRole("button", { name: "Download Excel" }).click();
-    const query = new URL((await request).url()).searchParams;
-    expect(Object.fromEntries(query)).toMatchObject({
-        start_date: "2026-11-01",
-        end_date: "2026-11-30",
-        plan_mode: "historical",
-    });
-});
-
-test("the Turkish plan report keeps matched coverage and all three energy series readable on phone and desktop", async ({
-    page,
-}, testInfo) => {
-    await mockHourlyComparison(page, "tr", "viewer");
-    await page.clock.setFixedTime(new Date("2026-12-03T12:00:00Z"));
-    await page.route("**/plants/21/performance/**", (route) =>
-        route.fulfill({
-            json: answer("PerformanceOutput", {
-                ...methodComparison(),
-                start_date: "2026-11-01",
-                end_date: "2026-11-30",
-                requested_days: 30,
-                days: Array.from({ length: 30 }, (_, index) => {
-                    const dateOfMonth = `2026-11-${String(index + 1).padStart(2, "0")}`;
-                    return {
-                        ...missingPerformanceDay(dateOfMonth),
-                        plan_comparison: dateOfMonth === date ? day : null,
-                    };
-                }),
-                plan_comparison: summary,
-            }),
-        }),
-    );
-    await page.setViewportSize({ width: 320, height: 760 });
-    await page.goto(`${comparison}&start=2026-11-01&end=2026-11-30`);
-    const report = page.getByRole("article", {
-        name: "Santral planıyla karşılaştırma",
-    });
-    await expect(
-        report.getByText("Pyracast ile sapma 2,00 MWh daha düşük"),
-    ).toBeVisible();
-    await expect(report.getByText(/30 günün 1 gününde plan var/)).toBeVisible();
-    await report.getByText("Günlük ve saatlik değerler").click();
-    const panel = page.locator(".panel").filter({ has: report });
-    for (const width of [320, 1280]) {
-        await page.setViewportSize({
-            width,
-            height: width === 320 ? 760 : 900,
-        });
-        expect(
-            await page.evaluate(
-                () => document.documentElement.scrollWidth <= window.innerWidth,
-            ),
-        ).toBe(true);
-        expect(
-            await report
-                .getByRole("table")
-                .evaluate(
-                    (table) =>
-                        table.scrollWidth <= table.parentElement!.clientWidth,
-                ),
-        ).toBe(true);
-        await panel.screenshot({
-            path: testInfo.outputPath(`plan-tr-${width}.png`),
-        });
-    }
-    expect(await accessibilityViolations(page)).toEqual([]);
-});
-
-for (const [savings, expected] of [
-    ["-0.00001", /estimated imbalance cost with Pyracast was <.*0\.01 higher/i],
-    ["0E-9", /estimated imbalance costs were equal/i],
-] as const) {
-    test(`a currency result of ${savings} preserves the direction at currency precision`, async ({
-        page,
-    }) => {
-        await mockApi(page);
-        await page.route("**/plants/21/performance/**", (route) =>
-            route.fulfill({
-                json: answer("PerformanceOutput", {
-                    ...methodComparison(),
-                    days: [
-                        {
-                            ...missingPerformanceDay(date),
-                            plan_comparison: day,
-                        },
-                    ],
-                    plan_comparison: {
-                        ...summary,
-                        financial_scenario: { ...money, savings },
-                    },
-                }),
-            }),
-        );
-        await page.goto(comparison);
-        const report = page.getByRole("article", {
-            name: "Plant plan comparison",
-        });
-        await expect(report.getByText(expected)).toBeVisible();
-        await expect(report.getByText(/Plans for 1 of 2 days/)).toBeVisible();
-    });
-}
-
-test("a plan with a different meter basis stays inspectable and a period without a plan retains forecast history", async ({
-    page,
-}) => {
-    await mockApi(page);
-    const earlier = "2026-11-10";
-    await page.route("**/plants/21/performance/**", (route) => {
-        const empty =
-            new URL(route.request().url()).searchParams.get("start_date") ===
-            "2026-10-01";
-        return route.fulfill({
-            json: answer("PerformanceOutput", {
-                ...methodComparison(),
-                days: empty
-                    ? methodComparison().days
-                    : [
-                          {
-                              ...missingPerformanceDay(earlier),
-                              plan_comparison: {
-                                  ...day,
-                                  measurement_basis_matches: false,
-                                  matched_hours: 0,
-                                  matched_actual_energy_mwh: null,
-                                  matched_forecast_energy_mwh: null,
-                                  matched_planned_energy_mwh: null,
-                                  hours: [
-                                      {
-                                          ...day.hours[0],
-                                          start: `${earlier}T05:00:00Z`,
-                                          end: `${earlier}T06:00:00Z`,
-                                          planned_energy_mwh: 7,
-                                          actual_energy_mwh: null,
-                                          provisional_production: false,
-                                          forecast_energy_mwh: 8,
-                                      },
-                                  ],
-                              },
-                          },
-                          {
-                              ...missingPerformanceDay(date),
-                              plan_comparison: day,
-                          },
-                      ],
-                plan_comparison: {
-                    ...summary,
-                    planned_hours: empty ? 0 : 4,
-                    incompatible_plan_days: empty ? 0 : 1,
-                    financial_scenario: {
-                        ...money,
-                        status: "unavailable",
-                        reason: "mixed_currencies",
-                        currency: null,
-                        savings: null,
-                    },
-                },
-            }),
-        });
-    });
-    await page.goto(comparison);
-    const report = page.getByRole("article", { name: "Plant plan comparison" });
-    await expect(
-        report.getByText(/1 day excluded because the plan and meter/),
-    ).toBeVisible();
-    await expect(
-        report.getByText(
-            "Financial impact unavailable across different currencies.",
-        ),
-    ).toBeVisible();
-    await report.getByText("Daily and hourly values").click();
-    await report.getByRole("combobox", { name: "Day" }).selectOption(earlier);
-    await expect(report.locator("tbody tr td")).toHaveText([
-        "—",
-        "7.00",
-        "8.00",
-    ]);
-    await page.goto(`${comparison}&start=2026-10-01&end=2026-10-02`);
-    await expect(
-        page.getByText("No plant plan has been uploaded for this period."),
-    ).toBeVisible();
-    await expect(page.getByRole("table").first()).toBeVisible();
-    await expect(report).toHaveCount(0);
+    await expect(page.getByRole("main")).not.toContainText(/EPİAŞ|KGÜP/);
 });

@@ -1,13 +1,18 @@
 from dataclasses import dataclass
 from datetime import date, datetime
+from typing import Literal
 
 from django.db.models import Q
 
 from pyracast.epias import TIMEZONE
 from pyracast.metering.models import (
+    EpiasConnection,
     EpiasJobStatus,
+    OfficialScheduleDiscoveryError,
     OfficialScheduleJob,
     OfficialScheduleSnapshot,
+    OfficialScheduleSource,
+    ScheduleDiscoveryJob,
 )
 from pyracast.metering.official_schedule_precedence import (
     preferred_schedule_days,
@@ -16,6 +21,7 @@ from pyracast.metering.official_schedule_precedence import (
 )
 from pyracast.metering.official_schedule_scheduler import (
     DAY,
+    eligible_collection_mappings,
     eligible_mappings,
 )
 from pyracast.plants.models import Plant
@@ -42,6 +48,51 @@ class OfficialScheduleStatus:
     next_snapshot: OfficialScheduleSnapshot | None
     next_job: OfficialScheduleJob | None
     latest_archive: OfficialScheduleSnapshot | None
+
+
+type CollectionStatus = Literal[
+    "verified", "manual", "review", "unavailable", "pending", "historical", "disconnected"
+]
+
+
+@dataclass(frozen=True, slots=True)
+class OfficialScheduleCollection:
+    status: CollectionStatus
+    history_available: bool
+
+
+def schedule_collection(
+    plant: Plant, today: date, discovery: ScheduleDiscoveryJob | None
+) -> OfficialScheduleCollection:
+    mappings = eligible_collection_mappings().filter(plant=plant, starts_on__lte=today)
+    source = preferred_schedule_mappings(mappings, today).values_list("source", flat=True).first()
+    history_available = source is not None or mappings.exists()
+    reason = discovery.last_error if discovery else ""
+    status: CollectionStatus
+    if source == OfficialScheduleSource.MANUAL:
+        status = "manual"
+    elif reason in (
+        OfficialScheduleDiscoveryError.UNMATCHED,
+        OfficialScheduleDiscoveryError.AMBIGUOUS,
+        OfficialScheduleDiscoveryError.MAPPING_CHANGED,
+    ):
+        status = "review"
+    elif source == OfficialScheduleSource.EPIAS_PMS:
+        status = "verified"
+    elif reason in (
+        OfficialScheduleDiscoveryError.PROVIDER_FAILURE,
+        OfficialScheduleDiscoveryError.CREDENTIALS_UNAVAILABLE,
+    ):
+        status = "unavailable"
+    elif discovery and discovery.status == EpiasJobStatus.SUCCEEDED:
+        status = "review"
+    elif EpiasConnection.objects.filter(plant=plant, enabled=True).exists():
+        status = "pending"
+    elif history_available:
+        status = "historical"
+    else:
+        status = "disconnected"
+    return OfficialScheduleCollection(status, history_available)
 
 
 def schedule_progress(plant: Plant, first: date, last: date) -> OfficialScheduleProgress:

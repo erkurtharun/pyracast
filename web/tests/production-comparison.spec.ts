@@ -96,12 +96,12 @@ test("comparison keeps the published forecast beside actual production", async (
     await expect(table.getByRole("columnheader")).toHaveText([
         "Date",
         "Actual (MWh)",
-        "Forecast (MWh)",
+        "Pyracast (MWh)",
         "Forecast − actual (MWh)",
     ]);
     const scroll = table.locator("..");
     const visible = await scroll.boundingBox();
-    for (const name of ["Forecast (MWh)", "Forecast − actual (MWh)"]) {
+    for (const name of ["Pyracast (MWh)", "Forecast − actual (MWh)"]) {
         const header = await table
             .getByRole("columnheader", { name, exact: true })
             .boundingBox();
@@ -249,13 +249,13 @@ test("the quick periods end yesterday in the plant's time zone", async ({
         comparison.locator(".stat:not(.comparison-error-rate)"),
     ).toHaveText([
         "Actual production10.00 MWh",
-        "Forecast12.00 MWh",
+        "Pyracast12.00 MWh",
         "Forecast − actual+2.00 MWh",
     ]);
     await expect(
         comparison.locator(".comparison-error-rate strong"),
     ).toHaveText("16.7%");
-    expect(requests).toEqual([""]);
+    expect(requests).toEqual(["plan_mode=automatic"]);
     await expect(comparison.getByLabel("Start date")).toHaveCount(0);
     await range.focus();
     await range.press("ArrowDown");
@@ -270,8 +270,8 @@ test("the quick periods end yesterday in the plant's time zone", async ({
         }),
     ).toBeVisible();
     expect(requests.slice(-2)).toEqual([
-        "start_date=2026-11-06&end_date=2026-11-12",
-        "start_date=2026-10-14&end_date=2026-11-12",
+        "start_date=2026-11-06&end_date=2026-11-12&plan_mode=automatic",
+        "start_date=2026-10-14&end_date=2026-11-12&plan_mode=automatic",
     ]);
     await page.reload();
     await expect(range).toHaveValue("last_month");
@@ -392,7 +392,7 @@ test("Excel uses the shown range and chosen update time and can retry without mo
         accesses++;
         const request = route.request();
         expect(new URL(request.url()).searchParams.toString()).toBe(
-            "start_date=2026-11-09&end_date=2026-11-11&forecast_time=08%3A50",
+            "start_date=2026-11-09&end_date=2026-11-11&forecast_time=08%3A50&plan_mode=automatic",
         );
         expect(request.headers()["accept-language"]).toBe("tr");
         expect(request.headers()["x-session-tag"]).toBe(firstAccount.tag);
@@ -514,13 +514,13 @@ test("available forecast days appear without empty grid rows", async ({
     });
     const comparison = await openComparison(page);
     await expect(comparison.getByRole("row")).toHaveCount(9);
-    expect(query).toBe("");
+    expect(query).toBe("?plan_mode=automatic");
     await comparison
         .getByLabel("Date range", { exact: true })
         .selectOption("last_month");
     await expect
         .poll(() => query)
-        .toBe("?start_date=2026-10-12&end_date=2026-11-10");
+        .toBe("?start_date=2026-10-12&end_date=2026-11-10&plan_mode=automatic");
     await expect(comparison.getByText("Advanced", { exact: true })).toHaveCount(
         0,
     );
@@ -559,7 +559,7 @@ test("available forecast days appear without empty grid rows", async ({
     await expect(
         comparison.getByLabel("Start date"),
     ).toHaveAccessibleDescription("Up to one year.");
-    for (const name of ["Forecast (MWh)", "Forecast − actual (MWh)"])
+    for (const name of ["Pyracast (MWh)", "Forecast − actual (MWh)"])
         await expect(
             comparison.getByRole("columnheader", { name, exact: true }),
         ).toBeVisible();
@@ -970,7 +970,7 @@ test("a fully compared range hides days not compared and marks only a provisiona
     ).toBeVisible();
     for (const name of [
         "Actual (MWh)",
-        "Forecast (MWh)",
+        "Pyracast (MWh)",
         "Forecast − actual (MWh)",
     ])
         await expect(
