@@ -25,14 +25,18 @@ from pyracast.metering.models import (
     OfficialScheduleSnapshot,
     ScheduleDiscoveryJob,
 )
-from pyracast.metering.official_schedule_gate import due, provider_available, provider_cooldown
+from pyracast.metering.official_schedule_gate import (
+    due,
+    job_retry_at,
+    provider_available,
+    provider_cooldown,
+)
 from pyracast.metering.official_schedule_precedence import preferred_schedule_mappings
 from pyracast.metering.official_schedule_scheduler import (
     eligible_collection_mappings,
     enqueue_official_schedule_jobs,
 )
 from pyracast.metering.official_schedules import collect_official_schedule
-from pyracast.provider_retry import next_retry_at
 
 ACTOR = "collect_first_kgup"
 PUBLICATION_RETRY = timedelta(minutes=30)
@@ -149,10 +153,17 @@ def _finish(lease: JobLease, now: datetime, error: Exception | None, *, collecte
     if job is None:
         return False
     job.provider_pause_until, rate_limited = provider_cooldown(now, error)
+    job.attempts -= int(rate_limited)
     if not _available(job) or (
         isinstance(error, EpiasError) and str(error) == "epias_schedule_mapping_unavailable"
     ):
-        _save_outcome(job, EpiasJobStatus.SUPERSEDED, "")
+        reason = ""
+        if rate_limited:
+            job.available_at = job_retry_at(
+                now, job.attempts, job.provider_pause_until, minimum=PUBLICATION_RETRY
+            )
+            reason = EpiasJobError.PROVIDER_FAILURE
+        _save_outcome(job, EpiasJobStatus.SUPERSEDED, reason)
         return False
     if collected or _stored(job):
         _save_outcome(job, EpiasJobStatus.SUCCEEDED, "")
@@ -191,12 +202,8 @@ def _finish(lease: JobLease, now: datetime, error: Exception | None, *, collecte
                     "lease_expires_at": None,
                 },
             )
-        job.attempts -= int(rate_limited)
-        next_at = max(
-            job.provider_pause_until or now,
-            next_retry_at(
-                now, job.attempts, minimum_seconds=int(PUBLICATION_RETRY.total_seconds())
-            ),
+        next_at = job_retry_at(
+            now, job.attempts, job.provider_pause_until, minimum=PUBLICATION_RETRY
         )
     retry_at = (
         _collection_retry_at(job, now, next_at, rate_limited=rate_limited) if retryable else None

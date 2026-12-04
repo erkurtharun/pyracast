@@ -11,7 +11,7 @@ from pyracast.metering.models import (
     OfficialScheduleJob,
     ScheduleDiscoveryJob,
 )
-from pyracast.provider_retry import MAX_RETRY_AT, rate_limit_retry_after
+from pyracast.provider_retry import MAX_RETRY_AT, next_retry_at, rate_limit_retry_after
 
 SOURCE_LOCK = 0x4B475550
 
@@ -29,6 +29,15 @@ def provider_cooldown(now: datetime, error: Exception | None) -> tuple[datetime 
         return None, False
     start = min(now.astimezone(UTC), MAX_RETRY_AT)
     return start + min(timedelta(seconds=delay), MAX_RETRY_AT - start), rate_limited
+
+
+def job_retry_at(
+    now: datetime, attempts: int, provider_pause_until: datetime | None, *, minimum: timedelta
+) -> datetime:
+    return max(
+        provider_pause_until or now,
+        next_retry_at(now, attempts, minimum_seconds=int(minimum.total_seconds())),
+    )
 
 
 def provider_available(now: datetime) -> bool:

@@ -4,6 +4,7 @@ from types import ModuleType
 import httpx
 import pytest
 from django.contrib.auth.models import User
+from django.utils import timezone
 from dramatiq.brokers.stub import StubBroker
 
 from pyracast.background.clock import Clock
@@ -17,6 +18,7 @@ from pyracast.metering.models import (
     OfficialScheduleJob,
     OfficialScheduleMapping,
     OfficialScheduleSnapshot,
+    OfficialScheduleSource,
     ScheduleDiscoveryJob,
 )
 from pyracast.metering.official_schedule_discovery import (
@@ -27,10 +29,13 @@ from pyracast.metering.official_schedule_runtime import (
     reserve_official_schedule_jobs,
     run_official_schedule_job,
 )
+from pyracast.metering.official_schedule_scheduler import enqueue_official_schedule_jobs
 from pyracast.orchestration.kinds import OFFICIAL_SCHEDULE_DISCOVERY
 from pyracast.plants.models import Plant
+from pyracast.trash import restore_region, trash_region
 from tests.support.domain import NOW, System
 from tests.support.epias import PASSWORD, TICKET, USERNAME
+from tests.support.metering import connect
 from tests.support.plant_operations import make_plant
 from tests.support.trash_operations import sibling_plant
 
@@ -192,6 +197,102 @@ def test_discovery_cooldown_survives_connection_revision_change(
     assert not run_official_schedule_job(second.pk, now=resume - timedelta(microseconds=1))
     assert run_official_schedule_job(second.pk, now=resume)
     assert first.provider_pause_until == resume
+
+
+@pytest.mark.parametrize("override", [False, True], ids=["restore", "manual-override"])
+def test_resuming_rate_limited_collection_keeps_the_jobs_delay_and_attempts(
+    plant_site: tuple[System, Plant], monkeypatch: pytest.MonkeyPatch, override: bool
+) -> None:
+    system, plant = plant_site
+    if override:
+        revision = EpiasConnectionRevision.objects.get(connection=connect(plant, system.admin))
+        mapping = OfficialScheduleMapping.objects.create(
+            plant=plant,
+            connection_revision=revision,
+            source=OfficialScheduleSource.EPIAS_PMS,
+            plant_eic=revision.eic,
+            pms_plant_id=22,
+            starts_on=YESTERDAY,
+        )
+        job = OfficialScheduleJob.objects.create(
+            mapping=mapping, target_date=YESTERDAY, available_at=NOW
+        )
+    else:
+        job = _collection(plant)
+    job.attempts = 2
+    job.save(update_fields=("attempts",))
+    error = _http_error(429, 5)
+
+    def throttled(*_args: object, **_kwargs: object) -> None:
+        if override:
+            OfficialScheduleMapping.objects.create(
+                plant=plant, starts_on=YESTERDAY, ends_before=YESTERDAY + DAY
+            )
+        else:
+            trash_region(system.member, system.tenant.pk, system.region.pk)
+        raise error
+
+    monkeypatch.setattr(official_schedule_runtime, "collect_official_schedule", throttled)
+    assert not run_official_schedule_job(job.pk, now=NOW)
+    job.refresh_from_db()
+    assert job.status == EpiasJobStatus.SUPERSEDED
+    resume = NOW + timedelta(seconds=5)
+    if override:
+        selected = OfficialScheduleMapping.objects.get(
+            plant=plant, source=OfficialScheduleSource.MANUAL
+        )
+        with monkeypatch.context() as clock:
+            clock.setattr(timezone, "now", lambda: resume)
+            assert official_schedules.revoke_official_schedule(selected.pk, actor=system.admin)
+    else:
+        restore_region(system.member, system.tenant.pk, system.region.pk)
+        enqueue_official_schedule_jobs(resume)
+
+    monkeypatch.setattr(
+        official_schedule_runtime, "collect_official_schedule", lambda *_a, **_kw: object()
+    )
+    assert not run_official_schedule_job(job.pk, now=resume)
+    job.refresh_from_db()
+    assert (job.status, job.attempts) == (EpiasJobStatus.PENDING, 2)
+    assert job.provider_pause_until == resume
+    assert job.available_at >= NOW + timedelta(minutes=30)
+    assert run_official_schedule_job(job.pk, now=job.available_at)
+    job.refresh_from_db()
+    assert (job.status, job.attempts) == (EpiasJobStatus.SUCCEEDED, 3)
+
+
+def test_resuming_rate_limited_discovery_keeps_the_jobs_delay_and_attempts(
+    plant_site: tuple[System, Plant], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    system, plant = plant_site
+    job = _discovery(plant, system.admin)
+    job.attempts = 2
+    job.save(update_fields=("attempts",))
+    error = _http_error(429, 5)
+
+    def throttled(*_args: object, **_kwargs: object) -> None:
+        trash_region(system.member, system.tenant.pk, system.region.pk)
+        raise error
+
+    monkeypatch.setattr(official_schedules, "discover_official_schedule_mapping", throttled)
+    assert not run_official_schedule_discovery(job.pk, now=NOW)
+    job.refresh_from_db()
+    assert job.status == EpiasJobStatus.SUPERSEDED
+    restore_region(system.member, system.tenant.pk, system.region.pk)
+    resume = NOW + timedelta(seconds=5)
+    actor = OFFICIAL_SCHEDULE_DISCOVERY.make_actor(StubBroker())
+    assert dispatch_official_schedule_discovery(actor, now=resume) == 0
+    job.refresh_from_db()
+    assert (job.status, job.attempts) == (EpiasJobStatus.PENDING, 2)
+    assert job.provider_pause_until == resume
+    assert job.available_at >= NOW + timedelta(hours=1)
+    monkeypatch.setattr(
+        official_schedules, "discover_official_schedule_mapping", lambda *_a, **_kw: object()
+    )
+    assert dispatch_official_schedule_discovery(actor, now=job.available_at) == 1
+    assert run_official_schedule_discovery(job.pk, now=job.available_at)
+    job.refresh_from_db()
+    assert (job.status, job.attempts) == (EpiasJobStatus.SUCCEEDED, 3)
 
 
 @pytest.mark.parametrize("kind", ["discovery", "history"])

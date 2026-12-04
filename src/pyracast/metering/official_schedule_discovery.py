@@ -5,7 +5,7 @@ from functools import partial
 from uuid import UUID
 
 from django.db import transaction
-from django.db.models import Exists, F, OuterRef, Q, QuerySet
+from django.db.models import Case, Exists, F, OuterRef, Q, QuerySet, Value, When
 from django.utils import timezone
 from dramatiq import Actor
 
@@ -26,9 +26,13 @@ from pyracast.metering.models import (
     OfficialScheduleMapping,
     ScheduleDiscoveryJob,
 )
-from pyracast.metering.official_schedule_gate import due, provider_available, provider_cooldown
+from pyracast.metering.official_schedule_gate import (
+    due,
+    job_retry_at,
+    provider_available,
+    provider_cooldown,
+)
 from pyracast.plants.models import active_plant
-from pyracast.provider_retry import next_retry_at
 from pyracast.regions.models import approved_at_current_revision
 
 DISCOVERY_ACTOR = "discover_first_kgup"
@@ -87,13 +91,14 @@ def _enqueue(now: datetime) -> None:
         .values_list("pk", flat=True)[:DISCOVERY_BATCH]
     )
     revisions = list(identifiers)
+    rate_limited = Q(last_error=OfficialScheduleDiscoveryError.PROVIDER_FAILURE)
     ScheduleDiscoveryJob.objects.filter(
         connection_revision_id__in=revisions, status=EpiasJobStatus.SUPERSEDED
     ).update(
         status=EpiasJobStatus.PENDING,
-        available_at=now,
+        available_at=Case(When(rate_limited, then=F("available_at")), default=Value(now)),
         dispatched_at=None,
-        attempts=0,
+        attempts=Case(When(rate_limited, then=F("attempts")), default=Value(0)),
         last_error="",
     )
     ScheduleDiscoveryJob.objects.bulk_create(
@@ -167,10 +172,17 @@ def _finish(
     if job is None:
         return False
     job.provider_pause_until, rate_limited = provider_cooldown(now, error)
+    job.attempts -= int(rate_limited)
     if not _revisions().filter(pk=lease.connection_revision_id).exists() or (
         not verified and error is None
     ):
-        _save_outcome(job, EpiasJobStatus.SUPERSEDED)
+        reason = ""
+        if rate_limited:
+            job.available_at = job_retry_at(
+                now, job.attempts, job.provider_pause_until, minimum=DISCOVERY_RETRY
+            )
+            reason = OfficialScheduleDiscoveryError.PROVIDER_FAILURE
+        _save_outcome(job, EpiasJobStatus.SUPERSEDED, reason)
         return False
     if verified:
         _save_outcome(job, EpiasJobStatus.SUCCEEDED)
@@ -184,7 +196,6 @@ def _finish(
         )
         return False
     reason = OfficialScheduleDiscoveryError.PROVIDER_FAILURE
-    job.attempts -= int(rate_limited)
     if isinstance(error, EpiasError):
         identities = {
             "epias_schedule_discovery_unmatched": OfficialScheduleDiscoveryError.UNMATCHED,
@@ -194,10 +205,9 @@ def _finish(
         reason = identities.get(str(error), reason)
     exhausted = PROVIDER_JOB.exhausted(job.attempts)
     if (not isinstance(error, EpiasError) or error.retryable) and not exhausted:
-        retry_at = next_retry_at(
-            now, job.attempts, minimum_seconds=int(DISCOVERY_RETRY.total_seconds())
+        job.available_at = job_retry_at(
+            now, job.attempts, job.provider_pause_until, minimum=DISCOVERY_RETRY
         )
-        job.available_at = max(job.provider_pause_until or now, retry_at)
         _save_outcome(job, EpiasJobStatus.PENDING, reason)
     else:
         _save_outcome(job, EpiasJobStatus.FAILED, reason)

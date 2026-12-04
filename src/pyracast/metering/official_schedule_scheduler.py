@@ -9,6 +9,7 @@ from django.utils.translation import gettext as _
 from pyracast.accounts.authorization import require_platform_admin
 from pyracast.epias import TIMEZONE
 from pyracast.metering.models import (
+    EpiasJobError,
     EpiasJobStatus,
     OfficialScheduleDiscoveryError,
     OfficialScheduleJob,
@@ -71,7 +72,7 @@ def _resumable_jobs(jobs: QuerySet[OfficialScheduleJob]) -> QuerySet[OfficialSch
         ~Exists(archived),
         ~Exists(changed),
         status=EpiasJobStatus.SUPERSEDED,
-        last_error="",
+        last_error__in=("", EpiasJobError.PROVIDER_FAILURE),
         recheck_requested_at__isnull=True,
     )
 
@@ -222,13 +223,17 @@ def resume_shadowed_schedule_jobs(
     )
     if ends_before is not None:
         jobs = jobs.filter(target_date__lt=ends_before)
+    rate_limited = Q(last_error=EpiasJobError.PROVIDER_FAILURE)
     jobs.update(
         status=EpiasJobStatus.PENDING,
-        attempts=0,
+        attempts=Case(When(rate_limited, then=F("attempts")), default=Value(0)),
         last_error="",
         dispatched_at=None,
-        retry_until=Case(When(retry_until__lte=now, then=Value(None)), default=F("retry_until")),
-        available_at=now,
+        retry_until=Case(
+            When(~rate_limited & Q(retry_until__lte=now), then=Value(None)),
+            default=F("retry_until"),
+        ),
+        available_at=Case(When(rate_limited, then=F("available_at")), default=Value(now)),
     )
 
 
