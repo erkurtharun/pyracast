@@ -523,6 +523,37 @@ def test_every_customer_get_keeps_provider_internals_private(
         dataset_sha256="a" * 64,
         result={"quality_flags": ["unvalidated"]},
     )
+    from pyracast.incidents.candidates import sync_signals
+    from pyracast.plants.outage_signals import OutageSignal
+
+    start = NOW - timedelta(hours=3)
+    end = NOW - timedelta(hours=1)
+    sync_signals(
+        plant.pk,
+        signals=[
+            OutageSignal(
+                "short_stop",
+                start,
+                end,
+                end,
+                1,
+                0,
+                2,
+                "recovered",
+                {
+                    "comparison_intervals": [[start.isoformat(), end.isoformat()]],
+                    "reference_source": "dwd_mtg_open_meteo",
+                    "provider_account_id": system.account.pk,
+                    "source_site_id": "private-site-k05",
+                    "authorization_reference": "private-authorization-k05",
+                },
+                "fixture-stop-v1",
+            ),
+        ],
+        evaluated_at=NOW,
+        evidence_start=start,
+        evidence_end=end,
+    )
     values = {
         "tenant_id": system.tenant.pk,
         "region_id": system.region.pk,
@@ -532,7 +563,7 @@ def test_every_customer_get_keeps_provider_internals_private(
     client = Client()
     client.force_login(system.member)
     routes = sorted(_get_routes(get_resolver().url_patterns))
-    assert len(routes) == 18
+    assert len(routes) == 19
     for route in routes:
         path = "/" + route
         for name, value in values.items():
@@ -540,6 +571,9 @@ def test_every_customer_get_keeps_provider_internals_private(
         path += QUERIES.get(route, "").format(day=job.target_date)
         response = client.get(path)
         assert response.status_code == 200, (route, response.content)
+        if route.endswith("/outage-candidates/"):
+            [candidate] = response.json()["results"]
+            assert candidate["reference_source"] == "dwd_mtg_open_meteo"
         if route == COMPARISON_EXPORT_ROUTE:
             workbook = load_workbook(BytesIO(response.content), read_only=True)
             try:

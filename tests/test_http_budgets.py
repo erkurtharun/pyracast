@@ -7,8 +7,10 @@ from django.db import connections
 from django.test import Client
 from django.urls import URLPattern, URLResolver, get_resolver
 
+from pyracast.incidents.candidates import sync_signals
 from pyracast.notifications.models import NotificationDelivery, ReminderSchedule
 from pyracast.plants.models import Plant
+from pyracast.plants.outage_signals import OutageSignal
 from pyracast.regions.models import Region
 from pyracast.regions.operations import submit_region
 from tests.support.budgets import (
@@ -33,6 +35,7 @@ POLLED = {
     "api/tenants/<int:tenant_id>/change-requests/": ("scope=pending&plant_id={plant}", 19),
     f"{REGION}plants/": ("", 19),
     f"{PLANT}forecast/": (f"date={DAY}&resolution_minutes=60", 19),
+    f"{PLANT}outage-candidates/": ("", 22),
     f"{PLANT}production/": (f"start_date={DAY}&end_date={DAY}&native_intervals=true", 31),
 }
 NOT_POLLED = frozenset(
@@ -104,6 +107,29 @@ def workspace(monkeypatch: pytest.MonkeyPatch) -> Workspace:
 @pytest.mark.parametrize("route", sorted(POLLED))
 def test_polled_reads_stay_within_their_statement_budget(workspace: Workspace, route: str) -> None:
     query, ceiling = POLLED[route]
+    if route == f"{PLANT}outage-candidates/":
+        begin = NOW - timedelta(hours=3)
+        end = NOW - timedelta(hours=1)
+        sync_signals(
+            workspace.plant_id,
+            signals=[
+                OutageSignal(
+                    "short_stop",
+                    begin,
+                    end,
+                    end,
+                    1,
+                    0,
+                    2,
+                    "recovered",
+                    {"comparison_intervals": [[begin.isoformat(), end.isoformat()]]},
+                    "fixture-stop-v1",
+                )
+            ],
+            evaluated_at=NOW,
+            evidence_start=begin,
+            evidence_end=end,
+        )
     url = workspace.url(route, query)
     workspace.client.get(url)
 
