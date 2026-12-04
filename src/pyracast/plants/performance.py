@@ -1,3 +1,4 @@
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 from math import fsum, isfinite
@@ -107,8 +108,23 @@ def production_comparison(
     first, last = _validated_range(start_date, end_date, today)
     with stored_data("plant", plant.pk, first, "production"):
         production = native_production_days(plant, first, last, now, configuration=configuration)
-    dates = tuple(row.date for row in production.days)
-    figures, times, forecast_options = _forecast_figures(plant, dates, now, today, forecast_time)
+    production_totals = {row.date: row.total_mwh for row in production.days}
+    zone = ZoneInfo(plant.region.timezone)
+
+    def pick_forecast(day: date, options: tuple[ForecastOption, ...]) -> int | None:
+        return choose(
+            options,
+            day="past",
+            mode="auto",
+            forecast_id=None,
+            production_mwh=production_totals.get(day),
+            at=forecast_time,
+            zone=zone,
+        ).forecast_id
+
+    figures, times, forecast_options = _forecast_figures(
+        plant, tuple(production_totals), now, today, forecast_time, zone, pick_forecast
+    )
     plan_summary, plan_days = plan_comparison(
         plant,
         production,
@@ -118,7 +134,7 @@ def production_comparison(
         source=plan_source,
         official_read=official_plan_read,
         automatic_forecasts=AutomaticPlanForecasts(
-            forecast_options, forecast_time, ZoneInfo(plant.region.timezone)
+            forecast_options, forecast_time, zone, pick_forecast
         )
         if plan_mode == "automatic"
         else None,
@@ -168,8 +184,9 @@ def _forecast_figures(
     now: datetime,
     today: date,
     forecast_time: time | None,
+    zone: ZoneInfo,
+    pick_forecast: Callable[[date, tuple[ForecastOption, ...]], int | None],
 ) -> tuple[dict[date, Figure], tuple[time, ...], dict[date, tuple[ForecastOption, ...]]]:
-    zone = ZoneInfo(plant.region.timezone)
     historical = retrospective_options(plant.pk, dates[0], dates[-1], today, known_by=now)
     available = historical | issue_options(plant.pk, dates, known_by=now, today=today)
     times = update_times((option for options in available.values() for option in options), zone)
@@ -177,17 +194,8 @@ def _forecast_figures(
         raise ValidationError({"forecast_time": [UNKNOWN_FORECAST_TIME]})
     selected: dict[date, int] = {}
     for day, options in available.items():
-        selection = choose(
-            options,
-            day="past",
-            mode="auto",
-            forecast_id=None,
-            production_mwh=None,
-            at=forecast_time,
-            zone=zone,
-        )
-        if selection.forecast_id is not None:
-            selected[day] = selection.forecast_id
+        if (forecast_id := pick_forecast(day, options)) is not None:
+            selected[day] = forecast_id
     issues = comparison_issues_by_id(plant.pk, set(selected.values()))
     missing = (
         DayReason.FORECAST_NOT_AVAILABLE if forecast_time is None else DayReason.NO_FORECAST_AT_TIME

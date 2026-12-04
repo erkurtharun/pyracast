@@ -9,7 +9,7 @@ from zoneinfo import ZoneInfo
 
 from pyracast.epias import TIMEZONE as _MARKET_ZONE
 from pyracast.forecasts.faults import CALCULATION_FAULTS, log_fault
-from pyracast.forecasts.selection import ForecastOption, automatic_selection, update_time
+from pyracast.forecasts.selection import ForecastOption, update_time
 from pyracast.irradiance import local_day_bounds
 from pyracast.plants.compared_hours import compared_hours, finite_mean
 from pyracast.plants.issued_forecasts import (
@@ -51,6 +51,7 @@ class AutomaticPlanForecasts:
     options: Mapping[date, tuple[ForecastOption, ...]]
     at: time | None
     zone: ZoneInfo
+    pick_forecast: Callable[[date, tuple[ForecastOption, ...]], int | None]
 
     def select(
         self, day: date, live: Sequence[int], historical: Sequence[int]
@@ -61,10 +62,8 @@ class AutomaticPlanForecasts:
             if self.at is None or update_time(option, self.zone) == self.at
         )
         live_ids, historical_ids = set(live), set(historical)
-        chosen = automatic_selection(
-            tuple(option for option in options if option.forecast_id in live_ids), None
-        )
-        return chosen.forecast_id, [
+        live_options = tuple(option for option in options if option.forecast_id in live_ids)
+        return self.pick_forecast(day, live_options), [
             option.forecast_id for option in options if option.forecast_id in historical_ids
         ]
 

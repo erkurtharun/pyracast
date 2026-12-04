@@ -219,6 +219,36 @@ def _official_snapshot(read: SeriesReads, basis: MeasurementBasis | None) -> dat
     return official_day(read, official_mapping(read, basis), -1)
 
 
+@pytest.mark.parametrize(
+    "after_cutoff", [False, True], ids=["both-qualified", "closest-after-noon"]
+)
+def test_automatic_kgup_scores_the_closest_forecast_published_by_the_cutoff(
+    series_reads: SeriesReads, after_cutoff: bool
+) -> None:
+    read = series_reads
+    _official_snapshot(read, MeasurementBasis.NET_EXPORT)
+    cutoff = datetime.combine(local_day(-2), time(12), MARKET_ZONE)
+    older = read.issue(-1, issued_at=cutoff - 3 * HOUR, power_mw=5)
+    read.issue(-1, issued_at=cutoff - HOUR, power_mw=12)
+    expected = older
+    if after_cutoff:
+        expected = read.issue(-1, issued_at=cutoff + timedelta(minutes=1), power_mw=4)
+    read.meter(-1, energy_mwh=2)
+
+    [day] = read.compare(-1, -1, plan_mode="automatic", plan_source="epias_first_kgup")
+    plan = day["plan_comparison"]
+    assert parse_datetime(plan["forecast_issued_at"]) == older.issued_at
+    assert plan["matched_hours"] == 11
+    [noon] = [
+        hour
+        for hour in plan["hours"]
+        if datetime.fromisoformat(hour["start"]).astimezone(MARKET_ZONE).hour == 12
+    ]
+    assert noon["forecast_energy_mwh"] == 5
+    assert parse_datetime(day["issue"]["issued_at"]) == expected.issued_at
+    assert day["issue"] == read.forecast(-1)["issue"]
+
+
 def test_automatic_kgup_keeps_daylight_rows_and_the_complete_official_day(
     series_reads: SeriesReads,
 ) -> None:
