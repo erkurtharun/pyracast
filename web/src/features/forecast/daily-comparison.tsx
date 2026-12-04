@@ -84,11 +84,7 @@ export function DailyComparison({
                     </div>
                 )}
                 <ScrollRegion label={label}>
-                    <table
-                        className="comparison-values"
-                        id={tableId}
-                        data-plant-plan={hasPlan ? "" : undefined}
-                    >
+                    <table className="comparison-values" id={tableId}>
                         <caption className="sr-only">{caption}</caption>
                         <thead>
                             <tr>

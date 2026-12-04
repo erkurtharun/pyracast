@@ -182,9 +182,38 @@ test("KGÜP adds its daylight hours without changing the selected Pyracast forec
     const configuration = report.getByText(/kayıtlı en eski ayarları/);
     await expect(replay).toBeHidden();
     await expect(configuration).toBeHidden();
-    await report.getByText("Nasıl hesaplanır?", { exact: true }).click();
+    const help = report.getByText("Nasıl hesaplanır?", { exact: true });
+    await time.focus();
+    await page.keyboard.press("Tab");
+    await expect(
+        page.getByRole("button", { name: "Excel indir" }),
+    ).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(help).toBeFocused();
+    await page.keyboard.press("Enter");
     await expect(replay).toBeVisible();
     await expect(configuration).toBeVisible();
+    await page.keyboard.press("Tab");
+    await expect(
+        page
+            .locator("summary")
+            .getByText("Saatlik karşılaştırma", { exact: true }),
+    ).toBeFocused();
+
+    await table.evaluate((element) => {
+        element.style.minWidth = "480px";
+    });
+    const scroll = page.getByRole("region", { name: "Saatlik karşılaştırma" });
+    await expect(scroll).toHaveAttribute("tabindex", "0");
+    await page.keyboard.press("Tab");
+    await expect(scroll).toBeFocused();
+    await page.keyboard.press("ArrowRight");
+    await expect
+        .poll(() => scroll.evaluate((element) => element.scrollLeft))
+        .toBeGreaterThan(0);
+    await table.evaluate((element) => {
+        element.style.removeProperty("min-width");
+    });
     await expect(
         page.getByRole("combobox", {
             name: /Plan kaynağı|Pyracast tahmini/,
