@@ -1,6 +1,7 @@
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
+from decimal import Decimal
 from itertools import product
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -15,16 +16,26 @@ from pyracast.hosted_weather.points import coordinate_decimal
 from pyracast.incidents.models import PlantIncident
 from pyracast.incidents.operations import save_incident
 from pyracast.irradiance import local_day_bounds
+from pyracast.metering.models import (
+    OfficialScheduleHour,
+    OfficialScheduleMapping,
+    OfficialScheduleSnapshot,
+    OfficialScheduleUnit,
+)
 from pyracast.method_forecasts.gate import gate_run
 from pyracast.plants.forecasting import configuration_payload
 from pyracast.plants.models import (
     ForecastSeries,
+    MeasurementBasis,
     MethodIssue,
     MethodIssueOrigin,
     MethodIssueStatus,
     Plant,
     PlantMethodFacts,
+    PlantProductionPlan,
+    PlantProductionPlanHour,
     ProductionObservation,
+    ProductionPlanSource,
 )
 from pyracast.plants.numerics import PowerInterval, forecast
 from pyracast.solar import daylight_window
@@ -39,6 +50,85 @@ TODAY = NOW.date()
 HOUR = timedelta(hours=1)
 METHOD = ForecastSeries.OPEN_BLEND_V2
 MEMBERS = [member.value for member in Member]
+
+
+def plan_day_start(read: SeriesReads, offset: int) -> datetime:
+    return local_day_bounds(local_day(offset), read.system.binding.timezone)[0]
+
+
+def company_plan(
+    read: SeriesReads,
+    offset: int,
+    energy: Mapping[int, int],
+    *,
+    priced: bool = False,
+) -> PlantProductionPlan:
+    start = plan_day_start(read, offset)
+    plan = PlantProductionPlan.objects.create(
+        plant=read.plant,
+        target_date=local_day(offset),
+        decision_at=start - 12 * HOUR,
+        measurement_basis=MeasurementBasis.NET_EXPORT,
+        source=ProductionPlanSource.COMPANY,
+        source_version="dispatch-sheet-1",
+        recorded_by=read.system.member,
+    )
+    PlantProductionPlanHour.objects.bulk_create(
+        PlantProductionPlanHour(
+            plan=plan,
+            starts_at=start + hour * HOUR,
+            energy_mwh=Decimal(value),
+            shortfall_cost_per_mwh=Decimal(10) if priced else None,
+            surplus_cost_per_mwh=Decimal(4) if priced else None,
+            currency="TRY" if priced else None,
+            cost_recorded_at=NOW if priced else None,
+            cost_recorded_by=read.system.member if priced else None,
+        )
+        for hour, value in energy.items()
+    )
+    return plan
+
+
+def official_mapping(read: SeriesReads, basis: MeasurementBasis | None) -> OfficialScheduleMapping:
+    mapping = OfficialScheduleMapping.objects.create(
+        plant=read.plant,
+        starts_on=local_day(-30),
+        measurement_basis=basis,
+    )
+    OfficialScheduleUnit.objects.create(
+        mapping=mapping,
+        organization_id=17,
+        uevcb_id=29,
+        uevcb_eic="40W0123456789ABC",
+    )
+    return mapping
+
+
+def official_day(
+    read: SeriesReads,
+    mapping: OfficialScheduleMapping,
+    offset: int,
+    *,
+    energy: Mapping[int, int] | None = None,
+) -> datetime:
+    retrieved = NOW - HOUR
+    snapshot = OfficialScheduleSnapshot.objects.create(
+        mapping=mapping,
+        target_date=local_day(offset),
+        retrieved_at=retrieved,
+        content_sha256="a" * 64,
+    )
+    start = plan_day_start(read, offset)
+    amounts = {12: 12} if energy is None else energy
+    OfficialScheduleHour.objects.bulk_create(
+        OfficialScheduleHour(
+            snapshot=snapshot,
+            interval_start=start + index * HOUR,
+            planned_mwh=Decimal(amounts.get(index, 0)),
+        )
+        for index in range(24)
+    )
+    return retrieved
 
 
 def add_method_history(read: SeriesReads, offsets: Sequence[int], copies: range) -> None:

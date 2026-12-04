@@ -14,6 +14,7 @@ import type { components } from "../src/lib/schema";
 
 type Schemas = components["schemas"];
 type Candidate = Schemas["OutageCandidate"];
+const weatherName = /solcast|open[ _-]?meteo|(?<![a-z])(?:dwd|mtg)(?![a-z])/i;
 
 const recovered: Candidate = {
     id: 1,
@@ -36,7 +37,6 @@ const recovered: Candidate = {
     evaluated_at: "2026-11-10T11:00:00Z",
     algorithm_version: "outage-v1",
     recheck_requested_at: null,
-    reference_source: "solcast_estimated_actuals",
     meter_sources: ["settlement_injection"],
     compared_hours: 2,
     incident_id: null,
@@ -418,9 +418,14 @@ test("a viewer reads Turkish candidate evidence on a narrow screen without decis
     await expect(candidate.getByText("Bitiş belirlenemedi")).toBeVisible();
     await expect(candidate.getByText(/28 saat karşılaştırıldı/)).toBeVisible();
     await candidate.getByText("Dayanak veriler", { exact: true }).click();
+    await expect(candidate.getByText("Üretim verisinin kaynağı")).toBeVisible();
     await expect(
-        candidate.getByText("Solcast gerçekleşen üretim tahmini"),
+        candidate.getByText("Gerçek zamanlı üretim", { exact: false }),
     ).toBeVisible();
+    await expect(candidate.getByText("Beklenen enerjinin kaynağı")).toHaveCount(
+        0,
+    );
+    await expect(candidate).not.toHaveText(weatherName);
     await expect(panel.getByRole("button", { name: "İncele" })).toHaveCount(0);
     expect(
         await page.evaluate(() => document.documentElement.scrollWidth),
@@ -436,22 +441,22 @@ const referenceNotice = {
         panel: "Possible outages",
         candidate: "Possible short stop",
         evidence: "Evidence",
-        source: "Solcast estimated actuals",
+        sourceLabel: "Expected energy source",
         reference_unverified:
-            "The irradiance source for outage detection at this plant has not been verified yet.",
+            "Automatic outage detection is on hold until Pyracast has checked the expected energy for this plant.",
         missing_reference:
-            "The selected irradiance source has no usable data for this period.",
+            "Expected energy could not be calculated for some recent hours.",
     },
     tr: {
         tab: "Kesintiler",
         panel: "Olası kesintiler",
         candidate: "Olası kısa süreli duruş",
         evidence: "Dayanak veriler",
-        source: "Solcast gerçekleşen üretim tahmini",
+        sourceLabel: "Beklenen enerjinin kaynağı",
         reference_unverified:
-            "Bu santral için kesinti tespitinde kullanılacak ışınım kaynağı henüz doğrulanmadı.",
+            "Pyracast bu santralin beklenen enerjisini kontrol edene kadar otomatik kesinti tespiti beklemede.",
         missing_reference:
-            "Seçilen ışınım kaynağında bu dönem için kullanılabilir veri yok.",
+            "Son saatlerin bazıları için beklenen enerji hesaplanamadı.",
     },
 } as const;
 
@@ -461,7 +466,7 @@ for (const language of ["en", "tr"] as const) {
         "reference_unverified",
         "missing_reference",
     ] as const) {
-        test(`outage reference status ${status} keeps earlier evidence visible in ${language}`, async ({
+        test(`outage notice ${status} keeps earlier evidence visible in ${language}`, async ({
             page,
         }) => {
             await signIn(page, { language });
@@ -479,7 +484,10 @@ for (const language of ["en", "tr"] as const) {
             await priorCandidate
                 .getByText(copy.evidence, { exact: true })
                 .click();
-            await expect(priorCandidate.getByText(copy.source)).toBeVisible();
+            await expect(
+                priorCandidate.getByText(copy.sourceLabel),
+            ).toHaveCount(0);
+            await expect(priorCandidate).not.toHaveText(weatherName);
         });
     }
 }

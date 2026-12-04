@@ -166,7 +166,9 @@ def test_current_meter_scope_controls_scan_status_without_hiding_old_candidates(
     assert after["evaluated_at"] is None
     assert after["processed_through"] is None
     assert after["results"] == before["results"]
-    assert after["results"][0]["reference_source"] == "solcast_estimated_actuals"
+    assert after["results"]
+    for candidate in after["results"]:
+        assert "reference_source" not in candidate
     scan.refresh_from_db()
     assert scan.data_status == "available"
 
@@ -368,7 +370,9 @@ def test_member_visibility_admin_review_and_normal_incident_exclusion() -> None:
     assert page["processed_through"] == NOW.date().isoformat()
     listed, yellow = page["results"]
     assert [listed["priority"], yellow["priority"]] == ["red", "yellow"]
-    assert listed["reference_source"] == "solcast_estimated_actuals"
+    assert "reference_source" not in listed
+    assert listed["expected_mwh"] == 10
+    assert listed["expected_lower_mwh"] == 8
     assert datetime.fromisoformat(listed["comparison_start"]) == START
     assert datetime.fromisoformat(listed["comparison_end"]) == START + 3 * HOUR
     assert listed["meter_sources"] == ["realtime_generation"]
@@ -393,6 +397,7 @@ def test_member_visibility_admin_review_and_normal_incident_exclusion() -> None:
     accepted = admin.post(target, changed, content_type="application/json")
     assert accepted.status_code == 200, accepted.json()
     decision = accepted.json()
+    assert set(decision) == set(listed)
     assert decision["review_status"] == "confirmed"
     assert decision["revision"] == 2
     assert decision["status"] == "stale"

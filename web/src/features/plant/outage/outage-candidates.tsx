@@ -14,7 +14,6 @@ import type { Ceilings } from "./outage-editor";
 type Candidate = components["schemas"]["OutageCandidate"];
 type Decision = Exclude<Candidate["review_status"], "pending">;
 
-const REFERENCES = ["solcast_estimated_actuals", "dwd_mtg_open_meteo"] as const;
 const METERS = [
     "manual",
     "settlement_injection",
@@ -35,9 +34,6 @@ function CandidateCard({
     const t = useTranslations("OutageCandidates");
     const format = useFormat();
     const title = useId();
-    const reference = REFERENCES.find(
-        (source) => source === candidate.reference_source,
-    );
     const meters = METERS.filter((source) =>
         candidate.meter_sources.includes(source),
     );
@@ -147,14 +143,6 @@ function CandidateCard({
                                 ? meters
                                       .map((source) => t(`sources.${source}`))
                                       .join(" · ")
-                                : t("sourceUnavailable")}
-                        </dd>
-                    </div>
-                    <div>
-                        <dt>{t("referenceSource")}</dt>
-                        <dd>
-                            {reference
-                                ? t(`sources.${reference}`)
                                 : t("sourceUnavailable")}
                         </dd>
                     </div>
