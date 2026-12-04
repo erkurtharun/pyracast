@@ -55,6 +55,47 @@ const labels = {
     },
 };
 
+test("a wide hourly table with a missing last value scrolls within the phone viewport", async ({
+    page,
+}) => {
+    await page.setViewportSize({ width: 320, height: 844 });
+    const data = hourlyComparison();
+    const latest = data.days.at(-1)!;
+    const wideValue = 123456789012.01;
+    await mockHourlyComparison(page, "tr", "viewer", () => ({
+        ...data,
+        days: [
+            ...data.days.slice(0, -1),
+            {
+                ...latest,
+                hours: latest.hours.map((hour) => ({
+                    ...hour,
+                    predicted_energy_mwh: wideValue,
+                    measured_energy_mwh:
+                        hour.measured_energy_mwh == null ? null : wideValue,
+                    error_mwh: hour.error_mwh == null ? null : wideValue,
+                })),
+            },
+        ],
+    }));
+    await page.goto(address);
+    const region = page.getByRole("region", {
+        name: labels.tr.hourly,
+        exact: true,
+    });
+    await expect(
+        region.locator("tbody tr").first().locator("td").last(),
+    ).toContainText(labels.tr.missing);
+    expect(
+        await region.evaluate(
+            ({ scrollWidth, clientWidth }) => scrollWidth - clientWidth,
+        ),
+    ).toBeGreaterThan(0);
+    expect(
+        await page.evaluate(() => document.documentElement.scrollWidth),
+    ).toBeLessThanOrEqual(320);
+});
+
 for (const language of ["en", "tr"] as const) {
     for (const role of ["admin", "viewer"] as const) {
         test(`daylight hours start open for a ${role} in ${language}`, async ({
@@ -126,7 +167,10 @@ for (const language of ["en", "tr"] as const) {
                 language === "tr" ? "3,50 MW" : "3.50 MW",
             );
             await expect(hourlyError).toContainText(words.count);
-            await expect(table.locator("caption")).toContainText("09:00");
+            await expect(table.locator("caption")).toBeVisible();
+            await expect(table.locator("caption")).toContainText(
+                `${words.time}: ${words.second}, 09:00`,
+            );
             await expect(table.locator("caption")).not.toContainText(
                 words.provisional,
             );
@@ -525,13 +569,14 @@ for (const language of ["en", "tr"] as const) {
                 .getByText(words.dailyOverview, { exact: true }),
         ).toBeVisible();
         for (const summary of [words.hourly, words.dailyOverview]) {
+            const columnCount = summary === words.hourly ? 4 : 5;
             const table = page
                 .locator("details", {
                     has: page.locator("summary", { hasText: summary }),
                 })
                 .getByRole("table");
             const headers = table.getByRole("columnheader");
-            await expect(headers).toHaveCount(4);
+            await expect(headers).toHaveCount(columnCount);
             const splitWords = await headers.evaluateAll((elements) =>
                 elements.flatMap((header) => {
                     const text = header.firstChild;
@@ -560,7 +605,9 @@ for (const language of ["en", "tr"] as const) {
                         return left >= 0 && right <= window.innerWidth;
                     }),
                 );
-            expect(cells, summary).toEqual([true, true, true, true]);
+            expect(cells, summary).toEqual(
+                Array.from({ length: columnCount }, () => true),
+            );
             expect(
                 await table.evaluate((element) => {
                     const region = element.parentElement!;

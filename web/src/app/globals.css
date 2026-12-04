@@ -1054,9 +1054,15 @@ fieldset {
     font-variant-numeric: tabular-nums;
     overflow-wrap: anywhere;
 }
+.comparison-metrics .stat {
+    justify-content: start;
+}
 @media (width >= 1000px) {
     .comparison-metrics:has(> :nth-child(5):last-child) {
         grid-template-columns: repeat(5, minmax(0, 1fr));
+    }
+    .comparison-metrics:has(> :nth-child(5):last-child) > .stat {
+        padding-inline: var(--space-3);
     }
     .comparison-metrics:has(> :nth-child(6):last-child) {
         grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -1270,6 +1276,7 @@ fieldset {
     text-align: center;
 }
 .table-scroll {
+    position: relative;
     width: 100%;
     min-width: 0;
     max-width: 100%;
@@ -1585,15 +1592,16 @@ details details {
 .comparison-values td:first-child {
     text-align: left;
 }
-.comparison-values time {
+.comparison-values th time,
+.comparison-values .comparison-interval {
     white-space: nowrap;
-}
-.comparison-values .comparison-reference time {
-    white-space: normal;
 }
 @media (width < 600px) {
     .comparison-values :is(th, td) {
         padding-inline: var(--space-1);
+    }
+    .comparison-daily-layout .comparison-values :is(th, td) {
+        padding-inline: var(--space-0-75);
     }
 }
 .production-table th,

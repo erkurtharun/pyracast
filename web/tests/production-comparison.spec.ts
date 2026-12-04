@@ -236,7 +236,112 @@ for (const language of ["en", "tr"] as const) {
             }
         });
     }
+
+    test(`comparison stat values and units share a desktop line in ${language}`, async ({
+        page,
+    }) => {
+        await page.setViewportSize({ width: 1280, height: 900 });
+        const data = { ...comparisonWithPlan(7), daily_bias_mwh: 0.57 };
+        await mockHourlyComparison(page, language, "viewer", () => data);
+        await page.goto(
+            `${plantPath}/production/?view=comparison&start=${data.start_date}&end=${data.end_date}`,
+        );
+        const values = page.locator(".comparison-metrics .stat strong");
+        await expect(values).toHaveCount(5);
+        await expect(values.last()).toHaveText(tr ? "+0,57 MWh" : "+0.57 MWh");
+        const layout = await values.evaluateAll((elements) =>
+            elements.map((element) => {
+                const { top, height } = element.getBoundingClientRect();
+                return {
+                    top,
+                    lines:
+                        height /
+                        parseFloat(getComputedStyle(element).lineHeight),
+                };
+            }),
+        );
+        expect(layout.map(({ lines }) => lines)).toEqual([1, 1, 1, 1, 1]);
+        expect(new Set(layout.map(({ top }) => top)).size).toBe(1);
+    });
+
+    test(`daily values keep the forecast time in their last column in ${language}`, async ({
+        page,
+    }) => {
+        const data = comparisonWithPlan(7);
+        const first = data.days[0]!;
+        await mockHourlyComparison(page, language, "viewer", () => ({
+            ...data,
+            days: [
+                {
+                    ...first,
+                    reason: "forecast_not_available",
+                    measured_energy_mwh: 20,
+                },
+                ...data.days.slice(1),
+            ],
+        }));
+        await page.goto(
+            `${plantPath}/production/?view=comparison&start=${data.start_date}&end=${data.end_date}`,
+        );
+        const table = page.getByRole("table", {
+            name: tr ? /^5 Kasım 2026/ : /^5 Nov 2026/,
+        });
+        await expect(table.getByRole("columnheader")).toHaveText(
+            tr
+                ? [
+                      "Tarih",
+                      "Gerçekleşen (MWh)",
+                      "Pyracast (MWh)",
+                      "Santral planı (KGÜP), MWh",
+                      "Tahmin − gerçekleşen (MWh)",
+                      "Tahmin saati",
+                  ]
+                : [
+                      "Date",
+                      "Actual (MWh)",
+                      "Pyracast (MWh)",
+                      "Plant plan (KGÜP), MWh",
+                      "Forecast − actual (MWh)",
+                      "Forecast time",
+                  ],
+        );
+        const rows = table.locator("tbody tr");
+        const emptyTime = rows.first().locator("td").last();
+        await expect(emptyTime).toHaveText("—");
+        await expect(emptyTime).toHaveAttribute(
+            "aria-label",
+            tr ? "Değer yok." : "No value.",
+        );
+        await expect(rows.last().getByRole("rowheader")).toHaveText(
+            tr ? "11 Kas 2026" : "11 Nov 2026",
+        );
+        await expect(rows.last().locator("td time")).toHaveText(
+            tr ? "10 Kas, 09:50" : "10 Nov 2026, 09:50",
+        );
+    });
 }
+
+test("hourly intervals stay on one line on a phone", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    const data = comparisonWithPlan(1);
+    await mockHourlyComparison(page, "tr", "viewer", () => data);
+    await page.goto(
+        `${plantPath}/production/?view=comparison&start=${data.start_date}&end=${data.end_date}`,
+    );
+    const intervals = page.getByRole("table").getByRole("rowheader");
+    await expect(intervals).toHaveCount(10);
+    await expect(intervals.first()).toHaveText("07:00–08:00");
+    const onOneLine = await intervals.evaluateAll((cells) =>
+        cells.map((cell) => {
+            const [start, end] = cell.querySelectorAll("time");
+            return (
+                start?.getBoundingClientRect().top ===
+                end?.getBoundingClientRect().top
+            );
+        }),
+    );
+    expect(onOneLine).toEqual(onOneLine.map(() => true));
+});
 
 test("comparison keeps the published forecast beside actual production", async ({
     page,
@@ -261,10 +366,11 @@ test("comparison keeps the published forecast beside actual production", async (
     ).toHaveCount(0);
     const row = comparison.getByRole("row", { name: /^11 Nov 2026/ });
     await expect(row.locator("th, td")).toHaveText([
-        /11 Nov 2026.*10 Nov 2026, 09:00/s,
+        "11 Nov 2026",
         "10.00",
         "12.00",
         "+2.00",
+        "10 Nov 2026, 09:00",
     ]);
     const table = comparison.getByRole("table");
     const chart = comparison.getByRole("img", {
@@ -286,6 +392,7 @@ test("comparison keeps the published forecast beside actual production", async (
         "Actual (MWh)",
         "Pyracast (MWh)",
         "Forecast − actual (MWh)",
+        "Forecast time",
     ]);
     const scroll = table.locator("..");
     const visible = await scroll.boundingBox();
@@ -612,10 +719,10 @@ test("a one-year custom period paginates the daily table without hiding forecast
     await expect(table.getByRole("row")).toHaveCount(31);
     await expect(
         table.getByRole("row", { name: /^29 Feb 2024/ }).locator("th, td"),
-    ).toHaveText([/29 Feb 2024.*28 Feb 2024, 09:00/s, "—", "12.00", "—"]);
+    ).toHaveText(["29 Feb 2024", "—", "12.00", "—", "28 Feb 2024, 09:00"]);
     await expect(
         table.getByRole("row", { name: /^1 Mar 2024/ }).locator("th, td"),
-    ).toHaveText(["1 Mar 2024", "10.00", "—", "—"]);
+    ).toHaveText(["1 Mar 2024", "10.00", "—", "—", "—"]);
     const next = page.getByRole("button", { name: "Next page" });
     await next.press("Enter");
     await expect(next).toBeFocused();
@@ -880,7 +987,9 @@ test("the two dates and the button sit on one line with the range's limit under 
     expect((await box(limit)).y).toBeGreaterThanOrEqual(line);
 });
 
-test("a completely unavailable comparison stays compact", async ({ page }) => {
+test("a range with measured production and no forecast shows one reason and offers Excel", async ({
+    page,
+}) => {
     await mockApi(page);
     await page.route("**/plants/21/performance/**", async (route) => {
         await route.fulfill({
@@ -900,7 +1009,7 @@ test("a completely unavailable comparison stays compact", async ({ page }) => {
                         date: day(index),
                         status: "missing",
                         reason: "forecast_not_available",
-                        measured_energy_mwh: null,
+                        measured_energy_mwh: 20,
                         predicted_energy_mwh: null,
                         error_mwh: null,
                         hours: [],
@@ -913,11 +1022,10 @@ test("a completely unavailable comparison stays compact", async ({ page }) => {
     await expect(comparison.locator(".notice")).toHaveText([
         "No forecast to compare",
     ]);
-    await expect(comparison.getByRole("table")).toHaveCount(0);
     await expect(comparison.locator(".stat")).toHaveCount(0);
     await expect(
         comparison.getByRole("button", { name: "Download Excel", exact: true }),
-    ).toHaveCount(0);
+    ).toBeVisible();
     await expect(comparison.getByText(/^Days not compared\b/)).toHaveCount(0);
     await expect(comparison.getByRole("listitem")).toHaveCount(0);
 });
@@ -1261,6 +1369,11 @@ test("a range with no usable production shows its reason once", async ({
     await expect(comparison.locator(".notice")).toHaveText([
         "Production values are missing or not usable",
     ]);
+    await expect(comparison.getByRole("table")).toHaveCount(0);
+    await expect(comparison.locator(".stat")).toHaveCount(0);
+    await expect(
+        comparison.getByRole("button", { name: "Download Excel", exact: true }),
+    ).toHaveCount(0);
     await expect(comparison.getByText(/^Days not compared\b/)).toHaveCount(0);
     await expect(comparison.getByRole("listitem")).toHaveCount(0);
 });

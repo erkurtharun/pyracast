@@ -3,7 +3,7 @@ import { useId, useState } from "react";
 import { useFormat } from "@/lib/format/use-format";
 import type { components } from "@/lib/schema";
 import { ScrollRegion } from "@/ui/scroll-region";
-import { ComparisonDate } from "./comparison-date";
+import { ComparisonDate, ComparisonForecastTime } from "./comparison-date";
 import { DailyAccuracyChart } from "./daily-accuracy-chart";
 
 const PAGE_SIZE = 30;
@@ -19,6 +19,7 @@ export function DailyComparison({
 }) {
     const t = useTranslations("ForecastPerformance");
     const interval = useTranslations("ForecastIntervals");
+    const source = useTranslations("DataSource");
     const format = useFormat();
     const tableId = useId();
     const [page, setPage] = useState(0);
@@ -95,6 +96,7 @@ export function DailyComparison({
                                     <th scope="col">{t("plant_plan_mwh")}</th>
                                 )}
                                 <th scope="col">{t("error_mwh")}</th>
+                                <th scope="col">{source("forecast_time")}</th>
                             </tr>
                         </thead>
                         <tbody>
@@ -102,12 +104,10 @@ export function DailyComparison({
                                 <tr key={day.date}>
                                     <th scope="row">
                                         <ComparisonDate
-                                            day={day}
-                                            timezone={data.timezone}
+                                            date={day.date}
                                             provisional={
                                                 day.provisional_production
                                             }
-                                            compact
                                         />
                                     </th>
                                     <td
@@ -161,6 +161,14 @@ export function DailyComparison({
                                     >
                                         {format.signed(day.error_mwh, 2)}
                                     </td>
+                                    <ComparisonForecastTime
+                                        date={day.date}
+                                        slot={
+                                            day.forecast_slot_at ??
+                                            day.issue?.slot_at
+                                        }
+                                        timezone={data.timezone}
+                                    />
                                 </tr>
                             ))}
                         </tbody>

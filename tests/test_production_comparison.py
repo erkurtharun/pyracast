@@ -19,7 +19,7 @@ from pyracast.plants.plan_comparison import PlanSource
 from pyracast.regions.models import Region
 from tests.support.domain import NOW, System
 from tests.support.plant_operations import make_plant
-from tests.support.series_reads import SeriesReads, local_day
+from tests.support.series_reads import SeriesReads, company_plan, local_day
 from tests.support.series_reads import series_reads_fixture as series_reads_fixture
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -131,6 +131,26 @@ def test_undated_comparison_returns_the_latest_day_scored_at_the_requested_time(
             **query,
         )
     assert len(undated_queries) <= len(week_queries)
+
+
+def test_undated_comparison_counts_the_plan_only_for_the_scored_day(
+    series_reads: SeriesReads,
+) -> None:
+    read = series_reads
+    read.issue(-3)
+    read.meter(-3)
+    company_plan(read, -3, {12: 10})
+    company_plan(read, -2, {12: 18, 13: 9})
+    day = local_day(-3).isoformat()
+
+    answer = read.read("performance", plan_source="company")
+    dated = read.read("performance", start_date=day, end_date=day, plan_source="company")
+
+    assert [entry["date"] for entry in answer["days"]] == [day]
+    assert answer["days"][0]["status"] == "matched"
+    assert answer["days"][0]["plan_comparison"]["planned_hours"] == 1
+    assert answer["plan_comparison"]["planned_hours"] == 1
+    assert answer == dated
 
 
 def test_undated_comparison_falls_back_to_yesterday_when_only_an_older_day_matches(

@@ -216,7 +216,12 @@ for (const language of ["en", "tr"] as const) {
             await expect.poll(() => params().get("time")).toBe("08:50");
             earlierRefusal?.resolve();
             await expect(
-                page.getByRole("table").getByRole("rowheader").last(),
+                page
+                    .getByRole("table")
+                    .locator("tbody tr")
+                    .last()
+                    .getByRole("cell")
+                    .last(),
             ).toContainText("08:50");
             await expect(
                 page.getByText(words.closest, { exact: true }),

@@ -5,7 +5,6 @@ import { useFormat } from "@/lib/format/use-format";
 import type { components } from "@/lib/schema";
 import { Select } from "@/ui/form";
 import { ScrollRegion } from "@/ui/scroll-region";
-import { ComparisonDate } from "./comparison-date";
 
 type Day = components["schemas"]["PerformanceDay"];
 type Hour = Omit<Day["hours"][number], "provisional_production"> & {
@@ -133,6 +132,7 @@ function HourlyTable({
     const t = useTranslations("ForecastPerformance");
     const interval = useTranslations("ForecastIntervals");
     const format = useFormat();
+    const slot = single ? null : (day.forecast_slot_at ?? day.issue?.slot_at);
     const hours = comparisonHours(day, hasPlan);
     const clock = format.intervals(
         timezone,
@@ -162,10 +162,15 @@ function HourlyTable({
                     tabIndex={-1}
                 >
                     <caption className={single ? "sr-only" : undefined}>
-                        {single ? (
-                            format.day(day.date)
-                        ) : (
-                            <ComparisonDate day={day} timezone={timezone} />
+                        <time dateTime={day.date}>{format.day(day.date)}</time>
+                        {slot && (
+                            <div className="fine">
+                                <time dateTime={slot}>
+                                    {t("forecast_time_value", {
+                                        reference: format.time(slot, timezone),
+                                    })}
+                                </time>
+                            </div>
                         )}
                     </caption>
                     <thead>
@@ -174,12 +179,7 @@ function HourlyTable({
                             <th scope="col">{t("measured_mwh")}</th>
                             <th scope="col">{t("shown_mwh")}</th>
                             {hasPlan && (
-                                <th
-                                    scope="col"
-                                    aria-label={t("plant_plan_mwh")}
-                                >
-                                    {t("plant_plan")}
-                                </th>
+                                <th scope="col">{t("plant_plan_mwh")}</th>
                             )}
                             <th scope="col">{t("error_mwh")}</th>
                         </tr>
@@ -187,12 +187,11 @@ function HourlyTable({
                     <tbody>
                         {hours.map((hour) => (
                             <tr key={intervalKey(hour)}>
-                                <th scope="row">
+                                <th className="comparison-interval" scope="row">
                                     <time dateTime={hour.start}>
                                         {clock(hour.start)}
                                     </time>
                                     {"–"}
-                                    <wbr />
                                     <time dateTime={hour.end}>
                                         {clock(hour.end)}
                                     </time>

@@ -51,8 +51,8 @@ export function PlantPlanComparison({
                         })}
                     </p>
                     {planSlot &&
-                        daySlot &&
-                        Date.parse(planSlot) !== Date.parse(daySlot) && (
+                        (!daySlot ||
+                            Date.parse(planSlot) !== Date.parse(daySlot)) && (
                             <p className="fine">
                                 <time dateTime={planSlot}>
                                     {t("plan_forecast_time", {

@@ -202,7 +202,7 @@ test("KGÜP adds its daylight hours without changing the selected Pyracast forec
         "Saat",
         "Gerçekleşen (MWh)",
         "Pyracast (MWh)",
-        "Santral planı (KGÜP)",
+        "Santral planı (KGÜP), MWh",
         "Tahmin − gerçekleşen (MWh)",
     ]);
     await expect(rows.getByRole("rowheader")).toHaveText([
@@ -359,6 +359,38 @@ test("KGÜP shows the verdict in a mix of published and replayed days", async ({
 
 for (const language of ["en", "tr"] as const) {
     const words = labels[language];
+
+    test(`the plan verdict names its forecast when the day has no forecast time in ${language}`, async ({
+        page,
+    }) => {
+        const data = hourlyComparison();
+        await mockHourlyComparison(page, language, "viewer", () => ({
+            ...data,
+            start_date: methodDate,
+            requested_days: 1,
+            matched_days: 0,
+            days: [
+                {
+                    ...missingPerformanceDay(methodDate),
+                    reason: "invalid_forecast_data",
+                    measured_energy_mwh: 10,
+                    forecast_slot_at: null,
+                    issue: null,
+                    plan_comparison: plantPlan,
+                },
+            ],
+            plan_comparison: summary,
+        }));
+        await page.goto(singleDay);
+        const report = page.getByRole("article", { name: words.article });
+        await expect(
+            report.getByText(words.verdict, { exact: true }),
+        ).toBeVisible();
+        await expect(page.locator(".comparison-result-time")).toHaveCount(0);
+        await expect(report.locator("time")).toHaveText(
+            `${words.planLine} ${words.timestamp} 08:50`,
+        );
+    });
 
     test(`the plan verdict names a different forecast only for a single day in ${language}`, async ({
         page,
@@ -530,6 +562,11 @@ for (const language of ["en", "tr"] as const) {
             exact: true,
         });
         await expect(hourly.locator("tbody tr")).toHaveCount(2);
+        const planHeader = hourly.getByRole("columnheader", {
+            name: `${words.planLabel}, MWh`,
+        });
+        await expect(planHeader).toHaveText(`${words.planLabel}, MWh`);
+        await expect(planHeader).not.toHaveAttribute("aria-label");
         await expect(
             hourly.locator("tbody tr").first().locator("td"),
         ).toHaveText([words.actual, /—/, words.planZero, /—/]);
