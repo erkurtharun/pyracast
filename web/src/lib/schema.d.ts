@@ -852,9 +852,11 @@ export interface components {
          * @description * `available` - available
          *     * `missing_mapping` - missing_mapping
          *     * `missing_plan` - missing_plan
+         *     * `not_applicable` - not_applicable
          * @enum {string}
          */
-        AvailabilityEnum: "available" | "missing_mapping" | "missing_plan";
+        AvailabilityEnum:
+            "available" | "missing_mapping" | "missing_plan" | "not_applicable";
         /**
          * @description * `manual` - Manual
          *     * `realtime_generation` - Real-time generation
@@ -2365,9 +2367,10 @@ export interface components {
         /**
          * @description * `live` - live
          *     * `historical` - historical
+         *     * `automatic` - automatic
          * @enum {string}
          */
-        PlanComparisonOutputModeEnum: "live" | "historical";
+        PlanComparisonOutputModeEnum: "live" | "historical" | "automatic";
         PlanFinancialScenarioOutput: {
             status: components["schemas"]["PlanFinancialScenarioOutputStatusEnum"];
             reason:
@@ -6020,8 +6023,9 @@ export interface operations {
                 /**
                  * @description * `live` - live
                  *     * `historical` - historical
+                 *     * `automatic` - automatic
                  */
-                plan_mode?: "live" | "historical";
+                plan_mode?: "live" | "historical" | "automatic";
                 /**
                  * @description * `epias_first_kgup` - epias_first_kgup
                  *     * `company` - company
@@ -6111,8 +6115,9 @@ export interface operations {
                 /**
                  * @description * `live` - live
                  *     * `historical` - historical
+                 *     * `automatic` - automatic
                  */
-                plan_mode?: "live" | "historical";
+                plan_mode?: "live" | "historical" | "automatic";
                 /**
                  * @description * `epias_first_kgup` - epias_first_kgup
                  *     * `company` - company

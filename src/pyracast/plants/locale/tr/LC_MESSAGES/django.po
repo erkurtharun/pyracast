@@ -71,6 +71,15 @@ msgstr "İlk KGÜP simülasyonu"
 msgid "First KGÜP (MWh)"
 msgstr "İlk KGÜP (MWh)"
 
+msgid "Plan comparison"
+msgstr "Plan karşılaştırması"
+
+msgid "Plant plan / KGÜP (MWh)"
+msgstr "Santral planı / KGÜP (MWh)"
+
+msgid "Automatic plan comparison requires First KGÜP."
+msgstr "Otomatik plan karşılaştırması için İlk KGÜP gerekir."
+
 msgid "Comparison cutoff"
 msgstr "Karşılaştırma kesiti"
 
@@ -85,6 +94,12 @@ msgstr "Sapma hesabı için ölçüm esasının eşleşmesi ve üç saatlik değ
 
 msgid "Simulation calculated on %(moment)s."
 msgstr "Simülasyon %(moment)s tarihinde hesaplandı."
+
+msgid "Calculated retrospectively on %(moment)s."
+msgstr "%(moment)s tarihinde geriye dönük olarak hesaplandı."
+
+msgid "Uses the earliest saved plant configuration."
+msgstr "Santralin en eski kayıtlı yapılandırması kullanıldı."
 
 msgid "Uses plant settings approved after the forecast reference time."
 msgstr "Tahmin referans zamanından sonra onaylanan santral ayarları kullanıldı."

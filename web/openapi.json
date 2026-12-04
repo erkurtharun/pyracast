@@ -3857,12 +3857,12 @@
                         "in": "query",
                         "name": "plan_mode",
                         "schema": {
-                            "enum": ["live", "historical"],
+                            "enum": ["live", "historical", "automatic"],
                             "type": "string",
                             "default": "live",
                             "minLength": 1
                         },
-                        "description": "* `live` - live\n* `historical` - historical"
+                        "description": "* `live` - live\n* `historical` - historical\n* `automatic` - automatic"
                     },
                     {
                         "in": "query",
@@ -4012,12 +4012,12 @@
                         "in": "query",
                         "name": "plan_mode",
                         "schema": {
-                            "enum": ["live", "historical"],
+                            "enum": ["live", "historical", "automatic"],
                             "type": "string",
                             "default": "live",
                             "minLength": 1
                         },
-                        "description": "* `live` - live\n* `historical` - historical"
+                        "description": "* `live` - live\n* `historical` - historical\n* `automatic` - automatic"
                     },
                     {
                         "in": "query",
@@ -5720,9 +5720,14 @@
                 "description": "* `region_created` - Plant sent for approval\n* `region_renamed` - Plant renamed\n* `location_change_requested` - Location change requested\n* `location_change_approved` - Location change approved\n* `location_change_rejected` - Location change rejected\n* `location_change_withdrawn` - Location change withdrawn\n* `location_change_rebased` - Location change request moved to the new revision\n* `binding_configured` - Provider connection configured\n* `connection_validated` - Provider connection validated\n* `connection_validation_failed` - Provider connection validation failed\n* `region_approved` - Plant approved\n* `region_rejected` - Plant not approved\n* `region_suspended` - Plant suspended\n* `region_resubmitted` - Plant sent for approval again\n* `region_trashed` - Plant moved to recycle bin\n* `region_restored` - Plant restored\n* `collection_schedule_updated` - Forecast update times changed\n* `reminder_schedule_updated` - Forecast email updated\n* `historical_reference_imported` - Historical reference imported\n* `reference_capacity_normalized` - Reference capacity normalized\n* `provider_account_created` - Provider account created\n* `provider_secret_rotated` - Provider key rotated\n* `provider_cooldown_cleared` - Provider request pause cleared"
             },
             "AvailabilityEnum": {
-                "enum": ["available", "missing_mapping", "missing_plan"],
+                "enum": [
+                    "available",
+                    "missing_mapping",
+                    "missing_plan",
+                    "not_applicable"
+                ],
                 "type": "string",
-                "description": "* `available` - available\n* `missing_mapping` - missing_mapping\n* `missing_plan` - missing_plan"
+                "description": "* `available` - available\n* `missing_mapping` - missing_mapping\n* `missing_plan` - missing_plan\n* `not_applicable` - not_applicable"
             },
             "BaselineSourceKindEnum": {
                 "enum": [
@@ -8952,9 +8957,9 @@
                 ]
             },
             "PlanComparisonOutputModeEnum": {
-                "enum": ["live", "historical"],
+                "enum": ["live", "historical", "automatic"],
                 "type": "string",
-                "description": "* `live` - live\n* `historical` - historical"
+                "description": "* `live` - live\n* `historical` - historical\n* `automatic` - automatic"
             },
             "PlanFinancialScenarioOutput": {
                 "type": "object",

@@ -9,9 +9,47 @@ import { Stat } from "@/ui/ui";
 import { ComparisonDate } from "./comparison-date";
 
 type Day = components["schemas"]["PerformanceDay"];
+type Hour = Omit<Day["hours"][number], "provisional_production"> & {
+    planned_energy_mwh: number | null;
+};
+type Interval = Pick<Hour, "start" | "end">;
+
+function intervalKey({ start, end }: Interval) {
+    return `${Date.parse(start)}/${Date.parse(end)}`;
+}
+
+function comparisonHours(day: Day, hasPlan: boolean) {
+    const hours = new Map<string, Hour>(
+        day.hours.map((hour) => [
+            intervalKey(hour),
+            { ...hour, planned_energy_mwh: null },
+        ]),
+    );
+    const plannedHours = hasPlan && day.plan_comparison?.hours;
+    if (!plannedHours) return [...hours.values()];
+
+    for (const planned of plannedHours) {
+        const key = intervalKey(planned);
+        const hour = hours.get(key);
+        hours.set(key, {
+            start: planned.start,
+            end: planned.end,
+            measured_energy_mwh:
+                hour?.measured_energy_mwh ?? planned.actual_energy_mwh,
+            predicted_energy_mwh: hour?.predicted_energy_mwh ?? null,
+            error_mwh: hour?.error_mwh ?? null,
+            planned_energy_mwh: planned.planned_energy_mwh,
+        });
+    }
+    return [...hours.values()].sort(
+        (left, right) => Date.parse(left.start) - Date.parse(right.start),
+    );
+}
 
 export function HourlyComparison({
     days,
+    single,
+    hasPlan,
     timezone,
     selected,
     open,
@@ -20,6 +58,8 @@ export function HourlyComparison({
     onChoose,
 }: {
     days: readonly Day[];
+    single: boolean;
+    hasPlan: boolean;
     timezone: string;
     selected?: string;
     open: boolean;
@@ -78,6 +118,8 @@ export function HourlyComparison({
             {day ? (
                 <HourlyTable
                     day={day}
+                    single={single}
+                    hasPlan={hasPlan}
                     timezone={timezone}
                     tableRef={focusTable}
                 />
@@ -92,21 +134,30 @@ export function HourlyComparison({
 
 function HourlyTable({
     day,
+    single,
+    hasPlan,
     timezone,
     tableRef,
 }: {
     day: Day;
+    single: boolean;
+    hasPlan: boolean;
     timezone: string;
     tableRef: Ref<HTMLTableElement>;
 }) {
     const t = useTranslations("ForecastPerformance");
     const interval = useTranslations("ForecastIntervals");
     const format = useFormat();
+    const hours = comparisonHours(day, hasPlan);
     const clock = format.intervals(
         timezone,
-        day.hours.map(({ start, end }) => [start, end]),
+        hours.map(({ start, end }) => [start, end]),
     );
-    const missing = day.hours.some(({ error_mwh }) => error_mwh === null);
+    const missing = hours.some(
+        (hour) =>
+            hour.error_mwh === null ||
+            (hasPlan && hour.planned_energy_mwh === null),
+    );
     const cell = (value: string) =>
         value === MISSING ? (
             <>
@@ -122,23 +173,36 @@ function HourlyTable({
             <ScrollRegion label={t("hourly_comparison")}>
                 <table
                     className="comparison-values"
+                    data-plant-plan={hasPlan ? "" : undefined}
                     ref={tableRef}
                     tabIndex={-1}
                 >
-                    <caption>
-                        <ComparisonDate day={day} timezone={timezone} />
+                    <caption className={single ? "sr-only" : undefined}>
+                        {single ? (
+                            format.day(day.date)
+                        ) : (
+                            <ComparisonDate day={day} timezone={timezone} />
+                        )}
                     </caption>
                     <thead>
                         <tr>
                             <th scope="col">{interval("time_interval")}</th>
                             <th scope="col">{t("measured_mwh")}</th>
                             <th scope="col">{t("shown_mwh")}</th>
+                            {hasPlan && (
+                                <th
+                                    scope="col"
+                                    aria-label={t("plant_plan_mwh")}
+                                >
+                                    {t("plant_plan")}
+                                </th>
+                            )}
                             <th scope="col">{t("error_mwh")}</th>
                         </tr>
                     </thead>
                     <tbody>
-                        {day.hours.map((hour) => (
-                            <tr key={hour.start}>
+                        {hours.map((hour) => (
+                            <tr key={intervalKey(hour)}>
                                 <th scope="row">
                                     <time dateTime={hour.start}>
                                         {clock(hour.start)}
@@ -165,6 +229,16 @@ function HourlyTable({
                                         ),
                                     )}
                                 </td>
+                                {hasPlan && (
+                                    <td>
+                                        {cell(
+                                            format.rounded(
+                                                hour.planned_energy_mwh,
+                                                "MWh",
+                                            ),
+                                        )}
+                                    </td>
+                                )}
                                 <td>
                                     {cell(format.signed(hour.error_mwh, 2))}
                                 </td>

@@ -10,9 +10,11 @@ const PAGE_SIZE = 30;
 
 export function DailyComparison({
     data,
+    hasPlan,
     caption,
 }: {
     data: components["schemas"]["PerformanceOutput"];
+    hasPlan: boolean;
     caption: string;
 }) {
     const t = useTranslations("ForecastPerformance");
@@ -24,7 +26,8 @@ export function DailyComparison({
         (day) =>
             day.status === "matched" ||
             day.measured_energy_mwh != null ||
-            day.predicted_energy_mwh != null,
+            day.predicted_energy_mwh != null ||
+            (hasPlan && day.plan_comparison?.planned_energy_mwh != null),
     );
     if (days.length === 0) return null;
     const lastPage = Math.ceil(days.length / PAGE_SIZE) - 1;
@@ -81,13 +84,25 @@ export function DailyComparison({
                     </div>
                 )}
                 <ScrollRegion label={label}>
-                    <table className="comparison-values" id={tableId}>
+                    <table
+                        className="comparison-values"
+                        id={tableId}
+                        data-plant-plan={hasPlan ? "" : undefined}
+                    >
                         <caption className="sr-only">{caption}</caption>
                         <thead>
                             <tr>
                                 <th scope="col">{t("date")}</th>
                                 <th scope="col">{t("measured_mwh")}</th>
                                 <th scope="col">{t("shown_mwh")}</th>
+                                {hasPlan && (
+                                    <th
+                                        scope="col"
+                                        aria-label={t("plant_plan_mwh")}
+                                    >
+                                        {t("plant_plan")}
+                                    </th>
+                                )}
                                 <th scope="col">{t("error_mwh")}</th>
                             </tr>
                         </thead>
@@ -128,6 +143,24 @@ export function DailyComparison({
                                             "MWh",
                                         )}
                                     </td>
+                                    {hasPlan && (
+                                        <td
+                                            aria-label={
+                                                day.plan_comparison
+                                                    ?.planned_energy_mwh == null
+                                                    ? interval(
+                                                          "data_unavailable",
+                                                      )
+                                                    : undefined
+                                            }
+                                        >
+                                            {format.rounded(
+                                                day.plan_comparison
+                                                    ?.planned_energy_mwh,
+                                                "MWh",
+                                            )}
+                                        </td>
+                                    )}
                                     <td
                                         aria-label={
                                             day.error_mwh == null

@@ -1,5 +1,5 @@
 from collections.abc import Iterable, Iterator, Sequence
-from datetime import date, datetime
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from io import BytesIO
 from typing import NotRequired, TypedDict, cast
@@ -17,7 +17,7 @@ from openpyxl.worksheet.worksheet import Worksheet
 
 from pyracast.epias import TIMEZONE
 from pyracast.plants.compared_hours import ComparedHour
-from pyracast.plants.plan_comparison import PlanComparisonDay, PlanMode
+from pyracast.plants.plan_comparison import PlanAvailability, PlanComparisonDay, PlanMode
 
 XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
@@ -43,8 +43,9 @@ class ComparisonDay(TypedDict):
     plan_comparison: NotRequired[PlanComparisonDay | None]
 
 
-class WorkbookPlanMode(TypedDict):
+class WorkbookPlanSummary(TypedDict):
     mode: PlanMode
+    availability: PlanAvailability
 
 
 class ComparisonWorkbookData(TypedDict):
@@ -53,7 +54,7 @@ class ComparisonWorkbookData(TypedDict):
     start_date: date
     end_date: date
     days: Sequence[ComparisonDay]
-    plan_comparison: NotRequired[WorkbookPlanMode]
+    plan_comparison: NotRequired[WorkbookPlanSummary]
 
 
 def comparison_filename(data: ComparisonWorkbookData) -> str:
@@ -78,32 +79,58 @@ def _forecast_time(day: ComparisonDay, zone: ZoneInfo) -> MomentCell | None:
     return _moment_cell(slot.astimezone(zone)) if slot is not None else None
 
 
-def _daily_rows(data: ComparisonWorkbookData, zone: ZoneInfo) -> Iterator[tuple[Value, ...]]:
+def _daily_rows(
+    data: ComparisonWorkbookData, zone: ZoneInfo, *, include_plan: bool
+) -> Iterator[tuple[Value, ...]]:
     for day in data["days"]:
-        yield (
+        row = (
             day["date"],
             day["measured_energy_mwh"],
             day["predicted_energy_mwh"],
             day["error_mwh"],
             _forecast_time(day, zone),
         )
+        if include_plan:
+            plan = day.get("plan_comparison")
+            yield (*row, plan["planned_energy_mwh"] if plan else None)
+        else:
+            yield row
 
 
-def _hourly_rows(data: ComparisonWorkbookData, zone: ZoneInfo) -> Iterator[tuple[Value, ...]]:
+def _hourly_rows(
+    data: ComparisonWorkbookData, zone: ZoneInfo, *, include_plan: bool
+) -> Iterator[tuple[Value, ...]]:
     for day in data["days"]:
         slot = _forecast_time(day, zone)
-        for hour in day["hours"]:
-            start = hour.start.astimezone(zone)
-            end = hour.end.astimezone(zone)
+        plan = day.get("plan_comparison") if include_plan else None
+        plan_hours = {
+            (hour["start"].astimezone(UTC), hour["end"].astimezone(UTC)): hour
+            for hour in (plan["hours"] if plan else ())
+        }
+        forecast_hours = {
+            (hour.start.astimezone(UTC), hour.end.astimezone(UTC)): hour for hour in day["hours"]
+        }
+        for key in sorted(forecast_hours.keys() | plan_hours.keys()):
+            start, end = (moment.astimezone(zone) for moment in key)
+            hour, plan_hour = forecast_hours.get(key), plan_hours.get(key)
+            actual = hour.measured_energy_mwh if hour else None
+            forecast = hour.predicted_energy_mwh if hour else None
+            if actual is None and plan_hour is not None:
+                actual = plan_hour["actual_energy_mwh"]
+            difference = forecast - actual if forecast is not None and actual is not None else None
             crosses_transition = start.utcoffset() != end.utcoffset()
-            yield (
+            row = (
                 _moment_cell(start, show_offset=crosses_transition),
                 _moment_cell(end, show_offset=crosses_transition),
-                hour.measured_energy_mwh,
-                hour.predicted_energy_mwh,
-                hour.error_mwh,
-                slot,
+                actual,
+                forecast,
+                difference,
+                slot if hour else None,
             )
+            if include_plan:
+                yield (*row, plan_hour["planned_energy_mwh"] if plan_hour else None)
+            else:
+                yield row
 
 
 def _sheet(
@@ -248,6 +275,54 @@ def _plan_sheet(workbook: Workbook, data: ComparisonWorkbookData, zone: ZoneInfo
             first_row += len(plan["hours"])
 
 
+def _matched_plan_rows(plans: Sequence[PlanComparisonDay]) -> Iterator[tuple[Value, ...]]:
+    for plan in plans:
+        slot = plan["forecast_slot_at"]
+        reference = _moment_cell(slot.astimezone(TIMEZONE)) if slot is not None else None
+        for hour in plan["hours"]:
+            actual, forecast = hour["actual_energy_mwh"], hour["forecast_energy_mwh"]
+            if actual is not None and forecast is not None:
+                yield (
+                    _moment_cell(hour["start"].astimezone(TIMEZONE)),
+                    actual,
+                    hour["planned_energy_mwh"],
+                    forecast,
+                    reference,
+                )
+
+
+def _matched_plan_sheet(workbook: Workbook, data: ComparisonWorkbookData) -> None:
+    plans = [
+        plan
+        for day in data["days"]
+        if (plan := day.get("plan_comparison")) is not None and plan["matched_hours"] > 0
+    ]
+    if not plans:
+        return
+    sheet = workbook.create_sheet(_("Plan comparison"))
+    _sheet(
+        sheet,
+        "PlantPlanComparison",
+        (
+            (_("Hour starting"), 34, ""),
+            (_("Actual (MWh)"), 20, _ENERGY),
+            (_("Plant plan / KGÜP (MWh)"), 26, _ENERGY),
+            (_("Pyracast forecast (MWh)"), 28, _ENERGY),
+            (_("Forecast reference time"), 34, ""),
+        ),
+        _matched_plan_rows(plans),
+    )
+    first_row = 2
+    for plan in plans:
+        if (calculated := plan["forecast_calculated_at"]) is not None:
+            when = calculated.astimezone(TIMEZONE).isoformat(sep=" ", timespec="minutes")
+            note = _("Calculated retrospectively on %(moment)s.") % {"moment": when}
+            if plan["forecast_configuration_assumed"]:
+                note += " " + _("Uses the earliest saved plant configuration.")
+            sheet.cell(first_row, 5).comment = Comment(note, "Pyracast")
+        first_row += plan["matched_hours"]
+
+
 def comparison_workbook(data: ComparisonWorkbookData) -> bytes:
     workbook = Workbook()
     daily = cast(Worksheet, workbook.active)
@@ -258,11 +333,20 @@ def comparison_workbook(data: ComparisonWorkbookData) -> bytes:
     forecast = (_("Forecast (MWh)"), 20, _ENERGY)
     forecast_time = (_("Forecast reference time"), 34, "")
     difference = (_("Forecast \u2212 actual (MWh)"), 29, _ENERGY)
+    summary = data.get("plan_comparison")
+    mode = summary["mode"] if summary is not None else "live"
+    include_plan = (
+        summary is not None
+        and mode == "automatic"
+        and summary["availability"] == "available"
+        and any(day.get("plan_comparison") is not None for day in data["days"])
+    )
+    plan_column = ((_("Plant plan / KGÜP (MWh)"), 26, _ENERGY),) if include_plan else ()
     _sheet(
         daily,
         "DailyComparison",
-        ((_("Date"), 15, _DATE), actual, forecast, difference, forecast_time),
-        _daily_rows(data, zone),
+        ((_("Date"), 15, _DATE), actual, forecast, difference, forecast_time, *plan_column),
+        _daily_rows(data, zone, include_plan=include_plan),
     )
     _sheet(
         hourly,
@@ -274,10 +358,14 @@ def comparison_workbook(data: ComparisonWorkbookData) -> bytes:
             forecast,
             difference,
             forecast_time,
+            *plan_column,
         ),
-        _hourly_rows(data, zone),
+        _hourly_rows(data, zone, include_plan=include_plan),
     )
-    _plan_sheet(workbook, data, zone)
+    if include_plan:
+        _matched_plan_sheet(workbook, data)
+    elif mode != "automatic":
+        _plan_sheet(workbook, data, zone)
     output = BytesIO()
     workbook.save(output)
     return output.getvalue()

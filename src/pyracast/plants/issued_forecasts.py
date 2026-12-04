@@ -233,7 +233,7 @@ def plans_with_issue_ids(
 
 def official_plan_issue_ids(
     plant_id: int, cutoffs: Mapping[date, tuple[datetime, str]], *, known_by: datetime
-) -> tuple[dict[date, int], dict[date, list[int]]]:
+) -> tuple[dict[date, list[int]], dict[date, list[int]]]:
     if not cutoffs:
         return {}, {}
     candidates = _plan_candidates(known_by).filter(
@@ -241,13 +241,13 @@ def official_plan_issue_ids(
         target_date__in=cutoffs,
         configuration__measurement_basis__in={basis for _, basis in cutoffs.values()},
     )
-    live: dict[date, int] = {}
+    live: defaultdict[date, list[int]] = defaultdict(list)
     for day, basis, issued_at, pk in _live_plan_candidates(candidates).values_list(
         "target_date", "configuration__measurement_basis", "issued_at", "pk"
     ):
         cutoff, verified_basis = cutoffs[day]
         if basis == verified_basis and issued_at <= cutoff:
-            live.setdefault(day, pk)
+            live[day].append(pk)
     historical: defaultdict[date, list[int]] = defaultdict(list)
     for day, basis, slot_at, pk in _historical_plan_candidates(candidates).values_list(
         "target_date", "configuration__measurement_basis", "slot_at", "pk"
@@ -255,7 +255,7 @@ def official_plan_issue_ids(
         cutoff, verified_basis = cutoffs[day]
         if basis == verified_basis and slot_at <= cutoff:
             historical[day].append(pk)
-    return live, dict(historical)
+    return dict(live), dict(historical)
 
 
 def plan_replay_issues(plant_id: int, ids: Collection[int]) -> QuerySet[MethodIssue]:
