@@ -329,7 +329,7 @@ test("invalid drafts stay in the form and a refused address restores the default
         address + "&date=2026-11-09&start=2026-08-13&end=2026-11-11" + chosen,
     );
     await expect(page).toHaveURL(/\?date=2026-11-09&view=comparison$/);
-    await expect(rangeSelect).toHaveValue("yesterday");
+    await expect(rangeSelect).toHaveValue("latest_compared_day");
     await rangeSelect.selectOption("custom_range");
     await expect(start).toHaveValue("2026-11-11");
     await expect(table).toBeVisible();

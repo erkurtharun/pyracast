@@ -35,12 +35,9 @@ def _rows(sheet: Worksheet) -> list[tuple[Any, ...]]:
 
 
 @pytest.mark.django_db(transaction=True)
-@pytest.mark.parametrize(
-    ("language", "reference_heading"),
-    [("en", "Forecast reference time"), ("tr", "Tahmin referans zaman\u0131")],
-)
+@pytest.mark.parametrize("language", ["en", "tr"])
 def test_automatic_workbook_scores_the_closest_forecast_in_daily_hourly_and_plan_rows(
-    series_reads: SeriesReads, language: str, reference_heading: str
+    series_reads: SeriesReads, language: str
 ) -> None:
     read = series_reads
     target = local_day(-3)
@@ -92,24 +89,51 @@ def test_automatic_workbook_scores_the_closest_forecast_in_daily_hourly_and_plan
     daily_rows = _rows(daily)[1:]
     [incomplete_row] = [row for row in daily_rows if row[0].date() == incomplete_day]
     target_hours = [row for row in _rows(hourly)[1:] if row[0].date() == target]
-    assert daily["E1"].value == hourly["F1"].value == plan["E1"].value == reference_heading
-    assert daily_rows[0][:5] == (
+    if language == "tr":
+        date_heading, start, end, hour, actual, plan_heading, difference, reference_heading = (
+            "Tarih",
+            "Başlang\u0131ç",
+            "Bitiş",
+            "Saat başlang\u0131c\u0131",
+            "Gerçekleşen (MWh)",
+            "Santral plan\u0131 (KGÜP), MWh",
+            "Tahmin \u2212 gerçekleşen (MWh)",
+            "Tahmin saati",
+        )
+    else:
+        date_heading, start, end, hour, actual, plan_heading, difference, reference_heading = (
+            "Date",
+            "Start",
+            "End",
+            "Hour starting",
+            "Actual (MWh)",
+            "Plant plan (KGÜP), MWh",
+            "Forecast \u2212 actual (MWh)",
+            "Forecast time",
+        )
+    columns = (actual, "Pyracast (MWh)", plan_heading)
+    assert _rows(daily)[0] == (date_heading, *columns, difference, reference_heading)
+    assert _rows(hourly)[0] == (start, end, *columns, difference, reference_heading)
+    assert _rows(plan)[0] == (hour, *columns, reference_heading)
+    assert daily_rows[0] == (
         datetime.combine(target, time.min),
         measured_mwh,
         closest_mwh,
+        planned_hour_mwh,
         closest_mwh - measured_mwh,
         reference,
     )
-    assert incomplete_row[:5] == (
+    assert incomplete_row == (
         datetime.combine(incomplete_day, time.min),
         None,
         daylight_hours * fallback_power_mw,
         None,
+        None,
         fallback_slot.replace(tzinfo=None),
     )
     assert [row[3] for row in target_hours] == [closest_power_mw] * daylight_hours
-    assert [row[5] for row in target_hours] == [reference] * daylight_hours
-    assert _rows(plan)[1] == (noon, meter_hour_mwh, planned_hour_mwh, closest_power_mw, reference)
+    assert [row[6] for row in target_hours] == [reference] * daylight_hours
+    assert _rows(plan)[1] == (noon, meter_hour_mwh, closest_power_mw, planned_hour_mwh, reference)
 
 
 @pytest.mark.django_db(transaction=True)
@@ -159,7 +183,7 @@ def test_imported_schedule_exports_only_its_selected_comparison(
     workbook = load_workbook(BytesIO(response.content))
     sheet = workbook["Plan simulation" if historical else "Submitted plan"]
     [header, row] = _rows(sheet)
-    assert header[3] == ("Simulated forecast (MWh)" if historical else "Pyracast forecast (MWh)")
+    assert header[3] == ("Simulated forecast (MWh)" if historical else "Pyracast (MWh)")
     assert row[:6] == (
         start.replace(tzinfo=None),
         12,
@@ -174,7 +198,7 @@ def test_imported_schedule_exports_only_its_selected_comparison(
     if historical:
         note = sheet["G2"].comment
         assert note is not None
-        assert "settings approved after" in note.text
+        assert "Uses plant settings approved after the forecast time." in note.text
     else:
         assert sheet["G2"].comment is None
 
@@ -235,9 +259,9 @@ def test_unpriced_plan_export_distinguishes_simulated_and_unavailable_forecasts(
                 "Start",
                 "End",
                 "Actual (MWh)",
-                "Forecast (MWh)",
+                "Pyracast (MWh)",
                 "Forecast \u2212 actual (MWh)",
-                "Forecast reference time",
+                "Forecast time",
             ),
             "comparison",
         ),
@@ -249,9 +273,9 @@ def test_unpriced_plan_export_distinguishes_simulated_and_unavailable_forecasts(
                 "Başlangıç",  # noqa: RUF001
                 "Bitiş",
                 "Gerçekleşen (MWh)",
-                "Tahmin (MWh)",
+                "Pyracast (MWh)",
                 "Tahmin \u2212 gerçekleşen (MWh)",
-                "Tahmin referans zamanı",  # noqa: RUF001
+                "Tahmin saati",
             ),
             "karsilastirma",
         ),

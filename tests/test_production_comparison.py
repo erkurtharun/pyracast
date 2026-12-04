@@ -1,6 +1,7 @@
-from datetime import date, time, timedelta
+from datetime import date, datetime, time, timedelta
 from math import isfinite
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import pytest
 from django.contrib.auth.models import User
@@ -85,6 +86,64 @@ def test_default_comparison_uses_yesterday_in_the_plant_timezone(
     answer = series_reads.read("performance")
     plant_yesterday = local_day(0).isoformat()
     assert (answer["start_date"], answer["end_date"]) == (plant_yesterday, plant_yesterday)
+
+
+@pytest.mark.parametrize(
+    ("newer", "expected"),
+    [
+        ("no_meter", -3),
+        ("no_forecast", -3),
+        ("partial", -3),
+        ("damaged", -3),
+        ("zero", -2),
+        ("different_time", -3),
+    ],
+)
+def test_undated_comparison_returns_the_latest_day_scored_at_the_requested_time(
+    series_reads: SeriesReads, newer: str, expected: int
+) -> None:
+    read = series_reads
+    zone = ZoneInfo(read.system.binding.timezone)
+    old_slot = datetime.combine(local_day(-4), time(8, 50), zone)
+    new_slot = datetime.combine(local_day(-3), time(9, 50), zone)
+    read.issue(-3, issued_at=old_slot)
+    read.meter(-3)
+    if newer != "no_forecast":
+        read.issue(-2, issued_at=new_slot, partial=newer == "partial", damage=newer == "damaged")
+    if newer != "no_meter":
+        read.meter(-2, energy_mwh=0 if newer == "zero" else 20)
+    query = {"forecast_time": "08:50"} if newer == "different_time" else {}
+
+    with CaptureQueriesContext(connection) as undated_queries:
+        response = read.client.get(read.path("performance"), query)
+    day = local_day(expected).isoformat()
+    assert response.status_code == 200, response.content
+    answer = response.json()
+    assert (answer["start_date"], answer["end_date"]) == (day, day)
+    assert (answer["requested_days"], answer["matched_days"]) == (1, 1)
+    assert answer["forecast_times"] == ["08:50" if expected == -3 else "09:50"]
+    assert answer == read.read("performance", start_date=day, end_date=day, **query)
+    with CaptureQueriesContext(connection) as week_queries:
+        read.read(
+            "performance",
+            start_date=local_day(-7).isoformat(),
+            end_date=local_day(-1).isoformat(),
+            **query,
+        )
+    assert len(undated_queries) <= len(week_queries)
+
+
+def test_undated_comparison_falls_back_to_yesterday_when_only_an_older_day_matches(
+    series_reads: SeriesReads,
+) -> None:
+    read = series_reads
+    read.issue(-8)
+    read.meter(-8)
+    assert read.compare(-8, -8)[0]["status"] == "matched"
+    answer = read.read("performance")
+    yesterday = local_day(-1).isoformat()
+    assert (answer["start_date"], answer["end_date"]) == (yesterday, yesterday)
+    assert (answer["requested_days"], answer["matched_days"]) == (1, 0)
 
 
 @pytest.mark.parametrize(
