@@ -25,14 +25,18 @@ from pyracast.metering.models import (
     OfficialScheduleSnapshot,
     ScheduleDiscoveryJob,
 )
-from pyracast.metering.official_schedule_gate import due, provider_available, provider_cooldown
+from pyracast.metering.official_schedule_gate import (
+    due,
+    job_retry_at,
+    provider_available,
+    provider_cooldown,
+)
 from pyracast.metering.official_schedule_precedence import preferred_schedule_mappings
 from pyracast.metering.official_schedule_scheduler import (
     eligible_collection_mappings,
     enqueue_official_schedule_jobs,
 )
 from pyracast.metering.official_schedules import collect_official_schedule
-from pyracast.provider_retry import next_retry_at
 
 ACTOR = "collect_first_kgup"
 PUBLICATION_RETRY = timedelta(minutes=30)
@@ -129,12 +133,16 @@ def _may_publish(lease: JobLease, now: datetime) -> bool:
 
 
 def _collection_retry_at(
-    job: OfficialScheduleJob, now: datetime, next_at: datetime
+    job: OfficialScheduleJob, now: datetime, next_at: datetime, *, rate_limited: bool
 ) -> datetime | None:
     if job.retry_until is None:
         return None if PROVIDER_JOB.exhausted(job.attempts) else next_at
     last_start = job.retry_until - FINAL_RETRY_MARGIN
-    if now < last_start < next_at and (job.provider_pause_until or now) <= last_start:
+    if (
+        not rate_limited
+        and now < last_start < next_at
+        and (job.provider_pause_until or now) <= last_start
+    ):
         return last_start
     return next_at
 
@@ -144,10 +152,18 @@ def _finish(lease: JobLease, now: datetime, error: Exception | None, *, collecte
     job = _lease_row(lease, now)
     if job is None:
         return False
+    job.provider_pause_until, rate_limited = provider_cooldown(now, error)
+    job.attempts -= int(rate_limited)
     if not _available(job) or (
         isinstance(error, EpiasError) and str(error) == "epias_schedule_mapping_unavailable"
     ):
-        _save_outcome(job, EpiasJobStatus.SUPERSEDED, "")
+        reason = ""
+        if rate_limited:
+            job.available_at = job_retry_at(
+                now, job.attempts, job.provider_pause_until, minimum=PUBLICATION_RETRY
+            )
+            reason = EpiasJobError.PROVIDER_FAILURE
+        _save_outcome(job, EpiasJobStatus.SUPERSEDED, reason)
         return False
     if collected or _stored(job):
         _save_outcome(job, EpiasJobStatus.SUCCEEDED, "")
@@ -186,15 +202,12 @@ def _finish(lease: JobLease, now: datetime, error: Exception | None, *, collecte
                     "lease_expires_at": None,
                 },
             )
-        job.provider_pause_until, rate_limited = provider_cooldown(now, error)
-        job.attempts -= int(rate_limited)
-        next_at = max(
-            job.provider_pause_until or now,
-            next_retry_at(
-                now, job.attempts, minimum_seconds=int(PUBLICATION_RETRY.total_seconds())
-            ),
+        next_at = job_retry_at(
+            now, job.attempts, job.provider_pause_until, minimum=PUBLICATION_RETRY
         )
-    retry_at = _collection_retry_at(job, now, next_at) if retryable else None
+    retry_at = (
+        _collection_retry_at(job, now, next_at, rate_limited=rate_limited) if retryable else None
+    )
     if retry_at is not None:
         job.available_at = retry_at
         job.dispatched_at = None
