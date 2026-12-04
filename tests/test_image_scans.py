@@ -335,47 +335,50 @@ def test_the_tracked_exceptions_are_exactly_the_reviewed_entries() -> None:
     tracked = load_exceptions(
         (ROOT / "deploy" / "image-scan-exceptions.json").read_text(encoding="utf-8")
     )
+    fix_status = (
+        "Rechecked 2026-12-04. Fixed in Debian 3.5.10-1~deb13u1 (DSA-6682-1, 2026-12-04); "
+        "a distroless digest carrying it is expected by 2026-12-08."
+    )
+    web_reason = (
+        "Not affected: no process in this image loads this library: the image runs only "
+        "the official Node.js binary, which links its own OpenSSL statically and is built "
+        f"without QUIC. {fix_status}"
+    )
 
     assert tracked == [
         {
             "service": "backend",
             "vulnerability": "CVE-2026-124709",
             "package": "libssl3t64",
-            "reason": "Not affected: the flaw is in OpenSSL's QUIC server, and this image uses "
-            "none: CPython's ssl module offers only stream TLS, the servers serve plain HTTP "
-            "over TCP behind the gateway, and the application's outbound clients connect over "
-            "TCP.",
-            "expires": "2026-12-21",
+            "reason": "Not affected: the flaw is in OpenSSL's QUIC server, and nothing in this "
+            "image uses it: the only users of this library are CPython's ssl and hashlib modules, "
+            "which have no QUIC API; Gunicorn serves plain HTTP over TCP behind the gateway; "
+            f"outbound HTTP, AMQP and PostgreSQL clients use TCP. {fix_status}",
+            "expires": "2027-01-08",
         },
         {
             "service": "web",
             "vulnerability": "CVE-2026-124709",
             "package": "libssl3t64",
-            "reason": "Not affected: the flaw is in OpenSSL's QUIC server, and this image uses "
-            "none: the official Node.js binary carries its own OpenSSL, the Next.js server "
-            "serves plain HTTP over TCP behind the gateway, and no QUIC client or server is "
-            "configured.",
-            "expires": "2026-12-21",
+            "reason": web_reason,
+            "expires": "2027-01-08",
         },
         {
             "service": "backend",
             "vulnerability": "CVE-2026-107494",
             "package": "libssl3t64",
-            "reason": "Not affected: the flaw is in OpenSSL's QUIC stack, and this image uses "
-            "none: CPython's ssl module offers only stream TLS, the servers serve plain HTTP "
-            "over TCP behind the gateway, and the application's outbound clients connect over "
-            "TCP.",
-            "expires": "2026-12-21",
+            "reason": "Not affected: the flaw is in OpenSSL's QUIC stack, and nothing in this "
+            "image uses it: the only users of this library are CPython's ssl and hashlib modules, "
+            "which have no QUIC API; Gunicorn serves plain HTTP over TCP behind the gateway; "
+            f"outbound HTTP, AMQP and PostgreSQL clients use TCP. {fix_status}",
+            "expires": "2027-01-08",
         },
         {
             "service": "web",
             "vulnerability": "CVE-2026-107494",
             "package": "libssl3t64",
-            "reason": "Not affected: the flaw is in OpenSSL's QUIC stack, and this image uses "
-            "none: the official Node.js binary carries its own OpenSSL, the Next.js server "
-            "serves plain HTTP over TCP behind the gateway, and no QUIC client or server is "
-            "configured.",
-            "expires": "2026-12-21",
+            "reason": web_reason,
+            "expires": "2027-01-08",
         },
     ]
 
