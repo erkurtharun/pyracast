@@ -13,6 +13,9 @@ const singleDay = `${comparison}&start=${methodDate}&end=${methodDate}`;
 const plantPlan = {
     source: "epias_first_kgup" as const,
     measurement_basis_matches: true,
+    forecast_calculated_at: "2026-11-12T08:00:00Z",
+    forecast_configuration_assumed: true,
+    matched_hours: 2,
     planned_hours: 2,
     planned_energy_mwh: 20,
     hours: [
@@ -84,7 +87,15 @@ test("KGÜP adds its daylight hours without changing the selected Pyracast forec
                         measured_energy_mwh: 17,
                         predicted_energy_mwh: forecast + 6,
                         error_mwh: forecast - 11,
-                        plan_comparison: plantPlan,
+                        plan_comparison: {
+                            ...plantPlan,
+                            forecast_calculated_at: time
+                                ? plantPlan.forecast_calculated_at
+                                : null,
+                            forecast_configuration_assumed: time !== null,
+                            matched_hours:
+                                time === "16:00" ? 0 : plantPlan.matched_hours,
+                        },
                         hours: [
                             {
                                 ...first,
@@ -165,12 +176,14 @@ test("KGÜP adds its daylight hours without changing the selected Pyracast forec
     await expect(report).toContainText(
         "Plandaki 2 gündüz saatinden 2 saat karşılaştırıldı.",
     );
-    const method = report.getByText(/arşiv girdilerinden sonradan hesaplanan/);
+    const replay = report.getByText(
+        "1 günün tahmini arşivlenmiş hava tahminleriyle sonradan hesaplandı.",
+    );
     const configuration = report.getByText(/kayıtlı en eski ayarları/);
-    await expect(method).toBeHidden();
+    await expect(replay).toBeHidden();
     await expect(configuration).toBeHidden();
     await report.getByText("Nasıl hesaplanır?", { exact: true }).click();
-    await expect(method).toBeVisible();
+    await expect(replay).toBeVisible();
     await expect(configuration).toBeVisible();
     await expect(
         page.getByRole("combobox", {
@@ -187,10 +200,14 @@ test("KGÜP adds its daylight hours without changing the selected Pyracast forec
 
     await time.selectOption("");
     await expect(rows.nth(1).locator("td").nth(1)).toHaveText("20,00");
+    await expect(replay).toHaveCount(0);
+    await expect(configuration).toHaveCount(0);
     await expect(page).not.toHaveURL(/plan_source|plan_mode|[?&]time=/);
     await time.selectOption("16:00");
     await expect(rows.nth(1).locator("td").nth(1)).toHaveText("22,00");
     await expect(report.getByText("Pyracast mutlak sapması")).toHaveCount(0);
+    await expect(replay).toHaveCount(0);
+    await expect(configuration).toHaveCount(0);
     await expect(report).toContainText(
         "Plandaki 2 gündüz saatinden 0 saat karşılaştırıldı.",
     );
@@ -215,6 +232,49 @@ test("KGÜP adds its daylight hours without changing the selected Pyracast forec
     ]);
 });
 
+test("KGÜP describes only the replayed forecast in a mix of published and replayed days", async ({
+    page,
+}) => {
+    await mockHourlyComparison(page, "en", "viewer", () => {
+        const data = hourlyComparison();
+        return {
+            ...data,
+            days: data.days.map((day) =>
+                day.date === "2026-11-09"
+                    ? day
+                    : {
+                          ...day,
+                          plan_comparison: {
+                              ...plantPlan,
+                              matched_hours: 1,
+                              forecast_calculated_at:
+                                  day.date === methodDate
+                                      ? plantPlan.forecast_calculated_at
+                                      : null,
+                              forecast_issued_at:
+                                  day.date === methodDate
+                                      ? null
+                                      : (day.issue?.issued_at ?? null),
+                              forecast_configuration_assumed: false,
+                          },
+                      },
+            ),
+            plan_comparison: { ...summary, historical_assumed_days: 0 },
+        };
+    });
+    await page.goto(comparison);
+    const report = page.getByRole("article", { name: "Plant plan comparison" });
+    const replay = report.getByText(
+        "The forecast for 1 day was calculated later using archived weather forecasts.",
+    );
+    await expect(replay).toBeHidden();
+    await report.getByText("How is this calculated?").click();
+    await expect(replay).toBeVisible();
+    await expect(
+        report.getByText(/earliest saved plant configuration/),
+    ).toHaveCount(0);
+});
+
 test("unverified KGÜP values remain visible for a plan-only day without a deviation score", async ({
     page,
 }) => {
@@ -229,6 +289,7 @@ test("unverified KGÜP values remain visible for a plan-only day without a devia
                 plan_comparison: {
                     ...plantPlan,
                     measurement_basis_matches: false,
+                    matched_hours: 0,
                 },
             },
         ],

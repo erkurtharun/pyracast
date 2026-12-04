@@ -4,8 +4,10 @@ import { useFormat } from "@/lib/format/use-format";
 import type { components } from "@/lib/schema";
 
 export function PlantPlanComparison({
+    days,
     summary,
 }: {
+    days: readonly components["schemas"]["PerformanceDay"][];
     summary: components["schemas"]["PlanComparisonOutput"];
 }) {
     const t = useTranslations("ForecastPerformance");
@@ -22,6 +24,15 @@ export function PlantPlanComparison({
             </p>
         );
     if (!summary.planned_hours) return null;
+
+    let replayedDays = 0;
+    let assumedConfigurationDays = 0;
+    for (const { plan_comparison: plan } of days) {
+        if (!plan || plan.matched_hours <= 0 || !plan.forecast_calculated_at)
+            continue;
+        replayedDays++;
+        if (plan.forecast_configuration_assumed) assumedConfigurationDays++;
+    }
 
     const delta = summary.absolute_error_reduction_mwh;
     const size = Math.abs(delta ?? 0);
@@ -85,10 +96,15 @@ export function PlantPlanComparison({
             <details className="plan-cutoff">
                 <summary>{t("plan_cutoff_label")}</summary>
                 <p className="fine">{t("official_plan_cutoff_help")}</p>
-                {summary.historical_assumed_days > 0 && (
+                {replayedDays > 0 && (
+                    <p className="fine">
+                        {t("plan_replayed_days", { count: replayedDays })}
+                    </p>
+                )}
+                {assumedConfigurationDays > 0 && (
                     <p className="fine">
                         {t("plan_assumed_configurations", {
-                            count: summary.historical_assumed_days,
+                            count: assumedConfigurationDays,
                         })}
                     </p>
                 )}

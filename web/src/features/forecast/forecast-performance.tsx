@@ -280,7 +280,12 @@ function PerformanceResults({
                                     {ratioStat}
                                 </div>
                             )}
-                        {plan && <PlantPlanComparison summary={plan} />}
+                        {plan && (
+                            <PlantPlanComparison
+                                summary={plan}
+                                days={data.days}
+                            />
+                        )}
                         {!single && data.matched_days > 0 && (
                             <div className="stats comparison-metrics">
                                 {ratioStat}
