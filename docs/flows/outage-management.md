@@ -7,7 +7,7 @@ A workspace administrator records actual operating periods of a plant (cause, st
 - `web/src/features/plant/outages.tsx` `Outages` (tab of `plant-workspace.tsx` `PlantWorkspace`, loaded on demand as in `plant-portfolio`) with `web/src/features/plant/outage/outage-editor.tsx` `OutageEditor`, `web/src/features/plant/outage/outage-card.tsx` `OutageCard` (inline resolve and cancel forms), `web/src/features/plant/outage/stale-changes.tsx` and `web/src/features/plant/outage/model.ts` `submitOutageChange` (`reduceOutages` holds the screen's one workflow). Role from `useCanManageWorkspace`; the viewer branch posts proposals instead. Each send carries a key: the outstanding attempt's key when the change repeats it, otherwise a new one; a create and a proposal send it.
 - `GET`, `POST /api/tenants/{t}/regions/{r}/plants/{p}/outages/` -> `pyracast.incidents.api.IncidentsView` (list ordered `-starts_at`, `-id`, 50 per page, answered as `IncidentPage`: the page plus `can_propose` and `proposal_unavailable_reason` from `change_requests.policy.outage_proposal_refusal`, rows `IncidentListOutput` with the actor's own latest pending request as `pending_request_id`); the create takes an optional `idempotency_key` (UUID); `PUT .../outages/{i}/` -> `IncidentView` (full replacement); `POST .../{i}/resolve/` -> `ResolveView`; `POST .../{i}/cancel/` -> `CancelView`. Routed in `pyracast.plants.urls`; writes are admin routes and the list a member route of `ROUTE_POLICIES`.
 - Operations `pyracast.incidents.operations.create_incident`, `save_incident` and `finish_incident` (the last two also called by `change_requests.operations.approve_request`); side effect `pyracast.plants.preparation.incidents_changed`. Actor: workspace administrator. No command, job or external call.
-- `pyracast.incidents.evidence` (`select_incidents`, `pinned_incidents`) feeds the forecast and email outage scenario. Recorded outages label overlapping valid meter intervals `outage` for the Production tab, detection and calibration. Method training leaves out only outages for which `incident_policy.limit_applies` is true. `plants/incident_policy.py` turns the revisions into the clipped, merged periods used for calibration evidence checks and fingerprints.
+- `pyracast.incidents.evidence` (`select_incidents`, `pinned_incidents`) feeds the forecast and email outage scenario. Recorded outages label overlapping valid meter intervals `outage` for the Production tab, detection and calibration. Method training leaves out a meter hour only when an overlapping outage satisfies `incident_policy.limit_applies`. `plants/incident_policy.py` turns the revisions into the clipped, merged periods used for calibration evidence checks and fingerprints.
 
 ## Review a possible outage
 
@@ -213,8 +213,9 @@ sequenceDiagram
 - [Shadow issues](method-issues.md) freeze the outage revisions known at the update slot and
   apply them to the method's capped median steps. A DC derating uses the DC capacity the outage
   was declared against. A record without figures reports unknown impact. Power is missing during
-  the affected intervals, and the scenario has an incomplete day with no energy total. Valid
-  whole meter hours during a record without figures stay in method training.
+  the affected intervals, and the scenario has an incomplete day with no energy total. Method
+  training leaves out a valid whole meter hour only if at least one overlapping recorded outage
+  states a remaining capacity, including zero.
 
 - Lock order is Tenant, Region, Plant, incident row. The plant lock makes the application overlap check race-free; the exclusion constraint is only the backstop.
 - Intervals are half-open and touching periods are allowed. An open period overlaps everything that ends after its start, so one active outage blocks any new open one. Simultaneous faults share one period (`multiple`). Times must be aware, start not in the future, end no later than the server clock. A null capacity means unknown, never zero. `PUT` replaces all fields: omitted optional fields fall back to defaults (null capacities, empty notes, null `ends_at`).

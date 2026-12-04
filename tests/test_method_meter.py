@@ -7,6 +7,7 @@ from pyracast.incidents.operations import save_incident
 from pyracast.irradiance import local_day_bounds
 from pyracast.metering.models import EpiasConnection
 from pyracast.plants.models import PlantConfiguration, ProductionObservation
+from tests.support.domain import System
 from tests.support.method_issues import SLOT, neutral_plant
 from tests.support.provisional_measurements import DAY, acquisition
 
@@ -144,6 +145,26 @@ def test_meter_selection_uses_the_production_and_outages_known_at_the_slot(
     assert select_plant_meter(plant, start, end, start - timedelta(days=365)) == ([], 0)
 
 
+@pytest.fixture
+def meter_day(
+    monkeypatch: pytest.MonkeyPatch,
+) -> tuple[System, PlantConfiguration, datetime, datetime]:
+    system, plant = neutral_plant(monkeypatch)
+    configuration = plant.current_configuration
+    assert configuration is not None
+    connection = EpiasConnection.objects.create(
+        plant=plant,
+        provider_plant_id=2,
+        settlement_plant_id=77,
+        eic="EIC",
+        name="Plant",
+        connected_by=system.member,
+    )
+    acquisition((configuration, connection), values=["26"] * 8 + [None] * 16)
+    start, end = local_day_bounds(DAY, system.region.timezone)
+    return system, configuration, start, end
+
+
 @pytest.fixture(
     params=[
         pytest.param(
@@ -164,32 +185,26 @@ def test_meter_selection_uses_the_production_and_outages_known_at_the_slot(
             (((1, None, None, None),), tuple(range(8)), tuple(range(1, 8))), id="open-unknown"
         ),
         pytest.param((((1, None, None, 0),), (0,), tuple(range(1, 8))), id="open-stop"),
+        pytest.param(
+            (((1, 1.5, None, None), (1.5, 2, None, 0)), (0, 2, 3, 4, 5, 6, 7), (1,)),
+            id="touching-in-one-hour",
+        ),
     ],
 )
 def outage_meter(
-    monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest
+    monkeypatch: pytest.MonkeyPatch,
+    request: pytest.FixtureRequest,
+    meter_day: tuple[System, PlantConfiguration, datetime, datetime],
 ) -> tuple[PlantConfiguration, datetime, datetime, tuple[int, ...], tuple[int, ...]]:
     records, training_hours, outage_hours = request.param
-    system, plant = neutral_plant(monkeypatch)
-    configuration = plant.current_configuration
-    assert configuration is not None
-    connection = EpiasConnection.objects.create(
-        plant=plant,
-        provider_plant_id=2,
-        settlement_plant_id=77,
-        eic="EIC",
-        name="Plant",
-        connected_by=system.member,
-    )
-    acquisition((configuration, connection), values=["26"] * 8 + [None] * 16)
-    start, end = local_day_bounds(DAY, system.region.timezone)
+    system, configuration, start, end = meter_day
     monkeypatch.setattr(timezone, "now", lambda: SLOT - timedelta(hours=1))
     for first, last, dc_mw, export_mw in records:
         save_incident(
             system.member,
             system.tenant.pk,
             system.region.pk,
-            plant.pk,
+            configuration.plant_id,
             kind="grid",
             title="Grid outage",
             notes="",
@@ -231,5 +246,64 @@ def test_measurement_readers_label_every_recorded_outage(
         for index in range(8)
     ]
 
+    assert [(row.starts_at, row.quality) for row in measured] == expected
+    assert [(row.starts_at, row.quality) for row in production.selection.effective] == expected
+
+
+def test_editing_a_stop_to_unknown_before_the_slot_restores_its_training_hour(
+    monkeypatch: pytest.MonkeyPatch,
+    meter_day: tuple[System, PlantConfiguration, datetime, datetime],
+) -> None:
+    from pyracast.plants.measurements import (
+        select_measurements,
+        select_plant_meter,
+        select_production_measurements,
+    )
+
+    system, configuration, start, end = meter_day
+    plant = configuration.plant
+    outage_start = start + timedelta(hours=1)
+    outage_end = start + timedelta(hours=2)
+    monkeypatch.setattr(timezone, "now", lambda: SLOT - timedelta(hours=2))
+    incident = save_incident(
+        system.member,
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        kind="grid",
+        title="Grid outage",
+        notes="",
+        starts_at=outage_start,
+        ends_at=outage_end,
+        available_dc_mw=None,
+        available_inverter_mw=None,
+        available_export_mw=0,
+    )
+    monkeypatch.setattr(timezone, "now", lambda: SLOT - timedelta(hours=1))
+    save_incident(
+        system.member,
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        incident_id=incident.pk,
+        expected_revision=incident.revision,
+        kind="grid",
+        title="Grid outage",
+        notes="",
+        starts_at=outage_start,
+        ends_at=outage_end,
+        available_dc_mw=None,
+        available_inverter_mw=None,
+        available_export_mw=None,
+    )
+
+    rows, dropped = select_plant_meter(plant, start, end, SLOT)
+    hours = [start + timedelta(hours=index) for index in range(8)]
+    assert [(row.starts_at, row.energy_mwh) for row in rows] == [(hour, 26) for hour in hours]
+    assert dropped == 0
+
+    measured, _ = select_measurements(configuration, start, end, SLOT)
+    production = select_production_measurements(plant, configuration, start, end, SLOT)
+    expected = [(hour, "outage" if hour == outage_start else "valid") for hour in hours]
     assert [(row.starts_at, row.quality) for row in measured] == expected
     assert [(row.starts_at, row.quality) for row in production.selection.effective] == expected

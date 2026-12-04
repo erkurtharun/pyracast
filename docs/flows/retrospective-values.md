@@ -142,10 +142,10 @@ the console updates the results, form, history and authenticator notice in place
   their stored unit instants.
 - The request creation time bounds stored weather acquisitions and meter and outage evidence.
   Target weather uses the same gate runs and fallbacks as a live issue, with the usual publication
-  lags for each model. The unit never contacts a provider. The meter uses final values from the
-  plant's data connection, with outages that state a remaining capacity applied at the request
-  vintage and hours ending by local midnight at the start of the slot day. This includes data
-  through two days before the target.
+  lags for each model. The unit never contacts a provider. It uses meter readings known at request
+  creation, preferring manual entries, then settlement, then real-time values. It applies outages
+  with a stated remaining capacity as known at request creation and uses hours ending by local
+  midnight at the start of the slot day. This includes data through two days before the target.
 - The unit uses the pinned facts and the newest configuration available by the slot and known at
   request creation. If that configuration is missing, it uses the earliest one available when
   the request started and records `configuration_assumed`. The site is the approved region
