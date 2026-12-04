@@ -168,12 +168,11 @@ export function OutageFields({
                 <Select
                     label={t("outageType")}
                     name="kind"
-                    defaultValue={outage?.kind ?? (candidate ? "" : "inverter")}
+                    defaultValue={
+                        outage?.kind ?? (candidate ? "other" : "inverter")
+                    }
                     required
                 >
-                    {candidate && (
-                        <option value="">{t("chooseAValidOutageType")}</option>
-                    )}
                     {INCIDENT_KINDS.map((kind) => (
                         <option key={kind} value={kind}>
                             {label("IncidentKind", kind)}

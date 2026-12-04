@@ -1,6 +1,6 @@
 "use client";
 import { useTranslations } from "next-intl";
-import { useEffect, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import type { PlantScope } from "@/lib/api";
 import { api } from "@/lib/api/client";
 import { ApiError, DisplayError, UnconfirmedError } from "@/lib/api/errors";
@@ -112,6 +112,15 @@ export function CandidateReview({
     const heading = useRef<HTMLHeadingElement>(null);
     const close = useRef<HTMLButtonElement>(null);
     const options = linkable(candidate, outages ?? []);
+    const actions = (["confirm", "link", "reject"] as const).filter(
+        (action) => action !== "link" || options.length > 0,
+    );
+    const restoreLinkFocus = useCallback((button: HTMLButtonElement | null) => {
+        if (!button) return;
+        return () => {
+            if (document.activeElement === button) heading.current?.focus();
+        };
+    }, []);
     const [entry, setEntry] = useState<{
         decision: Decision;
         candidate: Candidate;
@@ -126,7 +135,8 @@ export function CandidateReview({
         heading.current?.focus();
     }, [decision]);
     useEffect(() => {
-        if (!usable && document.activeElement === document.body)
+        const active = document.activeElement;
+        if (!usable && (active === document.body || active === heading.current))
             close.current?.focus();
     }, [usable]);
 
@@ -196,15 +206,16 @@ export function CandidateReview({
             ) : null}
             {!entry && usable && (
                 <div className="button-group">
-                    {(["confirm", "link", "reject"] as const).map((action) => (
+                    {actions.map((action) => (
                         <button
                             className="button secondary"
                             type="button"
                             key={action}
+                            ref={
+                                action === "link" ? restoreLinkFocus : undefined
+                            }
                             disabled={
-                                changed ||
-                                (action === "confirm" && !ceilings) ||
-                                (action === "link" && !options.length)
+                                changed || (action === "confirm" && !ceilings)
                             }
                             onClick={() =>
                                 setEntry({ decision: action, candidate })
@@ -218,11 +229,17 @@ export function CandidateReview({
             {usable && !ceilings && (!entry || decision === "confirm") && (
                 <p className="fine">{outagesText("configurationRequired")}</p>
             )}
-            {usable && !options.length && (!entry || decision === "link") && (
-                <p className="fine">
-                    {t(outages ? "noMatchingOutages" : "outagesUnavailable")}
-                </p>
-            )}
+            {usable &&
+                !options.length &&
+                (decision === "link" || (!entry && !outages)) && (
+                    <p className="fine">
+                        {t(
+                            outages
+                                ? "noMatchingOutages"
+                                : "outagesUnavailable",
+                        )}
+                    </p>
+                )}
             {entry && (
                 <ActionForm
                     permitted={

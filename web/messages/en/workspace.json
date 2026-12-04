@@ -336,7 +336,7 @@
         "candidateUnavailable": "This candidate is currently unavailable.",
         "noMatchingOutages": "No recorded outage overlaps the observed period.",
         "outagesUnavailable": "Recorded outages are currently unavailable.",
-        "confirmHelp": "Check the actual start, end, cause and capacity before saving. Leave the end blank if the outage is still open.",
+        "confirmHelp": "Check the start and end; leave the end blank if the outage is still going on. Change the type only if you know the cause. If you do not know how much capacity is still in service, keep Effect unknown.",
         "rejectHelp": "Reject this candidate if the evidence does not support an outage.",
         "recordedOutage": "Recorded outage",
         "chooseOutage": "Choose a recorded outage",

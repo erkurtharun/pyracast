@@ -336,7 +336,7 @@
         "candidateUnavailable": "Bu adaya şu anda erişilemiyor.",
         "noMatchingOutages": "Gözlem aralığıyla çakışan kesinti kaydı bulunamadı.",
         "outagesUnavailable": "Kesinti kayıtlarına şu anda erişilemiyor.",
-        "confirmHelp": "Kaydetmeden önce gerçek başlangıcı, bitişi, nedeni ve kapasiteyi kontrol edin. Kesinti sürüyorsa bitişi boş bırakın.",
+        "confirmHelp": "Başlangıcı ve bitişi kontrol edin; kesinti sürüyorsa bitişi boş bırakın. Türü yalnızca nedeni biliyorsanız değiştirin. Devrede kalan gücü bilmiyorsanız Etkisi bilinmiyor seçeneğini bırakın.",
         "rejectHelp": "Veriler bir kesintiyi desteklemiyorsa bu adayı reddedin.",
         "recordedOutage": "Mevcut kesinti",
         "chooseOutage": "Bir kesinti kaydı seçin",

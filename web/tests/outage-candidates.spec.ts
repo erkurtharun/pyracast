@@ -35,7 +35,6 @@ const recovered: Candidate = {
     evidence_start: "2026-11-09T07:00:00Z",
     evidence_end: "2026-11-09T11:00:00Z",
     evaluated_at: "2026-11-10T11:00:00Z",
-    algorithm_version: "outage-v1",
     recheck_requested_at: null,
     meter_sources: ["settlement_injection"],
     compared_hours: 2,
@@ -535,6 +534,36 @@ test("focus returns to the review heading when a refresh removes the focused Lin
     await expect(page.getByText("No outages recorded.")).toBeVisible();
     await expect.soft(link).toHaveCount(0);
     await expect(heading).toBeFocused();
+});
+
+test("focus goes to Close when the reviewer loses permission with Link focused", async ({
+    page,
+}) => {
+    const session = await signIn(page);
+    await serveOutages(page, [activeOutage]);
+    await serveCandidates(page, () => candidatePage([recovered]));
+    await openPlant(page, "Outages");
+
+    const candidate = article(page);
+    await candidate
+        .getByRole("button", { name: "Review", exact: true })
+        .click();
+    const link = candidate.getByRole("button", {
+        name: "Link to recorded outage",
+    });
+    await link.focus();
+    await expect(link).toBeFocused();
+
+    session.changeRole("viewer");
+    await page.clock.runFor(120_001);
+    await expect(
+        candidate.getByText(
+            "A workspace administrator can review this candidate.",
+        ),
+    ).toBeVisible();
+    await expect(
+        candidate.getByRole("button", { name: "Close" }),
+    ).toBeFocused();
 });
 
 test("a stale decision requires reviewing the current candidate before resubmitting", async ({
