@@ -41,7 +41,7 @@
   </section>
   {% if progress %}
     <section class="panel panel--narrow" aria-labelledby="history-result">
-      <h2 id="history-result" tabindex="-1">{% translate "Collection progress" %}</h2>
+      <h2 id="history-result" tabindex="-1" autofocus>{% translate "Collection progress" %}</h2>
       <p class="row-meta">{{ backfill_form.cleaned_data.first|date:"j M Y" }}{% if backfill_form.cleaned_data.first != backfill_form.cleaned_data.last %} – {{ backfill_form.cleaned_data.last|date:"j M Y" }}{% endif %}</p>
       <div role="status">
         <dl class="facts">
@@ -54,7 +54,7 @@
       </div>
       {% if progress.queued %}
         <p class="row-meta">{% translate "Collection continues in the background." %}</p>
-        <form class="form-actions" method="get" action="{{ history_url }}#history-result">
+        <form class="form-actions" method="get" action="{{ history_url }}">
           <input type="hidden" name="first" value="{{ backfill_form.cleaned_data.first|date:'Y-m-d' }}">
           <input type="hidden" name="last" value="{{ backfill_form.cleaned_data.last|date:'Y-m-d' }}">
           <button class="btn btn--quiet" type="submit">{% translate "Refresh progress" %}</button>
