@@ -114,6 +114,7 @@ SUBPROCESS = frozenset(
 )
 MIGRATION = frozenset(
     {
+        "test_approval_migrations",
         "test_calibration_preparation_migration",
         "test_calibration_wait_migration",
         "test_collection_outcome_migration",

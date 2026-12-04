@@ -20,6 +20,8 @@ from pyracast.notifications.operations import recipient_limit
 from pyracast.notifications.recipients import Headers, carries_exactly
 from pyracast.notifications.scheduler import MAX_LATENESS
 from pyracast.regions.models import Region
+from pyracast.regions.operations import correct_location
+from tests.support.api import verified_admin
 from tests.support.notification_transmission import BACKEND, OpeningBackend
 from tests.support.notifications import SLOT, candidates, ready, store
 
@@ -141,6 +143,33 @@ def test_open_connection_does_not_authorize_a_changed_delivery(
     if code:
         delivery.refresh_from_db()
         assert (delivery.status, delivery.last_error) == ("skipped", code)
+
+
+@pytest.mark.parametrize("zone", ["Europe/Istanbul", "Europe/Berlin"])
+def test_prepared_delivery_stops_after_a_location_move(zone: str) -> None:
+    delivery = ready()
+    _, operator = verified_admin()
+    region_id = delivery.schedule.region_id
+
+    def move() -> None:
+        current = NotificationDelivery.objects.get(pk=delivery.pk)
+        assert current.prepared_message is not None
+        correct_location(
+            operator,
+            region_id,
+            expected_revision=1,
+            latitude=41,
+            longitude=29,
+            timezone=zone,
+            reason="Correct the plant location.",
+        )
+
+    OpeningBackend.action = move
+    assert not process_notification(delivery.pk, SLOT)
+    assert not OpeningBackend.sent
+    delivery.refresh_from_db()
+    assert (delivery.status, delivery.last_error) == ("skipped", "schedule_or_authority_changed")
+    assert delivery.transmit_started_at is None
 
 
 @pytest.mark.parametrize("exhausted", [False, True])

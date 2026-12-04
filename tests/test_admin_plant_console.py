@@ -53,7 +53,7 @@ def site_values(**changes: str) -> dict[str, str]:
     }
 
 
-def test_adding_a_plant_lands_on_its_page_with_the_next_step() -> None:
+def test_adding_a_plant_lands_on_its_page_and_confirms_creation() -> None:
     tenant = Tenant.objects.create(name="Console customer")
     client, operator = verified_admin()
     url = f"/admin/workspaces/{tenant.pk}/plants/new/"
@@ -85,10 +85,7 @@ def test_adding_a_plant_lands_on_its_page_with_the_next_step() -> None:
         submission.submitted_by,
     ) == (12.5, 10, None, "fixed", 25, 180, operator)
     html = client.get(response["Location"]).content.decode()
-    assert (
-        "Plant Console solar created. Next, set up its provider connection, "
-        "then validate and approve it."
-    ) in html
+    assert ">Plant Console solar created.</p>" in html
     assert f'href="/admin/plants/{region.pk}/details/"' in html
     assert f'href="/admin/workspaces/{tenant.pk}/"' in html
 

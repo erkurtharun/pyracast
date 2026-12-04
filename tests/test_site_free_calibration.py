@@ -1,0 +1,62 @@
+import pytest
+
+from pyracast.connections.models import ProviderAccount
+from pyracast.errors import DomainError, ErrorCode
+from pyracast.plants.activation import ActivationBlocker, activate_calibration, activation_blocker
+from pyracast.plants.models import CalibrationActivation, CalibrationRun, PlantConfiguration
+from pyracast.plants.operations import revise_plant
+from pyracast.plants.parameters import PlantParameters
+from tests.support.domain import NOW
+from tests.support.plant_operations import make_plant, ready_run, request_run
+
+pytestmark = pytest.mark.django_db(transaction=True)
+
+
+def test_an_approved_plant_can_save_details_with_a_disabled_provider_account(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, plant = make_plant(monkeypatch)
+    ProviderAccount.objects.filter(pk=system.account.pk).update(enabled=False)
+
+    updated = revise_plant(
+        system.member,
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        PlantParameters(name=plant.name, dc_capacity_mw=140, export_limit_mw=100),
+    )
+
+    configuration = updated.current_configuration
+    assert configuration is not None
+    assert configuration.revision == 2
+    assert configuration.dc_capacity_mw == 140
+    assert configuration.binding_id == system.binding.pk
+    assert (configuration.latitude, configuration.longitude, configuration.timezone) == (
+        40,
+        29,
+        "Europe/Istanbul",
+    )
+    assert configuration.region_revision == 1
+
+
+def test_calibration_request_and_activation_still_require_an_authorized_provider_account(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, plant = make_plant(monkeypatch)
+    run = ready_run(system, plant)
+    current = PlantConfiguration.objects.get(pk=plant.current_configuration_id)
+    assert activation_blocker(plant, current, run, NOW) is None
+    ProviderAccount.objects.filter(pk=system.account.pk).update(enabled=False)
+    current = PlantConfiguration.objects.get(pk=current.pk)
+
+    with pytest.raises(DomainError) as request_refusal:
+        request_run(system, plant)
+    with pytest.raises(DomainError) as activation_refusal:
+        activate_calibration(system.admin, system.tenant.pk, system.region.pk, plant.pk, run.pk)
+
+    for refusal in (request_refusal, activation_refusal):
+        assert refusal.value.code == ErrorCode.CONFIGURATION_CHANGED
+        assert refusal.value.messages == ["No new forecast data is arriving for this plant."]
+    assert activation_blocker(plant, current, run, NOW) == ActivationBlocker.CONFIGURATION_CHANGED
+    assert CalibrationRun.objects.filter(plant=plant).count() == 1
+    assert not CalibrationActivation.objects.filter(plant=plant).exists()

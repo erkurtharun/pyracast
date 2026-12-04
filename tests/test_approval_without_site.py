@@ -1,0 +1,187 @@
+from datetime import timedelta
+from html import unescape
+from pathlib import Path
+
+import pytest
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
+from django.urls import reverse
+from django.utils import timezone
+
+from pyracast.accounts.models import OutboundMail, OutboundMailKind
+from pyracast.connections.models import ProviderAccount, SiteBinding
+from pyracast.errors import MESSAGES, ConflictError, ErrorCode
+from pyracast.forecasts.models import CollectionJob
+from pyracast.metering.models import EpiasCollectionJob
+from pyracast.method_forecasts.models import MethodSlotJob, SlotStatus
+from pyracast.method_forecasts.runtime import deliver_method_issue
+from pyracast.plants.approval import decide_review
+from pyracast.plants.operations import plant_edit_block, revise_plant
+from pyracast.plants.parameters import PlantParameters
+from pyracast.regions.models import AuditAction, AuditEvent, Region, RegionStatus
+from pyracast.regions.operations import configure_binding, correct_location, submit_region
+from pyracast.regions.review import SETUP_CHANGED
+from tests.support.metering import FixtureClient, connect
+from tests.support.ob4 import (
+    APPROVED_AT,
+    MORNING,
+    SiteFree,
+    approve_without_site,
+    site_free_approval,
+)
+from tests.support.ob4 import site_free as site_free
+
+pytestmark = pytest.mark.django_db(transaction=True)
+
+
+def test_approval_saves_the_submitted_plant_and_sends_one_notice(site_free: SiteFree) -> None:
+    region = site_free.region
+    url = reverse("admin:workspace_plant", args=(region.pk,))
+    approval = site_free_approval(region)
+    with CaptureQueriesContext(connection) as queries:
+        response = site_free.client.post(url, approval, follow=True)
+
+    assert response.redirect_chain == [(url, 302)], response.context["action_form"].errors
+    assert [str(message) for message in response.context["messages"]] == ["Plant approved."]
+    assert Region.objects.values_list(
+        "status", "approved_revision", "approved_at", "approved_binding_id"
+    ).get(pk=region.pk) == (RegionStatus.APPROVED, 1, APPROVED_AT, None)
+    assert site_free.plant.configurations.values_list(
+        "revision", "region_revision", "latitude", "longitude", "timezone", "binding_id"
+    ).get() == (1, 1, 39, 35, "Europe/Istanbul", None)
+    events = AuditEvent.objects.filter(region=region, action=AuditAction.REGION_APPROVED)
+    mail = OutboundMail.objects.filter(kind=OutboundMailKind.PLANT_APPROVED)
+    assert events.get().details == {"binding_id": None}
+    assert list(mail.values_list("recipient", flat=True)) == [site_free.member.email]
+    assert not CollectionJob.objects.exists()
+    assert not any(
+        query["sql"].lstrip().startswith(("INSERT", "UPDATE", "DELETE"))
+        and '"connections_' in query["sql"]
+        for query in queries.captured_queries
+    )
+
+    repeated = site_free.client.post(url, approval, follow=True)
+
+    assert repeated.redirect_chain == [(url, 302)]
+    assert [str(message) for message in repeated.context["messages"]] == [
+        "This plant is already approved."
+    ]
+    assert events.count() == mail.count() == 1
+
+
+def test_a_location_without_a_plant_cannot_be_approved(site_free: SiteFree) -> None:
+    region = submit_region(
+        site_free.member,
+        site_free.tenant.pk,
+        name="Empty location",
+        latitude=40,
+        longitude=35,
+        timezone="Europe/Istanbul",
+    )
+    url = reverse("admin:workspace_plant", args=(region.pk,))
+    page = site_free.client.get(url)
+    assert 'value="approve"' not in page.content.decode()
+
+    response = site_free.client.post(url, site_free_approval(region))
+
+    assert response.status_code == 400
+    assert str(MESSAGES[ErrorCode.PLANT_SUBMISSION_REQUIRED]) in unescape(response.content.decode())
+    region.refresh_from_db()
+    assert region.status == RegionStatus.PENDING
+    assert not AuditEvent.objects.filter(region=region, action=AuditAction.REGION_APPROVED).exists()
+    assert not OutboundMail.objects.filter(kind=OutboundMailKind.PLANT_APPROVED).exists()
+
+
+def test_reapproval_keeps_its_time_until_the_location_changes(
+    site_free: SiteFree, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert approve_without_site(site_free).status_code == 302
+    region = site_free.region
+    decide_review(site_free.operator, region.pk, "suspend", reason="Check the location.")
+    region.refresh_from_db()
+    monkeypatch.setattr(timezone, "now", lambda: APPROVED_AT + timedelta(hours=6))
+
+    assert approve_without_site(site_free).status_code == 302
+    approvals = Region.objects.filter(pk=region.pk).values_list("approved_revision", "approved_at")
+    assert approvals.get() == (1, APPROVED_AT)
+
+    job = MethodSlotJob.objects.create(plant=site_free.plant, slot_at=MORNING, available_at=MORNING)
+    moved_at = MORNING.replace(hour=8, minute=0)
+    monkeypatch.setattr(timezone, "now", lambda: moved_at)
+    correct_location(
+        site_free.operator,
+        region.pk,
+        expected_revision=1,
+        latitude=39.1,
+        longitude=35,
+        timezone=region.timezone,
+        reason="Correct the plant location.",
+    )
+    region.refresh_from_db()
+    assert (region.status, region.revision, region.approved_binding_id, approvals.get()) == (
+        RegionStatus.PENDING,
+        2,
+        None,
+        (None, None),
+    )
+    next_approval = moved_at + timedelta(hours=1)
+    monkeypatch.setattr(timezone, "now", lambda: next_approval)
+    assert approve_without_site(site_free).status_code == 302
+    assert approvals.get() == (2, next_approval)
+    deliver_method_issue(job.pk)
+    job.refresh_from_db()
+    assert (job.status, job.last_error) == (SlotStatus.STALE, "region_changed")
+
+
+def test_a_plant_cannot_gain_its_first_provider_site(site_free: SiteFree) -> None:
+    account = ProviderAccount.objects.create(provider="fixture", external_account_id="existing")
+
+    with pytest.raises(ConflictError) as refusal:
+        configure_binding(
+            site_free.operator,
+            site_free.region.pk,
+            provider_account_id=account.pk,
+            site_id="resource",
+            capacity_kw=1000,
+            capacity_semantics_verified=True,
+        )
+
+    assert (refusal.value.code, str(refusal.value.message)) == (
+        ErrorCode.CONFLICT,
+        str(SETUP_CHANGED),
+    )
+    assert not SiteBinding.objects.filter(region=site_free.region).exists()
+    assert not AuditEvent.objects.filter(
+        region=site_free.region, action=AuditAction.BINDING_CONFIGURED
+    ).exists()
+
+
+def test_the_api_schema_has_no_provider_edit_block() -> None:
+    schema = Path("web/openapi.json").read_text(encoding="utf-8")
+    assert "connection_unavailable" not in schema
+
+
+def test_approved_plant_can_save_technical_details_and_connect_metering(
+    site_free: SiteFree,
+) -> None:
+    response = approve_without_site(site_free)
+    assert response.status_code == 302, response.context["action_form"].errors
+    site_free.region.refresh_from_db()
+    assert plant_edit_block(site_free.region) is None
+
+    plant = revise_plant(
+        site_free.member,
+        site_free.tenant.pk,
+        site_free.region.pk,
+        site_free.plant.pk,
+        PlantParameters(name=site_free.plant.name, dc_capacity_mw=110, export_limit_mw=76),
+    )
+    assert plant.configurations.values_list(
+        "region_revision", "latitude", "longitude", "timezone", "binding_id", "dc_capacity_mw"
+    ).get(revision=2) == (1, 39, 35, "Europe/Istanbul", None, 110)
+
+    metering = FixtureClient()
+    connection = connect(plant, site_free.operator, metering)
+    assert connection.enabled
+    assert metering.calls == 1
+    assert EpiasCollectionJob.objects.filter(connection=connection).count() == 90
