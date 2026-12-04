@@ -21,7 +21,11 @@ from dramatiq.brokers.stub import StubBroker
 from pyracast.background.deadlines import ACTORS
 from pyracast.db import read_snapshot, violated_constraint
 from pyracast.forecasts.models import CollectionJob, DispatcherStatus
-from pyracast.metering.models import EpiasCollectionJob
+from pyracast.metering.models import (
+    EpiasCollectionJob,
+    EpiasJobStatus,
+    OfficialScheduleDiscoveryJob,
+)
 from pyracast.method_forecasts import retrospective_runtime
 from pyracast.method_forecasts.models import RetrospectiveUnit
 from pyracast.method_forecasts.retrospective import due_units, start_retrospective
@@ -29,7 +33,15 @@ from pyracast.method_forecasts.retrospective_throttle import live_priority, upda
 from pyracast.method_forecasts.scheduler import dispatch_method_issues
 from pyracast.orchestration import dispatcher
 from pyracast.orchestration.delivery_health import delivery_health
-from pyracast.orchestration.kinds import KINDS, QUEUES, WORKER_QUEUES, register_actors
+from pyracast.orchestration.kinds import (
+    KINDS,
+    METERING,
+    OFFICIAL_SCHEDULE_DISCOVERY,
+    QUEUES,
+    RETROSPECTIVE_UNIT,
+    WORKER_QUEUES,
+    register_actors,
+)
 from pyracast.plants.models import CalibrationRun, MethodIssue, MountingType, PlantConfiguration
 from pyracast.trash import trash_region
 from pyracast.update_clock import morning_of
@@ -919,17 +931,33 @@ def test_cycle_publishes_newly_due_epias_jobs_before_considering_retrospective_w
     monkeypatch.setattr(dispatcher, "make_broker", lambda: broker)
     heartbeat = tmp_path / "dispatcher-heartbeat"
 
+    assert not live_priority(now)
     call_command("dispatch", heartbeat_file=heartbeat)
 
     assert heartbeat.is_file()
-    sent = queued(broker, "epias")
-    assert sent
-    assert set(sent) == set(EpiasCollectionJob.objects.values_list("pk", flat=True))
+    sent = [Message.decode(payload) for payload in broker.queues[METERING.queue].queue]
+    production_ids = list(
+        EpiasCollectionJob.objects.filter(connection=meter).values_list("pk", flat=True)
+    )
+    assert production_ids
+    discovery = OfficialScheduleDiscoveryJob.objects.get(connection_revision__connection=meter)
+    assert sorted((message.actor_name, int(message.args[0])) for message in sent[:-1]) == [
+        (METERING.actor, job_id) for job_id in sorted(production_ids)
+    ]
+    assert (sent[-1].actor_name, int(sent[-1].args[0])) == (
+        OFFICIAL_SCHEDULE_DISCOVERY.actor,
+        discovery.pk,
+    )
     assert queued(broker, "default") == []
     assert DispatcherStatus.objects.get(phase="retrospective").published == 0
     assert queued(broker, "retrospective") == []
     unit.refresh_from_db()
     assert unit.dispatched_at is None
+
+    EpiasCollectionJob.objects.filter(pk__in=production_ids).update(status=EpiasJobStatus.SUCCEEDED)
+    actor = broker.get_actor(RETROSPECTIVE_UNIT.actor)
+    assert retrospective_runtime.dispatch_retrospective(actor) == 1
+    assert queued(broker, "retrospective") == [unit.pk]
 
 
 def test_live_forecasts_still_publish_while_a_past_day_unit_is_running(
