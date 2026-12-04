@@ -2,7 +2,7 @@
 import { useTranslations } from "next-intl";
 import { useEffect, useId, useRef, useState, type RefObject } from "react";
 import { DisplayError } from "@/lib/api/errors";
-import { fromPlantInput, toPlantInput } from "@/lib/format/time";
+import { fromPlantInput, instant, toPlantInput } from "@/lib/format/time";
 import { useFormat } from "@/lib/format/use-format";
 import { serverTrim } from "@/lib/idempotency";
 import type { components } from "@/lib/schema";
@@ -61,11 +61,7 @@ export function OutageTimeField({
     filledFrom: string | number | null | undefined;
     required?: boolean;
 }) {
-    const [original] = useState(() =>
-        typeof filledFrom === "number"
-            ? new Date(filledFrom).toISOString()
-            : (filledFrom?.replace(/(:\d{2})Z$/, "$1.000Z") ?? ""),
-    );
+    const [original] = useState(() => instant(filledFrom)?.toISOString() ?? "");
     return (
         <>
             <Field

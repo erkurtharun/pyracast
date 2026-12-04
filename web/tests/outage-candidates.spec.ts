@@ -350,7 +350,7 @@ test("confirming an outage keeps the suggested start in the second occurrence of
         }),
     );
     await serveOutages(page, []);
-    const starts = "2026-10-25T01:00:00Z";
+    const starts = "2026-10-25T02:00:00.0+01:00";
     const ends = "2026-10-25T03:00:00Z";
     const row = {
         ...recovered,
