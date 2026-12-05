@@ -159,9 +159,12 @@ def test_upgrade_keeps_the_live_approval_slot_and_each_historical_location(
         "approved_at": before,
     }
     plant = Plant.objects.get(pk=legacy.pk)
-    assert row_values(
-        PlantConfiguration.objects.filter(pk=plant.current_configuration_id), ("region_revision",)
-    ) == {"region_revision": Region.objects.get(pk=region_id).revision}
+    assert (
+        Plant.objects.values_list("current_configuration__region_revision", flat=True).get(
+            pk=plant.pk
+        )
+        == Region.objects.get(pk=region_id).revision
+    )
     for binding in (system.binding, current):
         binding.refresh_from_db()
         assert row_values(
