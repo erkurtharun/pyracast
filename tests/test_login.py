@@ -7,9 +7,8 @@ from pyracast.accounts.models import Membership, Tenant, WorkspaceRole
 pytestmark = pytest.mark.django_db
 
 
-@pytest.mark.parametrize("is_superuser", [False, True])
-def test_tenant_list_includes_only_authenticated_users_memberships(is_superuser: bool) -> None:
-    user = User.objects.create_user(username="member", is_superuser=is_superuser)
+def test_tenant_list_includes_only_authenticated_users_memberships() -> None:
+    user = User.objects.create_user(username="member")
     other = User.objects.create_user(username="other")
     first = Tenant.objects.create(name="First")
     hidden = Tenant.objects.create(name="Hidden")
@@ -46,8 +45,9 @@ def test_tenant_list_includes_only_authenticated_users_memberships(is_superuser:
     }
 
 
-def test_tenant_list_is_empty_without_memberships() -> None:
-    user = User.objects.create_user(username="new-customer")
+@pytest.mark.parametrize("platform", [False, True])
+def test_tenant_list_is_empty_without_memberships(platform: bool) -> None:
+    user = User.objects.create_user(username="outsider", is_staff=platform, is_superuser=platform)
     Tenant.objects.create(name="Hidden")
     client = Client()
     client.force_login(user)

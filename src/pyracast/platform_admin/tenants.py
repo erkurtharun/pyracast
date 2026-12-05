@@ -1,10 +1,12 @@
 from typing import TYPE_CHECKING, Any, ClassVar, cast
 
+from allauth.account.models import EmailAddress
 from django import forms
 from django.contrib import messages
 from django.contrib.admin.models import ADDITION, CHANGE, LogEntry
 from django.contrib.auth.models import User
 from django.contrib.contenttypes.models import ContentType
+from django.core.exceptions import ValidationError
 from django.core.paginator import Paginator
 from django.db import transaction
 from django.db.models import Count, Exists, OuterRef, Q, QuerySet, Subquery
@@ -116,6 +118,14 @@ class WorkspaceNameForm(TenantForm):
         labels: ClassVar = {"name": gettext_lazy("Workspace name")}
 
 
+def _refuse_own_address(actor: User, email: str, field: str) -> None:
+    if email and (
+        email.casefold() == actor.email.casefold()
+        or EmailAddress.objects.filter(user=actor, email__iexact=email, verified=True).exists()
+    ):
+        raise ValidationError({field: _("Enter the email of the person you are inviting.")})
+
+
 class WorkspaceForm(WorkspaceNameForm):
     administrator_email = forms.EmailField(
         max_length=254,
@@ -133,6 +143,7 @@ class WorkspaceForm(WorkspaceNameForm):
     def apply(self, actor: User) -> tuple[Tenant, WorkspaceInvitation | None]:
         require_platform_admin(actor)
         email = self.cleaned_data["administrator_email"]
+        _refuse_own_address(actor, email, "administrator_email")
         with transaction.atomic():
             self.instance.save()
             _log(actor, self.instance, ADDITION, "Created.")
@@ -197,10 +208,12 @@ class InvitationForm(forms.Form):
     )
 
     def apply(self, actor: User, tenant: Tenant) -> WorkspaceInvitation:
+        email: str = self.cleaned_data["email"]
+        _refuse_own_address(actor, email, "email")
         return invite_workspace_member(
             actor,
             tenant.pk,
-            self.cleaned_data["email"],
+            email,
             role=self.cleaned_data["role"] or WorkspaceRole.VIEWER,
             language=self.cleaned_data["language"],
             platform=True,

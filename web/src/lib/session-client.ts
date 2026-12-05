@@ -460,6 +460,7 @@ async function handOff(
                   store.adopt(
                       {
                           user: user.id,
+                          platform: user.is_platform_account,
                           session: session_tag ?? "",
                           language,
                           adoptedAt,

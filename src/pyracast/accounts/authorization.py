@@ -2,6 +2,7 @@ from dataclasses import dataclass
 from typing import cast
 
 from django.contrib.auth.models import AnonymousUser, User
+from django.db.models import Q, QuerySet
 from django.http import HttpRequest
 from django.utils import timezone
 
@@ -48,16 +49,13 @@ def access_of(request: HttpRequest) -> WorkspaceAccess:
 def workspace_access(
     request: HttpRequest, tenant_id: int, *, screen: SupportScreen | None
 ) -> WorkspaceAccess:
-    membership = active_membership(cast(User, request.user).pk, tenant_id)
     if support.VISIT_HEADER not in request.headers:
+        membership = active_membership(cast(User, request.user).pk, tenant_id)
         if membership is None:
             raise ForbiddenError(ErrorCode.MEMBERSHIP_REQUIRED)
         return Member(membership)
     visit = support.named_visit(request, tenant_id)
     if visit is None:
-        raise ForbiddenError(ErrorCode.SUPPORT_ENDED)
-    if membership is not None:
-        support.close(visit, SupportClosing.JOINED, request=request)
         raise ForbiddenError(ErrorCode.SUPPORT_ENDED)
     if visit.ends_at <= timezone.now():
         support.close(visit, SupportClosing.EXPIRED, request=request)
@@ -107,6 +105,10 @@ def is_platform_admin(user: User | AnonymousUser) -> bool:
 
 def requires_admin_mfa(user: User | AnonymousUser) -> bool:
     return bool(user.is_staff or user.is_superuser)
+
+
+def platform_accounts() -> QuerySet[User]:
+    return User.objects.filter(Q(is_staff=True) | Q(is_superuser=True))
 
 
 def has_platform_admin_session(request: HttpRequest) -> bool:

@@ -198,28 +198,36 @@ function MemberWorkspaceShell({
             </a>
             <aside className="sidebar">
                 <Brand surface="dark" />
-                <div className="workspace-label">{t("workspace")}</div>
-                <label className="tenant-select">
-                    <span className="sr-only">{t("workspace")}</span>
-                    <select
-                        value={tenant?.id ?? ""}
-                        onChange={(event) => {
-                            const next = rows.find(
-                                (row) => row.id === Number(event.target.value),
-                            );
-                            if (next) go(switchTarget(screen, next));
-                        }}
-                    >
-                        {!tenant && (
-                            <option value="">{t("noWorkspaces")}</option>
-                        )}
-                        {rows.map((row) => (
-                            <option key={row.id} value={row.id}>
-                                {row.name}
-                            </option>
-                        ))}
-                    </select>
-                </label>
+                {!user.is_platform_account && (
+                    <>
+                        <div className="workspace-label">{t("workspace")}</div>
+                        <label className="tenant-select">
+                            <span className="sr-only">{t("workspace")}</span>
+                            <select
+                                value={tenant?.id ?? ""}
+                                onChange={(event) => {
+                                    const next = rows.find(
+                                        (row) =>
+                                            row.id ===
+                                            Number(event.target.value),
+                                    );
+                                    if (next) go(switchTarget(screen, next));
+                                }}
+                            >
+                                {!tenant && (
+                                    <option value="">
+                                        {t("noWorkspaces")}
+                                    </option>
+                                )}
+                                {rows.map((row) => (
+                                    <option key={row.id} value={row.id}>
+                                        {row.name}
+                                    </option>
+                                ))}
+                            </select>
+                        </label>
+                    </>
+                )}
                 {tenant?.role === "viewer" && (
                     <p className="workspace-label workspace-readonly">
                         {t("readOnly")}

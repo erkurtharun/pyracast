@@ -64,6 +64,7 @@ sequenceDiagram
 - Authentication: `pyracast.api.authentication.SessionAuthentication` (treats inactive users as anonymous) and `RoutePolicy` from `REST_FRAMEWORK` in `src/pyracast/settings.py`. Scope: `TenantsView.get_queryset` filters `user` to `request.user`, so tenant isolation is a database filter. There is no tenant id in the URL; `is_superuser` grants nothing extra.
 - Methods: `route_policy` lists GET for the route and HEAD follows it. A method without a policy, OPTIONS included, answers 405 `method_not_allowed` before the view runs. An authenticated POST, PUT, PATCH or DELETE without a CSRF token fails earlier with 403 `csrf_failed`.
 - Frontend gating is cosmetic and derived from the polled `role`: sidebar entries, the pending count, and `WorkspaceAccess` (`screen === "account" || canManage`), which `useCanManageWorkspace` consumers such as `ActionForm` read to hide or disable write controls. The Members and Recycle bin pages replace themselves with the overview for a viewer (`AdminOnly`). Real checks are the route policy and the per-tenant operations (`tenant_membership`).
+- A platform account's workspace list is empty. The shell hides the workspace selector using `is_platform_account` and offers "Pyracast console" when the session reports `can_admin`.
 
 ## Failure paths
 
@@ -72,7 +73,7 @@ sequenceDiagram
 | Anonymous, expired, idle-expired or inactive session | 401 `not_authenticated` with `WWW-Authenticate: Session`; the client reads `/api/session/` at once and the shell gives way to sign-in with an expiry notice |
 | Another request of the same session holds the lock over 5 s | 429 `session_busy`, `Retry-After: 1`, from the middleware before the view; the client waits and retries once, then shows the notice until the next successful poll |
 | The request carries the tag of another session | 409 `session_changed` from `SessionTagCheck` before the view; the client repeats it once only if a session read shows the same session |
-| User has no membership | 200 with `count` 0; empty state, selector shows "No workspaces", no inbox entry |
+| User has no membership | 200 with `count` 0 and no inbox entry. A customer sees the empty state and "No workspaces" in the selector |
 | First load fails | Error notice with a Retry button, no rows |
 | A later poll fails, or a page repeats or leaves `/api/` | Request error or `Errors.invalidPage`; previous rows kept with a refresh-failed notice |
 | Address names a workspace the user lacks (removed, never joined) | "This workspace is not available to your account"; no fallback to another workspace. A role change applies on the next poll or refetch |

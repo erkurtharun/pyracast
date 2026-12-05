@@ -58,11 +58,7 @@ def current_visit(request: HttpRequest) -> SupportVisit | None:
     visit = session_visit(request)
     if visit is None or visit.ends_at <= timezone.now():
         return None
-    return (
-        None
-        if authorization.active_membership(cast(User, request.user).pk, visit.tenant_id)
-        else visit
-    )
+    return visit
 
 
 def named_visit(request: HttpRequest, tenant_id: int | None = None) -> SupportVisit | None:
@@ -104,7 +100,7 @@ def close(
 
 
 @transaction.atomic
-def open_visit(request: HttpRequest, tenant_id: int, reason: str) -> SupportVisit | None:
+def open_visit(request: HttpRequest, tenant_id: int, reason: str) -> SupportVisit:
     actor = User.objects.select_for_update().filter(pk=cast(User, request.user).pk).first()
     if actor is None or not authorization.is_platform_admin(actor):
         raise PermissionDenied
@@ -113,8 +109,6 @@ def open_visit(request: HttpRequest, tenant_id: int, reason: str) -> SupportVisi
     tenant = Tenant.objects.filter(pk=tenant_id).first()
     if tenant is None:
         raise Http404
-    if authorization.active_membership(actor.pk, tenant_id) is not None:
-        return None
     tag = cast(str, session_tag.session_tag(request))
     digest = _tag_digest(tag)
     previous = SupportVisit.objects.filter(user=actor, closed_at__isnull=True).first()
@@ -160,9 +154,6 @@ def record_read(request: HttpRequest) -> bool:
     now = timezone.now()
     if open_visit.ends_at <= now:
         close(open_visit, SupportClosing.EXPIRED, request=request)
-        return False
-    if authorization.active_membership(actor.pk, visit.tenant_id) is not None:
-        close(open_visit, SupportClosing.JOINED, request=request)
         return False
     if revoked:
         close(open_visit, SupportClosing.REVOKED, request=request)

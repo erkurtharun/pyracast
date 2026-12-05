@@ -405,6 +405,7 @@
         "cancelFailed": "Davet geri çekilemedi",
         "cancelled": "Davet geri çekildi.",
         "acceptFailed": "Davet kabul edilemedi",
+        "platformAccountCannotJoin": "Platform yöneticisi hesapları bir çalışma alanına katılamaz.",
         "sentOn": "Gönderildi: {date}",
         "expiresOn": "Son geçerlilik zamanı: {date}",
         "expiredOn": "Süresi doldu: {date}",

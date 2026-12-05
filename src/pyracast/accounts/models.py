@@ -94,7 +94,6 @@ class SupportClosing(models.TextChoices):
     REPLACED = "replaced", gettext_lazy("Replaced")
     SIGNED_OUT = "signed_out", gettext_lazy("Signed out")
     REVOKED = "revoked", gettext_lazy("Rights lost")
-    JOINED = "joined", gettext_lazy("Became a member")
 
 
 class SupportScreen(models.TextChoices):

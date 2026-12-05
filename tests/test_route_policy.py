@@ -566,7 +566,10 @@ def test_support_visit_routes_are_read_only_and_bound_to_their_document(
     )
     assert call(client, support_headers(client, current)) == ended
 
-    Membership.objects.create(user=visit.user, tenant=system.tenant, role=WorkspaceRole.VIEWER)
     if method != "HEAD":
+        viewer = User.objects.create_user(username="viewer")
+        Membership.objects.create(user=viewer, tenant=system.tenant, role=WorkspaceRole.VIEWER)
+        member_client = Client()
+        member_client.force_login(viewer)
         access = POLICIES[route][method][0]
-        assert call(client, {}) == REFUSALS[access].get("viewer", ANSWERS[route][method])
+        assert call(member_client, {}) == REFUSALS[access].get("viewer", ANSWERS[route][method])

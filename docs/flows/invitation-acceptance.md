@@ -37,6 +37,8 @@ sequenceDiagram
     Op->>DB: "lock tenant, then lock the invitation row and re-read it"
     alt "unknown, closed, expired or another account's"
         V-->>UI: "400 invitation_unavailable"
+    else "pending invitation, actor with either platform flag"
+        V-->>UI: "400 platform_account_cannot_join"
     else "inactive user or no verified address equal to invited email"
         V-->>UI: "403 invitation_email_unverified"
     else "valid"
@@ -61,7 +63,7 @@ sequenceDiagram
 ## Authorization
 
 - View: `SessionAuthentication` (CSRF enforced) and `RoutePolicy`: the accept route needs any signed-in user, the preview route is public. No role check: the token is the capability.
-- Operation: the invitation must be pending (`state_at`); the actor must be active and own a verified `EmailAddress` matching the invitation, not merely `User.email`. An administrator invitation is refused once the workspace has an administrator.
+- Operation: for a pending invitation (`state_at`), the actor must have neither platform flag, be active and own a verified `EmailAddress` matching the invitation. The platform flags are read under the account lock before the role and address checks. An administrator invitation is refused once the workspace has an administrator.
 - Signup: `pending_invitation` requires the submitted email to equal the invitation email; the later accept re-checks ownership through a verified address (only Gmail or Google Workspace provider addresses arrive verified).
 - Database: `membership_tenant_user_uniq`, `membership_tenant_administrator_uniq`, `workspaceinvitation_accepted_by_chk` and `workspaceinvitation_revoked_at_chk` (an accepted invitation is never revoked).
 
@@ -73,6 +75,7 @@ sequenceDiagram
 | Missing or wrong CSRF token | 403 `csrf_failed` |
 | Unknown field, missing or over-long token | 400 `invalid_request` |
 | Unknown token, expired, cancelled, superseded, closed by member removal or administrator change, accepted by another account, administrator invitation while an administrator exists | 400 `invitation_unavailable` (identical for all) |
+| Pending invitation and actor has either platform flag | 400 `platform_account_cannot_join` and the invitation remains pending. The signed-in platform account's ready preview shows the refusal with "Use another account" and Cancel |
 | Actor inactive or without a verified address equal to the invited one (including a different signed-in account) | 403 `invitation_email_unverified`; "Use another account" signs out with `keepInvitation` and ends in a fresh document at `/app/invitation/` with the token; accepting and "Use another account" disable each other while pending, and an acceptance answered after a sign-out began navigates nowhere |
 | Tenant or invitation lock not obtained within 5 s; same-session request still running | 503 `busy` / 429 `session_busy`, `Retry-After: 1` |
 | More than 30 acceptances an hour, or 60 previews an hour | 429 `throttled` |
@@ -89,7 +92,7 @@ sequenceDiagram
 - Role: the invitation's. A user who is already a member keeps the existing membership and role for a viewer invitation and the invitation is still consumed. An administrator invitation raises the account to `admin` and writes a `WorkspaceAdminChange`.
 - Signup and acceptance are separate: an invited signup creates only a user, so an invitation that closes between them leaves an account without any workspace.
 - No code path of this flow deletes invitations. A closed invitation is deleted 90 days after it closed, and by account erasure (see `member-invitation`); its token is then unknown.
-- Security log: acceptance writes `invitation_accepted` (and `workspace_admin_reassigned` for an administrator invitation). A refusal of a known invitation writes `invitation_denied` with the reason, at most once a minute per actor, invitation and reason; an unknown token writes none.
+- Security log: acceptance writes `invitation_accepted` (and `workspace_admin_reassigned` for an administrator invitation). A refusal of a known invitation writes `invitation_denied` with the reason, at most once a minute per actor, invitation and reason. A platform account refused a pending invitation records `platform_account`. An unknown token writes none.
 - The token lives in a URL fragment so it is not sent to the server; the query form is not read.
 - The preview names the inviter only while that account is an active member, and shows an accepted invitation only to the account that accepted it, so it does not reveal whether an address has an account.
 
@@ -97,4 +100,5 @@ sequenceDiagram
 
 - `tests/test_invitation_acceptance.py` (retry, other accounts, existing member keeps role, concurrent accepts), `tests/test_workspaces.py` (verified matching address, single use, invited signup then accept), `tests/test_invitation_preview.py`, `tests/test_workspace_admin_invitations.py`, `tests/test_invitation_limits.py`, `tests/test_workspace_member_removal.py`, `tests/test_workspace_http_failures.py` (anonymous, unknown, over-long and other-address accepts through the shared error contract).
 - `web/tests/workspace-invitations.spec.ts`, `web/tests/workspace-roles.spec.ts`, `web/tests/app-routes.spec.ts` (all mocked API).
+- `tests/test_platform_account_doors.py` and `web/tests/session-sign-out.spec.ts` cover the refusal and available actions for a platform account.
 - Gaps: no real-backend Playwright run (`web/integration/` has no invitation spec); no test for signup with a different email or an expired token over HTTP, or for a CSRF-less accept.

@@ -45,8 +45,9 @@ sequenceDiagram
 Entry requires the console's one-hour authenticator proof before it looks up a workspace. When
 the five-minute confirmation is due, the workspace form checks and saves the code under the account's
 locks. The visit opens in its own transaction. Reopening the same visit returns to its original deadline.
-An active membership uses its own role. A visit requires both headers, the original session,
-current platform authority and a matching workspace. Every route starts closed to a visit.
+A visit requires both headers, the original session, current platform authority and a matching
+workspace. Every route starts closed to a visit. Without the visit header, tenant access requires
+an active membership.
 
 ## Failure paths
 
@@ -55,8 +56,10 @@ current platform authority and a matching workspace. Every route starts closed t
 - Closed routes answer `permission_denied`. Expired or mismatched visits answer `support_ended`.
   Before returning a read, the API locks the account and visit and checks the live authority.
 - A GET whose read record cannot be saved answers 500. Refused requests and HEAD write no read row.
-- Leave is idempotent. Replacement, sign-out, loss of authority, joining the workspace and expiry
-  end access. An expired visit records its deadline as the closing time.
+- Leave is idempotent. Replacement, sign-out, loss of authority and expiry end access. An expired
+  visit records its deadline as the closing time. A former operator who later joins can use their
+  member role without the visit header. The old visit header returns `support_ended` and closes a
+  still-live visit as `revoked`.
 
 ## Rules and invariants
 

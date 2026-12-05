@@ -112,6 +112,7 @@ const ERROR_CODES: Record<ErrorCode, true> = {
     incident_ends_in_future: true,
     incident_capacity_exceeded: true,
     invitation_unavailable: true,
+    platform_account_cannot_join: true,
     invitation_member_exists: true,
     workspace_admin_not_removable: true,
     member_unavailable: true,
