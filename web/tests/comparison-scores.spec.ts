@@ -5,6 +5,9 @@ import {
     plantPath,
 } from "./support/forecast-series";
 import { expect, test } from "./support/test";
+import type { Locator } from "@playwright/test";
+
+test.use({ hasTouch: true });
 
 const comparison = `${plantPath}/production/?view=comparison`;
 const labels = {
@@ -15,6 +18,12 @@ const labels = {
         daily: "Daily comparison",
         back: "Back to days",
         waiting: "Production values not in yet",
+        export: "Download Excel",
+        missing: "Days not compared (1)",
+        previous: "Previous day",
+        next: "Next day",
+        provisional: "Provisional",
+        partial: "Includes provisional production values.",
     },
     tr: {
         hourly: "Ortalama saatlik hata",
@@ -23,6 +32,12 @@ const labels = {
         daily: "Günlük karşılaştırma",
         back: "Günlere dön",
         waiting: "Üretim değerleri henüz gelmedi",
+        export: "Excel indir",
+        missing: "Karşılaştırılamayan günler (1)",
+        previous: "Önceki gün",
+        next: "Sonraki gün",
+        provisional: "Geçici",
+        partial: "Geçici üretim değerleri içerir.",
     },
 } as const;
 
@@ -48,13 +63,41 @@ for (const language of ["en", "tr"] as const) {
             page.getByRole("heading", { name: copy.day, exact: true }),
         ).toBeVisible();
         await expect(page.getByText(copy.hours, { exact: true })).toBeVisible();
+        await expect(page.getByText(copy.partial, { exact: true })).toHaveCount(
+            1,
+        );
+        await expect(page.locator(".comparison-day-heading")).not.toContainText(
+            copy.provisional,
+        );
     });
 
     test(`opens a loaded day and returns to its row in ${language}`, async ({
         page,
     }) => {
         await page.setViewportSize({ width: 320, height: 740 });
-        const requests = await mockHourlyComparison(page, language, "admin");
+        const requests = await mockHourlyComparison(
+            page,
+            language,
+            "admin",
+            () => {
+                const data = hourlyComparison();
+                const oldest = data.days[0]!;
+                return {
+                    ...data,
+                    matched_days: 2,
+                    days: [
+                        {
+                            ...oldest,
+                            status: "missing",
+                            reason: "forecast_not_available",
+                            predicted_energy_mwh: null,
+                            error_mwh: null,
+                        },
+                        ...data.days.slice(1),
+                    ],
+                };
+            },
+        );
         await page.goto(`${comparison}&start=2026-11-09&end=${methodDate}`);
         await expect(
             page.getByRole("heading", { name: copy.daily, exact: true }),
@@ -70,6 +113,16 @@ for (const language of ["en", "tr"] as const) {
         await page.getByRole("button", { name: copy.back }).click();
         await expect(button).toBeFocused();
         expect(requests).toHaveLength(count);
+        const previous = page.getByRole("button", { name: copy.previous });
+        const next = page.getByRole("button", { name: copy.next });
+        const back = page.getByRole("button", { name: copy.back });
+        const heading = page.locator(".comparison-day-heading h3");
+        const rows = page.locator(".comparison-list-table tbody button");
+        const excel = page.getByRole("button", { name: copy.export });
+        const provisional = rows
+            .first()
+            .getByText(copy.provisional, { exact: true });
+        const history = await page.evaluate(() => window.history.length);
         for (const width of [320, 390]) {
             await page.setViewportSize({ width, height: 740 });
             for (const font of [null, "Arial, Liberation Sans, sans-serif"]) {
@@ -91,12 +144,101 @@ for (const language of ["en", "tr"] as const) {
                         ),
                     ).toBe(0);
                 }
+                expect(
+                    await provisional.evaluate((element) => {
+                        const style = getComputedStyle(element);
+                        const line = parseFloat(style.lineHeight);
+                        return Math.abs(
+                            element.getBoundingClientRect().height - line,
+                        );
+                    }),
+                ).toBeLessThan(1);
+                const controls = [
+                    excel,
+                    page.getByText(copy.missing, { exact: true }),
+                    ...(await rows.all()),
+                    previous,
+                    next,
+                    back,
+                    page.getByText(copy.hours, { exact: true }),
+                ];
+                await page.locator(".comparison-time select").focus();
+                let last: { x: number; y: number } | undefined;
+                for (const control of controls) {
+                    await page.keyboard.press("Tab");
+                    await expect(control).toBeFocused();
+                    expect(
+                        await control.evaluate((element) =>
+                            element.matches(":focus-visible"),
+                        ),
+                    ).toBe(true);
+                    if (
+                        await control.evaluate((element) =>
+                            element.matches(".comparison-date-button"),
+                        )
+                    ) {
+                        await expect(control).toHaveCSS("outline-width", "0px");
+                        expect(
+                            await control.evaluate(
+                                (element) =>
+                                    getComputedStyle(element, "::after")
+                                        .outlineWidth,
+                            ),
+                        ).toBe("2px");
+                    }
+                    const box = await control.evaluate((element) => {
+                        const { x, y } = element.getBoundingClientRect();
+                        return { x: x + window.scrollX, y: y + window.scrollY };
+                    });
+                    if (last)
+                        expect(
+                            box.y > last.y - 8 &&
+                                (box.y > last.y + 8 || box.x > last.x),
+                        ).toBe(true);
+                    last = box;
+                }
+                await rows.first().tap();
+                await expect(page).toHaveURL(/day=2026-11-11/);
+                await expect(heading).toBeFocused();
+                await expect(
+                    page
+                        .locator(".comparison-day-heading")
+                        .getByText(copy.provisional, { exact: true }),
+                ).toBeVisible();
+                await previous.click();
+                await expect(page).toHaveURL(/day=2026-11-10/);
+                await expect(previous).toBeFocused();
+                await expect(button).toHaveAttribute("aria-current", "true");
+                expect(await page.evaluate(() => window.history.length)).toBe(
+                    history,
+                );
+                expect(requests).toHaveLength(count);
                 if (style)
                     await style.evaluate((element) =>
                         element.parentNode?.removeChild(element),
                     );
             }
         }
+        await page.setViewportSize({ width: 1280, height: 844 });
+        await expect(back).toBeHidden();
+    });
+
+    test(`a row tap and an arrow bring the heading to the top in ${language}`, async ({
+        page,
+    }) => {
+        await page.setViewportSize({ width: 390, height: 740 });
+        await mockHourlyComparison(page, language, "viewer");
+        await page.goto(`${comparison}&start=2026-11-09&end=${methodDate}`);
+        const heading = page.locator(".comparison-day-heading h3");
+        const rows = page.locator(".comparison-list-table tbody button");
+        await rows.nth(1).tap();
+        await expect(page).toHaveURL(/day=2026-11-10/);
+        await expect(heading).toBeFocused();
+        await expectNearTop(heading);
+        await page.getByRole("button", { name: copy.previous }).click();
+        await expect(page).toHaveURL(/day=2026-11-09/);
+        await expect(heading).toBeFocused();
+        await expectNearTop(heading);
     });
 
     test(`shows one notice when production is pending in ${language}`, async ({
@@ -128,13 +270,19 @@ for (const language of ["en", "tr"] as const) {
                 ],
             };
         });
-        await page.goto(`${comparison}&start=${methodDate}&end=${methodDate}`);
+        await page.goto(comparison);
         await expect(page.getByText(copy.waiting, { exact: true })).toHaveCount(
             1,
         );
         await expect(
             page.getByRole("heading", { name: copy.day, exact: true }),
         ).toHaveCount(0);
+        const dates = page.locator(".comparison-result-bar");
+        await expect(dates).toHaveAttribute("role", "status");
+        await expect(dates).toHaveText(
+            language === "tr" ? "11 Kasım 2026" : "11 Nov 2026",
+        );
+        expect((await dates.boundingBox())!.width).toBeGreaterThan(1);
     });
     test(`pending production rows keep their reason when opened in ${language}`, async ({
         page,
@@ -143,9 +291,14 @@ for (const language of ["en", "tr"] as const) {
         let allWaiting = false;
         await mockHourlyComparison(page, language, "viewer", () => {
             const data = hourlyComparison();
+            const hour = data.days.at(-1)!.hours[0]!;
             return {
                 ...data,
                 matched_days: allWaiting ? 0 : 1,
+                plan_comparison: {
+                    availability: "available",
+                    mode: "automatic",
+                },
                 days: data.days.map((day, index) =>
                     index === 1 && !allWaiting
                         ? day
@@ -158,6 +311,24 @@ for (const language of ["en", "tr"] as const) {
                               measured_energy_mwh: null,
                               error_mwh: null,
                               hours: [],
+                              plan_comparison:
+                                  index === 2
+                                      ? {
+                                            measurement_basis_matches: true,
+                                            forecast_slot_at: null,
+                                            planned_energy_mwh: 8,
+                                            matched_hours: 0,
+                                            hours: [
+                                                {
+                                                    start: hour.start,
+                                                    end: hour.end,
+                                                    planned_energy_mwh: 2,
+                                                    forecast_energy_mwh: null,
+                                                    actual_energy_mwh: null,
+                                                },
+                                            ],
+                                        }
+                                      : null,
                               reason:
                                   index === 2 || allWaiting
                                       ? "production_not_in_yet"
@@ -178,6 +349,9 @@ for (const language of ["en", "tr"] as const) {
         await expect(
             page.locator(".comparison-day .comparison-score"),
         ).toHaveCount(0);
+        await expect(page.locator(".comparison-day > p")).toHaveText([
+            copy.waiting,
+        ]);
         await page
             .getByText(
                 language === "tr"
@@ -192,9 +366,24 @@ for (const language of ["en", "tr"] as const) {
                     : /^Production values are missing or not usable:/,
             ),
         ).toBeVisible();
-        expect(
-            await page.evaluate(() => document.documentElement.scrollWidth),
-        ).toBe(320);
+        for (const font of ["", "Arial, Liberation Sans, sans-serif"]) {
+            if (font)
+                await page.addStyleTag({
+                    content: `* { font-family: ${font} !important; }`,
+                });
+            expect(
+                await page.evaluate(() => document.documentElement.scrollWidth),
+            ).toBe(320);
+            for (const region of await page
+                .locator(".comparison-results .table-scroll")
+                .all()) {
+                expect(
+                    await region.evaluate(
+                        (element) => element.scrollWidth - element.clientWidth,
+                    ),
+                ).toBe(0);
+            }
+        }
         allWaiting = true;
         await page.reload();
         await expect(page.getByText(copy.waiting, { exact: true })).toHaveCount(
@@ -204,4 +393,94 @@ for (const language of ["en", "tr"] as const) {
             page.locator(".comparison-list-table,.comparison-day"),
         ).toHaveCount(0);
     });
+
+    test(`range dates remain an announcement after applying custom dates in ${language}`, async ({
+        page,
+    }) => {
+        await mockHourlyComparison(page, language, "viewer");
+        await page.goto(`${comparison}&start=2026-11-05&end=${methodDate}`);
+        const dates = page.locator(".comparison-result-bar");
+        await expect(dates).toHaveAttribute("role", "status");
+        expect((await dates.boundingBox())!.width).toBeGreaterThan(1);
+        await page.goto(`${comparison}&start=2026-11-09&end=${methodDate}`);
+        await expect(dates).toHaveAttribute("role", "status");
+        await expect(dates).toHaveText(
+            language === "tr"
+                ? "9 Kasım 2026 – 11 Kasım 2026"
+                : "9 Nov 2026 – 11 Nov 2026",
+        );
+        expect((await dates.boundingBox())!.width).toBe(1);
+    });
+
+    test(`a refreshed range clamps an old page to the remaining days in ${language}`, async ({
+        page,
+    }) => {
+        const first = "2026-10-12";
+        let firstDayMissing = false;
+        await mockHourlyComparison(page, language, "viewer", () => {
+            const data = hourlyComparison();
+            const latest = data.days.at(-1)!;
+            const days = Array.from({ length: 31 }, (_, index) => ({
+                ...latest,
+                date: new Date(Date.UTC(2026, 9, 12 + index))
+                    .toISOString()
+                    .slice(0, 10),
+            }));
+            return {
+                ...data,
+                start_date: first,
+                requested_days: 31,
+                days: firstDayMissing
+                    ? [
+                          {
+                              ...days[0]!,
+                              status: "missing",
+                              measured_energy_mwh: null,
+                              predicted_energy_mwh: null,
+                              reason: "incomplete_or_invalid_day",
+                              matched_hours: 0,
+                              hours: [],
+                          },
+                          ...days.slice(1),
+                      ]
+                    : days,
+            };
+        });
+        await page.clock.install({ time: new Date("2026-11-12T12:00:00Z") });
+        await page.goto(`${comparison}&start=${first}&end=${methodDate}`);
+        const list = page.locator(".comparison-list-table tbody tr");
+        await page
+            .getByRole("button", {
+                name: language === "tr" ? "Sonraki sayfa" : "Next page",
+            })
+            .click();
+        await expect(list).toHaveCount(1);
+        firstDayMissing = true;
+        await page.clock.runFor(5_000);
+        const refreshed = page.waitForResponse((response) =>
+            response.url().includes("/performance/"),
+        );
+        await page.evaluate(() =>
+            document.dispatchEvent(
+                new Event("visibilitychange", { bubbles: true }),
+            ),
+        );
+        await refreshed;
+        await expect(list).toHaveCount(30);
+    });
+}
+
+async function expectNearTop(heading: Locator) {
+    await expect
+        .poll(() =>
+            heading.evaluate((element) => {
+                return element.getBoundingClientRect().top / window.innerHeight;
+            }),
+        )
+        .toBeLessThanOrEqual(0.1);
+    expect(
+        await heading.evaluate(
+            (element) => element.getBoundingClientRect().top,
+        ),
+    ).toBeGreaterThanOrEqual(0);
 }

@@ -23,7 +23,7 @@ function intervalKey({ start, end }: Pick<Hour, "start" | "end">) {
     return `${Date.parse(start)}/${Date.parse(end)}`;
 }
 
-function comparisonHours(day: ComparisonDayData, hasPlan: boolean) {
+function comparisonHours(day: ComparisonDayData) {
     const hours = new Map<string, Hour>(
         day.hours.map((hour) => [
             intervalKey(hour),
@@ -37,7 +37,7 @@ function comparisonHours(day: ComparisonDayData, hasPlan: boolean) {
             },
         ]),
     );
-    for (const plan of hasPlan ? (day.plan_comparison?.hours ?? []) : []) {
+    for (const plan of day.plan_comparison?.hours ?? []) {
         const key = intervalKey(plan);
         const hour = hours.get(key);
         hours.set(key, {
@@ -58,17 +58,16 @@ function comparisonHours(day: ComparisonDayData, hasPlan: boolean) {
 
 export function HourlyComparison({
     day,
-    hasPlan,
     timezone,
 }: {
     day: ComparisonDayData;
-    hasPlan: boolean;
     timezone: string;
 }) {
     const t = useTranslations("ForecastPerformance");
     const interval = useTranslations("ForecastIntervals");
     const format = useFormat();
-    const hours = comparisonHours(day, hasPlan);
+    const hasPlan = day.plan_comparison != null;
+    const hours = comparisonHours(day);
     const clock = format.intervals(
         timezone,
         hours.map(({ start, end }) => [start, end]),

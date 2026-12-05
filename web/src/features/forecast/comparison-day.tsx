@@ -35,7 +35,7 @@ export function ComparisonDay({
     day: ComparisonDayData;
     hasPlan: boolean;
     timezone: string;
-    provisional: boolean;
+    provisional?: boolean;
     productionNotice?: string;
     heading?: Ref<HTMLHeadingElement>;
     navigation?: DayNavigation;
@@ -49,10 +49,7 @@ export function ComparisonDay({
     const plan = day.plan_comparison;
     const showHours =
         day.hours.length > 0 ||
-        (hasPlan &&
-            !!plan?.hours.length &&
-            (day.predicted_energy_mwh != null ||
-                plan.planned_energy_mwh == null));
+        plan?.hours.some((hour) => hour.planned_energy_mwh != null);
     return (
         <section className="comparison-day">
             <div className="comparison-day-heading">
@@ -106,7 +103,8 @@ export function ComparisonDay({
                 )}
             </div>
             {productionNotice && <p className="fine">{productionNotice}</p>}
-            {plan?.measurement_basis_matches &&
+            {showScores &&
+                plan?.measurement_basis_matches &&
                 (slot || day.predicted_energy_mwh != null) &&
                 !headToHead(day) && (
                     <p className="fine">{t("not_compared_with_plan")}</p>
@@ -121,11 +119,7 @@ export function ComparisonDay({
             )}
             {showHours &&
                 (showScores || day.reason !== "production_not_in_yet") && (
-                    <HourlyComparison
-                        day={day}
-                        hasPlan={hasPlan}
-                        timezone={timezone}
-                    />
+                    <HourlyComparison day={day} timezone={timezone} />
                 )}
         </section>
     );

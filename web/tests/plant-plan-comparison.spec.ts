@@ -69,6 +69,28 @@ const scoredDay = {
     hours,
     plan_comparison: plan,
 };
+const dayWithoutForecast = {
+    ...scoredDay,
+    status: "missing" as const,
+    reason: "forecast_not_available" as const,
+    forecast_slot_at: null,
+    predicted_energy_mwh: null,
+    error_mwh: null,
+    matched_hours: 0,
+    hourly_mae_mwh: null,
+    hours: [],
+    plan_comparison: {
+        ...plan,
+        forecast_slot_at: null,
+        forecast_hourly_mae_mwh: null,
+        plan_hourly_mae_mwh: null,
+        matched_hours: 0,
+        hours: plan.hours.map((hour) => ({
+            ...hour,
+            forecast_energy_mwh: null,
+        })),
+    },
+};
 const summary = {
     mode: "automatic",
     source: "epias_first_kgup",
@@ -261,14 +283,16 @@ for (const language of ["en", "tr"] as const) {
         await expect(
             page.locator(".comparison-list tbody tr").first().locator("td"),
         ).toHaveText(
-            tr ? ["Plan 0,61", "Plan 91,33"] : ["Plan 0.61", "Plan 91.33"],
+            tr
+                ? ["Plan 0,61 farkla", "Plan 91,33 farkla"]
+                : ["Plan by 0.61", "Plan by 91.33"],
         );
         await expect(
             page.locator(".comparison-list tbody tr").nth(1).locator("td"),
         ).toHaveText(
             tr
-                ? ["Pyracast 3,71", "Pyracast 41,88"]
-                : ["Pyracast 3.71", "Pyracast 41.88"],
+                ? ["Pyracast 3,71 farkla", "Pyracast 41,88 farkla"]
+                : ["Pyracast by 3.71", "Pyracast by 41.88"],
         );
         await checkWidths(page);
         hourlyOnly = true;
@@ -319,33 +343,40 @@ for (const language of ["en", "tr"] as const) {
             ],
         };
         let tie = false;
-        await mockHourlyComparison(page, language, "viewer", () => ({
-            ...hourlyComparison(),
-            start_date: date,
-            end_date: date,
-            requested_days: 1,
-            plan_comparison: summary,
-            days: tie
-                ? [
-                      {
-                          ...scoredDay,
-                          measured_energy_mwh: 0.2,
-                          predicted_energy_mwh: 0.3,
-                          error_mwh: 0.1,
-                          matched_hours: 1,
-                          hourly_mae_mwh: 0.1,
-                          hours: [tiedHour],
-                          plan_comparison: tiedPlan,
-                      },
-                  ]
-                : [
-                      {
-                          ...scoredDay,
-                          predicted_energy_mwh: 167.75,
-                          error_mwh: -1,
-                      },
-                  ],
-        }));
+        const previous = "2026-12-02";
+        await mockHourlyComparison(page, language, "viewer", (query) => {
+            const range = query.get("start_date") === previous;
+            const current = tie
+                ? {
+                      ...scoredDay,
+                      measured_energy_mwh: 0.2,
+                      predicted_energy_mwh: 0.3,
+                      error_mwh: 0.1,
+                      matched_hours: 1,
+                      hourly_mae_mwh: 0.1,
+                      hours: [tiedHour],
+                      plan_comparison: tiedPlan,
+                  }
+                : { ...scoredDay, predicted_energy_mwh: 167.75, error_mwh: -1 };
+            return {
+                ...hourlyComparison(),
+                start_date: range ? previous : date,
+                end_date: date,
+                requested_days: range ? 2 : 1,
+                plan_comparison: summary,
+                days: range
+                    ? [
+                          {
+                              ...scoredDay,
+                              date: previous,
+                              hours: [],
+                              plan_comparison: null,
+                          },
+                          current,
+                      ]
+                    : [current],
+            };
+        });
         await page.clock.setFixedTime(new Date("2026-12-04T12:00:00Z"));
         await page.goto(`${comparison}&start=${date}&end=${date}`);
         await expect(
@@ -373,6 +404,272 @@ for (const language of ["en", "tr"] as const) {
             ),
         ).toHaveCount(2);
         await expect(page.locator(".comparison-results strong")).toHaveCount(0);
+        await page.goto(`${comparison}&start=${previous}&end=${date}`);
+        await expect(
+            page.locator(".comparison-list tbody tr").first().locator("td"),
+        ).toHaveText(tr ? ["Eşit", "Eşit"] : ["Equal", "Equal"]);
+    });
+
+    test(`a complete plan has hourly values even without a forecast in ${language}`, async ({
+        page,
+    }) => {
+        const first = "2026-12-02";
+        const planOnly = {
+            ...dayWithoutForecast,
+            date: first,
+            reason: "incomplete_or_invalid_day" as const,
+            measured_energy_mwh: null,
+            provisional_production: "none" as const,
+            plan_comparison: {
+                ...dayWithoutForecast.plan_comparison,
+                planned_energy_mwh: null,
+                plan_error_mwh: null,
+                planned_hours: 1,
+                hours: [
+                    {
+                        ...dayWithoutForecast.plan_comparison.hours[0]!,
+                        start: `${first}T12:00:00+03:00`,
+                        end: `${first}T13:00:00+03:00`,
+                        actual_energy_mwh: null,
+                        provisional_production: false,
+                    },
+                ],
+            },
+        };
+        await mockHourlyComparison(page, language, "viewer", (query) => ({
+            ...hourlyComparison(),
+            start_date: query.get("start_date") ?? date,
+            end_date: date,
+            plan_comparison: {
+                ...summary,
+                compared_hour_days: 0,
+                compared_plan_days: 0,
+            },
+            days:
+                query.get("start_date") === first
+                    ? [planOnly, dayWithoutForecast]
+                    : [dayWithoutForecast],
+        }));
+        await page.clock.setFixedTime(new Date("2026-12-04T12:00:00Z"));
+        await page.goto(comparison);
+        const opened = page.locator(".comparison-day");
+        await expect(
+            page.getByText(
+                tr ? "Karşılaştırılacak tahmin yok" : "No forecast to compare",
+                { exact: true },
+            ),
+        ).toHaveCount(1);
+        await expect(
+            opened.getByRole("heading", {
+                name: tr ? "Ortalama saatlik hata" : "Average hourly error",
+            }),
+        ).toHaveCount(0);
+        const hourly = opened.locator(".comparison-hours");
+        await expect(hourly.getByRole("columnheader").last()).toHaveText(
+            tr ? "Santral planı" : "Plant plan",
+        );
+        await expect(
+            hourly.locator("tbody tr").first().locator("td").nth(1),
+        ).toContainText("—");
+        await expect(
+            hourly.locator("tbody tr").first().locator("td").last(),
+        ).toContainText(tr ? "0,27" : "0.27");
+        await expect(
+            hourly
+                .locator("tbody tr")
+                .first()
+                .locator(".comparison-hour-difference"),
+        ).toHaveText(tr ? "Gerçekleşenden fark +0,27" : "From actual +0.27");
+        await page.goto(`${comparison}&start=${first}&end=${date}`);
+        await page
+            .locator(".comparison-list tbody tr")
+            .last()
+            .getByRole("button")
+            .click();
+        await expect(hourly.locator("tbody tr")).toHaveCount(1);
+        await expect(hourly.locator("tbody td").last()).toHaveText(
+            tr ? "0,27" : "0.27",
+        );
+    });
+
+    test(`the opened day leaves a shared reason in the range notice in ${language}`, async ({
+        page,
+    }) => {
+        const first = "2026-12-02";
+        await mockHourlyComparison(page, language, "viewer", () => ({
+            ...hourlyComparison(),
+            start_date: first,
+            end_date: date,
+            requested_days: 2,
+            plan_comparison: {
+                ...summary,
+                compared_hour_days: 0,
+                compared_plan_days: 0,
+            },
+            days: [{ ...dayWithoutForecast, date: first }, dayWithoutForecast],
+        }));
+        await page.clock.setFixedTime(new Date("2026-12-04T12:00:00Z"));
+        await page.goto(`${comparison}&start=${first}&end=${date}`);
+        const reason = tr
+            ? "Karşılaştırılacak tahmin yok"
+            : "No forecast to compare";
+        await expect(page.locator(".comparison-results > .notice")).toHaveText(
+            reason,
+        );
+        await expect(page.locator(".comparison-day")).not.toContainText(reason);
+    });
+
+    test(`a partly planned range shows the plan only on its own days in ${language}`, async ({
+        page,
+    }) => {
+        const dates = ["2026-11-30", "2026-12-01", "2026-12-02", date];
+        await mockHourlyComparison(page, language, "viewer", () => ({
+            ...hourlyComparison(),
+            start_date: dates[0]!,
+            end_date: date,
+            requested_days: 4,
+            plan_comparison: {
+                ...summary,
+                compared_hour_days: 2,
+                compared_plan_days: 2,
+            },
+            days: dates.map((day, index) => ({
+                ...scoredDay,
+                date: day,
+                hours: hours.map((hour) => ({
+                    ...hour,
+                    start: hour.start.replace(date, day),
+                    end: hour.end.replace(date, day),
+                })),
+                plan_comparison:
+                    index % 2
+                        ? {
+                              ...plan,
+                              hours: plan.hours.map((hour) => ({
+                                  ...hour,
+                                  start: hour.start.replace(date, day),
+                                  end: hour.end.replace(date, day),
+                              })),
+                          }
+                        : null,
+            })),
+        }));
+        await page.clock.setFixedTime(new Date("2026-12-04T12:00:00Z"));
+        await page.goto(`${comparison}&start=${dates[0]}&end=${date}`);
+        const hourly = page.locator(".comparison-hours");
+        await expect(hourly.getByRole("columnheader")).toHaveCount(4);
+        await page
+            .locator(".comparison-list tbody tr")
+            .nth(1)
+            .getByRole("button")
+            .click();
+        await expect(hourly.getByRole("columnheader")).toHaveCount(3);
+        await expect(
+            hourly.locator("tbody tr").first().locator("td").first(),
+        ).toHaveText(tr ? "0,00" : "0.00");
+        await expect(
+            hourly
+                .locator("tbody tr")
+                .first()
+                .locator(".comparison-hour-difference"),
+        ).toHaveText(tr ? "Gerçekleşenden fark +0,05" : "From actual +0.05");
+    });
+
+    test(`whole-day pairs have their own range score in ${language}`, async ({
+        page,
+    }) => {
+        const first = "2026-12-02";
+        await mockHourlyComparison(page, language, "viewer", () => ({
+            ...hourlyComparison(),
+            start_date: first,
+            end_date: date,
+            requested_days: 2,
+            plan_comparison: {
+                ...summary,
+                compared_hour_days: 0,
+                compared_plan_days: 1,
+                matched_hours: 0,
+                forecast_hourly_mae_mwh: null,
+                plan_hourly_mae_mwh: null,
+            },
+            days: [
+                { ...scoredDay, date: first, hours: [], plan_comparison: null },
+                {
+                    ...scoredDay,
+                    hours: [],
+                    matched_hours: 0,
+                    hourly_mae_mwh: null,
+                    plan_comparison: {
+                        ...plan,
+                        hours: [],
+                        matched_hours: 0,
+                        forecast_hourly_mae_mwh: null,
+                        plan_hourly_mae_mwh: null,
+                    },
+                },
+            ],
+        }));
+        await page.clock.setFixedTime(new Date("2026-12-04T12:00:00Z"));
+        await page.goto(`${comparison}&start=${first}&end=${date}`);
+        const scores = page.locator(
+            ".comparison-results > .comparison-score-grid",
+        );
+        await expect(scores.getByRole("heading")).toHaveText([
+            tr ? "Ortalama günlük hata" : "Average daily error",
+        ]);
+        await expect(scores.locator("dd")).toHaveText(
+            tr
+                ? ["34,07 MWh daha yakın", "49,77 MWh"]
+                : ["34.07 MWh closer", "49.77 MWh"],
+        );
+    });
+
+    test(`half a percent less hourly error displays as one percent in ${language}`, async ({
+        page,
+    }) => {
+        const first = "2026-12-02";
+        await mockHourlyComparison(page, language, "viewer", () => ({
+            ...hourlyComparison(),
+            start_date: first,
+            end_date: date,
+            requested_days: 2,
+            plan_comparison: {
+                ...summary,
+                forecast_hourly_mae_mwh: 57.71,
+                plan_hourly_mae_mwh: 58,
+            },
+            days: [
+                { ...scoredDay, date: first, hours: [], plan_comparison: null },
+                scoredDay,
+            ],
+        }));
+        await page.clock.setFixedTime(new Date("2026-12-04T12:00:00Z"));
+        await page.goto(`${comparison}&start=${first}&end=${date}`);
+        await expect(
+            page.getByText(tr ? "(%1 daha az hata)" : "(1% less error)"),
+        ).toBeVisible();
+    });
+
+    test(`a single day with no plant plan names that day in ${language}`, async ({
+        page,
+    }) => {
+        await mockHourlyComparison(page, language, "viewer", () => ({
+            ...hourlyComparison(),
+            start_date: date,
+            end_date: date,
+            plan_comparison: { ...summary, availability: "missing_plan" },
+            days: [{ ...scoredDay, plan_comparison: null }],
+        }));
+        await page.clock.setFixedTime(new Date("2026-12-04T12:00:00Z"));
+        await page.goto(comparison);
+        await expect(
+            page.getByText(
+                tr
+                    ? "Bu gün için santral planı (KGÜP) bulunamadı."
+                    : "No plant plan (KGÜP) is available for this day.",
+                { exact: true },
+            ),
+        ).toBeVisible();
     });
 
     for (const basis of ["unconfirmed", "after cutoff"] as const) {

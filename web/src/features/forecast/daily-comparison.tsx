@@ -17,11 +17,20 @@ import {
 
 const PAGE_SIZE = 30;
 
+function revealHeading(heading: HTMLHeadingElement | null, focus: boolean) {
+    if (focus) heading?.focus({ preventScroll: true });
+    heading?.parentElement?.scrollIntoView({
+        behavior: "instant",
+        block: "start",
+    });
+}
+
 export function DailyComparison({
     data,
     hasPlan,
     caption,
     mixedProvisional,
+    showDayReason,
     selectedDay,
     onChooseDay,
 }: {
@@ -29,6 +38,7 @@ export function DailyComparison({
     hasPlan: boolean;
     caption: string;
     mixedProvisional: boolean;
+    showDayReason: boolean;
     selectedDay?: string;
     onChooseDay: (day: string) => void;
 }) {
@@ -37,6 +47,7 @@ export function DailyComparison({
     const reason = useComparisonReason();
     const tableId = useId();
     const heading = useRef<HTMLHeadingElement>(null);
+    const reveal = useRef<{ day: string; focus: boolean }>(null);
     const rowButton = useRef<HTMLButtonElement>(null);
     const [override, setOverride] = useState<{ day: string; page: number }>();
     const [rowFocus, setRowFocus] = useState(false);
@@ -48,13 +59,21 @@ export function DailyComparison({
         days[0];
     const selectedIndex = selected ? days.indexOf(selected) : 0;
     const selectedPage = Math.floor(selectedIndex / PAGE_SIZE);
+    const pageCount = Math.ceil(days.length / PAGE_SIZE);
     const page =
         override && selected?.date === override.day
-            ? override.page
+            ? Math.min(override.page, pageCount - 1)
             : selectedPage;
     const offset = page * PAGE_SIZE;
     const end = Math.min(offset + PAGE_SIZE, days.length);
-    const pageCount = Math.ceil(days.length / PAGE_SIZE);
+    const date = selected?.date;
+    useLayoutEffect(() => {
+        const request = reveal.current;
+        if (request && request.day === date) {
+            reveal.current = null;
+            revealHeading(heading.current, request.focus);
+        }
+    }, [date]);
     useLayoutEffect(() => {
         if (rowFocus && rowButton.current) {
             rowButton.current.focus();
@@ -79,8 +98,9 @@ export function DailyComparison({
     function choose(day: string, focusHeading = true) {
         setOverride(undefined);
         setRowFocus(false);
+        if (day === date) revealHeading(heading.current, focusHeading);
+        else reveal.current = { day, focus: focusHeading };
         onChooseDay(day);
-        if (focusHeading) heading.current?.focus();
     }
     function showPage(page: number) {
         if (!selected || page < 0 || page >= pageCount) return;
@@ -121,8 +141,8 @@ export function DailyComparison({
             : format.signed(day.error_mwh, 2);
         const waiting =
             day.reason === "production_not_in_yet" ? reason(day.reason) : null;
-        if (waiting && hourly === MISSING && daily === MISSING)
-            return <td colSpan={2}>{waiting}</td>;
+        if (day.reason && hourly === MISSING && daily === MISSING)
+            return <td colSpan={2}>{reason(day.reason)}</td>;
         return (
             <>
                 <td>{hourly === MISSING && waiting ? waiting : hourly}</td>
@@ -247,7 +267,7 @@ export function DailyComparison({
                     step,
                     back: backToDays,
                 }}
-                showReason
+                showReason={showDayReason}
             />
         </div>
     );

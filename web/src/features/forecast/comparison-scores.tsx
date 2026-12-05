@@ -7,6 +7,7 @@ import {
     closer,
     headToHead,
     hourlyScores,
+    hundredths,
     type Closer,
     type ComparisonDayData,
     type Performance,
@@ -48,12 +49,12 @@ function Verdict({
         margin:
             result.kind === "equal" ? "" : format.rounded(result.margin, unit),
     };
-    if (share !== undefined && share >= 0.005) {
+    if (share !== undefined && share >= 1) {
         return (
             <p>
                 {t("hourly_verdict_share", {
                     ...values,
-                    share: format.percent(share, 0),
+                    share: format.percent(share / 100, 0),
                 })}
             </p>
         );
@@ -91,7 +92,10 @@ function ScoreBlock({
     const outcome = closer(forecast, plan);
     const share =
         showShare && plan != null && outcome && outcome.kind !== "equal"
-            ? outcome.margin / Math.max(plan, forecast)
+            ? Math.round(
+                  (hundredths(outcome.margin) * 100) /
+                      hundredths(Math.max(plan, forecast)),
+              )
             : undefined;
     return (
         <section className="comparison-score">
@@ -134,46 +138,56 @@ function ScoreBlock({
 export function RangeScores({ data }: { data: Performance }) {
     const t = useTranslations("ForecastPerformance");
     const plan = data.plan_comparison;
-    const paired = (plan?.compared_hour_days ?? 0) > 0;
-    const hours = paired ? plan.matched_hours : data.matched_hours;
-    const days = paired
-        ? plan.compared_hour_days
+    const hourly = plan && plan.compared_hour_days > 0 ? plan : null;
+    const daily = plan && plan.compared_plan_days > 0 ? plan : null;
+    const hours = hourly?.matched_hours ?? data.matched_hours;
+    const days = hourly
+        ? hourly.compared_hour_days
         : data.days.filter((day) => day.matched_hours > 0).length;
-    const hasCounts =
-        paired &&
-        plan.forecast_closer_days + plan.plan_closer_days + plan.equal_days > 0;
+    const counts =
+        hourly &&
+        hourly.forecast_closer_days +
+            hourly.plan_closer_days +
+            hourly.equal_days >
+            0
+            ? t("closer_days", {
+                  forecast: hourly.forecast_closer_days,
+                  plan: hourly.plan_closer_days,
+                  equal: hourly.equal_days,
+              })
+            : undefined;
     return (
         <div className="comparison-score-grid">
-            <ScoreBlock
-                heading="h3"
-                measure="hourly"
-                forecast={
-                    paired ? plan.forecast_hourly_mae_mwh : data.hourly_mae_mwh
-                }
-                plan={paired ? plan.plan_hourly_mae_mwh : null}
-                coverage={t("compared_hours_days", { hours, days })}
-                counts={
-                    hasCounts
-                        ? t("closer_days", {
-                              forecast: plan.forecast_closer_days,
-                              plan: plan.plan_closer_days,
-                              equal: plan.equal_days,
-                          })
-                        : undefined
-                }
-                showShare
-            />
-            <ScoreBlock
-                heading="h3"
-                measure="daily"
-                forecast={
-                    paired ? plan.forecast_daily_mae_mwh : data.daily_mae_mwh
-                }
-                plan={paired ? plan.plan_daily_mae_mwh : null}
-                coverage={t("compared_days", {
-                    count: paired ? plan.compared_plan_days : data.matched_days,
-                })}
-            />
+            {(hourly || !daily) && (
+                <ScoreBlock
+                    heading="h3"
+                    measure="hourly"
+                    forecast={
+                        hourly
+                            ? hourly.forecast_hourly_mae_mwh
+                            : data.hourly_mae_mwh
+                    }
+                    plan={hourly?.plan_hourly_mae_mwh ?? null}
+                    coverage={t("compared_hours_days", { hours, days })}
+                    counts={counts}
+                    showShare
+                />
+            )}
+            {(daily || !hourly) && (
+                <ScoreBlock
+                    heading="h3"
+                    measure="daily"
+                    forecast={
+                        daily
+                            ? daily.forecast_daily_mae_mwh
+                            : data.daily_mae_mwh
+                    }
+                    plan={daily?.plan_daily_mae_mwh ?? null}
+                    coverage={t("compared_days", {
+                        count: daily?.compared_plan_days ?? data.matched_days,
+                    })}
+                />
+            )}
         </div>
     );
 }

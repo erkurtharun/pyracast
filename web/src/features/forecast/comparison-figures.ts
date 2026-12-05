@@ -11,19 +11,22 @@ export function closer(
     plan: number | null,
 ): Closer | null {
     if (forecast == null || plan == null) return null;
-    const first = Math.abs(forecast);
-    const second = Math.abs(plan);
-    if (first === second) return { kind: "equal" };
+    const gap = difference(Math.abs(forecast), Math.abs(plan));
+    if (gap === 0) return { kind: "equal" };
     return {
-        kind: first < second ? "forecast" : "plan",
-        margin: difference(Math.max(first, second), Math.min(first, second)),
+        kind: gap < 0 ? "forecast" : "plan",
+        margin: Math.abs(gap),
     };
+}
+
+export function hundredths(value: number) {
+    return Math.round(value * 100);
 }
 
 function difference(value: number, actual: number) {
     if (Math.max(Math.abs(value), Math.abs(actual)) >= 1e13)
         return value - actual;
-    return (Math.round(value * 100) - Math.round(actual * 100)) / 100;
+    return (hundredths(value) - hundredths(actual)) / 100;
 }
 
 export function fromActual(value: number | null, actual: number | null) {

@@ -217,8 +217,8 @@ function ComparisonResults({
     const pendingOnly =
         soleReason &&
         days.every((day) => day.reason === "production_not_in_yet");
-    if (pendingOnly) return <Notice>{soleReason}</Notice>;
     const canOpen =
+        !pendingOnly &&
         days.some(hasComparisonValues) &&
         (!soleReason ||
             hasPlan ||
@@ -236,16 +236,18 @@ function ComparisonResults({
           });
     return (
         <div className="comparison-results">
-            {!single && (
+            {(!single || !canOpen) && (
                 <p className="fine comparison-result-bar" role="status">
                     {dates}
                 </p>
             )}
-            {(!single || !canOpen) && productionNotice && (
+            {!pendingOnly && (!single || !canOpen) && productionNotice && (
                 <p className="fine">{productionNotice}</p>
             )}
-            {availability === "missing_plan" && (
-                <p className="fine">{t("official_plan_missing")}</p>
+            {!pendingOnly && availability === "missing_plan" && (
+                <p className="fine">
+                    {t("official_plan_missing", { count: days.length })}
+                </p>
             )}
             {!single && !soleReason && <RangeScores data={data} />}
             {soleReason ? (
@@ -278,7 +280,6 @@ function ComparisonResults({
                         day={single}
                         hasPlan={hasPlan}
                         timezone={timezone}
-                        provisional={mixedProvisional}
                         productionNotice={productionNotice}
                         showReason={!soleReason}
                     />
@@ -288,6 +289,7 @@ function ComparisonResults({
                         hasPlan={hasPlan}
                         caption={dates}
                         mixedProvisional={mixedProvisional}
+                        showDayReason={!soleReason}
                         selectedDay={selectedDay}
                         onChooseDay={onChooseDay}
                     />

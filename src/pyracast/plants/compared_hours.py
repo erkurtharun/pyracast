@@ -28,18 +28,23 @@ _HUNDREDTH = Decimal("0.01")
 
 
 @overload
-def rounded_mwh(value: float) -> float: ...
+def rounded_mwh(value: float | Decimal) -> float: ...
 
 
 @overload
 def rounded_mwh(value: None) -> None: ...
 
 
-def rounded_mwh(value: float | None) -> float | None:
+def rounded_mwh(value: float | Decimal | None) -> float | None:
     # Comparison shows, scores and exports energy rounded to the same hundredth.
-    if value is None or abs(value) >= 1e15:
-        return value
-    return float(Decimal(repr(value)).quantize(_HUNDREDTH, rounding=ROUND_HALF_UP))
+    if value is None:
+        return None
+    if not isinstance(value, Decimal):
+        if abs(value) >= 1e15:
+            return value
+        value = Decimal(repr(value))
+    rounded = value.quantize(_HUNDREDTH, rounding=ROUND_HALF_UP)
+    return float(rounded) if rounded else 0.0
 
 
 def energy_difference(value: float | None, actual: float | None) -> float | None:
@@ -88,6 +93,22 @@ def _forecast(value: object) -> float | None:
     return None
 
 
+def hourly_forecast_values(
+    intervals: Sequence[Mapping[str, Any]],
+) -> dict[tuple[datetime, datetime], float | None]:
+    hours = []
+    for interval in intervals:
+        start = datetime.fromisoformat(interval["start"]).astimezone(UTC)
+        end = datetime.fromisoformat(interval["end"]).astimezone(UTC)
+        if end - start == timedelta(hours=1):
+            hours.append((start, end, _forecast(interval.get("energy_mwh"))))
+    hours.sort(key=lambda hour: hour[0])
+    for (_, previous_end, _), (start, _, _) in pairwise(hours):
+        if start < previous_end:
+            raise ValueError("Compared hourly intervals overlap.")
+    return {(start, end): value for start, end, value in hours}
+
+
 def compared_hours(
     intervals: Sequence[Mapping[str, Any]],
     production: NativeProductionDay,
@@ -105,20 +126,10 @@ def compared_hours(
         for slot in production.slots
     )
     hours = []
-    for interval in intervals:
-        start = datetime.fromisoformat(interval["start"]).astimezone(UTC)
-        end = datetime.fromisoformat(interval["end"]).astimezone(UTC)
-        if end - start == timedelta(hours=1) and (
-            not daylight_only or any(begin < end and finish > start for begin, finish in windows)
-        ):
+    for (start, end), forecast in hourly_forecast_values(intervals).items():
+        if not daylight_only or any(begin < end and finish > start for begin, finish in windows):
             actual, provisional = _actual(slots, start, end)
-            hours.append(
-                ComparedHour(start, end, actual, _forecast(interval.get("energy_mwh")), provisional)
-            )
-    hours.sort(key=lambda hour: hour.start)
-    for previous, current in pairwise(hours):
-        if current.start < previous.end:
-            raise ValueError("Compared hourly intervals overlap.")
+            hours.append(ComparedHour(start, end, actual, forecast, provisional))
     return tuple(hours)
 
 

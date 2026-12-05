@@ -290,6 +290,12 @@ def test_automatic_kgup_scores_the_closest_forecast_published_by_the_cutoff(
     assert parse_datetime(day["issue"]["issued_at"]) == expected.issued_at
     assert day["issue"] == read.forecast(-1)["issue"]
 
+    live, live_day = _comparison(read)
+    assert parse_datetime(live_day["plan_comparison"]["forecast_slot_at"]) == cutoff - HOUR
+    assert live["forecast_hourly_mae_mwh"] == 10
+    assert live["compared_plan_days"] == 0
+    assert (live["forecast_daily_mae_mwh"], live["plan_daily_mae_mwh"]) == (None, None)
+
 
 def test_automatic_kgup_keeps_daylight_rows_and_the_complete_official_day(
     series_reads: SeriesReads,
@@ -717,6 +723,9 @@ def test_historical_mode_uses_only_retrospective_reference_before_company_decisi
     assert historical["historical_assumed_days"] == int(assumed)
     assert historical["live_forecast_days"] == 0
     assert historical["matched_hours"] == 24
+    assert historical["forecast_hourly_mae_mwh"] == 3
+    assert historical["compared_plan_days"] == 0
+    assert (historical["forecast_daily_mae_mwh"], historical["plan_daily_mae_mwh"]) == (None, None)
     assert historical["financial_scenario"]["reason"] == "missing_costs"
     assert historical_day["predicted_energy_mwh"] == live_day["predicted_energy_mwh"]
     report = historical_day["plan_comparison"]

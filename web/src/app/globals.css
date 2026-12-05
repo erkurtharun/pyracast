@@ -1036,6 +1036,7 @@ fieldset {
     flex-wrap: wrap;
     align-items: center;
     gap: var(--space-1) var(--space-3);
+    scroll-margin-top: var(--space-5);
 }
 .comparison-day-heading > .fine {
     flex-basis: 100%;
@@ -1045,8 +1046,9 @@ fieldset {
 .comparison-score :is(h3, h4) {
     margin: 0;
 }
-.comparison-day-heading h3 {
-    scroll-margin-top: var(--space-5);
+.comparison-daily-layout > .comparison-day {
+    align-content: start;
+    min-height: 100svh;
 }
 .comparison-day-nav {
     display: flex;
@@ -1084,6 +1086,9 @@ fieldset {
 .comparison-list-table tr {
     position: relative;
 }
+.comparison-list-table tr:has(.comparison-date-button[aria-current]) {
+    background: var(--neutral-49-a);
+}
 .comparison-date-button {
     min-height: 44px;
     padding-inline: var(--space-3) var(--space-1);
@@ -1099,6 +1104,9 @@ fieldset {
     inset: 0;
     content: "";
 }
+.comparison-date-button .fine {
+    overflow-wrap: normal;
+}
 .comparison-date-button[aria-current] {
     font-weight: 700;
 }
@@ -1110,6 +1118,9 @@ fieldset {
     border-left: 0.35rem solid currentColor;
     transform: translateY(-50%);
     content: "";
+}
+.comparison-date-button:focus-visible {
+    outline: 0;
 }
 .comparison-date-button:focus-visible::after {
     outline: 2px solid currentColor;
@@ -1662,8 +1673,8 @@ details details {
 }
 .sr-only,
 .comparison-period[data-applied-custom]
-    + .comparison-result-bar
-    .comparison-result-dates {
+    ~ .comparison-results
+    > .comparison-result-bar {
     position: absolute;
     width: 1px;
     height: 1px;
@@ -2533,11 +2544,7 @@ details details {
     width: 100%;
 }
 .account-disclosure > summary::before {
-    top: 50%;
-    border-block: 0.25rem solid transparent;
-    border-left: 0.35rem solid currentColor;
-    transform: translateY(-50%);
-    content: "";
+    content: "›";
     flex-shrink: 0;
     font-size: 22px;
     line-height: 1;

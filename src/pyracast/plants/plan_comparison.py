@@ -3,7 +3,6 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
-from math import fsum, isfinite
 from typing import TYPE_CHECKING, Literal, TypedDict, get_args
 
 from pyracast.epias import TIMEZONE as _MARKET_ZONE
@@ -12,6 +11,7 @@ from pyracast.irradiance import local_day_bounds
 from pyracast.plants.compared_hours import (
     compared_hours,
     energy_difference,
+    hourly_forecast_values,
     rounded_mean,
     rounded_mwh,
 )
@@ -190,7 +190,7 @@ class _PlanHour:
         return {
             "start": self.start,
             "end": self.end,
-            "planned_energy_mwh": rounded_mwh(float(self.planned)),
+            "planned_energy_mwh": rounded_mwh(self.planned),
             "forecast_energy_mwh": rounded_mwh(self.forecast),
             "actual_energy_mwh": rounded_mwh(self.actual),
             "provisional_production": self.provisional,
@@ -206,23 +206,14 @@ def _forecast_by_interval(issue: MethodIssue | None) -> dict[tuple[datetime, dat
         return {}
     try:
         figure = comparison_figure(issue, context="plan_comparison")
-        figures = {}
-        seen = set()
-        for interval in figure.intervals:
-            key = (
-                datetime.fromisoformat(interval["start"]).astimezone(UTC),
-                datetime.fromisoformat(interval["end"]).astimezone(UTC),
-            )
-            if key in seen:
-                raise ValueError("A forecast hour occurs more than once.")
-            seen.add(key)
-            value = interval.get("energy_mwh")
-            if value is not None and value >= 0 and isfinite(value):
-                figures[key] = float(value)
+        return {
+            interval: value
+            for interval, value in hourly_forecast_values(figure.intervals).items()
+            if value is not None and value >= 0
+        }
     except CALCULATION_FAULTS as error:
         log_fault("plant", issue.plant_id, issue.target_date, "plan_comparison", error)
         return {}
-    return figures
 
 
 def _hours(
@@ -251,13 +242,6 @@ def _hours(
     )
 
 
-def _sum(values: Iterable[float]) -> float | None:
-    try:
-        return fsum(values)
-    except OverflowError:
-        return None
-
-
 def _day_report(
     plan: _Plan,
     issue: MethodIssue | None,
@@ -274,7 +258,9 @@ def _day_report(
         moment == start + index * HOUR for index, moment in enumerate(plan_starts)
     )
     total = (
-        rounded_mwh(_sum(float(amount.energy_mwh) for amount in plan.amounts)) if complete else None
+        rounded_mwh(sum((amount.energy_mwh for amount in plan.amounts), Decimal(0)))
+        if complete
+        else None
     )
     actual = (
         rounded_mwh(production.total_mwh) if production.complete and plan.basis_matches else None
@@ -323,16 +309,20 @@ def head_to_head_summary(
     forecast_errors: list[float] = []
     plan_errors: list[float] = []
     for error, plan in days:
-        if plan is None or plan["matched_hours"] == 0:
+        if (
+            plan is None
+            or not plan["measurement_basis_matches"]
+            or plan["forecast_slot_at"] is None
+        ):
             continue
-        compared_hour_days += 1
+        compared_hour_days += plan["matched_hours"] > 0
         forecast_mae = plan["forecast_hourly_mae_mwh"]
         plan_mae = plan["plan_hourly_mae_mwh"]
         if (
             forecast_mae is not None
             and plan_mae is not None
             and plan["planned_energy_mwh"] is not None
-            and plan["matched_hours"] == plan["planned_hours"]
+            and plan["matched_hours"] == plan["planned_hours"] > 0
         ):
             forecast_closer_days += forecast_mae < plan_mae
             plan_closer_days += plan_mae < forecast_mae

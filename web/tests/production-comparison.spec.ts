@@ -582,8 +582,7 @@ test("a one-year custom period paginates the daily table without hiding forecast
     const forecastOnly = table.getByRole("row", { name: /^29 Feb 2024/ });
     await expect(forecastOnly.locator("th,td")).toHaveText([
         "29 Feb 2024",
-        "—",
-        "—",
+        "Production values are missing or not usable",
     ]);
     await expect(forecastOnly.getByRole("button")).toHaveAttribute(
         "aria-current",
@@ -591,7 +590,7 @@ test("a one-year custom period paginates the daily table without hiding forecast
     );
     await expect(
         table.getByRole("row", { name: /^1 Mar 2024/ }).locator("th,td"),
-    ).toHaveText(["1 Mar 2024", "—", "—"]);
+    ).toHaveText(["1 Mar 2024", "No forecast to compare"]);
     await expect(page.locator(".comparison-day-heading")).toContainText(
         "28 Feb 2024, 09:00",
     );

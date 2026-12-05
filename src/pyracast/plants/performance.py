@@ -172,7 +172,11 @@ def production_comparison(
     ]
     summary: PlanComparisonSummary = {
         **plan_summary,
-        **head_to_head_summary((day["error_mwh"], day["plan_comparison"]) for day in days),
+        # Only Automatic compares the plan with the forecast selected for the day.
+        **head_to_head_summary(
+            (day["error_mwh"] if plan_mode == "automatic" else None, day["plan_comparison"])
+            for day in days
+        ),
     }
     return {
         "plant_id": plant.pk,
