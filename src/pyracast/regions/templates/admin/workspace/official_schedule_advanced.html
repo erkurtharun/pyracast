@@ -108,7 +108,7 @@
       </div>
     {% endif %}
     <ul>
-      {% for mapping in mappings %}
+      {% for mapping, periods in mappings %}
         <li>
           {{ mapping.starts_on|date:"j M Y" }}
           {% if mapping.ends_before %}— {% blocktranslate with end=mapping.ends_before|date:"j M Y" %}before {{ end }}{% endblocktranslate %}{% endif %}
@@ -124,8 +124,8 @@
           </ul>
           {% if mapping.measurement_basis %}<p>{{ mapping.get_measurement_basis_display }}</p>{% endif %}
           {% if mapping.connection_revision_id and not mapping.revoked_at %}
-            {% for confirmation in mapping.basis_confirmations.all %}
-              <p>{{ confirmation.starts_on|date:"j M Y" }} · {{ confirmation.get_measurement_basis_display }}</p>
+            {% for period, last in periods %}
+              <p>{% if last %}{{ period.first|date:"j M Y" }} – {{ last|date:"j M Y" }} · {{ period.basis.label }}{% else %}{% blocktranslate with first=period.first|date:"j M Y" basis=period.basis.label %}From {{ first }} · {{ basis }}{% endblocktranslate %}{% endif %}</p>
             {% endfor %}
             {% with mapping_id=mapping.pk|stringformat:"d" %}
             <details{% if basis_form.mapping.value == mapping_id %} open{% endif %}>
@@ -134,7 +134,8 @@
                 {% csrf_token %}
                 <input type="hidden" name="action" value="confirm_basis">
                 <input type="hidden" name="mapping" value="{{ mapping.pk|unlocalize }}">
-                <label>{% translate "First effective date" %} <input type="date" name="starts_on" min="{{ mapping.starts_on|date:'Y-m-d' }}"{% if basis_form.mapping.value == mapping_id %} value="{{ basis_form.starts_on.value|default_if_none:'' }}"{% endif %} required></label>
+                <label>{% translate "First effective date" %} <input type="date" name="starts_on" aria-describedby="basis-help-{{ mapping_id }}" min="{{ mapping.starts_on|date:'Y-m-d' }}"{% if basis_form.mapping.value == mapping_id %} value="{{ basis_form.starts_on.value|default_if_none:'' }}"{% endif %} required></label>
+                <p class="row-meta" id="basis-help-{{ mapping_id }}">{{ basis_form.starts_on.help_text }}</p>
                 {% if basis_form.mapping.value == mapping_id %}{{ basis_form.starts_on.errors }}{% endif %}
                 <label>{% translate "Verified measurement basis" %}
                   <select name="basis" required>
@@ -182,6 +183,54 @@
       </div>
     </dl>
   </section>
+  {% if collection.history_available or backfill_form.errors %}
+    <section class="panel panel--narrow" aria-labelledby="history-range-title">
+      <h2 id="history-range-title">{% translate "Past plans" %}</h2>
+      {% if collection.history_available %}
+        <form method="post" class="form">
+        {% csrf_token %}
+      {% endif %}
+        {% if backfill_form.errors %}
+          <div class="notice notice--error" role="alert" tabindex="-1" data-error-summary>
+            {% include "admin/workspace/form_errors.html" with form=backfill_form hide_field_links=hide_backfill_field_links %}
+          </div>
+        {% endif %}
+      {% if collection.history_available %}
+        <input type="hidden" name="action" value="backfill">
+        <div class="field-grid">
+          {% include "admin/workspace/field.html" with field=backfill_form.first %}
+          {% include "admin/workspace/field.html" with field=backfill_form.last %}
+        </div>
+        <p class="row-meta" id="history-limit">{% translate "Choose up to 366 days through today." %}</p>
+        <div class="form-actions"><button class="btn btn--primary" type="submit" aria-describedby="history-limit">{% translate "Fetch missing days" %}</button></div>
+        </form>
+      {% endif %}
+    </section>
+  {% endif %}
+  {% if progress %}
+    <section class="panel panel--narrow" aria-labelledby="history-result">
+      <h2 id="history-result" tabindex="-1" autofocus>{% translate "Collection progress" %}</h2>
+      <p class="row-meta">{{ backfill_form.cleaned_data.first|date:"j M Y" }}{% if backfill_form.cleaned_data.first != backfill_form.cleaned_data.last %} – {{ backfill_form.cleaned_data.last|date:"j M Y" }}{% endif %}</p>
+      <div role="status">
+        <dl class="facts">
+          <div><dt>{% translate "Archived days" %}</dt><dd>{{ progress.archived }} / {{ progress.requested }}</dd></div>
+          {% if progress.queued %}<div><dt>{% translate "Queued or running" %}</dt><dd>{{ progress.queued }}</dd></div>{% endif %}
+          {% if progress.unavailable %}<div><dt>{% translate "Unpublished or incomplete" %}</dt><dd>{{ progress.unavailable }}</dd></div>{% endif %}
+          {% if progress.failed %}<div><dt>{% translate "Failed" %}</dt><dd>{{ progress.failed }}</dd></div>{% endif %}
+          {% if progress.unconfigured %}<div><dt>{% translate "Without a verified mapping" %}</dt><dd>{{ progress.unconfigured }}</dd></div>{% endif %}
+        </dl>
+      </div>
+      {% if progress.queued %}
+        <p class="row-meta">{% translate "Collection continues in the background." %}</p>
+        <form class="form-actions" method="get" action="{{ history_url }}">
+          <input type="hidden" name="advanced" value="1">
+          <input type="hidden" name="first" value="{{ backfill_form.cleaned_data.first|date:'Y-m-d' }}">
+          <input type="hidden" name="last" value="{{ backfill_form.cleaned_data.last|date:'Y-m-d' }}">
+          <button class="btn btn--quiet" type="submit">{% translate "Refresh progress" %}</button>
+        </form>
+      {% endif %}
+    </section>
+  {% endif %}
   {% if schedules.latest_archive or recheck_form.errors or recheck_job %}
   <section class="panel panel--narrow" aria-labelledby="recheck-title">
     <h2 id="recheck-title" tabindex="-1">{% translate "Verify a saved day again" %}</h2>

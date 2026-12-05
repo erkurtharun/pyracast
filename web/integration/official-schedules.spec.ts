@@ -20,9 +20,10 @@ test("a platform operator fetches plant schedule history after manual or automat
     const first = process.env.BROWSER_KGUP_FIRST!;
     const last = process.env.BROWSER_KGUP_LAST!;
     const history = page.getByRole("region", { name: "Past plans" });
-    const start = history.getByLabel(/^From:?$/);
-    const end = history.getByLabel(/^Through:?$/);
-    const fetch = history.getByRole("button", { name: "Fetch missing days" });
+    const fetch = page.getByRole("button", { name: "Fetch missing days" });
+    const range = page.locator("form").filter({ has: fetch });
+    const start = range.getByLabel(/^From:?$/);
+    const end = range.getByLabel(/^Through:?$/);
     const progress = page.getByRole("region", { name: "Collection progress" });
 
     await test.step("recover catalog access and use the selected unit", async () => {
@@ -81,9 +82,15 @@ test("a platform operator fetches plant schedule history after manual or automat
         await expect(
             history.getByRole("heading", { name: "Past plans" }),
         ).toBeFocused();
+        await page
+            .getByRole("link", { name: "Advanced options" })
+            .press("Enter");
         await start.fill(first);
         await end.fill(last);
         await fetch.press("Enter");
+        await expect(page).toHaveURL(
+            /\?advanced=1&first=.*&last=.*#history-result$/,
+        );
         await expect(progress.getByRole("status")).toContainText(
             /Queued or running\s*2/,
         );
@@ -106,10 +113,8 @@ test("a platform operator fetches plant schedule history after manual or automat
                 "Plans are collected automatically from your EPİAŞ connection.",
             ),
         ).toBeVisible();
-        await expect(history.getByRole("button")).toHaveCount(1);
-        await expect(start).toBeVisible();
-        await expect(end).toBeVisible();
-        await expect(fetch).toBeEnabled();
+        await expect(history.getByRole("button")).toHaveCount(0);
+        await expect(fetch).toBeHidden();
         await expect(
             page.getByRole("button", { name: "Find market units" }),
         ).toBeHidden();
@@ -135,10 +140,16 @@ test("a platform operator fetches plant schedule history after manual or automat
         await page.setViewportSize({ width: 360, height: 800 });
         await page.getByRole("button", { name: "English" }).click();
 
+        await page
+            .getByRole("link", { name: "Advanced options" })
+            .press("Enter");
+        await expect(start).toBeVisible();
+        await expect(end).toBeVisible();
+        await expect(fetch).toBeEnabled();
         await start.fill(last);
         await end.fill(first);
         await fetch.press("Enter");
-        const rangeError = history.getByRole("alert");
+        const rangeError = range.getByRole("alert");
         await expect(rangeError).toContainText(
             "Choose up to 366 days through today.",
         );
@@ -167,6 +178,9 @@ test("a platform operator fetches plant schedule history after manual or automat
                     .press("Enter"),
             ]);
             expect(refreshed.ok()).toBe(true);
+            expect(new URL(refreshed.url()).searchParams.get("advanced")).toBe(
+                "1",
+            );
             await expect(progress.getByRole("status")).toContainText(
                 /Queued or running\s*2/,
             );
@@ -174,6 +188,68 @@ test("a platform operator fetches plant schedule history after manual or automat
                 progress.getByRole("heading", { name: "Collection progress" }),
             ).toBeFocused();
         }
+    });
+    await test.step("confirm the stored basis and retry a missed day", async () => {
+        await page.goto(
+            `/admin/plants/${process.env.BROWSER_KGUP_BASIS_REGION!}/`,
+        );
+        await page.getByRole("link", { name: "Plant schedule (KGÜP)" }).click();
+        const action = page.getByRole("region", { name: "Action needed" });
+        const basis = action.getByRole("heading", {
+            name: "Confirm what the plan measures",
+        });
+        await expect(basis).toBeVisible();
+        await expect(action).toContainText(
+            "2 stored plan days are not compared",
+        );
+        expect(
+            await action.evaluate((element) =>
+                Boolean(
+                    element.compareDocumentPosition(
+                        document.querySelector(
+                            '[aria-labelledby="history-title"]',
+                        )!,
+                    ) & Node.DOCUMENT_POSITION_FOLLOWING,
+                ),
+            ),
+        ).toBe(true);
+        await checkPage(page, testInfo, "plant-schedule-action-en-mobile");
+        await page.setViewportSize({ width: 1440, height: 900 });
+        await checkPage(page, testInfo, "plant-schedule-action-en-desktop");
+        await page.setViewportSize({ width: 360, height: 800 });
+        await page.getByRole("button", { name: "Türkçe" }).click();
+        await expect(
+            page.getByRole("heading", { name: "İşlem gerekiyor" }),
+        ).toBeVisible();
+        await checkPage(page, testInfo, "plant-schedule-action-tr-mobile");
+        await page.setViewportSize({ width: 1440, height: 900 });
+        await checkPage(page, testInfo, "plant-schedule-action-tr-desktop");
+        await page.setViewportSize({ width: 360, height: 800 });
+        await page.getByRole("button", { name: "English" }).click();
+        const inverter = action.getByRole("radio", { name: "Inverter output" });
+        const grid = action.getByRole("radio", {
+            name: "Energy delivered to the grid",
+        });
+        await inverter.focus();
+        await inverter.press("Space");
+        await inverter.press("ArrowLeft");
+        await expect(grid).toBeChecked();
+        const confirm = action.getByRole("button", { name: "Confirm basis" });
+        await page.keyboard.press("Tab");
+        await expect(confirm).toBeFocused();
+        await page.keyboard.press("Enter");
+        await expect(
+            page.getByText(
+                /Measurement basis confirmed from .* for 2 stored plan days\./,
+            ),
+        ).toBeVisible();
+        await expect(basis).toHaveCount(0);
+        await action
+            .getByRole("button", { name: "Try 1 day again" })
+            .press("Enter");
+        await expect(
+            page.getByText("1 day will be tried again."),
+        ).toBeVisible();
     });
     expect(violations).toEqual([]);
 });
