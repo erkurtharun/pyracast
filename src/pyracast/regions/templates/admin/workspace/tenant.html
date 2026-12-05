@@ -15,7 +15,23 @@
       {% else %}<a href="{% url 'admin:workspace_plant_new' tenant.pk %}">{% translate "Add the first plant" %}</a>{% endif %}
     </dd></div>
     <div><dt>{% translate "Members" %}</dt><dd><a href="#members-title">{% blocktranslate count counter=members|length %}{{ counter }} member{% plural %}{{ counter }} members{% endblocktranslate %}</a></dd></div>
+    <div><dt>{% translate "Support visits" %}</dt><dd>
+      {% if support_count %}<a href="{% url 'admin:accounts_supportvisit_changelist' %}?tenant_id={{ tenant.pk }}">{% blocktranslate count counter=support_count %}{{ counter }} visit{% plural %}{{ counter }} visits{% endblocktranslate %}</a>
+      {% else %}{% translate "None" context "support visit count" %}{% endif %}
+    </dd></div>
   </dl>
+  {% if support_member %}
+    <a href="{{ support_workspace_url }}">{% translate "Open workspace" %}</a>
+  {% elif support_return %}
+    <a href="{{ support_workspace_url }}">{% translate "Return to visit" %}</a>
+  {% else %}
+    <form class="support-entry" method="post" action="{% url 'admin:workspace_support_open' tenant.pk %}">
+      {% csrf_token %}
+      {% include "admin/workspace/field.html" with field=support_entry.reason %}
+      {% if support_proof %}{{ support_proof.non_field_errors }}{% include "admin/workspace/field.html" with field=support_proof.code %}{% endif %}
+      <button type="submit" class="btn btn--primary">{% translate "Start support visit" %}</button>
+    </form>
+  {% endif %}
 {% endblock %}
 {% block content %}
   <section class="panel" aria-labelledby="plants-title">

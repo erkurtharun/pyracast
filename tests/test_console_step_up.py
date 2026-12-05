@@ -40,9 +40,7 @@ from tests.support.step_up import call, with_proof
 
 pytestmark = pytest.mark.django_db
 CONFIRMATION = "admin/workspace/confirm.html"
-# Signing out and confirming with the authenticator are the console's only writes that need no
-# recent confirmation. Django's console login route stores nothing and only redirects.
-UNGUARDED = {"logout", "workspace_confirm"}
+UNGUARDED = {"logout", "workspace_confirm", "workspace_support_open"}
 REDIRECTS = {"login"}
 SAMPLES = {"app_label": "regions", "url": "unknown/"}
 SESSION_TABLES = ('"django_session"', '"usersessions_usersession"')

@@ -8,6 +8,7 @@ HISTORY: tuple[tuple[str, str], ...] = (
     ("accounts", "0007_invitation_token_minted_at_send"),
     ("accounts", "0008_invitation_revocation_reason_and_acceptor"),
     ("accounts", "0009_workspace_administrator_names"),
+    ("accounts", "0010_support_visits"),
     ("change_requests", "0001_initial"),
     ("change_requests", "0002_change_vocabulary_checks"),
     ("change_requests", "0003_decision_reason_and_incident_interval_checks"),

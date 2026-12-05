@@ -4,7 +4,7 @@ from pyracast import health
 from pyracast.accounts.social_views import provider_callback
 from pyracast.api import error_pages
 from pyracast.api.csp_reports import CSPReportView
-from pyracast.api.session import SessionLanguageView, SessionView
+from pyracast.api.session import SessionLanguageView, SessionSupportEndView, SessionView
 from pyracast.api.trash import RestoreRegionView, TrashedRegionsView
 from pyracast.api.views import (
     LocationChangeRequestsView,
@@ -50,6 +50,7 @@ urlpatterns = [
     path("api/csp-reports/", CSPReportView.as_view()),
     path("api/session/", SessionView.as_view()),
     path("api/session/language/", SessionLanguageView.as_view()),
+    path("api/session/support/end/", SessionSupportEndView.as_view()),
     path("api/", include("pyracast.notifications.urls")),
     path("api/tenants/", TenantsView.as_view()),
     path("api/tenants/<int:tenant_id>/change-requests/", include("pyracast.change_requests.urls")),

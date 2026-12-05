@@ -3,7 +3,8 @@ from datetime import timedelta
 from typing import Any
 
 import pytest
-from django.db import connection
+from django.contrib.auth.models import User
+from django.db import connection, models
 from django.test import Client
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
@@ -13,44 +14,47 @@ from pyracast.change_requests.models import ChangeRequest
 from pyracast.incidents.models import PlantIncident
 from pyracast.notifications.models import NotificationDelivery, ReminderRecipient, ReminderSchedule
 from pyracast.plants.models import Plant, ProductionObservation
-from pyracast.plants.operations import PlantParameters, create_plant
+from pyracast.plants.operations import create_plant
+from pyracast.plants.parameters import PlantParameters
 from pyracast.regions.operations import submit_region
 from tests.support.api import verified_admin
 from tests.support.domain import make_system
+from tests.support.plant_operations import make_plant
 from tests.support.support_visits import open_path, operator_in_visit, reads, support_headers
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
 
 def state() -> dict[str, list[dict[str, Any]]]:
+    tables: tuple[type[models.Model], ...] = (
+        Membership,
+        OutboundMail,
+        WorkspaceInvitation,
+        ChangeRequest,
+        PlantIncident,
+        NotificationDelivery,
+        ReminderRecipient,
+        ReminderSchedule,
+        Plant,
+        ProductionObservation,
+    )
     return {
-        model._meta.label: list(model.objects.order_by("pk").values())
-        for model in (
-            Membership,
-            OutboundMail,
-            WorkspaceInvitation,
-            ChangeRequest,
-            PlantIncident,
-            NotificationDelivery,
-            ReminderRecipient,
-            ReminderSchedule,
-            Plant,
-            ProductionObservation,
-        )
+        model._meta.label: list(model._default_manager.order_by("pk").values()) for model in tables
     }
 
 
 def test_a_visit_refuses_writes_and_closed_reads_without_changing_customer_data(
+    monkeypatch: pytest.MonkeyPatch,
     pyracast_logs: pytest.LogCaptureFixture,
 ) -> None:
-    system = make_system()
-    plant = create_plant(
-        system.member,
-        system.tenant.pk,
-        system.region.pk,
-        PlantParameters(name="Plant", dc_capacity_mw=10),
+    system, plant = make_plant(monkeypatch)
+    viewer = User.objects.create(username="workspace-viewer")
+    Membership.objects.create(
+        user=viewer,
+        tenant=system.tenant,
+        role="viewer",
     )
-    client, operator = verified_admin()
+    client, _ = verified_admin()
     client.post(open_path(system.tenant), {"reason": "Guard the workspace"})
     session = client.get("/api/session/").json()
     visit = session.get("support") or {}
@@ -61,10 +65,10 @@ def test_a_visit_refuses_writes_and_closed_reads_without_changing_customer_data(
     tenant_url = f"/api/tenants/{system.tenant.pk}/"
     region_url = f"{tenant_url}regions/{system.region.pk}/"
     plant_url = f"{region_url}plants/{plant.pk}/"
-    start = timezone.now().replace(minute=0, second=0, microsecond=0)
+    start = timezone.now().replace(minute=0, second=0, microsecond=0) - timedelta(days=1)
     finish = start + timedelta(hours=1)
-    location = {"name": "New site", "latitude": 40, "longitude": 29, "timezone": "Europe/Istanbul"}
-    actions = (
+    location = {"name": "New site", "latitude": 41, "longitude": 29, "timezone": "Europe/Istanbul"}
+    actions: tuple[tuple[str, str, dict[str, Any]], ...] = (
         (
             "PUT",
             plant_url,
@@ -78,27 +82,42 @@ def test_a_visit_refuses_writes_and_closed_reads_without_changing_customer_data(
             "POST",
             plant_url + "outages/",
             {
-                "kind": "planned",
+                "kind": "inverter",
                 "title": "Downtime",
                 "starts_at": start.isoformat(),
                 "ends_at": finish.isoformat(),
-                "remaining_capacity_mw": 0,
+                "available_dc_mw": 0,
             },
         ),
         (
             "PUT",
             region_url + "reminders/",
-            {"enabled": False, "times": ["10:00"], "language": "en", "expected_revision": 1},
+            {
+                "enabled": False,
+                "include_workspace_members": False,
+                "language": "en",
+                "recipients": [],
+                "times": [],
+                "expected_revision": 0,
+            },
         ),
         ("POST", tenant_url + "invitations/", {"email": "invitee@example.test"}),
-        ("DELETE", tenant_url + f"members/{operator.pk}/", {}),
+        ("DELETE", tenant_url + f"members/{viewer.pk}/", {}),
         ("POST", tenant_url + "change-requests/seen/", {}),
         (
             "POST",
             plant_url + "production/changes/",
             {
+                "configuration_id": plant.current_configuration_id,
+                "unit": "MWh",
                 "changes": [
-                    {"starts_at": start.isoformat(), "energy_mwh": 1, "expected_revision_id": None}
+                    {
+                        "starts_at": start.isoformat(),
+                        "ends_at": finish.isoformat(),
+                        "expected_revision_id": None,
+                        "action": "set",
+                        "energy": 1,
+                    }
                 ],
             },
         ),
@@ -140,6 +159,17 @@ def test_looking_records_each_screen_and_plant_once_without_customer_side_effect
     )
     member = Client()
     member.force_login(system.member)
+    other = Tenant.objects.create(name="Foreign workspace")
+    foreign_admin = User.objects.create(username="foreign-admin")
+    Membership.objects.create(tenant=other, user=foreign_admin, role="admin")
+    foreign = submit_region(
+        foreign_admin,
+        other.pk,
+        name="Foreign plant",
+        latitude=40,
+        longitude=29,
+        timezone="Europe/Istanbul",
+    )
     base = f"/api/tenants/{system.tenant.pk}/"
     before_customer = [member.get(path).json() for path in ("/api/tenants/", base + "members/")]
     before = state()
@@ -152,16 +182,6 @@ def test_looking_records_each_screen_and_plant_once_without_customer_side_effect
     comparison = site + "performance/"
     assert client.head(forecast, headers=headers).status_code == 200
     assert not reads().objects.exists()
-    other = Tenant.objects.create(name="Foreign workspace")
-    Membership.objects.create(tenant=other, user=system.member, role="admin")
-    foreign = submit_region(
-        system.member,
-        other.pk,
-        name="Foreign plant",
-        latitude=40,
-        longitude=29,
-        timezone="Europe/Istanbul",
-    )
     assert (
         client.get(
             forecast.replace(f"/regions/{system.region.pk}/", f"/regions/{foreign.pk}/"),
@@ -170,7 +190,6 @@ def test_looking_records_each_screen_and_plant_once_without_customer_side_effect
         == 404
     )
     assert not reads().objects.exists()
-    before["accounts.Membership"] = state()["accounts.Membership"]
     for _ in range(2):
         with CaptureQueriesContext(connection) as queries:
             response = client.get(sites, headers=headers)

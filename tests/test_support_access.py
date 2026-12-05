@@ -16,7 +16,8 @@ from pyracast.accounts.invitations import (
 )
 from pyracast.accounts.models import Tenant, WorkspaceRole
 from pyracast.accounts.session_tag import TAG
-from pyracast.plants.operations import PlantParameters, create_plant
+from pyracast.plants.operations import create_plant
+from pyracast.plants.parameters import PlantParameters
 from tests.support.api import verified_admin
 from tests.support.domain import make_system
 from tests.support.step_up import with_proof

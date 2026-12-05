@@ -709,8 +709,6 @@ SCENARIO_KEYS: Allowlist = {
             "revision",
             "recorded_at",
             "kind",
-            "title",
-            "notes",
             "starts_at",
             "ends_at",
             "available_dc_mw",

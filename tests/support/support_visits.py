@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING
 
 from allauth.mfa.models import Authenticator
 from django.apps import apps
@@ -17,11 +17,11 @@ if TYPE_CHECKING:
 
 
 def visits() -> type[SupportVisit]:
-    return cast("type[SupportVisit]", apps.get_model("accounts", "SupportVisit"))
+    return apps.get_model("accounts", "SupportVisit")
 
 
 def reads() -> type[SupportRead]:
-    return cast("type[SupportRead]", apps.get_model("accounts", "SupportRead"))
+    return apps.get_model("accounts", "SupportRead")
 
 
 def open_path(tenant: Tenant) -> str:

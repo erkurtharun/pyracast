@@ -68,6 +68,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/session/support/end/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["session_support_end_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/tenants/": {
         parameters: {
             query?: never;
@@ -1303,6 +1319,7 @@ export interface components {
          *     * `permission_denied` - Permission Denied
          *     * `invalid_proxy_headers` - Invalid Proxy Headers
          *     * `membership_required` - Membership Required
+         *     * `support_ended` - Support Ended
          *     * `workspace_admin_required` - Workspace Admin Required
          *     * `admin_edits_directly` - Admin Edits Directly
          *     * `platform_admin_required` - Platform Admin Required
@@ -1391,6 +1408,7 @@ export interface components {
             | "permission_denied"
             | "invalid_proxy_headers"
             | "membership_required"
+            | "support_ended"
             | "workspace_admin_required"
             | "admin_edits_directly"
             | "platform_admin_required"
@@ -3117,6 +3135,14 @@ export interface components {
             expires_at: string | null;
             idle_seconds: number | null;
             session_tag: string | null;
+            support: components["schemas"]["SessionSupportOutput"] | null;
+        };
+        SessionSupportOutput: {
+            visit_id: number;
+            tenant_id: number;
+            workspace: string;
+            /** Format: date-time */
+            ends_at: string;
         };
         SessionUserOutput: {
             id: number;
@@ -3512,6 +3538,60 @@ export interface operations {
             };
             /** @description Send the request as JSON. */
             415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description API failure. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    session_support_end_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No response body */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The request input was refused. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Sign-in is required. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Access was refused. */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };

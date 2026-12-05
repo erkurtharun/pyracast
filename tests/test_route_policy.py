@@ -2,12 +2,13 @@ import json
 import re
 from collections.abc import Callable, Iterator
 from pathlib import Path
+from types import ModuleType
 from typing import Any
 from zoneinfo import ZoneInfo
 
 import pytest
 from django.contrib.auth.models import User
-from django.test import Client
+from django.test import Client, override_settings
 from django.urls import URLPattern, URLResolver, get_resolver, path
 from django.utils import timezone
 from rest_framework.request import Request
@@ -16,7 +17,7 @@ from rest_framework.test import APIRequestFactory
 from rest_framework.views import APIView
 
 from pyracast.accounts.models import Membership, Tenant, WorkspaceRole
-from pyracast.api.permissions import ROUTE_POLICIES, RoutePolicy
+from pyracast.api.permissions import ROUTE_POLICIES, Access, Policy, RoutePolicy
 from pyracast.api.session import SessionView
 from pyracast.plants.operations import create_plant
 from pyracast.plants.parameters import PlantParameters
@@ -46,6 +47,7 @@ POLICIES: dict[str, dict[str, tuple[str, str | None]]] = {
     "api/csp-reports/": {"POST": (PUBLIC, None)},
     "api/session/": {"GET": (PUBLIC, None)},
     "api/session/language/": {"POST": (PUBLIC, None)},
+    "api/session/support/end/": {"POST": (ACCOUNT, None)},
     "api/tenants/": {"GET": (ACCOUNT, None)},
     "api/invitations/accept/": {"POST": (ACCOUNT, SUBMISSION)},
     "api/invitations/preview/": {"POST": (PUBLIC, INVITATION)},
@@ -115,6 +117,7 @@ ANSWERS: dict[str, dict[str, tuple[int, str | None]]] = {
     "api/csp-reports/": {"POST": (415, "unsupported_media_type")},
     "api/session/": {"GET": OK},
     "api/session/language/": {"POST": INVALID},
+    "api/session/support/end/": {"POST": NO_CONTENT},
     "api/tenants/": {"GET": OK},
     "api/invitations/accept/": {"POST": INVALID},
     "api/invitations/preview/": {"POST": (400, "invitation_unavailable")},
@@ -164,7 +167,7 @@ ANSWERS: dict[str, dict[str, tuple[int, str | None]]] = {
 
 
 class UnlistedView(APIView):
-    def get(self, request: Request) -> Response:
+    def get(self, request: Request, **_kwargs: Any) -> Response:
         return Response({"served": True})
 
 
@@ -465,6 +468,27 @@ def test_every_tenant_method_has_an_explicit_support_decision() -> None:
         "forecast",
         "comparison",
     }
+
+
+@pytest.mark.django_db(transaction=True)
+def test_a_tenant_route_with_no_support_screen_is_closed_by_default(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system = make_system()
+    client, visit = operator_in_visit(system.tenant)
+    route = TENANT + "future-read/"
+    policies = dict(ROUTE_POLICIES)
+    policies[route] = {"GET": Policy(Access.MEMBER)}
+    monkeypatch.setattr("pyracast.api.permissions.ROUTE_POLICIES", policies)
+    urls = ModuleType("support_default_urlconf")
+    vars(urls)["urlpatterns"] = [path(route, UnlistedView.as_view()), *get_resolver().url_patterns]
+    url = concrete(route, {"tenant_id": system.tenant.pk})
+    member = Client()
+    member.force_login(system.member)
+    with override_settings(ROOT_URLCONF=urls):
+        assert member.get(url).status_code == 200
+        response = client.get(url, headers=support_headers(client, visit))
+        assert (response.status_code, response.json()["code"]) == (403, "permission_denied")
 
 
 @pytest.mark.django_db(transaction=True)

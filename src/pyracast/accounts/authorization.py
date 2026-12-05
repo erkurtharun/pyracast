@@ -1,7 +1,19 @@
+from dataclasses import dataclass
+from typing import cast
+
 from django.contrib.auth.models import AnonymousUser, User
 from django.http import HttpRequest
+from django.utils import timezone
 
-from pyracast.accounts.models import Membership, Tenant, WorkspaceRole
+from pyracast.accounts import support
+from pyracast.accounts.models import (
+    Membership,
+    SupportClosing,
+    SupportScreen,
+    SupportVisit,
+    Tenant,
+    WorkspaceRole,
+)
 from pyracast.accounts.security import has_mfa_evidence
 from pyracast.errors import ErrorCode, ForbiddenError
 
@@ -10,6 +22,62 @@ def active_membership(actor: User, tenant_id: int) -> Membership | None:
     return Membership.objects.filter(
         tenant_id=tenant_id, user_id=actor.pk, user__is_active=True
     ).first()
+
+
+@dataclass(frozen=True)
+class Member:
+    membership: Membership
+
+
+@dataclass(frozen=True)
+class Support:
+    visit: SupportVisit
+
+
+type WorkspaceAccess = Member | Support
+
+
+class WorkspaceRequest(HttpRequest):
+    workspace_access: WorkspaceAccess
+
+
+def access_of(request: HttpRequest) -> WorkspaceAccess:
+    return cast(WorkspaceRequest, request).workspace_access
+
+
+def workspace_access(
+    request: HttpRequest, tenant_id: int, *, screen: SupportScreen | None
+) -> WorkspaceAccess:
+    membership = active_membership(cast(User, request.user), tenant_id)
+    if support.VISIT_HEADER not in request.headers:
+        if membership is None:
+            raise ForbiddenError(ErrorCode.MEMBERSHIP_REQUIRED)
+        return Member(membership)
+    visit = support.named_visit(request, tenant_id)
+    if visit is None:
+        raise ForbiddenError(ErrorCode.SUPPORT_ENDED)
+    if membership is not None:
+        support.close(visit, SupportClosing.JOINED)
+        raise ForbiddenError(ErrorCode.SUPPORT_ENDED)
+    if visit.ends_at <= timezone.now():
+        support.close(visit, SupportClosing.EXPIRED)
+        raise ForbiddenError(ErrorCode.SUPPORT_ENDED)
+    if not has_platform_admin_session(request):
+        support.close(visit, SupportClosing.REVOKED)
+        raise ForbiddenError(ErrorCode.SUPPORT_ENDED)
+    if screen is None:
+        raise ForbiddenError(ErrorCode.PERMISSION_DENIED)
+    return Support(visit)
+
+
+def confirm_access(access: WorkspaceAccess, tenant_id: int) -> bool:
+    if isinstance(access, Member):
+        return tenant_membership(access.membership.user, tenant_id).role == WorkspaceRole.ADMIN
+    if not SupportVisit.objects.filter(
+        pk=access.visit.pk, tenant_id=tenant_id, closed_at__isnull=True, ends_at__gt=timezone.now()
+    ).exists():
+        raise ForbiddenError(ErrorCode.SUPPORT_ENDED)
+    return True
 
 
 def tenant_membership(

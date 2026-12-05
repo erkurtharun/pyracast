@@ -1,4 +1,12 @@
 {
+    "Support": {
+        "label": "Destek ziyareti",
+        "viewOnly": "Salt okunur",
+        "ends": "Bitiş {time}",
+        "leave": "Ayrıl",
+        "ended": "Destek ziyareti sona erdi.",
+        "console": "Konsola dön"
+    },
     "Bootstrap": {
         "title": "Pyracast açılamadı",
         "retry": "Tekrar dene",

@@ -6,6 +6,7 @@ import {
     mutationEpoch,
     send,
     setCsrfToken,
+    setSupportVisit,
     type LaneRequest,
     type Tag,
 } from "./api/lane";
@@ -18,6 +19,7 @@ import type { CopyState } from "./saved/store";
 
 export type Session = components["schemas"]["SessionOutput"];
 export type SessionUser = components["schemas"]["SessionUserOutput"];
+export type SupportVisit = NonNullable<Session["support"]>;
 export type SignOutState =
     | { status: "idle" }
     | { status: "pending"; keepInvitation: boolean }
@@ -25,6 +27,7 @@ export type SignOutState =
 type Retirement = "signedOutHere" | "otherOwner";
 type SessionState = {
     session?: Session;
+    supportVisit?: SupportVisit;
     ended: boolean;
     changed: boolean;
     retired?: Retirement;
@@ -597,10 +600,18 @@ function applySession(session: Session, sentAt?: number) {
     if (documentOwner === undefined) {
         documentOwner = owner;
         const ended = previousEnd(owner);
+        const visit = session.support;
+        const supportVisit =
+            visit &&
+            window.location.pathname.startsWith(`/app/w/${visit.tenant_id}/`)
+                ? visit
+                : undefined;
+        setSupportVisit(supportVisit?.visit_id);
         if (ended?.clearInvitation) clearTabInvitation();
         state = {
             ...state,
             session,
+            supportVisit,
             ended: ended?.notice === "ended",
             changed: ended?.notice === "changed",
         };

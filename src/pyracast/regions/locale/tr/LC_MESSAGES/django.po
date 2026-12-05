@@ -3900,3 +3900,74 @@ msgstr[0] ""
 msgstr[1] ""
 "Ölçüm esası %(day)s tarihinden itibaren kayıtlı %(count)s plan günü için "
 "doğrulandı."
+
+msgid "Support visit"
+msgstr "Destek ziyareti"
+
+msgid "Support visits"
+msgstr "Destek ziyaretleri"
+
+msgid "Start support visit"
+msgstr "Destek ziyareti başlat"
+
+msgid "Open workspace"
+msgstr "Çalışma alanını aç"
+
+msgid "Return to visit"
+msgstr "Ziyarete dön"
+
+msgid "Start"
+msgstr "Başlangıç"
+
+msgid "Administrator"
+msgstr "Yönetici"
+
+msgid "End"
+msgstr "Bitiş"
+
+msgid "Left"
+msgstr "Ayrıldı"
+
+msgid "Expired"
+msgstr "Süresi doldu"
+
+msgid "Replaced"
+msgstr "Yenisi açıldı"
+
+msgid "Signed out"
+msgstr "Oturum kapatıldı"
+
+msgid "Rights lost"
+msgstr "Yetki kalktı"
+
+msgid "Became a member"
+msgstr "Üye oldu"
+
+msgid "Data accessed"
+msgstr "Erişilen veriler"
+
+msgid "Plants and settings"
+msgstr "Santraller ve ayarlar"
+
+msgid "Comparison"
+msgstr "Karşılaştırma"
+
+msgid "Support visit ended."
+msgstr "Destek ziyareti sona erdi."
+
+msgctxt "support entry"
+msgid "Reason"
+msgstr "Neden"
+
+msgctxt "support ending"
+msgid "Open"
+msgstr "Açık"
+
+msgctxt "support visit count"
+msgid "None"
+msgstr "Yok"
+
+msgid "%(counter)s visit"
+msgid_plural "%(counter)s visits"
+msgstr[0] "%(counter)s ziyaret"
+msgstr[1] "%(counter)s ziyaret"

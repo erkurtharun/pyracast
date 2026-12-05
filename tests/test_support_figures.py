@@ -5,9 +5,14 @@ from typing import Any
 import pytest
 from django.test import Client
 
+from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import Membership, WorkspaceRole
+from pyracast.incidents.operations import save_incident
+from pyracast.method_forecasts.plan_replay import verified_plan_replays
 from pyracast.plants.models import ProductionObservation
+from pyracast.plants.performance import plant_production_comparison
 from tests.support.api import verified_admin
+from tests.support.domain import NOW
 from tests.support.series_reads import (
     HOUR,
     SeriesReads,
@@ -50,12 +55,31 @@ def test_a_visit_sees_the_workspace_administrators_forecast(series_reads: Series
     retrospective_plan_issue(read, -1, time(8, 50), power_mw=10)
     read.issue(0, power_mw=15)
     read.issue(1, power_mw=12)
+    save_incident(
+        read.system.member,
+        read.system.tenant.pk,
+        read.system.region.pk,
+        read.plant.pk,
+        kind="inverter",
+        title="Maintenance",
+        notes="Private service notes",
+        starts_at=NOW - HOUR,
+        ends_at=None,
+        available_dc_mw=5,
+        available_inverter_mw=None,
+        available_export_mw=None,
+    )
     operator, _ = verified_admin()
     headers = visit_headers(operator, read)
     for offset in (-1, 0, 1, 2):
         query = {"date": local_day(offset).isoformat()}
         path = read.path("forecast")
-        assert answer(operator, path, query, headers) == answer(read.client, path, query, {})
+        visit = answer(operator, path, query, headers)
+        assert visit == answer(read.client, path, query, {})
+        if offset == 1:
+            incidents = visit["outage_scenario"]["incidents"]
+            assert incidents
+            assert all({"title", "notes"}.isdisjoint(incident) for incident in incidents)
 
 
 def test_a_visit_sees_administrator_comparison_costs_and_a_viewer_does_not(
@@ -77,6 +101,8 @@ def test_a_visit_sees_administrator_comparison_costs_and_a_viewer_does_not(
     operator_answer = answer(operator, path, query, headers)
     administrator = answer(read.client, path, query, {})
     assert operator_answer == administrator
+    hours = administrator["days"][0]["plan_comparison"]["hours"]
+    assert [hour["actual_energy_mwh"] for hour in hours] == [8, 0, None]
     financial = administrator["plan_comparison"]["financial_scenario"]
     assert financial["status"] == "available"
     assert Decimal(financial["savings"]).is_finite()
@@ -87,3 +113,17 @@ def test_a_visit_sees_administrator_comparison_costs_and_a_viewer_does_not(
         assert all(
             hour[key] is None for key in ("plan_cost", "pyracast_cost", "savings", "currency")
         )
+    membership = Membership.objects.get(user=read.system.member, tenant=read.system.tenant)
+    Membership.objects.filter(pk=membership.pk).update(role=WorkspaceRole.VIEWER)
+    after_demotion = plant_production_comparison(
+        Member(membership),
+        read.system.tenant.pk,
+        read.system.region.pk,
+        read.plant.pk,
+        start_date=local_day(-1),
+        end_date=local_day(-1),
+        plan_source="company",
+        plan_mode="live",
+        verify_plan_replays=verified_plan_replays,
+    )
+    assert after_demotion["plan_comparison"]["financial_scenario"] is None

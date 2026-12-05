@@ -1,4 +1,12 @@
 {
+    "Support": {
+        "label": "Support visit",
+        "viewOnly": "View only",
+        "ends": "Ends {time}",
+        "leave": "Leave",
+        "ended": "Support visit ended.",
+        "console": "Back to console"
+    },
     "Bootstrap": {
         "title": "Pyracast could not be opened",
         "retry": "Try again",

@@ -28,6 +28,8 @@ const UPSTREAM_LOST = new Set([502, 504, 520, 521, 522, 523, 524]);
 const MAINTENANCE = "maintenance";
 
 let csrfToken: string | undefined;
+let supportVisit: number | undefined;
+const supportEnds = new Set<() => void>();
 let epoch = 0;
 let serial: Promise<unknown> = Promise.resolve();
 // The tag of the session this tab adopted: "" while signed out, undefined before its first read.
@@ -48,6 +50,17 @@ const unreadable = Symbol("unreadable");
 
 export function setCsrfToken(token: string | undefined) {
     csrfToken = token;
+}
+
+export function setSupportVisit(id: number | undefined) {
+    supportVisit = id;
+}
+
+export function onSupportEnd(listener: () => void) {
+    supportEnds.add(listener);
+    return () => {
+        supportEnds.delete(listener);
+    };
 }
 
 export function mutationEpoch() {
@@ -118,6 +131,8 @@ export async function send<T>(request: LaneRequest): Promise<T> {
     const answer = await prepared(request);
     if (answer.ok) return answer.data as T;
     const error = errorFromResponse(answer.status, answer.data);
+    if (error.code === "support_ended" && supportVisit !== undefined)
+        for (const end of supportEnds) end();
     // A session that expired or ended is learnt by a session read; the request is not repeated.
     if (
         !changesSession(request.url) &&
@@ -156,6 +171,8 @@ async function deliver(request: LaneRequest, tag: Tag): Promise<Exchange> {
     request.untilSent?.throwIfAborted();
     refuse(request, tag);
     const { method, url, body, download } = request;
+    const carriedTag =
+        url === SESSION_READ && supportVisit !== undefined ? sessionTag() : tag;
     const t = browserErrors();
     const init: RequestInit = {
         method,
@@ -172,7 +189,12 @@ async function deliver(request: LaneRequest, tag: Tag): Promise<Exchange> {
             ...(csrfToken && (unsafe(method) || url.startsWith("/api/auth/"))
                 ? { "X-CSRFToken": csrfToken }
                 : {}),
-            ...(tag === undefined ? {} : { "X-Session-Tag": tag }),
+            ...(carriedTag === undefined
+                ? {}
+                : { "X-Session-Tag": carriedTag }),
+            ...(supportVisit === undefined
+                ? {}
+                : { "X-Support-Visit": String(supportVisit) }),
         },
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     };

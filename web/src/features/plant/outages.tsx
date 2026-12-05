@@ -14,7 +14,7 @@ import { UnconfirmedNotice, type Submitted } from "@/ui/form";
 import { Resource } from "@/ui/resource";
 import { Notice } from "@/ui/ui";
 import { useCodeLabel, useLabel, useReceipt } from "@/ui/vocabulary";
-import { useCanManageWorkspace } from "@/ui/workspace-access";
+import { useWorkspaceCapabilities } from "@/ui/workspace-access";
 import {
     attemptPayload,
     INITIAL_OUTAGES,
@@ -86,7 +86,7 @@ export function Outages({
     const label = useLabel();
     const proposals = useTranslations("ChangeRequests");
     const receipt = useReceipt();
-    const direct = useCanManageWorkspace();
+    const { manage: direct, propose } = useWorkspaceCapabilities();
     const plant = useExportPlant();
     const [screen, setScreen] = useState(INITIAL_OUTAGES);
     const [reconciled, setReconciled] = useState<Live>();
@@ -111,7 +111,10 @@ export function Outages({
         apply({ type: "rowsLoaded", live });
     }
     const controls = outageControls(screen, live);
-    const derived = reviewId === null ? controls : { ...controls, acts: false };
+    const derived =
+        reviewId === null && (direct || propose)
+            ? controls
+            : { ...controls, acts: false };
     const { workflow } = screen;
     const section = useRef<HTMLElement>(null);
     const shown = useRef(workflow);
@@ -253,7 +256,7 @@ export function Outages({
                 <div>
                     <h2 tabIndex={-1}>{t("plantOutages")}</h2>
                 </div>
-                {derived.create && (
+                {(direct || propose) && derived.create && (
                     <button
                         className="button"
                         data-opens="create"

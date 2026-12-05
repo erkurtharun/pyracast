@@ -28,17 +28,23 @@ import {
 import { Brand } from "@/ui/brand";
 import { LanguageSelect } from "@/ui/language-select";
 import { Empty, Notice, RefreshFailed } from "@/ui/ui";
-import { WorkspaceAccess } from "@/ui/workspace-access";
+import {
+    memberCapabilities,
+    visitCapabilities,
+    WorkspaceCapabilities,
+} from "@/ui/workspace-access";
 import {
     useSavedFigures,
     useShownWorkspace,
 } from "@/features/saved/saved-figures";
 import { RecentDeletionProvider } from "@/features/trash/recent-deletion";
 import { InstallApp } from "./install-app";
+import { SupportWorkspace } from "./support-workspace";
 import { chooseWorkspace, rememberWorkspace } from "./workspace-choice";
 
 const Workspace = createContext<{
-    tenant?: Tenant;
+    tenant?: Pick<Tenant, "id" | "name">;
+    member?: Tenant;
     user: SessionUser;
     navigating: boolean;
 } | null>(null);
@@ -59,6 +65,12 @@ export function useOptionalWorkspace() {
     return useWorkspaceContext().tenant;
 }
 
+export function useMemberWorkspace() {
+    const { member, user } = useWorkspaceContext();
+    if (!member) throw new Error("A member screen needs a membership.");
+    return { tenant: member, user };
+}
+
 export function useNavigating() {
     return useWorkspaceContext().navigating;
 }
@@ -71,6 +83,45 @@ function switchTarget(screen: Screen, tenant: Tenant) {
 }
 
 export function WorkspaceShell({
+    tenantId,
+    children,
+}: {
+    tenantId?: number;
+    children: ReactNode;
+}) {
+    const { session, supportVisit } = useSessionState();
+    if (supportVisit && session?.user)
+        return (
+            <WorkspaceCapabilities value={visitCapabilities}>
+                <Workspace
+                    value={{
+                        tenant: {
+                            id: supportVisit.tenant_id,
+                            name: supportVisit.workspace,
+                        },
+                        user: session.user,
+                        navigating: false,
+                    }}
+                >
+                    <Suspense>
+                        <SupportWorkspace
+                            visit={supportVisit}
+                            current={session.support?.visit_id}
+                        >
+                            {children}
+                        </SupportWorkspace>
+                    </Suspense>
+                </Workspace>
+            </WorkspaceCapabilities>
+        );
+    return (
+        <MemberWorkspaceShell tenantId={tenantId}>
+            {children}
+        </MemberWorkspaceShell>
+    );
+}
+
+function MemberWorkspaceShell({
     tenantId,
     children,
 }: {
@@ -274,8 +325,14 @@ export function WorkspaceShell({
                     )}
                     {changed && <Notice>{errors("sessionChanged")}</Notice>}
                     <RefreshFailed resource={tenants} />
-                    <WorkspaceAccess value={screen === "account" || canManage}>
-                        <Workspace value={{ tenant, user, navigating }}>
+                    <WorkspaceCapabilities
+                        value={memberCapabilities(
+                            screen === "account" || canManage,
+                        )}
+                    >
+                        <Workspace
+                            value={{ tenant, member: tenant, user, navigating }}
+                        >
                             <RecentDeletionProvider tenant={tenant?.id}>
                                 {screen === "account" ? (
                                     children
@@ -316,7 +373,7 @@ export function WorkspaceShell({
                                 )}
                             </RecentDeletionProvider>
                         </Workspace>
-                    </WorkspaceAccess>
+                    </WorkspaceCapabilities>
                 </main>
             </div>
         </div>

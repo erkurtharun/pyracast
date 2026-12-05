@@ -17,14 +17,11 @@ test("the console opens one visit and leave returns to the workspace", async ({
 
     await page.goto(first);
     await page.getByLabel("Reason", { exact: true }).fill("Check the forecast");
-    await page
-        .getByLabel("Authenticator or recovery code")
-        .fill(codes.split(",")[1]);
     await page.getByRole("button", { name: "Start support visit" }).click();
     await expect(
         page.getByRole("region", { name: "Support visit" }),
     ).toBeVisible();
-    await page.getByRole("link", { name: "Site", exact: true }).click();
+    await page.getByRole("button", { name: /\bSite\b/ }).click();
     await expect(page).toHaveURL(/\/forecast\//);
 
     const other = await context.newPage();

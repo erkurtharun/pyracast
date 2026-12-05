@@ -1,5 +1,9 @@
 # Create and manage workspaces from the console
 
+The workspace page links to the workspace for an active member. A platform administrator without
+membership can start or return to a [support visit](support-visit.md) and open the workspace's
+filtered visit record from the Support visits fact.
+
 A platform administrator creates a workspace for a customer, optionally inviting its first administrator, then finds it by name or member address, renames it, invites members, resends or revokes invitations and removes viewers. Plants are added from the workspace page (`site-onboarding`) and the administrator is changed on its own route (`workspace-admin-reassignment`). The console creates no user: people join by accepting an invitation (`invitation-acceptance`).
 
 ## Entry points

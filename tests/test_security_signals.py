@@ -43,6 +43,7 @@ PINNED_LINE_KEYS = frozenset(
         "subject",
         "tenant_id",
         "target_id",
+        "site_id",
         "reason",
         "view",
         "method",
@@ -109,10 +110,16 @@ WRITTEN = frozenset(
         "invitation_denied",
         "workspace_member_removed",
         "workspace_admin_reassigned",
+        "support_entered",
+        "support_read",
+        "support_closed",
     }
 )
 CHANGES = frozenset(
     {
+        "support_entered",
+        "support_read",
+        "support_closed",
         "login_succeeded",
         "logout",
         "sessions_revoked",
@@ -599,7 +606,7 @@ def test_support_lines_name_the_visit_and_its_read_or_end() -> None:
     assert {
         event: details.get(event) for event in ("support_entered", "support_read", "support_closed")
     } == {
-        "support_entered": {"tenant_id", "target_id"},
-        "support_read": {"tenant_id", "target_id", "view", "site_id"},
-        "support_closed": {"tenant_id", "target_id", "reason"},
+        "support_entered": frozenset({"tenant_id", "target_id"}),
+        "support_read": frozenset({"tenant_id", "target_id", "view", "site_id"}),
+        "support_closed": frozenset({"tenant_id", "target_id", "reason"}),
     }

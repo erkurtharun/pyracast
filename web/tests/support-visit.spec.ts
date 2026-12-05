@@ -1,7 +1,7 @@
 import { accessibilityViolations } from "./support/accessibility";
 import { errorBody } from "./support/errors";
 import { withFont } from "./support/font";
-import { focusWindow } from "./support/session";
+import { focusWindow, sessionAnswer } from "./support/session";
 import { expect, instant, test, type Page } from "./support/test";
 import {
     accountWith,
@@ -10,7 +10,6 @@ import {
     paged,
     plant,
     region,
-    sessionIdentity,
     tenantRow,
 } from "./support/workspace";
 
@@ -33,7 +32,11 @@ async function visitPage(page: Page, language: "en" | "tr" = "en") {
     let current = support;
     await page.route("**/api/session/", (route) =>
         route.fulfill({
-            json: { ...sessionIdentity(account), language, support: current },
+            json: {
+                ...sessionAnswer(account, null),
+                language,
+                support: current,
+            },
         }),
     );
     const requests: { path: string; headers: Record<string, string> }[] = [];
@@ -119,6 +122,7 @@ for (const [language, landmark, leave, stripText] of [
             ).toBeVisible();
             await leaveButton.focus();
             await expect(leaveButton).toBeFocused();
+            await expect(leaveButton).toHaveCSS("outline-style", "solid");
             await withFont(page, "Verdana", async () => {
                 const bounds = await leaveButton.boundingBox();
                 expect(bounds?.width).toBeGreaterThanOrEqual(44);
@@ -134,6 +138,22 @@ for (const [language, landmark, leave, stripText] of [
                 );
             });
             expect(await accessibilityViolations(page)).toEqual([]);
+            await banner.evaluate(() => {
+                const largerText = new CSSStyleSheet();
+                largerText.replaceSync(
+                    ".support-strip { font-size: 200%; } .support-strip > button { font-size: inherit; }",
+                );
+                document.adoptedStyleSheets = [
+                    ...document.adoptedStyleSheets,
+                    largerText,
+                ];
+            });
+            await expect(leaveButton).toBeInViewport();
+            expect(
+                await banner.evaluate(
+                    (element) => element.scrollWidth <= element.clientWidth,
+                ),
+            ).toBe(true);
             expect(session.requests).not.toContainEqual(
                 expect.objectContaining({ path: "/api/tenants/" }),
             );
@@ -175,7 +195,7 @@ test("closed workspace and plant addresses open a screen allowed during the visi
         [`${site}production/`, `${site}production/?view=comparison`],
         [`${site}outages/`, `${site}forecast/`],
         [`${site}settings/?view=reminders`, `${site}settings/`],
-    ]) {
+    ] as const) {
         await page.goto(from);
         await expect(page).toHaveURL(to);
     }
@@ -307,7 +327,13 @@ test("a visit keeps no workspace data on the device and belongs to its own tab",
             const db = await new Promise<IDBDatabase>((resolve, reject) => {
                 const request = indexedDB.open("pyracast-saved");
                 request.onsuccess = () => resolve(request.result);
-                request.onerror = () => reject(request.error);
+                request.onerror = () =>
+                    reject(
+                        request.error ??
+                            new Error(
+                                "Could not open the saved figures database.",
+                            ),
+                    );
             });
             try {
                 const stores = Array.from(db.objectStoreNames);
@@ -323,7 +349,12 @@ test("a visit keeps no workspace data on the device and belongs to its own tab",
                                     request.onsuccess = () =>
                                         resolve(request.result);
                                     request.onerror = () =>
-                                        reject(request.error);
+                                        reject(
+                                            request.error ??
+                                                new Error(
+                                                    "Could not read the saved figures.",
+                                                ),
+                                        );
                                 }),
                         ),
                     ),
@@ -351,7 +382,7 @@ test("a visit keeps no workspace data on the device and belongs to its own tab",
     await visitPage(member);
     await member.goto("/app/w/3/");
     await expect(
-        member.getByText("Own workspace", { exact: true }).first(),
+        member.getByRole("banner").getByText("Own workspace", { exact: true }),
     ).toBeVisible();
     await expect(
         member.getByRole("region", { name: "Support visit" }),

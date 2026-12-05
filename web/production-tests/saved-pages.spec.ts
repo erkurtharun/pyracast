@@ -1,14 +1,13 @@
 import {
-    accountWith,
     adminUser,
     paged,
     plant,
     region,
-    sessionIdentity,
     tenantRow,
 } from "../tests/support/workspace";
 import { accessibilityViolations } from "../tests/support/accessibility";
 import { workerClock } from "../tests/support/saved-copy";
+import { sessionAnswer } from "../tests/support/session";
 import { expect, test, type Page } from "../tests/support/test";
 import { workerState } from "../tests/support/worker-state";
 
@@ -465,10 +464,13 @@ if (workerState === "figures")
         await page.route("**/api/session/", (route) =>
             route.fulfill({
                 json: {
-                    ...sessionIdentity({
-                        user: { ...adminUser, id: 7 },
-                        tag: "tag-1",
-                    }),
+                    ...sessionAnswer(
+                        {
+                            user: { ...adminUser, id: 7 },
+                            tag: "tag-1",
+                        },
+                        null,
+                    ),
                     support: current,
                 },
             }),
