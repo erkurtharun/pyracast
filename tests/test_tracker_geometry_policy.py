@@ -90,7 +90,7 @@ def test_new_forecasts_and_calibrations_record_and_use_the_default_version(
     issuance = ForecastIssuance.objects.get()
     payload = issuance.payloads["30"]
     assert issuance.model_version == payload["model_version"] == default
-    limit = power_limit(configuration)
+    limit = power_limit(configuration, 100)
     assert limit is not None
     assert _powers(payload) == [
         min(
@@ -101,6 +101,7 @@ def test_new_forecasts_and_calibrations_record_and_use_the_default_version(
                 datetime.fromisoformat(row["end"]),
                 row["power_kw"],
                 model_version=default,
+                dc_capacity_mw=130.0,
             ),
         )
         for row in snapshot.normalized_intervals
@@ -123,6 +124,7 @@ def test_new_forecasts_and_calibrations_record_and_use_the_default_version(
             datetime.fromisoformat(piece["end"]),
             0.4,
             model_version=default,
+            dc_capacity_mw=130.0,
         )
         for piece in pieces
     ]

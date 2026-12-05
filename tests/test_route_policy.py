@@ -18,6 +18,7 @@ from rest_framework.views import APIView
 from pyracast.accounts.models import Membership, WorkspaceRole
 from pyracast.api.permissions import ROUTE_POLICIES, RoutePolicy
 from pyracast.api.session import SessionView
+from pyracast.plants.capacity import Values
 from pyracast.plants.operations import create_plant
 from pyracast.plants.parameters import PlantParameters
 from tests.support.api import verified_admin
@@ -245,7 +246,8 @@ def test_each_role_meets_the_route_policy(route: str, method: str) -> None:
         system.member,
         system.tenant.pk,
         system.region.pk,
-        PlantParameters(name="Plant", dc_capacity_mw=10),
+        PlantParameters(name="Plant"),
+        Values(10, 10),
     )
     access = POLICIES[route][method][0]
     present = {"tenant_id": system.tenant.pk, "region_id": system.region.pk, "plant_id": plant.pk}

@@ -17,6 +17,7 @@ from django.utils import timezone
 from pyracast.accounts.models import Membership
 from pyracast.accounts.operations import reassign_workspace_admin
 from pyracast.incidents.models import IncidentRevision, PlantIncident
+from pyracast.plants.capacity import Values
 from pyracast.plants.models import Plant
 from pyracast.plants.operations import create_plant
 from pyracast.plants.parameters import PlantParameters
@@ -32,7 +33,8 @@ def outage_plant(system: System) -> Plant:
         system.member,
         system.tenant.pk,
         system.region.pk,
-        PlantParameters(name="PV", dc_capacity_mw=10),
+        PlantParameters(name="PV"),
+        Values(10, 10),
     )
 
 

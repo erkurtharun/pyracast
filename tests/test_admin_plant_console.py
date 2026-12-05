@@ -1,11 +1,13 @@
 import html
 import json
 import re
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from django.apps import apps
 from django.db.models import QuerySet
 from django.test import Client
 from django.utils import timezone
@@ -14,7 +16,14 @@ from pyracast.accounts.models import Tenant
 from pyracast.forecasts.validation import validate_binding
 from pyracast.plants.approval import approve_region, decide_review
 from pyracast.plants.automation import set_calibration_automation
-from pyracast.plants.models import Plant, PlantConfiguration, PlantEvent, PlantSubmission
+from pyracast.plants.capacity import Add, Row, Values, save_capacity
+from pyracast.plants.models import (
+    Plant,
+    PlantCapacityRow,
+    PlantConfiguration,
+    PlantEvent,
+    PlantSubmission,
+)
 from pyracast.plants.operations import create_plant
 from pyracast.plants.parameters import PlantParameters
 from pyracast.platform_admin.plants import PlantDetailsForm, SiteForm, save_plant_details
@@ -29,11 +38,145 @@ from pyracast.regions.models import (
 from pyracast.regions.operations import request_location_change
 from tests.support.api import verified_admin
 from tests.support.domain import NOW, FakeAdapter, System, make_system
+from tests.support.ob4 import SiteFree, site_free_approval
+from tests.support.ob4 import site_free as site_free
 from tests.support.plant_operations import make_plant, request_run
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def test_review_refuses_a_capacity_change_made_after_the_declaration_was_shown(
+    site_free: SiteFree,
+) -> None:
+    shown = site_free_approval(site_free.region)
+    prefix = f"/api/tenants/{site_free.tenant.pk}/regions/{site_free.region.pk}/plants/"
+    client = Client()
+    client.force_login(site_free.member)
+    saved = client.post(
+        f"{prefix}{site_free.plant.pk}/capacity/",
+        {
+            "operation": "add",
+            "revision": 1,
+            "first_day": "2027-01-01",
+            "dc_capacity_mw": 110,
+            "export_limit_mw": 80,
+        },
+        content_type="application/json",
+    )
+    assert saved.status_code == 200, saved.content
+    url = f"/admin/plants/{site_free.region.pk}/"
+    refused = site_free.client.post(url, shown)
+    assert refused.status_code == 400, refused.content
+    site_free.region.refresh_from_db()
+    assert site_free.region.status == RegionStatus.PENDING
+    approved = site_free.client.post(url, site_free_approval(site_free.region))
+    assert approved.status_code == 302, approved.content
+    result = client.get(prefix).json()["results"][0]
+    assert result["capacity"] == saved.json()["capacity"]
+
+
+def test_console_add_and_preapproval_edit_record_the_platform_capacity(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(timezone, "now", lambda: datetime(2026, 12, 10, 5, 40, tzinfo=UTC))
+    tenant = Tenant.objects.create(name="Console customer")
+    client, operator = verified_admin()
+    response = client.post(
+        f"/admin/workspaces/{tenant.pk}/plants/new/",
+        site_values(export_limit_mw="10", dc_capacity_mw="130,48"),
+    )
+    assert response.status_code == 302, response.content
+    region = Region.objects.get(tenant=tenant)
+    revisions = apps.get_model("plants", "PlantCapacity")._default_manager
+    original = revisions.get(plant__region=region)
+    assert (original.revision, original.origin, original.actor_id) == (1, "platform", operator.pk)
+    assert PlantCapacityRow.objects.get(capacity=original).dc_capacity_mw == 130.48
+    url = f"/admin/plants/{region.pk}/details/"
+    saved = client.post(url, details(client, region, dc_capacity_mw="15"))
+    assert saved.status_code == 302, saved.content
+    current = revisions.get(plant__region=region, revision=2)
+    assert (current.origin, current.actor_id) == ("platform", operator.pk)
+    rows = apps.get_model("plants", "PlantCapacityRow")._default_manager
+    assert rows.get(capacity=current).dc_capacity_mw == 15
+
+
+def test_capacity_date_is_optional_on_add_and_required_on_edit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    now = datetime(2026, 12, 9, 22, tzinfo=UTC)
+    monkeypatch.setattr(timezone, "now", lambda: now)
+    tenant = Tenant.objects.create(name="Console customer")
+    client, _ = verified_admin()
+    add_url = f"/admin/workspaces/{tenant.pk}/plants/new/"
+    add_page = client.get(add_url)
+    assert add_page.context["form"]["capacities_from"].label == "Applies from (optional)"
+    assert add_page.context["form"].fields["capacities_from"].widget.attrs["max"] == "2026-12-10"
+    assert client.post(add_url, site_values()).status_code == 302
+    region = Region.objects.get(tenant=tenant)
+    edit_url = f"/admin/plants/{region.pk}/details/"
+    page = client.get(edit_url)
+    assert page.context["form"]["capacities_from"].label == "Applies from"
+    assert str(page.context["form"]["capacities_from"].value()) == "2026-12-10"
+    refused = client.post(edit_url, details(client, region, capacities_from=""))
+    assert refused.status_code == 400, refused.content
+    assert b'href="#id_capacities_from"' in refused.content
+    assert PlantCapacityRow.objects.filter(capacity__plant__region=region).count() == 1
+
+
+def test_preapproval_edit_lists_later_rows_and_marks_a_duplicate_day_on_the_field(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    system = make_system()
+    plant = create_plant(
+        system.member,
+        system.tenant.pk,
+        system.region.pk,
+        PlantParameters(name="Plant"),
+        Values(100, 130),
+    )
+    planned = NOW.date() + timedelta(days=1)
+    save_capacity(
+        system.member,
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        1,
+        Add(Row(0, planned, 110, 140)),
+    )
+    client, _ = verified_admin()
+    url = f"/admin/plants/{system.region.pk}/details/"
+    page = client.get(url)
+    assert b"10 Nov 2026" in page.content
+    assert b">Planned<" in page.content
+    assert b">140<" in page.content
+    refused = client.post(url, details(client, system.region, capacities_from=planned.isoformat()))
+    assert refused.status_code == 400, refused.content
+    assert b'href="#id_capacities_from"' in refused.content
+    assert PlantCapacityRow.objects.filter(capacity__plant=plant).count() == 3
+
+
+def test_console_technical_details_cannot_edit_capacity_after_approval() -> None:
+    system, _ = approved_plant()
+    client, _ = verified_admin()
+    url = f"/admin/plants/{system.region.pk}/details/"
+    page = client.get(url)
+    assert page.status_code == 200, page.content
+    assert b'name="dc_capacity_mw"' not in page.content
+    assert b'name="export_limit_mw"' not in page.content
+    assert b'name="capacities_from"' not in page.content
+    before = list(PlantCapacityRow.objects.filter(capacity__plant__region=system.region).values())
+    response = client.post(
+        url, details(client, system.region, name="Injected", dc_capacity_mw="140")
+    )
+    assert response.status_code == 400, response.content
+    assert (
+        list(PlantCapacityRow.objects.filter(capacity__plant__region=system.region).values())
+        == before
+    )
+    assert Plant.objects.get(region=system.region).name != "Injected"
 
 
 def site_values(**changes: str) -> dict[str, str]:
@@ -44,7 +187,7 @@ def site_values(**changes: str) -> dict[str, str]:
         "timezone": "Europe/Istanbul",
         "dc_capacity_mw": "12.5",
         "inverter_capacity_mw": "10",
-        "export_limit_mw": "",
+        "export_limit_mw": "10",
         "measurement_basis": "net_export",
         "mounting_type": "fixed",
         "surface_tilt_degrees": "25",
@@ -75,15 +218,16 @@ def test_adding_a_plant_lands_on_its_page_and_confirms_creation() -> None:
         RegionStatus.PENDING,
     )
     submission = PlantSubmission.objects.get(plant__region=region)
+    capacity = PlantCapacityRow.objects.get(capacity__plant__region=region)
     assert (
-        submission.dc_capacity_mw,
+        capacity.dc_capacity_mw,
         submission.inverter_capacity_mw,
-        submission.export_limit_mw,
+        capacity.export_limit_mw,
         submission.mounting_type,
         submission.surface_tilt_degrees,
         submission.surface_azimuth_degrees,
         submission.submitted_by,
-    ) == (12.5, 10, None, "fixed", 25, 180, operator)
+    ) == (12.5, 10, 10, "fixed", 25, 180, operator)
     html = client.get(response["Location"]).content.decode()
     assert ">Plant Console solar created.</p>" in html
     assert f'href="/admin/plants/{region.pk}/details/"' in html
@@ -94,8 +238,9 @@ def test_adding_a_plant_lands_on_its_page_and_confirms_creation() -> None:
     ("changes", "field", "message"),
     [
         ({"latitude": "91"}, "latitude", "Ensure this value is less than or equal to 90."),
-        ({"dc_capacity_mw": "0"}, "dc_capacity_mw", "Enter a number greater than 0."),
-        ({"dc_capacity_mw": ""}, "dc_capacity_mw", "This field is required."),
+        ({"dc_capacity_mw": "0"}, "dc_capacity_mw", "Enter a value above 0."),
+        ({"dc_capacity_mw": ""}, "dc_capacity_mw", "Enter a value above 0."),
+        ({"export_limit_mw": ""}, "export_limit_mw", "Enter a value above 0."),
         (
             {"surface_azimuth_degrees": "360"},
             "surface_azimuth_degrees",
@@ -218,13 +363,15 @@ def approved_plant() -> tuple[System, Plant]:
         system.member,
         system.tenant.pk,
         system.region.pk,
-        PlantParameters(name="Plant", dc_capacity_mw=130, export_limit_mw=100),
+        PlantParameters(name="Plant"),
+        Values(100, 130),
     )
     return system, plant
 
 
 def details(client: Client, region: Region, **changes: str) -> dict[str, str]:
-    page = client.get(f"/admin/plants/{region.pk}/details/").content.decode()
+    response = client.get(f"/admin/plants/{region.pk}/details/")
+    page = response.content.decode()
     version = re.search(r'name="expected_version" value="([0-9a-f]+)"', page)
     assert version is not None
     return {
@@ -232,9 +379,16 @@ def details(client: Client, region: Region, **changes: str) -> dict[str, str]:
         "latitude": "40",
         "longitude": "29",
         "timezone": "Europe/Istanbul",
-        "dc_capacity_mw": "130",
+        **(
+            {
+                "dc_capacity_mw": "130",
+                "export_limit_mw": "100",
+                "capacities_from": str(response.context["form"]["capacities_from"].value()),
+            }
+            if 'name="dc_capacity_mw"' in page
+            else {}
+        ),
         "inverter_capacity_mw": "",
-        "export_limit_mw": "100",
         "measurement_basis": "net_export",
         "mounting_type": "unknown",
         "surface_tilt_degrees": "",
@@ -279,7 +433,7 @@ def test_console_details_save_keeps_the_calibration_schedule_and_supersedes_the_
     client, _ = verified_admin()
     url = f"/admin/plants/{system.region.pk}/details/"
 
-    response = client.post(url, details(client, system.region, dc_capacity_mw="140"))
+    response = client.post(url, details(client, system.region, inverter_capacity_mw="140"))
 
     assert response.status_code == 302, response.content
     plant.refresh_from_db()
@@ -303,21 +457,25 @@ def test_details_of_an_approved_plant_are_saved_as_a_new_configuration() -> None
     client, operator = verified_admin()
     url = f"/admin/plants/{system.region.pk}/details/"
     page = client.get(url).content.decode()
-    assert 'name="dc_capacity_mw" value="130"' in page
+    assert 'name="inverter_capacity_mw"' in page
     assert "Saving a changed location starts a new review" in page
-    response = client.post(url, details(client, system.region, dc_capacity_mw="140"))
+    response = client.post(url, details(client, system.region, inverter_capacity_mw="140"))
     assert response.status_code == 302
     assert response["Location"] == f"/admin/plants/{system.region.pk}/"
     configuration = Plant.objects.get(pk=plant.pk).current_configuration
     assert configuration is not None
-    assert (configuration.revision, configuration.dc_capacity_mw, configuration.created_by) == (
+    assert (
+        configuration.revision,
+        configuration.inverter_capacity_mw,
+        configuration.created_by,
+    ) == (
         2,
         140,
         operator,
     )
     assert Region.objects.get(pk=system.region.pk).status == RegionStatus.APPROVED
     assert "Plant saved." in client.get(response["Location"]).content.decode()
-    unchanged = client.post(url, details(client, system.region, dc_capacity_mw="140"))
+    unchanged = client.post(url, details(client, system.region, inverter_capacity_mw="140"))
     assert unchanged.status_code == 302
     assert "Nothing changed." in client.get(unchanged["Location"]).content.decode()
     assert PlantConfiguration.objects.filter(plant=plant).count() == 2
@@ -329,14 +487,19 @@ def test_details_shown_at_full_precision_are_saved_back_without_a_new_revision()
         system.member,
         system.tenant.pk,
         system.region.pk,
-        PlantParameters(name="Plant", dc_capacity_mw=1.2345678901234567, export_limit_mw=100),
+        PlantParameters(name="Plant", inverter_capacity_mw=1.2345678901234567),
+        Values(100, 130),
     )
     client, _ = verified_admin()
     url = f"/admin/plants/{system.region.pk}/details/"
-    shown = re.search(r'name="dc_capacity_mw" value="([^"]+)"', client.get(url).content.decode())
+    shown = re.search(
+        r'name="inverter_capacity_mw" value="([^"]+)"', client.get(url).content.decode()
+    )
     assert shown is not None
     assert float(shown.group(1)) == 1.2345678901234567
-    unchanged = client.post(url, details(client, system.region, dc_capacity_mw=shown.group(1)))
+    unchanged = client.post(
+        url, details(client, system.region, inverter_capacity_mw=shown.group(1))
+    )
     assert unchanged.status_code == 302
     assert "Nothing changed." in client.get(unchanged["Location"]).content.decode()
     assert PlantConfiguration.objects.get(plant=plant).revision == 1
@@ -424,11 +587,11 @@ def test_a_location_correction_returns_the_plant_to_review_with_both_audit_event
 
     edited = client.post(
         url,
-        details(client, region, name="Renamed plant", latitude="40.5", dc_capacity_mw="150"),
+        details(client, region, name="Renamed plant", latitude="40.5", inverter_capacity_mw="150"),
     )
     assert edited.status_code == 302
     submission = PlantSubmission.objects.get(plant=plant)
-    assert (submission.dc_capacity_mw, submission.base_configuration_id) == (
+    assert (submission.inverter_capacity_mw, submission.base_configuration_id) == (
         150,
         plant.current_configuration_id,
     )
@@ -469,7 +632,7 @@ def test_a_refused_location_correction_saves_none_of_the_changed_details() -> No
     client, _ = verified_admin()
     url = f"/admin/plants/{system.region.pk}/details/"
     opened = details(
-        client, system.region, name="Renamed plant", latitude="40.5", dc_capacity_mw="140"
+        client, system.region, name="Renamed plant", latitude="40.5", inverter_capacity_mw="140"
     )
     refused = client.post(url, opened)
     assert refused.status_code == 400
@@ -485,7 +648,7 @@ def test_a_refused_location_correction_saves_none_of_the_changed_details() -> No
     )
     assert Plant.objects.get(pk=plant.pk).name == "Plant"
     configuration = PlantConfiguration.objects.get(plant=plant)
-    assert (configuration.revision, configuration.dc_capacity_mw) == (1, 130)
+    assert (configuration.revision, configuration.inverter_capacity_mw) == (1, None)
     assert not RegionLocationChangeRequest.objects.exists()
     assert not AuditEvent.objects.filter(
         region=region, action=AuditAction.LOCATION_CHANGE_REQUESTED
@@ -500,7 +663,8 @@ def test_a_stale_details_page_asks_for_a_reload_and_a_plant_in_review_updates_it
         system.member,
         system.tenant.pk,
         system.region.pk,
-        PlantParameters(name="Plant", dc_capacity_mw=5),
+        PlantParameters(name="Plant"),
+        Values(5, 5),
     )
     client, _ = verified_admin()
     url = f"/admin/plants/{system.region.pk}/details/"
@@ -514,7 +678,7 @@ def test_a_stale_details_page_asks_for_a_reload_and_a_plant_in_review_updates_it
             client,
             system.region,
             dc_capacity_mw="7",
-            export_limit_mw="",
+            export_limit_mw="5",
             mounting_type="fixed",
             surface_tilt_degrees="30",
             surface_azimuth_degrees="170",
@@ -523,7 +687,7 @@ def test_a_stale_details_page_asks_for_a_reload_and_a_plant_in_review_updates_it
     assert saved.status_code == 302
     submission = PlantSubmission.objects.get(plant=plant)
     assert (
-        submission.dc_capacity_mw,
+        PlantCapacityRow.objects.get(capacity__plant=plant, capacity__revision=2).dc_capacity_mw,
         submission.surface_tilt_degrees,
         submission.surface_azimuth_degrees,
     ) == (
@@ -561,7 +725,7 @@ def test_a_details_save_does_not_find_a_location_moved_to_the_trash_while_it_wai
 ) -> None:
     system, _ = approved_plant()
     client, operator = verified_admin()
-    form = PlantDetailsForm(details(client, system.region))
+    form = PlantDetailsForm(details(client, system.region), capacity_editable=False)
     assert form.is_valid(), form.errors
     trash_while_the_save_waits(monkeypatch, system.region)
     with pytest.raises(Region.DoesNotExist):
@@ -573,14 +737,14 @@ def test_a_details_page_saved_after_its_location_moved_to_the_trash_answers_not_
 ) -> None:
     system, plant = approved_plant()
     client, _ = verified_admin()
-    opened = details(client, system.region, dc_capacity_mw="140")
+    opened = details(client, system.region, inverter_capacity_mw="140")
     trash_while_the_save_waits(monkeypatch, system.region)
 
     response = client.post(f"/admin/plants/{system.region.pk}/details/", opened)
 
     assert response.status_code == 404
     configuration = PlantConfiguration.objects.get(plant=plant)
-    assert (configuration.revision, configuration.dc_capacity_mw) == (1, 130)
+    assert (configuration.revision, configuration.inverter_capacity_mw) == (1, None)
 
 
 def test_a_details_page_saved_after_its_workspace_was_removed_answers_not_found(
@@ -588,7 +752,7 @@ def test_a_details_page_saved_after_its_workspace_was_removed_answers_not_found(
 ) -> None:
     system, plant = approved_plant()
     client, _ = verified_admin()
-    opened = details(client, system.region, dc_capacity_mw="140")
+    opened = details(client, system.region, inverter_capacity_mw="140")
     tenants = Tenant.objects
 
     class RemovedWhileWaiting:
@@ -605,7 +769,7 @@ def test_a_details_page_saved_after_its_workspace_was_removed_answers_not_found(
 
     assert response.status_code == 404
     configuration = PlantConfiguration.objects.get(plant=plant)
-    assert (configuration.revision, configuration.dc_capacity_mw) == (1, 130)
+    assert (configuration.revision, configuration.inverter_capacity_mw) == (1, None)
 
 
 def test_a_details_page_opened_before_an_approval_cannot_save_onto_the_approved_plant() -> None:
@@ -614,10 +778,11 @@ def test_a_details_page_opened_before_an_approval_cannot_save_onto_the_approved_
         system.member,
         system.tenant.pk,
         system.region.pk,
-        PlantParameters(name="Plant", dc_capacity_mw=130, export_limit_mw=100),
+        PlantParameters(name="Plant"),
+        Values(100, 130),
     )
     client, _ = verified_admin()
-    opened = details(client, system.region, dc_capacity_mw="140")
+    opened = details(client, system.region, inverter_capacity_mw="140")
     validate_binding(system.admin, system.binding.pk, FakeAdapter(), NOW)
     approve_region(system.admin, system.region.pk, system.binding.pk, NOW)
 
@@ -626,7 +791,7 @@ def test_a_details_page_opened_before_an_approval_cannot_save_onto_the_approved_
     assert refused.status_code == 400
     assert "This plant changed after you opened this page." in refused.content.decode()
     configuration = PlantConfiguration.objects.get(plant=plant)
-    assert (configuration.revision, configuration.dc_capacity_mw) == (1, 130)
+    assert (configuration.revision, configuration.inverter_capacity_mw) == (1, None)
 
 
 BLOCKED_FOR_OPERATOR = "Approve the suspended plant again before changing its technical details."
@@ -638,7 +803,7 @@ def test_a_blocked_details_save_tells_the_operator_what_to_do_and_saves_nothing(
     client, _ = verified_admin()
     url = f"/admin/plants/{system.region.pk}/details/"
     response = client.post(
-        url, details(client, system.region, dc_capacity_mw="140", latitude="40.5")
+        url, details(client, system.region, inverter_capacity_mw="140", latitude="40.5")
     )
     assert response.status_code == 400
     page = response.content.decode()

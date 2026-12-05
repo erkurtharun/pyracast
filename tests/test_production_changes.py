@@ -393,7 +393,7 @@ def test_current_configuration_and_meter_basis_boundaries(monkeypatch: pytest.Mo
         system.tenant.pk,
         system.region.pk,
         plant.pk,
-        PlantParameters(name="New", dc_capacity_mw=130, measurement_basis="ac_generation"),
+        PlantParameters(name="New", inverter_capacity_mw=130, measurement_basis="ac_generation"),
     )
     plant.refresh_from_db()
     config = plant.current_configuration

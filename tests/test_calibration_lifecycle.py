@@ -92,7 +92,7 @@ def test_a_configuration_revision_completes_open_runs_as_superseded(
     enabled = set_calibration_automation(system.admin, *scope[1:], enabled=True)
     run = request_run(system, plant)
 
-    revise_plant(*scope, PlantParameters(name="Changed", dc_capacity_mw=140))
+    revise_plant(*scope, PlantParameters(name="Changed", inverter_capacity_mw=140))
 
     run.refresh_from_db()
     assert (run.status, run.completed_at, run.lease_token) == ("superseded", NOW, None)

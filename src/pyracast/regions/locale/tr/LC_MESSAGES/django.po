@@ -2123,8 +2123,17 @@ msgstr "IANA adı, örneğin Europe/Istanbul."
 msgid "Inverter capacity (MW AC, optional)"
 msgstr "İnverter gücü (MW AC, isteğe bağlı)"
 
-msgid "Grid export limit (MW, optional)"
-msgstr "Şebekeye veriş sınırı (MW, isteğe bağlı)"
+msgid "Capacity"
+msgstr "Kurulu güç"
+
+msgid "Applies from"
+msgstr "Geçerli olduğu gün"
+
+msgid "Applies from (optional)"
+msgstr "Geçerli olduğu gün (isteğe bağlı)"
+
+msgid "Planned"
+msgstr "Planlandı"
 
 msgid "Panel tilt (°, optional)"
 msgstr "Panel eğimi (°, isteğe bağlı)"

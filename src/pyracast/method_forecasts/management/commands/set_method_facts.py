@@ -4,7 +4,7 @@ from typing import Any
 from django.core.management.base import BaseCommand, CommandParser
 
 from ...assemble import canonical_json
-from ...operator import active_plant, capacity_facts, operator, store_facts
+from ...operator import active_plant, operator, store_facts
 
 
 class Command(BaseCommand):
@@ -15,7 +15,6 @@ class Command(BaseCommand):
         parser.add_argument("--plant-id", required=True, type=int)
         parser.add_argument("--altitude-m", required=True, type=float)
         parser.add_argument("--history-from", required=True, type=date.fromisoformat)
-        parser.add_argument("--facts", required=True, action="append")
         parser.add_argument("--reason", required=True)
 
     def handle(self, *args: Any, **options: Any) -> None:
@@ -27,7 +26,6 @@ class Command(BaseCommand):
             plant,
             options["altitude_m"],
             first,
-            capacity_facts(options["facts"], first),
             options["reason"],
         )
         self.stdout.write(
@@ -38,7 +36,6 @@ class Command(BaseCommand):
                     "revision": row.revision,
                     "altitude_m": row.altitude_m,
                     "history_from": row.history_from,
-                    "facts": row.facts,
                     "recorded_at": row.recorded_at,
                     "actor_id": row.actor_id,
                     "reason": row.reason,

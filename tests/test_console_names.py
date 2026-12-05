@@ -19,6 +19,7 @@ from pyracast.notifications.models import (
     NotificationDeliveryStatus,
     NotificationSettings,
 )
+from pyracast.plants.capacity import Values
 from pyracast.plants.models import MeasurementBasis, PlantEventAction
 from pyracast.plants.parameters import PlantParameters
 from pyracast.plants.sites import submit_site
@@ -105,7 +106,8 @@ def test_the_workspace_page_names_the_roles_and_their_actions(
     submit_site(
         owner,
         tenant.pk,
-        PlantParameters(name="Console site", dc_capacity_mw=1.5),
+        PlantParameters(name="Console site"),
+        Values(1.5, 1.5),
         latitude=41,
         longitude=29,
         timezone="Europe/Istanbul",
@@ -126,9 +128,9 @@ def test_the_workspace_page_names_the_roles_and_their_actions(
                 "<dt>Workspace</dt>",
                 "<dt>Location</dt>",
                 "<dt>Time zone</dt>",
-                "<dt>Panel capacity (MWp)</dt><dd>4.2</dd>",
+                '<td data-label="Panel capacity (MWp)">4.2</td>',
                 "<dt>Inverter capacity (MW AC)</dt><dd>4.0</dd>",
-                "<dt>Grid export limit (MW)</dt><dd>3.8</dd>",
+                '<td data-label="Grid export limit (MW)">3.8</td>',
                 "<dt>Meter point</dt><dd>Energy delivered to the grid</dd>",
                 '<h2 id="details-title">Plant</h2>',
                 ">Edit plant</a>",
@@ -151,9 +153,9 @@ def test_the_workspace_page_names_the_roles_and_their_actions(
                 "<dt>Çal\u0131şma alan\u0131</dt>",
                 "<dt>Konum</dt>",
                 "<dt>Saat dilimi</dt>",
-                "<dt>Panel kurulu gücü (MWp)</dt><dd>4,2</dd>",
+                '<td data-label="Panel kurulu gücü (MWp)">4,2</td>',
                 "<dt>İnverter gücü (MW AC)</dt><dd>4,0</dd>",
-                "<dt>Şebekeye veriş s\u0131n\u0131r\u0131 (MW)</dt><dd>3,8</dd>",
+                '<td data-label="Şebekeye veriş s\u0131n\u0131r\u0131 (MW)">3,8</td>',
                 "<dt>Ölçüm noktas\u0131</dt><dd>Şebekeye verilen enerji</dd>",
                 '<h2 id="details-title">Santral</h2>',
                 ">Santrali düzenle</a>",

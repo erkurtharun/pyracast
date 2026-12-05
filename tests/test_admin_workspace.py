@@ -610,11 +610,11 @@ def test_setup_page_shows_the_values_approval_activates_and_marks_a_waiting_subm
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     system, plant = make_plant(monkeypatch)
-    PlantSubmission.objects.create(plant=plant, dc_capacity_mw=99, submitted_by=system.member)
+    PlantSubmission.objects.create(plant=plant, submitted_by=system.member, inverter_capacity_mw=99)
     client, _ = verified_admin()
     url = reverse("admin:workspace_plant", args=(system.region.pk,))
     page = client.get(url).content
-    assert b"<dt>Panel capacity (MWp)</dt><dd>130.0</dd>" in page
+    assert b'<td data-label="Panel capacity (MWp)">130.0</td>' in page
     assert b"99.0" not in page
     assert b'<span class="badge">In review</span>' not in page
     set_review_status(Region.objects.get(pk=system.region.pk), RegionStatus.PENDING)
@@ -623,11 +623,11 @@ def test_setup_page_shows_the_values_approval_activates_and_marks_a_waiting_subm
         system.tenant.pk,
         system.region.pk,
         plant.pk,
-        PlantParameters(name=plant.name, dc_capacity_mw=77, export_limit_mw=100),
+        PlantParameters(name=plant.name, inverter_capacity_mw=77),
     )
     page = client.get(url).content
-    assert b"<dt>Panel capacity (MWp)</dt><dd>77.0</dd>" in page
-    assert b"130.0" not in page
+    assert b"<dt>Inverter capacity (MW AC)</dt><dd>77.0</dd>" in page
+    assert b'<td data-label="Panel capacity (MWp)">130.0</td>' in page
     assert b'<span class="badge">In review</span>' in page
 
 

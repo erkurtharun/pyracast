@@ -1,10 +1,12 @@
 from dataclasses import fields
+from datetime import date
 from typing import Any
 
 from django.contrib.auth.models import User
 from django.core.exceptions import ObjectDoesNotExist, PermissionDenied, ValidationError
 from django.core.management.base import BaseCommand, CommandError, CommandParser
 
+from pyracast.plants.capacity import CAPACITY_FIELDS, Values
 from pyracast.plants.operations import create_plant, revise_plant_outcome
 from pyracast.plants.parameters import PlantParameters
 from pyracast.regions.models import Region
@@ -22,7 +24,8 @@ class Command(BaseCommand):
         parser.add_argument("--username", required=True)
         parser.add_argument("--region-id", required=True, type=int)
         parser.add_argument("--name", required=True)
-        parser.add_argument("--dc-capacity-mw", required=True, type=float)
+        parser.add_argument("--dc-capacity-mw", type=float)
+        parser.add_argument("--capacities-from", type=date.fromisoformat)
         parser.add_argument("--inverter-capacity-mw", type=float)
         parser.add_argument("--export-limit-mw", type=float)
         parser.add_argument(
@@ -56,6 +59,16 @@ class Command(BaseCommand):
             raise CommandError(
                 "Plant configuration failed: --expected-revision must be at least 1."
             )
+        creating = options["plant_id"] is None
+        if creating and any(options[name] is None for name in CAPACITY_FIELDS[:2]):
+            raise CommandError(
+                "Plant configuration failed: supply panel capacity and grid export limit."
+            )
+        if not creating and any(options[name] is not None for name in CAPACITY_FIELDS):
+            raise CommandError(
+                "Plant configuration failed: capacity changes are made in "
+                "the plant's capacity list."
+            )
         try:
             actor = User.objects.get(username=options["username"])
             region = Region.objects.get(pk=options["region_id"])
@@ -63,7 +76,17 @@ class Command(BaseCommand):
                 **{field.name: options[field.name] for field in fields(PlantParameters)}
             )
             if options["plant_id"] is None:
-                plant = create_plant(actor, region.tenant_id, region.pk, parameters)
+                plant = create_plant(
+                    actor,
+                    region.tenant_id,
+                    region.pk,
+                    parameters,
+                    Values(
+                        options["export_limit_mw"],
+                        options["dc_capacity_mw"],
+                        options["capacities_from"],
+                    ),
+                )
                 revisions = str(plant.parameters_revision)
             else:
                 outcome = revise_plant_outcome(

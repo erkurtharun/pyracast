@@ -12,6 +12,7 @@ from pyracast.connections.models import SiteBinding
 from pyracast.forecasts.validation import validate_binding
 from pyracast.plants import approval
 from pyracast.plants.approval import ReviewDecision, approve_region, decide_review
+from pyracast.plants.capacity import Values
 from pyracast.plants.models import Plant, PlantConfiguration
 from pyracast.plants.operations import create_plant, revise_plant
 from pyracast.plants.parameters import PlantParameters
@@ -99,9 +100,7 @@ def test_approval_is_refused_when_the_declaration_changed_after_the_page_opened(
         system.tenant.pk,
         system.region.pk,
         plant.pk,
-        PlantParameters(
-            name=plant.name, dc_capacity_mw=9.9, inverter_capacity_mw=4, export_limit_mw=3.8
-        ),
+        PlantParameters(name=plant.name, inverter_capacity_mw=4.1),
     )
 
     url = plant_url(system.region)
@@ -260,7 +259,7 @@ def test_a_location_decision_is_refused_after_the_review_status_changed() -> Non
 
 
 def customer_edit(system: System, plant: Plant, **changes: Any) -> None:
-    values: dict[str, Any] = {"name": "East array", "dc_capacity_mw": 100, **changes}
+    values: dict[str, Any] = {"name": "East array", "inverter_capacity_mw": 100, **changes}
     revise_plant(
         system.member, system.tenant.pk, system.region.pk, plant.pk, PlantParameters(**values)
     )
@@ -274,11 +273,12 @@ def edited_while_approved_then_back_in_review() -> tuple[System, Plant, SiteBind
         system.member,
         system.tenant.pk,
         system.region.pk,
-        PlantParameters(name="East array", dc_capacity_mw=100),
+        PlantParameters(name="East array", inverter_capacity_mw=100),
+        Values(100, 100),
     )
     validate_binding(system.admin, system.binding.pk, FakeAdapter(), NOW)
     approve_region(system.admin, system.region.pk, system.binding.pk, NOW)
-    customer_edit(system, plant, dc_capacity_mw=150)
+    customer_edit(system, plant, inverter_capacity_mw=150)
     replacement = configure_binding(
         system.admin,
         system.region.pk,
@@ -297,7 +297,8 @@ def activated(plant: Plant) -> tuple[int, int, float]:
     configuration = plant.current_configuration
     assert configuration is not None
     assert configuration.binding_id is not None
-    return configuration.binding_id, configuration.revision, configuration.dc_capacity_mw
+    assert configuration.inverter_capacity_mw is not None
+    return configuration.binding_id, configuration.revision, configuration.inverter_capacity_mw
 
 
 def test_the_review_page_shows_and_approval_activates_the_values_edited_while_approved() -> None:
@@ -306,8 +307,8 @@ def test_the_review_page_shows_and_approval_activates_the_values_edited_while_ap
 
     page = client.get(plant_url(system.region)).content.decode()
 
-    assert "<dt>Panel capacity (MWp)</dt><dd>150.0</dd>" in page
-    assert "<dt>Panel capacity (MWp)</dt><dd>100.0</dd>" not in page
+    assert "<dt>Inverter capacity (MW AC)</dt><dd>150.0</dd>" in page
+    assert "<dt>Inverter capacity (MW AC)</dt><dd>100.0</dd>" not in page
     approval = {**page_actions(client, system.region), "action": "approve"}
     assert notices(client, plant_url(system.region), approval) == (302, [APPROVED])
     assert activated(plant) == (replacement.pk, 3, 150)
@@ -315,7 +316,7 @@ def test_the_review_page_shows_and_approval_activates_the_values_edited_while_ap
 
 @pytest.mark.parametrize(
     "edit",
-    [{"dc_capacity_mw": 100}, {"dc_capacity_mw": 150, "name": "West array"}],
+    [{"inverter_capacity_mw": 100}, {"inverter_capacity_mw": 150, "name": "West array"}],
     ids=["back_to_the_value_of_the_earlier_submission", "rename"],
 )
 def test_an_edit_after_the_review_page_opened_refuses_the_approval(edit: dict[str, Any]) -> None:
@@ -332,9 +333,9 @@ def test_an_edit_after_the_review_page_opened_refuses_the_approval(edit: dict[st
     assert activated(plant) == (system.binding.pk, 2, 150)
 
 
-def shown_capacity(response: Any) -> float:
+def shown_inverter_capacity(response: Any) -> float:
     shown = re.findall(
-        r"<dt>Panel capacity \(MWp\)</dt><dd>([0-9.]+)</dd>", response.content.decode()
+        r"<dt>Inverter capacity \(MW AC\)</dt><dd>([0-9.]+)</dd>", response.content.decode()
     )
     assert len(shown) == 1, shown
     return float(shown[0])
@@ -351,7 +352,7 @@ def test_the_values_a_review_page_shows_are_the_values_its_approval_activates(
     def edited_after_the_read(region_id: int) -> Any:
         rows = read(region_id)
         for capacity in edits:
-            customer_edit(system, plant, dc_capacity_mw=capacity)
+            customer_edit(system, plant, inverter_capacity_mw=capacity)
         return rows
 
     with monkeypatch.context() as patched:
@@ -359,8 +360,8 @@ def test_the_values_a_review_page_shows_are_the_values_its_approval_activates(
         patched.setattr(plant_review, "declarations", edited_after_the_read)
         page = client.get(plant_url(system.region))
 
-    shown = shown_capacity(page)
-    customer_edit(system, plant, dc_capacity_mw=shown)
+    shown = shown_inverter_capacity(page)
+    customer_edit(system, plant, inverter_capacity_mw=shown)
     approved = {**actions_of(page), "action": "approve"}
     assert notices(client, plant_url(system.region), approved) == (302, [APPROVED])
     assert activated(plant) == (replacement.pk, 3, shown)
@@ -370,11 +371,11 @@ def refused_after_an_edit_to_175() -> tuple[System, Plant, SiteBinding, Client, 
     system, plant, replacement = edited_while_approved_then_back_in_review()
     client, _ = verified_admin()
     seen = page_actions(client, system.region)
-    customer_edit(system, plant, dc_capacity_mw=175)
+    customer_edit(system, plant, inverter_capacity_mw=175)
     refused = client.post(plant_url(system.region), {**seen, "action": "approve"})
     assert refused.status_code == 400
     assert DECLARATION_CHANGED in refused.content.decode()
-    assert shown_capacity(refused) == 175
+    assert shown_inverter_capacity(refused) == 175
     return system, plant, replacement, client, refused
 
 
@@ -395,13 +396,13 @@ def test_a_page_refused_for_changed_values_carries_the_form_a_fresh_page_carries
 
 def test_a_page_refused_for_changed_values_refuses_when_they_change_again() -> None:
     system, plant, _, client, refused = refused_after_an_edit_to_175()
-    customer_edit(system, plant, dc_capacity_mw=180)
+    customer_edit(system, plant, inverter_capacity_mw=180)
 
     again = client.post(plant_url(system.region), {**actions_of(refused), "action": "approve"})
 
     assert again.status_code == 400
     assert DECLARATION_CHANGED in again.content.decode()
-    assert shown_capacity(again) == 180
+    assert shown_inverter_capacity(again) == 180
     assert activated(plant) == (system.binding.pk, 2, 150)
 
 
@@ -410,8 +411,8 @@ def test_values_edited_away_and_back_after_the_review_page_opened_are_approved()
     client, _ = verified_admin()
     seen = {**page_actions(client, system.region), "action": "approve"}
 
-    customer_edit(system, plant, dc_capacity_mw=120)
-    customer_edit(system, plant, dc_capacity_mw=150)
+    customer_edit(system, plant, inverter_capacity_mw=120)
+    customer_edit(system, plant, inverter_capacity_mw=150)
 
     assert notices(client, plant_url(system.region), seen) == (302, [APPROVED])
     assert activated(plant) == (replacement.pk, 3, 150)
@@ -461,7 +462,7 @@ def test_the_review_page_names_the_plant_from_the_read_its_values_and_hash_come_
 
     def renamed_after_the_read(region_id: int) -> Any:
         rows = approval.declarations(region_id)
-        customer_edit(system, plant, name="Renamed array", dc_capacity_mw=150)
+        customer_edit(system, plant, name="Renamed array", inverter_capacity_mw=150)
         return rows
 
     monkeypatch.setattr(plant_review, "declarations", renamed_after_the_read)

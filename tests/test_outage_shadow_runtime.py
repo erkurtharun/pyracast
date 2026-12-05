@@ -24,7 +24,7 @@ from pyracast.orchestration.kinds import OUTAGE_SHADOW, register_actors
 from pyracast.plants.models import MethodIssue, Plant, PlantMethodFacts
 from pyracast.plants.outage_signals import OutageSignal
 from pyracast.trash import RETENTION, purge_expired, trash_region
-from tests.support.method_issues import LIVE_SLOT, VERSION, enroll
+from tests.support.method_issues import LIVE_SLOT, VERSION, capacity_of, enroll
 from tests.support.plant_operations import make_plant
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -40,6 +40,7 @@ def issue(
 ) -> MethodIssue:
     return MethodIssue.objects.create(
         plant=plant,
+        capacity=capacity_of(plant),
         facts=facts,
         configuration=plant.current_configuration,
         version=VERSION,

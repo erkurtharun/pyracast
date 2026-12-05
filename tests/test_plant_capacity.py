@@ -1,0 +1,333 @@
+from datetime import date, timedelta
+from typing import Any
+
+import pytest
+from django.apps import apps
+from django.contrib.auth.models import User
+from django.db import IntegrityError, transaction
+from django.test import Client
+
+from pyracast.accounts.models import Membership, WorkspaceRole
+from pyracast.accounts.operations import reassign_workspace_admin
+from pyracast.forecasts.models import CollectionJob
+from pyracast.incidents.detection_state import OutageDetectionScan
+from pyracast.metering.models import EpiasCollectionJob
+from pyracast.plants.models import PlantConfiguration, PlantEvent
+from pyracast.regions.models import RegionStatus
+from pyracast.trash import trash_region
+from tests.support.concurrency import behind_open_transaction
+from tests.support.method_issues import weather_transport
+from tests.support.plant_capacity import (
+    FIRST,
+    FUTURE,
+    MORNING,
+    SECOND,
+    TODAY,
+    CapacitySite,
+    make_capacity_site,
+    period,
+)
+from tests.support.plant_capacity import (
+    capacity_site as capacity_site,
+)
+from tests.support.plant_operations import request_run
+
+pytestmark = pytest.mark.django_db(transaction=True)
+
+
+def add_viewer(site: CapacitySite) -> tuple[User, Client]:
+    user = User.objects.create_user("capacity-viewer", email="viewer@example.com")
+    Membership.objects.create(user=user, tenant=site.system.tenant, role=WorkspaceRole.VIEWER)
+    client = Client()
+    client.force_login(user)
+    return user, client
+
+
+def test_capacity_save_updates_the_list_without_recollecting_data(
+    capacity_site: CapacitySite, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    site = capacity_site
+    assert site.plant.current_configuration_id is not None
+    scan, _ = OutageDetectionScan.objects.update_or_create(
+        plant=site.plant,
+        defaults={
+            "configuration_id": site.plant.current_configuration_id,
+            "next_scan_at": MORNING,
+            "processed_through": TODAY - timedelta(days=1),
+            "checkpoint": {"window": "held"},
+        },
+    )
+    run = request_run(site.system, site.plant)
+    counts = (
+        PlantConfiguration.objects.count(),
+        EpiasCollectionJob.objects.count(),
+        CollectionJob.objects.count(),
+    )
+    sent = weather_transport(monkeypatch)
+    response = site.save("add", **FUTURE)
+    assert response.status_code == 200, response.content
+    shown = response.json()["capacity"]
+    assert shown == {
+        "revision": 2,
+        "rows": [
+            FUTURE | {"entry": 3, "state": "planned"},
+            SECOND | {"entry": 2, "state": "current"},
+            FIRST | {"entry": 1, "state": "past"},
+        ],
+    }
+    event = PlantEvent.objects.get(plant=site.plant, action="capacity_changed")
+    assert event.actor_id == site.system.member.pk
+    assert event.details == {
+        "revision": 2,
+        "operation": "add",
+        "before": [FIRST, SECOND],
+        "after": [FIRST, SECOND, FUTURE],
+    }
+    assert counts == (
+        PlantConfiguration.objects.count(),
+        EpiasCollectionJob.objects.count(),
+        CollectionJob.objects.count(),
+    )
+    assert sent == []
+    latest = OutageDetectionScan.objects.get(pk=scan.pk)
+    assert (latest.configuration_id, latest.checkpoint, latest.processed_through) == (
+        scan.configuration_id,
+        scan.checkpoint,
+        scan.processed_through,
+    )
+    run.refresh_from_db()
+    assert run.status == "superseded"
+    completion = PlantEvent.objects.get(plant=site.plant, action="calibration_completed")
+    assert completion.details["reason"] == "capacity_changed"
+    _, viewer = add_viewer(site)
+    assert viewer.get(site.plants_url).json()["results"][0]["capacity"] == shown
+    assert viewer.get(f"{site.tenant_url}sites/").json()["results"][0]["plant"]["capacity"] == shown
+
+
+def test_capacity_writes_require_the_workspace_administrator(capacity_site: CapacitySite) -> None:
+    site = capacity_site
+    _, viewer = add_viewer(site)
+    response = viewer.post(
+        f"{site.plant_url}capacity/",
+        {"operation": "add", "revision": 1, **FUTURE},
+        content_type="application/json",
+    )
+    assert response.status_code == 403, response.content
+    assert response.json()["code"] == "workspace_admin_required"
+
+
+def test_suspended_plants_refuse_capacity_edits(capacity_site: CapacitySite) -> None:
+    site = capacity_site
+    site.system.region.status = RegionStatus.SUSPENDED
+    site.system.region.save(update_fields=("status",))
+    response = site.save("add", **FUTURE)
+    assert response.status_code == 400, response.content
+    assert response.json()["code"] == "plant_edit_blocked"
+    assert response.json()["message"] == (
+        "Pyracast suspended this plant, so its technical details cannot be changed."
+    )
+
+
+def test_trashed_plants_have_no_capacity_write_route(capacity_site: CapacitySite) -> None:
+    site = capacity_site
+    trash_region(site.system.member, site.system.tenant.pk, site.system.region.pk)
+    assert site.save("add", **FUTURE).status_code == 404
+
+
+@pytest.mark.parametrize(
+    ("day", "field", "message", "entry"),
+    [
+        (date(2026, 3, 8), "first_day", "There is already a change on this day.", 2),
+        (
+            date(2026, 6, 1),
+            "export_limit_mw",
+            "The values are the same as the period before. Change a value.",
+            None,
+        ),
+        (
+            date(2026, 2, 1),
+            "export_limit_mw",
+            "The values are the same as the period after. Change a value.",
+            None,
+        ),
+    ],
+)
+def test_a_new_row_must_change_capacity_on_a_distinct_day(
+    capacity_site: CapacitySite, day: date, field: str, message: str, entry: int | None
+) -> None:
+    response = capacity_site.save("add", **period(day, 100, 130.48))
+    assert response.status_code == 400, response.content
+    assert response.json()["fields"] == {field: message}
+    if entry is not None:
+        assert response.json()["entry"] == entry
+
+
+@pytest.mark.parametrize("field", ["dc_capacity_mw", "export_limit_mw"])
+@pytest.mark.parametrize("value", [0, -1, None])
+def test_capacity_rows_require_two_positive_values(
+    capacity_site: CapacitySite, field: str, value: int | None
+) -> None:
+    values = FUTURE.copy()
+    if value is None:
+        del values[field]
+    else:
+        values[field] = value
+    response = capacity_site.save("add", **values)
+    assert response.status_code == 400, response.content
+    assert response.json()["fields"] == {field: "Enter a value above 0."}
+
+
+def test_only_row_cannot_be_moved_past_today(monkeypatch: pytest.MonkeyPatch) -> None:
+    site = make_capacity_site(monkeypatch, [FIRST])
+    response = site.save("correct", entry=1, **period(TODAY + timedelta(days=1), 93.01, 121.08))
+    assert response.status_code == 400, response.content
+    assert response.json()["fields"] == {"first_day": "Choose today or an earlier day."}
+
+
+def test_earliest_row_can_move_if_another_row_is_already_in_force(
+    capacity_site: CapacitySite,
+) -> None:
+    future = period(TODAY + timedelta(days=1), 93.01, 121.08)
+    response = capacity_site.save("correct", entry=1, **future)
+    assert response.status_code == 200, response.content
+    assert response.json()["capacity"]["rows"] == [
+        future | {"entry": 1, "state": "planned"},
+        SECOND | {"entry": 2, "state": "current"},
+    ]
+
+
+@pytest.mark.parametrize("planned", [False, True])
+def test_deleting_a_row_requires_current_values_to_remain(
+    monkeypatch: pytest.MonkeyPatch, planned: bool
+) -> None:
+    site = make_capacity_site(monkeypatch, [FIRST, FUTURE] if planned else [FIRST])
+    response = site.save("delete", entry=1)
+    assert response.status_code == 400, response.content
+    assert response.json()["fields"] == {
+        "entry": "This change cannot be deleted because no current values would remain."
+    }
+
+
+def test_a_change_can_be_planned_years_ahead(capacity_site: CapacitySite) -> None:
+    response = capacity_site.save("add", **period(date(2031, 6, 1), 100, 140))
+    assert response.status_code == 200, response.content
+    assert response.json()["capacity"]["rows"][0]["state"] == "planned"
+
+
+def test_deleting_between_equal_rows_keeps_only_the_earlier_row(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    third = period(date(2026, 6, 1), 93.01, 121.08)
+    site = make_capacity_site(monkeypatch, [FIRST, SECOND, third])
+    response = site.save("delete", entry=2)
+    assert response.status_code == 200, response.content
+    assert response.json()["capacity"] == {
+        "revision": 2,
+        "rows": [FIRST | {"entry": 1, "state": "current"}],
+    }
+    event = PlantEvent.objects.get(plant=site.plant, action="capacity_changed")
+    assert event.details == {
+        "revision": 2,
+        "operation": "delete",
+        "before": [FIRST, SECOND, third],
+        "after": [FIRST],
+    }
+
+
+def test_concurrent_saves_keep_edits_to_different_capacity_rows(
+    capacity_site: CapacitySite,
+) -> None:
+    site = capacity_site
+    other = Client()
+    other.force_login(site.system.member)
+    corrected = SECOND | {"dc_capacity_mw": 131}
+    first, second = behind_open_transaction(
+        lambda: site.save("correct", entry=2, **corrected),
+        lambda: other.post(
+            f"{site.plant_url}capacity/",
+            {"operation": "add", "revision": 1, **FUTURE},
+            content_type="application/json",
+        ),
+    )
+    assert first.status_code == second.status_code == 200, (first.content, second.content)
+    assert second.json()["capacity"] == {
+        "revision": 3,
+        "rows": [
+            FUTURE | {"entry": 3, "state": "planned"},
+            corrected | {"entry": 2, "state": "current"},
+            FIRST | {"entry": 1, "state": "past"},
+        ],
+    }
+
+
+def test_a_stale_same_row_edit_conflicts_after_administrator_transfer(
+    capacity_site: CapacitySite,
+) -> None:
+    site = capacity_site
+    user, other = add_viewer(site)
+    correction = SECOND | {"dc_capacity_mw": 131}
+    first = site.save("correct", entry=2, **correction)
+    assert first.status_code == 200, first.content
+    reassign_workspace_admin(
+        site.system.admin, site.system.tenant.pk, user.pk, expected_admin_id=site.system.member.pk
+    )
+    retry = other.post(
+        f"{site.plant_url}capacity/",
+        {"operation": "correct", "revision": 1, "entry": 2, **correction},
+        content_type="application/json",
+    )
+    assert retry.status_code == 200, retry.content
+    assert retry.json() == first.json()
+    stale = other.post(
+        f"{site.plant_url}capacity/",
+        {
+            "operation": "correct",
+            "revision": 1,
+            "entry": 2,
+            **(correction | {"dc_capacity_mw": 132}),
+        },
+        content_type="application/json",
+    )
+    assert stale.status_code == 409, stale.content
+    assert stale.json()["code"] == "capacity_entry_changed"
+    assert stale.json()["entry"] == 2
+    assert stale.json()["current"] == first.json()
+    assert PlantEvent.objects.filter(plant=site.plant, action="capacity_changed").count() == 1
+
+
+def test_concurrent_adds_cannot_save_two_rows_for_the_same_day(capacity_site: CapacitySite) -> None:
+    site = capacity_site
+    other = Client()
+    other.force_login(site.system.member)
+    alternate = FUTURE | {"dc_capacity_mw": 145}
+    first, second = behind_open_transaction(
+        lambda: site.save("add", **FUTURE),
+        lambda: other.post(
+            f"{site.plant_url}capacity/",
+            {"operation": "add", "revision": 1, **alternate},
+            content_type="application/json",
+        ),
+    )
+    assert first.status_code == 200, first.content
+    assert second.status_code == 400, second.content
+    assert second.json()["entry"] == 3
+    assert PlantEvent.objects.filter(plant=site.plant, action="capacity_changed").count() == 1
+    assert (
+        site.client.get(site.plants_url).json()["results"][0]["capacity"]
+        == first.json()["capacity"]
+    )
+
+
+@pytest.mark.parametrize(
+    ("model_name", "scope", "updates"),
+    [
+        ("PlantCapacity", "plant_id", {"revision": 99}),
+        ("PlantCapacityRow", "capacity__plant_id", {"dc_capacity_mw": 1}),
+    ],
+)
+def test_recorded_capacity_revisions_and_rows_are_immutable(
+    capacity_site: CapacitySite, model_name: str, scope: str, updates: dict[str, Any]
+) -> None:
+    model = apps.get_model("plants", model_name)
+    with pytest.raises(IntegrityError, match="immutable"), transaction.atomic():
+        model._default_manager.filter(**{scope: capacity_site.plant.pk}).update(**updates)

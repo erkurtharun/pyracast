@@ -11,6 +11,7 @@ from django.utils import timezone
 
 from pyracast.accounts.models import Membership, Tenant, WorkspaceRole
 from pyracast.plants.approval import declaration_fingerprint
+from pyracast.plants.capacity import Values
 from pyracast.plants.models import MountingType, Plant
 from pyracast.plants.parameters import PlantParameters
 from pyracast.plants.sites import submit_site
@@ -44,12 +45,8 @@ def site_free(monkeypatch: pytest.MonkeyPatch) -> SiteFree:
     region = submit_site(
         member,
         tenant.pk,
-        PlantParameters(
-            name="Solar plant",
-            dc_capacity_mw=100,
-            export_limit_mw=76,
-            mounting_type=MountingType.TRACKING,
-        ),
+        PlantParameters(name="Solar plant", mounting_type=MountingType.TRACKING),
+        Values(76, 100),
         latitude=39,
         longitude=35,
         timezone="Europe/Istanbul",

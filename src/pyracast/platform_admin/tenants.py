@@ -8,7 +8,6 @@ from django.contrib.contenttypes.models import ContentType
 from django.core.paginator import Paginator
 from django.db import transaction
 from django.db.models import Count, Exists, OuterRef, Q, QuerySet, Subquery
-from django.db.models.functions import Coalesce
 from django.http import HttpRequest, QueryDict
 from django.utils import timezone
 from django.utils.translation import gettext as _
@@ -29,6 +28,7 @@ from pyracast.accounts.operations import (
     reassign_workspace_admin,
 )
 from pyracast.errors import ConflictError, ErrorCode
+from pyracast.plants.capacity import in_force, local_day, plant_capacity, with_latest_capacity
 from pyracast.plants.models import Plant
 from pyracast.platform_admin.read_models import summarize_plant, workspace_regions
 from pyracast.regions.models import active_region
@@ -270,13 +270,17 @@ def workspace_context(tenant: Tenant) -> dict[str, Any]:
         (member.user for member in members if member.role == WorkspaceRole.ADMIN), None
     )
     invitations = list(pending_invitations(tenant.pk).order_by("-created_at", "-pk"))
-    capacities = dict(
-        Plant.objects.filter(region__tenant=tenant)
-        .annotate(
-            capacity=Coalesce("current_configuration__dc_capacity_mw", "submission__dc_capacity_mw")
-        )
-        .values_list("region_id", "capacity")
+    capacities: dict[int, float] = {}
+    now = timezone.now()
+    plants = with_latest_capacity(Plant.objects.filter(region__tenant=tenant)).select_related(
+        "region"
     )
+    for plant in plants:
+        capacity = plant_capacity(plant)
+        if capacity is None:
+            continue
+        if (current := in_force(capacity[1], local_day(now, plant.region.timezone))) is not None:
+            capacities[plant.region_id] = current.dc_capacity_mw
     return {
         "tenant": tenant,
         "administrator": member_label(administrator) if administrator else "",

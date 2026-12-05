@@ -111,7 +111,7 @@ def test_reference_capacity_scales_power_without_changing_irradiation(
             }
         ]
     )
-    plant_configuration = PlantConfiguration(binding=site, dc_capacity_mw=130)
+    plant_configuration = PlantConfiguration(binding=site)
     assert power_intervals(snapshot, plant_configuration, model_version=MODEL_VERSION)[
         0
     ].power_mw == pytest.approx(78)

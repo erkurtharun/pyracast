@@ -160,7 +160,7 @@ def test_native_earlier_configuration_correction_is_shown_apart_and_reentry_afte
         system.tenant.pk,
         system.region.pk,
         plant.pk,
-        PlantParameters(name="New", dc_capacity_mw=150),
+        PlantParameters(name="New", inverter_capacity_mw=150),
     )
     plant.refresh_from_db()
     result = production_history(plant, start_date=DAY, end_date=DAY, native_intervals=True)

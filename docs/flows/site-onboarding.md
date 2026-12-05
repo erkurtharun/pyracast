@@ -54,6 +54,7 @@ sequenceDiagram
 | `accounts_membership`, `auth_user`, `accounts_tenant` | R, tenant `FOR UPDATE` | Administrator check (route policy and operation), per-workspace lock |
 | `regions_region`, `plants_plant` | R/W | Region insert (`status=pending`, `revision=1`, coordinates rounded to 6 decimals), duplicate probe, `FOR UPDATE` in `create_plant`; plant insert after an active-plant probe, named from the request's `name` |
 | `plants_plantsubmission`, `plants_plantevent` | W | `update_or_create` of the technical declaration (later edits by `revise_plant`); event `submission_saved`; `updated_at` is shown as "Last changed" on the review page and decides nothing |
+| `plants_plantcapacity`, `plants_plantcapacityrow` | W | Capacity revision 1 and its initial row are saved with the declaration |
 | `plants_plantconfiguration`, `plants_plantevent`, `plants_calibrationrun`, `connections_sitebinding`, `connections_provideraccount`, `metering_epiasconnection` | R/W | Scoped endpoint on an approved region with a current binding only: configuration revision 1, event `configuration_created`, supersede update and EPIAS probe (both empty for a new plant), see rules |
 | `regions_auditevent` | W | `region_created` ("Plant sent for approval") once per region `submit_region` creates, rolled back with a failed site |
 | `django_session` | R/W | Session authentication under a per-session advisory lock |
@@ -90,6 +91,7 @@ sequenceDiagram
 
 - Lock order: tenant row, then (new) region insert, then tenant again (already held) and region row `FOR UPDATE`, then plant insert. The tenant lock serializes concurrent submits; the unique indexes are the backstop (an `IntegrityError` is not mapped and would be a 500).
 - Location identity is the tenant plus latitude and longitude rounded half away from zero to six decimals, ignoring trashed regions. Stored coordinates are the rounded values; the bin offer compares with the same rounding (`site-location.ts` `canonicalCoordinate`) and offers the most recently deleted restorable plant at the place, saying how many more share it.
+- The required panel capacity and export limit become [the first capacity row](plant-capacity.md). `capacities_from` defaults to today in the plant's time zone and accepts today or an earlier day.
 - `_save_plant_parameters` decides the shape: a pending or rejected region stores a `PlantSubmission` and no configuration. An approved region with a current binding gets configuration revision 1 at once, with no plant-approval step; any other region is refused by `operations.plant_edit_block`.
 - Through `sites/` and the console one `name` names both region and plant; through the scoped endpoint the plant takes the form's name. A later plant rename records `plant_renamed` and, when the region name differs, also renames the region and records `region_renamed`.
 - Plant values are one `PlantParameters` built in the view from `PlantInput` before any transaction, and `submit_region` checks the location, zone and name before it writes, so a bad plant never leaves a region.

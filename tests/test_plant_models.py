@@ -43,7 +43,6 @@ def test_observation_overlap_is_scoped_to_plant_and_not_configuration() -> None:
         longitude=system.binding.longitude,
         timezone=system.binding.timezone,
         revision=1,
-        dc_capacity_mw=1,
         created_by=system.member,
     )
     revised = PlantConfiguration.objects.create(
@@ -55,7 +54,6 @@ def test_observation_overlap_is_scoped_to_plant_and_not_configuration() -> None:
         longitude=system.binding.longitude,
         timezone=system.binding.timezone,
         revision=2,
-        dc_capacity_mw=1,
         created_by=system.member,
     )
     other_config = PlantConfiguration.objects.create(
@@ -67,7 +65,6 @@ def test_observation_overlap_is_scoped_to_plant_and_not_configuration() -> None:
         longitude=other_binding.longitude,
         timezone=other_binding.timezone,
         revision=1,
-        dc_capacity_mw=1,
         created_by=system.member,
     )
     ProductionObservation.objects.create(
@@ -123,7 +120,7 @@ def test_database_rejects_invalid_values_and_duplicate_baseline_forecast() -> No
                 longitude=system.binding.longitude,
                 timezone=system.binding.timezone,
                 revision=1,
-                dc_capacity_mw=capacity,
+                inverter_capacity_mw=capacity,
                 created_by=system.member,
             )
     config = PlantConfiguration.objects.create(
@@ -135,7 +132,6 @@ def test_database_rejects_invalid_values_and_duplicate_baseline_forecast() -> No
         longitude=system.binding.longitude,
         timezone=system.binding.timezone,
         revision=1,
-        dc_capacity_mw=1,
         created_by=system.member,
     )
     for energy in (-1.0, float("inf"), float("nan")):
@@ -201,7 +197,6 @@ def test_database_enforces_mounting_and_angle_contract() -> None:
                 longitude=system.binding.longitude,
                 timezone=system.binding.timezone,
                 revision=1,
-                dc_capacity_mw=1,
                 created_by=system.member,
                 **values,
             )
@@ -214,7 +209,6 @@ def test_database_enforces_mounting_and_angle_contract() -> None:
         longitude=system.binding.longitude,
         timezone=system.binding.timezone,
         revision=1,
-        dc_capacity_mw=1,
         created_by=system.member,
         mounting_type="fixed",
         surface_tilt_degrees=0,

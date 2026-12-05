@@ -20,6 +20,7 @@ from pyracast.metering.models import (
 )
 from pyracast.metering.official_schedules import OfficialScheduleUnitInput
 from pyracast.plants.approval import approve_region
+from pyracast.plants.capacity import Values
 from pyracast.plants.operations import create_plant
 from pyracast.plants.parameters import PlantParameters
 from pyracast.platform_admin import official_schedule_catalog
@@ -59,7 +60,8 @@ def test_operator_recovers_market_catalog_and_queues_bounded_history(
         system.member,
         system.tenant.pk,
         system.region.pk,
-        PlantParameters(name="Browser solar plant", dc_capacity_mw=16, export_limit_mw=12),
+        PlantParameters(name="Browser solar plant"),
+        Values(12, 16),
     )
     catalog = _Catalog()
     monkeypatch.setattr(official_schedule_catalog, "get_epias_client", lambda: catalog)

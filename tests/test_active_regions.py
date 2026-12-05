@@ -4,6 +4,7 @@ from pathlib import Path
 import pytest
 
 from pyracast.forecasts.models import CollectionJob
+from pyracast.plants.capacity import Values
 from pyracast.plants.models import Plant, active_plant
 from pyracast.plants.operations import create_plant
 from pyracast.plants.parameters import PlantParameters
@@ -43,7 +44,7 @@ def test_active_rows_exclude_trashed_regions_and_everything_under_them(
         timezone="Europe/Istanbul",
     )
     kept_plant = create_plant(
-        system.member, system.tenant.pk, kept.pk, PlantParameters(name="Kept", dc_capacity_mw=5)
+        system.member, system.tenant.pk, kept.pk, PlantParameters(name="Kept"), Values(5, 5)
     )
     Region.objects.filter(pk=system.region.pk).update(deleted_at=NOW)
 

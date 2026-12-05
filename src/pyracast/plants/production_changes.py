@@ -18,6 +18,7 @@ from pyracast.accounts.models import WorkspaceRole
 from pyracast.db import read_snapshot
 from pyracast.errors import UNEXPECTED, ConflictError, DomainError, ErrorCode
 from pyracast.plants.availability import interval_is_covered, reference_intervals
+from pyracast.plants.capacity import capacity_rows, in_force, latest_capacity, local_day
 from pyracast.plants.events import record_plant_event
 from pyracast.plants.forecasting import power_limit
 from pyracast.plants.measurements import (
@@ -270,18 +271,31 @@ def prepare_production_changes(
 def capacity_warnings(
     configuration: PlantConfiguration, rows: list[PreparedChange]
 ) -> list[dict[str, Any]]:
-    ceiling = min(
-        value
-        for value in (configuration.dc_capacity_mw, power_limit(configuration))
-        if value is not None
-    )
-    return [
-        {"code": "energy_exceeds_capacity", "starts_at": row.starts_at, "ends_at": row.ends_at}
-        for row in rows
-        if not row.reverted
-        and row.energy_mwh / ((row.ends_at - row.starts_at) / timedelta(hours=1))
-        > PLAUSIBLE_CAPACITY_FACTOR * ceiling
-    ]
+    revision = latest_capacity(configuration.plant_id)
+    if revision is None:
+        return []
+    installed = capacity_rows(revision)
+    warnings = []
+    for row in rows:
+        if row.reverted:
+            continue
+        capacity = in_force(installed, local_day(row.starts_at, configuration.timezone))
+        if capacity is None:
+            continue
+        limit = power_limit(configuration, capacity.export_limit_mw)
+        ceiling = (
+            min(capacity.dc_capacity_mw, limit) if limit is not None else capacity.dc_capacity_mw
+        )
+        hours = (row.ends_at - row.starts_at) / timedelta(hours=1)
+        if row.energy_mwh / hours > PLAUSIBLE_CAPACITY_FACTOR * ceiling:
+            warnings.append(
+                {
+                    "code": "energy_exceeds_capacity",
+                    "starts_at": row.starts_at,
+                    "ends_at": row.ends_at,
+                }
+            )
+    return warnings
 
 
 def _commit(

@@ -1,31 +1,67 @@
-from datetime import timedelta
+from datetime import date, timedelta
 
 import pytest
-from django.db import connection
-from django.db.migrations.executor import MigrationExecutor
+from django.apps.registry import Apps
 
-from pyracast.plants.models import MethodIssue
+from pyracast.plants.models import MethodIssue, PlantCapacity
 from tests.support.domain import NOW
-from tests.support.migrations import checks, forward, migrate, row_values
-from tests.support.series_reads import METHOD, SeriesReads, local_day
-from tests.support.series_reads import series_reads_fixture as series_reads_fixture
+from tests.support.migrations import (
+    checks,
+    forward,
+    legacy_system,
+    migrate_schema,
+    row_values,
+)
+from tests.support.series_reads import METHOD, local_day
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
 PREVIOUS = ("plants", "0012_published_series")
 
 
-def test_the_upgrade_preserves_existing_issued_and_failed_rows_as_live(
-    series_reads: SeriesReads,
-) -> None:
-    migrate(PREVIOUS)
+def _plant_facts(apps: Apps) -> tuple[int, int, int]:
+    system = legacy_system(apps)
+    plants = apps.get_model("plants", "Plant")._default_manager
+    configurations = apps.get_model("plants", "PlantConfiguration")._default_manager
+    facts_model = apps.get_model("plants", "PlantMethodFacts")._default_manager
+    plant = plants.create(region_id=system.region.pk, name="Dated plant")
+    configuration = configurations.create(
+        **{
+            "plant_id": plant.pk,
+            "binding_id": system.binding.pk,
+            "region_id": system.region.pk,
+            "created_by_id": system.member.pk,
+            "revision": 1,
+            "dc_capacity_mw": 130,
+            "export_limit_mw": 100,
+        }
+    )
+    plant.current_configuration_id = configuration.pk
+    plant.save(update_fields=("current_configuration",))
+    facts = facts_model.create(
+        **{
+            "plant_id": plant.pk,
+            "revision": 1,
+            "altitude_m": 1000,
+            "history_from": date(2025, 11, 1),
+            "recorded_at": NOW,
+            "actor_id": system.admin.pk,
+            "reason": "Record plant history",
+            "facts": [{"first_day": "2025-11-01", "dc_mw": 130, "export_limit_mw": 100}],
+        }
+    )
+    return plant.pk, configuration.pk, facts.pk
+
+
+def test_the_upgrade_preserves_existing_issued_and_failed_rows_as_live() -> None:
+    apps = migrate_schema(PREVIOUS)
     try:
-        apps = MigrationExecutor(connection).loader.project_state([PREVIOUS]).apps
+        plant_id, configuration_id, facts_id = _plant_facts(apps)
         issues = apps.get_model("plants", "MethodIssue")._default_manager
         common = {
-            "plant_id": series_reads.plant.pk,
-            "facts_id": series_reads.facts.pk,
-            "configuration_id": series_reads.plant.current_configuration_id,
+            "plant_id": plant_id,
+            "facts_id": facts_id,
+            "configuration_id": configuration_id,
             "version": METHOD,
             "slot_at": NOW,
             "cutoff_at": NOW + timedelta(days=1),
@@ -52,25 +88,26 @@ def test_the_upgrade_preserves_existing_issued_and_failed_rows_as_live(
         assert "origin" in after
         assert after.pop("origin") == "live"
         assert after.pop("reference_at") == original["slot_at"]
+        assert PlantCapacity.objects.filter(
+            pk=after.pop("capacity_id"), plant_id=after["plant_id"], revision=1
+        ).exists()
         assert after == original
     assert {"methodissue_origin_chk", "methodissue_retrospective_chk"} <= checks(
         "plants_methodissue"
     )
 
 
-def test_the_upgrade_backfills_the_reference_and_keeps_issue_rows_immutable(
-    series_reads: SeriesReads,
-) -> None:
+def test_the_upgrade_backfills_the_reference_and_keeps_issue_rows_immutable() -> None:
     from django.db import IntegrityError, transaction
 
     previous = ("plants", "0013_method_issue_origin")
-    migrate(previous)
+    apps = migrate_schema(previous)
     try:
-        apps = MigrationExecutor(connection).loader.project_state([previous]).apps
+        plant_id, configuration_id, facts_id = _plant_facts(apps)
         old = apps.get_model("plants", "MethodIssue")._default_manager.create(
-            plant_id=series_reads.plant.pk,
-            facts_id=series_reads.facts.pk,
-            configuration_id=series_reads.plant.current_configuration_id,
+            plant_id=plant_id,
+            facts_id=facts_id,
+            configuration_id=configuration_id,
             version=METHOD,
             slot_at=NOW,
             target_date=local_day(1),

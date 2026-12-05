@@ -14,7 +14,7 @@ from pyracast.plants.models import (
 from pyracast.regions.operations import configure_binding
 from tests.support.domain import NOW
 from tests.support.invariants import stored_again
-from tests.support.method_issues import SLOT, VERSION, enroll, neutral_plant
+from tests.support.method_issues import SLOT, VERSION, capacity_of, enroll, neutral_plant
 from tests.support.series_reads import SeriesReads, local_day
 from tests.support.series_reads import series_reads_fixture as series_reads_fixture
 from tests.support.trash_operations import sibling_plant
@@ -80,6 +80,7 @@ def test_issue_options_and_pick_loading_use_a_statement_each(
     facts = enroll(read.system, sibling, monkeypatch)
     foreign = MethodIssue.objects.create(
         plant=sibling,
+        capacity=capacity_of(sibling),
         facts=facts,
         configuration_id=sibling.current_configuration_id,
         version=METHOD,
@@ -104,8 +105,6 @@ def test_issue_options_and_pick_loading_use_a_statement_each(
         latitude=78,
         longitude=current.longitude,
         timezone=current.timezone,
-        dc_capacity_mw=current.dc_capacity_mw,
-        export_limit_mw=current.export_limit_mw,
         created_by=read.system.admin,
     )
     polar_night = read.issue(-2)
@@ -167,6 +166,7 @@ def test_only_applicable_paid_issues_visible_before_cutoff_are_selected(
     data = {
         "plant": plant,
         "facts": facts,
+        "capacity": capacity_of(plant),
         "configuration_id": plant.current_configuration_id,
         "version": VERSION,
         "target_date": tomorrow,

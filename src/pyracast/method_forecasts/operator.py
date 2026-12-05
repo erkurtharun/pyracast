@@ -1,5 +1,4 @@
 from datetime import date
-from itertools import pairwise
 from math import isfinite
 from zoneinfo import ZoneInfo
 
@@ -11,7 +10,6 @@ from psycopg.errors import LockNotAvailable
 
 from pyracast.accounts.authorization import is_platform_admin
 from pyracast.accounts.models import Tenant
-from pyracast.forecast_method.contract import DatedFacts
 from pyracast.plants.models import Plant, PlantMethodFacts
 from pyracast.regions.models import Region
 from pyracast.update_clock import qualified_zone
@@ -31,38 +29,11 @@ def active_plant(plant_id: int) -> Plant:
     return plant
 
 
-def capacity_facts(values: list[str], history_from: date) -> tuple[DatedFacts, ...]:
-    try:
-        facts = tuple(_capacity(value) for value in values)
-    except ValueError:
-        raise CommandError(
-            "Use YYYY-MM-DD:DC:EXPORT with positive finite capacities.", returncode=2
-        ) from None
-    if (
-        not facts
-        or facts[0].first_day > history_from
-        or any(left.first_day >= right.first_day for left, right in pairwise(facts))
-    ):
-        raise CommandError(
-            "Enter capacities in date order starting on or before the history start.", returncode=2
-        )
-    return facts
-
-
-def _capacity(value: str) -> DatedFacts:
-    day, dc, export = value.split(":")
-    dc_mw, export_mw = float(dc), float(export)
-    if not all(isfinite(capacity) and capacity > 0 for capacity in (dc_mw, export_mw)):
-        raise ValueError
-    return DatedFacts(date.fromisoformat(day), dc_mw, export_mw)
-
-
 def store_facts(
     actor: User,
     plant: Plant,
     altitude_m: float,
     history_from: date,
-    facts: tuple[DatedFacts, ...],
     reason: str,
 ) -> PlantMethodFacts:
     if not isfinite(altitude_m) or not -12_000 <= altitude_m < 44_331:
@@ -100,14 +71,6 @@ def store_facts(
                 recorded_at=recorded_at,
                 actor=current,
                 reason=reason,
-                facts=[
-                    {
-                        "first_day": fact.first_day.isoformat(),
-                        "dc_mw": fact.dc_mw,
-                        "export_limit_mw": fact.export_limit_mw,
-                    }
-                    for fact in facts
-                ],
             )
     except OperationalError as error:
         if not isinstance(error.__cause__, LockNotAvailable):

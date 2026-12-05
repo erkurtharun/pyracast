@@ -124,3 +124,30 @@ msgstr "Tahmini maliyet azalması"
 
 msgid "Currency"
 msgstr "Para birimi"
+
+msgid "Enter a value above 0."
+msgstr "0'dan büyük bir değer girin."
+
+msgid "Choose today or an earlier day."
+msgstr "Bugünü veya daha önceki bir günü seçin."
+
+msgid "There is already a change on this day."
+msgstr "Bu günde zaten bir değişiklik var."
+
+msgid "The values are the same as the period before. Change a value."
+msgstr "Değerler önceki dönemle aynı. Bir değeri değiştirin."
+
+msgid "The values are the same as the period after. Change a value."
+msgstr "Değerler sonraki dönemle aynı. Bir değeri değiştirin."
+
+msgid "This change cannot be deleted because no current values would remain."
+msgstr "Güncel değerler kalmayacağı için bu değişiklik silinemez."
+
+msgid "This change was edited while you were editing. Check it and save again."
+msgstr "Bu değişiklik siz düzenlerken değişti. Kontrol edip yeniden kaydedin."
+
+msgid "Choose a period that starts on %(date)s or later."
+msgstr "%(date)s veya sonrasında başlayan bir dönem seçin."
+
+msgid "Capacity changed"
+msgstr "Kurulu güç değişti"

@@ -41,8 +41,6 @@ def test_a_newer_configuration_replaces_overlapping_meter_even_without_valid_hou
         longitude=system.binding.longitude,
         timezone=system.binding.timezone,
         revision=old.revision + 1,
-        dc_capacity_mw=100,
-        export_limit_mw=76,
         created_by=system.member,
     )
     start, end = local_day_bounds(DAY, system.region.timezone)
@@ -104,8 +102,6 @@ def test_meter_selection_uses_the_production_and_outages_known_at_the_slot(
         longitude=system.binding.longitude,
         timezone=system.binding.timezone,
         revision=old.revision + 1,
-        dc_capacity_mw=100,
-        export_limit_mw=76,
         created_by=system.member,
     )
 

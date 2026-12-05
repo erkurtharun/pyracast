@@ -55,6 +55,7 @@ class CalibrationAssessment(models.TextChoices):
 
 
 class PlantEventAction(models.TextChoices):
+    CAPACITY_CHANGED = "capacity_changed", gettext_lazy("Capacity changed")
     SUBMISSION_SAVED = "submission_saved", "Submission saved"
     CONFIGURATION_CREATED = (
         "configuration_created",
@@ -89,9 +90,7 @@ class PlantEventAction(models.TextChoices):
 
 
 CONFIGURATION_PARAMETERS = (
-    "dc_capacity_mw",
     "inverter_capacity_mw",
-    "export_limit_mw",
     "measurement_basis",
     "mounting_type",
     "surface_tilt_degrees",
@@ -161,11 +160,61 @@ class Plant(models.Model):
         return self.name
 
 
+class CapacityOrigin(models.TextChoices):
+    WORKSPACE = "workspace"
+    PLATFORM = "platform"
+    SYSTEM = "system"
+
+
+class PlantCapacity(models.Model):
+    plant = models.ForeignKey(Plant, related_name="capacity_revisions", on_delete=models.PROTECT)
+    revision = models.PositiveIntegerField()
+    recorded_at = models.DateTimeField()
+    actor = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
+    origin = models.CharField(max_length=9, choices=CapacityOrigin)
+
+    class Meta:
+        constraints = (
+            models.UniqueConstraint(
+                fields=("plant", "revision"), name="plantcapacity_revision_uniq"
+            ),
+            models.UniqueConstraint(fields=("id", "plant"), name="plantcapacity_id_plant_uniq"),
+            models.CheckConstraint(condition=Q(revision__gt=0), name="plantcapacity_revision_chk"),
+            choices_check("origin", CapacityOrigin),
+        )
+
+
+class PlantCapacityRow(models.Model):
+    capacity = models.ForeignKey(PlantCapacity, related_name="rows", on_delete=models.PROTECT)
+    entry = models.PositiveIntegerField()
+    first_day = models.DateField()
+    export_limit_mw = models.FloatField()
+    dc_capacity_mw = models.FloatField()
+
+    class Meta:
+        ordering = ("first_day",)
+        constraints = (
+            models.UniqueConstraint(
+                fields=("capacity", "entry"), name="plantcapacityrow_entry_uniq"
+            ),
+            models.UniqueConstraint(
+                fields=("capacity", "first_day"), name="plantcapacityrow_day_uniq"
+            ),
+            models.CheckConstraint(condition=Q(entry__gt=0), name="plantcapacityrow_entry_chk"),
+            models.CheckConstraint(
+                condition=Q(dc_capacity_mw__gt=0, dc_capacity_mw__lt=float("inf")),
+                name="plantcapacityrow_dc_capacity_mw_chk",
+            ),
+            models.CheckConstraint(
+                condition=Q(export_limit_mw__gt=0, export_limit_mw__lt=float("inf")),
+                name="plantcapacityrow_export_limit_mw_chk",
+            ),
+        )
+
+
 class PlantSubmission(models.Model):
     plant = models.OneToOneField(Plant, on_delete=models.CASCADE, related_name="submission")
-    dc_capacity_mw = models.FloatField()
     inverter_capacity_mw = models.FloatField(null=True)
-    export_limit_mw = models.FloatField(null=True)
     measurement_basis = models.CharField(
         max_length=20, choices=MeasurementBasis, default=MeasurementBasis.NET_EXPORT
     )
@@ -186,18 +235,9 @@ class PlantSubmission(models.Model):
     class Meta:
         constraints = (
             models.CheckConstraint(
-                condition=Q(dc_capacity_mw__gt=0, dc_capacity_mw__lt=float("inf")),
-                name="%(class)s_dc_capacity_mw_chk",
-            ),
-            models.CheckConstraint(
                 condition=Q(inverter_capacity_mw__isnull=True)
                 | Q(inverter_capacity_mw__gt=0, inverter_capacity_mw__lt=float("inf")),
                 name="%(class)s_inverter_capacity_mw_chk",
-            ),
-            models.CheckConstraint(
-                condition=Q(export_limit_mw__isnull=True)
-                | Q(export_limit_mw__gt=0, export_limit_mw__lt=float("inf")),
-                name="%(class)s_export_limit_mw_chk",
             ),
             choices_check("measurement_basis", MeasurementBasis),
             choices_check("mounting_type", MountingType),
@@ -228,9 +268,7 @@ class PlantConfiguration(models.Model):
     latitude = models.FloatField(gettext_lazy("Latitude"))
     longitude = models.FloatField(gettext_lazy("Longitude"))
     timezone = models.CharField(gettext_lazy("Time zone"), max_length=100)
-    dc_capacity_mw = models.FloatField(gettext_lazy("Panel capacity (MWp)"))
     inverter_capacity_mw = models.FloatField(gettext_lazy("Inverter capacity (MW AC)"), null=True)
-    export_limit_mw = models.FloatField(gettext_lazy("Grid export limit (MW)"), null=True)
     mounting_type = models.CharField(
         gettext_lazy("Mounting"),
         max_length=10,
@@ -266,18 +304,9 @@ class PlantConfiguration(models.Model):
             ),
             choices_check("measurement_basis", MeasurementBasis),
             models.CheckConstraint(
-                condition=Q(dc_capacity_mw__gt=0, dc_capacity_mw__lt=float("inf")),
-                name="%(class)s_dc_capacity_mw_chk",
-            ),
-            models.CheckConstraint(
                 condition=Q(inverter_capacity_mw__isnull=True)
                 | Q(inverter_capacity_mw__gt=0, inverter_capacity_mw__lt=float("inf")),
                 name="%(class)s_inverter_capacity_mw_chk",
-            ),
-            models.CheckConstraint(
-                condition=Q(export_limit_mw__isnull=True)
-                | Q(export_limit_mw__gt=0, export_limit_mw__lt=float("inf")),
-                name="%(class)s_export_limit_mw_chk",
             ),
             choices_check("mounting_type", MountingType),
             models.CheckConstraint(
@@ -425,6 +454,7 @@ class PlantProductionPlanHour(models.Model):
 
 
 class CalibrationRun(models.Model):
+    capacity = models.ForeignKey(PlantCapacity, on_delete=models.PROTECT, null=True)
     plant = models.ForeignKey(Plant, on_delete=models.PROTECT)
     configuration = models.ForeignKey(PlantConfiguration, on_delete=models.PROTECT)
     binding = models.ForeignKey("connections.SiteBinding", on_delete=models.PROTECT)
@@ -584,7 +614,6 @@ class PlantMethodFacts(models.Model):
     revision = models.PositiveIntegerField()
     altitude_m = models.FloatField()
     history_from = models.DateField()
-    facts = models.JSONField()
     recorded_at = models.DateTimeField()
     actor = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
     reason = models.TextField()
@@ -599,6 +628,7 @@ class PlantMethodFacts(models.Model):
 
 
 class MethodIssue(models.Model):
+    capacity = models.ForeignKey(PlantCapacity, on_delete=models.PROTECT)
     plant = models.ForeignKey(Plant, on_delete=models.PROTECT)
     configuration = models.ForeignKey(PlantConfiguration, null=True, on_delete=models.PROTECT)
     facts = models.ForeignKey(PlantMethodFacts, on_delete=models.PROTECT)

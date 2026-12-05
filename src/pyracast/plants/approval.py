@@ -16,6 +16,7 @@ from pyracast.accounts.event_mail import enqueue_review_mail
 from pyracast.connections.models import BindingHealth, Provider, ProviderAccount, SiteBinding
 from pyracast.errors import ConflictError, DomainError, ErrorCode
 from pyracast.forecasts.models import CollectionEndpoint, CollectionJob
+from pyracast.plants.capacity import details, plant_capacity, with_latest_capacity
 from pyracast.plants.models import (
     CONFIGURATION_PARAMETERS,
     Plant,
@@ -113,7 +114,7 @@ type Declarations = list[tuple[Plant, PlantSubmission | PlantConfiguration | Non
 
 def declarations(region_id: int) -> Declarations:
     """Each plant of the region with the record its approval activates."""
-    plants = (
+    plants = with_latest_capacity(
         Plant.objects.filter(region_id=region_id)
         .select_related("submission__submitted_by", "current_configuration")
         .order_by("pk")
@@ -127,6 +128,12 @@ def fingerprint_of(rows: Declarations) -> str:
         [
             plant.pk,
             plant.name,
+            [
+                {field: without_negative_zero(value) for field, value in details(row).items()}
+                for row in capacity[1]
+            ]
+            if (capacity := plant_capacity(plant)) is not None
+            else [],
             *(
                 without_negative_zero(getattr(record, field, None))
                 for field in sorted(DECLARED_FIELDS)

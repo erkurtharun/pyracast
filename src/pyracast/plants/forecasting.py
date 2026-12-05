@@ -11,6 +11,7 @@ from pyracast.forecasts.faults import snapshot_row
 from pyracast.forecasts.models import ForecastSnapshot
 from pyracast.forecasts.sources import snapshot_rows
 from pyracast.irradiance import local_day_bounds
+from pyracast.plants.capacity import Row, capacity_rows, in_force, latest_capacity, local_day
 from pyracast.plants.models import (
     CalibrationActivation,
     CalibrationRun,
@@ -30,10 +31,10 @@ SCENARIO_STATUSES = ("estimated", "unknown_impact")
 SUMMARY_FIGURES = ("energy_mwh", "partial_energy_mwh", "coverage_fraction")
 
 
-def power_limit(configuration: PlantConfiguration) -> float | None:
+def power_limit(configuration: PlantConfiguration, export_limit_mw: float) -> float | None:
     limits = [configuration.inverter_capacity_mw]
     if configuration.measurement_basis == "net_export":
-        limits.append(configuration.export_limit_mw)
+        limits.append(export_limit_mw)
     known = [value for value in limits if value is not None]
     return min(known) if known else None
 
@@ -44,22 +45,32 @@ def power_intervals(
     *,
     model_version: str,
     source_intervals: tuple[dict[str, Any], ...] | None = None,
+    rows: tuple[Row, ...] | None = None,
 ) -> tuple[PowerInterval, ...]:
     result = []
     binding = configuration.binding
     if binding is None or not isfinite(binding.capacity_kw) or binding.capacity_kw <= 0:
         raise ValueError("Invalid reference capacity")
+    if rows is None:
+        capacity = latest_capacity(configuration.plant_id, as_of=snapshot.collected_at)
+        rows = capacity_rows(capacity) if capacity is not None else ()
     for row in snapshot_rows(snapshot) if source_intervals is None else source_intervals:
         with snapshot_row(row, snapshot.pk):
             begin, stop, power = _source_row(row)
+        installed = in_force(rows, local_day(begin, configuration.timezone))
         result.append(
             PowerInterval(
                 begin,
                 stop,
                 None
-                if power is None
+                if power is None or installed is None
                 else reference_power_mw(
-                    configuration, begin, stop, power, model_version=model_version
+                    configuration,
+                    begin,
+                    stop,
+                    power,
+                    model_version=model_version,
+                    dc_capacity_mw=installed.dc_capacity_mw,
                 ),
             )
         )
@@ -135,13 +146,13 @@ def forecast_daylight(
     return daylight, windows
 
 
-def configuration_payload(configuration: PlantConfiguration) -> dict[str, object]:
+def configuration_payload(configuration: PlantConfiguration, capacity: Row) -> dict[str, object]:
     return {
         "id": configuration.pk,
         "revision": configuration.revision,
-        "dc_capacity_mw": configuration.dc_capacity_mw,
+        "dc_capacity_mw": capacity.dc_capacity_mw,
         "inverter_capacity_mw": configuration.inverter_capacity_mw,
-        "export_limit_mw": configuration.export_limit_mw,
+        "export_limit_mw": capacity.export_limit_mw,
         "measurement_basis": configuration.measurement_basis,
     }
 
@@ -154,11 +165,19 @@ def forecast_payload(
     resolution_minutes: int,
     *,
     model_version: str,
+    rows: tuple[Row, ...] | None = None,
 ) -> dict[str, object]:
+    if rows is None:
+        revision = latest_capacity(configuration.plant_id, as_of=snapshot.collected_at)
+        rows = capacity_rows(revision) if revision is not None else ()
+    capacity = in_force(rows, target_date)
+    if capacity is None:
+        raise ValueError("Forecasts require capacity for their target day.")
+    limit = power_limit(configuration, capacity.export_limit_mw)
     start, end = local_day_bounds(target_date, configuration.timezone)
     selected = snapshot_rows(snapshot)
     intervals = power_intervals(
-        snapshot, configuration, model_version=model_version, source_intervals=selected
+        snapshot, configuration, model_version=model_version, source_intervals=selected, rows=rows
     )
     daylight, energy_windows = forecast_daylight(configuration, target_date, selected)
     result = forecast(
@@ -166,7 +185,7 @@ def forecast_payload(
         start=start,
         end=end,
         resolution_minutes=resolution_minutes,
-        limit_mw=power_limit(configuration),
+        limit_mw=limit,
         factor=calibration.factor
         if calibration is not None and calibration.factor is not None
         else 1,
@@ -187,10 +206,10 @@ def forecast_payload(
         flags.append("uncalibrated")
     elif calibration.result.get("provisional_production"):
         flags.append("provisional_production_calibration")
-    if power_limit(configuration) is None:
+    if limit is None:
         flags.append("output_limit_unknown")
     result["quality_flags"] = flags
-    result["configuration"] = configuration_payload(configuration)
+    result["configuration"] = configuration_payload(configuration, capacity)
     result["provenance"] = {
         "selection_policy": "single-snapshot-forecast-projection-v1",
         "snapshot_id": snapshot.pk,

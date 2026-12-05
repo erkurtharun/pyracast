@@ -11,6 +11,13 @@ from django.db.models.functions import Coalesce
 
 from pyracast.forecasts.faults import DamagedStoredDataError, decoding, log_fault
 from pyracast.forecasts.selection import ForecastOption, day_total, is_day_ahead
+from pyracast.plants.capacity import (
+    Row,
+    capacity_rows,
+    capacity_rows_subquery,
+    decode_capacity_rows,
+    in_force,
+)
 from pyracast.plants.forecast_archive import forecast_cutoff
 from pyracast.plants.forecasting import stored_figure
 
@@ -59,6 +66,18 @@ def _eligible_issues(plant_id: int, known_by: datetime) -> QuerySet[MethodIssue]
     ).select_related("configuration")
 
 
+def _with_capacity(issues: QuerySet[MethodIssue]) -> QuerySet[MethodIssue]:
+    return issues.select_related("capacity").annotate(
+        pinned_rows=capacity_rows_subquery(OuterRef("capacity_id"))
+    )
+
+
+def capacity_for_issue(issue: MethodIssue) -> Row | None:
+    held = getattr(issue, "pinned_rows", None)
+    rows = capacity_rows(issue.capacity) if held is None else decode_capacity_rows(held)
+    return in_force(rows, issue.target_date)
+
+
 def issue_at_current_location() -> Q:
     return Q(
         configuration__latitude=F("plant__region__latitude"),
@@ -95,7 +114,7 @@ def issued_days(
     if slot_until is not None:
         issues = issues.filter(slot_at__lte=slot_until)
     issues = issues.order_by("target_date", "-slot_at", "-issued_at", "-pk").distinct("target_date")
-    return {issue.target_date: Issued(issue) for issue in issues}
+    return {issue.target_date: Issued(issue) for issue in _with_capacity(issues)}
 
 
 def issue_options(
@@ -171,9 +190,9 @@ def _check_summary(summary: Mapping[str, object]) -> None:
 
 
 def issues_by_id(plant_id: int, ids: Collection[int]) -> dict[int, MethodIssue]:
-    return (
-        MethodIssue.objects.filter(plant_id=plant_id).select_related("configuration").in_bulk(ids)
-    )
+    return _with_capacity(
+        MethodIssue.objects.filter(plant_id=plant_id).select_related("configuration")
+    ).in_bulk(ids)
 
 
 def comparison_issues_by_id(plant_id: int, ids: Collection[int]) -> dict[int, MethodIssue]:

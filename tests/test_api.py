@@ -25,6 +25,7 @@ from pyracast.forecasts.models import ForecastResult
 from pyracast.forecasts.quota import QuotaExceededError
 from pyracast.forecasts.validation import validate_binding
 from pyracast.plants.approval import ReviewDecision, approve_region, decide_review
+from pyracast.plants.capacity import Values
 from pyracast.plants.operations import create_plant
 from pyracast.plants.parameters import PlantParameters
 from pyracast.platform_admin.records import ReadOnlyAdmin
@@ -107,7 +108,7 @@ def test_fixture_workflow_and_freshness(customer: tuple[Client, User, Tenant]) -
     region = submit_region(user, tenant.pk, **region_input())
     admin_client, operator = verified_admin()
     plant = create_plant(
-        user, tenant.pk, region.pk, PlantParameters(name="Plant", dc_capacity_mw=130)
+        user, tenant.pk, region.pk, PlantParameters(name="Plant"), Values(130, 130)
     )
     binding = setup_binding(operator, region.pk)
     with pytest.raises(ValidationError):

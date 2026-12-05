@@ -1,16 +1,19 @@
 import hashlib
 import json
 import re
+from datetime import date
 from decimal import Decimal
 from functools import cache
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, ClassVar, cast
 
 from django import forms
 from django.contrib import messages
 from django.contrib.auth.models import User
+from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.http import Http404, HttpRequest, HttpResponse
 from django.shortcuts import get_object_or_404, redirect
+from django.utils import timezone
 from django.utils.translation import gettext as _
 from django.utils.translation import gettext_lazy
 from django.views.decorators.http import require_http_methods
@@ -18,7 +21,19 @@ from rest_framework import serializers
 
 from pyracast.accounts.authorization import require_platform_admin
 from pyracast.accounts.models import Tenant
-from pyracast.errors import ConflictError, ErrorCode
+from pyracast.errors import ConflictError, DomainError, ErrorCode
+from pyracast.plants.capacity import (
+    CAPACITY_FIELDS,
+    POSITIVE_CAPACITY,
+    Correct,
+    Row,
+    in_force,
+    local_day,
+    plant_capacity,
+    row_state,
+    save_capacity,
+    with_latest_capacity,
+)
 from pyracast.plants.models import (
     CONFIGURATION_PARAMETERS,
     MeasurementBasis,
@@ -27,9 +42,9 @@ from pyracast.plants.models import (
 )
 from pyracast.plants.operations import revise_plant
 from pyracast.plants.parameters import declaration, declared_parameters
-from pyracast.plants.site_api import SiteInput
+from pyracast.plants.site_api import PlantDetailsInput, SiteInput
 from pyracast.plants.sites import submit_site
-from pyracast.platform_admin.forms import form_data, form_page, submitted
+from pyracast.platform_admin.forms import add_refusal, form_data, form_page, submitted
 from pyracast.regions.models import LocationChangeStatus, Region, RegionLocationChangeRequest
 from pyracast.regions.operations import available_zones, canonical_coordinate, correct_location
 
@@ -46,28 +61,41 @@ def timezone_options() -> tuple[str, ...]:
     return tuple(sorted(available_zones()))
 
 
+# The web's coordinateValue in site-location.ts parses coordinates the same way.
+PLANT_NUMBER = re.compile(r"-?(?:0|[1-9]\d*)(?:[.,]\d+)?", re.ASCII)
+DEFAULT_ZONE = "Europe/Istanbul"
+
+
+class PlantNumberField(forms.Field):
+    default_error_messages: ClassVar[dict[str, StrOrPromise]] = {
+        "invalid": serializers.FloatField.default_error_messages["invalid"]
+    }
+
+    def to_python(self, value: Any) -> float | None:
+        if value in self.empty_values:
+            return None
+        text = str(value).strip()
+        if not PLANT_NUMBER.fullmatch(text):
+            raise ValidationError(self.error_messages["invalid"], code="invalid")
+        return float(text.replace(",", "."))
+
+
 def _number(
-    label: StrOrPromise, *, required: bool = True, help_text: StrOrPromise = ""
-) -> forms.CharField:
-    return forms.CharField(
+    label: StrOrPromise,
+    *,
+    required: bool = True,
+    help_text: StrOrPromise = "",
+    capacity: bool = False,
+) -> PlantNumberField:
+    return PlantNumberField(
         label=label,
         required=required,
         help_text=help_text,
+        error_messages=dict.fromkeys(("required", "invalid"), POSITIVE_CAPACITY)
+        if capacity
+        else None,
         widget=forms.TextInput(attrs={"inputmode": "decimal", "autocomplete": "off"}),
     )
-
-
-# The workspace's coordinate fields read a value the same way (web site-location.ts
-# coordinateValue); the bounds stay with RegionInput and its messages.
-COORDINATE_NUMBER = re.compile(r"-?(?:0|[1-9]\d*)(?:[.,]\d+)?", re.ASCII)
-
-
-def coordinate_number(text: str) -> float:
-    if not COORDINATE_NUMBER.fullmatch(text):
-        raise forms.ValidationError(
-            serializers.FloatField.default_error_messages["invalid"], code="invalid"
-        )
-    return float(text.replace(",", "."))
 
 
 def _text(value: object) -> str:
@@ -84,7 +112,7 @@ def _text(value: object) -> str:
 
 class SiteForm(forms.Form):
     name = forms.CharField(label=gettext_lazy("Plant name"))
-    latitude = forms.CharField(
+    latitude = PlantNumberField(
         label=gettext_lazy("Latitude (°)"),
         widget=forms.TextInput(
             attrs={
@@ -94,7 +122,7 @@ class SiteForm(forms.Form):
             }
         ),
     )
-    longitude = forms.CharField(
+    longitude = PlantNumberField(
         label=gettext_lazy("Longitude (°)"),
         widget=forms.TextInput(attrs={"autocomplete": "off", "placeholder": "28.9784"}),
     )
@@ -105,11 +133,16 @@ class SiteForm(forms.Form):
             attrs={"list": "timezone-options", "autocomplete": "off", "spellcheck": "false"}
         ),
     )
-    dc_capacity_mw = _number(gettext_lazy("Panel capacity (MWp)"))
+    dc_capacity_mw = _number(gettext_lazy("Panel capacity (MWp)"), capacity=True)
     inverter_capacity_mw = _number(
         gettext_lazy("Inverter capacity (MW AC, optional)"), required=False
     )
-    export_limit_mw = _number(gettext_lazy("Grid export limit (MW, optional)"), required=False)
+    export_limit_mw = _number(gettext_lazy("Grid export limit (MW)"), capacity=True)
+    capacities_from = forms.DateField(
+        label=gettext_lazy("Applies from (optional)"),
+        required=False,
+        widget=forms.DateInput(attrs={"type": "date"}),
+    )
     measurement_basis = forms.ChoiceField(
         label=gettext_lazy("Meter point"), choices=MeasurementBasis.choices
     )
@@ -124,17 +157,12 @@ class SiteForm(forms.Form):
         required=False,
         help_text=gettext_lazy("Clockwise from north; south is 180."),
     )
-    site: SiteInput
-
-    def clean_latitude(self) -> float:
-        return coordinate_number(self.cleaned_data["latitude"])
-
-    def clean_longitude(self) -> float:
-        return coordinate_number(self.cleaned_data["longitude"])
+    site: SiteInput | PlantDetailsInput
 
     def clean(self) -> dict[str, Any]:
         data = super().clean() or {}
-        site = SiteInput(
+        input_class = SiteInput if "dc_capacity_mw" in self.fields else PlantDetailsInput
+        site = input_class(
             data={
                 name: value
                 for name, value in data.items()
@@ -159,41 +187,67 @@ class PlantDetailsForm(SiteForm):
     )
     expected_version = forms.CharField(widget=forms.HiddenInput)
 
+    def __init__(self, *args: Any, capacity_editable: bool, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        if capacity_editable:
+            day = self.fields["capacities_from"]
+            day.required = True
+            day.label = gettext_lazy("Applies from")
+        else:
+            for name in CAPACITY_FIELDS:
+                self.fields.pop(name)
 
-def plant_details(region: Region, plant: Plant) -> dict[str, Any]:
+
+def plant_details(
+    region: Region,
+    plant: Plant,
+    capacity: tuple[int, tuple[Row, ...]] | None,
+) -> dict[str, Any]:
     record = declaration(plant)
+    rows = capacity[1] if capacity is not None else ()
+    first_row = rows[0] if rows and plant.current_configuration_id is None else None
     return {
         "name": plant.name,
         "latitude": region.latitude,
         "longitude": region.longitude,
         "timezone": region.timezone,
+        "capacity_revision": capacity[0] if capacity is not None else None,
+        **(
+            {
+                "dc_capacity_mw": first_row.dc_capacity_mw,
+                "export_limit_mw": first_row.export_limit_mw,
+                "capacities_from": first_row.first_day,
+            }
+            if first_row is not None
+            else {}
+        ),
         **{name: getattr(record, name) if record else None for name in CONFIGURATION_PARAMETERS},
     }
 
 
 def details_version(region: Region, details: dict[str, Any]) -> str:
-    """The review status is part of the version: an approval keeps the revision and the
-    values but turns an edit of the submission into a live configuration."""
     state = json.dumps([region.revision, region.status, details], sort_keys=True, default=str)
     return hashlib.sha256(state.encode()).hexdigest()
 
 
-def save_plant_details(actor: User, region_id: int, form: PlantDetailsForm) -> tuple[bool, bool]:
+def save_plant_details(
+    actor: User,
+    region_id: int,
+    form: PlantDetailsForm,
+) -> tuple[bool, bool] | None:
     require_platform_admin(actor)
-    site = form.site
     with transaction.atomic():
         tenant_id = Region.objects.active().values_list("tenant_id", flat=True).get(pk=region_id)
         Tenant.objects.select_for_update().get(pk=tenant_id)
         region = Region.objects.active().select_for_update().get(pk=region_id)
-        plant = (
-            Plant.objects.select_for_update(of=("self",))
-            .select_related("current_configuration", "submission")
-            .get(region=region)
-        )
-        if (
-            details_version(region, plant_details(region, plant))
-            != (form.cleaned_data["expected_version"])
-        ):
+        plant = with_latest_capacity(
+            Plant.objects.select_for_update(of=("self",)).select_related(
+                "current_configuration", "submission"
+            )
+        ).get(region=region)
+        capacity = plant_capacity(plant)
+        expected = form["expected_version"].data
+        if expected and expected != details_version(region, plant_details(region, plant, capacity)):
             raise ConflictError(
                 ErrorCode.CONFLICT,
                 _(
@@ -201,6 +255,37 @@ def save_plant_details(actor: User, region_id: int, form: PlantDetailsForm) -> t
                     "Reload it to see the current details."
                 ),
             )
+        if plant.current_configuration_id is not None and any(
+            name in form.data for name in CAPACITY_FIELDS
+        ):
+            raise DomainError(ErrorCode.INVALID_REQUEST)
+        if not form.is_valid():
+            return None
+        site = form.site
+        capacity_changed = False
+        if isinstance(site, SiteInput):
+            if capacity is None:
+                raise DomainError(ErrorCode.CONFIGURATION_UNAVAILABLE)
+            revision, rows = capacity
+            previous = rows[0]
+            values = site.capacity_values()
+            row = Row(
+                previous.entry,
+                cast(date, values.first_day),
+                values.export_limit_mw,
+                values.dc_capacity_mw,
+            )
+            if row != previous:
+                save_capacity(
+                    actor,
+                    tenant_id,
+                    region.pk,
+                    plant.pk,
+                    revision,
+                    Correct(row),
+                    platform=True,
+                )
+                capacity_changed = True
         parameters = site.parameters()
         location = site.location()
         parameters_changed = parameters != declared_parameters(plant)
@@ -227,7 +312,7 @@ def save_plant_details(actor: User, region_id: int, form: PlantDetailsForm) -> t
                 reason=form.cleaned_data["reason"],
                 **location,
             )
-    return parameters_changed, location_changed
+    return parameters_changed or capacity_changed, location_changed
 
 
 @require_http_methods(["GET", "POST"])
@@ -236,17 +321,25 @@ def new_plant(request: HttpRequest, tenant_id: int, *, site: PlatformAdminSite) 
     form = SiteForm(
         form_data(request),
         initial={
-            "timezone": "Europe/Istanbul",
+            "timezone": DEFAULT_ZONE,
             "measurement_basis": MeasurementBasis.NET_EXPORT,
             "mounting_type": MountingType.UNKNOWN,
         },
     )
 
+    zone = form["timezone"].value()
+    if zone not in timezone_options():
+        zone = DEFAULT_ZONE
+    form.fields["capacities_from"].widget.attrs["max"] = local_day(timezone.now(), zone).isoformat()
+
     def create() -> HttpResponse:
+        if not isinstance(form.site, SiteInput):
+            raise DomainError(ErrorCode.INVALID_REQUEST)
         region = submit_site(
             cast(User, request.user),
             tenant.pk,
             form.site.parameters(),
+            form.site.capacity_values(),
             platform=True,
             **form.site.location(),
         )
@@ -271,33 +364,45 @@ def plant_details_page(
 ) -> HttpResponse:
     region = get_object_or_404(Region.objects.active().select_related("tenant"), pk=region_id)
     plant = get_object_or_404(
-        Plant.objects.select_related("current_configuration", "submission"), region=region
+        with_latest_capacity(Plant.objects.select_related("current_configuration", "submission")),
+        region=region,
     )
-    details = plant_details(region, plant)
+    capacity = plant_capacity(plant)
+    details = plant_details(region, plant, capacity)
     form = PlantDetailsForm(
         form_data(request),
+        capacity_editable=plant.current_configuration_id is None,
         initial={
             **{name: _text(value) for name, value in details.items()},
             "expected_version": details_version(region, details),
         },
     )
 
-    def save() -> HttpResponse:
+    if request.method == "POST":
         try:
-            parameters_changed, location_changed = save_plant_details(
-                cast(User, request.user), region.pk, form
-            )
+            saved = save_plant_details(cast(User, request.user), region.pk, form)
         except (Tenant.DoesNotExist, Region.DoesNotExist, Plant.DoesNotExist) as missing:
             raise Http404 from missing
-        if location_changed:
-            messages.success(request, _("Location saved. Plant in review."))
-        elif parameters_changed:
-            messages.success(request, _("Plant saved."))
+        except ValidationError as error:
+            if isinstance(error, DomainError) and error.field == "first_day":
+                form.add_error("capacities_from", ValidationError(error.message, code=error.code))
+            else:
+                add_refusal(form, error)
         else:
-            messages.info(request, _("Nothing changed."))
-        return redirect("admin:workspace_plant", region_id=region.pk)
+            if saved is not None:
+                parameters_changed, location_changed = saved
+                if location_changed:
+                    messages.success(request, _("Location saved. Plant in review."))
+                elif parameters_changed:
+                    messages.success(request, _("Plant saved."))
+                else:
+                    messages.info(request, _("Nothing changed."))
+                return redirect("admin:workspace_plant", region_id=region.pk)
 
-    return submitted(request, form, save) or form_page(
+    rows = capacity[1] if capacity is not None and plant.current_configuration_id is None else ()
+    today = local_day(timezone.now(), region.timezone)
+    current = in_force(rows, today)
+    return form_page(
         site,
         request,
         "plant_details",
@@ -307,6 +412,7 @@ def plant_details_page(
             "plant": plant,
             "form": form,
             "timezones": timezone_options(),
+            "capacity_rows": [(row, row_state(row, current, today)) for row in reversed(rows[1:])],
             "location_request_pending": RegionLocationChangeRequest.objects.filter(
                 region=region, status=LocationChangeStatus.PENDING
             ).exists(),

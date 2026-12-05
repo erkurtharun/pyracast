@@ -16,12 +16,14 @@ from rest_framework.response import Response
 
 from pyracast.api.errors import current_on_conflict
 from pyracast.change_requests.queries import with_own_pending_requests
+from pyracast.errors import ConflictError
 from pyracast.metering.official_schedules import (
     official_schedule_configured,
     official_schedule_hours,
 )
 from pyracast.method_forecasts.plan_replay import verified_plan_replays
 from pyracast.plants import operations
+from pyracast.plants.capacity import CapacityConflictError, save_capacity, with_latest_capacity
 from pyracast.plants.comparison_workbook import (
     XLSX_MIME,
     ComparisonWorkbookData,
@@ -42,6 +44,8 @@ from pyracast.plants.production_changes import (
     preview_production,
 )
 from pyracast.plants.serializers import (
+    CapacityConflictOutput,
+    CapacityOperationInput,
     ObservationImport,
     ObservationImportOutput,
     PerformanceOutput,
@@ -93,7 +97,7 @@ class PlantsView(ScopedView[Plant]):
     serializer_class = PlantOutput
 
     def get_queryset(self) -> QuerySet[Plant]:
-        return self.plant_queryset()
+        return with_latest_capacity(self.plant_queryset())
 
     @extend_schema(responses=PlantOutput(many=True))
     def get(self, _request: Request, **_kwargs: Any) -> Response:
@@ -106,7 +110,11 @@ class PlantsView(ScopedView[Plant]):
         data = PlantInput(data=request.data)
         data.is_valid(raise_exception=True)
         plant = operations.create_plant(
-            cast(User, request.user), kwargs["tenant_id"], kwargs["region_id"], data.parameters()
+            cast(User, request.user),
+            kwargs["tenant_id"],
+            kwargs["region_id"],
+            data.parameters(),
+            data.capacity_values(),
         )
         return Response(PlantOutput(plant).data, status=201)
 
@@ -127,6 +135,26 @@ class PlantView(ScopedView[Plant]):
                 data.parameters(),
                 expected_revision=data.validated_data["expected_revision"],
             )
+        return Response(PlantOutput(plant).data)
+
+
+class CapacityView(ScopedView[Plant]):
+    serializer_class = PlantOutput
+
+    @extend_schema(
+        request=CapacityOperationInput, responses={200: PlantOutput, 409: CapacityConflictOutput}
+    )
+    def post(self, request: Request, **_kwargs: Any) -> Response:
+        scope = self.scope()
+        data = CapacityOperationInput(data=request.data)
+        data.is_valid(raise_exception=True)
+        try:
+            plant = save_capacity(*scope, data.validated_data["revision"], data.change())
+        except CapacityConflictError as stale:
+            raise ConflictError(
+                stale.code,
+                details={**(stale.details or {}), "current": PlantOutput(stale.current).data},
+            ) from stale
         return Response(PlantOutput(plant).data)
 
 

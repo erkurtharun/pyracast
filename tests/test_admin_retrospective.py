@@ -35,7 +35,7 @@ from pyracast.trash import trash_region
 from tests.support.api import verified_admin
 from tests.support.concurrency import committed_elsewhere, row_locked_elsewhere
 from tests.support.domain import System, make_system
-from tests.support.method_issues import enroll, neutral_plant, pending_slot
+from tests.support.method_issues import capacity_of, enroll, neutral_plant, pending_slot
 from tests.support.retrospective import DAY, NOW, SLOT, TIMES, held_issue, retrospective_plant
 from tests.support.step_up import with_proof
 from tests.support.trash_operations import sibling_plant
@@ -79,11 +79,12 @@ def progress_url(region_id: int) -> str:
     return reverse("admin:workspace_retrospective_progress", args=(region_id,))
 
 
-def body(first: date = DAY, last: date = DAY, *, facts: int) -> dict[str, Any]:
+def body(first: date = DAY, last: date = DAY, *, facts: PlantMethodFacts | int) -> dict[str, Any]:
     return {
         "first_day": first.isoformat(),
         "last_day": last.isoformat(),
-        "expected_facts": facts,
+        "expected_facts": facts if isinstance(facts, int) else facts.pk,
+        "expected_capacity": facts if isinstance(facts, int) else capacity_of(facts.plant).pk,
     }
 
 
@@ -97,7 +98,14 @@ def start(
     now: datetime = NOW,
 ) -> RetrospectiveRequest:
     return start_retrospective(
-        system.admin, facts.plant.region_id, first, last, times, expected_facts=facts.pk, now=now
+        system.admin,
+        facts.plant.region_id,
+        first,
+        last,
+        times,
+        expected_facts=facts.pk,
+        expected_capacity=capacity_of(facts.plant).pk,
+        now=now,
     )
 
 
@@ -154,7 +162,7 @@ def test_only_verified_platform_administrators_can_open_or_start_a_calculation(
     elif role != "anonymous":
         actor = User.objects.create(username=role, is_staff=True, is_superuser=role == "unverified")
         client.force_login(actor)
-    for response in (client.get(url), client.get(fragment), client.post(url, body(facts=facts.pk))):
+    for response in (client.get(url), client.get(fragment), client.post(url, body(facts=facts))):
         assert response.status_code == 302
         assert urlsplit(response["Location"]).path == "/admin/login/"
     assert not RetrospectiveRequest.objects.exists()
@@ -167,13 +175,13 @@ def test_start_requires_a_confirmation_within_five_minutes(monkeypatch: pytest.M
     factor = Authenticator.objects.get(user=actor)
     with_proof(client, actor, "mfa", age=301, reauthenticated=True, type="totp", id=factor.pk)
     selection = f"{url}?first_day={DAY}&last_day={DAY}"
-    response = client.post(url, body(facts=facts.pk), HTTP_REFERER=selection)
+    response = client.post(url, body(facts=facts), HTTP_REFERER=selection)
     assert response.status_code == 403
     assert response.templates[0].name == "admin/workspace/confirm.html"
     assert response.context["next"] == selection
     assert not RetrospectiveRequest.objects.exists()
     with_proof(client, actor, "mfa", age=0, reauthenticated=True, type="totp", id=factor.pk)
-    assert client.post(url, body(facts=facts.pk)).status_code == 302
+    assert client.post(url, body(facts=facts)).status_code == 302
     assert RetrospectiveRequest.objects.get().actor_id == actor.pk
 
 
@@ -264,7 +272,7 @@ def test_the_form_is_available_until_every_day_is_saved(
         assert "No days left to calculate." in html
         assert "first_day" not in inputs
         assert "Start calculation" not in html
-        response = client.post(url, body(FIRST, FIRST, facts=facts.pk))
+        response = client.post(url, body(FIRST, FIRST, facts=facts))
         assert response.status_code == 302
         assert response["Location"] == url
         assert not RetrospectiveRequest.objects.exists()
@@ -292,7 +300,7 @@ def test_a_closed_calculation_period_keeps_recent_results_available(
     finish(saved)
     Region.objects.filter(pk=system.region.pk).update(status="suspended")
     client, _ = verified_admin()
-    response = client.post(url, body(facts=facts.pk))
+    response = client.post(url, body(facts=facts))
     assert response.status_code == 302
     assert response["Location"] == url
     assert list(RetrospectiveRequest.objects.values_list("pk", flat=True)) == [saved.pk]
@@ -330,7 +338,7 @@ def test_start_saves_the_selection_and_opens_the_result(
     if held:
         held_issue(facts)
     client, actor = verified_admin()
-    response = client.post(url, body(first, DAY, facts=facts.pk))
+    response = client.post(url, body(first, DAY, facts=facts))
     request = RetrospectiveRequest.objects.get()
     assert (request.first_day, request.last_day, request.times, request.actor_id) == (
         first,
@@ -362,7 +370,7 @@ def test_a_refused_selection_saves_no_request(
 ) -> None:
     system, plant, facts = retrospective_plant(monkeypatch)
     url = page_url(system.region.pk)
-    selection = body(facts=facts.pk)
+    selection = body(facts=facts)
     if problem == "reversed":
         selection["last_day"] = str(DAY - timedelta(days=1))
     elif problem == "outside":
@@ -374,22 +382,21 @@ def test_a_refused_selection_saves_no_request(
         later = datetime.combine(last + timedelta(days=1), NOW.timetz())
         pending_slot(plant, later)
         monkeypatch.setattr(retrospective, "timezone", SimpleNamespace(now=lambda: later))
-        selection = body(FIRST, last, facts=facts.pk)
+        selection = body(FIRST, last, facts=facts)
     else:
-        selection = body(DAY, DAY, facts=facts.pk)
+        selection = body(DAY, DAY, facts=facts)
         facts = PlantMethodFacts.objects.create(
             plant=plant,
             revision=2,
             altitude_m=facts.altitude_m,
             history_from=facts.history_from,
-            facts=facts.facts,
             actor=system.admin,
             recorded_at=NOW,
             reason="Update technical details",
         )
     client, _ = verified_admin()
     response = client.post(url, selection)
-    assert response.status_code == 400
+    assert response.status_code == (409 if problem == "stale" else 400)
     html = response.content.decode()
     assert message in html
     assert not RetrospectiveRequest.objects.exists()
@@ -417,7 +424,7 @@ def test_a_one_day_limit_uses_the_singular_message(
     client, _ = verified_admin()
     response = client.post(
         page_url(system.region.pk),
-        body(DAY - timedelta(days=1), DAY, facts=facts.pk),
+        body(DAY - timedelta(days=1), DAY, facts=facts),
         HTTP_ACCEPT_LANGUAGE=language,
     )
     assert response.status_code == 400
@@ -433,7 +440,7 @@ def test_a_busy_plant_returns_to_the_selection_without_saving(
     client, _ = verified_admin()
     selection = f"{url}?first_day={DAY}&last_day={DAY}"
     with row_locked_elsewhere(Plant, plant.pk):
-        response = client.post(url, body(facts=facts.pk), HTTP_REFERER=selection)
+        response = client.post(url, body(facts=facts), HTTP_REFERER=selection)
     assert response.status_code == 302
     assert response["Location"] == selection
     assert not RetrospectiveRequest.objects.exists()
@@ -466,7 +473,7 @@ def test_start_rechecks_the_plant_when_its_availability_changes_during_submissio
 
     monkeypatch.setattr(retrospective, "lock_plant", lock)
     client, _ = verified_admin()
-    response = client.post(url, body(facts=facts.pk))
+    response = client.post(url, body(facts=facts))
     assert response.status_code == (404 if change == "trash" else 400)
     assert not RetrospectiveRequest.objects.exists()
     if change == "suspend":
@@ -482,7 +489,7 @@ def test_starting_again_opens_the_running_calculation(
     request = start(system, facts)
     client, _ = verified_admin()
     last = DAY - timedelta(days=int(reversed_days))
-    response = client.post(f"{url}?request={request.pk}", body(last=last, facts=facts.pk))
+    response = client.post(f"{url}?request={request.pk}", body(last=last, facts=facts))
     assert response.status_code == 302
     assert response["Location"] == url
     assert list(RetrospectiveRequest.objects.values_list("pk", flat=True)) == [request.pk]
@@ -508,16 +515,24 @@ def test_a_calculation_started_during_submission_opens_the_running_calculation(
         times: tuple[str, ...],
         *,
         expected_facts: int,
+        expected_capacity: int,
         now: datetime,
     ) -> RetrospectiveRequest:
         start(system, facts)
         return start_retrospective(
-            actor, region_id, first, last, times, expected_facts=expected_facts, now=now
+            actor,
+            region_id,
+            first,
+            last,
+            times,
+            expected_facts=expected_facts,
+            expected_capacity=expected_capacity,
+            now=now,
         )
 
     monkeypatch.setattr(retrospective, "start_retrospective", start_after_snapshot)
     client, _ = verified_admin()
-    response = client.post(url, body(facts=facts.pk))
+    response = client.post(url, body(facts=facts))
     assert response.status_code == 302
     assert response["Location"] == url
     assert RetrospectiveRequest.objects.get().actor_id == system.admin.pk
@@ -541,7 +556,7 @@ def test_calculation_urls_do_not_expose_trashed_plants_or_other_plants_requests(
     trash_region(system.member, system.tenant.pk, system.region.pk)
     assert client.get(url).status_code == 404
     assert client.get(fragment).status_code == 404
-    assert client.post(url, body(facts=facts.pk)).status_code == 404
+    assert client.post(url, body(facts=facts)).status_code == 404
 
 
 def test_a_running_calculation_shows_stored_progress_and_keeps_its_address(
@@ -614,6 +629,7 @@ def test_results_are_ordered_by_newest_day_and_latest_reference_time(
     first = DAY - timedelta(days=14)
     request = RetrospectiveRequest.objects.create(
         plant=plant,
+        capacity=capacity_of(plant),
         actor=system.admin,
         facts=facts,
         first_day=first,
@@ -764,7 +780,7 @@ def test_selection_reads_the_latest_facts_and_period_once(
         else reverse("admin:workspace_retrospective_preview", args=(system.region.pk,))
     )
     with CaptureQueriesContext(connection) as queries:
-        response = client.get(url, body(facts=facts.pk))
+        response = client.get(url, body(facts=facts))
     assert "To calculate: 1" in response.content.decode()
     facts_reads = [
         query["sql"]
@@ -810,7 +826,7 @@ def test_page_fragment_and_preview_do_not_add_queries_for_large_calculations(
     counts = []
     for request in (small, large):
         query = {"request": request.pk}
-        selection = body(request.first_day, request.last_day, facts=facts.pk)
+        selection = body(request.first_day, request.last_day, facts=facts)
         for url, params in ((path, query), (fragment, query), (preview, selection)):
             with CaptureQueriesContext(connection) as queries:
                 response = client.get(url, params)
@@ -1018,7 +1034,7 @@ def test_preview_counts_the_work_that_start_records(monkeypatch: pytest.MonkeyPa
     sign_in = time.time()
     monkeypatch.setattr(time, "time", lambda: sign_in)
     client, _ = verified_admin()
-    selection = body(previous, DAY, facts=facts.pk)
+    selection = body(previous, DAY, facts=facts)
     response = client.get(url, selection)
     assert response.status_code == 200
     html = response.content.decode()
@@ -1045,7 +1061,7 @@ def test_the_preview_reports_why_a_selection_has_no_work(
     if case == "trashed":
         trash_region(system.member, system.tenant.pk, system.region.pk)
     url = reverse("admin:workspace_retrospective_preview", args=(system.region.pk,))
-    response = client.get(url, body(first, DAY, facts=facts.pk))
+    response = client.get(url, body(first, DAY, facts=facts))
     assert response.status_code == (404 if case == "trashed" else 200)
     html = response.content.decode()
     if case == "all_saved":

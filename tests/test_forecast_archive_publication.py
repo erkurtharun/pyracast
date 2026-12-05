@@ -156,7 +156,7 @@ def test_configuration_changed_during_preparation_cannot_receive_the_old_output(
         system.tenant.pk,
         system.region.pk,
         plant.pk,
-        PlantParameters(name="Reconfigured", dc_capacity_mw=150, export_limit_mw=100),
+        PlantParameters(name="Reconfigured", inverter_capacity_mw=150),
     )
     assert publish(lease, snapshot, {}, MORNING, prepared_issuances=prepared)
     assert ForecastResult.objects.filter(snapshot=snapshot).exists()

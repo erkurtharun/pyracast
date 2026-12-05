@@ -13,6 +13,7 @@ from pyracast.connections.models import ProviderAccount
 from pyracast.errors import DomainError
 from pyracast.incidents.operations import save_incident
 from pyracast.plants.activation import activate_calibration
+from pyracast.plants.capacity import Values
 from pyracast.plants.operations import create_plant, revise_plant
 from pyracast.plants.parameters import PlantParameters
 from pyracast.plants.production_changes import ObservationInput, import_observations, validate_batch
@@ -94,6 +95,7 @@ def test_the_plant_form_answers_a_refused_name_or_angle_with_its_own_sentence(
     values: dict[str, object] = {
         "name": "Plant",
         "dc_capacity_mw": 10,
+        "export_limit_mw": 10,
         "mounting_type": "fixed",
         "surface_tilt_degrees": 30,
         "surface_azimuth_degrees": 180,
@@ -242,7 +244,7 @@ def test_a_calibration_of_earlier_technical_details_asks_for_a_new_calibration(
         system.tenant.pk,
         system.region.pk,
         plant.pk,
-        PlantParameters(name="Changed", dc_capacity_mw=140),
+        PlantParameters(name="Changed"),
     )
 
     with translation.override(accept), pytest.raises(DomainError) as refusal:
@@ -356,7 +358,7 @@ def test_character_limits_are_written_with_the_language_grouping(
 ) -> None:
     system = make_system(approved=True)
     plant = create_plant(
-        system.member, system.tenant.pk, system.region.pk, PlantParameters("PV", 1)
+        system.member, system.tenant.pk, system.region.pk, PlantParameters("PV"), Values(1, 1)
     )
 
     def long_reason() -> object:
@@ -400,7 +402,7 @@ def test_a_missing_number_in_the_plant_form_asks_for_a_value(
     accept: str, form: str, field: str
 ) -> None:
     system = make_system(approved=True)
-    values: dict[str, object] = {"name": "Plant", "dc_capacity_mw": 10}
+    values: dict[str, object] = {"name": "Plant", "dc_capacity_mw": 10, "export_limit_mw": 10}
     path = f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}/plants/"
     if form == "site":
         values |= {"latitude": 41, "longitude": 30, "timezone": "Europe/Istanbul"}
@@ -413,5 +415,18 @@ def test_a_missing_number_in_the_plant_form_asks_for_a_value(
 
     assert (response.status_code, response.json()) == (
         400,
-        {"code": "invalid_request", "message": CHECK[accept], "fields": {field: VALUE[accept]}},
+        {
+            "code": "invalid_request",
+            "message": CHECK[accept],
+            "fields": {
+                field: (
+                    {
+                        "tr": "0'dan büyük bir değer girin.",
+                        "en": "Enter a value above 0.",
+                    }[accept]
+                    if form == "plant"
+                    else VALUE[accept]
+                )
+            },
+        },
     )

@@ -40,6 +40,7 @@ from pyracast.notifications import scheduler as notification_scheduler
 from pyracast.notifications.models import NotificationDelivery
 from pyracast.notifications.operations import configure_reminders
 from pyracast.notifications.preparation import prepare_delivery
+from pyracast.plants.capacity import Values
 from pyracast.plants.models import ForecastIssuance
 from pyracast.plants.operations import create_plant
 from pyracast.plants.parameters import PlantParameters
@@ -1165,7 +1166,8 @@ def test_restored_actuals_request_calibration_preparation_after_commit(
         system.member,
         system.tenant.pk,
         system.region.pk,
-        PlantParameters(name="Plant", dc_capacity_mw=1),
+        PlantParameters(name="Plant"),
+        Values(1, 1),
     )
     before = collections_before_reset(system)
     observed: list[int] = []

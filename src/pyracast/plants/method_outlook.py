@@ -12,7 +12,7 @@ from pyracast.plants.forecasting import (
     stored_scenario,
 )
 from pyracast.plants.incident_forecasts import MethodDayPower, incident_scenario
-from pyracast.plants.issued_forecasts import issue_is_stale
+from pyracast.plants.issued_forecasts import capacity_for_issue, issue_is_stale
 from pyracast.plants.models import MethodIssue, Plant, PlantConfiguration
 from pyracast.plants.numerics import PowerInterval
 from pyracast.solar import daylight_window
@@ -99,7 +99,10 @@ def method_outlook(
         daylight = daylight_window(
             target_date, configuration.timezone, configuration.latitude, configuration.longitude
         )
-        power = MethodDayPower(steps, daylight)
+        capacity = capacity_for_issue(issue)
+        if capacity is None:
+            return outlook
+        power = MethodDayPower(steps, daylight, capacity)
         outlook["outage_scenario"] = incident_scenario(
             outlook, target_date, resolution_minutes, now, method_day=power
         ).scenario

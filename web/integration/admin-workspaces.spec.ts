@@ -87,6 +87,7 @@ test("a platform administrator creates a workspace, adds a plant and manages mem
     await expect(latitude).toHaveValue("41,0082");
     await expect(page.getByLabel(/^Longitude/)).toHaveValue("28,9784");
     await page.getByLabel(/^Panel capacity/).fill("12");
+    await page.getByLabel(/^Grid export limit/).fill("10");
     const tilt = page.getByLabel(/^Panel tilt/);
     await expect(tilt).toBeHidden();
     await page.getByLabel(/^Mounting/).selectOption("fixed");

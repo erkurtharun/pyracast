@@ -117,6 +117,7 @@ MIGRATION = frozenset(
         "test_approval_migrations",
         "test_calibration_preparation_migration",
         "test_calibration_wait_migration",
+        "test_capacity_migration",
         "test_collection_outcome_migration",
         "test_collection_times_migration",
         "test_delivery_metadata_migration",

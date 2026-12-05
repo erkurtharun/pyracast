@@ -26,6 +26,14 @@ from pyracast.plants.calibration_runs import (
     pin_inputs,
     supersede_open_runs,
 )
+from pyracast.plants.capacity import (
+    Values,
+    capacity_rows,
+    declare_capacity,
+    in_force,
+    latest_capacity,
+    local_day,
+)
 from pyracast.plants.events import record_plant_event
 from pyracast.plants.models import (
     CalibrationRun,
@@ -167,6 +175,7 @@ def create_plant(
     tenant_id: int,
     region_id: int,
     parameters: PlantParameters,
+    capacity: Values,
     *,
     platform: bool = False,
 ) -> Plant:
@@ -177,6 +186,7 @@ def create_plant(
             raise DomainError(ErrorCode.LOCATION_ALREADY_HAS_PLANT)
         plant = Plant.objects.create(region=region, name=parameters.name)
         _save_plant_parameters(actor, plant, region, parameters, expected_revision=None)
+        declare_capacity(actor, plant, region, capacity, platform=platform)
         return plant
 
 
@@ -322,6 +332,17 @@ def request_calibration(
             raise ValidationError(
                 gettext("Choose a period of 7 to 90 days that ends before today.")
             )
+        capacity = latest_capacity(plant.pk)
+        if capacity is None:
+            raise DomainError(ErrorCode.CONFIGURATION_UNAVAILABLE)
+        row = in_force(capacity_rows(capacity), local_day(now, configuration.timezone))
+        if row is None:
+            raise DomainError(ErrorCode.CONFIGURATION_UNAVAILABLE)
+        if start_date < row.first_day:
+            raise ValidationError(
+                gettext("Choose a period that starts on %(date)s or later.")
+                % {"date": row.first_day.isoformat()}
+            )
         pending = CalibrationRun.objects.filter(plant=plant, status__in=OPEN_STATUSES).first()
         if pending is not None:
             if (pending.configuration_id, pending.window_start, pending.window_end) == (
@@ -341,6 +362,7 @@ def request_calibration(
             plant,
             configuration,
             pin_inputs(configuration, start_date, end_date, now, watermark),
+            capacity=capacity,
             comparison=current_activation(plant, configuration),
             requested_by=actor,
             manual=True,

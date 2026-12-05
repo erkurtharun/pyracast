@@ -19,6 +19,7 @@ from pyracast.incidents.evidence import select_incidents
 from pyracast.incidents.models import IncidentRevision, OutageCandidate, OutageCandidateEvidence
 from pyracast.incidents.rescan import flag_signals_for_rescan
 from pyracast.metering.models import EpiasConnectionRevision
+from pyracast.plants.capacity import Values
 from pyracast.plants.incident_policy import excluded_periods
 from pyracast.plants.models import Plant
 from pyracast.plants.operations import create_plant
@@ -88,7 +89,8 @@ def create(system: System) -> Plant:
         system.member,
         system.tenant.pk,
         system.region.pk,
-        PlantParameters(name="Solar", dc_capacity_mw=10),
+        PlantParameters(name="Solar"),
+        Values(10, 10),
     )
 
 

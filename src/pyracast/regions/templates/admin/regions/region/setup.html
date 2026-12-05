@@ -123,9 +123,7 @@
       <h3>{% translate "Technical details" %}{% if submitted %} <span class="badge">{% translate "In review" %}</span>{% endif %}</h3>
       {% if record %}
         <dl class="facts">
-          <div><dt>{% translate "Panel capacity (MWp)" %}</dt><dd>{{ record.dc_capacity_mw }}</dd></div>
           <div><dt>{% translate "Inverter capacity (MW AC)" %}</dt><dd>{{ record.inverter_capacity_mw|default_if_none:_("Unknown") }}</dd></div>
-          <div><dt>{% translate "Grid export limit (MW)" %}</dt><dd>{{ record.export_limit_mw|default_if_none:_("Unknown") }}</dd></div>
           <div><dt>{% translate "Meter point" %}</dt><dd>{{ record.get_measurement_basis_display }}</dd></div>
           <div><dt>{% translate "Mounting" %}</dt><dd>{{ record.get_mounting_type_display }}</dd></div>
           <div><dt>{% translate "Panel tilt / azimuth" %}</dt><dd>{{ record.surface_tilt_degrees|default_if_none:_("Unknown") }}{% if record.surface_tilt_degrees != None %}°{% endif %} / {{ record.surface_azimuth_degrees|default_if_none:_("Unknown") }}{% if record.surface_azimuth_degrees != None %}°{% endif %}</dd></div>
@@ -143,6 +141,7 @@
     {% empty %}
       <p class="empty">{% translate "No plant has been submitted for this location." %}</p>
     {% endfor %}
+    {% include "admin/workspace/capacity_table.html" %}
     {% if not binding and approvable and can_approve and not stale_review %}
       <form method="post" class="form-actions">
         {% csrf_token %}

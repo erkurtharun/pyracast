@@ -336,7 +336,6 @@ def _generate(archive: Archive, plant: Plant, days: range | tuple[int, ...] = ra
         latitude=LATITUDE,
         longitude=LONGITUDE,
         timezone=plant.timezone,
-        dc_capacity_mw=130.0,
         mounting_type=plant.mounting,
     )
     for index in days:
@@ -352,7 +351,7 @@ def _generate(archive: Archive, plant: Plant, days: range | tuple[int, ...] = ra
         hourly: dict[datetime, float] = {}
         for start, end, power in intervals:
             transferred = reference_power_mw(
-                configuration, start, end, power, model_version=plant.model
+                configuration, start, end, power, model_version=plant.model, dc_capacity_mw=130.0
             )
             hour = start.replace(minute=0)
             hourly[hour] = hourly.get(hour, 0.0) + FACTOR * transferred / 2
@@ -817,11 +816,12 @@ def test_the_evaluation_transfer_equals_the_application_transfer() -> None:
         latitude=LATITUDE,
         longitude=LONGITUDE,
         timezone="Europe/Istanbul",
-        dc_capacity_mw=130.0,
         mounting_type="tracking",
     )
     for start, end in _half_hours(date(2026, 6, 21))[8:40]:
         for model in (MODEL_V1, MODEL_V2):
             assert evaluation.transferred_mw(configuration, (start, end, 431.5), model) == (
-                reference_power_mw(application, start, end, 431.5, model_version=model)
+                reference_power_mw(
+                    application, start, end, 431.5, model_version=model, dc_capacity_mw=130.0
+                )
             )

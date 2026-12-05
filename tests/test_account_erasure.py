@@ -365,7 +365,7 @@ def seeded(monkeypatch: pytest.MonkeyPatch) -> Seeded:
         longitude=29,
         timezone="Europe/Istanbul",
     )
-    PlantSubmission.objects.create(plant=plant, dc_capacity_mw=130, submitted_by=person)
+    PlantSubmission.objects.create(plant=plant, submitted_by=person)
     incident = PlantIncident.objects.create(
         plant=plant,
         declared_configuration_id=plant.current_configuration_id,
@@ -509,7 +509,6 @@ def test_erasure_leaves_no_personal_data_and_keeps_the_history_that_points_at_th
         revision=1,
         altitude_m=1000,
         history_from=NOW.date(),
-        facts=[{"first_day": NOW.date().isoformat(), "dc_mw": 92, "export_limit_mw": 70}],
         recorded_at=NOW,
         actor=person,
         reason="Dated capacity",

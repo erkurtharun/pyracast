@@ -25,6 +25,7 @@ from pyracast.plants.calibration_runs import (
     finish_run,
     pin_inputs,
 )
+from pyracast.plants.capacity import Row, capacity_rows, in_force, latest_capacity
 from pyracast.plants.incident_policy import exclusions_changed
 from pyracast.plants.measurements import (
     Measurement,
@@ -58,7 +59,10 @@ logger = logging.getLogger(__name__)
 
 
 def _matched_days(
-    configuration: PlantConfiguration, observations: list[Measurement], now: datetime
+    configuration: PlantConfiguration,
+    observations: list[Measurement],
+    now: datetime,
+    capacity: Row,
 ) -> list[date]:
     zone = ZoneInfo(configuration.timezone)
     grouped: dict[date, list[Measurement]] = defaultdict(list)
@@ -69,7 +73,7 @@ def _matched_days(
         windows = daylight_window(
             day, str(zone), configuration.latitude, configuration.longitude
         ).windows
-        source = reference_intervals(configuration, day, now)
+        source = reference_intervals(configuration, day, now, rows=(capacity,))
         evaluation = evaluate_samples(
             tuple(
                 CalibrationSample(
@@ -118,6 +122,12 @@ def prepare_calibration(plant_id: int, now: datetime | None = None) -> Calibrati
             return None
         moment = timezone.now() if now is None else max(now, timezone.now())
         today = moment.astimezone(ZoneInfo(configuration.timezone)).date()
+        revision = latest_capacity(plant.pk)
+        if revision is None:
+            return None
+        capacity = in_force(capacity_rows(revision), today)
+        if capacity is None:
+            return None
         day_start, _ = local_day_bounds(today, configuration.timezone)
         latest = (
             ProductionObservation.objects.filter(
@@ -133,15 +143,16 @@ def prepare_calibration(plant_id: int, now: datetime | None = None) -> Calibrati
         end_day = latest_measurement_day(configuration, day_start, moment, watermark)
         if end_day is None:
             return None
-        start, _ = local_day_bounds(
-            end_day - timedelta(days=AUTOMATIC_POOL_DAYS - 1), configuration.timezone
-        )
+        first_day = max(capacity.first_day, end_day - timedelta(days=AUTOMATIC_POOL_DAYS - 1))
+        if (end_day - first_day).days < 6:
+            return None
+        start, _ = local_day_bounds(first_day, configuration.timezone)
         _, end = local_day_bounds(end_day, configuration.timezone)
         rows, _ = select_measurements(
             configuration, start, end, moment, observation_id_cutoff=watermark
         )
-        days = _matched_days(configuration, rows, moment)
-        if not days:
+        days = _matched_days(configuration, rows, moment, capacity)
+        if not days or (days[-1] - days[0]).days < 6:
             return None
         inputs = pin_inputs(configuration, days[0], days[-1], moment, watermark)
         comparison = current_activation(plant, configuration)
@@ -158,6 +169,7 @@ def prepare_calibration(plant_id: int, now: datetime | None = None) -> Calibrati
             | Q(result__policy_version=POLICY_VERSION),
             equal_inputs,
             configuration=configuration,
+            capacity=revision,
             window_start__lte=days[0],
             window_end__gte=days[-1],
         ).select_related("binding")
@@ -167,7 +179,13 @@ def prepare_calibration(plant_id: int, now: datetime | None = None) -> Calibrati
             latest.recorded_by if latest else EpiasConnection.objects.get(plant=plant).connected_by
         )
         return create_run(
-            plant, configuration, inputs, comparison=comparison, requested_by=actor, manual=False
+            plant,
+            configuration,
+            inputs,
+            capacity=revision,
+            comparison=comparison,
+            requested_by=actor,
+            manual=False,
         )
 
 

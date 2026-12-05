@@ -13,14 +13,22 @@ from pyracast.api.serializers import RegionInput
 from pyracast.notifications.overview import reminder_summaries
 from pyracast.notifications.serializers import ReminderSummaryOutput
 from pyracast.plants.operations import PlantEditBlock
-from pyracast.plants.serializers import PlantInput, PlantOutput
+from pyracast.plants.serializers import PlantInput, PlantOutput, PlantParametersInput
 from pyracast.plants.sites import Site, SiteAttention, site_queryset, sites, submit_site
 from pyracast.regions.models import Region, RegionStatus
 
 
-class SiteInput(RegionInput, PlantInput):
+class SiteLocationInput(RegionInput):
     def location(self) -> dict[str, Any]:
         return {name: self.validated_data[name] for name in ("latitude", "longitude", "timezone")}
+
+
+class SiteInput(SiteLocationInput, PlantInput):
+    pass
+
+
+class PlantDetailsInput(SiteLocationInput, PlantParametersInput):
+    pass
 
 
 class SiteOutput(serializers.Serializer[Site]):
@@ -78,6 +86,10 @@ class SitesView(GenericAPIView[Region]):
         data = SiteInput(data=request.data)
         data.is_valid(raise_exception=True)
         region = submit_site(
-            cast(User, request.user), tenant_id, data.parameters(), **data.location()
+            cast(User, request.user),
+            tenant_id,
+            data.parameters(),
+            data.capacity_values(),
+            **data.location(),
         )
         return Response(SiteOutput(sites([region])[0]).data, status=201)

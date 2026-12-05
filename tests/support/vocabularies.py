@@ -66,6 +66,7 @@ from pyracast.notifications.models import (
 from pyracast.notifications.operations import configure_reminders
 from pyracast.notifications.serializers import ReminderInput
 from pyracast.plants.approval import decide_review
+from pyracast.plants.capacity import Values
 from pyracast.plants.models import (
     CalibrationRun,
     MeasurementBasis,
@@ -99,7 +100,7 @@ from tests.support.domain import NOW, make_system, provider_key
 from tests.support.epias_api import archive_source
 from tests.support.incident_calibration import incident
 from tests.support.metering import connected
-from tests.support.method_issues import SLOT, VERSION, enroll
+from tests.support.method_issues import SLOT, VERSION, capacity_of, enroll
 from tests.support.notifications import chosen, configured, ready
 from tests.support.plant_operations import make_plant, saved_actuals, snapshot_for
 
@@ -322,7 +323,8 @@ def _plant_submission(monkeypatch: pytest.MonkeyPatch) -> models.Model:
         system.member,
         system.tenant.pk,
         system.region.pk,
-        PlantParameters(name="Plant", dc_capacity_mw=1),
+        PlantParameters(name="Plant"),
+        Values(1, 1),
     )
     return PlantSubmission.objects.get(plant=plant)
 
@@ -414,6 +416,7 @@ def _method_issue(monkeypatch: pytest.MonkeyPatch) -> models.Model:
     system, plant = make_plant(monkeypatch)
     return MethodIssue.objects.create(
         plant=plant,
+        capacity=capacity_of(plant),
         facts=enroll(system, plant, monkeypatch),
         version=VERSION,
         slot_at=SLOT,
@@ -718,7 +721,8 @@ def _create_plant(monkeypatch: pytest.MonkeyPatch) -> Callable[..., object]:
         system.member,
         system.tenant.pk,
         system.region.pk,
-        PlantParameters(name="Plant", dc_capacity_mw=1, **values),
+        PlantParameters(name="Plant", **values),
+        Values(1, 1),
     )
 
 
@@ -779,7 +783,7 @@ def _reserve_request(monkeypatch: pytest.MonkeyPatch) -> Callable[[str], object]
     return lambda purpose: reserve_account_request(account, NOW, purpose=cast(Any, purpose))
 
 
-PLANT_DATA: dict[str, object] = {"name": "Plant", "dc_capacity_mw": 1}
+PLANT_DATA: dict[str, object] = {"name": "Plant", "dc_capacity_mw": 1, "export_limit_mw": 1}
 OBSERVATION_DATA: dict[str, object] = {
     "starts_at": "2026-11-09T12:00:00Z",
     "ends_at": "2026-11-09T13:00:00Z",

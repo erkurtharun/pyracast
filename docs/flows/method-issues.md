@@ -9,14 +9,12 @@ or uses the available fallbacks at the 05:55 check. A later check can recover mi
 
 - The dispatcher runs `method` first, before notifications and provider collection. The shared worker consumes
   `issue_method_forecast` messages from the `method` queue.
-- `pyracast set_method_facts --username USER --plant-id ID --altitude-m METRES --history-from YYYY-MM-DD --facts YYYY-MM-DD:DC_MW:EXPORT_MW --reason REASON`
-  records a new revision. Repeat `--facts` for later capacity changes. The first declaration
-  covers the first history day, and both capacities are positive and finite. The history starts
-  on or before the plant's local date when the facts are recorded. Each revision requires a
+- `pyracast set_method_facts --username USER --plant-id ID --altitude-m METRES --history-from YYYY-MM-DD --reason REASON`
+  records a new revision of altitude and the history start. The history date must be on or before the plant's local date when the facts are recorded. Each slot pins the [capacity list](plant-capacity.md) recorded by the slot time and reads both capacity values from the row in force for each target day. Input history starts at the later of the facts history date and the first capacity day. Each revision requires a
   qualified time zone (currently Europe/Istanbul). The command checks the saved zone under the
   region lock and exits with code 2 before storing facts in any other zone.
 - `pyracast forecast_method_status --username USER --plant-id ID [--slots N]` prints the latest
-  revision, recent jobs, their phases and completed checks. It groups issues by morning
+  facts and capacity revisions, recent jobs, their phases and completed checks. It groups issues by morning
   reference and lists their labels, origin, status, runs, energy and compute time.
   `--export-inputs SLOT_ISO` exports one entry per recorded computation call, ordered by the
   first target day. Each entry contains the target days, canonical input JSON and whether its
@@ -56,11 +54,12 @@ facts and configuration.
 
 | Table | Use |
 | --- | --- |
-| `plants_plantmethodfacts` | Immutable altitude, history start and dated capacities, with operator and reason |
+| `plants_plantmethodfacts` | Immutable altitude and history start, with operator and reason |
+| `plants_plantcapacity`, `plants_plantcapacityrow` | Immutable dated panel capacities and export limits, selected at the live slot or pinned by the retrospective request |
 | `method_forecasts_methodslotjob` | Unique plant and morning reference, phase, lease, attempts, next check, request cooldown, refused-key flag and observations awaiting check completion |
 | `method_forecasts_methodcheck` | One immutable record per completed check with queue timing, per-day run outcomes, commits and fallbacks, late-arrival days and yesterday's meter coverage |
 | `hosted_weather_hostedrun` | Immutable, credential-free weather acquisitions keyed by point, model, kind, first hour, mode and version |
-| `plants_methodissue` | Unique plant, version, slot and target day. Stores the morning reference, status, input digests, target run ids and SHA-256 digests, and issued figures with frozen outage scenarios. Origin is `live` or `retrospective`. A retrospective row requires `issued` status and a calculation time at or after its day's cutoff. |
+| `plants_methodissue` | Unique plant, version, slot and target day. Stores the morning reference, pinned facts and capacity revisions, status, input digests, target run ids and SHA-256 digests, and issued figures with frozen outage scenarios. Origin is `live` or `retrospective`. A retrospective row requires `issued` status and a calculation time at or after its day's cutoff. |
 
 ## Authorization
 

@@ -360,15 +360,14 @@ and Comparison display issued generation forecasts. Today and later forecast vie
 reported outage limits to the issued steps when applicable.
 
 The outage scenario (`reported-operating-limits-v2`) splits native intervals at reported
-boundaries, scales the uncapped transfer by remaining DC over nameplate DC (at most 1), applies the
-factor, then the smaller of the normal limit, the reported inverter cap and, for `net_export`
-only, the reported export cap. Disconnected modules belong in remaining DC; lowering only the
-inverter cap does not model their lost collection area. A limit reporting no capacity, or a
-configuration whose DC, inverter, export capacity or measurement basis differs from the one the
-outage was declared under, makes the affected power missing (`unknown_outage_impact`,
-`outage_configuration_changed`). Zero availability gives zero power even when reference power is
-missing. This is a conditional availability approximation, not a component-level simulation. See
-[outage-management](flows/outage-management.md).
+boundaries. It scales reported panel availability by the target day's panel capacity divided by
+the outage's `declared_dc_mw`, then scales uncapped transfer by the resulting available share.
+The grid export cap follows the target day's row. Reported inverter caps and, for `net_export`,
+reported export caps further limit the result. In a background issuance, only a change to the
+inverter capacity or meter point invalidates the declaration and sets `unknown_outage_impact` and
+`outage_configuration_changed`. A report with no availability figure also sets
+`unknown_outage_impact`. Zero availability gives zero power even when reference power is missing.
+See [outage-management](flows/outage-management.md).
 
 ## Production calibration
 
