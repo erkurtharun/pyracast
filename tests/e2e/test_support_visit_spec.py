@@ -31,8 +31,8 @@ def test_a_support_visit_opens_forecast_and_leaves_from_the_console(web_gateway:
     issue_forecast_days(plant, days, system.admin)
     issued = MethodIssue.objects.get(plant=plant, target_date=days.target)
     assert issued.payloads is not None
-    # The Forecast screen shows the daylight total, rounded from the exact stored float.
-    energy = Decimal(issued.payloads["60"]["daylight"]["energy_mwh"])
+    # The screen rounds the float's shortest decimal, as JSON carries it and Intl formats it.
+    energy = Decimal(str(issued.payloads["60"]["daylight"]["energy_mwh"]))
     assert energy > 0
     total = energy.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
     other = seed_other_workspace()
