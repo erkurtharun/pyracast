@@ -1,3 +1,12 @@
+import {
+    accountWith,
+    adminUser,
+    paged,
+    plant,
+    region,
+    sessionIdentity,
+    tenantRow,
+} from "../tests/support/workspace";
 import { accessibilityViolations } from "../tests/support/accessibility";
 import { workerClock } from "../tests/support/saved-copy";
 import { expect, test, type Page } from "../tests/support/test";
@@ -429,5 +438,105 @@ if (workerState === "figures")
             ).toBeVisible();
             await expect(page.getByText("North field")).toHaveCount(0);
             await expect(page.getByRole("table")).toHaveCount(0);
+        });
+    });
+
+if (workerState === "figures")
+    test("a support visit does not add a saved page and Back hides the departed workspace", async ({
+        page,
+    }) => {
+        const workspace = "/app/w/7/";
+        const consolePath = "/admin/workspaces/7/";
+        const visitedName = "Visited customer";
+        const visitedPlant = "Visited site";
+        await controlled(page);
+        await seed(page, fresh);
+        let current: {
+            visit_id: number;
+            tenant_id: number;
+            workspace: string;
+            ends_at: string;
+        } | null = {
+            visit_id: 47,
+            tenant_id: 7,
+            workspace: visitedName,
+            ends_at: new Date(Date.now() + 30 * 60_000).toISOString(),
+        };
+        await page.route("**/api/session/", (route) =>
+            route.fulfill({
+                json: {
+                    ...sessionIdentity({
+                        user: { ...adminUser, id: 7 },
+                        tag: "tag-1",
+                    }),
+                    support: current,
+                },
+            }),
+        );
+        await page.route("**/api/tenants/", (route) =>
+            route.fulfill({
+                json: paged([
+                    tenantRow({ id: 3, name: "Solar Co", role: "viewer" }),
+                ]),
+            }),
+        );
+        await page.route("**/api/tenants/7/sites/", (route) =>
+            route.fulfill({
+                json: paged([
+                    {
+                        ...region,
+                        name: visitedPlant,
+                        plant: { ...plant, name: visitedPlant },
+                        reminder: null,
+                    },
+                ]),
+            }),
+        );
+        await page.route("**/api/session/support/end/", async (route) => {
+            current = null;
+            await route.fulfill({ status: 204 });
+        });
+        await page.route("**/admin/workspaces/7/", (route) =>
+            route.fulfill({
+                contentType: "text/html",
+                body: "<h1>Console</h1>",
+            }),
+        );
+
+        await page.goto(workspace);
+        await expect(
+            page.getByRole("region", { name: "Support visit" }),
+        ).toBeVisible();
+        await expect(
+            page.getByText(visitedPlant, { exact: true }).first(),
+        ).toBeVisible();
+        const offline = await page.context().newPage();
+        await page.context().setOffline(true);
+        const response = await offline.goto(
+            `${workspace}plants/${region.id}/forecast/`,
+        );
+        expect(response?.fromServiceWorker()).toBe(true);
+        await expect(
+            offline.getByText(visitedPlant, { exact: true }),
+        ).toHaveCount(0);
+        await expect(
+            offline.getByText(visitedName, { exact: true }),
+        ).toHaveCount(0);
+        await page.context().setOffline(false);
+        await offline.close();
+
+        await page.getByRole("button", { name: "Leave" }).click();
+        await expect(page).toHaveURL(consolePath);
+        await page.goBack();
+        await expect(page.getByText(visitedPlant, { exact: true })).toHaveCount(
+            0,
+        );
+        await expect(page.getByText(visitedName, { exact: true })).toHaveCount(
+            0,
+        );
+        expect(await stored(page)).toEqual({
+            active: true,
+            plants: 1,
+            days: 3,
         });
     });

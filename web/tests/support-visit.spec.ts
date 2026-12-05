@@ -1,0 +1,366 @@
+import { accessibilityViolations } from "./support/accessibility";
+import { errorBody } from "./support/errors";
+import { withFont } from "./support/font";
+import { focusWindow } from "./support/session";
+import { expect, instant, test, type Page } from "./support/test";
+import {
+    accountWith,
+    adminUser,
+    mockApi,
+    paged,
+    plant,
+    region,
+    sessionIdentity,
+    tenantRow,
+} from "./support/workspace";
+
+const workspace = "/app/w/7/";
+const consoleWorkspace = "/admin/workspaces/7/";
+const siteId = region.id;
+const site = `${workspace}plants/${siteId}/`;
+const portfolioName = "Support customer";
+const plantName = "Customer solar array";
+const support = {
+    visit_id: 71,
+    tenant_id: 7,
+    workspace: portfolioName,
+    ends_at: new Date(instant.getTime() + 32 * 60_000).toISOString(),
+};
+
+async function visitPage(page: Page, language: "en" | "tr" = "en") {
+    const account = accountWith(adminUser);
+    await mockApi(page, { account: { current: account } });
+    let current = support;
+    await page.route("**/api/session/", (route) =>
+        route.fulfill({
+            json: { ...sessionIdentity(account), language, support: current },
+        }),
+    );
+    const requests: { path: string; headers: Record<string, string> }[] = [];
+    page.on("request", (request) => {
+        const path = new URL(request.url()).pathname;
+        if (
+            path.startsWith("/api/tenants/") ||
+            path === "/api/tenants/" ||
+            path === "/api/session/support/end/"
+        ) {
+            requests.push({ path, headers: request.headers() });
+        }
+    });
+    await page.route("**/api/tenants/7/sites/", (route) =>
+        route.fulfill({
+            json: paged([
+                {
+                    ...region,
+                    name: plantName,
+                    plant: { ...plant, name: plantName },
+                    reminder: null,
+                },
+            ]),
+        }),
+    );
+    await page.route("**/api/tenants/", (route) =>
+        route.fulfill({
+            json: paged([
+                tenantRow({ id: 3, name: "Own workspace", role: "viewer" }),
+            ]),
+        }),
+    );
+    await page.route("**/api/tenants/3/sites/", (route) =>
+        route.fulfill({ json: paged([]) }),
+    );
+    await page.route("**/admin/workspaces/7/", (route) =>
+        route.fulfill({
+            contentType: "text/html",
+            body: "<h1>Workspace console</h1>",
+        }),
+    );
+    return {
+        requests,
+        replace() {
+            current = { ...current, visit_id: 72 };
+        },
+        headers: account.tag,
+    };
+}
+
+test.use({ timezoneId: "Europe/Istanbul" });
+
+for (const [language, landmark, leave, stripText] of [
+    [
+        "en",
+        "Support visit",
+        "Leave",
+        /View only\s*·\s*Ends\s+15:32\s*·\s*Leave/,
+    ],
+    [
+        "tr",
+        "Destek ziyareti",
+        "Ayrıl",
+        /Salt okunur\s*·\s*Bitiş\s+15:32\s*·\s*Ayrıl/,
+    ],
+] as const) {
+    for (const width of [320, 390, 1280]) {
+        test(`the ${language} support controls fit a ${width}px screen`, async ({
+            page,
+        }) => {
+            const session = await visitPage(page, language);
+            await page.setViewportSize({ width, height: 844 });
+            await page.goto(workspace);
+            const banner = page.getByRole("region", { name: landmark });
+            const leaveButton = banner.getByRole("button", { name: leave });
+            await expect(banner).toHaveText(stripText);
+            await expect(banner).not.toContainText(portfolioName);
+            await expect(
+                page.getByText(portfolioName, { exact: true }),
+            ).toBeVisible();
+            await expect(
+                page.getByText(plantName, { exact: true }).first(),
+            ).toBeVisible();
+            await leaveButton.focus();
+            await expect(leaveButton).toBeFocused();
+            await withFont(page, "Verdana", async () => {
+                const bounds = await leaveButton.boundingBox();
+                expect(bounds?.width).toBeGreaterThanOrEqual(44);
+                expect(bounds?.height).toBeGreaterThanOrEqual(44);
+                const screen = await banner.evaluate((element) => ({
+                    scroll: document.documentElement.scrollWidth,
+                    width: document.documentElement.clientWidth,
+                    line: element.getBoundingClientRect().height,
+                }));
+                expect(screen.scroll).toBe(screen.width);
+                expect(screen.line).toBeLessThanOrEqual(
+                    (bounds?.height ?? 0) + 12,
+                );
+            });
+            expect(await accessibilityViolations(page)).toEqual([]);
+            expect(session.requests).not.toContainEqual(
+                expect.objectContaining({ path: "/api/tenants/" }),
+            );
+            expect(session.requests.length).toBeGreaterThan(0);
+            for (const request of session.requests) {
+                expect(request.headers["x-support-visit"]).toBe(
+                    String(support.visit_id),
+                );
+                expect(request.headers["x-session-tag"]).toBe(session.headers);
+            }
+            await expect(page.locator(".tenant-select")).toHaveCount(0);
+            for (const label of [
+                "Members",
+                "Inbox",
+                "Account",
+                "Install",
+                "Add plant",
+                "Recycle bin",
+                "Console",
+            ]) {
+                await expect(
+                    page.getByRole("button", { name: label, exact: true }),
+                ).toHaveCount(0);
+                await expect(
+                    page.getByRole("link", { name: label, exact: true }),
+                ).toHaveCount(0);
+            }
+        });
+    }
+}
+
+test("closed workspace and plant addresses open a screen allowed during the visit", async ({
+    page,
+}) => {
+    const session = await visitPage(page);
+    for (const [from, to] of [
+        [`${workspace}members/`, workspace],
+        [`${workspace}inbox/`, workspace],
+        [`${site}production/`, `${site}production/?view=comparison`],
+        [`${site}outages/`, `${site}forecast/`],
+        [`${site}settings/?view=reminders`, `${site}settings/`],
+    ]) {
+        await page.goto(from);
+        await expect(page).toHaveURL(to);
+    }
+    await page.goto(`${site}settings/?view=location`);
+    await expect(
+        page.getByRole("region", { name: "Support visit" }),
+    ).toBeVisible();
+    await expect(
+        page.getByRole("button", { name: /report|request|save/i }),
+    ).toHaveCount(0);
+    await expect(page.getByRole("button", { name: /csv|excel/i })).toHaveCount(
+        0,
+    );
+    expect(
+        session.requests.filter(({ path }) =>
+            /\/(days|change-requests|location-change-requests|reminders|production)\/$/.test(
+                path,
+            ),
+        ),
+    ).toEqual([]);
+});
+
+test("leave hides figures before the response and returns to the workspace console", async ({
+    page,
+}) => {
+    await visitPage(page);
+    let respond: () => void = () => {};
+    const blocked = new Promise<void>((resolve) => {
+        respond = resolve;
+    });
+    await page.route("**/api/session/support/end/", async (route) => {
+        await blocked;
+        await route.fulfill({ status: 204 });
+    });
+    await page.goto(workspace);
+    const request = page.waitForRequest("**/api/session/support/end/");
+    await page.getByRole("button", { name: "Leave" }).click();
+    expect((await request).headers()["x-support-visit"]).toBe(
+        String(support.visit_id),
+    );
+    try {
+        await expect(page.getByText(plantName, { exact: true })).toHaveCount(0);
+    } finally {
+        respond();
+    }
+    await expect(page).toHaveURL(consoleWorkspace);
+});
+
+test("a failed leave keeps the exit available and hides the workspace figures", async ({
+    page,
+}) => {
+    await visitPage(page);
+    await page.route("**/api/session/support/end/", (route) =>
+        route.fulfill({
+            status: 403,
+            json: errorBody("permission_denied", "Permission denied."),
+        }),
+    );
+    await page.goto(workspace);
+    const leave = page.getByRole("button", { name: "Leave" });
+    await leave.click();
+    await expect(leave).toBeEnabled();
+    await expect(page.getByText("Permission denied.")).toBeVisible();
+    await expect(page.getByText(plantName, { exact: true })).toHaveCount(0);
+});
+
+for (const trigger of [
+    "the deadline",
+    "a different visit on focus",
+    "an ended API answer",
+] as const) {
+    test(`${trigger} clears the workspace from the visit document`, async ({
+        page,
+    }) => {
+        const session = await visitPage(page);
+        if (trigger === "an ended API answer") {
+            await page.route("**/api/tenants/7/sites/", (route) =>
+                route.fulfill({
+                    status: 403,
+                    json: {
+                        code: "support_ended",
+                        message: "Support visit ended.",
+                    },
+                }),
+            );
+        }
+        await page.goto(workspace);
+        if (trigger !== "an ended API answer") {
+            await expect(
+                page.getByText(plantName, { exact: true }).first(),
+            ).toBeVisible();
+            if (trigger === "the deadline") {
+                await page.clock.fastForward(32 * 60_000);
+            } else {
+                session.replace();
+                await focusWindow(page);
+            }
+        }
+        await expect(
+            page.getByText("Support visit ended.", { exact: true }),
+        ).toBeVisible();
+        await expect(
+            page.getByRole("link", { name: "Back to console" }),
+        ).toHaveAttribute("href", consoleWorkspace);
+        await expect(page.getByText(plantName, { exact: true })).toHaveCount(0);
+        await expect(
+            page.getByRole("region", { name: "Support visit" }),
+        ).toHaveCount(0);
+    });
+}
+
+test("a visit keeps no workspace data on the device and belongs to its own tab", async ({
+    page,
+}) => {
+    await visitPage(page);
+    await page.addInitScript(() =>
+        localStorage.setItem("pyracast.workspace", "3"),
+    );
+    await page.goto(workspace);
+    await expect(
+        page.getByText(plantName, { exact: true }).first(),
+    ).toBeVisible();
+    const storage = await page.evaluate(async () => {
+        const keys = JSON.stringify({ ...localStorage, ...sessionStorage });
+        const names = await indexedDB.databases();
+        const saved = names.find(({ name }) => name === "pyracast-saved");
+        let figures = "";
+        if (saved) {
+            const db = await new Promise<IDBDatabase>((resolve, reject) => {
+                const request = indexedDB.open("pyracast-saved");
+                request.onsuccess = () => resolve(request.result);
+                request.onerror = () => reject(request.error);
+            });
+            try {
+                const stores = Array.from(db.objectStoreNames);
+                const tx = db.transaction(stores);
+                figures = JSON.stringify(
+                    await Promise.all(
+                        stores.map(
+                            (name) =>
+                                new Promise((resolve, reject) => {
+                                    const request = tx
+                                        .objectStore(name)
+                                        .getAll();
+                                    request.onsuccess = () =>
+                                        resolve(request.result);
+                                    request.onerror = () =>
+                                        reject(request.error);
+                                }),
+                        ),
+                    ),
+                );
+            } finally {
+                db.close();
+            }
+        }
+        return {
+            keys,
+            figures,
+            chosen: localStorage.getItem("pyracast.workspace"),
+        };
+    });
+    expect(storage.chosen).toBe("3");
+    for (const value of [
+        portfolioName,
+        plantName,
+        '"tenant":7',
+        '"visit_id":71',
+    ]) {
+        expect(storage.keys + storage.figures).not.toContain(value);
+    }
+    const member = await page.context().newPage();
+    await visitPage(member);
+    await member.goto("/app/w/3/");
+    await expect(
+        member.getByText("Own workspace", { exact: true }).first(),
+    ).toBeVisible();
+    await expect(
+        member.getByRole("region", { name: "Support visit" }),
+    ).toHaveCount(0);
+
+    await page.evaluate(() =>
+        window.dispatchEvent(
+            new PageTransitionEvent("pagehide", { persisted: true }),
+        ),
+    );
+    await expect(page.getByText(plantName, { exact: true })).toBeHidden();
+});

@@ -15,13 +15,20 @@ from rest_framework.response import Response
 from rest_framework.test import APIRequestFactory
 from rest_framework.views import APIView
 
-from pyracast.accounts.models import Membership, WorkspaceRole
+from pyracast.accounts.models import Membership, Tenant, WorkspaceRole
 from pyracast.api.permissions import ROUTE_POLICIES, RoutePolicy
 from pyracast.api.session import SessionView
 from pyracast.plants.operations import create_plant
 from pyracast.plants.parameters import PlantParameters
 from tests.support.api import verified_admin
 from tests.support.domain import make_system
+from tests.support.support_visits import (
+    open_path,
+    operator_in_visit,
+    operator_session,
+    support_headers,
+    visits,
+)
 
 OPENAPI = Path(__file__).resolve().parents[1] / "web" / "openapi.json"
 TENANT = "api/tenants/<int:tenant_id>/"
@@ -387,3 +394,155 @@ def test_operations_document_the_refusals_their_policy_allows() -> None:
 def test_a_request_that_bypassed_the_url_resolver_is_refused() -> None:
     request = Request(APIRequestFactory().get("/api/session/"))
     assert not RoutePolicy().has_permission(request, APIView())
+
+
+SUPPORT_DECISIONS = {
+    TENANT + "change-requests/": {"GET": "closed"},
+    TENANT + "change-requests/<int:request_id>/": {"GET": "closed"},
+    TENANT + "change-requests/<int:request_id>/approve/": {"POST": "closed"},
+    TENANT + "change-requests/<int:request_id>/reject/": {"POST": "closed"},
+    TENANT + "change-requests/<int:request_id>/seen/": {"POST": "closed"},
+    TENANT + "change-requests/seen/": {"POST": "closed"},
+    TENANT + "change-requests/<int:request_id>/withdraw/": {"POST": "closed"},
+    TENANT + "invitations/": {"GET": "closed", "POST": "closed"},
+    TENANT + "invitations/<int:invitation_id>/": {"DELETE": "closed"},
+    TENANT + "invitations/<int:invitation_id>/resend/": {"POST": "closed"},
+    TENANT + "members/": {"GET": "closed"},
+    TENANT + "members/<int:user_id>/": {"DELETE": "closed"},
+    TENANT + "sites/": {"GET": "portfolio", "POST": "closed"},
+    TENANT + "trash/regions/": {"GET": "closed"},
+    REGION: {"DELETE": "closed"},
+    REGION + "location-change-requests/": {"GET": "closed", "POST": "closed"},
+    REGION + "location-change-requests/<int:request_id>/withdraw/": {"POST": "closed"},
+    REGION + "plants/": {"GET": "closed", "POST": "closed"},
+    REGION + "reminders/": {"GET": "closed", "PUT": "closed"},
+    REGION + "reminders/preview/": {"POST": "closed"},
+    REGION + "restore/": {"POST": "closed"},
+    REGION + "resubmit/": {"POST": "closed"},
+    PLANT: {"PUT": "closed"},
+    PLANT + "change-requests/incidents/": {"POST": "closed"},
+    PLANT + "change-requests/production/": {"POST": "closed"},
+    PLANT + "days/": {"GET": "closed"},
+    PLANT + "forecast/": {"GET": "forecast"},
+    PLANT + "outage-candidates/": {"GET": "closed"},
+    PLANT + "outage-candidates/<int:candidate_id>/confirm/": {"POST": "closed"},
+    PLANT + "outage-candidates/<int:candidate_id>/link/": {"POST": "closed"},
+    PLANT + "outage-candidates/<int:candidate_id>/reject/": {"POST": "closed"},
+    PLANT + "outages/": {"GET": "closed", "POST": "closed"},
+    PLANT + "outages/<int:incident_id>/": {"PUT": "closed"},
+    PLANT + "outages/<int:incident_id>/cancel/": {"POST": "closed"},
+    PLANT + "outages/<int:incident_id>/resolve/": {"POST": "closed"},
+    PLANT + "performance/": {"GET": "comparison"},
+    PLANT + "performance/export/": {"GET": "closed"},
+    PLANT + "production-plan/": {"POST": "closed"},
+    PLANT + "production-source/": {"GET": "closed"},
+    PLANT + "production/": {"GET": "closed"},
+    PLANT + "production/changes/": {"POST": "closed"},
+    PLANT + "production/preview/": {"POST": "closed"},
+}
+
+
+def test_every_tenant_method_has_an_explicit_support_decision() -> None:
+    tenant_methods = {
+        route: {
+            method.upper()
+            for method in view.http_method_names
+            if method not in {"head", "options"} and hasattr(view, method)
+        }
+        for route, view in framework_views().items()
+        if route.startswith(TENANT)
+    }
+    assert {route: set(methods) for route, methods in SUPPORT_DECISIONS.items()} == tenant_methods
+    actual = {
+        route: {method: rule.support or "closed" for method, rule in methods.items()}
+        for route, methods in ROUTE_POLICIES.items()
+        if route.startswith(TENANT)
+    }
+    assert actual == SUPPORT_DECISIONS
+    assert {screen for methods in actual.values() for screen in methods.values()} == {
+        "closed",
+        "portfolio",
+        "forecast",
+        "comparison",
+    }
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize(
+    ("route", "method"),
+    [(route, method) for route, methods in SUPPORT_DECISIONS.items() for method in methods]
+    + [(PLANT + "performance/export/", "HEAD")],
+)
+def test_support_visit_routes_are_read_only_and_bound_to_their_document(
+    route: str,
+    method: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system = make_system()
+    plant = create_plant(
+        system.member,
+        system.tenant.pk,
+        system.region.pk,
+        PlantParameters(name="Plant", dc_capacity_mw=10),
+    )
+    ids = {"tenant_id": system.tenant.pk, "region_id": system.region.pk, "plant_id": plant.pk}
+    ids.update(
+        dict.fromkeys(
+            ("request_id", "invitation_id", "user_id", "incident_id", "candidate_id"),
+            999999,
+        )
+    )
+    url = concrete(route, ids)
+    if route.endswith("/forecast/"):
+        url += f"?date={timezone.localdate(timezone=ZoneInfo(system.region.timezone))}"
+    client, visit = operator_in_visit(system.tenant)
+    headers = support_headers(client, visit)
+
+    def call(actor: Client, current: dict[str, str]) -> tuple[int, str | None]:
+        response = actor.generic(
+            method, url, b"{}", content_type="application/json", headers=current
+        )
+        code = response.json()["code"] if method != "HEAD" and response.status_code >= 400 else None
+        return response.status_code, code
+
+    denied = (403, None if method == "HEAD" else "permission_denied")
+    ended = (403, None if method == "HEAD" else "support_ended")
+    decision = SUPPORT_DECISIONS[route]["GET" if method == "HEAD" else method]
+    assert call(client, headers) == (denied if decision == "closed" else ANSWERS[route][method])
+    second = operator_session(visit.user)
+    assert call(second, support_headers(second, visit)) == ended
+    with monkeypatch.context() as clock:
+        clock.setattr(timezone, "now", lambda: visit.ends_at)
+        assert call(client, headers) == ended
+    assert call(client, headers) == ended
+
+    other = Tenant.objects.create(name="Another workspace")
+    assert client.post(open_path(other), {"reason": "Open another workspace"}).status_code == 303
+    current = visits().objects.get(user=visit.user, closed_at__isnull=True)
+    assert call(client, support_headers(client, current)) == ended
+    assert (
+        client.post(
+            "/api/session/support/end/",
+            {},
+            content_type="application/json",
+            headers=support_headers(client, current),
+        ).status_code
+        == 204
+    )
+    assert client.post(open_path(system.tenant), {"reason": "Reopen workspace"}).status_code == 303
+    current = visits().objects.get(user=visit.user, closed_at__isnull=True)
+    assert (
+        client.post(
+            "/api/session/support/end/",
+            {},
+            content_type="application/json",
+            headers=support_headers(client, current),
+        ).status_code
+        == 204
+    )
+    assert call(client, support_headers(client, current)) == ended
+
+    Membership.objects.create(user=visit.user, tenant=system.tenant, role=WorkspaceRole.VIEWER)
+    if method != "HEAD":
+        access = POLICIES[route][method][0]
+        assert call(client, {}) == REFUSALS[access].get("viewer", ANSWERS[route][method])

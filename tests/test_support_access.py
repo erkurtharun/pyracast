@@ -1,0 +1,221 @@
+import json
+from datetime import timedelta
+from typing import TYPE_CHECKING, Any
+
+import pytest
+from allauth.account.models import EmailAddress
+from allauth.mfa.models import Authenticator
+from django.contrib.auth.models import User
+from django.test import Client
+from django.utils import timezone
+
+from pyracast.accounts.invitations import (
+    accept_workspace_invitation,
+    invitation_digest,
+    invite_workspace_member,
+)
+from pyracast.accounts.models import Tenant, WorkspaceRole
+from pyracast.accounts.session_tag import TAG
+from pyracast.plants.operations import PlantParameters, create_plant
+from tests.support.api import verified_admin
+from tests.support.domain import make_system
+from tests.support.step_up import with_proof
+from tests.support.support_visits import (
+    open_path,
+    operator_in_visit,
+    operator_session,
+    support_headers,
+)
+
+if TYPE_CHECKING:
+    from pyracast.accounts.models import SupportVisit
+
+pytestmark = pytest.mark.django_db(transaction=True, databases=["default", "auth_cache"])
+END = "/api/session/support/end/"
+
+
+def session_support(client: Client) -> Any:
+    return client.get("/api/session/").json()["support"]
+
+
+def end(client: Client, headers: dict[str, str]) -> Any:
+    return client.post(END, {}, content_type="application/json", headers=headers)
+
+
+def outcome(response: Any) -> tuple[int, str | None]:
+    return response.status_code, response.json()["code"] if response.status_code >= 400 else None
+
+
+def assert_closed(
+    visit: SupportVisit,
+    closing: str,
+    logs: pytest.LogCaptureFixture,
+) -> None:
+    visit.refresh_from_db()
+    assert visit.closing == closing
+    assert visit.closed_at is not None
+    matches = [
+        json.loads(record.message)
+        for record in logs.records
+        if '"support_closed"' in record.message
+    ]
+    assert [(line["target_id"], line["reason"]) for line in matches] == [(visit.pk, closing)]
+
+
+def test_the_session_read_carries_only_its_own_current_visit() -> None:
+    client, operator = verified_admin()
+    assert session_support(client) is None
+    tenant = make_system().tenant
+    assert client.post(open_path(tenant), {"reason": "Ticket 12"}).status_code == 303
+    answer = session_support(client)
+    assert answer["tenant_id"] == tenant.pk
+    assert answer["workspace"] == tenant.name
+    assert set(answer) == {"visit_id", "tenant_id", "workspace", "ends_at"}
+    assert session_support(operator_session(operator)) is None
+    User.objects.filter(pk=operator.pk).update(is_superuser=False)
+    assert session_support(client) is None
+
+
+def test_support_reads_require_both_headers_and_the_session_and_workspace_of_entry() -> None:
+    system = make_system()
+    plant = create_plant(
+        system.member,
+        system.tenant.pk,
+        system.region.pk,
+        PlantParameters(name="Plant", dc_capacity_mw=10),
+    )
+    client, visit = operator_in_visit(system.tenant)
+    base = f"/api/tenants/{system.tenant.pk}/"
+    child = f"{base}regions/{system.region.pk}/plants/{plant.pk}/"
+    sites = base + "sites/"
+    forecast = child + f"forecast/?date={timezone.localdate()}"
+    headers = support_headers(client, visit)
+    assert outcome(client.get(sites)) == (403, "membership_required")
+    assert outcome(client.get(sites, headers={"X-Support-Visit": str(visit.pk)})) == (
+        403,
+        "support_ended",
+    )
+    second = operator_session(visit.user)
+    assert outcome(second.get(sites, headers=support_headers(second, visit))) == (
+        403,
+        "support_ended",
+    )
+    other = Tenant.objects.create(name="Another workspace")
+    assert outcome(client.get(f"/api/tenants/{other.pk}/sites/", headers=headers)) == (
+        403,
+        "support_ended",
+    )
+    visit.refresh_from_db()
+    assert visit.closed_at is None
+    for url in (sites, forecast, child + "performance/"):
+        assert outcome(client.get(url, headers=headers)) == (200, None)
+
+
+@pytest.mark.parametrize("trigger", ["deadline", "staff", "authenticator"])
+def test_a_visit_stops_when_its_deadline_or_authority_is_lost(
+    trigger: str,
+    monkeypatch: pytest.MonkeyPatch,
+    pyracast_logs: pytest.LogCaptureFixture,
+) -> None:
+    tenant = make_system().tenant
+    client, visit = operator_in_visit(tenant)
+    if trigger == "deadline":
+        monkeypatch.setattr(timezone, "now", lambda: visit.ends_at)
+    elif trigger == "staff":
+        User.objects.filter(pk=visit.user_id).update(is_staff=False)
+    else:
+        Authenticator.objects.filter(user_id=visit.user_id).delete()
+    assert session_support(client) is None
+    visit.refresh_from_db()
+    assert visit.closed_at is None
+    url = f"/api/tenants/{tenant.pk}/sites/"
+    assert outcome(client.get(url, headers=support_headers(client, visit))) == (
+        403,
+        "support_ended",
+    )
+    assert_closed(visit, "expired" if trigger == "deadline" else "revoked", pyracast_logs)
+    if trigger == "deadline":
+        assert visit.closed_at == visit.ends_at
+
+
+def test_joining_ends_the_visit_and_the_viewer_membership_decides(
+    pyracast_logs: pytest.LogCaptureFixture,
+) -> None:
+    system = make_system()
+    client, visit = operator_in_visit(system.tenant)
+    address = "operator@example.test"
+    EmailAddress.objects.create(user=visit.user, email=address, verified=True)
+    invitation = invite_workspace_member(system.member, system.tenant.pk, address)
+    invitation.token_hash = invitation_digest("test-acceptance")
+    invitation.save(update_fields=["token_hash"])
+    assert accept_workspace_invitation(visit.user, "test-acceptance").role == WorkspaceRole.VIEWER
+
+    assert session_support(client) is None
+    url = f"/api/tenants/{system.tenant.pk}/sites/"
+    assert outcome(client.get(url, headers=support_headers(client, visit))) == (
+        403,
+        "support_ended",
+    )
+    assert_closed(visit, "joined", pyracast_logs)
+    assert client.get(url).status_code == 200
+    assert outcome(client.get(f"/api/tenants/{system.tenant.pk}/members/")) == (
+        403,
+        "workspace_admin_required",
+    )
+
+
+def test_leave_is_an_account_post() -> None:
+    client, _ = verified_admin()
+    response = end(client, {"X-Session-Tag": client.session[TAG], "X-Support-Visit": "500"})
+    assert response.status_code == 204
+
+
+def test_leave_is_csrf_protected_idempotent_and_needs_no_confirmation(
+    pyracast_logs: pytest.LogCaptureFixture,
+) -> None:
+    tenant = make_system().tenant
+    client, visit = operator_in_visit(tenant)
+    client.handler.enforce_csrf_checks = True
+    answer = client.get("/api/session/").json()
+    headers = support_headers(client, visit)
+    assert outcome(end(client, headers)) == (403, "csrf_failed")
+    factor = Authenticator.objects.get(user_id=visit.user_id)
+    with_proof(
+        client, visit.user, "mfa", age=301, reauthenticated=True, type=factor.type, id=factor.pk
+    )
+    headers["X-CSRFToken"] = answer["csrf_token"]
+    assert end(client, headers).status_code == 204
+    assert end(client, headers).status_code == 204
+    assert session_support(client) is None
+    assert_closed(visit, "left", pyracast_logs)
+
+
+def test_leaving_a_replaced_visit_does_not_close_the_current_visit() -> None:
+    tenant = make_system().tenant
+    client, visit = operator_in_visit(tenant)
+    other = Tenant.objects.create(name="Another workspace")
+    assert client.post(open_path(other), {"reason": "Second"}).status_code == 303
+    assert end(client, support_headers(client, visit)).status_code == 204
+    assert session_support(client)["tenant_id"] == other.pk
+
+
+@pytest.mark.parametrize(
+    ("action", "late"), [("leave", True), ("sign out", False), ("sign out", True)]
+)
+def test_sign_out_and_a_late_exit_record_the_end_once(
+    action: str,
+    late: bool,
+    monkeypatch: pytest.MonkeyPatch,
+    pyracast_logs: pytest.LogCaptureFixture,
+) -> None:
+    tenant = make_system().tenant
+    client, visit = operator_in_visit(tenant)
+    if late:
+        monkeypatch.setattr(timezone, "now", lambda: visit.ends_at + timedelta(seconds=1))
+    if action == "leave":
+        assert end(client, support_headers(client, visit)).status_code == 204
+    else:
+        assert client.post("/admin/logout/").status_code == 302
+    assert_closed(visit, "expired" if late else "signed_out", pyracast_logs)
+    if late:
+        assert visit.closed_at == visit.ends_at
