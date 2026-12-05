@@ -5,7 +5,7 @@ from functools import partial
 from uuid import UUID
 
 from django.db import transaction
-from django.db.models import Case, F, When
+from django.db.models import Case, F, Q, When
 from django.utils import timezone
 from dramatiq import Actor
 
@@ -33,8 +33,12 @@ from pyracast.metering.official_schedule_gate import (
 )
 from pyracast.metering.official_schedule_precedence import preferred_schedule_mappings
 from pyracast.metering.official_schedule_scheduler import (
+    PUBLICATION_GAPS,
+    automatic_return_at,
+    automatic_return_window_open,
     eligible_collection_mappings,
     enqueue_official_schedule_jobs,
+    jobs_blocked_by_mapping_change,
 )
 from pyracast.metering.official_schedules import collect_official_schedule
 
@@ -50,17 +54,17 @@ class JobLease:
     token: UUID
 
 
+def _is_returning(job: OfficialScheduleJob) -> bool:
+    return job.automatic_returns > 0 and job.recheck_requested_at is None
+
+
 def _available(job: OfficialScheduleJob) -> bool:
-    mapping = preferred_schedule_mappings(eligible_collection_mappings(), job.target_date).filter(
-        pk=job.mapping_id
+    mappings = preferred_schedule_mappings(eligible_collection_mappings(), job.target_date)
+    return (
+        OfficialScheduleJob.objects.filter(pk=job.pk, mapping__in=mappings)
+        .exclude(jobs_blocked_by_mapping_change(Q(retry_until__isnull=False)))
+        .exists()
     )
-    if job.retry_until is not None:
-        mapping = mapping.exclude(
-            connection_revision__official_schedule_discovery__last_error=(
-                OfficialScheduleDiscoveryError.MAPPING_CHANGED
-            )
-        )
-    return mapping.exists()
 
 
 def _stored(job: OfficialScheduleJob) -> bool:
@@ -83,6 +87,28 @@ def _save_outcome(
     job.save()
 
 
+def _ending_status(reason: str) -> EpiasJobStatus:
+    return (
+        EpiasJobStatus.AWAITING_PUBLICATION if reason in PUBLICATION_GAPS else EpiasJobStatus.FAILED
+    )
+
+
+def _settle_or_return(job: OfficialScheduleJob, now: datetime, reason: str) -> None:
+    next_at = automatic_return_at(job, now, reason)
+    if next_at is None:
+        _save_outcome(job, _ending_status(reason), reason)
+        return
+    job.automatic_returns += 1
+    job.attempts = PROVIDER_JOB.max_attempts - 1
+    job.available_at = next_at
+    job.dispatched_at = None
+    _save_outcome(job, EpiasJobStatus.PENDING, reason)
+
+
+def _daily_retry_until(job: OfficialScheduleJob) -> datetime | None:
+    return None if _is_returning(job) else job.retry_until
+
+
 @transaction.atomic
 def claim_official_schedule(job_id: int, now: datetime) -> JobLease | None:
     if not provider_available(now):
@@ -100,16 +126,25 @@ def claim_official_schedule(job_id: int, now: datetime) -> JobLease | None:
     ):
         return None
     if not _available(job):
-        _save_outcome(job, EpiasJobStatus.SUPERSEDED, "")
+        _save_outcome(job, EpiasJobStatus.SUPERSEDED, job.last_error if _is_returning(job) else "")
         return None
     if _stored(job):
         _save_outcome(job, EpiasJobStatus.SUCCEEDED, "")
         return None
     if job.retry_until is not None and job.retry_until <= now:
         job.retry_until = None
-        job.attempts = 0
-    if job.retry_until is None and PROVIDER_JOB.exhausted(job.attempts):
-        _save_outcome(job, EpiasJobStatus.FAILED, EpiasJobError.ATTEMPTS_EXHAUSTED)
+        if not _is_returning(job):
+            job.attempts = 0
+    if (
+        _is_returning(job)
+        and job.last_error
+        and not automatic_return_window_open(job, now, job.last_error)
+    ):
+        _save_outcome(job, _ending_status(job.last_error), job.last_error)
+        return None
+    if _daily_retry_until(job) is None and PROVIDER_JOB.exhausted(job.attempts):
+        reason = job.last_error if _is_returning(job) else ""
+        _settle_or_return(job, now, reason or EpiasJobError.ATTEMPTS_EXHAUSTED)
         return None
     token = take(job, EpiasJobStatus.RUNNING, now, ACTORS[ACTOR].lease)
     job.save()
@@ -135,9 +170,10 @@ def _may_publish(lease: JobLease, now: datetime) -> bool:
 def _collection_retry_at(
     job: OfficialScheduleJob, now: datetime, next_at: datetime, *, rate_limited: bool
 ) -> datetime | None:
-    if job.retry_until is None:
+    deadline = _daily_retry_until(job)
+    if deadline is None:
         return None if PROVIDER_JOB.exhausted(job.attempts) else next_at
-    last_start = job.retry_until - FINAL_RETRY_MARGIN
+    last_start = deadline - FINAL_RETRY_MARGIN
     if (
         not rate_limited
         and now < last_start < next_at
@@ -145,6 +181,15 @@ def _collection_retry_at(
     ):
         return last_start
     return next_at
+
+
+def _pending_reason(job: OfficialScheduleJob, now: datetime, reason: EpiasJobError) -> str:
+    if _is_returning(job) and (
+        job.last_error in PUBLICATION_GAPS
+        or (reason in PUBLICATION_GAPS and not automatic_return_window_open(job, now, reason))
+    ):
+        return job.last_error
+    return reason
 
 
 @transaction.atomic
@@ -157,13 +202,17 @@ def _finish(lease: JobLease, now: datetime, error: Exception | None, *, collecte
     if not _available(job) or (
         isinstance(error, EpiasError) and str(error) == "epias_schedule_mapping_unavailable"
     ):
-        reason = ""
+        superseded_reason = ""
         if rate_limited:
             job.available_at = job_retry_at(
                 now, job.attempts, job.provider_pause_until, minimum=PUBLICATION_RETRY
             )
-            reason = EpiasJobError.PROVIDER_FAILURE
-        _save_outcome(job, EpiasJobStatus.SUPERSEDED, reason)
+            superseded_reason = EpiasJobError.PROVIDER_FAILURE
+        _save_outcome(
+            job,
+            EpiasJobStatus.SUPERSEDED,
+            job.last_error if _is_returning(job) else superseded_reason,
+        )
         return False
     if collected or _stored(job):
         _save_outcome(job, EpiasJobStatus.SUCCEEDED, "")
@@ -211,11 +260,9 @@ def _finish(lease: JobLease, now: datetime, error: Exception | None, *, collecte
     if retry_at is not None:
         job.available_at = retry_at
         job.dispatched_at = None
-        _save_outcome(job, EpiasJobStatus.PENDING, reason)
-    elif reason in (EpiasJobError.UNPUBLISHED_DATA, EpiasJobError.PARTIAL_DATA):
-        _save_outcome(job, EpiasJobStatus.AWAITING_PUBLICATION, reason)
+        _save_outcome(job, EpiasJobStatus.PENDING, _pending_reason(job, now, reason))
     else:
-        _save_outcome(job, EpiasJobStatus.FAILED, reason)
+        _settle_or_return(job, now, reason)
     return False
 
 

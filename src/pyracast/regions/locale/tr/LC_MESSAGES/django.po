@@ -487,6 +487,9 @@ msgstr "Planlanan zaman kaçırıldı"
 msgid "Mounting"
 msgstr "Montaj"
 
+msgid "Connections needing attention"
+msgstr "İşlem gereken bağlantılar"
+
 msgid "Needs attention"
 msgstr "İşlem gerekiyor"
 

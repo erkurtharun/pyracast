@@ -108,14 +108,24 @@ def test_publication_gaps_retry_then_allow_backfill(
     assert queue_official_schedule_backfill(system.admin, plant.pk, day, day, now=NOW) == 1
     assert queue_official_schedule_backfill(system.admin, plant.pk, day, day, now=NOW) == 0
     job = OfficialScheduleJob.objects.get(mapping=mapping, target_date=day)
-    for expected in (1, 2, 3):
+    for expected, returns in ((1, 0), (2, 0), (2, 1), (2, 2), (2, 3)):
         current = job.available_at
         assert not run_official_schedule_job(job.pk, now=current)
         job.refresh_from_db()
-        assert job.attempts == expected
+        assert (job.status, job.attempts, job.automatic_returns) == (
+            EpiasJobStatus.PENDING,
+            expected,
+            returns,
+        )
         assert job.last_error == reason
+    assert not run_official_schedule_job(job.pk, now=job.available_at)
+    job.refresh_from_db()
     assert not OfficialScheduleSnapshot.objects.exists()
-    assert job.status == EpiasJobStatus.AWAITING_PUBLICATION
+    assert (job.status, job.attempts, job.last_error) == (
+        EpiasJobStatus.AWAITING_PUBLICATION,
+        3,
+        reason,
+    )
     retry = job.available_at + timedelta(hours=1)
     assert queue_official_schedule_backfill(system.admin, plant.pk, day, day, now=retry) == 1
     provider.available_hours = 24
@@ -309,7 +319,7 @@ def test_missing_and_rejected_credentials_pause_without_spending_attempts(
     provider.error = EpiasError("permanent_invalid_response", retryable=False)
     assert not run_official_schedule_job(job.pk, now=job.available_at)
     job.refresh_from_db()
-    assert job.status == EpiasJobStatus.FAILED
+    assert (job.status, job.attempts, job.automatic_returns) == (EpiasJobStatus.PENDING, 2, 1)
     assert job.last_error == EpiasJobError.PROVIDER_FAILURE
 
 
@@ -340,9 +350,10 @@ def test_archived_terminal_or_unavailable_job_reconciles_without_a_provider_call
         (EpiasJobStatus.SUCCEEDED, ""),
         (EpiasJobStatus.AWAITING_PUBLICATION, EpiasJobError.PARTIAL_DATA),
         (EpiasJobStatus.FAILED, EpiasJobError.PROVIDER_FAILURE),
-        (EpiasJobStatus.FAILED, EpiasJobError.ATTEMPTS_EXHAUSTED),
+        (EpiasJobStatus.PENDING, EpiasJobError.ATTEMPTS_EXHAUSTED),
         (EpiasJobStatus.PENDING, ""),
     ]
+    assert (rows[3].attempts, rows[3].automatic_returns) == (2, 1)
     assert revoke_official_schedule(mapping.pk, actor=system.admin)
     assert claim_official_schedule(rows[5].pk, NOW) is None
     rows[5].refresh_from_db()

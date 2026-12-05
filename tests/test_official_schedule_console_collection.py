@@ -168,7 +168,7 @@ def test_coverage_limits_collection_to_366_days_through_today(
     assert f"Received 0 of 366 days since {first_label}." in response.content.decode()
 
 
-def test_permanent_daily_failure_is_not_requeued_by_the_scheduler(
+def test_permanent_daily_failure_returns_three_times_then_stays_final(
     setup: tuple[System, Plant, JobProvider],
 ) -> None:
     system, plant, provider = setup
@@ -176,12 +176,56 @@ def test_permanent_daily_failure_is_not_requeued_by_the_scheduler(
     enqueue_official_schedule_jobs(NOW)
     job = OfficialScheduleJob.objects.get(mapping=mapping, target_date=TODAY + DAY)
     provider.error = EpiasError("epias_request_failed", retryable=False, http_status=400)
-    assert not run_official_schedule_job(job.pk, now=NOW)
-    for current in (NOW, NOW + DAY, NOW + 2 * DAY):
-        enqueue_official_schedule_jobs(current)
+    for count in (1, 2, 3):
+        assert not run_official_schedule_job(job.pk, now=job.available_at)
         job.refresh_from_db()
-        assert (job.status, job.attempts) == (EpiasJobStatus.FAILED, 1)
-    assert provider.requests == [TODAY + DAY]
+        assert (job.status, job.attempts, job.automatic_returns) == (
+            EpiasJobStatus.PENDING,
+            2,
+            count,
+        )
+    assert not run_official_schedule_job(job.pk, now=job.available_at)
+    job.refresh_from_db()
+    final = job.available_at
+    for current in (final, final + DAY, final + 2 * DAY):
+        enqueue_official_schedule_jobs(current)
+        assert not run_official_schedule_job(job.pk, now=current)
+        job.refresh_from_db()
+        assert (job.status, job.attempts, job.automatic_returns) == (EpiasJobStatus.FAILED, 3, 3)
+    assert provider.requests == [TODAY + DAY] * 4
+
+
+def test_the_plan_page_counts_a_return_as_waiting_and_links_to_the_waiting_steps(
+    setup: tuple[System, Plant, JobProvider],
+) -> None:
+    system, plant, provider = setup
+    day = TODAY - DAY
+    final_day = TODAY - 2 * DAY
+    mapping = automatic_mapping(system, plant, final_day, NOW, provider_plant_id=22, unit=UNIT)
+    stored_snapshot(mapping, TODAY, NOW)
+    returning = OfficialScheduleJob.objects.create(
+        mapping=mapping, target_date=day, available_at=NOW, attempts=2
+    )
+    OfficialScheduleJob.objects.create(
+        mapping=mapping,
+        target_date=final_day,
+        available_at=NOW,
+        status=EpiasJobStatus.FAILED,
+        last_error=EpiasJobError.PROVIDER_FAILURE,
+    )
+    provider.error = EpiasError("epias_request_failed", http_status=503)
+    assert not run_official_schedule_job(returning.pk, now=NOW)
+    client, _ = verified_admin()
+    url = reverse("admin:workspace_official_schedules", args=(system.region.pk,))
+    page = client.get(url).content.decode()
+    assert format_date(day, "j M Y") not in page
+    assert f"Could not collect the plan: {format_date(final_day, 'j M Y')}" in page
+    assert "Try 1 day again" in page
+    assert "Received 1 of 3 days" in page
+    assert "Collection continues in the background." in page
+    assert "These days are not tried again automatically." in page
+    assert 'id="basis-title"' in page
+    assert 'id="missed-title"' in page
 
 
 def test_retry_restores_missed_days_and_keeps_daily_priority_and_provider_pause(
@@ -192,6 +236,7 @@ def test_retry_restores_missed_days_and_keeps_daily_priority_and_provider_pause(
     yesterday, tomorrow = TODAY - DAY, TODAY + DAY
     queue_official_schedule_backfill(system.admin, plant.pk, yesterday, yesterday, now=NOW)
     history = OfficialScheduleJob.objects.get(mapping=mapping, target_date=yesterday)
+    OfficialScheduleJob.objects.filter(pk=history.pk).update(automatic_returns=3)
     provider.available_hours = 0
     for _ in range(3):
         assert not run_official_schedule_job(history.pk, now=history.available_at)
@@ -202,6 +247,7 @@ def test_retry_restores_missed_days_and_keeps_daily_priority_and_provider_pause(
     monkeypatch.setattr(timezone, "now", lambda: current)
     enqueue_official_schedule_jobs(current)
     daily = OfficialScheduleJob.objects.get(mapping=mapping, target_date=tomorrow)
+    OfficialScheduleJob.objects.filter(pk=daily.pk).update(automatic_returns=3)
     deadline = daily.retry_until
     assert deadline is not None
     assert deadline > current
@@ -254,6 +300,7 @@ def test_retry_restores_missed_days_and_keeps_daily_priority_and_provider_pause(
     for job in (daily, history):
         job.refresh_from_db()
         assert (job.status, job.attempts, job.last_error) == (EpiasJobStatus.PENDING, 0, "")
+        assert job.automatic_returns == 3
         assert job.dispatched_at is None
         assert job.available_at == current
     assert daily.retry_until == deadline
