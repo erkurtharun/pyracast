@@ -21,6 +21,7 @@ from pyracast.plants.models import (
     PlantConfiguration,
     ProductionObservation,
 )
+from pyracast.regions.models import Region
 from pyracast.solar import daylight_window
 from pyracast.trash import trash_region
 from tests.support.concurrency import committed_elsewhere
@@ -235,7 +236,9 @@ def test_a_stored_issue_uses_first_daylight_at_the_site_in_force_at_delivery(
     )
 
 
-@pytest.mark.parametrize("reason", ["too_few_members", "unsupported_mounting", "method_error"])
+@pytest.mark.parametrize(
+    "reason", ["too_few_members", "unsupported_mounting", "method_error", "facts_incomplete"]
+)
 def test_refused_units_keep_the_reason_without_saving_an_issue(
     monkeypatch: pytest.MonkeyPatch, settings: LazySettings, reason: str
 ) -> None:
@@ -244,6 +247,8 @@ def test_refused_units_keep_the_reason_without_saving_an_issue(
     system, plant, facts = retrospective_plant(monkeypatch)
     recorded_access(monkeypatch, settings)
     request = start(system, facts)
+    if reason == "facts_incomplete":
+        Region.objects.filter(pk=system.region.pk).update(latitude=39.5, longitude=35.5)
     if reason == "unsupported_mounting":
         assert plant.current_configuration_id is not None
         PlantConfiguration.objects.filter(pk=plant.current_configuration_id).update(

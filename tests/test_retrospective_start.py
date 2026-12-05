@@ -103,7 +103,8 @@ def test_the_period_ends_before_live_work_and_starts_after_weather_and_meter_his
 
 
 @pytest.mark.parametrize(
-    "missing", ["facts", "configuration", "tracking", "approval", "zone", "days", "active"]
+    "missing",
+    ["facts", "configuration", "tracking", "approval", "zone", "days", "active", "facts_cell"],
 )
 def test_the_period_requires_an_approved_tracking_plant_with_eligible_days(
     monkeypatch: pytest.MonkeyPatch, missing: str
@@ -129,6 +130,8 @@ def test_the_period_requires_an_approved_tracking_plant_with_eligible_days(
             pending_slot(plant, datetime(2026, 4, 3, 5, 40, tzinfo=UTC))
         elif missing == "active":
             trash_region(system.member, system.tenant.pk, system.region.pk)
+        elif missing == "facts_cell":
+            Region.objects.filter(pk=system.region.pk).update(latitude=39.5, longitude=35.5)
     plant.refresh_from_db()
     assert computable_period(plant, NOW) is None
 

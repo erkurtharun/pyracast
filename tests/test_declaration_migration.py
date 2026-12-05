@@ -1,4 +1,4 @@
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 
 import pytest
 from django.apps.registry import Apps
@@ -96,6 +96,24 @@ def pending(apps: Apps, system: System, mounting: str = "fixed") -> int:
     return plant.pk
 
 
+def approved_move(
+    apps: Apps, system: System, point: tuple[float, float], reviewed_at: datetime
+) -> None:
+    historical_create(
+        apps,
+        RegionLocationChangeRequest,
+        region_id=system.region.pk,
+        requested_by_id=system.member.pk,
+        base_revision=system.region.revision,
+        latitude=point[0],
+        longitude=point[1],
+        timezone="Europe/Istanbul",
+        status="approved",
+        reviewed_by_id=system.admin.pk,
+        reviewed_at=reviewed_at,
+    )
+
+
 def test_declaration_upgrade_uses_the_latest_capacity_list_and_locations_at_each_revision(
     leaf: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -110,6 +128,8 @@ def test_declaration_upgrade_uses_the_latest_capacity_list_and_locations_at_each
     moved_point = 39.9334, 32.8597
     for number, point in enumerate((original_point, moved_point), start=1):
         recorded_at = timezone.now() + timedelta(days=number)
+        if number > 1:
+            approved_move(apps, system, point, recorded_at - timedelta(hours=1))
         system.region.latitude, system.region.longitude = point
         system.region.revision = number
         system.region.save(update_fields=("latitude", "longitude", "revision"))
@@ -162,6 +182,7 @@ def table_columns(table: str) -> tuple[str, ...]:
     "rule",
     [
         "forecast details recorded before the first approved location",
+        "forecast details recorded after a location move, before the plant was approved there",
         "region point is outside the forecast area",
         "pending request point is outside the forecast area",
     ],
@@ -176,12 +197,20 @@ def test_declaration_upgrade_refuses_locations_it_cannot_verify(leaf: None, rule
         capacity(apps, system, plant, FIRST)
         configuration_id = configured(apps, system, plant, 1, "tracking")
         configuration = historical_rows(apps, PlantConfiguration).get(pk=configuration_id)
+        recorded_at = configuration.created_at - timedelta(seconds=1)
+        if "move" in rule:
+            moved_point = 39.9334, 32.8597
+            approved_move(apps, system, moved_point, configuration.created_at + timedelta(hours=1))
+            region.latitude, region.longitude = moved_point
+            region.revision += 1
+            region.save(update_fields=("latitude", "longitude", "revision"))
+            recorded_at = configuration.created_at + timedelta(hours=2)
         row = historical_create(
             apps,
             PlantMethodFacts,
             plant_id=plant.pk,
             revision=1,
-            recorded_at=configuration.created_at - timedelta(seconds=1),
+            recorded_at=recorded_at,
             altitude_m=812,
             history_from=HISTORY,
             actor_id=system.admin.pk,
@@ -259,4 +288,34 @@ def test_declaration_upgrade_refuses_unsupported_rows_before_changing_the_schema
     message = str(failure.value).lower()
     assert str(identifier) in message
     assert rule in message
+    assert {table: table_columns(table) for table in tables} == initial
+
+
+@pytest.mark.parametrize("revisions", [0, 2], ids=["absent", "emptied"])
+def test_declaration_upgrade_refuses_a_plant_without_a_dated_capacity_row(
+    leaf: None, revisions: int
+) -> None:
+    apps = migrate_schema(PREVIOUS)
+    system = legacy_system(apps)
+    plant = historical_create(apps, Plant, region_id=system.region.pk, name="Tracking")
+    if revisions:
+        capacity(apps, system, plant, FIRST)
+        historical_create(
+            apps,
+            PlantCapacity,
+            plant_id=plant.pk,
+            revision=revisions,
+            origin="workspace",
+            actor_id=system.member.pk,
+            recorded_at=system.binding.validated_at,
+        )
+    configured(apps, system, plant, 1, "tracking")
+    tables = ("plants_plantsubmission", "plants_plantconfiguration", "plants_plantmethodfacts")
+    initial = {table: table_columns(table) for table in tables}
+
+    with pytest.raises(
+        RuntimeError, match=f"Plant {plant.pk}: latest capacity revision needs a dated row"
+    ):
+        migrate_schema(TARGET)
+
     assert {table: table_columns(table) for table in tables} == initial

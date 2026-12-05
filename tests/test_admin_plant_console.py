@@ -8,6 +8,7 @@ from typing import Any
 
 import pytest
 from django.apps import apps
+from django.contrib.auth.models import User
 from django.db.models import QuerySet
 from django.test import Client
 from django.utils import timezone
@@ -35,6 +36,7 @@ from pyracast.regions.models import (
 )
 from pyracast.regions.operations import request_location_change
 from tests.support.api import verified_admin
+from tests.support.concurrency import behind_open_transaction
 from tests.support.domain import NOW, FakeAdapter, System, make_system, plant_today
 from tests.support.ob4 import SiteFree, site_free_approval
 from tests.support.ob4 import site_free as site_free
@@ -486,6 +488,21 @@ def test_adding_a_plant_lands_on_its_page_and_confirms_creation() -> None:
     assert ">Plant Console solar created.</p>" in html
     assert f'href="/admin/plants/{region.pk}/details/"' in html
     assert f'href="/admin/workspaces/{tenant.pk}/"' in html
+
+
+def test_adding_a_plant_waits_for_a_demotion_and_is_refused() -> None:
+    tenant = Tenant.objects.create(name="Console customer")
+    client, operator = verified_admin()
+    url = f"/admin/workspaces/{tenant.pk}/plants/new/"
+
+    def demote() -> None:
+        User.objects.filter(pk=operator.pk).update(is_superuser=False)
+
+    _, response = behind_open_transaction(demote, lambda: client.post(url, site_values()))
+
+    assert response.status_code == 403, response.content
+    assert not Region.objects.filter(tenant=tenant).exists()
+    assert not Plant.objects.filter(region__tenant=tenant).exists()
 
 
 @pytest.mark.parametrize(

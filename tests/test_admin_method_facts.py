@@ -170,39 +170,54 @@ def test_the_altitude_proposal_follows_the_approved_cell(weather_held: bool) -> 
 
 
 @pytest.mark.parametrize(
-    ("field", "value", "message"),
+    ("language", "altitude_text", "history_text"),
     [
-        ("altitude_m", "8e2", ALTITUDE_ERROR),
         (
-            "history_from",
-            "2025-10-22",
-            b"Choose 23 October 2025 or a later day, no later than today.",
+            "en",
+            "Enter the altitude in metres.",
+            "Choose 23 October 2025 or a later day, no later than today.",
         ),
         (
-            "history_from",
-            "2026-12-11",
-            b"Choose 23 October 2025 or a later day, no later than today.",
+            "tr",
+            "Rak\u0131m\u0131 metre olarak girin.",
+            "23 Ekim 2025 veya sonraki, en geç bugün olan bir gün seçin.",
         ),
     ],
 )
-def test_forecast_details_refuse_an_invalid_field(field: str, value: str, message: bytes) -> None:
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [("altitude_m", "8e2"), ("history_from", "2025-10-22"), ("history_from", "2026-12-11")],
+)
+def test_forecast_details_refuse_an_invalid_field(
+    field: str, value: str, language: str, altitude_text: str, history_text: str
+) -> None:
     system, plant = approved_plant()
     facts(plant, system.admin)
     client, _ = verified_admin()
     path = f"/admin/plants/{system.region.pk}/"
     refused = client.post(
-        path, shown_fields(client, path) | save_values(**{f"facts-{field}": value})
+        path,
+        shown_fields(client, path) | save_values(**{f"facts-{field}": value}),
+        HTTP_ACCEPT_LANGUAGE=language,
     )
 
     assert refused.status_code == 400, refused.content
-    assert message in refused.content
+    message = altitude_text if field == "altitude_m" else history_text
+    assert message.encode() in refused.content
     assert f'href="#id_facts-{field}"'.encode() in refused.content
     assert PlantMethodFacts.objects.filter(plant=plant).count() == 1
 
 
+@pytest.mark.parametrize(
+    ("language", "stale_text"),
+    [
+        ("en", STALE.decode()),
+        ("tr", "Bu sayfay\u0131 a\u00e7t\u0131ktan sonra santral de\u011fi\u015fti."),
+    ],
+)
 @pytest.mark.parametrize("location_changed", [True, False])
 def test_forecast_details_from_an_older_page_cannot_overwrite_a_change(
-    location_changed: bool,
+    location_changed: bool, language: str, stale_text: str
 ) -> None:
     system, plant = approved_plant()
     facts(plant, system.admin, revision=2)
@@ -214,9 +229,9 @@ def test_forecast_details_from_an_older_page_cannot_overwrite_a_change(
     else:
         facts(plant, system.admin, revision=3)
 
-    refused = client.post(path, fields | save_values())
+    refused = client.post(path, fields | save_values(), HTTP_ACCEPT_LANGUAGE=language)
     assert refused.status_code == 400, refused.content
-    assert STALE in refused.content
+    assert stale_text.encode() in refused.content
     assert b'value="812,5"' in refused.content
     assert PlantMethodFacts.objects.filter(plant=plant).count() == (1 if location_changed else 2)
 

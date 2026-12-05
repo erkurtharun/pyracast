@@ -594,6 +594,46 @@ def test_a_slot_failure_saves_the_reason_for_every_target_day(
     )
 
 
+@pytest.mark.parametrize(
+    ("point", "issued"),
+    [((39.5, 35.5), False), ((39.004, 34.996), True)],
+    ids=["other_cell", "same_cell"],
+)
+def test_a_moved_plant_issues_only_with_an_altitude_recorded_in_its_cell(
+    monkeypatch: pytest.MonkeyPatch, point: tuple[float, float], issued: bool
+) -> None:
+    from pyracast.method_forecasts.runtime import deliver_method_issue
+    from pyracast.plants.models import MethodIssue
+    from pyracast.regions.models import Region
+
+    system, plant = neutral_plant(monkeypatch)
+    enroll(system, plant, monkeypatch)
+    latitude, longitude = point
+    Region.objects.filter(pk=system.region.pk).update(latitude=latitude, longitude=longitude)
+    type(system.binding).objects.filter(pk=system.binding.pk).update(
+        latitude=latitude, longitude=longitude
+    )
+    PlantConfiguration.objects.filter(pk=plant.current_configuration_id).update(
+        latitude=latitude, longitude=longitude
+    )
+    calls = fake_version(monkeypatch)
+    weather_transport(monkeypatch)
+    monkeypatch.setattr(timezone, "now", lambda: SLOT)
+    job = pending_slot(plant)
+
+    deliver_method_issue(job.pk)
+
+    statuses = list(MethodIssue.objects.filter(plant=plant).values_list("status", flat=True))
+    job.refresh_from_db()
+    if issued:
+        assert statuses == ["issued"] * 3
+        assert calls
+    else:
+        assert statuses == ["facts_incomplete"] * 3
+        assert (job.status, job.last_error) == ("failed", "facts_incomplete")
+        assert calls == []
+
+
 def test_local_calibration_leaves_the_versioned_forecast_unchanged(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
