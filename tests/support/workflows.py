@@ -50,10 +50,10 @@ def matrix_combinations(matrix: dict[str, Any]) -> list[dict[str, Any]]:
     return [*original, *added]
 
 
-def job_names(identifier: str, job: dict[str, Any]) -> set[str]:
+def job_names(identifier: str, job: dict[str, Any]) -> list[str]:
     matrix = job.get("strategy", {}).get("matrix")
     combinations = [{}] if matrix is None else matrix_combinations(matrix)
-    names: set[str] = set()
+    names: list[str] = []
     for combination in combinations:
         name = str(job.get("name", identifier))
         name = name.replace("${{ strategy.job-total }}", str(len(combinations)))
@@ -61,7 +61,7 @@ def job_names(identifier: str, job: dict[str, Any]) -> set[str]:
             name = name.replace(f"${{{{ matrix.{key} }}}}", str(value))
         if "${{" in name:
             raise ValueError(f"Unsupported expression in CI job name: {name}")
-        names.add(name)
+        names.append(name)
     return names
 
 

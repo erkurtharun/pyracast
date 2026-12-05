@@ -8,7 +8,7 @@ An operator runs `terraform plan` and `apply` in `infra/terraform` (normally fro
 - Inputs: `infra/terraform/variables.tf` (validated variables), `terraform.tfvars.example`, `backend.hcl.example` (partial `backend "gcs" {}` in `versions.tf`). The local `terraform.tfvars`, `backend.hcl`, `*.tfplan` and `.terraform/` are git-ignored.
 - Resources: `main.tf` (APIs, network, firewalls, registry, secrets, bucket, disk, optional disk snapshots, VM), `iam.tf` (service accounts, roles, audit logs, WIF, optional image-rescan identity), `monitoring.tf` (email channel, uptime check, log-based metrics, alert policies, security log bucket and sink), `outputs.tf`.
 - VM trigger: Compute Engine runs `metadata.startup-script` (`infra/terraform/templates/startup.sh.tftpl`, with `infra/terraform/templates/network-guard.sh` embedded) on every boot.
-- CI: `.github/workflows/ci.yml`, job "Deployment configuration and containers", steps "Validate Terraform without cloud credentials or backend access" and "Verify the boot script on a stubbed host without cloud access" (`deploy/test-boot.sh`). Dependabot (`.github/dependabot.yml`) proposes provider pin changes in `versions.tf` and `.terraform.lock.hcl`.
+- CI: `.github/workflows/ci.yml`, job "Deployment checks", steps "Validate Terraform without cloud credentials or backend access" and "Verify the boot script on a stubbed host without cloud access" (`deploy/test-boot.sh`). Dependabot (`.github/dependabot.yml`) proposes provider pin changes in `versions.tf` and `.terraform.lock.hcl`.
 
 ## Sequence
 
