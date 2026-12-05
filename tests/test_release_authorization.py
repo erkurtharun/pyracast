@@ -878,7 +878,7 @@ def test_a_record_made_at_the_first_or_last_second_of_the_record_job_is_evidence
             {},
             "no single",
         ),
-        (proof_facts(evidence=[evidence_artifact(number=83)]), {}, "names pull request #83"),
+        (proof_facts(evidence=[evidence_artifact(number=83)]), {}, "tested its final head"),
         (
             proof_facts(evidence=[evidence_artifact(), evidence_artifact(tree=OTHER)]),
             {},
@@ -910,14 +910,14 @@ def test_a_proof_needs_the_pull_request_run_of_this_exact_tree(
 
 
 @pytest.mark.parametrize(
-    ("merged", "proven"),
+    ("merged", "reason"),
     [
-        (PULL_RUN_CREATED, True),
-        ("2026-11-22T04:30:00Z", True),
-        ("2026-11-22T04:30:01Z", False),
-        ("2026-11-21T04:29:59Z", False),
-        (None, False),
-        ("today", False),
+        (PULL_RUN_CREATED, None),
+        ("2026-11-22T04:30:00Z", None),
+        ("2026-11-22T04:30:01Z", "was not merged within 24 hours of CI run 6001"),
+        ("2026-11-21T04:29:59Z", "tested its final head"),
+        (None, "was not merged within 24 hours of CI run 6001"),
+        ("today", "was not merged within 24 hours of CI run 6001"),
     ],
     ids=[
         "merged as the run began",
@@ -929,14 +929,14 @@ def test_a_proof_needs_the_pull_request_run_of_this_exact_tree(
     ],
 )
 def test_only_a_pull_request_run_of_the_day_before_the_merge_is_a_proof(
-    merged: object, proven: bool
+    merged: object, reason: str | None
 ) -> None:
     value = proof_facts(pull={"merged_at": merged})
 
-    if proven:
+    if reason is None:
         assert merge_proof(value, commit_of_main(), MAIN) == PROVEN
     else:
-        unproven(value, "was not merged within 24 hours of CI run 6001")
+        unproven(value, reason)
 
 
 PIPELINE = [
@@ -1089,17 +1089,19 @@ def assert_merged_run_does_not_prove(
     proof: dict[str, Any], release: bool, reason: str, *, exact: bool = True
 ) -> None:
     if release:
-        with pytest.raises(RefusedError) as refused:
+        with pytest.raises(RefusedError) as release_refusal:
             decide(proven_run(proof=proof))
+        message = str(release_refusal.value)
         expected = f"CI run 7001 skipped jobs that no pull request run proved: {reason}"
     else:
-        with pytest.raises(UnprovenError) as refused:
+        with pytest.raises(UnprovenError) as ci_refusal:
             merge_proof(proof, commit_of_main(), MAIN)
+        message = str(ci_refusal.value)
         expected = reason
     if exact:
-        assert str(refused.value) == expected
+        assert message == expected
     else:
-        assert str(refused.value).startswith(expected)
+        assert message.startswith(expected)
 
 
 def test_a_merge_is_proven_behind_six_newer_runs_of_another_pull_request(

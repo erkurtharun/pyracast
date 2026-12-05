@@ -2082,6 +2082,7 @@ ACTION_SCOPES = {
 }
 LEVELS = {"none": 0, "read": 1, "write": 2}
 GITHUB_CALL = re.compile(r"github\.rest\.(\w+\.\w+)")
+LOCAL_REQUIRE = re.compile(r"""\brequire\(\s*['"](\./[^'"]+)['"]\s*\)""")
 
 
 def needed_scopes(candidate: dict[str, Any]) -> list[tuple[str, tuple[str, str]]]:
@@ -2091,8 +2092,13 @@ def needed_scopes(candidate: dict[str, Any]) -> list[tuple[str, tuple[str, str]]
     if uses.startswith("actions/download-artifact@") and "github-token" in options:
         needed.append((uses, ("actions", "read")))
     if uses.startswith("actions/github-script@"):
+        script = str(options["script"])
+        sources = [script]
+        sources.extend(
+            (ROOT / path).read_text(encoding="utf-8") for path in LOCAL_REQUIRE.findall(script)
+        )
         needed.extend(
-            (call, API_SCOPES[call]) for call in GITHUB_CALL.findall(str(options["script"]))
+            (call, API_SCOPES[call]) for source in sources for call in GITHUB_CALL.findall(source)
         )
     return needed
 
