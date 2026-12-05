@@ -2613,6 +2613,8 @@ export interface components {
             /** Format: double */
             dc_capacity_mw: number | null;
             /** Format: double */
+            export_limit_mw: number | null;
+            /** Format: double */
             inverter_capacity_mw: number | null;
             measurement_basis: string;
         };

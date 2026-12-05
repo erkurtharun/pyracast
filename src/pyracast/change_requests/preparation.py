@@ -20,9 +20,15 @@ from pyracast.change_requests.models import (
 )
 from pyracast.errors import UNEXPECTED
 from pyracast.incidents.models import PlantIncident
-from pyracast.incidents.operations import prepare_incident, prepare_incident_finish
+from pyracast.incidents.operations import (
+    capacity_at_start,
+    prepare_incident,
+    prepare_incident_finish,
+)
+from pyracast.plants.capacity import details as capacity_details
 from pyracast.plants.measurements import select_measurements, select_provider_measurements
 from pyracast.plants.models import Plant
+from pyracast.plants.parameters import without_negative_zero
 from pyracast.plants.production import slot_value
 from pyracast.plants.production_changes import (
     PreparedChange,
@@ -279,6 +285,14 @@ def review_context(
         change = request.incident_change
         relevant = Q(pk=change.incident_id)
         if change.action in INCIDENT_EDITS:
+            configuration = plant.current_configuration
+            if configuration is not None and change.starts_at is not None:
+                capacity = capacity_at_start(configuration, change.starts_at)
+                if capacity is not None:
+                    context["capacity"] = {
+                        key: without_negative_zero(value)
+                        for key, value in capacity_details(capacity).items()
+                    }
             overlap = Q(cancelled_at__isnull=True) & (
                 Q(ends_at__isnull=True) | Q(ends_at__gt=change.starts_at)
             )

@@ -1,7 +1,7 @@
 import html
 import json
 import re
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -16,7 +16,7 @@ from pyracast.accounts.models import Tenant
 from pyracast.forecasts.validation import validate_binding
 from pyracast.plants.approval import approve_region, decide_review
 from pyracast.plants.automation import set_calibration_automation
-from pyracast.plants.capacity import Values
+from pyracast.plants.capacity import Add, Row, Values, save_capacity
 from pyracast.plants.models import (
     Plant,
     PlantCapacityRow,
@@ -85,13 +85,14 @@ def test_console_add_and_preapproval_edit_record_the_platform_capacity(
     client, operator = verified_admin()
     response = client.post(
         f"/admin/workspaces/{tenant.pk}/plants/new/",
-        site_values(export_limit_mw="10"),
+        site_values(export_limit_mw="10", dc_capacity_mw="130,48"),
     )
     assert response.status_code == 302, response.content
     region = Region.objects.get(tenant=tenant)
     revisions = apps.get_model("plants", "PlantCapacity")._default_manager
     original = revisions.get(plant__region=region)
     assert (original.revision, original.origin, original.actor_id) == (1, "platform", operator.pk)
+    assert PlantCapacityRow.objects.get(capacity=original).dc_capacity_mw == 130.48
     url = f"/admin/plants/{region.pk}/details/"
     saved = client.post(url, details(client, region, dc_capacity_mw="15"))
     assert saved.status_code == 302, saved.content
@@ -99,6 +100,62 @@ def test_console_add_and_preapproval_edit_record_the_platform_capacity(
     assert (current.origin, current.actor_id) == ("platform", operator.pk)
     rows = apps.get_model("plants", "PlantCapacityRow")._default_manager
     assert rows.get(capacity=current).dc_capacity_mw == 15
+
+
+def test_capacity_date_is_optional_on_add_and_required_on_edit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    now = datetime(2026, 12, 9, 22, tzinfo=UTC)
+    monkeypatch.setattr(timezone, "now", lambda: now)
+    tenant = Tenant.objects.create(name="Console customer")
+    client, _ = verified_admin()
+    add_url = f"/admin/workspaces/{tenant.pk}/plants/new/"
+    add_page = client.get(add_url)
+    assert add_page.context["form"]["capacities_from"].label == "Applies from (optional)"
+    assert add_page.context["form"].fields["capacities_from"].widget.attrs["max"] == "2026-12-10"
+    assert client.post(add_url, site_values()).status_code == 302
+    region = Region.objects.get(tenant=tenant)
+    edit_url = f"/admin/plants/{region.pk}/details/"
+    page = client.get(edit_url)
+    assert page.context["form"]["capacities_from"].label == "Applies from"
+    assert str(page.context["form"]["capacities_from"].value()) == "2026-12-10"
+    refused = client.post(edit_url, details(client, region, capacities_from=""))
+    assert refused.status_code == 400, refused.content
+    assert b'href="#id_capacities_from"' in refused.content
+    assert PlantCapacityRow.objects.filter(capacity__plant__region=region).count() == 1
+
+
+def test_preapproval_edit_lists_later_rows_and_marks_a_duplicate_day_on_the_field(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    system = make_system()
+    plant = create_plant(
+        system.member,
+        system.tenant.pk,
+        system.region.pk,
+        PlantParameters(name="Plant"),
+        Values(100, 130),
+    )
+    planned = NOW.date() + timedelta(days=1)
+    save_capacity(
+        system.member,
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        1,
+        Add(Row(0, planned, 110, 140)),
+    )
+    client, _ = verified_admin()
+    url = f"/admin/plants/{system.region.pk}/details/"
+    page = client.get(url)
+    assert b"10 Nov 2026" in page.content
+    assert b">Planned<" in page.content
+    assert b">140<" in page.content
+    refused = client.post(url, details(client, system.region, capacities_from=planned.isoformat()))
+    assert refused.status_code == 400, refused.content
+    assert b'href="#id_capacities_from"' in refused.content
+    assert PlantCapacityRow.objects.filter(capacity__plant=plant).count() == 3
 
 
 def test_console_technical_details_cannot_edit_capacity_after_approval() -> None:
@@ -110,8 +167,16 @@ def test_console_technical_details_cannot_edit_capacity_after_approval() -> None
     assert b'name="dc_capacity_mw"' not in page.content
     assert b'name="export_limit_mw"' not in page.content
     assert b'name="capacities_from"' not in page.content
-    response = client.post(url, details(client, system.region, dc_capacity_mw="140"))
+    before = list(PlantCapacityRow.objects.filter(capacity__plant__region=system.region).values())
+    response = client.post(
+        url, details(client, system.region, name="Injected", dc_capacity_mw="140")
+    )
     assert response.status_code == 400, response.content
+    assert (
+        list(PlantCapacityRow.objects.filter(capacity__plant__region=system.region).values())
+        == before
+    )
+    assert Plant.objects.get(region=system.region).name != "Injected"
 
 
 def site_values(**changes: str) -> dict[str, str]:
@@ -174,7 +239,8 @@ def test_adding_a_plant_lands_on_its_page_and_confirms_creation() -> None:
     [
         ({"latitude": "91"}, "latitude", "Ensure this value is less than or equal to 90."),
         ({"dc_capacity_mw": "0"}, "dc_capacity_mw", "Enter a value above 0."),
-        ({"dc_capacity_mw": ""}, "dc_capacity_mw", "This field is required."),
+        ({"dc_capacity_mw": ""}, "dc_capacity_mw", "Enter a value above 0."),
+        ({"export_limit_mw": ""}, "export_limit_mw", "Enter a value above 0."),
         (
             {"surface_azimuth_degrees": "360"},
             "surface_azimuth_degrees",
@@ -304,7 +370,8 @@ def approved_plant() -> tuple[System, Plant]:
 
 
 def details(client: Client, region: Region, **changes: str) -> dict[str, str]:
-    page = client.get(f"/admin/plants/{region.pk}/details/").content.decode()
+    response = client.get(f"/admin/plants/{region.pk}/details/")
+    page = response.content.decode()
     version = re.search(r'name="expected_version" value="([0-9a-f]+)"', page)
     assert version is not None
     return {
@@ -313,7 +380,11 @@ def details(client: Client, region: Region, **changes: str) -> dict[str, str]:
         "longitude": "29",
         "timezone": "Europe/Istanbul",
         **(
-            {"dc_capacity_mw": "130", "export_limit_mw": "100"}
+            {
+                "dc_capacity_mw": "130",
+                "export_limit_mw": "100",
+                "capacities_from": str(response.context["form"]["capacities_from"].value()),
+            }
             if 'name="dc_capacity_mw"' in page
             else {}
         ),

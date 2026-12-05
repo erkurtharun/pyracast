@@ -141,27 +141,7 @@
     {% empty %}
       <p class="empty">{% translate "No plant has been submitted for this location." %}</p>
     {% endfor %}
-    {% if capacity_rows %}
-      <h3 id="capacity-title">{% translate "Capacity" %}</h3>
-      <div class="table-wrap" role="region" aria-labelledby="capacity-title">
-        <table class="table table--stack">
-          <thead><tr>
-            <th scope="col">{% translate "Applies from" %}</th>
-            <th scope="col">{% translate "Grid export limit (MW)" %}</th>
-            <th scope="col">{% translate "Panel capacity (MWp)" %}</th>
-          </tr></thead>
-          <tbody>{% for row, state in capacity_rows %}<tr>
-            <th scope="row" data-label="{% translate "Applies from" %}">
-              <time datetime="{{ row.first_day|date:'Y-m-d' }}">{{ row.first_day }}</time>
-              {% if state == "current" %}<span class="badge">{% translate "Current" %}</span>
-              {% elif state == "planned" %}<span class="badge">{% translate "Planned" %}</span>{% endif %}
-            </th>
-            <td data-label="{% translate "Grid export limit (MW)" %}">{{ row.export_limit_mw }}</td>
-            <td data-label="{% translate "Panel capacity (MWp)" %}">{{ row.dc_capacity_mw }}</td>
-          </tr>{% endfor %}</tbody>
-        </table>
-      </div>
-    {% endif %}
+    {% include "admin/workspace/capacity_table.html" %}
     {% if not binding and approvable and can_approve and not stale_review %}
       <form method="post" class="form-actions">
         {% csrf_token %}

@@ -9647,6 +9647,11 @@
                         "format": "double",
                         "nullable": true
                     },
+                    "export_limit_mw": {
+                        "type": "number",
+                        "format": "double",
+                        "nullable": true
+                    },
                     "inverter_capacity_mw": {
                         "type": "number",
                         "format": "double",
@@ -9658,6 +9663,7 @@
                 },
                 "required": [
                     "dc_capacity_mw",
+                    "export_limit_mw",
                     "id",
                     "inverter_capacity_mw",
                     "measurement_basis",

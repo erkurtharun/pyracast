@@ -53,7 +53,12 @@ def site_values(**updates: Any) -> dict[str, Any]:
 def submitted(actor: User, tenant_id: int, **updates: Any) -> Region:
     values = site_values(**updates)
     location = {name: values.pop(name) for name in ("latitude", "longitude", "timezone")}
-    return submit_site(actor, tenant_id, PlantParameters(**values), **location)
+    capacity = Values(
+        values.pop("export_limit_mw"),
+        values.pop("dc_capacity_mw"),
+        values.pop("capacities_from", None),
+    )
+    return submit_site(actor, tenant_id, PlantParameters(**values), capacity, **location)
 
 
 def pending_plant(system: System) -> Plant:
@@ -89,12 +94,27 @@ def test_combined_site_api_saves_technical_submission_before_provider_approval()
     )
     updated = client.put(
         plant_url,
-        {"name": "Updated", "dc_capacity_mw": 130, "expected_revision": 1},
+        {"name": "Updated", "expected_revision": 1},
         content_type="application/json",
     )
     assert updated.status_code == 200
     assert updated.json()["current_configuration"] is None
-    assert updated.json()["parameters"]["dc_capacity_mw"] == 130
+    assert updated.json()["name"] == "Updated"
+    changed = client.post(
+        f"{plant_url}capacity/",
+        {
+            "operation": "correct",
+            "revision": 1,
+            "entry": 1,
+            "first_day": site["plant"]["capacity"]["rows"][0]["first_day"],
+            "dc_capacity_mw": 130,
+            "export_limit_mw": 100,
+        },
+        content_type="application/json",
+    )
+    assert changed.status_code == 200, changed.content
+    assert changed.json()["current_configuration"] is None
+    assert changed.json()["capacity"]["rows"][0]["dc_capacity_mw"] == 130
     assert PlantSubmission.objects.count() == 1
 
 

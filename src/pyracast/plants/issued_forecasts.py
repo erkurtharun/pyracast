@@ -7,10 +7,11 @@ from typing import TYPE_CHECKING, TypedDict, cast
 from django.contrib.postgres.expressions import ArraySubquery
 from django.db.models import F, OuterRef, Q, QuerySet, Subquery, Value
 from django.db.models.fields.json import KeyTransform
-from django.db.models.functions import Coalesce
+from django.db.models.functions import Coalesce, JSONObject
 
 from pyracast.forecasts.faults import DamagedStoredDataError, decoding, log_fault
 from pyracast.forecasts.selection import ForecastOption, day_total, is_day_ahead
+from pyracast.plants.capacity import Row, capacity_rows, in_force
 from pyracast.plants.forecast_archive import forecast_cutoff
 from pyracast.plants.forecasting import stored_figure
 
@@ -20,6 +21,7 @@ from .models import (
     MethodIssueOrigin,
     MethodIssueStatus,
     Plant,
+    PlantCapacityRow,
     PlantConfiguration,
     PlantProductionPlan,
     ProductionPlanSource,
@@ -59,6 +61,36 @@ def _eligible_issues(plant_id: int, known_by: datetime) -> QuerySet[MethodIssue]
     ).select_related("configuration")
 
 
+def _with_capacity(issues: QuerySet[MethodIssue]) -> QuerySet[MethodIssue]:
+    rows = PlantCapacityRow.objects.filter(capacity_id=OuterRef("capacity_id")).values(
+        row=JSONObject(
+            entry=F("entry"),
+            first_day=F("first_day"),
+            export_limit_mw=F("export_limit_mw"),
+            dc_capacity_mw=F("dc_capacity_mw"),
+        )
+    )
+    return issues.select_related("capacity").annotate(pinned_rows=ArraySubquery(rows))
+
+
+def capacity_for_issue(issue: MethodIssue) -> Row | None:
+    if (held := getattr(issue, "pinned_rows", None)) is None:
+        return in_force(capacity_rows(issue.capacity), issue.target_date)
+    return next(
+        (
+            Row(
+                row["entry"],
+                date.fromisoformat(row["first_day"]),
+                row["export_limit_mw"],
+                row["dc_capacity_mw"],
+            )
+            for row in reversed(held)
+            if row["first_day"] <= issue.target_date.isoformat()
+        ),
+        None,
+    )
+
+
 def issue_at_current_location() -> Q:
     return Q(
         configuration__latitude=F("plant__region__latitude"),
@@ -95,7 +127,7 @@ def issued_days(
     if slot_until is not None:
         issues = issues.filter(slot_at__lte=slot_until)
     issues = issues.order_by("target_date", "-slot_at", "-issued_at", "-pk").distinct("target_date")
-    return {issue.target_date: Issued(issue) for issue in issues}
+    return {issue.target_date: Issued(issue) for issue in _with_capacity(issues)}
 
 
 def issue_options(
@@ -171,9 +203,9 @@ def _check_summary(summary: Mapping[str, object]) -> None:
 
 
 def issues_by_id(plant_id: int, ids: Collection[int]) -> dict[int, MethodIssue]:
-    return (
-        MethodIssue.objects.filter(plant_id=plant_id).select_related("configuration").in_bulk(ids)
-    )
+    return _with_capacity(
+        MethodIssue.objects.filter(plant_id=plant_id).select_related("configuration")
+    ).in_bulk(ids)
 
 
 def comparison_issues_by_id(plant_id: int, ids: Collection[int]) -> dict[int, MethodIssue]:

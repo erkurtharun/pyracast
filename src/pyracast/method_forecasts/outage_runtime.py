@@ -325,6 +325,12 @@ def recheck_capacity_history(plant: Plant, first_day: date, now: datetime) -> No
         or first_day > scan.processed_through
     ):
         return
+    today = now.astimezone(ZoneInfo(configuration.timezone)).date()
+    identity, meter_starts_at = _meter_identity(configuration)
+    earliest = _historical_limit(configuration, today, meter_starts_at)
+    from_day = max(first_day, earliest)
+    if from_day > scan.processed_through:
+        return
     checkpoint = cast(StoredCheckpoint, scan.checkpoint)
     through = scan.processed_through
     if (previous_end := checkpoint.get("recheck_until")) is not None:
@@ -332,9 +338,9 @@ def recheck_capacity_history(plant: Plant, first_day: date, now: datetime) -> No
     _rewind_scan(
         scan,
         configuration,
-        checkpoint.get("meter_identity"),
-        first_day,
-        first_day,
+        identity,
+        earliest,
+        from_day,
         through,
         now,
         None,

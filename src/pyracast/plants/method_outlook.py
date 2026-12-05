@@ -5,7 +5,6 @@ from typing import Any, cast
 
 from pyracast.forecasts.faults import decoding, finite_numbers
 from pyracast.forecasts.selection import ForecastSelection
-from pyracast.plants.capacity import capacity_rows, in_force
 from pyracast.plants.forecasting import (
     missing_forecast,
     stored_figure,
@@ -13,7 +12,7 @@ from pyracast.plants.forecasting import (
     stored_scenario,
 )
 from pyracast.plants.incident_forecasts import MethodDayPower, incident_scenario
-from pyracast.plants.issued_forecasts import issue_is_stale
+from pyracast.plants.issued_forecasts import capacity_for_issue, issue_is_stale
 from pyracast.plants.models import MethodIssue, Plant, PlantConfiguration
 from pyracast.plants.numerics import PowerInterval
 from pyracast.solar import daylight_window
@@ -100,7 +99,7 @@ def method_outlook(
         daylight = daylight_window(
             target_date, configuration.timezone, configuration.latitude, configuration.longitude
         )
-        capacity = in_force(capacity_rows(issue.capacity), target_date)
+        capacity = capacity_for_issue(issue)
         if capacity is None:
             return outlook
         power = MethodDayPower(steps, daylight, capacity)

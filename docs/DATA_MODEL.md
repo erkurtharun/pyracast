@@ -1237,6 +1237,7 @@ erDiagram
 - `plantincident_available_export_mw_chk`: `CHECK (("available_export_mw" IS NULL OR ("available_export_mw" >= 0.0 AND "available_export_mw" < 'Infinity'::float8)))`
 - `plantincident_available_inverter_mw_chk`: `CHECK (("available_inverter_mw" IS NULL OR ("available_inverter_mw" >= 0.0 AND "available_inverter_mw" < 'Infinity'::float8)))`
 - `plantincident_declared_configuration_plant_fk`: `FOREIGN KEY (declared_configuration_id, plant_id) REFERENCES plants_plantconfiguration (id, plant_id) DEFERRABLE INITIALLY DEFERRED`
+- `plantincident_declared_dc_mw_chk`: `CHECK (("declared_dc_mw" > 0.0 AND "declared_dc_mw" < 'Infinity'::float8))`
 - `plantincident_ends_at_chk`: `CHECK (("ends_at" IS NULL OR "ends_at" > ("starts_at")))`
 - `plantincident_id_plant_uniq`: `UNIQUE ("id", "plant_id")`
 - `plantincident_idempotency_key_uniq`: `UNIQUE ("plant_id", "created_by_id", "idempotency_key")`

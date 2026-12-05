@@ -73,6 +73,10 @@ class PlantIncident(models.Model):
             ),
             choices_check("kind", IncidentKind),
             models.CheckConstraint(
+                condition=Q(declared_dc_mw__gt=0, declared_dc_mw__lt=float("inf")),
+                name="%(class)s_declared_dc_mw_chk",
+            ),
+            models.CheckConstraint(
                 condition=Q(available_dc_mw__isnull=True)
                 | Q(available_dc_mw__gte=0, available_dc_mw__lt=float("inf")),
                 name="%(class)s_available_dc_mw_chk",

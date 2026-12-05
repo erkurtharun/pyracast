@@ -2,12 +2,16 @@ from datetime import date, timedelta
 
 import pytest
 from django.apps.registry import Apps
-from django.db import connection
-from django.db.migrations.executor import MigrationExecutor
 
 from pyracast.plants.models import MethodIssue, PlantCapacity
-from tests.support.domain import NOW, make_system
-from tests.support.migrations import checks, forward, migrate, row_values
+from tests.support.domain import NOW
+from tests.support.migrations import (
+    checks,
+    forward,
+    legacy_system,
+    migrate_schema,
+    row_values,
+)
 from tests.support.series_reads import METHOD, local_day
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -16,7 +20,7 @@ PREVIOUS = ("plants", "0012_published_series")
 
 
 def _plant_facts(apps: Apps) -> tuple[int, int, int]:
-    system = make_system(approved=True)
+    system = legacy_system(apps)
     plants = apps.get_model("plants", "Plant")._default_manager
     configurations = apps.get_model("plants", "PlantConfiguration")._default_manager
     facts_model = apps.get_model("plants", "PlantMethodFacts")._default_manager
@@ -50,9 +54,8 @@ def _plant_facts(apps: Apps) -> tuple[int, int, int]:
 
 
 def test_the_upgrade_preserves_existing_issued_and_failed_rows_as_live() -> None:
-    migrate(PREVIOUS)
+    apps = migrate_schema(PREVIOUS)
     try:
-        apps = MigrationExecutor(connection).loader.project_state([PREVIOUS]).apps
         plant_id, configuration_id, facts_id = _plant_facts(apps)
         issues = apps.get_model("plants", "MethodIssue")._default_manager
         common = {
@@ -98,9 +101,8 @@ def test_the_upgrade_backfills_the_reference_and_keeps_issue_rows_immutable() ->
     from django.db import IntegrityError, transaction
 
     previous = ("plants", "0013_method_issue_origin")
-    migrate(previous)
+    apps = migrate_schema(previous)
     try:
-        apps = MigrationExecutor(connection).loader.project_state([previous]).apps
         plant_id, configuration_id, facts_id = _plant_facts(apps)
         old = apps.get_model("plants", "MethodIssue")._default_manager.create(
             plant_id=plant_id,

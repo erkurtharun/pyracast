@@ -4,12 +4,17 @@ from typing import Any, cast
 import pytest
 from django.apps.registry import Apps
 from django.db import connection
-from django.db.migrations.executor import MigrationExecutor
 from django.utils import timezone
 
-from pyracast.regions.operations import submit_region
-from tests.support.domain import System, make_system
-from tests.support.migrations import migrate, reset_to_leaf
+from pyracast.regions.models import Region
+from tests.support.domain import System
+from tests.support.migrations import (
+    historical_create,
+    legacy_system,
+    migrate,
+    migrate_schema,
+    reset_to_leaf,
+)
 from tests.support.plant_capacity import FIRST, FUTURE, HISTORY, MORNING, SECOND
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -19,26 +24,12 @@ CAPACITY = ("plants", "0017_plant_capacity")
 TARGET = ("plants", "0018_capacity_only_in_list")
 
 
-def old_models() -> Apps:
-    return (
-        MigrationExecutor(connection)
-        .loader.project_state(
-            [
-                PREVIOUS,
-                ("incidents", "0006_outage_reference_selection"),
-                ("method_forecasts", "0005_outage_shadow_sample"),
-            ]
-        )
-        .apps
-    )
-
-
 def historical(apps: Apps, app: str, name: str) -> Any:
     return cast("Any", apps.get_model(app, name))._default_manager
 
 
 def configured_plant(apps: Apps) -> tuple[System, Any]:
-    system = make_system(approved=True)
+    system = legacy_system(apps)
     plant = apps.get_model("plants", "Plant")._default_manager.create(
         region_id=system.region.pk,
         name="Tracking plant",
@@ -89,9 +80,10 @@ def facts_revision(
 
 
 def declare_pending(apps: Apps, system: System, *, export: float | None) -> int:
-    region = submit_region(
-        system.member,
-        system.tenant.pk,
+    region = historical_create(
+        apps,
+        Region,
+        tenant_id=system.tenant.pk,
         name="Pending plant",
         latitude=41,
         longitude=28,
@@ -113,9 +105,8 @@ def declare_pending(apps: Apps, system: System, *, export: float | None) -> int:
 def test_upgrade_copies_each_dated_list_and_links_existing_issues_and_declarations(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    migrate(PREVIOUS)
+    apps = migrate_schema(PREVIOUS)
     try:
-        apps = old_models()
         system, plant = configured_plant(apps)
         revisions = [
             facts_revision(apps, system, plant.pk, number, periods)
@@ -248,13 +239,14 @@ def test_upgrade_copies_each_dated_list_and_links_existing_issues_and_declaratio
         reset_to_leaf()
 
 
-@pytest.mark.parametrize("violation", ["no facts", "different pair", "no limit", "equal rows"])
+@pytest.mark.parametrize(
+    "violation", ["no facts", "different pair", "no limit", "equal rows", "pending pair"]
+)
 def test_upgrade_refuses_inconsistent_plant_data_without_changing_schema(
     monkeypatch: pytest.MonkeyPatch, violation: str
 ) -> None:
-    migrate(PREVIOUS)
+    apps = migrate_schema(PREVIOUS)
     try:
-        apps = old_models()
         system, plant = configured_plant(apps)
         plant_id = plant.pk
         monkeypatch.setattr(timezone, "now", lambda: MORNING)
@@ -275,7 +267,17 @@ def test_upgrade_refuses_inconsistent_plant_data_without_changing_schema(
             historical(apps, "plants", "PlantConfiguration").filter(
                 pk=plant.current_configuration_id
             ).update(export_limit_mw=98)
-        with pytest.raises(RuntimeError, match=rf"(?is)plant\s+{plant_id}\b"):
+        rule = ""
+        if violation == "pending pair":
+            historical(apps, "plants", "PlantSubmission").create(
+                plant_id=plant_id,
+                base_configuration_id=plant.current_configuration_id,
+                submitted_by_id=system.member.pk,
+                dc_capacity_mw=131,
+                export_limit_mw=100,
+            )
+            rule = ".*a submission awaiting approval declares other capacity values"
+        with pytest.raises(RuntimeError, match=rf"(?is)plant\s+{plant_id}\b{rule}"):
             migrate(CAPACITY)
         with connection.cursor() as cursor:
             assert "plants_plantcapacity" not in connection.introspection.table_names(cursor)
@@ -283,6 +285,12 @@ def test_upgrade_refuses_inconsistent_plant_data_without_changing_schema(
                 column.name
                 for column in connection.introspection.get_table_description(
                     cursor, "plants_plantconfiguration"
+                )
+            } >= {"export_limit_mw", "dc_capacity_mw"}
+            assert {
+                column.name
+                for column in connection.introspection.get_table_description(
+                    cursor, "plants_plantsubmission"
                 )
             } >= {"export_limit_mw", "dc_capacity_mw"}
     finally:

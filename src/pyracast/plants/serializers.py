@@ -720,6 +720,7 @@ class PlantResultConfigurationOutput(serializers.Serializer[dict[str, Any]]):
     id = serializers.IntegerField()
     revision = serializers.IntegerField()
     dc_capacity_mw = serializers.FloatField(allow_null=True)
+    export_limit_mw = serializers.FloatField(allow_null=True)
     inverter_capacity_mw = serializers.FloatField(allow_null=True)
     measurement_basis = serializers.CharField()
 

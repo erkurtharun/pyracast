@@ -1,22 +1,33 @@
+from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from django.core.exceptions import ValidationError
+from django.db import IntegrityError, transaction
 from django.urls import reverse
 
-from pyracast.incidents.detection_state import OutageDetectionScan
+from pyracast.incidents.detection_state import OutageDetectionScan, OutageReferenceSource
+from pyracast.incidents.models import OutageCandidate, PlantIncident
 from pyracast.incidents.operations import save_incident
+from pyracast.irradiance import local_day_bounds
+from pyracast.method_forecasts import outage_runtime
 from pyracast.method_forecasts.outage_runtime import _claim, _publish, evaluate_claim
 from pyracast.plants.activation import activate_calibration
-from pyracast.plants.forecasting import power_intervals
+from pyracast.plants.capacity import capacity_rows
+from pyracast.plants.forecasting import forecast_payload, power_intervals
+from pyracast.plants.incident_forecasts import MethodDayPower, incident_scenario
 from pyracast.plants.models import PlantEvent
-from pyracast.plants.numerics import MODEL_VERSION
-from pyracast.plants.operations import request_calibration
+from pyracast.plants.numerics import MODEL_VERSION, PowerInterval
+from pyracast.plants.operations import request_calibration, revise_plant
+from pyracast.plants.outage_signals import DetectionHour, ReferencePiece, initial_checkpoint
+from pyracast.plants.parameters import declared_parameters
 from pyracast.plants.production_changes import PreparedChange, capacity_warnings
 from pyracast.plants.training import run_calibration
+from pyracast.solar import daylight_window
 from tests.support.api import verified_admin
 from tests.support.errors import raises_code
+from tests.support.method_issues import capacity_of
 from tests.support.plant_capacity import (
     FUTURE,
     MORNING,
@@ -64,10 +75,92 @@ def test_outages_use_the_panel_capacity_in_force_when_they_start(
     assert incident.declared_dc_mw == 121.08
 
 
-def test_capacity_history_corrections_rewind_the_scan_to_the_first_changed_day(
+@pytest.mark.parametrize("change", ["capacity", "inverter", "meter"])
+def test_outage_scenarios_scale_panels_and_recognize_technical_changes(
     capacity_site: CapacitySite,
+    change: str,
 ) -> None:
     site = capacity_site
+    scope = (site.system.member, site.system.tenant.pk, site.system.region.pk, site.plant.pk)
+    save_incident(*scope, **incident_values(60))
+    target = date(2026, 3, 9)
+    if change != "capacity":
+        parameters = declared_parameters(site.plant)
+        assert parameters is not None
+        site.plant.current_configuration = revise_plant(
+            *scope,
+            replace(parameters, inverter_capacity_mw=110)
+            if change == "inverter"
+            else replace(parameters, measurement_basis="ac_generation"),
+        ).current_configuration
+    configuration = site.plant.current_configuration
+    assert configuration is not None
+    snapshot = snapshot_for(site.system, target, power_kw=1, collected_at=MORNING)
+    normal = forecast_payload(
+        configuration, snapshot, None, target, 60, model_version=MODEL_VERSION
+    )
+    outlook = {
+        "plant_id": site.plant.pk,
+        "configuration_id": configuration.pk,
+        "calibration_id": None,
+        "result": normal,
+    }
+    background = incident_scenario(outlook, target, 60, MORNING).scenario
+    assert background is not None
+    background_result = cast(dict[str, Any], background["result"])
+    changed = change in ("inverter", "meter")
+    assert ("outage_configuration_changed" in background_result["quality_flags"]) == changed
+    assert ("unknown_outage_impact" in background_result["quality_flags"]) == changed
+    if changed:
+        assert background["status"] == "unknown_impact"
+        assert background_result["energy_mwh"] is None
+        return
+    expected = 60 * 130.48 / 121.08
+    assert background["status"] == "estimated"
+    assert background_result["intervals"][12]["mean_power_mw"] == pytest.approx(expected)
+
+    start, end = local_day_bounds(target, configuration.timezone)
+    method_day = MethodDayPower(
+        tuple(
+            PowerInterval(start + index * HOUR, start + (index + 1) * HOUR, 130.48)
+            for index in range((end - start) // HOUR)
+        ),
+        daylight_window(
+            target, configuration.timezone, configuration.latitude, configuration.longitude
+        ),
+        capacity_rows(capacity_of(site.plant))[-1],
+    )
+    scenario = incident_scenario(outlook, target, 60, MORNING, method_day=method_day).scenario
+    assert scenario is not None
+    assert scenario["status"] == "estimated"
+    assert cast(dict[str, Any], scenario["result"])["intervals"][12][
+        "mean_power_mw"
+    ] == pytest.approx(expected)
+
+
+@pytest.mark.parametrize("value", [0.0, -1.0, float("inf"), float("nan")])
+def test_declared_panel_capacity_requires_a_positive_finite_value(
+    capacity_site: CapacitySite,
+    value: float,
+) -> None:
+    site = capacity_site
+    incident = save_incident(
+        site.system.member,
+        site.system.tenant.pk,
+        site.system.region.pk,
+        site.plant.pk,
+        **incident_values(60),
+    )
+    with (
+        pytest.raises(IntegrityError, match="plantincident_declared_dc_mw_chk"),
+        transaction.atomic(),
+    ):
+        PlantIncident.objects.filter(pk=incident.pk).update(declared_dc_mw=value)
+    incident.refresh_from_db()
+    assert incident.declared_dc_mw == 121.08
+
+
+def processed_scan(site: CapacitySite, **changes: Any) -> OutageDetectionScan:
     assert site.plant.current_configuration_id is not None
     scan, _ = OutageDetectionScan.objects.update_or_create(
         plant=site.plant,
@@ -75,13 +168,138 @@ def test_capacity_history_corrections_rewind_the_scan_to_the_first_changed_day(
             "configuration_id": site.plant.current_configuration_id,
             "next_scan_at": MORNING,
             "processed_through": TODAY - DAY,
+            **changes,
         },
     )
+    return scan
+
+
+def test_capacity_recheck_rewinds_to_the_start_of_an_active_stop(
+    capacity_site: CapacitySite,
+) -> None:
+    stop = datetime(2026, 3, 6, 9, tzinfo=UTC)
+    scan = processed_scan(
+        capacity_site,
+        checkpoint={
+            "meter_identity": None,
+            "detector": initial_checkpoint()
+            | {"active": {"start": stop.isoformat(), "windows": []}},
+        },
+    )
+    response = capacity_site.save("correct", entry=2, **(SECOND | {"dc_capacity_mw": 131}))
+    assert response.status_code == 200, response.content
+    scan.refresh_from_db()
+    assert scan.processed_through == date(2026, 3, 5)
+    assert scan.checkpoint["recheck_until"] == (TODAY - DAY).isoformat()
+
+
+def test_capacity_added_before_scan_history_rewinds_to_the_history_limit(
+    capacity_site: CapacitySite,
+) -> None:
+    scan = processed_scan(capacity_site)
+    response = capacity_site.save(
+        "add",
+        first_day="0001-01-01",
+        dc_capacity_mw=80,
+        export_limit_mw=70,
+    )
+    assert response.status_code == 200, response.content
+    scan.refresh_from_db()
+    assert scan.processed_through == TODAY - timedelta(days=401)
+    assert scan.checkpoint["recheck_until"] == (TODAY - DAY).isoformat()
+
+
+def decided_candidates(site: CapacitySite) -> list[dict[str, Any]]:
+    incident = save_incident(
+        site.system.member,
+        site.system.tenant.pk,
+        site.system.region.pk,
+        site.plant.pk,
+        **incident_values(60),
+    )
+    for index, status in enumerate(("confirmed", "rejected")):
+        start = datetime(2026, 3, 7 + index, 9, tzinfo=UTC)
+        end = start + 2 * HOUR
+        OutageCandidate.objects.create(
+            plant=site.plant,
+            kind="short_stop",
+            status="stale",
+            priority="red",
+            starts_at=start,
+            observed_through=end,
+            actual_mwh=0,
+            expected_mwh=100,
+            severity=1,
+            evidence={"configuration_id": site.plant.current_configuration_id},
+            evidence_start=start,
+            evidence_end=end,
+            evaluated_at=MORNING,
+            algorithm_version="recorded",
+            tracked_from=start,
+            tracked_through=end,
+            review_status=status,
+            reviewed_at=MORNING,
+            reviewed_by=site.system.member,
+            incident=incident if status == "confirmed" else None,
+        )
+    return [
+        dict(row)
+        for row in OutageCandidate.objects.filter(plant=site.plant).order_by("pk").values()
+    ]
+
+
+def test_scan_uses_each_days_grid_limit_in_its_outage_evidence(
+    capacity_site: CapacitySite,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    before = date(2026, 3, 7)
+    scan = processed_scan(capacity_site, processed_through=before - DAY)
+    claim = _claim(scan.pk, MORNING)
+    assert claim is not None
+
+    def reference_day(
+        configuration: object,
+        day: date,
+        *args: object,
+        **kwargs: object,
+    ) -> tuple[DetectionHour, ...]:
+        start = datetime.combine(day, datetime.min.time(), UTC) + 9 * HOUR
+        return tuple(
+            DetectionHour(
+                start + index * HOUR,
+                start + (index + 1) * HOUR,
+                (ReferencePiece(1, 150, None),),
+                measured,
+            )
+            for index, measured in enumerate((0, 0, 95))
+        )
+
+    monkeypatch.setattr(outage_runtime, "comparable_day", reference_day)
+    batch = replace(
+        claim,
+        start_day=before,
+        end_day=before + DAY,
+        reference_source=OutageReferenceSource.SOLCAST,
+    )
+    result = evaluate_claim(batch, MORNING)
+    assert result.processed_through == before + DAY
+    assert [signal.expected_mwh for signal in result.signals] == pytest.approx([186.02, 200])
+
+
+def test_capacity_history_corrections_rewind_the_scan_to_the_first_changed_day(
+    capacity_site: CapacitySite,
+) -> None:
+    site = capacity_site
+    scan = processed_scan(site)
+    candidates = decided_candidates(site)
     response = site.save("correct", entry=2, **(SECOND | {"first_day": "2026-03-06"}))
     assert response.status_code == 200, response.content
     scan.refresh_from_db()
     assert scan.processed_through == date(2026, 3, 5)
     assert scan.checkpoint["recheck_until"] == (TODAY - DAY).isoformat()
+    assert (
+        list(OutageCandidate.objects.filter(plant=site.plant).order_by("pk").values()) == candidates
+    )
     before = scan.checkpoint
     response = site.save("add", revision=2, **FUTURE)
     assert response.status_code == 200, response.content

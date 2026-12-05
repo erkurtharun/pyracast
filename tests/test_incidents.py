@@ -259,10 +259,10 @@ def test_active_incident_reconfirmation_uses_current_configuration() -> None:
     url = f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}/plants/{plant.pk}/outages/"
     start = timezone.now() - timedelta(hours=3)
     payload = {
-        "kind": "panels",
-        "title": "Panels",
+        "kind": "inverter",
+        "title": "Inverter",
         "starts_at": start.isoformat(),
-        "available_dc_mw": 8,
+        "available_inverter_mw": 8,
     }
     initial = client.post(url, payload, content_type="application/json").json()
     first_revision = IncidentRevision.objects.get(incident_id=initial["id"])
@@ -275,7 +275,7 @@ def test_active_incident_reconfirmation_uses_current_configuration() -> None:
     assert client.get(url).json()["results"][0]["revision"] == 1
     accepted = client.put(
         detail,
-        payload | {"expected_revision": 1, "available_dc_mw": 4},
+        payload | {"expected_revision": 1, "available_inverter_mw": 4},
         content_type="application/json",
     )
     assert accepted.status_code == 200
@@ -296,7 +296,7 @@ def test_active_incident_reconfirmation_uses_current_configuration() -> None:
         payload
         | {
             "expected_revision": 3,
-            "available_dc_mw": 4,
+            "available_inverter_mw": 3,
             "ends_at": (start + timedelta(hours=1)).isoformat(),
         },
         content_type="application/json",

@@ -16,12 +16,13 @@
 </fieldset>
 {% if form.dc_capacity_mw %}
 <fieldset class="group">
-  <legend>{% translate "Capacity" %}</legend>
+  <legend id="capacity-title">{% translate "Capacity" %}</legend>
   <div class="field-grid">
     {% include "admin/workspace/field.html" with field=form.export_limit_mw %}
     {% include "admin/workspace/field.html" with field=form.dc_capacity_mw %}
     {% include "admin/workspace/field.html" with field=form.capacities_from %}
   </div>
+  {% include "admin/workspace/capacity_table.html" with in_capacity_form=True %}
 </fieldset>
 {% endif %}
 <fieldset class="group">

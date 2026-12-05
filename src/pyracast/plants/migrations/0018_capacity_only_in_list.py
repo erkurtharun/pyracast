@@ -7,6 +7,7 @@ from django.db.migrations.operations.base import Operation
 class Migration(migrations.Migration):
     dependencies: ClassVar = [
         ("plants", "0017_plant_capacity"),
+        ("incidents", "0007_declared_panel_capacity"),
         ("method_forecasts", "0006_retrospective_capacity"),
     ]
     operations: ClassVar[list[Operation]] = [

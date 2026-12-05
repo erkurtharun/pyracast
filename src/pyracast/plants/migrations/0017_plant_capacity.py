@@ -63,6 +63,7 @@ def preflight(apps: Apps, schema_editor: BaseDatabaseSchemaEditor) -> None:
                 rules.append("latest dated capacity list is invalid")
         if configured and latest is None:
             rules.append("a configuration requires recorded facts")
+        submission = getattr(plant, "submission", None)
         if configured and latest is not None:
             current = next((row[1:] for row in reversed(periods) if row[0] <= today), None)
             configuration = plant.current_configuration
@@ -71,14 +72,18 @@ def preflight(apps: Apps, schema_editor: BaseDatabaseSchemaEditor) -> None:
                 configuration.dc_capacity_mw,
             ):
                 rules.append("current configuration does not match the capacity in force")
-        if not configured:
-            submission = getattr(plant, "submission", None)
             if (
-                submission is None
-                or submission.export_limit_mw is None
-                or submission.dc_capacity_mw is None
+                submission is not None
+                and submission.base_configuration_id == plant.current_configuration_id
+                and current != (submission.export_limit_mw, submission.dc_capacity_mw)
             ):
-                rules.append("a submission requires both capacity values")
+                rules.append("a submission awaiting approval declares other capacity values")
+        if not configured and (
+            submission is None
+            or submission.export_limit_mw is None
+            or submission.dc_capacity_mw is None
+        ):
+            rules.append("a submission requires both capacity values")
         if rules:
             errors.append(f"Plant {plant.pk}: {', '.join(rules)}")
     if errors:

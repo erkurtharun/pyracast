@@ -195,10 +195,8 @@ def test_enrolment_requires_a_qualified_zone_for_each_revision(
         "1000",
         "--history-from",
         "2025-11-01",
-        "--facts",
-        "2025-11-01:92:70",
         "--reason",
-        "Dated capacity declaration",
+        "Record the calculation history",
     )
     if zone == "Europe/Istanbul":
         call_command("set_method_facts", *args)
@@ -709,8 +707,17 @@ def test_the_past_day_console_starts_a_calculation_without_a_time_input(
     monkeypatch.setattr(timezone, "now", lambda: NEXT_MORNING)
     client, _ = verified_admin()
     url = reverse("admin:workspace_retrospective", args=(system.region.pk,))
-    content = client.get(url).content
-    response = client.post(url, {"first_day": DAY, "last_day": DAY, "expected_facts": facts.pk})
+    page = client.get(url)
+    content = page.content
+    response = client.post(
+        url,
+        {
+            "first_day": DAY,
+            "last_day": DAY,
+            "expected_facts": facts.pk,
+            "expected_capacity": page.context["form"]["expected_capacity"].value(),
+        },
+    )
     assert (b'name="times"' in content, response.status_code) == (False, 302)
     assert b"Previous day, 08:40 plant time" in content
     assert RetrospectiveRequest.objects.get().times == ["08:40"]

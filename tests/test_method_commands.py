@@ -160,7 +160,13 @@ def test_status_replays_the_same_inputs_after_another_run_is_stored(
     output = StringIO()
     call_command("forecast_method_status", *flags, stdout=output)
     report = json.loads(output.getvalue())
-    assert set(report) == {"facts_revision", "slots"}
+    assert set(report) == {"facts_revision", "capacity_revision", "slots"}
+    assert (
+        report["capacity_revision"]
+        == MethodIssue.objects.get(
+            plant=plant, reference_at=SLOT, target_date=SLOT.date()
+        ).capacity.revision
+    )
     assert report["facts_revision"] == 1
     assert report["slots"][0]["attempts"] == 0
     assert len(report["slots"][0]["checks"]) == 1

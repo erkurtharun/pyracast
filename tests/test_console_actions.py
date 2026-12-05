@@ -53,9 +53,15 @@ def test_starting_a_past_day_calculation_stores_it_and_returns_to_the_page(
     system, _, facts = retrospective_plant(monkeypatch)
     url = reverse("admin:workspace_retrospective", args=(system.region.pk,))
     client, actor = verified_admin()
+    form = client.get(url).context["form"]
     response = client.post(
         url,
-        {"first_day": str(DAY), "last_day": str(DAY), "expected_facts": facts.pk},
+        {
+            "first_day": str(DAY),
+            "last_day": str(DAY),
+            "expected_facts": facts.pk,
+            "expected_capacity": form["expected_capacity"].value(),
+        },
     )
     saved = RetrospectiveRequest.objects.get()
     assert (saved.plant_id, saved.facts_id, saved.actor_id, saved.units.count()) == (

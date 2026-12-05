@@ -33,4 +33,11 @@ class Migration(migrations.Migration):
         migrations.AlterField(
             model_name="plantincident", name="declared_dc_mw", field=models.FloatField()
         ),
+        migrations.AddConstraint(
+            model_name="plantincident",
+            constraint=models.CheckConstraint(
+                condition=models.Q(declared_dc_mw__gt=0, declared_dc_mw__lt=float("inf")),
+                name="plantincident_declared_dc_mw_chk",
+            ),
+        ),
     ]

@@ -2105,6 +2105,7 @@
   ["incidents_plantincident", "plantincident_available_export_mw_chk", "c", "CHECK (((available_export_mw IS NULL) OR ((available_export_mw >= (0.0)::double precision) AND (available_export_mw < 'Infinity'::double precision))))", "false", "false", "true", "false", "true"],
   ["incidents_plantincident", "plantincident_available_inverter_mw_chk", "c", "CHECK (((available_inverter_mw IS NULL) OR ((available_inverter_mw >= (0.0)::double precision) AND (available_inverter_mw < 'Infinity'::double precision))))", "false", "false", "true", "false", "true"],
   ["incidents_plantincident", "plantincident_declared_configuration_plant_fk", "f", "FOREIGN KEY (declared_configuration_id, plant_id) REFERENCES plants_plantconfiguration(id, plant_id) DEFERRABLE INITIALLY DEFERRED", "true", "true", "true", "true", "true"],
+  ["incidents_plantincident", "plantincident_declared_dc_mw_chk", "c", "CHECK (((declared_dc_mw > (0.0)::double precision) AND (declared_dc_mw < 'Infinity'::double precision)))", "false", "false", "true", "false", "true"],
   ["incidents_plantincident", "plantincident_ends_at_chk", "c", "CHECK (((ends_at IS NULL) OR (ends_at > starts_at)))", "false", "false", "true", "false", "true"],
   ["incidents_plantincident", "plantincident_id_plant_uniq", "u", "UNIQUE (id, plant_id)", "false", "false", "true", "true", "true"],
   ["incidents_plantincident", "plantincident_idempotency_key_uniq", "u", "UNIQUE (plant_id, created_by_id, idempotency_key)", "false", "false", "true", "true", "true"],
