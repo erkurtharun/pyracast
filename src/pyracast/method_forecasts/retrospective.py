@@ -348,10 +348,11 @@ def selection_plant(region_id: int) -> Plant | None:
 
 
 def read_selection(plant: Plant | None, now: datetime) -> Selection | None:
-    if plant is None or (facts := latest_facts(plant, now)) is None:
+    if plant is None:
         return None
     capacity = latest_capacity(plant.pk, as_of=now)
-    if capacity is None:
+    facts = latest_facts(plant, now)
+    if capacity is None or facts is None:
         return None
     return Selection(plant, facts, capacity, _period(plant, now, facts, capacity))
 
