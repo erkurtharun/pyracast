@@ -539,7 +539,7 @@ def test_first_kgup_selects_forecast_as_of_market_cutoff_and_exports_provenance(
     assert summary["financial_scenario"]["priced_hours"] == 0
     assert summary["financial_scenario"]["reason"] == "missing_costs"
     assert report["source"] == "epias_first_kgup"
-    assert report["source_version"] == "first"
+    assert "source_version" not in report
     assert report["decision_at"] is None
     assert parse_datetime(report["comparison_cutoff_at"]) == cutoff
     assert parse_datetime(report["retrieved_at"]) == retrieved
@@ -884,7 +884,7 @@ def test_mismatched_basis_preserves_the_imported_company_values_and_suppresses_m
     report = day["plan_comparison"]
     assert report["measurement_basis"] == "ac_generation"
     assert report["measurement_basis_matches"] is False
-    assert report["source_version"] == "later-plan"
+    assert "source_version" not in report
     [hour] = report["hours"]
     assert hour["planned_energy_mwh"] == 35
     assert hour["actual_energy_mwh"] is None
