@@ -2,12 +2,13 @@ import json
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import timedelta
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 import pytest
 from allauth.account.models import EmailAddress
 from allauth.mfa.models import Authenticator
 from django.contrib.auth.models import User
+from django.db import IntegrityError, transaction
 from django.http import HttpRequest
 from django.test import Client
 from django.utils import timezone
@@ -18,7 +19,7 @@ from pyracast.accounts.invitations import (
     invitation_digest,
     invite_workspace_member,
 )
-from pyracast.accounts.models import Membership, SupportClosing, Tenant, WorkspaceRole
+from pyracast.accounts.models import Membership, SupportClosing, SupportVisit, Tenant, WorkspaceRole
 from pyracast.accounts.session_tag import TAG
 from pyracast.db import read_snapshot
 from pyracast.plants.operations import create_plant
@@ -33,9 +34,6 @@ from tests.support.support_visits import (
     reads,
     support_headers,
 )
-
-if TYPE_CHECKING:
-    from pyracast.accounts.models import SupportVisit
 
 pytestmark = pytest.mark.django_db(transaction=True, databases=["default", "auth_cache"])
 END = "/api/session/support/end/"
@@ -175,7 +173,6 @@ def test_forecast_checks_access_again_inside_its_snapshot(
     [
         ("closed", 403, "support_ended", SupportClosing.LEFT),
         ("expired", 403, "support_ended", SupportClosing.EXPIRED),
-        ("joined", 403, "support_ended", SupportClosing.JOINED),
         ("revoked", 403, "support_ended", SupportClosing.REVOKED),
         ("recording failed", 500, "server_error", ""),
     ],
@@ -198,8 +195,6 @@ def test_portfolio_withholds_data_that_can_no_longer_be_recorded(
                 support.close(visit, SupportClosing.LEFT)
             case "expired":
                 monkeypatch.setattr(timezone, "now", lambda: visit.ends_at)
-            case "joined":
-                Membership.objects.create(user=visit.user, tenant=tenant, role=WorkspaceRole.VIEWER)
             case "revoked":
                 Authenticator.objects.filter(user=visit.user).delete()
             case "recording failed":
@@ -247,11 +242,12 @@ def test_a_visit_stops_when_its_deadline_or_authority_is_lost(
         assert visit.closed_at == visit.ends_at
 
 
-def test_joining_ends_the_visit_and_the_viewer_membership_decides(
+def test_a_former_operator_joins_as_a_viewer_and_the_old_visit_is_revoked(
     pyracast_logs: pytest.LogCaptureFixture,
 ) -> None:
     system = make_system()
     client, visit = operator_in_visit(system.tenant)
+    User.objects.filter(pk=visit.user_id).update(is_staff=False, is_superuser=False)
     address = "operator@example.test"
     EmailAddress.objects.create(user=visit.user, email=address, verified=True)
     invitation = invite_workspace_member(system.member, system.tenant.pk, address)
@@ -265,12 +261,26 @@ def test_joining_ends_the_visit_and_the_viewer_membership_decides(
         403,
         "support_ended",
     )
-    assert_closed(visit, "joined", pyracast_logs)
+    assert_closed(visit, "revoked", pyracast_logs)
     assert client.get(url).status_code == 200
     assert outcome(client.get(f"/api/tenants/{system.tenant.pk}/members/")) == (
         403,
         "workspace_admin_required",
     )
+
+
+def test_a_visit_cannot_close_as_joined() -> None:
+    tenant = Tenant.objects.create(name="Customer workspace")
+    _, visit = operator_in_visit(tenant)
+    with (
+        pytest.raises(IntegrityError, match="supportvisit_closing_reason_chk"),
+        transaction.atomic(),
+    ):
+        SupportVisit.objects.filter(pk=visit.pk).update(
+            closing="joined", closed_at=visit.started_at
+        )
+    visit.refresh_from_db()
+    assert visit.closing is None
 
 
 def test_leave_is_an_account_post() -> None:

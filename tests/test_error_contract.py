@@ -592,6 +592,12 @@ CASES: dict[str, Case] = {
         "Bu hesap zaten çal\u0131şma alan\u0131n\u0131n üyesi.",
         domain("DomainError", "invitation_member_exists"),
     ),
+    "platform_account_cannot_join": Case(
+        400,
+        "Platform administrator accounts cannot join a workspace.",
+        "Platform yöneticisi hesaplar\u0131 bir çal\u0131şma alan\u0131na kat\u0131lamaz.",
+        domain("DomainError", "platform_account_cannot_join"),
+    ),
     "workspace_admin_not_removable": Case(
         400,
         "The workspace administrator cannot be removed.",

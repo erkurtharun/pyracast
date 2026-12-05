@@ -214,6 +214,49 @@ async function openWithInvitation(page: Page) {
     expect(await pendingInvitation(page)).toBe("invite-secret");
 }
 
+for (const platform of [false, true]) {
+    test(`a ${platform ? "platform" : "customer"} account sees its available invitation actions`, async ({
+        page,
+    }) => {
+        const flags = { is_platform_account: platform };
+        const account = await mockApi(page, {
+            account: {
+                current: {
+                    ...firstAccount,
+                    user: { ...firstAccount.user, ...flags },
+                },
+            },
+        });
+        await serveSession(page, account);
+        await page.goto("/app/invitation/#token=invite-secret");
+        await expect(
+            page.getByText("You are invited to join Sunfield Energy.", {
+                exact: true,
+            }),
+        ).toBeVisible();
+        const accept = page.getByRole("button", {
+            name: "Accept invitation",
+            exact: true,
+        });
+        await expect(accept).toHaveCount(platform ? 0 : 1);
+        await expect(
+            page.getByText(
+                "Platform administrator accounts cannot join a workspace.",
+                { exact: true },
+            ),
+        ).toHaveCount(platform ? 1 : 0);
+        await expect(
+            page.getByRole("button", {
+                name: "Use another account",
+                exact: true,
+            }),
+        ).toBeVisible();
+        await expect(
+            page.getByRole("button", { name: "Cancel", exact: true }),
+        ).toBeVisible();
+    });
+}
+
 async function signInLandsOnWorkspaces(page: Page) {
     await page.goto("/app/");
     await page
