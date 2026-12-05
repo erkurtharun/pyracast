@@ -18,6 +18,7 @@ import {
     tagObserver,
     trackReads,
 } from "./support/session";
+import type { Route } from "@playwright/test";
 import { expect, test, type Page } from "./support/test";
 import {
     accountWith,
@@ -613,6 +614,216 @@ test("a retry pending after a busy answer is not sent once an ended answer arriv
     await readsApplied(page, portfolioPath);
     expect(portfolioReads).toBe(2);
     expect(session.requests.slice(sent)).toEqual([]);
+});
+
+const leavePath = "/api/session/support/end/";
+
+function answerBusy(route: Route) {
+    return route.fulfill({
+        status: 429,
+        json: errorBody("session_busy", "Busy.", { retry_after: 2 }),
+    });
+}
+
+test("a retry pending after a busy answer is not sent after Leave before the console loads", async ({
+    page,
+}) => {
+    const session = await visitPage(page);
+    await trackReads(page, portfolioPath);
+    const queries = portfolioQueries(page);
+    await page.route(`**${portfolioPath}`, async (route) => {
+        await pauseClock(page);
+        await answerBusy(route);
+    });
+    await page.route(`**${leavePath}`, (route) =>
+        route.fulfill({ status: 204 }),
+    );
+    // A console load answered without content leaves the visit document running; the page clock
+    // cannot be advanced while a navigation is still pending.
+    await page.route(`**${consoleWorkspace}`, (route) =>
+        route.fulfill({ status: 204 }),
+    );
+    const busy = page.waitForResponse(`**${portfolioPath}`);
+    await page.goto(workspace);
+    await busy;
+    await readsApplied(page, portfolioPath);
+    const left = page.waitForResponse(`**${leavePath}`);
+    const held = page.waitForResponse(`**${consoleWorkspace}`);
+    await page.getByRole("button", { name: "Leave" }).click();
+    expect((await left).status()).toBe(204);
+    await held;
+    await page.clock.fastForward(2_000);
+    await readsApplied(page, portfolioPath);
+    await expect(page).toHaveURL(workspace);
+    expect(queries).toEqual([""]);
+    expect(session.requests.map(({ path }) => path)).toEqual([
+        portfolioPath,
+        leavePath,
+    ]);
+});
+
+test("after a failed Leave the visit shows no figure, sends no workspace request and can still be left", async ({
+    page,
+}) => {
+    const session = await visitPage(page);
+    await trackReads(page, portfolioPath);
+    await trackReads(page, "/api/session/");
+    const queries = portfolioQueries(page);
+    let portfolioReads = 0;
+    await page.route(`**${portfolioPath}`, (route) => {
+        portfolioReads += 1;
+        if (portfolioReads > 1) return answerBusy(route);
+        return route.fulfill({
+            json: paged([
+                {
+                    ...region,
+                    name: plantName,
+                    plant: { ...plant, name: plantName },
+                    reminder: null,
+                },
+            ]),
+        });
+    });
+    let leaves = 0;
+    await page.route(`**${leavePath}`, (route) => {
+        leaves += 1;
+        return route.fulfill(
+            leaves === 1
+                ? {
+                      status: 403,
+                      json: errorBody(
+                          "permission_denied",
+                          "Permission denied.",
+                      ),
+                  }
+                : { status: 204 },
+        );
+    });
+    await page.goto(workspace);
+    await expect(
+        page.getByText(plantName, { exact: true }).first(),
+    ).toBeVisible();
+    await pauseClock(page);
+    const busy = page.waitForResponse(
+        (response) =>
+            new URL(response.url()).pathname === portfolioPath &&
+            response.status() === 429,
+    );
+    await page.clock.fastForward(cadence.live);
+    await busy;
+    await readsApplied(page, portfolioPath);
+    const leave = page.getByRole("button", { name: "Leave" });
+    await leave.click();
+    await expect(page.getByText("Permission denied.")).toBeVisible();
+    await page.clock.fastForward(2_000);
+    await readsApplied(page, portfolioPath);
+    await focusWindow(page);
+    await readsApplied(page, "/api/session/");
+    await expect(
+        page.getByRole("region", { name: enWorkspace.Support.label }),
+    ).toBeVisible();
+    await expect(leave).toBeEnabled();
+    await expect(page.getByText("Permission denied.")).toBeVisible();
+    await expect(page.getByText(plantName, { exact: true })).toHaveCount(0);
+    expect(queries).toEqual(["", ""]);
+    await leave.click();
+    await expect(page).toHaveURL(consoleWorkspace);
+    expect(session.requests.map(({ path }) => path)).toEqual([
+        portfolioPath,
+        portfolioPath,
+        leavePath,
+        leavePath,
+    ]);
+});
+
+// Counts the answers of workspace requests the query cache holds. The page exposes the query client
+// only through React's fibers, which the session screens also have while the visit's are unmounted.
+function tenantAnswersCached() {
+    type Query = { queryKey: readonly unknown[]; state: { data: unknown } };
+    type Fiber = {
+        memoizedProps?: {
+            client?: { getQueryCache?: () => { getAll: () => Query[] } };
+        };
+        return: Fiber | null;
+    };
+    for (const element of document.body.querySelectorAll("*")) {
+        const key = Object.keys(element).find((name) =>
+            name.startsWith("__reactFiber$"),
+        );
+        let fiber = (key ? Reflect.get(element, key) : null) as Fiber | null;
+        while (fiber && !fiber.memoizedProps?.client?.getQueryCache)
+            fiber = fiber.return;
+        const cache = fiber?.memoizedProps?.client?.getQueryCache?.();
+        if (cache)
+            return cache
+                .getAll()
+                .filter(
+                    ({ queryKey, state }) =>
+                        state.data !== undefined &&
+                        queryKey.some(
+                            (part) =>
+                                typeof part === "string" &&
+                                part.startsWith("/api/tenants/"),
+                        ),
+                ).length;
+    }
+    return undefined;
+}
+
+test("the deadline clears the cached workspace answers while the screens are hidden", async ({
+    page,
+}) => {
+    // A visit shorter than the confirming read's 95 s fetch timeout keeps that read held.
+    await visitPage(page, "en", 1);
+    await page.goto(workspace);
+    await expect(
+        page.getByText(plantName, { exact: true }).first(),
+    ).toBeVisible();
+    await hideScreens(page);
+    expect(await page.evaluate(tenantAnswersCached)).toBeGreaterThan(0);
+    await page.clock.fastForward(61_000);
+    await expect.poll(() => page.evaluate(tenantAnswersCached)).toBe(0);
+});
+
+test("an ended answer clears the cached workspace answers while the screens are hidden", async ({
+    page,
+}) => {
+    await visitPage(page);
+    await trackReads(page, portfolioPath);
+    let hold = false;
+    let arrive = () => {};
+    const arrived = new Promise<void>((resolve) => {
+        arrive = resolve;
+    });
+    let release = () => {};
+    const released = new Promise<void>((resolve) => {
+        release = resolve;
+    });
+    await page.route(`**${portfolioPath}`, async (route) => {
+        if (!hold) return route.fallback();
+        arrive();
+        await released;
+        return route.fulfill({
+            status: 403,
+            json: errorBody("support_ended", "Support visit ended."),
+        });
+    });
+    await page.goto(workspace);
+    await expect(
+        page.getByText(plantName, { exact: true }).first(),
+    ).toBeVisible();
+    await readsApplied(page, portfolioPath);
+    await pauseClock(page);
+    hold = true;
+    await page.clock.fastForward(cadence.live);
+    await arrived;
+    await hideScreens(page);
+    expect(await page.evaluate(tenantAnswersCached)).toBeGreaterThan(0);
+    const ended = page.waitForResponse(`**${portfolioPath}`);
+    release();
+    await ended;
+    await readsApplied(page, portfolioPath);
+    await expect.poll(() => page.evaluate(tenantAnswersCached)).toBe(0);
 });
 
 test("a visit keeps no workspace data on the device and belongs to its own tab", async ({
