@@ -17,6 +17,7 @@ from pyracast.metering.models import (
     OfficialScheduleSource,
     ScheduleDiscoveryJob,
 )
+from pyracast.metering.official_schedule_discovery import official_schedule_discovery_status
 from pyracast.metering.official_schedule_precedence import (
     preferred_schedule_days,
     preferred_schedule_mappings,
@@ -112,6 +113,31 @@ class ScheduleCollectionFacts:
     coverage: ScheduleCoverage | None
     missed: tuple[MissedScheduleDay, ...]
     review_needed: bool
+
+
+@dataclass(frozen=True, slots=True)
+class ScheduleSteps:
+    review: bool
+    basis: bool
+    missed: int
+
+
+def needs_mapping_review(
+    collection: OfficialScheduleCollection, facts: ScheduleCollectionFacts
+) -> bool:
+    return collection.status in ("review", "stopped") or facts.review_needed
+
+
+def schedule_steps(plant: Plant, now: datetime) -> ScheduleSteps:
+    today = now.astimezone(TIMEZONE).date()
+    discovery = official_schedule_discovery_status(plant.pk, now=now)
+    collection = schedule_collection(plant, today, discovery)
+    facts = schedule_collection_facts(plant, today)
+    return ScheduleSteps(
+        needs_mapping_review(collection, facts),
+        bool(unconfirmed_plan_days(plant)),
+        len(facts.missed),
+    )
 
 
 def schedule_collection(

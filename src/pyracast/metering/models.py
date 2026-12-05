@@ -207,6 +207,7 @@ class OfficialScheduleJob(models.Model):
     status = models.CharField(max_length=20, choices=EpiasJobStatus, default=EpiasJobStatus.PENDING)
     last_error = models.CharField(max_length=40, choices=EpiasJobError, blank=True, default="")
     attempts = models.PositiveSmallIntegerField(default=0)
+    automatic_returns = models.PositiveSmallIntegerField(default=0)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:

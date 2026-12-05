@@ -278,8 +278,7 @@ def dispatch_official_schedule_discovery(actor: Actor[[int], None], *, now: date
 def official_schedule_discovery_status(
     plant_id: int, *, now: datetime
 ) -> ScheduleDiscoveryJob | None:
-    if _current_mappings(now).filter(plant_id=plant_id, connection_revision__isnull=True).exists():
-        return None
+    manual = _current_mappings(now).filter(plant_id=plant_id, connection_revision__isnull=True)
     return ScheduleDiscoveryJob.objects.filter(
-        connection_revision__in=_revisions().filter(connection__plant_id=plant_id)
+        ~Exists(manual), connection_revision__in=_revisions().filter(connection__plant_id=plant_id)
     ).first()
