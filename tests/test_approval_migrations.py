@@ -128,7 +128,7 @@ def test_upgrade_keeps_the_live_approval_slot_and_each_historical_location(
             "revision": 1,
             "altitude_m": 1000,
             "history_from": NOW.date(),
-            "recorded_at": NOW,
+            "recorded_at": NOW + timedelta(seconds=1),
             "actor_id": system.admin.pk,
             "reason": "Record history",
             "facts": [{"first_day": NOW.date().isoformat(), "dc_mw": 13, "export_limit_mw": 13}],

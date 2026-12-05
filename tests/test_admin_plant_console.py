@@ -36,7 +36,7 @@ from pyracast.regions.models import (
 )
 from pyracast.regions.operations import request_location_change
 from tests.support.api import verified_admin
-from tests.support.concurrency import behind_open_transaction
+from tests.support.concurrency import behind_open_transaction, committed_elsewhere
 from tests.support.domain import NOW, FakeAdapter, System, make_system, plant_today
 from tests.support.ob4 import SiteFree, site_free_approval
 from tests.support.ob4 import site_free as site_free
@@ -503,6 +503,26 @@ def test_adding_a_plant_waits_for_a_demotion_and_is_refused() -> None:
     assert response.status_code == 403, response.content
     assert not Region.objects.filter(tenant=tenant).exists()
     assert not Plant.objects.filter(region__tenant=tenant).exists()
+
+
+def test_adding_a_plant_to_a_workspace_removed_meanwhile_answers_not_found(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pyracast.platform_admin import plants
+
+    tenant = Tenant.objects.create(name="Console customer")
+    client, _ = verified_admin()
+    submit = plants.submit_site
+
+    def removed_first(*args: Any, **kwargs: Any) -> Region:
+        committed_elsewhere(lambda: Tenant.objects.filter(pk=tenant.pk).delete())
+        return submit(*args, **kwargs)
+
+    monkeypatch.setattr(plants, "submit_site", removed_first)
+    response = client.post(f"/admin/workspaces/{tenant.pk}/plants/new/", site_values())
+
+    assert response.status_code == 404, response.content
+    assert not Region.objects.exists()
 
 
 @pytest.mark.parametrize(

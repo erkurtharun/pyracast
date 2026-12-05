@@ -183,11 +183,14 @@ def table_columns(table: str) -> tuple[str, ...]:
     [
         "forecast details recorded before the first approved location",
         "forecast details recorded after a location move, before the plant was approved there",
+        "forecast details recorded at the same instant as a location change",
         "region point is outside the forecast area",
         "pending request point is outside the forecast area",
     ],
 )
-def test_declaration_upgrade_refuses_locations_it_cannot_verify(leaf: None, rule: str) -> None:
+def test_declaration_upgrade_refuses_locations_it_cannot_verify(
+    leaf: None, monkeypatch: pytest.MonkeyPatch, rule: str
+) -> None:
     apps = migrate_schema(PREVIOUS)
     system = legacy_system(apps)
     region = system.region
@@ -205,6 +208,16 @@ def test_declaration_upgrade_refuses_locations_it_cannot_verify(leaf: None, rule
             region.revision += 1
             region.save(update_fields=("latitude", "longitude", "revision"))
             recorded_at = configuration.created_at + timedelta(hours=2)
+        if "same instant" in rule:
+            recorded_at = configuration.created_at + timedelta(hours=1)
+            moved_point = 39.9334, 32.8597
+            approved_move(apps, system, moved_point, recorded_at)
+            region.latitude, region.longitude = moved_point
+            region.revision += 1
+            region.save(update_fields=("latitude", "longitude", "revision"))
+            with monkeypatch.context() as clock:
+                clock.setattr(timezone, "now", lambda: recorded_at)
+                configured(apps, system, plant, 2, "tracking")
         row = historical_create(
             apps,
             PlantMethodFacts,
