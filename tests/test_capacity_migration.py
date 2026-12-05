@@ -362,9 +362,18 @@ def test_upgrade_keeps_the_dated_list_and_reports_a_configuration_that_differs(
         reset_to_leaf()
 
 
-@pytest.mark.parametrize("violation", ["no facts", "no limit", "equal rows", "pending pair"])
+@pytest.mark.parametrize(
+    ("violation", "rule"),
+    [
+        ("no facts", "a configuration requires recorded facts"),
+        ("no limit", "a submission requires both capacity values"),
+        ("equal rows", "latest dated capacity list is invalid"),
+        ("pending pair", "a submission awaiting approval declares other capacity values"),
+        ("first approval pair", "a submission awaiting approval declares other capacity values"),
+    ],
+)
 def test_upgrade_refuses_inconsistent_plant_data_without_changing_schema(
-    monkeypatch: pytest.MonkeyPatch, violation: str
+    monkeypatch: pytest.MonkeyPatch, violation: str, rule: str
 ) -> None:
     apps = migrate_schema(PREVIOUS)
     try:
@@ -384,11 +393,9 @@ def test_upgrade_refuses_inconsistent_plant_data_without_changing_schema(
             facts_revision(apps, system, plant.pk, 1, [first, SECOND])
         if violation == "no limit":
             plant_id = declare_pending(apps, system, export=None)
-        if violation == "different pair":
-            historical(apps, "plants", "PlantConfiguration").filter(
-                pk=plant.current_configuration_id
-            ).update(export_limit_mw=98)
-        rule = ""
+        if violation == "first approval pair":
+            plant_id = declare_pending(apps, system, export=40)
+            facts_revision(apps, system, plant_id, 1, [EARLIER])
         if violation == "pending pair":
             historical(apps, "plants", "PlantSubmission").create(
                 plant_id=plant_id,
@@ -397,9 +404,9 @@ def test_upgrade_refuses_inconsistent_plant_data_without_changing_schema(
                 dc_capacity_mw=131,
                 export_limit_mw=100,
             )
-            rule = ".*a submission awaiting approval declares other capacity values"
-        with pytest.raises(RuntimeError, match=rf"(?is)plant\s+{plant_id}\b{rule}"):
+        with pytest.raises(RuntimeError) as refusal:
             migrate(CAPACITY)
+        assert str(refusal.value) == f"Capacity cutover refused:\nPlant {plant_id}: {rule}"
         with connection.cursor() as cursor:
             assert "plants_plantcapacity" not in connection.introspection.table_names(cursor)
             assert {
