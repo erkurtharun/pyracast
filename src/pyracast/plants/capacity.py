@@ -136,6 +136,14 @@ def check_rows(rows: Sequence[Row], today: date, changed_entry: int | None = Non
             raise DomainError(ErrorCode.INVALID_REQUEST, message, field="export_limit_mw")
 
 
+def valid_rows(rows: Sequence[Row], today: date, changed_entry: int) -> bool:
+    try:
+        check_rows(rows, today, changed_entry)
+    except DomainError:
+        return False
+    return True
+
+
 def neighbours(rows: Sequence[Row], entry: int) -> tuple[Row | None, Row | None]:
     """The rows on either side of an entry in a list ordered by first day."""
     index = next(index for index, row in enumerate(rows) if row.entry == entry)
@@ -195,10 +203,11 @@ def apply(
             if before and after and before.values == after.values:
                 result.remove(after)
         else:
-            # A row moved away joins the rows it stood between; when only another writer's change
-            # made that join equal, only a reload can resolve it.
-            if joins_equal_rows(before, after, operation.row) and not joins_equal_rows(
-                *shown, operation.row
+            # A row moved away joins the rows it stood between; when the move was valid on the
+            # revision its sender saw, only another writer made that join and only a reload
+            # resolves it.
+            if joins_equal_rows(before, after, operation.row) and valid_rows(
+                [*(row for row in base if row.entry != entry), operation.row], today, entry
             ):
                 raise CapacityConflictError(plant)
             result.append(operation.row)

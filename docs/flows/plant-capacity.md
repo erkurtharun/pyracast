@@ -82,7 +82,7 @@ sequenceDiagram
 | Invalid input, unknown revision or entry, nonpositive or nonfinite capacity | `400 invalid_request` |
 | Duplicate day, equal neighboring values, or no row in force today after the change | `400 invalid_request`. A duplicate day identifies the existing entry. |
 | Suspended plant | `400 plant_edit_blocked` |
-| Another save changed or deleted the targeted row; for a delete, changed, deleted or added a row directly before or after it; for a correction that moves its row away, made the two rows it stood between equal when they were not on the confirmed list (a move that already joined equal rows there keeps its field error) | `409 capacity_entry_changed` with the current plant as `current` (the shared plant conflict shape), unless the requested result already holds |
+| Another save changed or deleted the targeted row; for a delete, changed, deleted or added a row directly before or after it; for a correction that moves its row away, made the two rows it stood between equal while the move was valid on the confirmed list (a move already invalid there keeps its field error) | `409 capacity_entry_changed` with the current plant as `current` (the shared plant conflict shape), unless the requested result already holds |
 | Database lock timeout, deadlock or canceled query | `503 busy`, `503 database_conflict` or `503 request_timeout`, respectively |
 | Console capacity form invalid, capacity fields submitted after approval, or details form stale | HTTP 400 form page. The latter two use form error codes `invalid_request` and `conflict`, respectively. |
 | Capacity changed since the console approval page opened | HTTP 400 review page with the `conflict` refusal message. |
