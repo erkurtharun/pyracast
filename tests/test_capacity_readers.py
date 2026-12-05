@@ -45,7 +45,7 @@ from pyracast.solar import daylight_window
 from tests.support.api import verified_admin
 from tests.support.errors import raises_code
 from tests.support.invariants import stored_again
-from tests.support.method_issues import capacity_of
+from tests.support.method_issues import capacity_of, enrol_capacity
 from tests.support.plant_capacity import (
     EARLIEST,
     FIRST,
@@ -392,6 +392,22 @@ def test_a_run_without_a_capacity_pin_is_superseded_at_claim(capacity_site: Capa
     site = capacity_site
     run = request_run(site.system, site.plant)
     type(run).objects.filter(pk=run.pk).update(capacity_id=None)
+    run_calibration(run.pk, MORNING)
+    run.refresh_from_db()
+    assert run.status == "superseded"
+    completion = PlantEvent.objects.get(plant=site.plant, action="calibration_completed")
+    assert completion.details["reason"] == "capacity_changed"
+
+
+def test_a_run_pinned_to_an_earlier_list_is_superseded_at_claim(
+    capacity_site: CapacitySite,
+) -> None:
+    site = capacity_site
+    run = request_run(site.system, site.plant)
+    rows = capacity_rows(capacity_of(site.plant))
+    enrol_capacity(
+        site.plant, site.system.admin, MORNING, (rows[0], replace(rows[1], dc_capacity_mw=131))
+    )
     run_calibration(run.pk, MORNING)
     run.refresh_from_db()
     assert run.status == "superseded"
