@@ -312,7 +312,9 @@ for (const trigger of [
         await expect(
             page.getByText("Support visit ended.", { exact: true }),
         ).toBeVisible();
-        const back = page.getByRole("link", { name: enShell.Support.console });
+        const back = page.getByRole("link", {
+            name: enWorkspace.Support.console,
+        });
         await expect(back).toHaveAttribute("href", consoleWorkspace);
         const bounds = await back.boundingBox();
         expect(bounds?.height).toBeGreaterThanOrEqual(44);
