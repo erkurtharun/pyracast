@@ -12,6 +12,7 @@ from pyracast.plants.compared_hours import (
     compared_hours,
     energy_difference,
     hourly_forecast_values,
+    known_energy_difference,
     rounded_mean,
     rounded_mwh,
 )
@@ -201,6 +202,14 @@ class _PlanHour:
         }
 
 
+@dataclass(frozen=True, slots=True)
+class _MatchedHour:
+    planned: float
+    forecast: float
+    actual: float
+    provisional: bool
+
+
 def _forecast_by_interval(issue: MethodIssue | None) -> dict[tuple[datetime, datetime], float]:
     if issue is None:
         return {}
@@ -246,7 +255,7 @@ def _day_report(
     plan: _Plan,
     issue: MethodIssue | None,
     hours: tuple[PlanComparisonHour, ...],
-    matched: list[PlanComparisonHour],
+    matched: Sequence[_MatchedHour],
     production: NativeProductionDay,
     timezone: str,
     *,
@@ -287,18 +296,14 @@ def _day_report(
     }
 
 
-def _errors(hours: Iterable[PlanComparisonHour]) -> _PlanErrors:
-    plan_errors: list[float] = []
-    forecast_errors: list[float] = []
-    for hour in hours:
-        planned = energy_difference(hour["planned_energy_mwh"], hour["actual_energy_mwh"])
-        forecast = energy_difference(hour["forecast_energy_mwh"], hour["actual_energy_mwh"])
-        if planned is not None and forecast is not None:
-            plan_errors.append(abs(planned))
-            forecast_errors.append(abs(forecast))
+def _errors(hours: Sequence[_MatchedHour]) -> _PlanErrors:
     return {
-        "plan_hourly_mae_mwh": rounded_mean(plan_errors),
-        "forecast_hourly_mae_mwh": rounded_mean(forecast_errors),
+        "plan_hourly_mae_mwh": rounded_mean(
+            [abs(known_energy_difference(hour.planned, hour.actual)) for hour in hours]
+        ),
+        "forecast_hourly_mae_mwh": rounded_mean(
+            [abs(known_energy_difference(hour.forecast, hour.actual)) for hour in hours]
+        ),
     }
 
 
@@ -486,7 +491,7 @@ def plan_comparison(
     issues = comparison_issues_by_id(plant.pk, set(selected_ids.values()))
     production_by_day = {day.date: day for day in production.days}
     reports = {}
-    all_matched: list[PlanComparisonHour] = []
+    all_matched: list[_MatchedHour] = []
     scenario_hours: list[PlanScenarioHour] = []
     provisional_hours = 0
     priced_basis = True
@@ -505,11 +510,13 @@ def plan_comparison(
             hour.report(priced_basis=plan.supports_cost and include_costs) for hour in hours
         )
         matched = [
-            hour
+            _MatchedHour(
+                hour["planned_energy_mwh"], forecast, actual, hour["provisional_production"]
+            )
             for hour in reported_hours
             if plan.basis_matches
-            and hour["actual_energy_mwh"] is not None
-            and hour["forecast_energy_mwh"] is not None
+            and (actual := hour["actual_energy_mwh"]) is not None
+            and (forecast := hour["forecast_energy_mwh"]) is not None
         ]
         all_matched.extend(matched)
         if matched:
@@ -518,7 +525,7 @@ def plan_comparison(
             scenario_hours.extend(
                 match for hour in hours if (match := hour.scenario_hour()) is not None
             )
-        provisional_hours += sum(hour["provisional_production"] for hour in matched)
+        provisional_hours += sum(hour.provisional for hour in matched)
         assumed = verified.get(issue_id, False) if issue_id is not None else None
         reports[day.date] = _day_report(
             plan,

@@ -50,6 +50,10 @@ def rounded_mwh(value: float | Decimal | None) -> float | None:
 def energy_difference(value: float | None, actual: float | None) -> float | None:
     if value is None or actual is None:
         return None
+    return known_energy_difference(value, actual)
+
+
+def known_energy_difference(value: float, actual: float) -> float:
     return float(Decimal(repr(value)) - Decimal(repr(actual)))
 
 
