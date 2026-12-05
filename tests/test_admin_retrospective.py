@@ -862,8 +862,8 @@ def test_the_plant_links_to_past_calculations_when_days_or_results_exist(
     html = client.get(url).content.decode()
     assert ("Generation estimates for past days</a>" in html) == (availability != "neither")
     if availability != "neither":
-        assert html.index("Historical Solcast data") < html.index(
-            "Generation estimates for past days</a>"
+        assert html.index("Generation estimates for past days</a>") < html.index(
+            "Historical Solcast data"
         )
 
 

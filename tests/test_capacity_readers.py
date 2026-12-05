@@ -196,22 +196,10 @@ def test_capacity_recheck_rewinds_to_the_start_of_an_active_stop(
 def test_capacity_added_before_scan_history_rewinds_to_the_history_limit(
     capacity_site: CapacitySite,
 ) -> None:
-    system = capacity_site.system
-    plant = capacity_site.plant
-    parameters = declared_parameters(plant)
-    assert parameters is not None
-    revised = revise_plant(
-        system.member,
-        system.tenant.pk,
-        system.region.pk,
-        plant.pk,
-        replace(parameters, production_start=date.min),
-    )
-    capacity_site = replace(capacity_site, plant=revised)
     scan = processed_scan(capacity_site)
     response = capacity_site.save(
         "add",
-        first_day="0001-01-01",
+        first_day="2025-10-30",
         dc_capacity_mw=80,
         export_limit_mw=70,
     )

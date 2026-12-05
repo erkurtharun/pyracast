@@ -20,7 +20,7 @@ from pyracast.plants.parameters import PlantParameters
 from pyracast.plants.transfer import transfer_model
 from pyracast.regions.models import Region
 from tests.support.concurrency import row_locked_elsewhere, short_lock_timeout
-from tests.support.domain import NOW, System, declared_start, plant_today
+from tests.support.domain import NOW, System, declared_start
 from tests.support.incident_calibration import incident
 from tests.support.plant_operations import make_plant, publish_snapshot, ready_run, snapshot_for
 from tests.support.trash_operations import sibling_plant
@@ -61,7 +61,7 @@ def test_outage_keeps_zero_power_after_rename_and_tilt_edit(
     edited = revise_plant(
         *scope,
         PlantParameters(
-            production_start=plant_today(),
+            production_start=declared_start(plant),
             name="Renamed",
             inverter_capacity_mw=130,
             mounting_type="fixed",
@@ -157,7 +157,7 @@ def test_reopening_a_resolved_outage_declares_and_validates_the_current_configur
     rebuilt = revise_plant(
         *scope,
         PlantParameters(
-            production_start=plant_today(),
+            production_start=declared_start(plant),
             mounting_type="fixed",
             name="Plant",
             inverter_capacity_mw=80,

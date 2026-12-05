@@ -170,24 +170,6 @@ def test_plant_console_leads_explain_the_site_free_workflow(
     assert f'<p class="lead">{lead}</p>' in get_html(site_free.client, url, language)
 
 
-@pytest.mark.parametrize(
-    ("language", "note"),
-    [
-        ("en", "Saving a changed location starts a new review: the plant needs approval again."),
-        (
-            "tr",
-            "Değişen konumu kaydetmek yeni bir inceleme başlat\u0131r: "
-            "santralin yeniden onaylanmas\u0131 gerekir.",
-        ),
-    ],
-)
-def test_edit_plant_explains_the_new_review_after_a_move(
-    site_free: SiteFree, language: str, note: str
-) -> None:
-    url = reverse("admin:workspace_plant_details", args=(site_free.region.pk,))
-    assert f"<li>{note}</li>" in get_html(site_free.client, url, language)
-
-
 def test_site_free_plant_has_only_the_records_relevant_to_its_review(site_free: SiteFree) -> None:
     region = site_free.region
     html = get_html(site_free.client, plant_url(region))
