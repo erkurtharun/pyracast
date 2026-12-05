@@ -105,6 +105,9 @@ def test_a_visit_sees_administrator_comparison_costs_and_a_viewer_does_not(
         comparison = body["days"][0]["plan_comparison"]
         assert "source_version" not in comparison
         assert "dispatch-sheet-1" not in str(body)
+        assert {"forecast_hourly_error_sum_mwh", "plan_hourly_error_sum_mwh"} <= body[
+            "plan_comparison"
+        ].keys()
     hours = administrator["days"][0]["plan_comparison"]["hours"]
     assert [hour["actual_energy_mwh"] for hour in hours] == [8, 0, None]
     financial = administrator["plan_comparison"]["financial_scenario"]
