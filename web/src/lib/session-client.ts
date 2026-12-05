@@ -28,6 +28,8 @@ type Retirement = "signedOutHere" | "otherOwner";
 type SessionState = {
     session?: Session;
     supportVisit?: SupportVisit;
+    // Final for the document: a visit it once showed as ended never shows again.
+    supportEnded: boolean;
     ended: boolean;
     changed: boolean;
     retired?: Retirement;
@@ -63,6 +65,7 @@ export type SavedStore = typeof import("./saved/store");
 type Handoff = "handed" | "superseded" | "unhanded";
 
 let state: SessionState = {
+    supportEnded: false,
     ended: false,
     changed: false,
     signOut: { status: "idle" },
@@ -109,6 +112,11 @@ function notify() {
 
 export function useSessionState() {
     return useSyncExternalStore(subscribeSession, sessionState, sessionState);
+}
+
+export function endSupportVisit() {
+    state = { ...state, supportEnded: true };
+    notify();
 }
 
 export function useSessionUnconfirmed() {
@@ -623,6 +631,10 @@ function applySession(session: Session, sentAt?: number) {
         state = {
             ...state,
             session,
+            supportEnded:
+                state.supportEnded ||
+                (state.supportVisit !== undefined &&
+                    session.support?.visit_id !== state.supportVisit.visit_id),
             retired:
                 state.retired ??
                 (owner === documentOwner ? undefined : "otherOwner"),

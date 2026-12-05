@@ -10,12 +10,16 @@ import { onSupportEnd, send } from "@/lib/api/lane";
 import { deviceZone } from "@/lib/format/time";
 import { useFormat } from "@/lib/format/use-format";
 import { plantAddress, routes, screenOf } from "@/lib/routes";
-import type { SupportVisit } from "@/lib/session-client";
+import {
+    endSupportVisit,
+    useSessionState,
+    type SupportVisit,
+} from "@/lib/session-client";
 import { Notice } from "@/ui/ui";
 import { Replace } from "./redirect";
 
 type Phase =
-    | { status: "looking" | "leaving" | "ended" | "hidden" }
+    | { status: "looking" | "leaving" | "hidden" }
     | { status: "leaveFailed"; message: string };
 
 function visitRedirect(tenant: number, path: string, search: URLSearchParams) {
@@ -45,11 +49,9 @@ function visitRedirect(tenant: number, path: string, search: URLSearchParams) {
 
 export function SupportWorkspace({
     visit,
-    current,
     children,
 }: {
     visit: SupportVisit;
-    current: number | undefined;
     children: ReactNode;
 }) {
     const t = useTranslations("Support");
@@ -61,28 +63,26 @@ export function SupportWorkspace({
     const path = usePathname();
     const search = useSearchParams();
     const consoleUrl = `/admin/workspaces/${visit.tenant_id}/`;
-    const replaced = current !== visit.visit_id;
-    const ended = replaced || phase.status === "ended";
+    const ended = useSessionState().supportEnded;
     const hidden = phase.status === "hidden";
     const redirect = visitRedirect(visit.tenant_id, path, search);
     const endsAt = Date.parse(visit.ends_at);
 
     useEffect(() => {
-        if (!replaced) return;
+        if (!ended) return;
         client.clear();
-    }, [client, replaced]);
+    }, [client, ended]);
 
     useEffect(() => {
-        function end() {
-            setPhase({ status: "ended" });
-            client.clear();
-        }
         function hide() {
             flushSync(() => setPhase({ status: "hidden" }));
             client.clear();
         }
-        const unsubscribe = onSupportEnd(end);
-        const timer = window.setTimeout(end, Math.max(0, endsAt - Date.now()));
+        const unsubscribe = onSupportEnd(endSupportVisit);
+        const timer = window.setTimeout(
+            endSupportVisit,
+            Math.max(0, endsAt - Date.now()),
+        );
         window.addEventListener("pagehide", hide);
         return () => {
             unsubscribe();

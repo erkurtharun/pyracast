@@ -104,10 +104,7 @@ export function WorkspaceShell({
                     }}
                 >
                     <Suspense>
-                        <SupportWorkspace
-                            visit={supportVisit}
-                            current={session.support?.visit_id}
-                        >
+                        <SupportWorkspace visit={supportVisit}>
                             {children}
                         </SupportWorkspace>
                     </Suspense>
