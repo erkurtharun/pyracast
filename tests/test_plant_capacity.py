@@ -453,6 +453,32 @@ def test_a_correction_moved_away_from_rows_shown_with_equal_values_stays_a_field
     }
 
 
+@pytest.mark.parametrize(
+    ("entry", "first_day"),
+    [(1, "2026-01-11"), (3, "2026-07-01")],
+    ids=["row-before", "row-after"],
+)
+def test_a_correction_joining_rows_shown_equal_stays_a_field_error_after_a_neighbours_day_moved(
+    monkeypatch: pytest.MonkeyPatch, entry: int, first_day: str
+) -> None:
+    rows = [JANUARY, MARCH, JANUARY | {"first_day": JUNE["first_day"]}]
+    site = make_capacity_site(monkeypatch, rows)
+    moved = post_capacity(
+        other_writer(site),
+        site,
+        "correct",
+        entry=entry,
+        **(rows[entry - 1] | {"first_day": first_day}),
+    )
+    assert moved.status_code == 200, moved.content
+    response = site.save("correct", entry=2, **(MARCH | {"first_day": JULY}))
+    assert response.status_code == 400, response.content
+    assert response.json()["fields"] == {
+        "export_limit_mw": "The values are the same as the period before. Change a value."
+    }
+    assert PlantEvent.objects.filter(plant=site.plant, action="capacity_changed").count() == 1
+
+
 def test_an_add_beside_a_neighbour_changed_to_its_values_is_refused_not_merged(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
