@@ -37,7 +37,7 @@ from pyracast.regions.operations import configure_binding, correct_location, sub
 from pyracast.regions.review import SETUP_CHANGED
 from tests.support.metering import FixtureClient, connect
 from tests.support.method_email import issue
-from tests.support.method_issues import FACTS, HISTORY_FROM
+from tests.support.method_issues import HISTORY_FROM, enrol_capacity
 from tests.support.notifications import LOCAL_MAIL
 from tests.support.ob4 import (
     APPROVED_AT,
@@ -223,12 +223,12 @@ def test_the_only_send_after_a_reapproval_on_its_day_is_not_an_edition(
     monkeypatch.setattr(timezone, "now", lambda: reapproved_at)
     assert approve_without_site(site_free).status_code == 302
     plant = Plant.objects.get(pk=site_free.plant.pk)
+    enrol_capacity(plant, site_free.operator, reapproved_at)
     facts = PlantMethodFacts.objects.create(
         plant=plant,
         revision=1,
         altitude_m=1000,
         history_from=HISTORY_FROM,
-        facts=FACTS,
         recorded_at=reapproved_at,
         actor=site_free.operator,
         reason="Use the dated capacity declaration",
