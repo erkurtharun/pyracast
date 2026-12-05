@@ -450,6 +450,8 @@ class PlanComparisonOutput(serializers.Serializer[PlanComparisonSummary]):
     forecast_daily_mae_mwh = serializers.FloatField(allow_null=True)
     plan_hourly_mae_mwh = serializers.FloatField(allow_null=True)
     forecast_hourly_mae_mwh = serializers.FloatField(allow_null=True)
+    plan_hourly_error_sum_mwh = serializers.FloatField(allow_null=True)
+    forecast_hourly_error_sum_mwh = serializers.FloatField(allow_null=True)
     financial_scenario = PlanFinancialScenarioOutput(allow_null=True)
 
 

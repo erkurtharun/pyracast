@@ -8921,6 +8921,16 @@
                         "format": "double",
                         "nullable": true
                     },
+                    "plan_hourly_error_sum_mwh": {
+                        "type": "number",
+                        "format": "double",
+                        "nullable": true
+                    },
+                    "forecast_hourly_error_sum_mwh": {
+                        "type": "number",
+                        "format": "double",
+                        "nullable": true
+                    },
                     "financial_scenario": {
                         "allOf": [
                             {
@@ -8938,6 +8948,7 @@
                     "financial_scenario",
                     "forecast_closer_days",
                     "forecast_daily_mae_mwh",
+                    "forecast_hourly_error_sum_mwh",
                     "forecast_hourly_mae_mwh",
                     "historical_assumed_days",
                     "historical_forecast_days",
@@ -8947,6 +8958,7 @@
                     "mode",
                     "plan_closer_days",
                     "plan_daily_mae_mwh",
+                    "plan_hourly_error_sum_mwh",
                     "plan_hourly_mae_mwh",
                     "planned_hours",
                     "provisional_hours",
