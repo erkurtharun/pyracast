@@ -880,7 +880,10 @@ def test_calculation_stages_and_issue_links_are_private_in_forecast_mail(
         assert delivery.today_issue_id == today.pk
     (message,) = mail.outbox
     assert isinstance(message, EmailMultiAlternatives)
-    surfaces = [message.subject, message.body, *(part.content for part in message.alternatives)]
+    ((html, mimetype),) = message.alternatives
+    assert mimetype == "text/html"
+    assert isinstance(html, str)
+    surfaces = [str(message.subject), str(message.body), html]
     surfaces.extend(str(cell) for row in attached_sheet(message).values for cell in row)
     assert all(
         marker not in value

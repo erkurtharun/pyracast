@@ -94,15 +94,16 @@ def sent_message(when: datetime, region_id: int) -> dict[str, Any]:
     assert delivery.prepared_message is not None
     message = mail.outbox[-1]
     assert isinstance(message, EmailMultiAlternatives)
-    assert len(message.alternatives) == 1
-    assert message.alternatives[0].mimetype == "text/html"
+    ((html, mimetype),) = message.alternatives
+    assert mimetype == "text/html"
+    assert isinstance(html, str)
     schedule = delivery.schedule
     link = f"/app/w/{schedule.region.tenant_id}/plants/{schedule.region_id}/"
     return {
         "scheduled_for": when,
         "subject": message.subject,
         "text": message.body.replace(link, "/app/w/1/plants/1/"),
-        "html": message.alternatives[0].content.replace(link, "/app/w/1/plants/1/"),
+        "html": html.replace(link, "/app/w/1/plants/1/"),
         "workbook": list(attached_sheet(message).values),
         "statements": len(queries),
     }

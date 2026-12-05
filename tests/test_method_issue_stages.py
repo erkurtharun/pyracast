@@ -70,7 +70,7 @@ def test_the_morning_stores_every_stage_as_part_of_each_issued_row(morning: Morn
 @pytest.mark.parametrize("status", ["attempts_exhausted", "no_configuration", "too_few_members"])
 def test_a_day_that_cannot_issue_has_no_stage_record(morning: Morning, status: str) -> None:
     morning.now = WINDOW[-1] + TICK if status == "too_few_members" else REFERENCE
-    job = pending_slot(morning.plant)
+    job = pending_slot(morning.plant, REFERENCE)
     if status == "attempts_exhausted":
         job.status = "running"
         job.attempts = 5
@@ -78,9 +78,9 @@ def test_a_day_that_cannot_issue_has_no_stage_record(morning: Morning, status: s
         job.lease_expires_at = REFERENCE
         job.save()
     elif status == "no_configuration":
-        PlantConfiguration.objects.filter(pk=morning.plant.current_configuration_id).update(
-            created_at=REFERENCE + TICK
-        )
+        configuration_id = morning.plant.current_configuration_id
+        assert configuration_id is not None
+        PlantConfiguration.objects.filter(pk=configuration_id).update(created_at=REFERENCE + TICK)
     else:
         from tests.support.method_issues import fake_version
 
@@ -113,7 +113,9 @@ def test_a_failed_issue_cannot_store_a_stage_record(morning: Morning) -> None:
 
 def _issue_and_send(morning: Morning) -> tuple[list[tuple[object, ...]], tuple[str, str, str]]:
     morning.cycle(REFERENCE + TICK)
-    rows = list(morning.rows().values_list("target_date", "status", "steps", "payloads"))
+    rows: list[tuple[object, ...]] = list(
+        morning.rows().values_list("target_date", "status", "steps", "payloads")
+    )
     send = REFERENCE + 20 * MINUTE
     morning.cycle(send)
     delivery = NotificationDelivery.objects.get(
@@ -123,7 +125,8 @@ def _issue_and_send(morning: Morning) -> tuple[list[tuple[object, ...]], tuple[s
     delivery.refresh_from_db()
     assert delivery.status == "sent"
     assert delivery.prepared_message is not None
-    return rows, (mail.outbox[-1].subject, mail.outbox[-1].body, delivery.prepared_message["html"])
+    message = mail.outbox[-1]
+    return rows, (str(message.subject), str(message.body), delivery.prepared_message["html"])
 
 
 def test_an_unrecorded_day_keeps_its_forecast_and_email(

@@ -16,6 +16,7 @@ from pyracast.forecast_method.contract import (
     MethodInput,
     Site,
 )
+from pyracast.forecast_method.levels import fit_levels
 from pyracast.forecast_method.method import open_blend_v2
 from pyracast.forecast_method.open_blend import World, build_world, issue_day
 from tests.support.open_blend import (
@@ -133,7 +134,6 @@ def test_unity_reference_matches_a_blend_with_unity_levels(
     parity: ParityFixture, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     inputs, world, chains, _ = prepared(parity, "full")
-    fit_levels = open_blend.fit_levels
 
     def unity(world: World, power: FloatArray, meter: FloatArray) -> FloatArray:
         levels = fit_levels(world, power, meter)

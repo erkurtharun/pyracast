@@ -250,6 +250,9 @@ class NotificationDelivery(models.Model):
     language = models.CharField(max_length=2, choices=Language, default=Language.EN)
     snapshot = models.ForeignKey(ForecastSnapshot, on_delete=models.PROTECT, null=True)
     method_issue = models.ForeignKey(MethodIssue, on_delete=models.PROTECT, null=True)
+    today_issue = models.ForeignKey(
+        MethodIssue, on_delete=models.PROTECT, null=True, related_name="+"
+    )
     region_revision = models.PositiveIntegerField(gettext_lazy("Location revision"))
     preparation_deadline = models.DateTimeField()
     # The rendered mail; the retention sweep clears it on ended deliveries, the columns below stay.

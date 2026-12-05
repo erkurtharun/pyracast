@@ -24,16 +24,22 @@ class AnalogDay:
     p50_mw: FloatArray
     usable: BoolArray
     history_hours: int
+    pooled_mw: FloatArray
+    uncapped_mw: FloatArray
+    corrected_substeps_mw: FloatArray
+    low_sun_corrected_mw: FloatArray
 
     @property
     def ready(self) -> bool:
         return self.history_hours >= MIN_HISTORY_HOURS
 
 
-def _power_at_error(
-    power: FloatArray, clear: FloatArray, cap: FloatArray, error: FloatArray
-) -> FloatArray:
-    return np.clip(power + error[..., None] * clear, 0.0, cap[..., None]).mean(axis=-1)
+def _corrected_substeps(power: FloatArray, clear: FloatArray, error: FloatArray) -> FloatArray:
+    return power + error[..., None] * clear
+
+
+def _clip_mean(power: FloatArray, cap: FloatArray) -> FloatArray:
+    return np.clip(power, 0.0, cap[..., None]).mean(axis=-1)
 
 
 def _invert_power(
@@ -44,7 +50,7 @@ def _invert_power(
     upper = np.full_like(meter, 1.5)
     for _ in range(40):
         middle = 0.5 * (lower + upper)
-        below = _power_at_error(power, clear, cap, middle) <= goal
+        below = _clip_mean(_corrected_substeps(power, clear, middle), cap) <= goal
         lower = np.where(below, middle, lower)
         upper = np.where(below, upper, middle)
     return 0.5 * (lower + upper)
@@ -96,12 +102,12 @@ def _clear_sky_ceiling(
 
 def _low_sun(
     world: World,
-    blend: Blend,
+    baseline: FloatArray,
     usable: BoolArray,
     target: BoolArray,
     history: BoolArray,
     meter: FloatArray,
-) -> FloatArray:
+) -> tuple[FloatArray, FloatArray]:
     counts = np.bincount(world.day_index[history], minlength=len(world.days))
     first_supported = np.searchsorted(np.cumsum(counts), MIN_HISTORY_HOURS) + METER_LAG_DAYS
     if not np.any(
@@ -109,16 +115,16 @@ def _low_sun(
         & (world.day_index >= first_supported)
         & (world.day_index <= world.day_index[target].max(initial=-1))
     ):
-        return np.full(np.count_nonzero(target), np.nan)
+        missing = np.full(np.count_nonzero(target), np.nan)
+        return missing, missing
 
-    # The lab's low-sun baseline caps the blended sub-steps before taking the hourly mean.
-    baseline = np.clip(blend.power_mw, 0.0, world.cap_mw[:, None]).mean(axis=1)
     low_sun = world.daylight & ~usable & np.isfinite(baseline)
     residual = (meter - baseline)[low_sun & np.isfinite(meter)]
-    adjusted = baseline[target]
+    corrected = adjusted = baseline[target]
     if len(residual) >= MIN_LOW_SUN_HOURS:
-        adjusted = np.clip(adjusted + np.quantile(residual, 0.50), 0.0, world.cap_mw[target])
-    return np.where(low_sun[target], adjusted, np.nan)
+        corrected = corrected + np.quantile(residual, 0.50)
+        adjusted = np.clip(corrected, 0.0, world.cap_mw[target])
+    return np.where(low_sun[target], adjusted, np.nan), corrected
 
 
 def analog_day(world: World, blend: Blend, target: BoolArray, meter: FloatArray) -> AnalogDay:
@@ -129,7 +135,16 @@ def analog_day(world: World, blend: Blend, target: BoolArray, meter: FloatArray)
     target_usable = usable[target]
     history_hours = int(np.count_nonzero(history))
     if history_hours < MIN_HISTORY_HOURS:
-        return AnalogDay(np.full(len(target_usable), np.nan), target_usable, history_hours)
+        empty = np.empty(0)
+        return AnalogDay(
+            np.full(len(target_usable), np.nan),
+            target_usable,
+            history_hours,
+            empty,
+            empty,
+            empty,
+            empty,
+        )
 
     errors = _invert_power(
         blend.power_mw[history], blend.clear_mw[history], world.cap_mw[history], meter[history]
@@ -149,8 +164,16 @@ def analog_day(world: World, blend: Blend, target: BoolArray, meter: FloatArray)
         median[row] = _median_error(errors[neighbours], observed[neighbours], top)
 
     rows = usable & target
-    p50 = _low_sun(world, blend, usable, target, history, meter)
-    p50[target_usable] = _power_at_error(
-        blend.power_mw[rows], blend.clear_mw[rows], world.cap_mw[rows], median
+    baseline = np.clip(blend.power_mw, 0.0, world.cap_mw[:, None]).mean(axis=1)
+    p50, low_sun_corrected = _low_sun(world, baseline, usable, target, history, meter)
+    corrected = _corrected_substeps(blend.power_mw[rows], blend.clear_mw[rows], median)
+    p50[target_usable] = _clip_mean(corrected, world.cap_mw[rows])
+    return AnalogDay(
+        p50,
+        target_usable,
+        history_hours,
+        baseline,
+        power,
+        corrected,
+        low_sun_corrected,
     )
-    return AnalogDay(p50, target_usable, history_hours)
