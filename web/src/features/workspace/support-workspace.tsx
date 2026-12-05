@@ -6,15 +6,11 @@ import { usePathname, useSearchParams } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { displayMessage, readFailure } from "@/lib/api/errors";
-import { onSupportEnd, send } from "@/lib/api/lane";
+import { send } from "@/lib/api/lane";
 import { deviceZone } from "@/lib/format/time";
 import { useFormat } from "@/lib/format/use-format";
 import { plantAddress, routes, screenOf } from "@/lib/routes";
-import {
-    endSupportVisit,
-    useSessionState,
-    type SupportVisit,
-} from "@/lib/session-client";
+import { useSessionState, type SupportVisit } from "@/lib/session-client";
 import { Notice } from "@/ui/ui";
 import { Replace } from "./redirect";
 
@@ -66,7 +62,6 @@ export function SupportWorkspace({
     const ended = useSessionState().supportEnded;
     const hidden = phase.status === "hidden";
     const redirect = visitRedirect(visit.tenant_id, path, search);
-    const endsAt = Date.parse(visit.ends_at);
 
     useEffect(() => {
         if (!ended) return;
@@ -78,18 +73,9 @@ export function SupportWorkspace({
             flushSync(() => setPhase({ status: "hidden" }));
             client.clear();
         }
-        const unsubscribe = onSupportEnd(endSupportVisit);
-        const timer = window.setTimeout(
-            endSupportVisit,
-            Math.max(0, endsAt - Date.now()),
-        );
         window.addEventListener("pagehide", hide);
-        return () => {
-            unsubscribe();
-            window.clearTimeout(timer);
-            window.removeEventListener("pagehide", hide);
-        };
-    }, [client, endsAt]);
+        return () => window.removeEventListener("pagehide", hide);
+    }, [client]);
 
     async function leave() {
         flushSync(() => setPhase({ status: "leaving" }));

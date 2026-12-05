@@ -114,7 +114,7 @@ export function useSessionState() {
     return useSyncExternalStore(subscribeSession, sessionState, sessionState);
 }
 
-export function endSupportVisit() {
+function endSupportVisit() {
     state = { ...state, supportEnded: true };
     notify();
 }
@@ -608,6 +608,18 @@ function showsWorkspace(visit: SupportVisit, pathname: string) {
     return pathname === workspace || pathname.startsWith(`${workspace}/`);
 }
 
+// The document's visit ends at its deadline and on a support_ended answer whether or not its
+// screens are mounted; a request sent after the deadline is held back even before the timer runs.
+function bindSupportVisit(visit: SupportVisit) {
+    const endsAt = Date.parse(visit.ends_at);
+    window.setTimeout(endSupportVisit, Math.max(0, endsAt - Date.now()));
+    return {
+        id: visit.visit_id,
+        ended: () => state.supportEnded || Date.now() >= endsAt,
+        end: endSupportVisit,
+    };
+}
+
 function applySession(session: Session, sentAt?: number) {
     const owner = sessionOwner(session) ?? null;
     if (documentOwner === undefined) {
@@ -618,12 +630,7 @@ function applySession(session: Session, sentAt?: number) {
             visit && showsWorkspace(visit, window.location.pathname)
                 ? visit
                 : undefined;
-        setSupportVisit(
-            supportVisit && {
-                id: supportVisit.visit_id,
-                ended: () => state.supportEnded,
-            },
-        );
+        setSupportVisit(supportVisit && bindSupportVisit(supportVisit));
         if (ended?.clearInvitation) clearTabInvitation();
         state = {
             ...state,

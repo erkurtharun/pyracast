@@ -63,9 +63,10 @@ current platform authority and a matching workspace. Every route starts closed t
 Opening and reading send no customer messages and create no membership. The visit document clears
 its figures before Leave, at the deadline, on a session read without its visit and before browser
 history restores it. An ended visit stays ended in that document, also when a later session read
-names it again. From the end on, the document sends no workspace request, a pending next page or
-retry included; such a request settles as a `support_ended` answer. It keeps no workspace data in
-device storage.
+names it again. The deadline and a `support_ended` answer end the visit for the document also while
+its screens are hidden. From the end on, and from the deadline even before its timer runs, the
+document sends no workspace request, a pending next page or retry included; such a request settles
+as a `support_ended` answer. It keeps no workspace data in device storage.
 
 ## Tests
 
