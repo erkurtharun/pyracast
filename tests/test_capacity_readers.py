@@ -597,7 +597,7 @@ def test_the_archive_skips_a_day_before_the_list_and_prepares_the_covered_day(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     system, plant = neutral_plant(monkeypatch)
-    configuration = PlantConfiguration.objects.filter(pk=plant.current_configuration_id)
+    configuration = PlantConfiguration.objects.filter(plant=plant)
     # The only row is entered at 00:00 on its first day in Kiritimati (UTC+14); after a move to
     # Pago Pago (UTC-11) a snapshot collected at 03:00 local on the day before has no capacity.
     configuration.update(timezone="Pacific/Kiritimati", latitude=1.9, longitude=-157.5)
