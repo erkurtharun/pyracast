@@ -40,8 +40,11 @@ def method_waiting(delivery: NotificationDelivery, plant_id: int, now: datetime)
 
 def edition(delivery: NotificationDelivery) -> str | None:
     """The slot's plant-local clock when its day has more than one send: the slots already
-    created and not ended unsent, with those the schedule can still create."""
+    created and not ended unsent, with those the schedule can still create (at or after both
+    its effective time and the region's approval, as the scheduler bounds them)."""
     schedule = delivery.schedule
+    approved_at = schedule.region.approved_at
+    opens = max(schedule.effective_from, approved_at or schedule.effective_from)
     zone = ZoneInfo(schedule.region.timezone)
     local = delivery.scheduled_for.astimezone(zone)
     start, end = local_day_bounds(local.date(), schedule.region.timezone)
@@ -53,7 +56,6 @@ def edition(delivery: NotificationDelivery) -> str | None:
     slots.update(
         slot
         for clock in schedule.times
-        if (slot := local_slot(local.date(), clock, zone)) is not None
-        and slot >= schedule.effective_from
+        if (slot := local_slot(local.date(), clock, zone)) is not None and slot >= opens
     )
     return local.strftime("%H:%M") if len(slots) > 1 else None
