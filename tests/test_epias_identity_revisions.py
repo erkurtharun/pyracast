@@ -127,7 +127,7 @@ def test_a_revision_holds_only_a_usable_identity(monkeypatch: pytest.MonkeyPatch
 def day_end(plant: Plant) -> datetime:
     configuration = plant.current_configuration
     assert configuration is not None
-    _, end = local_day_bounds(NOW.date(), configuration.binding.timezone)
+    _, end = local_day_bounds(NOW.date(), configuration.timezone)
     return end - timedelta(microseconds=1)
 
 

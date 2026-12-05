@@ -949,20 +949,24 @@ const blockedSettings = {
     en: {
         attention: "Needs action",
         heading: "Technical details",
-        notice: "The plant's technical details cannot be changed now. Write to Pyracast: info@pyracast.app",
+        notice: "The plant is suspended, so its technical details cannot be changed. Write to Pyracast: info@pyracast.app",
+        viewerNotice:
+            "Forecasts for this plant are stopped. Write to Pyracast: info@pyracast.app",
         anyBlock: /technical details cannot be changed/,
     },
     tr: {
         attention: "İşlem gerekiyor",
         heading: "Teknik bilgiler",
-        notice: "Santralin teknik bilgileri şu anda değiştirilemez. Pyracast'e yazın: info@pyracast.app",
+        notice: "Santral askıya alındığı için teknik bilgileri değiştirilemez. Pyracast'e yazın: info@pyracast.app",
+        viewerNotice:
+            "Bu santralin tahminleri durduruldu. Pyracast'e yazın: info@pyracast.app",
         anyBlock: /teknik bilgileri.*değiştirilemez/i,
     },
 };
 
 for (const language of ["en", "tr"] as const)
     for (const role of ["administrator", "viewer"] as const)
-        test(`an approved location without a plant shows the role's setup notice (${language}, ${role})`, async ({
+        test(`a suspended location without a plant shows the role's setup notice (${language}, ${role})`, async ({
             page,
         }) => {
             await page.setViewportSize({ width: 390, height: 844 });
@@ -970,8 +974,8 @@ for (const language of ["en", "tr"] as const)
             await sites(page, [
                 {
                     ...location,
-                    status: "approved",
-                    edit_blocked_reason: "connection_unavailable",
+                    status: "suspended",
+                    edit_blocked_reason: "suspended",
                 },
             ]);
             await page.goto("/app/w/1/plants/13/forecast/");
@@ -982,7 +986,7 @@ for (const language of ["en", "tr"] as const)
             if (role === "administrator") await expect(editBlock).toBeVisible();
             else {
                 await expect(page.locator(".notice")).toHaveText(
-                    roleWords[language].unfinished,
+                    blockedSettings[language].viewerNotice,
                 );
                 await expect(editBlock).toHaveCount(0);
             }
@@ -1001,8 +1005,9 @@ for (const language of ["en", "tr"] as const)
             await sites(page, [
                 {
                     ...site,
+                    status: "suspended",
                     attention: null,
-                    edit_blocked_reason: "connection_unavailable",
+                    edit_blocked_reason: "suspended",
                 },
             ]);
             const labels = blockedSettings[language];

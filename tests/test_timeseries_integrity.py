@@ -18,8 +18,7 @@ from pyracast.plants.models import (
     ProductionObservation,
 )
 from pyracast.regions.models import Region
-from pyracast.regions.operations import configure_binding
-from tests.support.domain import NOW, System, make_system
+from tests.support.domain import NOW, System, make_system, seed_binding
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -33,7 +32,7 @@ def owners() -> tuple[System, PlantConfiguration, PlantConfiguration]:
         tenant=tenant, name="Other location", latitude=41, longitude=30, timezone="UTC"
     )
     other = Plant.objects.create(region=region, name="Other")
-    other_binding = configure_binding(
+    other_binding = seed_binding(
         system.admin,
         region.pk,
         provider_account_id=system.account.pk,
@@ -45,6 +44,10 @@ def owners() -> tuple[System, PlantConfiguration, PlantConfiguration]:
         region_id=plant.region_id,
         plant=plant,
         binding=system.binding,
+        region_revision=system.binding.region_revision,
+        latitude=system.binding.latitude,
+        longitude=system.binding.longitude,
+        timezone=system.binding.timezone,
         revision=1,
         dc_capacity_mw=1,
         created_by=system.member,
@@ -53,6 +56,10 @@ def owners() -> tuple[System, PlantConfiguration, PlantConfiguration]:
         region_id=other.region_id,
         plant=other,
         binding=other_binding,
+        region_revision=other_binding.region_revision,
+        latitude=other_binding.latitude,
+        longitude=other_binding.longitude,
+        timezone=other_binding.timezone,
         revision=1,
         dc_capacity_mw=1,
         created_by=system.member,
@@ -61,10 +68,12 @@ def owners() -> tuple[System, PlantConfiguration, PlantConfiguration]:
 
 
 def calibration(configuration: PlantConfiguration) -> CalibrationRun:
+    binding = configuration.binding
+    assert binding is not None
     return CalibrationRun.objects.create(
         plant=configuration.plant,
         configuration=configuration,
-        binding=configuration.binding,
+        binding=binding,
         requested_by=configuration.created_by,
         window_start=NOW.date(),
         window_end=NOW.date(),
@@ -94,6 +103,10 @@ def test_configuration_creation_requires_one_region_owner(
         "plant": first.plant,
         "region": first.region,
         "binding": first.binding,
+        "region_revision": first.region_revision,
+        "latitude": first.latitude,
+        "longitude": first.longitude,
+        "timezone": first.timezone,
         "revision": 2,
         "dc_capacity_mw": 1,
         "created_by": system.member,
@@ -108,6 +121,8 @@ def test_configuration_owner_keys_protect_parent_updates(
     owners: tuple[System, PlantConfiguration, PlantConfiguration], parent: str
 ) -> None:
     _, first, second = owners
+    binding_id = first.binding_id
+    assert binding_id is not None
     with (  # noqa: PT012 -- deferred FK checks the parent update at commit.
         pytest.raises(IntegrityError, match=f"configuration_{parent}_region_fk"),
         transaction.atomic(),
@@ -118,8 +133,8 @@ def test_configuration_owner_keys_protect_parent_updates(
             )
             Plant.objects.filter(pk=first.plant_id).update(region=empty)
         else:
-            SiteBinding.objects.filter(pk=first.binding_id).update(
-                region=second.region, region_revision=second.binding.region_revision + 1
+            SiteBinding.objects.filter(pk=binding_id).update(
+                region=second.region, region_revision=second.region_revision + 1
             )
 
 

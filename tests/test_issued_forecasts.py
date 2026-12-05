@@ -5,7 +5,12 @@ import pytest
 from pytest_django.fixtures import DjangoAssertNumQueries
 
 from pyracast.forecasts.selection import day_total
-from pyracast.plants.models import ForecastSeries, MethodIssue, MethodIssueOrigin
+from pyracast.plants.models import (
+    ForecastSeries,
+    MethodIssue,
+    MethodIssueOrigin,
+    PlantConfiguration,
+)
 from pyracast.regions.operations import configure_binding
 from tests.support.domain import NOW
 from tests.support.invariants import stored_again
@@ -38,10 +43,7 @@ def test_email_can_read_an_issue_from_a_replaced_binding_at_the_same_location(
     )
 
     assert replacement.pk != system.binding.pk
-    assert (
-        issued_days(read.plant.pk, day, day, binding=replacement, known_by=NOW)[day].issue
-        == earlier
-    )
+    assert issued_days(read.plant.pk, day, day, known_by=NOW)[day].issue == earlier
 
 
 def test_issue_options_and_pick_loading_use_a_statement_each(
@@ -92,10 +94,22 @@ def test_issue_options_and_pick_loading_use_a_statement_each(
         outage_scenarios=live.outage_scenarios,
         steps=live.steps,
     )
-    read.system.binding.latitude = 78
-    read.system.binding.save(update_fields=("latitude",))
-    read.plant.refresh_from_db()
+    current = read.plant.current_configuration
+    assert current is not None
+    read.plant.current_configuration = PlantConfiguration.objects.create(
+        plant=read.plant,
+        region_id=current.region_id,
+        revision=current.revision + 1,
+        region_revision=current.region_revision,
+        latitude=78,
+        longitude=current.longitude,
+        timezone=current.timezone,
+        dc_capacity_mw=current.dc_capacity_mw,
+        export_limit_mw=current.export_limit_mw,
+        created_by=read.system.admin,
+    )
     polar_night = read.issue(-2)
+    read.plant.current_configuration = current
 
     with django_assert_num_queries(1):
         options = issue_options(read.plant.pk, target_dates, known_by=NOW, today=local_day(0))
@@ -256,7 +270,7 @@ def test_only_applicable_paid_issues_visible_before_cutoff_are_selected(
         assert selected is not None
         configuration = selected.configuration
         assert configuration is not None
-        assert configuration.binding.pk == system.binding.pk
+        assert configuration.binding_id == system.binding.pk
         assert days[other_day].issue == other_latest
         assert days[missing_day].issue is None
     for day in (today, tomorrow, other_day, missing_day):
@@ -313,7 +327,6 @@ def test_issued_days_selects_newest_visible_live_issue_per_day_in_one_query(
                     plant.pk,
                     first,
                     missing,
-                    binding=system.binding,
                     known_by=known_by,
                     slot_until=slot_until,
                 ).items()

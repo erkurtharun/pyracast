@@ -28,7 +28,7 @@ AUDIT_DETAILS: Mapping[str, DetailShape] = {
         "error_code": TEXT,
         "status_code": OPTIONAL_INTEGER,
     },
-    AuditAction.REGION_APPROVED: BINDING,
+    AuditAction.REGION_APPROVED: {"binding_id": OPTIONAL_INTEGER},
     AuditAction.REGION_REJECTED: REVIEW_REASON,
     AuditAction.REGION_SUSPENDED: REVIEW_REASON,
     AuditAction.REGION_RESUBMITTED: {},

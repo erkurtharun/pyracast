@@ -66,6 +66,7 @@ HISTORY: tuple[tuple[str, str], ...] = (
     ("notifications", "0013_forecast_email_names"),
     ("notifications", "0014_passkey_mail_kinds"),
     ("notifications", "0015_delivery_method_issue"),
+    ("notifications", "0016_delivery_region_revision"),
     ("plants", "0001_initial"),
     ("plants", "0002_plant_event_action_and_calibration_error_checks"),
     ("plants", "0003_lease_check_and_observation_trigger"),
@@ -81,6 +82,7 @@ HISTORY: tuple[tuple[str, str], ...] = (
     ("plants", "0013_method_issue_origin"),
     ("plants", "0014_method_issue_reference"),
     ("plants", "0015_production_plans"),
+    ("plants", "0016_configuration_location"),
     ("regions", "0001_initial"),
     ("regions", "0002_audit_event_details"),
     ("regions", "0003_schema_naming_convention"),
@@ -92,4 +94,5 @@ HISTORY: tuple[tuple[str, str], ...] = (
     ("regions", "0009_audit_connection_validation_failed"),
     ("regions", "0010_region_created_audit_and_purge_findings"),
     ("regions", "0011_plant_review_names"),
+    ("regions", "0012_independent_approval"),
 )

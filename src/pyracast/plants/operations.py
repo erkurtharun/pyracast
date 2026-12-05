@@ -1,7 +1,5 @@
-from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import date
-from typing import TYPE_CHECKING
 from zoneinfo import ZoneInfo
 
 from django.contrib.auth.models import User
@@ -13,9 +11,7 @@ from django.utils.translation import gettext, gettext_lazy
 
 from pyracast.accounts.authorization import authorize_workspace_admin
 from pyracast.connections.currency import binding_is_current, connection_is_authorized
-from pyracast.connections.models import SiteBinding
 from pyracast.errors import (
-    MESSAGES,
     NO_NEW_FORECAST_DATA,
     TECHNICAL_DETAILS_CHANGED,
     ConflictError,
@@ -41,10 +37,7 @@ from pyracast.plants.models import (
 )
 from pyracast.plants.parameters import PlantParameters, declaration, declared_parameters
 from pyracast.regions.audit import record_audit
-from pyracast.regions.models import AuditAction, Region, RegionStatus
-
-if TYPE_CHECKING:
-    from django_stubs_ext import StrPromise
+from pyracast.regions.models import AuditAction, Region, RegionStatus, approved_at_current_revision
 
 
 class StaleParametersError(ConflictError):
@@ -54,45 +47,41 @@ class StaleParametersError(ConflictError):
 
 
 def configuration_is_current(configuration: PlantConfiguration) -> bool:
-    return Plant.objects.active().filter(
-        pk=configuration.plant_id,
-        current_configuration_id=configuration.pk,
-        region_id=configuration.binding.region_id,
-    ).exists() and binding_is_current(configuration.binding)
+    return (
+        Plant.objects.active()
+        .filter(
+            approved_at_current_revision("region__"),
+            pk=configuration.plant_id,
+            current_configuration_id=configuration.pk,
+            region_id=configuration.region_id,
+            region__approved_revision=configuration.region_revision,
+        )
+        .exists()
+    )
+
+
+def provider_configuration_is_current(configuration: PlantConfiguration) -> bool:
+    binding = configuration.binding
+    return (
+        binding is not None
+        and configuration_is_current(configuration)
+        and binding_is_current(binding)
+    )
 
 
 class PlantEditBlock(models.TextChoices):
     SUSPENDED = "suspended"
-    CONNECTION_UNAVAILABLE = "connection_unavailable"
 
 
-EDIT_BLOCK_MESSAGES: Mapping[PlantEditBlock, StrPromise] = {
+EDIT_BLOCK_MESSAGES = {
     PlantEditBlock.SUSPENDED: gettext_lazy(
         "Pyracast suspended this plant, so its technical details cannot be changed."
     ),
-    PlantEditBlock.CONNECTION_UNAVAILABLE: MESSAGES[ErrorCode.PLANT_EDIT_BLOCKED],
 }
 
 
 def plant_edit_block(region: Region) -> PlantEditBlock | None:
-    """Why a plant's declared values cannot change now; reads the region's approved binding
-    and its provider account, so a list loads them with the region."""
-    if region.status == RegionStatus.SUSPENDED:
-        return PlantEditBlock.SUSPENDED
-    binding = region.approved_binding
-    if region.status == RegionStatus.APPROVED and (
-        binding is None or not binding_is_current(binding, region)
-    ):
-        return PlantEditBlock.CONNECTION_UNAVAILABLE
-    return None
-
-
-def _editable_binding(region: Region) -> SiteBinding | None:
-    """The approved binding a change is saved against, or None while the plant is in review."""
-    block = plant_edit_block(region)
-    if block is not None:
-        raise DomainError(ErrorCode.PLANT_EDIT_BLOCKED, EDIT_BLOCK_MESSAGES[block])
-    return region.approved_binding
+    return PlantEditBlock.SUSPENDED if region.status == RegionStatus.SUSPENDED else None
 
 
 def current_configuration(plant: Plant) -> PlantConfiguration:
@@ -101,20 +90,32 @@ def current_configuration(plant: Plant) -> PlantConfiguration:
     configuration = PlantConfiguration.objects.select_related("binding__provider_account").get(
         pk=plant.current_configuration_id, plant=plant
     )
-    if not configuration_is_current(configuration):
-        blocked = not connection_is_authorized(configuration.binding)
+    if not provider_configuration_is_current(configuration):
+        binding = configuration.binding
+        blocked = binding is None or not connection_is_authorized(binding)
         raise DomainError(
             ErrorCode.CONFIGURATION_CHANGED, NO_NEW_FORECAST_DATA if blocked else None
         )
     return configuration
 
 
-def _save_configuration(actor: User, plant: Plant, values: dict[str, object]) -> None:
+def _save_configuration(
+    actor: User, plant: Plant, region: Region, parameters: PlantParameters
+) -> None:
     revision = 1
     if plant.current_configuration_id is not None:
         revision = PlantConfiguration.objects.get(pk=plant.current_configuration_id).revision + 1
     configuration = PlantConfiguration.objects.create(
-        plant=plant, region_id=plant.region_id, revision=revision, created_by=actor, **values
+        plant=plant,
+        region=region,
+        revision=revision,
+        region_revision=region.revision,
+        latitude=region.latitude,
+        longitude=region.longitude,
+        timezone=region.timezone,
+        binding_id=region.approved_binding_id,
+        created_by=actor,
+        **parameters.declared(),
     )
     plant.current_configuration = configuration
     plant.save(update_fields=("current_configuration",))
@@ -239,11 +240,15 @@ def _save_plant_parameters(
     expected_revision: int | None,
 ) -> bool:
     """Returns whether the save wrote anything."""
-    binding = _editable_binding(region)
+    if block := plant_edit_block(region):
+        raise DomainError(ErrorCode.PLANT_EDIT_BLOCKED, EDIT_BLOCK_MESSAGES[block])
     current = declared_parameters(plant)
     configuration = plant.current_configuration
-    rebound = binding is not None and (
-        configuration is None or configuration.binding_id != binding.pk
+    approved = (
+        region.status == RegionStatus.APPROVED and region.approved_revision == region.revision
+    )
+    rebound = approved and (
+        configuration is None or configuration.region_revision != region.approved_revision
     )
     if current == parameters and not rebound:
         return False
@@ -251,10 +256,10 @@ def _save_plant_parameters(
         raise StaleParametersError(plant)
     _rename(actor, plant, region, parameters.name)
     if current is None or current.declared() != parameters.declared() or rebound:
-        if binding is None:
-            _submit(actor, plant, parameters)
+        if approved:
+            _save_configuration(actor, plant, region, parameters)
         else:
-            _save_configuration(actor, plant, {"binding": binding, **parameters.declared()})
+            _submit(actor, plant, parameters)
     if current is not None and current != parameters:
         plant.parameters_revision += 1
         plant.save(update_fields=("parameters_revision",))
@@ -274,7 +279,7 @@ def _submit(actor: User, plant: Plant, parameters: PlantParameters) -> None:
     record_plant_event(plant_id=plant.pk, actor=actor, action=PlantEventAction.SUBMISSION_SAVED)
 
 
-def activate_submitted_plants(actor: User, region: Region, binding: SiteBinding) -> None:
+def activate_submitted_plants(actor: User, region: Region) -> None:
     for plant in (
         Plant.objects.select_for_update(of=("self",))
         .select_related("submission", "current_configuration")
@@ -283,10 +288,13 @@ def activate_submitted_plants(actor: User, region: Region, binding: SiteBinding)
         record = declaration(plant)
         if record is None:
             raise DomainError(ErrorCode.PLANT_SUBMISSION_REQUIRED)
-        if isinstance(record, PlantConfiguration) and record.binding_id == binding.pk:
+        if (
+            isinstance(record, PlantConfiguration)
+            and record.region_revision == region.approved_revision
+        ):
             continue
         parameters = PlantParameters.of(plant.name, record)
-        _save_configuration(actor, plant, {"binding": binding, **parameters.declared()})
+        _save_configuration(actor, plant, region, parameters)
 
 
 def request_calibration(
@@ -309,7 +317,7 @@ def request_calibration(
             raise ValidationError(TECHNICAL_DETAILS_CHANGED)
         if (
             not 7 <= (end_date - start_date).days + 1 <= 90
-            or end_date >= now.astimezone(ZoneInfo(configuration.binding.timezone)).date()
+            or end_date >= now.astimezone(ZoneInfo(configuration.timezone)).date()
         ):
             raise ValidationError(
                 gettext("Choose a period of 7 to 90 days that ends before today.")

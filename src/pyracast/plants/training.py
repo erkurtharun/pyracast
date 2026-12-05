@@ -45,7 +45,7 @@ from pyracast.plants.numerics import (
     FitResult,
     fit_calibration,
 )
-from pyracast.plants.operations import configuration_is_current
+from pyracast.plants.operations import provider_configuration_is_current
 from pyracast.plants.preparation import request_preparation
 from pyracast.regions.models import Region
 
@@ -71,7 +71,7 @@ def _follow_up(plant: Plant, run: CalibrationRun, now: datetime) -> None:
 def _supersede_reason(
     run: CalibrationRun, configuration: PlantConfiguration, now: datetime
 ) -> SupersedeReason | None:
-    if not configuration_is_current(configuration):
+    if not provider_configuration_is_current(configuration):
         return SupersedeReason.CONFIGURATION_CHANGED
     if run.binding_id != configuration.binding_id:
         return SupersedeReason.BINDING_CHANGED
@@ -121,7 +121,7 @@ def _claim(run_id: int, now: datetime) -> _Lease | None:
 
 def _lock_calibration_records(lease: _Lease) -> tuple[Plant, CalibrationRun]:
     Tenant.objects.select_for_update().get(pk=lease.tenant_id)
-    Region.objects.select_for_update().get(pk=lease.configuration.binding.region_id)
+    Region.objects.select_for_update().get(pk=lease.configuration.region_id)
     plant = Plant.objects.select_for_update().get(pk=lease.run.plant_id)
     run = CalibrationRun.objects.select_for_update().get(pk=lease.run.pk)
     return plant, run
@@ -138,9 +138,7 @@ def _publish(lease: _Lease, result: FitResult, manifest: dict[str, object], now:
     clock = Clock(now)
     with transaction.atomic():
         plant, run = _lock_calibration_records(lease)
-        ProviderAccount.objects.select_for_update().get(
-            pk=lease.configuration.binding.provider_account_id
-        )
+        ProviderAccount.objects.select_for_update().get(pk=run.binding.provider_account_id)
         now = clock.now()
         if not _holds_lease(run, lease, now):
             return False
@@ -188,7 +186,7 @@ def run_calibration(run_id: int, now: datetime | None = None) -> bool:
         fit_started = time.monotonic()
         result = fit_calibration(
             dataset.samples,
-            timezone=lease.configuration.binding.timezone,
+            timezone=lease.configuration.timezone,
             normalization_mw=lease.configuration.dc_capacity_mw,
             limit_mw=power_limit(lease.configuration),
             incumbent_factor=dataset.incumbent_factor,
@@ -209,9 +207,7 @@ def run_calibration(run_id: int, now: datetime | None = None) -> bool:
             dataset.manifest, result.report, lease.run.binding_id
         )
         declared_day = (
-            lease.configuration.created_at.astimezone(
-                ZoneInfo(lease.configuration.binding.timezone)
-            )
+            lease.configuration.created_at.astimezone(ZoneInfo(lease.configuration.timezone))
             .date()
             .isoformat()
         )

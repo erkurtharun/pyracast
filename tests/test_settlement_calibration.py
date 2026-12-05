@@ -40,7 +40,7 @@ def test_istanbul_snapshots_cover_a_london_local_day(monkeypatch: pytest.MonkeyP
     )
     first = settlement(connection, config, date(2026, 11, 7))
     second = settlement(connection, config, date(2026, 11, 8))
-    config.binding.timezone = "Europe/London"
+    config.timezone = "Europe/London"
     start, end = local_day_bounds(date(2026, 11, 7), "Europe/London")
     rows, ids = select_measurements(config, start, end, NOW)
     assert len(rows) == 24
@@ -67,7 +67,7 @@ def test_selection_keeps_quality_override_and_excludes_stale_identity(
         connected_by=system.member,
     )
     day = date(2026, 11, 1)
-    start, end = local_day_bounds(day, config.binding.timezone)
+    start, end = local_day_bounds(day, config.timezone)
     old = settlement(connection, config, day)
     manual = ProductionObservation.objects.create(
         plant=plant,
@@ -208,7 +208,7 @@ def test_partial_latest_settlement_preserves_missing_and_rejects_invalid_rows(
     config = plant.current_configuration
     assert config is not None
     day = date(2026, 11, 1)
-    start, end = local_day_bounds(day, config.binding.timezone)
+    start, end = local_day_bounds(day, config.timezone)
     assert select_measurements(config, start, end, NOW) == ([], [])
     connection = EpiasConnection.objects.create(
         plant=plant,

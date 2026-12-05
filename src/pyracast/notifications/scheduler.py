@@ -9,9 +9,8 @@ from django.db import transaction
 
 from pyracast.accounts.models import Tenant
 from pyracast.background.failures import BACK_OFF, Deferrals, isolate
-from pyracast.connections.models import SiteBinding
 from pyracast.local_time import local_slot
-from pyracast.notifications.eligibility import binding_can_notify
+from pyracast.notifications.eligibility import revision_can_notify
 from pyracast.notifications.models import (
     NotificationDelivery,
     NotificationDeliveryError,
@@ -36,7 +35,7 @@ def enqueue_due(now: datetime) -> list[int]:
     schedules = list(
         ReminderSchedule.objects.filter(active_region("region__"), enabled=True)
         .exclude(pk__in=_deferrals.active(now))
-        .select_related("region__approved_binding")
+        .select_related("region")
         .order_by("pk")
     )
     batches = isolate(
@@ -69,17 +68,19 @@ def slot_recipients(schedule: ReminderSchedule, limit: int) -> tuple[list[str], 
 
 
 def _enqueue_schedule(schedule: ReminderSchedule, now: datetime) -> list[int]:
-    binding = schedule.region.approved_binding
-    if binding is None or not binding_can_notify(binding):
+    region = schedule.region
+    revision = region.approved_revision
+    approved_at = region.approved_at
+    if revision is None or approved_at is None or not revision_can_notify(region.pk, revision):
         return []
-    zone = ZoneInfo(schedule.region.timezone)
+    zone = ZoneInfo(region.timezone)
     today = now.astimezone(zone).date()
     slots = [
         (clock, slot)
         for day in (today - timedelta(days=1), today)
         for clock in schedule.times
         if (slot := local_slot(day, clock, zone)) is not None
-        and schedule.effective_from <= slot <= now
+        and max(schedule.effective_from, approved_at) <= slot <= now
     ]
     existing = dict(
         NotificationDelivery.objects.filter(
@@ -88,14 +89,14 @@ def _enqueue_schedule(schedule: ReminderSchedule, now: datetime) -> list[int]:
     )
     ids: list[int] = []
     for clock, slot in slots:
-        delivery_id = existing.get(slot) or _create_slot(schedule, binding, clock, slot, now)
+        delivery_id = existing.get(slot) or _create_slot(schedule, revision, clock, slot, now)
         if delivery_id is not None:
             ids.append(delivery_id)
     return ids
 
 
 def _create_slot(
-    schedule: ReminderSchedule, binding: SiteBinding, clock: str, slot: datetime, now: datetime
+    schedule: ReminderSchedule, revision: int, clock: str, slot: datetime, now: datetime
 ) -> int | None:
     with transaction.atomic():
         Tenant.objects.select_for_update().get(pk=schedule.region.tenant_id)
@@ -105,7 +106,9 @@ def _create_slot(
         if (
             region is None
             or current is None
-            or not binding_can_notify(binding)
+            or not revision_can_notify(region.pk, revision)
+            or region.approved_at is None
+            or region.approved_at > slot
             or not current.enabled
             or current.effective_from > slot
             or clock not in current.times
@@ -127,7 +130,7 @@ def _create_slot(
             schedule=current,
             scheduled_for=slot,
             language=current.language,
-            binding=binding,
+            region_revision=revision,
             preparation_deadline=slot + PREPARATION_GRACE,
             available_at=now,
             status=NotificationDeliveryStatus.SKIPPED

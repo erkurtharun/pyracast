@@ -189,7 +189,7 @@ def delivery(monkeypatch: pytest.MonkeyPatch) -> Rows:
         schedule=ReminderSchedule.objects.create(region=system.region, effective_from=NOW),
         scheduled_for=NOW,
         available_at=NOW,
-        binding=system.binding,
+        region_revision=system.binding.region_revision,
         preparation_deadline=NOW,
         status="failed",
         last_error="mail_rejected",

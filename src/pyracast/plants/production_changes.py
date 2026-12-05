@@ -168,9 +168,7 @@ def lock_production_configuration(
         plants = plants.select_for_update()
     region = regions.get(pk=region_id, tenant_id=tenant_id)
     plant = plants.get(pk=plant_id, region=region)
-    configuration = PlantConfiguration.objects.select_related("binding").get(
-        pk=configuration_id, plant=plant
-    )
+    configuration = PlantConfiguration.objects.get(pk=configuration_id, plant=plant)
     if not configuration_is_current(configuration):
         raise ValidationError(DETAILS_CHANGED)
     return configuration
@@ -206,7 +204,7 @@ def prepare_production_changes(
     validate_batch(unit, len(changes))
     if any(change.action not in {"set", "revert"} for change in changes):
         raise ValidationError(UNEXPECTED)
-    now, zone = timezone.now(), ZoneInfo(configuration.binding.timezone)
+    now, zone = timezone.now(), ZoneInfo(configuration.timezone)
     normalized = [
         normalize_observation(
             ObservationInput(
@@ -527,10 +525,8 @@ def import_observations(
         tenant_membership(actor, tenant_id, role=WorkspaceRole.ADMIN, lock=True)
         region = Region.objects.active().select_for_update().get(pk=region_id, tenant_id=tenant_id)
         plant = Plant.objects.select_for_update().get(pk=plant_id, region=region)
-        configuration = PlantConfiguration.objects.select_related("binding").get(
-            pk=configuration_id, plant=plant
-        )
-        now, zone = timezone.now(), ZoneInfo(configuration.binding.timezone)
+        configuration = PlantConfiguration.objects.get(pk=configuration_id, plant=plant)
+        now, zone = timezone.now(), ZoneInfo(configuration.timezone)
         created = 0
         ids: list[int] = []
         references: dict[date, tuple[PowerInterval, ...]] = {}

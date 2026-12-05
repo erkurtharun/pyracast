@@ -64,6 +64,7 @@ from pyracast.orchestration.delivery_health import (
     read_broker,
 )
 from pyracast.plants.calibration_runs import OPEN_STATUSES as OPEN_CALIBRATIONS
+from pyracast.plants.issued_forecasts import latest_current_issue_at
 from pyracast.plants.models import CalibrationError, CalibrationStatus, Plant
 from pyracast.platform_admin.forms import ReviewDecisionForm, WorkspaceSettingsForm
 from pyracast.platform_admin.health import PRESENTATION, presented, summarize_health
@@ -99,7 +100,7 @@ class PlantSummary:
     longitude: float
     timezone: str
     connection: str
-    last_collected_at: datetime | None
+    latest_issue_at: datetime | None
     review_url: str
     issue_reasons: tuple[str, ...] = ()
     issue_time: datetime | None = None
@@ -135,6 +136,7 @@ def own_check(issue: str, scopes: frozenset[Scope]) -> Check | None:
 
 class WorkspaceAnnotations(TypedDict):
     workspace_plant_name: str | None
+    workspace_has_provider_history: bool
     workspace_binding_id: int | None
     workspace_binding_health: str | None
     workspace_validated_at: datetime | None
@@ -145,46 +147,52 @@ class WorkspaceAnnotations(TypedDict):
     workspace_authentication_failed_revision: int | None
     workspace_request_blocked_until: datetime | None
     workspace_last_collected_at: datetime | None
+    workspace_latest_issue_at: datetime | None
 
 
-def workspace_regions() -> QuerySet[WithAnnotations[Region, WorkspaceAnnotations]]:
-    binding = SiteBinding.objects.filter(
-        region_id=OuterRef("pk"), region_revision=OuterRef("revision")
-    )
-    snapshot = ForecastSnapshot.objects.filter(
-        binding_id=OuterRef("approved_binding_id"),
-        source_kind=SnapshotSourceKind.FORECAST,
-        job__status=CollectionJobStatus.SUCCEEDED,
-        forecastresult__isnull=False,
-    ).order_by("-collected_at", "-pk")
-    return (
+def workspace_regions(
+    *, include_current_binding: bool = True
+) -> QuerySet[WithAnnotations[Region, WorkspaceAnnotations]]:
+    history = SiteBinding.objects.filter(region_id=OuterRef("pk"))
+    regions = (
         Region.objects.active()
         .select_related("tenant")
         .annotate(
             workspace_plant_name=Subquery(
                 Plant.objects.filter(region_id=OuterRef("pk")).order_by("pk").values("name")[:1]
             ),
-            workspace_binding_id=Subquery(binding.values("pk")[:1]),
-            workspace_binding_health=Subquery(binding.values("health")[:1]),
-            workspace_validated_at=Subquery(binding.values("validated_at")[:1]),
-            workspace_validated_revision=Subquery(
-                binding.values("validated_credential_revision")[:1]
-            ),
-            workspace_credential_revision=Subquery(
-                binding.values("provider_account__credential_revision")[:1]
-            ),
-            workspace_account_enabled=Subquery(binding.values("provider_account__enabled")[:1]),
-            workspace_authorized_at=Subquery(binding.values("provider_account__authorized_at")[:1]),
-            workspace_authentication_failed_revision=Subquery(
-                binding.values("provider_account__authentication_failed_revision")[:1]
-            ),
-            workspace_request_blocked_until=Subquery(
-                binding.values("provider_account__request_blocked_until")[:1]
-            ),
-            workspace_last_collected_at=Subquery(snapshot.values("collected_at")[:1]),
+            workspace_has_provider_history=Exists(history),
+            workspace_latest_issue_at=latest_current_issue_at(OuterRef("pk")),
         )
-        .order_by("-created_at", "-pk")
     )
+    binding = history.filter(region_revision=OuterRef("revision"))
+    snapshot = ForecastSnapshot.objects.filter(
+        binding_id=OuterRef("approved_binding_id"),
+        source_kind=SnapshotSourceKind.FORECAST,
+        job__status=CollectionJobStatus.SUCCEEDED,
+        forecastresult__isnull=False,
+    ).order_by("-collected_at", "-pk")
+    if not include_current_binding:
+        binding = binding.none()
+        snapshot = snapshot.none()
+    return regions.annotate(
+        workspace_binding_id=Subquery(binding.values("pk")[:1]),
+        workspace_binding_health=Subquery(binding.values("health")[:1]),
+        workspace_validated_at=Subquery(binding.values("validated_at")[:1]),
+        workspace_validated_revision=Subquery(binding.values("validated_credential_revision")[:1]),
+        workspace_credential_revision=Subquery(
+            binding.values("provider_account__credential_revision")[:1]
+        ),
+        workspace_account_enabled=Subquery(binding.values("provider_account__enabled")[:1]),
+        workspace_authorized_at=Subquery(binding.values("provider_account__authorized_at")[:1]),
+        workspace_authentication_failed_revision=Subquery(
+            binding.values("provider_account__authentication_failed_revision")[:1]
+        ),
+        workspace_request_blocked_until=Subquery(
+            binding.values("provider_account__request_blocked_until")[:1]
+        ),
+        workspace_last_collected_at=Subquery(snapshot.values("collected_at")[:1]),
+    ).order_by("-created_at", "-pk")
 
 
 class GridChange(TypedDict):
@@ -284,8 +292,8 @@ def listed_because(
         return details, None
     if issue == "regions_without_recent_forecasts":
         if region.workspace_last_collected_at is None:
-            return (_("No forecast saved yet"),), None
-        return (_("Last forecast"),), region.workspace_last_collected_at
+            return (_("No provider forecast yet."),), None
+        return (_("Last provider forecast"),), region.workspace_last_collected_at
     if issue == "provider_cooldowns":
         return (str(LISTED_BECAUSE[issue]),), region.workspace_request_blocked_until
     return (str(LISTED_BECAUSE[issue]),), None
@@ -302,7 +310,7 @@ def summarize_plant(
     issue_reasons, issue_time = listed_because(issue, region, now, details) if issue else ((), None)
     connection = gettext_noop("Healthy")
     if region.workspace_binding_id is None:
-        connection = gettext_noop("Not configured")
+        connection = gettext_noop("Not configured") if region.workspace_has_provider_history else ""
     elif (
         not region.workspace_account_enabled
         or region.workspace_authorized_at is None
@@ -333,7 +341,7 @@ def summarize_plant(
         longitude=region.longitude,
         timezone=region.timezone,
         connection=connection,
-        last_collected_at=region.workspace_last_collected_at,
+        latest_issue_at=region.workspace_latest_issue_at,
         review_url=reverse("admin:workspace_plant", args=(region.pk,)),
         issue_reasons=issue_reasons,
         issue_time=issue_time,
@@ -479,17 +487,14 @@ def recent_activity_context(
     events = AuditEvent.objects.filter(
         Q(active_region("region__"), region__isnull=False) | Q(provider_account__isnull=False)
     )
-    if region_id is not None:
+    fields: tuple[str, ...] = ("action", "created_at", "region__name", "actor__username")
+    if region_id is None:
+        fields += ("provider_account__external_account_id",)
+    else:
         events = events.filter(region_id=region_id)
     return [
         {**row, "action_label": str(AuditAction(row["action"]).label)}
-        for row in events.order_by("-created_at", "-pk").values(
-            "action",
-            "created_at",
-            "region__name",
-            "provider_account__external_account_id",
-            "actor__username",
-        )[:limit]
+        for row in events.order_by("-created_at", "-pk").values(*fields)[:limit]
     ]
 
 
@@ -791,18 +796,20 @@ def review_history(region_id: int) -> dict[str, Any]:
     }
 
 
-def review_context(region_id: int) -> dict[str, Any]:
-    region = workspace_regions().get(pk=region_id)
+def review_context(region_id: int, *, include_current_binding: bool = True) -> dict[str, Any]:
+    region = workspace_regions(include_current_binding=include_current_binding).get(pk=region_id)
     summary = summarize_plant(region)
     work = recent_work_context(region.pk, limit=5)
     return {
         "plant_summary": summary,
         "update_zone_qualified": qualified_zone(region.timezone),
-        "last_collected_at": summary.last_collected_at,
+        "has_provider_history": region.workspace_has_provider_history,
         "recent_collections": work["collections"],
         "recent_deliveries": work["deliveries"],
         "recent_activity": recent_activity_context(region.pk),
-        "region_records": region_records(region.pk),
+        "region_records": region_records(
+            region.pk, has_provider_history=region.workspace_has_provider_history
+        ),
         "review_history": review_history(region.pk),
         "review_form": ReviewDecisionForm(
             initial={"expected_revision": region.revision, "expected_status": region.status}

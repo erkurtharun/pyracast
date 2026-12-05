@@ -27,7 +27,7 @@ from pyracast.plants.models import (
     PlantEventAction,
 )
 from pyracast.plants.numerics import POLICY_VERSION
-from pyracast.plants.operations import configuration_is_current, current_configuration
+from pyracast.plants.operations import current_configuration, provider_configuration_is_current
 from pyracast.plants.transfer import calibration_matches_transfer
 from pyracast.regions.models import Region
 
@@ -79,7 +79,7 @@ def activation_blocker(
     if (
         configuration is None
         or run.configuration_id != configuration.pk
-        or not configuration_is_current(configuration)
+        or not provider_configuration_is_current(configuration)
     ):
         return ActivationBlocker.CONFIGURATION_CHANGED
     if not production_identity_current(run):

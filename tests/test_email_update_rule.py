@@ -54,7 +54,7 @@ def test_the_email_reference_uses_yesterday_only_before_the_morning_update(
     binding = SiteBinding.objects.select_related("region").get(pk=system.binding.pk)
     schedule = ReminderSchedule(region=binding.region)
     delivery = NotificationDelivery(
-        binding=binding, schedule=schedule, scheduled_for=at(case["send"])
+        region_revision=binding.region_revision, schedule=schedule, scheduled_for=at(case["send"])
     )
     expected = at("08:40", YESTERDAY if case["previous"] else DAY)
     assert update_slot(delivery) == expected
@@ -150,7 +150,10 @@ def test_email_just_before_the_update_carries_both_days_from_yesterdays_forecast
     binding = SiteBinding.objects.select_related("region").get(pk=system.binding.pk)
     schedule = ReminderSchedule(region=binding.region, effective_from=slot)
     delivery = NotificationDelivery(
-        binding=binding, schedule=schedule, scheduled_for=sent, preparation_deadline=sent
+        region_revision=binding.region_revision,
+        schedule=schedule,
+        scheduled_for=sent,
+        preparation_deadline=sent,
     )
 
     forecast = compose(delivery, sent, plant=plant)
@@ -196,7 +199,7 @@ def test_email_after_an_approved_move_uses_only_the_new_locations_forecasts(
     facts.refresh_from_db()
     schedule = ReminderSchedule.objects.create(region=plant.region, effective_from=moved)
     early = NotificationDelivery.objects.create(
-        binding=binding,
+        region_revision=binding.region_revision,
         schedule=schedule,
         scheduled_for=at("08:00"),
         available_at=at("08:00"),
@@ -204,7 +207,7 @@ def test_email_after_an_approved_move_uses_only_the_new_locations_forecasts(
         language="en",
     )
     later = NotificationDelivery(
-        binding=binding,
+        region_revision=binding.region_revision,
         schedule=schedule,
         scheduled_for=at("09:00"),
         preparation_deadline=at("09:15"),

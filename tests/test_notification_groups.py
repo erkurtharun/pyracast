@@ -285,7 +285,7 @@ def test_one_delivery_per_reminder_slot_prevents_duplicate_dispatch() -> None:
     system, schedule = configured()
     first = NotificationDelivery.objects.create(
         schedule=schedule,
-        binding=system.binding,
+        region_revision=system.binding.region_revision,
         scheduled_for=SLOT,
         preparation_deadline=SLOT,
         available_at=SLOT,
@@ -299,7 +299,7 @@ def test_one_delivery_per_reminder_slot_prevents_duplicate_dispatch() -> None:
     ):
         NotificationDelivery.objects.create(
             schedule=schedule,
-            binding=system.binding,
+            region_revision=system.binding.region_revision,
             scheduled_for=SLOT,
             preparation_deadline=SLOT,
             available_at=SLOT,

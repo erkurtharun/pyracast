@@ -2421,10 +2421,9 @@ export interface components {
         };
         /**
          * @description * `suspended` - Suspended
-         *     * `connection_unavailable` - Connection Unavailable
          * @enum {string}
          */
-        PlantEditBlockEnum: "suspended" | "connection_unavailable";
+        PlantEditBlockEnum: "suspended";
         /**
          * @description * `submission_saved` - Submission saved
          *     * `configuration_created` - Technical details revision created
@@ -3185,7 +3184,6 @@ export interface components {
              * @description Why the plant's technical details cannot change now; none when they can.
              *
              *     * `suspended` - Suspended
-             *     * `connection_unavailable` - Connection Unavailable
              */
             readonly edit_blocked_reason:
                 | (

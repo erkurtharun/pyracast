@@ -154,7 +154,7 @@ def linked_records(system: System, plant: Plant) -> tuple[ForecastSnapshot, Remi
         NotificationDelivery.objects.create(
             schedule=schedule,
             snapshot=source,
-            binding=system.binding,
+            region_revision=system.binding.region_revision,
             status=status,
             prepared_message={"kind": "current"} if status == "sending" else None,
             scheduled_for=NOW + timedelta(minutes=index),

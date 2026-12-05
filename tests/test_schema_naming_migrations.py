@@ -440,4 +440,22 @@ def test_upgrade_keeps_every_row_and_builds_the_fresh_catalog(
     ]
     for row in before["forecasts_forecastsnapshot"]:
         del row["weather_payload"], row["weather_error"]
-    assert after == renamed(before)
+    expected = renamed(before)
+    bindings = {row["id"]: row for row in expected["connections_sitebinding"]}
+    first_forecasts: dict[int, str] = {}
+    for row in sorted(
+        expected["forecasts_collectionjob"], key=lambda row: (row["created_at"], row["id"])
+    ):
+        if row["endpoint"] == "forecasts":
+            first_forecasts.setdefault(row["binding_id"], row["scheduled_for"])
+    for row in expected["regions_region"]:
+        binding = bindings.get(row["approved_binding_id"])
+        row["approved_revision"] = binding["region_revision"] if binding else None
+        row["approved_at"] = first_forecasts[row["approved_binding_id"]] if binding else None
+    for row in expected["plants_plantconfiguration"]:
+        binding = bindings[row["binding_id"]]
+        for field in ("region_revision", "latitude", "longitude", "timezone"):
+            row[field] = binding[field]
+    for row in expected["notifications_notificationdelivery"]:
+        row["region_revision"] = bindings[row.pop("binding_id")]["region_revision"]
+    assert after == expected

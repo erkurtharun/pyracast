@@ -295,7 +295,7 @@ def test_a_live_next_day_forecast_counts_from_the_expected_morning_onward(
     )
 
 
-def test_the_morning_alarm_excludes_plants_whose_approval_job_is_after_the_reference(
+def test_the_morning_alarm_excludes_plants_approved_after_the_reference(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     system, plant = neutral_plant(monkeypatch)
@@ -304,7 +304,9 @@ def test_the_morning_alarm_excludes_plants_whose_approval_job_is_after_the_refer
     CollectionJob.objects.filter(binding=system.binding).update(
         scheduled_for=REFERENCE + timedelta(seconds=1)
     )
+    assert list(regions_missing_tomorrow(DUE)) == [plant.region_id]
 
+    Region.objects.filter(pk=system.region.pk).update(approved_at=REFERENCE + timedelta(seconds=1))
     assert list(regions_missing_tomorrow(DUE)) == []
 
 
@@ -671,7 +673,9 @@ def test_morning_and_meter_paths_do_not_read_the_customer_schedule(
         pk__in=job_ids, target_date=NEXT_NIGHT.date() - timedelta(days=1)
     )
     reminder = ReminderSchedule(region=plant.region)
-    delivery = NotificationDelivery(schedule=reminder, binding=system.binding, scheduled_for=at)
+    delivery = NotificationDelivery(
+        schedule=reminder, region_revision=system.binding.region_revision, scheduled_for=at
+    )
     with CaptureQueriesContext(connection) as statements:
         _schedule(facts, REFERENCE - timedelta(seconds=1))
         _schedule(facts, REFERENCE)
@@ -968,9 +972,9 @@ def test_only_the_latest_version_of_a_weather_run_decides_a_grid_change(
 
 @pytest.mark.parametrize(
     ("language", "label"),
-    [("en", "Last provider forecast"), ("tr", "Son sağlay\u0131c\u0131 tahmini")],
+    [("en", "Latest forecast"), ("tr", "Son tahmin")],
 )
-def test_console_plant_pages_label_the_provider_forecast(
+def test_console_plant_pages_label_the_latest_forecast(
     monkeypatch: pytest.MonkeyPatch, language: str, label: str
 ) -> None:
     system, _ = neutral_plant(monkeypatch)

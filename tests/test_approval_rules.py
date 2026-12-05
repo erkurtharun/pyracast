@@ -26,7 +26,7 @@ from tests.support.plant_operations import make_plant
 pytestmark = pytest.mark.django_db(transaction=True)
 
 REASON = "The declared capacity does not match the grid licence."
-APPROVED = "Plant approved. The first saved forecast is being prepared."
+APPROVED = "Plant approved."
 ALREADY_APPROVED = "This plant is already approved."
 DECLARATION_CHANGED = (
     "The declared plant details changed after this page opened. "
@@ -104,10 +104,18 @@ def test_approval_is_refused_when_the_declaration_changed_after_the_page_opened(
         ),
     )
 
-    response = client.post(plant_url(system.region), {**seen, "action": "approve"})
+    url = plant_url(system.region)
+    response = client.post(url, {**seen, "action": "approve"})
 
     assert response.status_code == 400
-    assert DECLARATION_CHANGED in response.content.decode()
+    html = response.content.decode()
+    summary = re.search(r"<section ([^>]*\bdata-error-summary\b[^>]*)>(.*?)</section>", html, re.S)
+    assert summary is not None
+    assert 'tabindex="-1"' in summary[1]
+    assert DECLARATION_CHANGED in summary[2]
+    assert f'<a href="{url}">Reload plant</a>' in summary[2]
+    assert 'value="approve"' in html
+    assert 'value="validate"' in html
     assert status_of(system.region) == RegionStatus.PENDING
     assert not PlantConfiguration.objects.filter(plant=plant).exists()
 
@@ -288,6 +296,7 @@ def activated(plant: Plant) -> tuple[int, int, float]:
     plant.refresh_from_db()
     configuration = plant.current_configuration
     assert configuration is not None
+    assert configuration.binding_id is not None
     return configuration.binding_id, configuration.revision, configuration.dc_capacity_mw
 
 

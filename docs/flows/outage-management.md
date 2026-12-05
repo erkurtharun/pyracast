@@ -18,8 +18,11 @@ A workspace administrator records actual operating periods of a plant (cause, st
 
 ## Production evidence
 
-The outage worker uses one verified generation reference for a plant's current technical
-configuration and EPİAŞ meter identity, when applicable. The candidate sources are authorized
+The outage worker scans active plants whose current configuration belongs to the region's
+current approved revision. The configuration supplies the coordinates and time zone for
+each scan, including at plants approved without a provider site. The worker uses one
+verified generation reference for the configuration and EPİAŞ meter identity, when applicable.
+The candidate sources are authorized
 Solcast estimated actuals and DWD satellite radiation through the commercial Open-Meteo account.
 Satellite timestamps mark the end of the preceding hour.
 [Satellite Radiation API](https://open-meteo.com/en/docs/satellite-radiation-api).

@@ -99,9 +99,51 @@ test("a platform administrator creates a workspace, adds a plant and manages mem
     await expect(
         page
             .getByRole("status")
-            .filter({ hasText: "Plant Browser console plant created." }),
+            .filter({ hasText: /^Plant Browser console plant created\.$/ }),
     ).toBeVisible();
+
+    const reviewUrl = page.url();
+    const progress = page.getByRole("region", { name: "Review progress" });
+    const approve = page
+        .getByRole("region", { name: "Plant", exact: true })
+        .getByRole("button", { name: "Approve plant", exact: true });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(approve).toBeEnabled();
+    expect((await approve.boundingBox())?.height).toBeGreaterThanOrEqual(44);
+    await expect(progress.getByRole("listitem")).toHaveCount(2);
+    await expect(progress.locator("ol")).toHaveCSS(
+        "grid-template-columns",
+        /^\d+(?:\.\d+)?px$/,
+    );
+    await checkPage(page, testInfo, "console-plant-review-mobile");
+
+    await page.goto("/admin/plants/");
+    const plantRow = page
+        .getByRole("row")
+        .filter({ hasText: "Browser console plant" });
+    await expect(plantRow.getByText("No forecast yet.")).toBeVisible();
+    const connection = plantRow.locator("td").nth(1);
+    await expect(connection).toBeHidden();
+
+    await page.goto(reviewUrl);
     await page.setViewportSize({ width: 1440, height: 1000 });
+    await expect(progress.locator("ol")).toHaveCSS(
+        "grid-template-columns",
+        /^(\d+(?:\.\d+)?px) \1$/,
+    );
+    await checkPage(page, testInfo, "console-plant-review-desktop");
+
+    await page.getByRole("button", { name: "Türkçe", exact: true }).click();
+    await expect(page.locator("html")).toHaveAttribute("lang", "tr");
+    await page.setViewportSize({ width: 320, height: 800 });
+    await expect(
+        page.getByRole("button", { name: "Santrali onayla", exact: true }),
+    ).toBeVisible();
+    await checkPage(page, testInfo, "console-plant-review-turkish-mobile");
+    await page.setViewportSize({ width: 1440, height: 1000 });
+    await page.getByRole("button", { name: "English", exact: true }).click();
+    await expect(page.locator("html")).toHaveAttribute("lang", "en");
+
     await page.getByRole("link", { name: "Edit plant" }).click();
     await expect(
         page.getByRole("heading", { name: "Edit plant", exact: true }),

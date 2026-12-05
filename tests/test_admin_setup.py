@@ -4,7 +4,6 @@ from datetime import date, timedelta
 import httpx
 import pytest
 from django.contrib.auth.models import User
-from django.core.exceptions import ValidationError
 from django.db import connection
 from django.test import Client
 from django.urls import reverse
@@ -15,6 +14,7 @@ from pyracast.connections.contracts import ProviderError
 from pyracast.connections.models import ProviderAccount, SiteBinding
 from pyracast.connections.secrets import decrypt_api_key, encrypt_secret
 from pyracast.connections.setup import SetupOutcome, save_provider_setup
+from pyracast.errors import ConflictError, ErrorCode
 from pyracast.forecasts.models import CollectionJob, RequestAttempt
 from pyracast.plants.models import Plant, PlantConfiguration
 from pyracast.plants.parameters import PlantParameters
@@ -22,6 +22,8 @@ from pyracast.platform_admin.forms import BindingActionForm, ProviderSetupForm
 from pyracast.provider_retry import retryable_status
 from pyracast.providers import SolcastProvider
 from pyracast.regions.models import AuditEvent, Region
+from pyracast.regions.operations import correct_location
+from pyracast.regions.review import SETUP_CHANGED
 from tests.support.admin_setup import (
     VALIDATION_FAILURES,
     admin_system,
@@ -163,7 +165,8 @@ def test_setup_csrf_deleted_regions_and_missing_binding_states() -> None:
         b'<span class="step-state">To do</span>'
         b'<span class="step-name">Plant sent for approval</span>' in response.content
     )
-    assert b"Save the private connection to continue" in response.content
+    assert b'value="approve"' not in response.content
+    assert b'id="provider-title"' not in response.content
     Plant.objects.create(region=region, name="Legacy plant")
     response = client.get(reverse("admin:workspace_plant", args=(region.pk,)))
     assert b"No saved technical details or customer submission" in response.content
@@ -271,13 +274,15 @@ def test_stale_setup_and_action_revisions_are_rejected() -> None:
     form = ProviderSetupForm(setup_input(system))
     assert form.is_valid(), form.errors
     replace_key(system.admin, system.account.pk, "rotated-key")
-    with pytest.raises(ValidationError, match="account changed"):
+    with pytest.raises(ConflictError) as refusal:
         save_setup(form, system)
+    assert refusal.value.code == ErrorCode.CONFLICT
+    assert refusal.value.messages == [str(SETUP_CHANGED)]
     action = BindingActionForm(action_input(system, "validate"))
     assert action.is_valid()
     stale = Region.objects.get(pk=system.region.pk)
     stale.revision += 1
-    with pytest.raises(ValidationError, match="setup changed"):
+    with pytest.raises(ConflictError, match="The plant changed after this page opened"):
         action.current_binding(stale)
 
 
@@ -437,10 +442,42 @@ def test_stale_action_fields_ask_for_a_reload_without_naming_form_keys() -> None
 
     assert response.status_code == 400
     html = response.content.decode()
-    assert html.count(f'<li>This field is required. <a href="{url}">Reload this page</a></li>') == 3
+    assert html.count(f'<li>This field is required. <a href="{url}">Reload this page</a></li>') == 1
     for key in ("__all__", "expected_revision", "binding_id", "credential_revision"):
         assert key not in visible_text(html)
     assert not RequestAttempt.objects.exists()
+
+
+@pytest.mark.parametrize("action", ["validate", "approve"])
+def test_key_replaced_after_form_check_refuses_the_old_action(
+    action: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    system = admin_system()
+    submitted_plant(system)
+    client, _ = verified_admin()
+    url = setup_url(system)
+    post = action_input(system, action)
+    load_binding = BindingActionForm.current_binding
+
+    def rotate(form: BindingActionForm, region: Region) -> SiteBinding | None:
+        binding = load_binding(form, region)
+        assert binding is not None
+        ProviderAccount.objects.filter(pk=system.account.pk).update(credential_revision=2)
+        SiteBinding.objects.filter(pk=binding.pk).update(
+            validated_credential_revision=2, validated_at=NOW
+        )
+        return binding
+
+    monkeypatch.setattr(BindingActionForm, "current_binding", rotate)
+
+    response = client.post(url, post)
+
+    assert response.status_code == 400
+    html = response.content.decode()
+    assert str(SETUP_CHANGED) in html
+    assert f'<a href="{url}">Reload plant</a>' in html
+    assert not RequestAttempt.objects.exists()
+    assert not CollectionJob.objects.exists()
 
 
 def test_a_missing_recovery_confirmation_is_named_by_its_label() -> None:
@@ -490,24 +527,30 @@ def test_admin_connection_admission_explains_credential_or_rate_limit_action(
     assert system.account.encrypted_api_key.encode() not in response.content
 
 
-def test_initial_setup_duplicate_post_does_not_replace_the_first_binding() -> None:
+def test_duplicate_setup_post_does_not_replace_the_binding_at_the_new_location() -> None:
     system = admin_system()
     client, _ = verified_admin()
-    region = Region.objects.create(
-        tenant=system.tenant,
-        name="New site",
+    region = system.region
+    correct_location(
+        system.admin,
+        region.pk,
+        expected_revision=region.revision,
         latitude=41,
         longitude=30,
         timezone="Europe/Istanbul",
     )
-    path = reverse("admin:workspace_plant", args=(region.pk,))
+    region.refresh_from_db()
+    path = setup_url(system)
     data = setup_input(system, expected_binding_id="")
     assert client.post(path, data).status_code == 302
-    binding = SiteBinding.objects.get(region=region)
+    binding = SiteBinding.objects.get(region=region, region_revision=2)
     assert client.post(path, data).status_code == 400
     region.refresh_from_db()
-    assert region.revision == 1
-    assert list(SiteBinding.objects.filter(region=region)) == [binding]
+    assert region.revision == 2
+    assert list(SiteBinding.objects.filter(region=region).order_by("region_revision")) == [
+        system.binding,
+        binding,
+    ]
 
 
 def approved_admin_system() -> tuple[System, list[int]]:

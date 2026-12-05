@@ -67,7 +67,7 @@ def issue_forecast_days(plant: Plant, days: ForecastDays, actor: User) -> None:
             reference_at=now,
             issued_at=now,
             target_date=day,
-            cutoff_at=forecast_cutoff(day, configuration.binding),
+            cutoff_at=forecast_cutoff(day, configuration),
             mode="paid",
             status=MethodIssueStatus.ISSUED,
             payloads=payloads,

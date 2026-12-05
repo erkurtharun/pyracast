@@ -11,7 +11,7 @@ pytestmark = pytest.mark.django_db(transaction=True)
 
 
 @pytest.mark.parametrize("change", ["approval_revoked", "credential_rotated"])
-def test_a_plant_without_a_current_approved_binding_refuses_edits_with_the_reason(
+def test_suspension_blocks_edits_and_provider_key_rotation_keeps_the_plant_editable(
     monkeypatch: pytest.MonkeyPatch, change: str
 ) -> None:
     system, plant = make_plant(monkeypatch)
@@ -32,18 +32,19 @@ def test_a_plant_without_a_current_approved_binding_refuses_edits_with_the_reaso
         content_type="application/json",
     )
 
+    plant.refresh_from_db()
+    if change == "credential_rotated":
+        assert response.status_code == 200
+        assert plant.name == "Changed"
+        assert plant.current_configuration_id != configuration_id
+        assert PlantConfiguration.objects.count() == 2
+        return
+
     assert response.status_code == 400
     assert response.json() == {
         "code": "plant_edit_blocked",
-        "message": str(
-            EDIT_BLOCK_MESSAGES[
-                PlantEditBlock.SUSPENDED
-                if change == "approval_revoked"
-                else PlantEditBlock.CONNECTION_UNAVAILABLE
-            ]
-        ),
+        "message": str(EDIT_BLOCK_MESSAGES[PlantEditBlock.SUSPENDED]),
     }
-    plant.refresh_from_db()
     assert plant.name == "Plant"
     assert plant.current_configuration_id == previous_configuration["id"]
     assert PlantConfiguration.objects.values().get(pk=configuration_id) == (previous_configuration)

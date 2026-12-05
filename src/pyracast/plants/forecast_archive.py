@@ -1,12 +1,11 @@
 from copy import deepcopy
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
-from typing import cast
+from typing import Protocol, cast
 from zoneinfo import ZoneInfo
 
 from django.db.models import F
 
-from pyracast.connections.models import SiteBinding
 from pyracast.forecasts.models import ForecastSnapshot
 from pyracast.forecasts.sources import snapshot_rows
 from pyracast.irradiance import local_day_bounds
@@ -42,9 +41,20 @@ class PreparedForecastIssuance:
     outage_scenarios: dict[str, dict[str, object] | None]
 
 
-def forecast_cutoff(day: date, binding: SiteBinding) -> datetime:
-    daylight = daylight_window(day, binding.timezone, binding.latitude, binding.longitude)
-    start, _ = local_day_bounds(day, binding.timezone)
+class Located(Protocol):
+    @property
+    def timezone(self) -> str: ...
+
+    @property
+    def latitude(self) -> float: ...
+
+    @property
+    def longitude(self) -> float: ...
+
+
+def forecast_cutoff(day: date, located: Located) -> datetime:
+    daylight = daylight_window(day, located.timezone, located.latitude, located.longitude)
+    start, _ = local_day_bounds(day, located.timezone)
     return daylight.windows[0][0] if daylight.windows else start
 
 
@@ -87,15 +97,14 @@ def _prepare_for_configuration(
     factor = float(calibration.factor) if calibration and calibration.factor is not None else 1.0
     model = transfer_model(configuration, calibration)
     native = power_intervals(snapshot, configuration, model_version=model)
-    binding = configuration.binding
-    first = snapshot.collected_at.astimezone(ZoneInfo(binding.timezone)).date()
+    first = snapshot.collected_at.astimezone(ZoneInfo(configuration.timezone)).date()
     prepared = []
     for offset in range(3):
         day = first + timedelta(days=offset)
-        start, end = local_day_bounds(day, binding.timezone)
+        start, end = local_day_bounds(day, configuration.timezone)
         if not any(row.start < end and row.end > start for row in native):
             continue
-        cutoff = forecast_cutoff(day, binding)
+        cutoff = forecast_cutoff(day, configuration)
         if snapshot.collected_at >= cutoff or (
             snapshot.issued_at is not None and snapshot.issued_at >= cutoff
         ):
@@ -129,7 +138,7 @@ def _prepare_for_configuration(
                 plant_id=configuration.plant_id,
                 configuration_id=configuration.pk,
                 snapshot_id=snapshot.pk,
-                binding_id=binding.pk,
+                binding_id=snapshot.binding_id,
                 collected_at=snapshot.collected_at,
                 issued_at=snapshot.issued_at,
                 target_date=day,

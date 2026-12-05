@@ -299,7 +299,12 @@ def second_binding(system: System) -> SiteBinding:
         validated_at=NOW,
         validated_credential_revision=1,
     )
-    Region.objects.filter(pk=other.pk).update(status="approved", approved_binding=binding)
+    Region.objects.filter(pk=other.pk).update(
+        status="approved",
+        approved_binding=binding,
+        approved_revision=binding.region_revision,
+        approved_at=NOW,
+    )
     CollectionJob.objects.create(
         binding=binding,
         endpoint="forecasts",

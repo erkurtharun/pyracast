@@ -642,7 +642,12 @@ def test_the_whole_report_reads_a_fixed_number_of_statements_whatever_the_tenant
                 validated_at=NOW,
                 validated_credential_revision=system.account.credential_revision,
             )
-            Region.objects.filter(pk=region.pk).update(status="approved", approved_binding=binding)
+            Region.objects.filter(pk=region.pk).update(
+                status="approved",
+                approved_binding=binding,
+                approved_revision=binding.region_revision,
+                approved_at=NOW,
+            )
             store(
                 ReminderSchedule.objects.create(
                     region=region,

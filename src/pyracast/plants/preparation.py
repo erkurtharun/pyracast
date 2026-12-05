@@ -60,14 +60,15 @@ logger = logging.getLogger(__name__)
 def _matched_days(
     configuration: PlantConfiguration, observations: list[Measurement], now: datetime
 ) -> list[date]:
-    zone = ZoneInfo(configuration.binding.timezone)
+    zone = ZoneInfo(configuration.timezone)
     grouped: dict[date, list[Measurement]] = defaultdict(list)
     for observation in observations:
         grouped[observation.starts_at.astimezone(zone).date()].append(observation)
     matched = []
     for day, rows in grouped.items():
-        binding = configuration.binding
-        windows = daylight_window(day, str(zone), binding.latitude, binding.longitude).windows
+        windows = daylight_window(
+            day, str(zone), configuration.latitude, configuration.longitude
+        ).windows
         source = reference_intervals(configuration, day, now)
         evaluation = evaluate_samples(
             tuple(
@@ -107,13 +108,17 @@ def prepare_calibration(plant_id: int, now: datetime | None = None) -> Calibrati
             .get(pk=plant_id)
         )
         configuration = plant.current_configuration
-        if configuration is None or not binding_is_current(configuration.binding):
+        if (
+            configuration is None
+            or (binding := configuration.binding) is None
+            or not binding_is_current(binding)
+        ):
             return None
         if CalibrationRun.objects.filter(plant=plant, status__in=OPEN_STATUSES).exists():
             return None
         moment = timezone.now() if now is None else max(now, timezone.now())
-        today = moment.astimezone(ZoneInfo(configuration.binding.timezone)).date()
-        day_start, _ = local_day_bounds(today, configuration.binding.timezone)
+        today = moment.astimezone(ZoneInfo(configuration.timezone)).date()
+        day_start, _ = local_day_bounds(today, configuration.timezone)
         latest = (
             ProductionObservation.objects.filter(
                 plant=plant,
@@ -129,9 +134,9 @@ def prepare_calibration(plant_id: int, now: datetime | None = None) -> Calibrati
         if end_day is None:
             return None
         start, _ = local_day_bounds(
-            end_day - timedelta(days=AUTOMATIC_POOL_DAYS - 1), configuration.binding.timezone
+            end_day - timedelta(days=AUTOMATIC_POOL_DAYS - 1), configuration.timezone
         )
-        _, end = local_day_bounds(end_day, configuration.binding.timezone)
+        _, end = local_day_bounds(end_day, configuration.timezone)
         rows, _ = select_measurements(
             configuration, start, end, moment, observation_id_cutoff=watermark
         )

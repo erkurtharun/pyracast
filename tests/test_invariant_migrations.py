@@ -439,7 +439,7 @@ def _delivery(system: System) -> NotificationDelivery:
         schedule=ReminderSchedule.objects.create(region=system.region, effective_from=NOW),
         scheduled_for=NOW,
         available_at=NOW,
-        binding=system.binding,
+        region_revision=system.binding.region_revision,
         preparation_deadline=NOW,
         status="failed",
         last_error="mail_rejected",
@@ -581,14 +581,24 @@ def test_collection_migration_refuses_reference_imports_of_another_shape(
     assert NEW_CHECKS["forecasts_collectionjob"] <= checks("forecasts_collectionjob")
 
 
+def _legacy_normalized_reference(monkeypatch: pytest.MonkeyPatch) -> None:
+    system, target = scaled_system(monkeypatch)
+    actual_snapshot_for(system, date(2026, 11, 7))
+    normalize(system, target)
+    CollectionJob.objects.create(
+        binding=target,
+        scheduled_for=NOW,
+        available_at=NOW,
+        target_date=NOW.date() + timedelta(days=1),
+    )
+    migrate(PREVIOUS["forecasts"])
+
+
 @pytest.mark.usefixtures("leaf")
 def test_normalization_migration_refuses_a_factor_that_disagrees_with_its_capacities(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, target = scaled_system(monkeypatch)
-    actual_snapshot_for(system, date(2026, 11, 7))
-    normalize(system, target)
-    migrate(PREVIOUS["forecasts"])
+    _legacy_normalized_reference(monkeypatch)
     ReferenceCapacityNormalization.objects.update(factor=F("factor") * 2)
     assert set(audit()) == {
         f"forecasts_referencecapacitynormalization: {NORMALIZATION_FACTOR_RULE}"
@@ -631,11 +641,8 @@ FLOAT_LIMITS = (
 def test_the_factor_count_is_the_exact_quotient_and_never_fails_at_the_float_limits(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, target = scaled_system(monkeypatch)
-    actual_snapshot_for(system, date(2026, 11, 7))
-    normalize(system, target)
+    _legacy_normalized_reference(monkeypatch)
     rows = ReferenceCapacityNormalization.objects.all()
-    migrate(PREVIOUS["forecasts"])
 
     for source, capacity, factor in FLOAT_LIMITS:
         rows.update(source_capacity_kw=source, target_capacity_kw=capacity, factor=factor)

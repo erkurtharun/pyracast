@@ -194,25 +194,19 @@ def test_claim_rechecks_approval_and_the_morning_clock(
             MethodIssue.objects.filter(plant=plant, slot_at=MORNING, status="issued").count() == 3
         )
         return
-    if change in {"moved", "unqualified"}:
-        assert (job.status, job.last_error, job.finished_at, job.attempts) == (
-            "pending",
-            "",
-            None,
-            0,
-        )
+    expected: tuple[str, str, datetime | None, int]
+    if change == "moved":
+        expected = ("pending", "", None, 0)
+    elif change == "unqualified":
+        expected = ("stale", "region_changed", now, 0)
     else:
-        assert (job.status, job.last_error, job.finished_at, job.attempts) == (
-            "stale",
-            "schedule_changed",
-            now,
-            0,
-        )
+        expected = ("stale", "schedule_changed", now, 0)
+    assert (job.status, job.last_error, job.finished_at, job.attempts) == expected
     assert not MethodIssue.objects.exists()
 
 
 @pytest.mark.parametrize("count", [1, 3])
-def test_method_scheduling_and_claim_read_only_the_approval_slot_from_collection(
+def test_method_scheduling_and_claim_do_not_read_provider_collection(
     monkeypatch: pytest.MonkeyPatch, count: int
 ) -> None:
     system, plant = neutral_plant(monkeypatch)
@@ -244,6 +238,5 @@ def test_method_scheduling_and_claim_read_only_the_approval_slot_from_collection
     assert all(actual <= limit for actual, limit in zip(counts, limits, strict=True)), counts
     queries = [str(row["sql"]) for batch in (idle, due, claim) for row in batch.captured_queries]
     assert not [sql for sql in queries if "connections_provideraccount" in sql], counts
-    approval_reads = [sql for sql in queries if "forecasts_collectionjob" in sql]
-    assert len(approval_reads) == 2 * count + 1
-    assert all('ORDER BY "forecasts_collectionjob"."created_at"' in sql for sql in approval_reads)
+    assert not [sql for sql in queries if "connections_sitebinding" in sql], counts
+    assert not [sql for sql in queries if "forecasts_collectionjob" in sql], counts

@@ -327,7 +327,10 @@ def replacement_binding(system: System, *, approved_at: datetime = NOW) -> SiteB
         **{name: getattr(target, name) for name in SETTINGS},
     )
     Region.objects.filter(pk=region.pk).update(
-        revision=fresh.region_revision, approved_binding=fresh
+        revision=fresh.region_revision,
+        approved_binding=fresh,
+        approved_revision=fresh.region_revision,
+        approved_at=approved_at,
     )
     CollectionJob.objects.create(
         binding=fresh,

@@ -78,7 +78,7 @@ def plant_production_comparison(
     with read_snapshot():
         membership = tenant_membership(actor, tenant_id)
         region = Region.objects.active().get(pk=region_id, tenant_id=tenant_id)
-        plants = Plant.objects.select_related("current_configuration__binding__provider_account")
+        plants = Plant.objects.select_related("current_configuration")
         plant = plants.get(pk=plant_id, region=region)
         plant.region = region
         return production_comparison(

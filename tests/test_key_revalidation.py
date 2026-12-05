@@ -18,6 +18,7 @@ from pyracast.background.failures import PhaseOutcome
 from pyracast.connections import operations
 from pyracast.connections.contracts import ProviderAdapter, ProviderError
 from pyracast.connections.models import ProviderAccount, SiteBinding
+from pyracast.errors import ConflictError, ErrorCode
 from pyracast.forecasts import revalidation
 from pyracast.forecasts.budget import VALIDATION_IN_FLIGHT
 from pyracast.forecasts.models import RequestAttempt
@@ -32,6 +33,7 @@ from pyracast.forecasts.validation import validate_binding
 from pyracast.orchestration import dispatcher as command
 from pyracast.orchestration.kinds import REVALIDATION
 from pyracast.regions.models import AuditEvent, Region
+from pyracast.regions.review import SETUP_CHANGED
 from pyracast.trash import restore_region, trash_region
 from tests.support.domain import NOW, FakeAdapter, System, make_system, provider_key
 from tests.support.providers import replace_key
@@ -61,7 +63,12 @@ def second_plant(system: System, name: str = "Second site", longitude: int = 30)
         validated_credential_revision=1,
         capacity_semantics_verified=True,
     )
-    Region.objects.filter(pk=region.pk).update(status="approved", approved_binding=binding)
+    Region.objects.filter(pk=region.pk).update(
+        status="approved",
+        approved_binding=binding,
+        approved_revision=binding.region_revision,
+        approved_at=NOW,
+    )
     return binding
 
 
@@ -367,7 +374,7 @@ def test_a_plant_changed_meanwhile_is_skipped(monkeypatch: pytest.MonkeyPatch) -
     replaced(system)
 
     def changed(*args: object, **kwargs: object) -> None:
-        raise ValidationError("This provider binding is no longer current.")
+        raise ConflictError(ErrorCode.CONFLICT, SETUP_CHANGED)
 
     monkeypatch.setattr(revalidation, "validate_binding", changed)
 

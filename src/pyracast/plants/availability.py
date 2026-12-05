@@ -74,6 +74,8 @@ def interval_is_covered(
 def available_date_bounds(
     configuration: PlantConfiguration, as_of: datetime
 ) -> tuple[date | None, date | None]:
+    if configuration.binding_id is None:
+        return None, None
     bounds = (
         ForecastSnapshot.objects.filter(
             job__binding_id=configuration.binding_id,
@@ -87,7 +89,7 @@ def available_date_bounds(
     )
     if bounds["start"] is None or bounds["end"] is None:
         return None, None
-    zone = ZoneInfo(configuration.binding.timezone)
+    zone = ZoneInfo(configuration.timezone)
     first = bounds["start"].astimezone(zone).date()
     last = min(
         (bounds["end"] - timedelta(microseconds=1)).astimezone(zone).date(),

@@ -1,19 +1,12 @@
 from collections.abc import Iterable
 
-from django.db.models import Q
-
-from pyracast.connections.models import SiteBinding
 from pyracast.regions.models import Region, approved_at_current_revision
 
 
-def _notifiable() -> Q:
-    return approved_at_current_revision()
-
-
-def binding_can_notify(binding: SiteBinding) -> bool:
+def revision_can_notify(region_id: int, revision: int) -> bool:
     return (
         Region.objects.active()
-        .filter(_notifiable(), pk=binding.region_id, approved_binding_id=binding.pk)
+        .filter(approved_at_current_revision(), pk=region_id, approved_revision=revision)
         .exists()
     )
 
@@ -21,6 +14,6 @@ def binding_can_notify(binding: SiteBinding) -> bool:
 def notifiable_regions(region_ids: Iterable[int]) -> set[int]:
     return set(
         Region.objects.active()
-        .filter(_notifiable(), pk__in=list(region_ids))
+        .filter(approved_at_current_revision(), pk__in=list(region_ids))
         .values_list("pk", flat=True)
     )
