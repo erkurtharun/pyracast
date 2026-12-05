@@ -4,41 +4,63 @@ from typing import Any, cast
 
 import pytest
 from django.core.exceptions import ValidationError
+from django.core.management.base import CommandError
 from django.db import IntegrityError, transaction
 from django.urls import reverse
 
+from pyracast.forecasts.faults import DamagedStoredDataError
 from pyracast.incidents.detection_state import OutageDetectionScan, OutageReferenceSource
+from pyracast.incidents.evidence import select_incidents
 from pyracast.incidents.models import OutageCandidate, PlantIncident
 from pyracast.incidents.operations import save_incident
 from pyracast.irradiance import local_day_bounds
 from pyracast.method_forecasts import outage_runtime
 from pyracast.method_forecasts.outage_runtime import _claim, _publish, evaluate_claim
+from pyracast.method_forecasts.retrospective import read_selection
+from pyracast.method_forecasts.runtime import refusal
+from pyracast.method_forecasts.status import retrospective_lines
 from pyracast.plants.activation import activate_calibration
+from pyracast.plants.availability import reference_intervals
+from pyracast.plants.calibration_runs import calibration_capacity
 from pyracast.plants.capacity import capacity_rows
+from pyracast.plants.forecast_archive import prepare_forecast_issuances
 from pyracast.plants.forecasting import forecast_payload, power_intervals
 from pyracast.plants.incident_forecasts import MethodDayPower, incident_scenario
-from pyracast.plants.models import PlantEvent
+from pyracast.plants.models import (
+    CalibrationRun,
+    MethodIssueStatus,
+    MountingType,
+    PlantConfiguration,
+    PlantEvent,
+)
 from pyracast.plants.numerics import MODEL_VERSION, PowerInterval
 from pyracast.plants.operations import request_calibration, revise_plant
 from pyracast.plants.outage_signals import DetectionHour, ReferencePiece, initial_checkpoint
 from pyracast.plants.parameters import declared_parameters
+from pyracast.plants.preparation import prepare_calibration
 from pyracast.plants.production_changes import PreparedChange, capacity_warnings
 from pyracast.plants.training import run_calibration
+from pyracast.regions.models import Region
 from pyracast.solar import daylight_window
 from tests.support.api import verified_admin
 from tests.support.errors import raises_code
+from tests.support.invariants import stored_again
 from tests.support.method_issues import capacity_of
 from tests.support.plant_capacity import (
+    EARLIEST,
+    FIRST,
     FUTURE,
     MORNING,
     SECOND,
     TODAY,
     CapacitySite,
+    make_capacity_site,
+    period,
 )
 from tests.support.plant_capacity import (
     capacity_site as capacity_site,
 )
-from tests.support.plant_operations import ready_run, request_run, snapshot_for
+from tests.support.plant_operations import ready_run, request_run, saved_actuals, snapshot_for
 from tests.support.plant_training import history
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -428,3 +450,131 @@ def test_workspace_console_displays_the_current_row_panel_capacity(
     response = operator.get(url)
     assert response.status_code == 200, response.content
     assert b"130.48" in response.content
+
+
+def test_production_before_the_earliest_row_has_no_reference_or_warning(
+    capacity_site: CapacitySite,
+) -> None:
+    site = capacity_site
+    configuration = site.plant.current_configuration
+    assert configuration is not None
+    day = EARLIEST - DAY
+    saved_actuals(site.system, day)
+    assert reference_intervals(configuration, day, MORNING) == ()
+    start = datetime.combine(day, datetime.min.time(), UTC) + 10 * HOUR
+    change = PreparedChange(start, start + HOUR, 500, "valid", "operator", False, None)
+    assert capacity_warnings(configuration, [change]) == []
+
+
+def test_a_forecast_collected_before_the_capacity_list_has_no_issue_or_scenario(
+    capacity_site: CapacitySite,
+) -> None:
+    site = capacity_site
+    configuration = site.plant.current_configuration
+    assert configuration is not None
+    day = date(2026, 11, 20)
+    before_list = snapshot_for(
+        site.system, day, collected_at=datetime(2026, 11, 19, 12, tzinfo=UTC)
+    )
+    assert prepare_forecast_issuances(before_list) == ()
+    earlier_day = EARLIEST - DAY
+    before_rows = snapshot_for(site.system, earlier_day, collected_at=MORNING - DAY)
+    for target, snapshot in ((day, before_list), (earlier_day, before_rows)):
+        start, _ = local_day_bounds(target, configuration.timezone)
+        save_incident(
+            site.system.member,
+            site.system.tenant.pk,
+            site.system.region.pk,
+            site.plant.pk,
+            **incident_values(60) | {"starts_at": start + 9 * HOUR, "ends_at": start + 12 * HOUR},
+        )
+        outlook = {
+            "plant_id": site.plant.pk,
+            "configuration_id": configuration.pk,
+            "calibration_id": None,
+            "result": {"provenance": {"snapshot_id": snapshot.pk}},
+        }
+        assert incident_scenario(outlook, target, 60, MORNING).scenario is None
+
+
+def test_moments_before_the_capacity_list_select_nothing(capacity_site: CapacitySite) -> None:
+    site = capacity_site
+    before = MORNING - 5 * DAY
+    assert read_selection(site.plant, before) is None
+    with pytest.raises(CommandError, match=r"The plant has no capacity list."):
+        list(retrospective_lines(site.plant, [], stored=False, now=before))
+
+
+def test_a_list_starting_after_plant_local_today_offers_no_current_capacity(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    site = make_capacity_site(monkeypatch, [period(TODAY, 100, 130)])
+    configuration_id = site.plant.current_configuration_id
+    assert configuration_id is not None
+    behind = "Pacific/Pago_Pago"
+    PlantConfiguration.objects.filter(pk=configuration_id).update(timezone=behind)
+    with raises_code("configuration_unavailable"):
+        request_calibration(
+            site.system.admin,
+            site.system.tenant.pk,
+            site.system.region.pk,
+            site.plant.pk,
+            configuration_id=configuration_id,
+            start_date=TODAY - 10 * DAY,
+            end_date=TODAY - 3 * DAY,
+        )
+    assert prepare_calibration(site.plant.pk) is None
+    Region.objects.filter(pk=site.system.region.pk).update(timezone=behind)
+    operator, _ = verified_admin()
+    response = operator.get(reverse("admin:workspace_tenant", args=(site.system.tenant.pk,)))
+    assert response.status_code == 200, response.content
+    assert (
+        b'<td data-label="Panel capacity (MWp)"><span class="muted">Not set</span></td>'
+        in response.content
+    )
+
+
+def test_the_outage_recheck_keeps_a_pending_recheck_and_skips_history_before_its_limit(
+    capacity_site: CapacitySite,
+) -> None:
+    site = capacity_site
+    scan = processed_scan(site)
+    earliest = TODAY - timedelta(days=400)
+    response = site.save("correct", entry=2, **(SECOND | {"first_day": "2026-03-06"}))
+    assert response.status_code == 200, response.content
+    response = site.save("correct", revision=2, entry=1, **(FIRST | {"dc_capacity_mw": 122}))
+    assert response.status_code == 200, response.content
+    scan.refresh_from_db()
+    assert scan.processed_through == earliest - DAY
+    assert scan.checkpoint["recheck_until"] == (TODAY - DAY).isoformat()
+    stale = processed_scan(site, processed_through=earliest - 2 * DAY, checkpoint={})
+    response = site.save("correct", revision=3, entry=1, **(FIRST | {"dc_capacity_mw": 123}))
+    assert response.status_code == 200, response.content
+    stale.refresh_from_db()
+    assert (stale.processed_through, stale.checkpoint) == (earliest - 2 * DAY, {})
+
+
+def test_stored_outage_evidence_needs_a_positive_declared_panel_capacity(
+    capacity_site: CapacitySite,
+) -> None:
+    site = capacity_site
+    incident = save_incident(
+        site.system.member,
+        site.system.tenant.pk,
+        site.system.region.pk,
+        site.plant.pk,
+        **incident_values(60),
+    )
+    revision = incident.revisions.get()
+    stored_again(revision, snapshot={**revision.snapshot, "declared_dc_mw": 0})
+    start = datetime(2026, 3, 1, tzinfo=UTC)
+    with pytest.raises(DamagedStoredDataError) as damage:
+        select_incidents(site.plant.pk, start, start + DAY, MORNING)
+    assert (damage.value.kind, damage.value.fault) == ("incident_revision", "ValueError")
+
+
+def test_rules_for_a_missing_capacity_pin() -> None:
+    tracking = PlantConfiguration(mounting_type=MountingType.TRACKING, timezone="UTC")
+    assert refusal(tracking, None) == MethodIssueStatus.FACTS_INCOMPLETE
+    with pytest.raises(ValueError, match="requires a capacity revision"):
+        calibration_capacity(CalibrationRun(), tracking)

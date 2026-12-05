@@ -29,9 +29,9 @@ from pyracast.plants.calibration_runs import (
 from pyracast.plants.capacity import (
     Values,
     capacity_rows,
+    current_capacity,
     declare_capacity,
     in_force,
-    latest_capacity,
     local_day,
 )
 from pyracast.plants.events import record_plant_event
@@ -332,9 +332,7 @@ def request_calibration(
             raise ValidationError(
                 gettext("Choose a period of 7 to 90 days that ends before today.")
             )
-        capacity = latest_capacity(plant.pk)
-        if capacity is None:
-            raise DomainError(ErrorCode.CONFIGURATION_UNAVAILABLE)
+        capacity = current_capacity(plant.pk)
         row = in_force(capacity_rows(capacity), local_day(now, configuration.timezone))
         if row is None:
             raise DomainError(ErrorCode.CONFIGURATION_UNAVAILABLE)

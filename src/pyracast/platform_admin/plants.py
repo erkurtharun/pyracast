@@ -264,8 +264,6 @@ def save_plant_details(
         site = form.site
         capacity_changed = False
         if isinstance(site, SiteInput):
-            if capacity is None:
-                raise DomainError(ErrorCode.CONFIGURATION_UNAVAILABLE)
             revision, rows = capacity
             previous = rows[0]
             values = site.capacity_values()
@@ -333,15 +331,14 @@ def new_plant(request: HttpRequest, tenant_id: int, *, site: PlatformAdminSite) 
     form.fields["capacities_from"].widget.attrs["max"] = local_day(timezone.now(), zone).isoformat()
 
     def create() -> HttpResponse:
-        if not isinstance(form.site, SiteInput):
-            raise DomainError(ErrorCode.INVALID_REQUEST)
+        site = cast(SiteInput, form.site)
         region = submit_site(
             cast(User, request.user),
             tenant.pk,
-            form.site.parameters(),
-            form.site.capacity_values(),
+            site.parameters(),
+            site.capacity_values(),
             platform=True,
-            **form.site.location(),
+            **site.location(),
         )
         messages.success(
             request,

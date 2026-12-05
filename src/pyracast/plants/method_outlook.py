@@ -99,10 +99,7 @@ def method_outlook(
         daylight = daylight_window(
             target_date, configuration.timezone, configuration.latitude, configuration.longitude
         )
-        capacity = capacity_for_issue(issue)
-        if capacity is None:
-            return outlook
-        power = MethodDayPower(steps, daylight, capacity)
+        power = MethodDayPower(steps, daylight, capacity_for_issue(issue))
         outlook["outage_scenario"] = incident_scenario(
             outlook, target_date, resolution_minutes, now, method_day=power
         ).scenario

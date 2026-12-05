@@ -15,8 +15,8 @@ from pyracast.plants.capacity import (
     Row,
     capacity_rows,
     capacity_rows_subquery,
+    covering,
     decode_capacity_rows,
-    in_force,
 )
 from pyracast.plants.forecast_archive import forecast_cutoff
 from pyracast.plants.forecasting import stored_figure
@@ -44,7 +44,7 @@ class Issued:
     issue: MethodIssue
 
     @property
-    def capacity(self) -> Row | None:
+    def capacity(self) -> Row:
         return capacity_for_issue(self.issue)
 
 
@@ -76,10 +76,10 @@ def _with_capacity(issues: QuerySet[MethodIssue]) -> QuerySet[MethodIssue]:
     )
 
 
-def capacity_for_issue(issue: MethodIssue) -> Row | None:
+def capacity_for_issue(issue: MethodIssue) -> Row:
     held = getattr(issue, "pinned_rows", None)
     rows = capacity_rows(issue.capacity) if held is None else decode_capacity_rows(held)
-    return in_force(rows, issue.target_date)
+    return covering(rows, issue.target_date)
 
 
 def issue_at_current_location() -> Q:

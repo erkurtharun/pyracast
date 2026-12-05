@@ -25,7 +25,7 @@ from pyracast.plants.calibration_runs import (
     finish_run,
     pin_inputs,
 )
-from pyracast.plants.capacity import Row, capacity_rows, in_force, latest_capacity
+from pyracast.plants.capacity import Row, capacity_rows, current_capacity, in_force
 from pyracast.plants.incident_policy import exclusions_changed
 from pyracast.plants.measurements import (
     Measurement,
@@ -122,9 +122,7 @@ def prepare_calibration(plant_id: int, now: datetime | None = None) -> Calibrati
             return None
         moment = timezone.now() if now is None else max(now, timezone.now())
         today = moment.astimezone(ZoneInfo(configuration.timezone)).date()
-        revision = latest_capacity(plant.pk)
-        if revision is None:
-            return None
+        revision = current_capacity(plant.pk)
         capacity = in_force(capacity_rows(revision), today)
         if capacity is None:
             return None

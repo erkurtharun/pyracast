@@ -44,7 +44,14 @@ from pyracast.openmeteo.satellite import (
     SatelliteSeries,
     fetch_satellite,
 )
-from pyracast.plants.capacity import Row, capacity_rows, in_force, latest_capacity
+from pyracast.plants.capacity import (
+    Row,
+    capacity_rows,
+    covering,
+    current_capacity,
+    in_force,
+    latest_capacity,
+)
 from pyracast.plants.forecasting import power_limit
 from pyracast.plants.measurements import select_measurements
 from pyracast.plants.models import Plant, PlantConfiguration, active_plant
@@ -439,9 +446,7 @@ def _claim(scan_id: int, now: datetime) -> ScanClaim | None:
         state = {**initial_checkpoint(), "reference_source": source}
         previous = None
         usable = None
-    capacity = latest_capacity(plant.pk)
-    if capacity is None:
-        return None
+    capacity = current_capacity(plant.pk)
     rows = capacity_rows(capacity)
     first = _historical_limit(configuration, today, meter_starts_at, rows=rows)
     if previous is not None:
@@ -620,12 +625,9 @@ def evaluate_claim(claim: ScanClaim, now: datetime) -> ScanResult:
         if any(row.value_mwh is not None for row in measured.values()):
             references = _collect(claim, source, start, end, now)
         for day in _day_iterator(claim.start_day, claim.end_day):
-            capacity = in_force(claim.capacity_rows, day)
-            if capacity is None:
-                continue
-            day_cap = power_limit(configuration, capacity.export_limit_mw)
-            if day_cap is None:
-                continue
+            capacity = covering(claim.capacity_rows, day)
+            # Known once today's cap is: a missing cap depends on the configuration, not the row.
+            day_cap = cast(float, power_limit(configuration, capacity.export_limit_mw))
             hours = comparable_day(
                 configuration,
                 day,

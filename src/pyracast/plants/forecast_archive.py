@@ -9,7 +9,7 @@ from django.db.models import F
 from pyracast.forecasts.models import ForecastSnapshot
 from pyracast.forecasts.sources import snapshot_rows
 from pyracast.irradiance import local_day_bounds
-from pyracast.plants.capacity import capacity_rows, in_force, latest_capacity
+from pyracast.plants.capacity import capacity_rows, latest_capacity
 from pyracast.plants.forecasting import (
     calibration_at,
     forecast_payload,
@@ -106,8 +106,6 @@ def _prepare_for_configuration(
     prepared = []
     for offset in range(3):
         day = first + timedelta(days=offset)
-        if in_force(rows, day) is None:
-            continue
         start, end = local_day_bounds(day, configuration.timezone)
         if not any(row.start < end and row.end > start for row in native):
             continue

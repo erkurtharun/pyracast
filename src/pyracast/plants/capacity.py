@@ -93,6 +93,13 @@ def in_force[T: Dated](rows: Sequence[T], day: date) -> T | None:
     return next((row for row in reversed(rows) if row.first_day <= day), None)
 
 
+def covering[T: Dated](rows: Sequence[T], day: date) -> T:
+    """The row in force on a day the caller's own bounds keep on or after the earliest row."""
+    if (row := in_force(rows, day)) is None:
+        raise ValueError(f"The capacity list starts after {day.isoformat()}.")
+    return row
+
+
 def history_start(history_from: date, capacity: PlantCapacity) -> date:
     return max(history_from, capacity_rows(capacity)[0].first_day)
 
@@ -180,6 +187,13 @@ def latest_capacity(plant_id: int, *, as_of: datetime | None = None) -> PlantCap
     return revisions.prefetch_related("rows").first()
 
 
+def current_capacity(plant_id: int) -> PlantCapacity:
+    """Every plant has a list from its creation (decision 2), so none is a broken invariant."""
+    return (
+        PlantCapacity.objects.filter(plant_id=plant_id).prefetch_related("rows").latest("revision")
+    )
+
+
 def capacity_rows_subquery(capacity_id: OuterRef) -> ArraySubquery:
     rows = (
         PlantCapacityRow.objects.filter(capacity_id=capacity_id)
@@ -218,11 +232,10 @@ def with_latest_capacity(plants: QuerySet[Plant]) -> QuerySet[Plant]:
     return plants.annotate(capacity_version=Subquery(revision))
 
 
-def plant_capacity(plant: Plant) -> tuple[int, tuple[Row, ...]] | None:
+def plant_capacity(plant: Plant) -> tuple[int, tuple[Row, ...]]:
     if (version := getattr(plant, "capacity_version", None)) is not None:
         return version["revision"], decode_capacity_rows(version["rows"])
-    if (capacity := latest_capacity(plant.pk)) is None:
-        return None
+    capacity = current_capacity(plant.pk)
     return capacity.revision, capacity_rows(capacity)
 
 

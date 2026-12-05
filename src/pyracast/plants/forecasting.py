@@ -11,7 +11,14 @@ from pyracast.forecasts.faults import snapshot_row
 from pyracast.forecasts.models import ForecastSnapshot
 from pyracast.forecasts.sources import snapshot_rows
 from pyracast.irradiance import local_day_bounds
-from pyracast.plants.capacity import Row, capacity_rows, in_force, latest_capacity, local_day
+from pyracast.plants.capacity import (
+    Row,
+    capacity_rows,
+    covering,
+    in_force,
+    latest_capacity,
+    local_day,
+)
 from pyracast.plants.models import (
     CalibrationActivation,
     CalibrationRun,
@@ -170,9 +177,7 @@ def forecast_payload(
     if rows is None:
         revision = latest_capacity(configuration.plant_id, as_of=snapshot.collected_at)
         rows = capacity_rows(revision) if revision is not None else ()
-    capacity = in_force(rows, target_date)
-    if capacity is None:
-        raise ValueError("Forecasts require capacity for their target day.")
+    capacity = covering(rows, target_date)
     limit = power_limit(configuration, capacity.export_limit_mw)
     start, end = local_day_bounds(target_date, configuration.timezone)
     selected = snapshot_rows(snapshot)

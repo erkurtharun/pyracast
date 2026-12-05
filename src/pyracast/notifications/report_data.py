@@ -52,10 +52,7 @@ def _issued_day(day: date, issued: Issued | None, known_at: datetime) -> ReportD
     issue = issued.issue
     normal = deepcopy(cast(dict[str, dict[str, Any]], issue.payloads)["60"])
     daylight = normal["daylight"]
-    capacity = issued.capacity
     row["normal"] = normal
-    if capacity is None:
-        return row
     method_day = MethodDayPower(
         tuple(
             PowerInterval(
@@ -76,7 +73,7 @@ def _issued_day(day: date, issued: Issued | None, known_at: datetime) -> ReportD
             datetime.fromisoformat(daylight["sunset"]) if daylight["sunset"] is not None else None,
             daylight["status"],
         ),
-        capacity,
+        issued.capacity,
     )
     scenario = incident_scenario(
         {

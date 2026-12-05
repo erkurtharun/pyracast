@@ -9,19 +9,24 @@ from django.test import Client
 
 from pyracast.accounts.models import Membership, WorkspaceRole
 from pyracast.accounts.operations import reassign_workspace_admin
+from pyracast.errors import DomainError
 from pyracast.forecasts.models import CollectionJob
 from pyracast.incidents.detection_state import OutageDetectionScan
 from pyracast.metering.models import EpiasCollectionJob
+from pyracast.method_forecasts.capacity_save import save_capacity
+from pyracast.plants.capacity import Correct, Row, covering, first_difference
 from pyracast.plants.models import PlantConfiguration, PlantEvent
 from pyracast.regions.models import RegionStatus
 from pyracast.trash import trash_region
 from tests.support.concurrency import behind_open_transaction
 from tests.support.method_issues import weather_transport
 from tests.support.plant_capacity import (
+    EARLIEST,
     FIRST,
     FUTURE,
     MORNING,
     SECOND,
+    STEP,
     TODAY,
     CapacitySite,
     make_capacity_site,
@@ -331,3 +336,89 @@ def test_recorded_capacity_revisions_and_rows_are_immutable(
     model = apps.get_model("plants", model_name)
     with pytest.raises(IntegrityError, match="immutable"), transaction.atomic():
         model._default_manager.filter(**{scope: capacity_site.plant.pk}).update(**updates)
+
+
+def test_a_repeated_add_after_its_success_changes_nothing(capacity_site: CapacitySite) -> None:
+    first = capacity_site.save("add", **FUTURE)
+    assert first.status_code == 200, first.content
+    repeated = capacity_site.save("add", **FUTURE)
+    assert repeated.status_code == 200, repeated.content
+    assert repeated.json() == first.json()
+    assert (
+        PlantEvent.objects.filter(plant=capacity_site.plant, action="capacity_changed").count() == 1
+    )
+
+
+def test_deleting_the_last_planned_row_keeps_the_rows_before_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    site = make_capacity_site(monkeypatch, [FIRST, SECOND, FUTURE])
+    response = site.save("delete", entry=3)
+    assert response.status_code == 200, response.content
+    assert response.json()["capacity"] == {
+        "revision": 2,
+        "rows": [
+            SECOND | {"entry": 2, "state": "current"},
+            FIRST | {"entry": 1, "state": "past"},
+        ],
+    }
+
+
+@pytest.mark.parametrize(
+    ("operation", "values", "field"),
+    [
+        ("correct", {"revision": 1, "entry": 9, **FUTURE}, "entry"),
+        ("add", {"revision": 2, **FUTURE}, "revision"),
+    ],
+)
+def test_an_unknown_entry_or_revision_is_refused_on_its_field(
+    capacity_site: CapacitySite, operation: str, values: dict[str, Any], field: str
+) -> None:
+    response = capacity_site.client.post(
+        f"{capacity_site.plant_url}capacity/",
+        {"operation": operation, **values},
+        content_type="application/json",
+    )
+    assert response.status_code == 400, response.content
+    assert response.json()["code"] == "invalid_request"
+    assert response.json()["fields"].keys() == {field}
+    assert not PlantEvent.objects.filter(plant=capacity_site.plant, action="capacity_changed")
+
+
+def test_a_delete_carrying_values_is_refused(capacity_site: CapacitySite) -> None:
+    response = capacity_site.save("delete", entry=2, **FUTURE)
+    assert response.status_code == 400, response.content
+    assert response.json()["code"] == "invalid_request"
+    assert not PlantEvent.objects.filter(plant=capacity_site.plant, action="capacity_changed")
+
+
+def test_the_platform_administrator_corrects_only_an_unapproved_earliest_row(
+    capacity_site: CapacitySite,
+) -> None:
+    site = capacity_site
+    platform = User.objects.create_superuser(username="platform", email="platform@example.com")
+    with pytest.raises(DomainError) as refused:
+        save_capacity(
+            platform,
+            site.system.tenant.pk,
+            site.system.region.pk,
+            site.plant.pk,
+            1,
+            Correct(Row(1, EARLIEST, 93.01, 121.08 + 1)),
+            platform=True,
+        )
+    assert refused.value.code == "invalid_request"
+    assert not PlantEvent.objects.filter(plant=site.plant, action="capacity_changed")
+
+
+def test_the_first_difference_of_equal_lists_is_none() -> None:
+    rows = (Row(1, EARLIEST, 93.01, 121.08), Row(2, STEP, 100, 130.48))
+    assert first_difference(rows, rows) is None
+    assert first_difference(rows, rows[:1]) == STEP
+
+
+def test_a_day_before_the_earliest_row_is_not_covered() -> None:
+    rows = (Row(1, STEP, 100, 130.48),)
+    assert covering(rows, STEP) == rows[0]
+    with pytest.raises(ValueError, match="starts after 2026-03-07"):
+        covering(rows, STEP - timedelta(days=1))

@@ -18,7 +18,7 @@ from pyracast.accounts.models import WorkspaceRole
 from pyracast.db import read_snapshot
 from pyracast.errors import UNEXPECTED, ConflictError, DomainError, ErrorCode
 from pyracast.plants.availability import interval_is_covered, reference_intervals
-from pyracast.plants.capacity import capacity_rows, in_force, latest_capacity, local_day
+from pyracast.plants.capacity import capacity_rows, current_capacity, in_force, local_day
 from pyracast.plants.events import record_plant_event
 from pyracast.plants.forecasting import power_limit
 from pyracast.plants.measurements import (
@@ -271,10 +271,7 @@ def prepare_production_changes(
 def capacity_warnings(
     configuration: PlantConfiguration, rows: list[PreparedChange]
 ) -> list[dict[str, Any]]:
-    revision = latest_capacity(configuration.plant_id)
-    if revision is None:
-        return []
-    installed = capacity_rows(revision)
+    installed = capacity_rows(current_capacity(configuration.plant_id))
     warnings = []
     for row in rows:
         if row.reverted:

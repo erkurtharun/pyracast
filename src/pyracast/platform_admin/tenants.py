@@ -276,10 +276,8 @@ def workspace_context(tenant: Tenant) -> dict[str, Any]:
         "region"
     )
     for plant in plants:
-        capacity = plant_capacity(plant)
-        if capacity is None:
-            continue
-        if (current := in_force(capacity[1], local_day(now, plant.region.timezone))) is not None:
+        _revision, rows = plant_capacity(plant)
+        if (current := in_force(rows, local_day(now, plant.region.timezone))) is not None:
             capacities[plant.region_id] = current.dc_capacity_mw
     return {
         "tenant": tenant,

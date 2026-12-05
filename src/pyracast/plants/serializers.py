@@ -244,10 +244,7 @@ class PlantOutput(serializers.ModelSerializer[Plant]):
 
     @extend_schema_field(CapacityOutput)
     def get_capacity(self, plant: Plant) -> dict[str, Any]:
-        result = plant_capacity(plant)
-        if result is None:
-            raise ValueError("A plant requires a capacity list.")
-        revision, rows = result
+        revision, rows = plant_capacity(plant)
         today = local_day(timezone.now(), plant.region.timezone)
         current = in_force(rows, today)
         return {
