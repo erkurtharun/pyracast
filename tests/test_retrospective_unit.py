@@ -6,12 +6,14 @@ from django.conf import LazySettings
 from django.db import OperationalError, connection
 from django.utils import timezone
 
+from pyracast.connections.models import SiteBinding
 from pyracast.forecast_method.contract import Member, PlantFacts, Site
 from pyracast.forecasts.models import CollectionJob
 from pyracast.irradiance import local_day_bounds
 from pyracast.method_forecasts import issue
 from pyracast.method_forecasts.inputs import WeatherSite, dated_facts, prepare
 from pyracast.openmeteo.access import Mode
+from pyracast.plants.forecast_archive import forecast_cutoff
 from pyracast.plants.models import (
     MethodIssue,
     MountingType,
@@ -187,10 +189,10 @@ def test_a_stored_issue_uses_first_daylight_at_the_site_in_force_at_delivery(
     system.binding.refresh_from_db()
     binding = replacement_binding(system, approved_at=NOW)
     CollectionJob.objects.filter(binding=binding).update(status="succeeded")
-    system.binding.latitude = 34.05
-    system.binding.longitude = -118.24
-    system.binding.timezone = "America/Los_Angeles"
-    system.binding.save(update_fields=("latitude", "longitude", "timezone"))
+    earlier_site = {"latitude": 34.05, "longitude": -118.24, "timezone": "America/Los_Angeles"}
+    SiteBinding.objects.filter(pk=system.binding.pk).update(**earlier_site)
+    PlantConfiguration.objects.filter(pk=historical.pk).update(**earlier_site)
+    historical.refresh_from_db()
     plant.current_configuration = PlantConfiguration.objects.create(
         plant=plant,
         region=system.region,
@@ -216,6 +218,7 @@ def test_a_stored_issue_uses_first_daylight_at_the_site_in_force_at_delivery(
     daylight = daylight_window(
         DAY, system.region.timezone, system.region.latitude, system.region.longitude
     )
+    assert forecast_cutoff(DAY, historical) != daylight.windows[0][0]
     assert (row.configuration_id, row.status, row.cutoff_at) == (
         historical.pk,
         "issued",
