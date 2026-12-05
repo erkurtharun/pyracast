@@ -70,8 +70,8 @@ def preflight(apps: Apps, schema_editor: BaseDatabaseSchemaEditor) -> None:
         if configured and latest is None:
             rules.append("a configuration requires recorded facts")
         submission = getattr(plant, "submission", None)
+        current = next((row[1:] for row in reversed(periods) if row[0] <= today), None)
         if configured and latest is not None:
-            current = next((row[1:] for row in reversed(periods) if row[0] <= today), None)
             configuration = plant.current_configuration
             declared = (configuration.export_limit_mw, configuration.dc_capacity_mw)
             # Owner's decision of 5 December 2026: the dated list is the truth at the cutover; a
@@ -81,12 +81,14 @@ def preflight(apps: Apps, schema_editor: BaseDatabaseSchemaEditor) -> None:
                     f"plants: plant {plant.pk}: configuration {_pair(*declared)}, "
                     f"capacity in force {_pair(*current)}"
                 )
-            if (
-                submission is not None
-                and submission.base_configuration_id == plant.current_configuration_id
-                and current != (submission.export_limit_mw, submission.dc_capacity_mw)
-            ):
-                rules.append("a submission awaiting approval declares other capacity values")
+        # Also before a first approval: a recorded list is copied and the submission's pair dropped.
+        if (
+            latest is not None
+            and submission is not None
+            and submission.base_configuration_id == plant.current_configuration_id
+            and current != (submission.export_limit_mw, submission.dc_capacity_mw)
+        ):
+            rules.append("a submission awaiting approval declares other capacity values")
         if not configured and (
             submission is None
             or submission.export_limit_mw is None
