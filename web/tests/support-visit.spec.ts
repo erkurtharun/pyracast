@@ -10,7 +10,12 @@ import { hourlyComparison, publishedForecast } from "./support/forecast-series";
 import { accessibilityViolations } from "./support/accessibility";
 import { errorBody } from "./support/errors";
 import { withFont } from "./support/font";
-import { focusWindow, sessionAnswer } from "./support/session";
+import {
+    focusWindow,
+    readsApplied,
+    sessionAnswer,
+    trackReads,
+} from "./support/session";
 import { expect, test, type Page } from "./support/test";
 import {
     accountWith,
@@ -38,10 +43,11 @@ async function visitPage(page: Page, language: "en" | "tr" = "en") {
     const account = accountWith(adminUser);
     await mockApi(page, { account: { current: account } });
     const now = await page.evaluate(() => Date.now());
-    let current = {
+    const opened = {
         ...support,
         ends_at: new Date(now + 32 * 60_000).toISOString(),
     };
+    let current: typeof opened | null = opened;
     await page.route("**/api/session/", (route) =>
         route.fulfill({
             json: {
@@ -93,7 +99,13 @@ async function visitPage(page: Page, language: "en" | "tr" = "en") {
     return {
         requests,
         replace() {
-            current = { ...current, visit_id: 72 };
+            current = { ...opened, visit_id: 72 };
+        },
+        withdraw() {
+            current = null;
+        },
+        restore() {
+            current = opened;
         },
         headers: account.tag,
     };
@@ -325,6 +337,41 @@ for (const trigger of [
         ).toHaveCount(0);
     });
 }
+
+test("a visit that ended on focus stays ended when the same visit returns", async ({
+    page,
+}) => {
+    const session = await visitPage(page);
+    await trackReads(page, "/api/session/");
+    await page.goto(workspace);
+    await expect(
+        page.getByText(plantName, { exact: true }).first(),
+    ).toBeVisible();
+    session.withdraw();
+    await focusWindow(page);
+    const ended = page.getByText(enWorkspace.Support.ended, { exact: true });
+    await expect(ended).toBeVisible();
+    const tenantReads = session.requests.length;
+    session.restore();
+    const restored = page.waitForResponse("**/api/session/");
+    await focusWindow(page);
+    await restored;
+    await readsApplied(page, "/api/session/");
+    await page.evaluate(
+        () =>
+            new Promise<void>((resolve) =>
+                requestAnimationFrame(() =>
+                    requestAnimationFrame(() => resolve()),
+                ),
+            ),
+    );
+    await expect(ended).toBeVisible();
+    await expect(page.getByText(plantName, { exact: true })).toHaveCount(0);
+    await expect(
+        page.getByRole("region", { name: "Support visit" }),
+    ).toHaveCount(0);
+    expect(session.requests.slice(tenantReads)).toEqual([]);
+});
 
 test("a visit keeps no workspace data on the device and belongs to its own tab", async ({
     page,
