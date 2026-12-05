@@ -375,7 +375,7 @@ def test_basis_item_query_count_stays_constant_as_stored_days_accumulate(
     url = reverse("admin:workspace_official_schedules", args=(system.region.pk,))
     client.get(url)
     counts = []
-    for offset, count in ((0, 3), (3, 30)):
+    for offset, count in ((0, 3), (3, 29)):
         _store_plans(mapping, *_days(mapping.starts_on + offset * DAY, count - offset))
         with captured_statements() as statements:
             html = _page(client.get(url))

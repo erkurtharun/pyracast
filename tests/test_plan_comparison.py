@@ -161,7 +161,7 @@ def test_existing_verified_epias_connection_bootstraps_archived_plans_for_compar
     [unit] = list(mapping.units.all())
     assert (unit.organization_id, unit.uevcb_id, unit.uevcb_eic) == (31, 841, provider.unit.eic)
 
-    targets = [local_day(offset) for offset in (1, 0, -1, -2)]
+    targets = [local_day(offset) for offset in (0, -1, -2)]
     for target in targets:
         assert not dispatch_metering().error
         job = OfficialScheduleJob.objects.get(
@@ -173,6 +173,9 @@ def test_existing_verified_epias_connection_bootstraps_archived_plans_for_compar
         actors[OFFICIAL_SCHEDULE.actor](job.pk)
         job.refresh_from_db()
         assert job.status == EpiasJobStatus.SUCCEEDED
+    assert not OfficialScheduleJob.objects.filter(
+        mapping=mapping, target_date=local_day(1)
+    ).exists()
     assert provider.collected == targets
 
     configuration = read.plant.current_configuration
