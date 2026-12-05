@@ -163,6 +163,8 @@ def approve_region(
         raise ValidationError("An aware timestamp is required.")
     with transaction.atomic():
         region = Region.objects.active().select_for_update().get(pk=region_id)
+        if seen is not None and seen.revision != region.revision:
+            raise ConflictError(ErrorCode.CONFLICT, SETUP_CHANGED)
         binding = SiteBinding.objects.filter(region=region, region_revision=region.revision).first()
         if (binding.pk if binding is not None else None) != binding_id:
             raise ConflictError(ErrorCode.CONFLICT, SETUP_CHANGED)
@@ -175,6 +177,7 @@ def approve_region(
                 and account.credential_revision != credential_revision
             ):
                 raise ConflictError(ErrorCode.CONFLICT, SETUP_CHANGED)
+            binding.refresh_from_db()
             blockers = approval_blockers(binding, account)
             if blockers:
                 raise ConflictError(ErrorCode.CONFLICT, BLOCKER_MESSAGES[blockers[0]])
@@ -187,7 +190,8 @@ def approve_region(
                 else None
             )
             return Approval(job, False)
-        _require_seen(region, seen)
+        if seen is not None:
+            require_seen_status(region, seen.status)
         list(Plant.objects.select_for_update().filter(region=region))
         records = declarations(region.pk)
         if seen is not None and seen.declaration != fingerprint_of(records):

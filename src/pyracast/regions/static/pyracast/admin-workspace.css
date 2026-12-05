@@ -611,6 +611,9 @@ a.stat:hover {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 14px 28px;
 }
+.facts + .form-actions {
+    margin-top: 16px;
+}
 .row--block > .facts,
 .panel > .row-meta {
     margin-bottom: 16px;

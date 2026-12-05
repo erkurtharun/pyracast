@@ -2,15 +2,20 @@ import itertools
 import time
 from concurrent.futures import ThreadPoolExecutor
 from math import copysign
+from queue import Queue
 
 import pytest
+from allauth.account.models import EmailAddress
 from django.core.exceptions import ValidationError
 from django.db import connection, connections, transaction
 from django.db.models import Field, FloatField, Value
 from django.db.models.functions import Cast
 from django.utils import timezone
 
-from pyracast.errors import ConflictError
+from pyracast.accounts.models import OutboundMail
+from pyracast.connections.models import BindingHealth, ProviderAccount, SiteBinding
+from pyracast.errors import ConflictError, ErrorCode
+from pyracast.forecasts.models import CollectionJob
 from pyracast.forecasts.validation import validate_binding
 from pyracast.plants.approval import (
     DECLARED_FIELDS,
@@ -229,6 +234,58 @@ def _blocked(pid: int) -> bool:
         )
         row = cursor.fetchone()
     return bool(row and row[0])
+
+
+def test_approval_observes_a_validation_refusal_committed_while_it_waits() -> None:
+    system = make_system()
+    system.member.email = "admin@example.com"
+    system.member.save(update_fields=("email",))
+    EmailAddress.objects.create(
+        user=system.member, email=system.member.email, primary=True, verified=True
+    )
+    submitted_plant(system)
+    validate_binding(system.admin, system.binding.pk, FakeAdapter(), NOW)
+    seen = review_snapshot(system.region.pk)
+    worker_pid: Queue[int] = Queue()
+    before_audit = AuditEvent.objects.count()
+
+    def approve() -> None:
+        try:
+            with connection.cursor() as cursor:
+                cursor.execute("SELECT pg_backend_pid()")
+                row = cursor.fetchone()
+                assert row is not None
+                worker_pid.put(int(row[0]))
+            approve_region(system.admin, system.region.pk, system.binding.pk, NOW, seen=seen)
+        finally:
+            connections.close_all()
+
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        with transaction.atomic():
+            ProviderAccount.objects.select_for_update().get(pk=system.account.pk)
+            SiteBinding.objects.filter(pk=system.binding.pk).update(health=BindingHealth.ERROR)
+            outcome = executor.submit(approve)
+            pid = worker_pid.get(timeout=10)
+            deadline = time.monotonic() + 10
+            with connection.cursor() as cursor:
+                while True:
+                    cursor.execute("SELECT pg_backend_pid() = ANY(pg_blocking_pids(%s))", [pid])
+                    waiting = cursor.fetchone()
+                    if waiting and waiting[0]:
+                        break
+                    assert time.monotonic() < deadline, "Approval never waited for the account lock"
+
+        with pytest.raises(ConflictError) as refusal:
+            outcome.result(timeout=10)
+
+    assert refusal.value.code == ErrorCode.CONFLICT
+    assert refusal.value.messages == [
+        "The last validation failed. Validate the connection again before approval."
+    ]
+    assert Region.objects.get(pk=system.region.pk).status == S.PENDING
+    assert not CollectionJob.objects.exists()
+    assert AuditEvent.objects.count() == before_audit
+    assert not OutboundMail.objects.exists()
 
 
 def test_a_snapshot_names_the_status_and_declaration_it_saw() -> None:

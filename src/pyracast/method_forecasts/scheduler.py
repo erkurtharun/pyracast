@@ -267,10 +267,17 @@ def unreadable_weather(now: datetime) -> QuerySet[MethodCheck]:
 
 
 def _pending(now: datetime) -> list[int]:
-    reopened = active_plant("plant__") & Q(plant__region__status=RegionStatus.PENDING)
+    outside_update_zone = (
+        Q(status__in=WAITING)
+        & ~Q(plant__region__timezone__in=QUALIFIED_ZONES)
+        & ~Q(plant__region__status=RegionStatus.SUSPENDED)
+    )
+    changed_region = active_plant("plant__") & (
+        Q(plant__region__status=RegionStatus.PENDING) | outside_update_zone
+    )
     return list(
         _claimable_slots(now)
-        .filter(issuable() | reopened)
+        .filter(issuable() | changed_region)
         .order_by("available_at", "pk")
         .values_list("pk", flat=True)[:PUBLISH_BATCH]
     )

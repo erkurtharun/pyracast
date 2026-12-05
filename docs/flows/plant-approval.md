@@ -26,7 +26,7 @@ sequenceDiagram
         S-->>A: 400 setup page with error
     else current
         S->>O: approve_region
-        O->>DB: BEGIN, lock region, check its current site, lock its account when present
+        O->>DB: BEGIN, lock region, check the seen revision and current site, lock its account and reread the site when present
         alt blocker such as unvalidated key revision, failed validation, rejected key, account off or settings missing
             O-->>S: ConflictError, rollback
             S-->>A: 400 setup page with the first blocker
@@ -79,17 +79,17 @@ sequenceDiagram
 | Anonymous, or not active staff superuser with MFA | Admin 302 to the admin login (anonymous to `/app/?next=<console path>`, signed in to `/app/`) |
 | Missing CSRF token; request without the proof or confirmation of the console gate (`admin-console-access`); GET on `/decision/`; region missing or trashed | 403; 403 confirmation page, nothing stored; 405; 404 |
 | Approve: hidden fields missing | Setup page 400 with field errors |
-| Approve: blocker (binding unvalidated for this credential revision, last validation failed, key rejected, account disabled or unauthorized, settings missing), page of an earlier status, revision or declaration, status not approvable (a rejected plant) | Setup page 400 with that reason; the first blocker is named; after a changed declaration the page shows the current values with their hash, so approving it approves what it shows |
-| Approve: stale binding or key revision, plant without a declaration (`plant_submission_required`) | Setup page 400 with the reason in the focused summary. A stale setup offers **Reload plant**. |
+| Approve: blocker (binding unvalidated for this credential revision, last validation failed, key rejected, account disabled or unauthorized, settings missing), status not approvable (a rejected plant), plant without a declaration (`plant_submission_required`) | Setup page 400 with the reason in the focused summary. The first blocker is named. |
+| Approve: stale status, region revision, declaration, binding or key revision | Setup page 400 with the reason in the focused summary. **Reload plant** opens the current review with fresh action fields. Approve plant and Validate are hidden until reload. |
 | Reject or suspend with stale revision or status, wrong status, no reason or one over 500 characters, or invalid fields | 302 and the refusal's message, "The review could not be applied..." or "Choose a review action..." |
 | Resubmit: not a member / not an administrator / region not rejected or revision changed / body invalid | 403 `membership_required` / 403 `workspace_admin_required` / 409 `conflict` or `region_revision_changed` / 400 `invalid_request`; a plant already in review answers 200 unchanged |
 | Lock wait over 5 s (`lock_timeout`) | Console write: nothing saved, redirect with a retry message; resubmit: 503 `busy` |
 
 ## Rules and invariants
 
-- Lock order is region, provider account, plants. `validate_binding` and `claim` start with the region, so approval is serialized against validation and collection; a key replacement locks only the account and waits.
+- Lock order is region, provider account, plants. Approval rereads the site after acquiring the account lock so blockers see validation health committed under that lock. `validate_binding` and `claim` start with the region, so approval is serialized against validation and collection. A key replacement waits for the account lock.
 - Status changes only along `regions.review.TRANSITIONS` through `set_review_status`: approve from pending or suspended, reject from pending, suspend from approved, resubmit from rejected, and a changed setup or location returns any of them to pending. A rejected plant is never approved; a suspended one is reinstated by approval.
-- Approval is refused when the page's status, revision or declaration fingerprint is stale; the fingerprint hashes each plant's id, name and declared values (numbers as floats, a negative zero as zero), not the rows holding them, and is compared after the plants are locked, so an edit or rename after the page opened refuses it and equal values approve. A repeated approve or decision reports "already" with no second audit row, job or mail; an approve of an already approved binding still checks the blockers first.
+- Approval checks the seen revision under the region lock before returning "already approved", including when neither revision has a site. An already approved binding still has its blockers checked. A repeated approval or decision reports "already" with no second audit row, job or mail. An approval that would change status refuses a stale status or declaration fingerprint. The fingerprint hashes each plant's id, name and declared values (numbers as floats, a negative zero as zero). Approval compares it under the plant locks so changed values or names cause a refusal, and equal values can be approved.
 - Reapproval after suspension preserves the first approval time at that location revision. It records an audit event and mail, and queues a provider job when the revision has a site.
 - Suspension stops scheduling, publication and reminders. The provider uses `binding_is_current` and plant workflows use current approval. `dispatch_collections` sends the inserted job, and `claim` lets only the binding's first forecast job run outside configured clocks. A new configuration supersedes calibration runs and, with an enabled EPIAS connection, queues the initial EPIAS backfill. `PlantConfiguration` is immutable by convention only. `can_approve` repeats the approval precondition for the button only; the operation re-checks it.
 - The decision reason lives only in the audit details and reaches every workspace member through `reviewed_at` and `review_reason` of the site list. A plant in review keeps its declaration editable: every technical edit while the region is `pending` or `rejected` is stored in its submission (`plant-configuration-revision`); resubmission never approves.

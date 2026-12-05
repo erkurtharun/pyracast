@@ -370,26 +370,34 @@ def refused_after_an_edit_to_175() -> tuple[System, Plant, SiteBinding, Client, 
     return system, plant, replacement, client, refused
 
 
-def test_a_page_refused_for_changed_values_approves_the_values_it_shows() -> None:
-    system, plant, replacement, client, refused = refused_after_an_edit_to_175()
+def test_reloading_after_a_refused_approval_lets_the_operator_approve_the_current_values() -> None:
+    system, plant, replacement, client, _ = refused_after_an_edit_to_175()
 
-    again = {**actions_of(refused), "action": "approve"}
+    again = {**page_actions(client, system.region), "action": "approve"}
 
     assert notices(client, plant_url(system.region), again) == (302, [APPROVED])
     assert activated(plant) == (replacement.pk, 3, 175)
 
 
-def test_a_page_refused_for_changed_values_carries_the_form_a_fresh_page_carries() -> None:
+def test_a_page_refused_for_changed_values_requires_reload_to_approve_or_validate() -> None:
     system, _, _, client, refused = refused_after_an_edit_to_175()
+    url = plant_url(system.region)
 
-    assert actions_of(refused) == page_actions(client, system.region)
+    html = refused.content.decode()
+    assert f'<a href="{url}">Reload plant</a>' in html
+    assert 'value="approve"' not in html
+    assert 'value="validate"' not in html
+    fresh = client.get(url)
+    assert b'value="approve"' in fresh.content
+    assert b'value="validate"' in fresh.content
 
 
-def test_a_page_refused_for_changed_values_refuses_when_they_change_again() -> None:
-    system, plant, _, client, refused = refused_after_an_edit_to_175()
+def test_a_reloaded_approval_page_refuses_when_reviewed_values_change_again() -> None:
+    system, plant, _, client, _ = refused_after_an_edit_to_175()
+    seen = page_actions(client, system.region)
     customer_edit(system, plant, dc_capacity_mw=180)
 
-    again = client.post(plant_url(system.region), {**actions_of(refused), "action": "approve"})
+    again = client.post(plant_url(system.region), {**seen, "action": "approve"})
 
     assert again.status_code == 400
     assert DECLARATION_CHANGED in again.content.decode()

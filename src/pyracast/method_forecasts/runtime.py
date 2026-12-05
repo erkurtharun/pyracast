@@ -31,7 +31,13 @@ from pyracast.plants.models import (
 )
 from pyracast.provider_retry import next_retry_at
 from pyracast.regions.models import Region, RegionStatus
-from pyracast.update_clock import catch_up_checks, check_deadline, is_morning, window_checks
+from pyracast.update_clock import (
+    catch_up_checks,
+    check_deadline,
+    is_morning,
+    qualified_zone,
+    window_checks,
+)
 
 from . import issue
 from .assemble import horizons, slot_day
@@ -244,7 +250,11 @@ def _claim(scope: Scope) -> Lease | None:
         ):
             return None
         region = job.plant.region
-        if region.status == RegionStatus.PENDING:
+        if region.status == RegionStatus.PENDING or (
+            job.status in WAITING
+            and region.status != RegionStatus.SUSPENDED
+            and not qualified_zone(region.timezone)
+        ):
             _end(job, SlotStatus.STALE, now, "region_changed")
             return None
         start = update_start(region)
@@ -259,6 +269,14 @@ def _claim(scope: Scope) -> Lease | None:
         if start > job.slot_at:
             _end(job, SlotStatus.STALE, now, "region_changed")
             return None
+        configuration = (
+            PlantConfiguration.objects.filter(plant_id=job.plant_id, created_at__lte=job.slot_at)
+            .order_by("-revision")
+            .first()
+        )
+        if configuration is not None and configuration.region_revision != region.revision:
+            _end(job, SlotStatus.STALE, now, "region_changed")
+            return None
         facts = (
             PlantMethodFacts.objects.filter(plant_id=job.plant_id, recorded_at__lte=job.slot_at)
             .order_by("-revision")
@@ -267,11 +285,6 @@ def _claim(scope: Scope) -> Lease | None:
         if facts is None or (check := _select_check(job, now)) is None:
             return None
         facts.plant = job.plant
-        configuration = (
-            PlantConfiguration.objects.filter(plant_id=job.plant_id, created_at__lte=job.slot_at)
-            .order_by("-revision")
-            .first()
-        )
         recovery = METHOD_ISSUE.exhausted(job.attempts)
         token = take(job, SlotStatus.RUNNING, now, LEASE)
         if recovery:

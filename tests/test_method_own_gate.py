@@ -194,20 +194,14 @@ def test_claim_rechecks_approval_and_the_morning_clock(
             MethodIssue.objects.filter(plant=plant, slot_at=MORNING, status="issued").count() == 3
         )
         return
-    if change in {"moved", "unqualified"}:
-        assert (job.status, job.last_error, job.finished_at, job.attempts) == (
-            "pending",
-            "",
-            None,
-            0,
-        )
+    expected: tuple[str, str, datetime | None, int]
+    if change == "moved":
+        expected = ("pending", "", None, 0)
+    elif change == "unqualified":
+        expected = ("stale", "region_changed", now, 0)
     else:
-        assert (job.status, job.last_error, job.finished_at, job.attempts) == (
-            "stale",
-            "schedule_changed",
-            now,
-            0,
-        )
+        expected = ("stale", "schedule_changed", now, 0)
+    assert (job.status, job.last_error, job.finished_at, job.attempts) == expected
     assert not MethodIssue.objects.exists()
 
 

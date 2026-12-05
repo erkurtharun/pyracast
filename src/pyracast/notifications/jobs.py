@@ -62,9 +62,15 @@ def list_refusal(resolved: Resolved, limit: int) -> str:
 def _authorize(delivery: NotificationDelivery, limit: int) -> tuple[Resolved | None, str]:
     """What permits the delivery, its addresses narrowed in the database, or the skip reason."""
     schedule = delivery.schedule
-    if not revision_can_notify(schedule.region_id, delivery.region_revision):
+    region = schedule.region
+    approved_at = region.approved_at
+    if (
+        approved_at is None
+        or delivery.scheduled_for < approved_at
+        or not revision_can_notify(region.pk, delivery.region_revision)
+    ):
         return None, NotificationDeliveryError.SCHEDULE_OR_AUTHORITY_CHANGED
-    clock = delivery.scheduled_for.astimezone(ZoneInfo(schedule.region.timezone)).strftime("%H:%M")
+    clock = delivery.scheduled_for.astimezone(ZoneInfo(region.timezone)).strftime("%H:%M")
     if not schedule.enabled or clock not in schedule.times:
         return None, NotificationDeliveryError.CANCELLED_BY_SETTINGS_CHANGE
     resolved = resolve(schedule)

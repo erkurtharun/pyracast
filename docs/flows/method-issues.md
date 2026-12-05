@@ -29,8 +29,10 @@ or uses the available fallbacks at the 05:55 check. A later check can recover mi
 
 ## Sequence
 
-1. The dispatcher opens one row per plant and morning. The worker claims the due check and
-   selects facts and configuration at the reference.
+1. The dispatcher opens one row per plant and morning. Before taking a lease for a due check,
+   the worker selects the configuration and facts at the reference. A configuration from another
+   region revision ends the job before a weather request. A missing configuration records
+   `no_configuration`.
 2. The worker requests needed morning runs at most once each. It prepares ready days using
    stored weather and meter evidence at the reference.
 3. After taking the commit locks, the worker checks lease ownership and location. It commits
@@ -94,6 +96,7 @@ or writing an issue.
 | Condition | Result |
 | --- | --- |
 | A waiting job has a slot from the old clock | The worker marks the job `stale` with `schedule_changed` before taking an attempt. |
+| Configuration at the slot belongs to an earlier region revision, or an active plant has moved to an unqualified zone | The worker marks the waiting job `stale` with `region_changed` before fetching weather. A suspended plant keeps its waiting job. |
 | No configuration at the slot, unsupported mounting or incomplete facts | All three days record `no_configuration`, `unsupported_mounting` or `facts_incomplete`. |
 | Weather data key refused (401 or 403) | Record the refusal and compute from held weather in the same delivery. The job makes no further requests or catch-ups that morning. |
 | Run refused (400), empty, incomplete, invalid or temporarily unavailable | Record the miss and continue checking until the window closes. Use the newest complete held fallback at 05:55. Empty runs count as late, invalid responses are recorded separately, and a permanent gap settles the member immediately. |

@@ -4,7 +4,6 @@ from datetime import date, timedelta
 import httpx
 import pytest
 from django.contrib.auth.models import User
-from django.core.exceptions import ValidationError
 from django.db import connection
 from django.test import Client
 from django.urls import reverse
@@ -15,7 +14,7 @@ from pyracast.connections.contracts import ProviderError
 from pyracast.connections.models import ProviderAccount, SiteBinding
 from pyracast.connections.secrets import decrypt_api_key, encrypt_secret
 from pyracast.connections.setup import SetupOutcome, save_provider_setup
-from pyracast.errors import ConflictError
+from pyracast.errors import ConflictError, ErrorCode
 from pyracast.forecasts.models import CollectionJob, RequestAttempt
 from pyracast.plants.models import Plant, PlantConfiguration
 from pyracast.plants.parameters import PlantParameters
@@ -275,8 +274,10 @@ def test_stale_setup_and_action_revisions_are_rejected() -> None:
     form = ProviderSetupForm(setup_input(system))
     assert form.is_valid(), form.errors
     replace_key(system.admin, system.account.pk, "rotated-key")
-    with pytest.raises(ValidationError, match="account changed"):
+    with pytest.raises(ConflictError) as refusal:
         save_setup(form, system)
+    assert refusal.value.code == ErrorCode.CONFLICT
+    assert refusal.value.messages == [str(SETUP_CHANGED)]
     action = BindingActionForm(action_input(system, "validate"))
     assert action.is_valid()
     stale = Region.objects.get(pk=system.region.pk)

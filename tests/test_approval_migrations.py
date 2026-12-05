@@ -125,6 +125,10 @@ def test_upgrade_keeps_the_live_approval_slot_and_each_historical_location(
         "approved_revision": 2,
         "approved_at": before,
     }
+    plant.refresh_from_db()
+    configuration = plant.current_configuration
+    assert configuration is not None
+    assert configuration.region_revision == Region.objects.get(pk=region_id).revision
     for binding in (system.binding, current):
         binding.refresh_from_db()
         assert row_values(

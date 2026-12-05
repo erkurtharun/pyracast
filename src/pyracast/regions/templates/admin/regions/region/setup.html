@@ -13,7 +13,7 @@
       <dt>{% translate "Latest forecast" %}</dt>
       <dd>
         {% if plant_summary.latest_issue_at %}<time datetime="{{ plant_summary.latest_issue_at|date:'c' }}">{{ plant_summary.latest_issue_at|date:"j M Y, H:i T" }}</time>{% else %}<span class="muted">{% translate "No forecast yet." %}</span>{% endif %}
-        {% if forecast_details_missing %}<p class="row-meta">{% translate "Forecast details missing." %}</p>{% endif %}
+        {% if forecast_details_missing %}<p class="callout callout--warn">{% translate "Forecast details missing." %}</p>{% endif %}
       </dd>
     </div>
   </dl>
@@ -46,7 +46,7 @@
         {% else %}<p><a href="#provider-title">{% translate "Check the connection fields and messages below." %}</a></p>{% endif %}
       {% endif %}
       {% if action_form.errors %}{% include "admin/workspace/form_errors.html" with form=action_form %}{% endif %}
-      {% if setup_reload or action_reload %}<p><a href="{% url 'admin:workspace_plant' region.pk %}">{% translate "Reload plant" %}</a></p>{% endif %}
+      {% if review_reload %}<p><a href="{% url 'admin:workspace_plant' region.pk %}">{% translate "Reload plant" %}</a></p>{% endif %}
       {% if epias_form.errors %}<p><a href="#epias-title">{% translate "Check the EPİAŞ identifiers and message below." %}</a></p>{% endif %}
     </section>
   {% endif %}
@@ -143,7 +143,7 @@
     {% empty %}
       <p class="empty">{% translate "No plant has been submitted for this location." %}</p>
     {% endfor %}
-    {% if not binding and approvable and can_approve %}
+    {% if not binding and approvable and can_approve and not review_reload %}
       <form method="post" class="form-actions">
         {% csrf_token %}
         {% for field in action_form.hidden_fields %}{{ field }}{% endfor %}
@@ -260,12 +260,11 @@
   </section>
   {% endif %}
 
-  {% if binding %}
+  {% if binding and not review_reload %}
   <section class="panel" aria-labelledby="approval-title">
     <div class="panel-head"><h2 id="approval-title">{% translate "Validate and approve" %}</h2></div>
     <ul class="plain-list">
       <li><strong>{% translate "Validate" %}</strong> {% translate "sends a real Solcast request and uses the selected account's daily quota." %}</li>
-      <li><strong>{% translate "Approve" %}</strong> {% translate "queues the first forecast. Customers see data only after it has been saved." %}</li>
     </ul>
       <form method="post" class="form-actions">
         {% csrf_token %}

@@ -27,7 +27,7 @@ RENAMED = "Sunny workspace is the new workspace name."
 ALREADY_NAMED = "Sunny workspace is already the workspace name."
 WAIT_CLEARED = "Provider wait cleared. Queued collection can resume within the remaining quota."
 NO_WAIT = "There is no provider wait to clear."
-PLANT_CHANGED = "The plant changed. Reload this page before saving."
+PLANT_CHANGED = "The plant changed after this page opened. Reload the plant and review it again."
 
 
 def notices(client: Client, url: str, data: dict[str, object]) -> tuple[int, list[str]]:
@@ -115,7 +115,9 @@ def test_a_refused_provider_setup_names_its_reason() -> None:
     response = client.post(setup_url(system), setup_input(system, site_id="moved-site"))
 
     assert response.status_code == 400
-    assert PLANT_CHANGED in response.content.decode()
+    html = response.content.decode()
+    assert PLANT_CHANGED in html
+    assert f'<a href="{setup_url(system)}">Reload plant</a>' in html
 
 
 def test_choosing_the_current_administrator_says_nothing_changed() -> None:

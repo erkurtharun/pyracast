@@ -13,6 +13,7 @@ from django.test import Client
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
+from dramatiq import Message
 from dramatiq.brokers.stub import StubBroker
 
 from pyracast.accounts.models import Membership, WorkspaceRole
@@ -36,18 +37,21 @@ from pyracast.method_forecasts.outage_sources import (
 from pyracast.method_forecasts.scheduler import (
     _schedule,
     _schedule_enrolled,
+    dispatch_method_issues,
     regions_missing_tomorrow,
 )
 from pyracast.notifications.jobs import _authorize, _locked_delivery, process_notification
 from pyracast.notifications.models import (
     NotificationDelivery,
+    NotificationDeliveryError,
     NotificationDeliveryStatus,
     PreparedMessageKind,
+    ReminderSchedule,
 )
 from pyracast.notifications.operations import configure_reminders, recipient_limit
 from pyracast.notifications.preparation import compose
 from pyracast.notifications.scheduler import enqueue_due
-from pyracast.orchestration.kinds import OUTAGE_DETECTION
+from pyracast.orchestration.kinds import METHOD_ISSUE, OUTAGE_DETECTION
 from pyracast.plants.approval import approve_region
 from pyracast.plants.issue_choice import chosen_days
 from pyracast.plants.method_outlook import method_outlook
@@ -56,6 +60,7 @@ from pyracast.plants.production_changes import ProductionChange
 from pyracast.regions.operations import (
     approve_location_change,
     configure_binding,
+    correct_location,
     request_location_change,
 )
 from tests.support.api import verified_admin
@@ -69,7 +74,7 @@ from tests.support.method_issues import (
     weather_transport,
 )
 from tests.support.morning import weather
-from tests.support.notifications import LOCAL_MAIL, attached_sheet
+from tests.support.notifications import LOCAL_MAIL, attached_sheet, freeze
 from tests.support.ob4 import APPROVED_AT, MORNING, SiteFree, approve_without_site
 from tests.support.ob4 import site_free as site_free
 from tests.support.plant_operations import make_plant
@@ -116,6 +121,110 @@ def _enable_forecast_reminder(member: User, plant: Plant, at: datetime) -> None:
         recipients=["forecast@example.com"],
         times=["09:00"],
         now=at,
+    )
+
+
+def test_a_morning_job_cannot_claim_the_previous_location_configuration(
+    site_free: SiteFree, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _approve_ob4_plant(site_free, monkeypatch)
+    facts = _forecast_facts(site_free.plant, site_free.operator)
+    approval_time = MORNING - timedelta(seconds=1)
+    activation_time = MORNING + timedelta(seconds=1)
+    monkeypatch.setattr(timezone, "now", lambda: activation_time)
+    correct_location(
+        site_free.operator,
+        site_free.region.pk,
+        expected_revision=1,
+        latitude=40,
+        longitude=36,
+        timezone="Europe/Istanbul",
+        reason="Correct the plant location.",
+    )
+    approve_region(site_free.operator, site_free.region.pk, None, approval_time)
+    site_free.plant.refresh_from_db()
+    site_free.region.refresh_from_db()
+    assert site_free.region.approved_at == approval_time
+    configuration = site_free.plant.current_configuration
+    assert configuration is not None
+    assert configuration.region_revision == 2
+    assert configuration.created_at == activation_time
+    assert site_free.plant.configurations.get(created_at__lte=MORNING).region_revision == 1
+
+    _schedule(facts, MORNING_TICK)
+    job = MethodSlotJob.objects.get(plant=site_free.plant, slot_at=MORNING)
+    scope = method_runtime.Scope(
+        job.pk, site_free.plant.pk, site_free.region.pk, site_free.tenant.pk
+    )
+    monkeypatch.setattr(timezone, "now", lambda: MORNING_TICK)
+
+    assert method_runtime._claim(scope) is None
+    job.refresh_from_db()
+    assert (job.status, job.last_error) == (SlotStatus.STALE, "region_changed")
+    assert not MethodIssue.objects.filter(plant=site_free.plant).exists()
+
+
+def test_dispatch_closes_a_waiting_morning_job_after_a_move_outside_update_zones(
+    site_free: SiteFree, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _approve_ob4_plant(site_free, monkeypatch)
+    facts = _forecast_facts(site_free.plant, site_free.operator)
+    _schedule(facts, MORNING_TICK)
+    job = MethodSlotJob.objects.get(plant=site_free.plant, slot_at=MORNING)
+    monkeypatch.setattr(timezone, "now", lambda: MORNING_TICK)
+    correct_location(
+        site_free.operator,
+        site_free.region.pk,
+        expected_revision=1,
+        latitude=52,
+        longitude=13,
+        timezone="Europe/Berlin",
+        reason="Correct the plant location.",
+    )
+    site_free.region.refresh_from_db()
+    assert approve_without_site(site_free).status_code == 302
+    broker = StubBroker()
+    actor = METHOD_ISSUE.make_actor(broker)
+
+    assert dispatch_method_issues(actor, MORNING_TICK).published == 1
+    message = Message.decode(broker.queues[actor.queue_name].get_nowait())
+    assert message.args == (job.pk,)
+    actor(job.pk)
+    job.refresh_from_db()
+    assert (job.status, job.last_error) == (SlotStatus.STALE, "region_changed")
+    assert not MethodIssue.objects.filter(plant=site_free.plant).exists()
+
+
+def test_a_queued_forecast_email_for_a_slot_before_approval_is_skipped(
+    site_free: SiteFree, monkeypatch: pytest.MonkeyPatch, settings: LazySettings
+) -> None:
+    slot = MORNING.replace(hour=9, minute=0)
+    approval_time = slot + timedelta(minutes=7)
+    monkeypatch.setattr(timezone, "now", lambda: approval_time)
+    assert approve_without_site(site_free).status_code == 302
+    schedule = ReminderSchedule.objects.create(
+        region=site_free.region,
+        enabled=True,
+        times=["12:00"],
+        effective_from=APPROVED_AT,
+        include_workspace_members=True,
+    )
+    delivery = NotificationDelivery.objects.create(
+        schedule=schedule,
+        region_revision=1,
+        scheduled_for=slot,
+        preparation_deadline=slot + timedelta(minutes=15),
+        available_at=slot + timedelta(minutes=8),
+    )
+    freeze(delivery, [site_free.member.email])
+    settings.MAILERS = LOCAL_MAIL
+
+    assert not process_notification(delivery.pk, slot + timedelta(minutes=16))
+    delivery.refresh_from_db()
+    assert (delivery.status, delivery.last_error, delivery.transmit_started_at) == (
+        NotificationDeliveryStatus.SKIPPED,
+        NotificationDeliveryError.SCHEDULE_OR_AUTHORITY_CHANGED,
+        None,
     )
 
 

@@ -73,9 +73,7 @@ def validate_binding(
     with transaction.atomic():
         current = Region.objects.active().select_for_update().filter(pk=binding.region_id).first()
         if current is None or current.revision != binding.region_revision:
-            raise ConflictError(
-                ErrorCode.CONFLICT, gettext("This provider binding is no longer current.")
-            )
+            raise ConflictError(ErrorCode.CONFLICT, SETUP_CHANGED)
         if validations_in_flight(now).filter(binding=binding).exists():
             raise ConflictError(
                 ErrorCode.CONFLICT,

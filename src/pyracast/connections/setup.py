@@ -4,7 +4,6 @@ from enum import StrEnum
 
 from django.contrib.auth.models import User
 from django.db import transaction
-from django.utils.translation import gettext
 from django.views.decorators.debug import sensitive_variables
 
 from pyracast.accounts.authorization import require_platform_admin
@@ -13,6 +12,7 @@ from pyracast.connections.operations import create_account
 from pyracast.errors import ConflictError, ErrorCode
 from pyracast.regions.models import Region
 from pyracast.regions.operations import configure_binding
+from pyracast.regions.review import SETUP_CHANGED
 
 
 @dataclass(frozen=True)
@@ -63,19 +63,14 @@ def save_provider_setup(
     with transaction.atomic():
         region = Region.objects.active().select_for_update().get(pk=region_id)
         if region.revision != expected_revision:
-            raise ConflictError(
-                ErrorCode.CONFLICT, gettext("The plant changed. Reload this page before saving.")
-            )
+            raise ConflictError(ErrorCode.CONFLICT, SETUP_CHANGED)
         current_id = (
             SiteBinding.objects.filter(region=region, region_revision=region.revision)
             .values_list("pk", flat=True)
             .first()
         )
         if current_id != expected_binding_id:
-            raise ConflictError(
-                ErrorCode.CONFLICT,
-                gettext("The provider setup changed. Reload this page before saving."),
-            )
+            raise ConflictError(ErrorCode.CONFLICT, SETUP_CHANGED)
         saved = configure_binding(
             actor, region.pk, provider_account_id=_account(actor, account), **asdict(binding)
         )
@@ -98,7 +93,5 @@ def _account(actor: User, account: NewAccount | ExistingAccount) -> int:
         pk=account.account_id, provider=Provider.SOLCAST, enabled=True
     )
     if existing.credential_revision != account.credential_revision:
-        raise ConflictError(
-            ErrorCode.CONFLICT, gettext("The account changed. Reload this page before saving.")
-        )
+        raise ConflictError(ErrorCode.CONFLICT, SETUP_CHANGED)
     return existing.pk

@@ -23,7 +23,7 @@ sequenceDiagram
     participant S as Solcast
     A->>P: "open /admin/plants/{id}/"
     P->>V: "GET (admin_view: staff, superuser, MFA)"
-    V->>DB: "region, latest binding of current revision, enabled Solcast accounts"
+    V->>DB: "region and latest binding of current revision, plus enabled Solcast account choices when rendered"
     V-->>P: "200 page with hidden revision fields"
     A->>V: "POST action=configure (recent MFA confirmation)"
     V->>F: "is_valid, then save_provider_setup"
@@ -99,8 +99,8 @@ sequenceDiagram
 | Missing CSRF token / method other than GET or POST / region missing or trashed | 403 / 405 / 404 |
 | POST without a recent authenticator confirmation | 403 confirmation page, nothing stored; a typed key is entered again |
 | Form field errors (new account without identity, key, reference or quota; quota outside 1..10; account not selectable; attestation unchecked; hidden fields missing) | 400, field errors, key never re-rendered |
-| Configure: stale revision, binding id or key revision; duplicate new identity; invalid key format; a key another account already holds ("This API key is already stored on the account ..."); `configure_binding` rule (for example capacity 0) | 400 with the operation's own reason; the whole transaction rolls back. A region or account that vanished shows "The setup could not be applied..." |
-| Configure or validate: stale plant revision, binding or credential revision | 400 with the reason and a "Reload plant" link for a changed setup. No provider request is made. |
+| Configure with a duplicate new identity, invalid key format, a key another account already holds ("This API key is already stored on the account ..."), or a site setup that `configure_binding` refuses (for example capacity 0) | 400 with the operation's own reason and the whole transaction rolls back. A region or account that vanished shows "The setup could not be applied..." |
+| Configure or validate: stale plant revision, binding or credential revision | 400 with the shared changed-setup reason and a "Reload plant" link. Approve plant and Validate are hidden until reload. No provider request is made. |
 | Validate: no site, unknown `action` or binding without attestation | 400 "The setup could not be applied..." and no attempt row. A missing required hidden field has its own reload link. |
 | Validate: page opened before the last validation | 400 "validated after this page opened", no provider request |
 | Validate: unanswered validation of the same binding younger than one minute | 400 "being validated now", no second request |
@@ -117,7 +117,8 @@ sequenceDiagram
 ## Rules and invariants
 
 - Lock order is Region, then ProviderAccount, then the latest CollectionJob: configure (existing account only; a new account is inserted), validation (reservation under the region lock, then the commit), approval. A reservation for collection locks only ProviderAccount. `lock_timeout=5s` comes from the connection options in `settings.py`.
-- Optimistic concurrency: configure carries `expected_revision`, `expected_binding_id` and `existing_account` as `id:credential_revision`; validate carries `binding_id`, `expected_revision`, `credential_revision` and `expected_validated_at`. A double submit of the first setup fails the binding check instead of creating revision 2.
+- Account choices are lazy and project only the displayed fields. A page without the provider setup panel does not query provider accounts.
+- Optimistic concurrency: configure carries `expected_revision`, `expected_binding_id` and `existing_account` as `id:credential_revision`. The form checks that the account is selectable, and the operation checks the submitted credential revision under the account lock. Validate carries `binding_id`, `expected_revision`, `credential_revision` and `expected_validated_at`. A double submit of the first setup fails the binding check instead of creating revision 2.
 - A region with a site history can save a replacement for its new pending location revision. On an approved revision or one with a current binding, a changed setup creates revision N+1, returns the region to pending, clears approval and moves a pending location request to the new revision (`location_change_rebased`). Matching setup columns (account, site, capacities, basis, attestation, angles, losses, installation date, reference, coordinates and timezone) keep the existing binding, revision and approval. The console says "Nothing changed.".
 - Validation only proves access: `SolcastProvider.validate` fetches the forecast window and discards it. Site correctness rests on operator attestation (`settings_verification_reference`, installation date, `capacity_semantics_verified` for a horizontal reference); the attestation, the resource ID and the stored key are checked again before any quota is spent.
 - Quota: one `RequestAttempt` per request, counted per account and UTC day against `daily_quota` (1..10, shared by every plant on the account). The reservation commits before HTTP; no transaction is open during the call (5 s connect, 20 s read, 30 s for the whole body, no redirects). The attempt is `succeeded` once the provider answered, even when the commit then refuses a changed setup. Validating an approved plant keeps the forecast reserve (`keep_forecast_reserve`, see `provider-quota-and-backoff`); a pending plant's validation does not.

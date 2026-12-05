@@ -119,18 +119,18 @@ def region_filter(path: str) -> type[admin.SimpleListFilter]:
     return RegionFilter
 
 
-def region_records(region_id: int) -> list[tuple[StrOrPromise, str]]:
-    """Links from a plant page to its rows in the record browser."""
+def region_records(region_id: int, *, has_provider_history: bool) -> list[tuple[StrOrPromise, str]]:
     return [
         (label, f"{reverse(f'admin:{name}_changelist')}?region={region_id}")
-        for label, name in (
-            (gettext_lazy("Audit trail"), "regions_auditevent"),
-            (gettext_lazy("Plant events"), "plants_plantevent"),
-            (gettext_lazy("Collection jobs"), "forecasts_collectionjob"),
-            (gettext_lazy("Request attempts"), "forecasts_requestattempt"),
-            (gettext_lazy("Forecast email history"), "notifications_notificationdelivery"),
-            (gettext_lazy("Provider bindings"), "connections_sitebinding"),
+        for label, name, visible in (
+            (gettext_lazy("Audit trail"), "regions_auditevent", True),
+            (gettext_lazy("Plant events"), "plants_plantevent", True),
+            (gettext_lazy("Collection jobs"), "forecasts_collectionjob", has_provider_history),
+            (gettext_lazy("Request attempts"), "forecasts_requestattempt", has_provider_history),
+            (gettext_lazy("Forecast email history"), "notifications_notificationdelivery", True),
+            (gettext_lazy("Provider bindings"), "connections_sitebinding", has_provider_history),
         )
+        if visible
     ]
 
 

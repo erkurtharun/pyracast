@@ -1,4 +1,5 @@
-from collections.abc import Callable
+import re
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import fields
 from typing import TYPE_CHECKING, Any, cast
 
@@ -166,6 +167,30 @@ class EpiasConnectionForm(forms.Form):
 BINDING_FIELDS = tuple(field.name for field in fields(BindingSpec))
 
 
+def _provider_account_choices() -> Iterator[tuple[str, str]]:
+    yield "", _("Select an account")
+    accounts = (
+        ProviderAccount.objects.filter(provider=Provider.SOLCAST, enabled=True)
+        .order_by("provider", "external_account_id")
+        .values_list("pk", "provider", "external_account_id", "credential_revision")
+    )
+    for account_id, provider, identity, revision in accounts:
+        yield (
+            f"{account_id}:{revision}",
+            _("%(provider)s · %(identity)s · key revision %(revision)s")
+            % {"provider": provider, "identity": identity, "revision": revision},
+        )
+
+
+class _ProviderAccountChoiceField(forms.ChoiceField):
+    def valid_value(self, value: object) -> bool:
+        account_id, _, revision = str(value).partition(":")
+        choices = cast("Iterable[tuple[str, str]]", self.choices)
+        return re.fullmatch(r"[1-9][0-9]{0,9}", revision) is not None and any(
+            choice.startswith(f"{account_id}:") for choice, _ in choices
+        )
+
+
 class ProviderSetupForm(forms.Form):
     expected_revision = forms.IntegerField(min_value=1, widget=forms.HiddenInput)
     expected_binding_id = forms.IntegerField(min_value=1, required=False, widget=forms.HiddenInput)
@@ -176,8 +201,10 @@ class ProviderSetupForm(forms.Form):
             ("new", gettext_lazy("Add this plant's Solcast account")),
         ),
     )
-    existing_account = forms.ChoiceField(
-        required=False, label=gettext_lazy("Existing Solcast account")
+    existing_account = _ProviderAccountChoiceField(
+        required=False,
+        label=gettext_lazy("Existing Solcast account"),
+        choices=_provider_account_choices,
     )
     external_account_id = forms.CharField(
         required=False, max_length=200, label=gettext_lazy("New Solcast account identity")
@@ -242,27 +269,6 @@ class ProviderSetupForm(forms.Form):
             "I verified a horizontal reference and matching power and capacity units/basis"
         ),
     )
-
-    def __init__(self, *args: Any, **kwargs: Any) -> None:
-        super().__init__(*args, **kwargs)
-        accounts = ProviderAccount.objects.filter(provider=Provider.SOLCAST, enabled=True).order_by(
-            "provider", "external_account_id"
-        )
-        cast(forms.ChoiceField, self.fields["existing_account"]).choices = [
-            ("", _("Select an account")),
-            *[
-                (
-                    f"{account.pk}:{account.credential_revision}",
-                    _("%(provider)s · %(identity)s · key revision %(revision)s")
-                    % {
-                        "provider": account.provider,
-                        "identity": account.external_account_id,
-                        "revision": account.credential_revision,
-                    },
-                )
-                for account in accounts
-            ],
-        ]
 
     def clean(self) -> dict[str, Any]:
         data = super().clean() or {}

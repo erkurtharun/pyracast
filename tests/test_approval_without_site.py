@@ -17,11 +17,16 @@ from pyracast.method_forecasts.models import MethodSlotJob, SlotStatus
 from pyracast.method_forecasts.runtime import deliver_method_issue
 from pyracast.method_forecasts.scheduler import _pending
 from pyracast.notifications.jobs import process_notification
-from pyracast.notifications.models import NotificationDelivery
+from pyracast.notifications.models import NotificationDelivery, ReminderSchedule
 from pyracast.notifications.operations import configure_reminders
 from pyracast.notifications.preparation import prepare_delivery
-from pyracast.notifications.scheduler import enqueue_due
-from pyracast.plants.approval import approve_region, decide_review
+from pyracast.notifications.scheduler import _create_slot, enqueue_due
+from pyracast.plants.approval import (
+    ReviewSnapshot,
+    approve_region,
+    decide_review,
+    declaration_fingerprint,
+)
 from pyracast.plants.operations import plant_edit_block, revise_plant
 from pyracast.plants.parameters import PlantParameters
 from pyracast.regions.models import AuditAction, AuditEvent, Region, RegionStatus
@@ -106,6 +111,96 @@ def test_a_location_without_a_plant_cannot_be_approved(site_free: SiteFree) -> N
     assert region.status == RegionStatus.PENDING
     assert not AuditEvent.objects.filter(region=region, action=AuditAction.REGION_APPROVED).exists()
     assert not OutboundMail.objects.filter(kind=OutboundMailKind.PLANT_APPROVED).exists()
+
+
+def test_an_earlier_location_page_cannot_approve_a_reapproved_plant(site_free: SiteFree) -> None:
+    region = site_free.region
+    seen = ReviewSnapshot(region.status, region.revision, declaration_fingerprint(region.pk))
+    assert approve_without_site(site_free).status_code == 302
+    correct_location(
+        site_free.operator,
+        region.pk,
+        expected_revision=1,
+        latitude=40,
+        longitude=36,
+        timezone=region.timezone,
+        reason="Correct the plant location.",
+    )
+    region.refresh_from_db()
+    assert approve_without_site(site_free).status_code == 302
+    before = Region.objects.filter(pk=region.pk).values().get()
+
+    with pytest.raises(ConflictError) as refusal:
+        approve_region(site_free.operator, region.pk, None, APPROVED_AT, seen=seen)
+
+    assert refusal.value.code == ErrorCode.CONFLICT
+    assert refusal.value.messages == [str(SETUP_CHANGED)]
+    assert Region.objects.filter(pk=region.pk).values().get() == before
+    assert AuditEvent.objects.filter(region=region, action=AuditAction.REGION_APPROVED).count() == 2
+    assert OutboundMail.objects.filter(kind=OutboundMailKind.PLANT_APPROVED).count() == 2
+    assert site_free.plant.configurations.count() == 2
+    assert not CollectionJob.objects.exists()
+
+
+@pytest.mark.parametrize("moved", [False, True], ids=["first_approval", "after_move"])
+def test_forecast_email_starts_with_the_first_slot_at_or_after_approval(
+    site_free: SiteFree, monkeypatch: pytest.MonkeyPatch, moved: bool
+) -> None:
+    region = site_free.region
+    slot = MORNING.replace(hour=9, minute=0)
+    approval_time = slot + timedelta(minutes=7)
+    if moved:
+        assert approve_without_site(site_free).status_code == 302
+    ReminderSchedule.objects.create(
+        region=region,
+        enabled=True,
+        times=["12:00"],
+        effective_from=APPROVED_AT,
+        include_workspace_members=True,
+    )
+    if moved:
+        correct_location(
+            site_free.operator,
+            region.pk,
+            expected_revision=1,
+            latitude=40,
+            longitude=36,
+            timezone=region.timezone,
+            reason="Correct the plant location.",
+        )
+        region.refresh_from_db()
+    monkeypatch.setattr(timezone, "now", lambda: approval_time)
+    assert approve_without_site(site_free).status_code == 302
+
+    assert enqueue_due(slot + timedelta(minutes=8)) == []
+    assert not NotificationDelivery.objects.filter(schedule__region=region).exists()
+    next_slot = slot + timedelta(days=1)
+    (delivery_id,) = enqueue_due(next_slot + timedelta(minutes=8))
+    delivery = NotificationDelivery.objects.get(pk=delivery_id)
+    assert (delivery.scheduled_for, delivery.region_revision, delivery.status) == (
+        next_slot,
+        region.revision,
+        "pending",
+    )
+    assert NotificationDelivery.objects.filter(schedule__region=region).count() == 1
+
+
+def test_delivery_creation_refuses_a_slot_before_the_locked_regions_approval(
+    site_free: SiteFree, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    slot = MORNING.replace(hour=9, minute=0)
+    schedule = ReminderSchedule.objects.create(
+        region=site_free.region,
+        enabled=True,
+        times=["12:00"],
+        effective_from=APPROVED_AT,
+        include_workspace_members=True,
+    )
+    monkeypatch.setattr(timezone, "now", lambda: slot + timedelta(minutes=7))
+    assert approve_without_site(site_free).status_code == 302
+
+    assert _create_slot(schedule, 1, "12:00", slot, slot + timedelta(minutes=8)) is None
+    assert not NotificationDelivery.objects.filter(schedule=schedule).exists()
 
 
 def test_reapproval_keeps_its_time_until_the_location_changes(

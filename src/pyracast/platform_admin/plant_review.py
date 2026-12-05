@@ -124,11 +124,7 @@ def _action_initial(region: Region, binding: SiteBinding | None) -> dict[str, An
 
 def _page(request: HttpRequest, region_id: int, action: str | None) -> PlantPage:
     region = get_object_or_404(Region.objects.active().select_related("tenant"), pk=region_id)
-    binding = (
-        SiteBinding.objects.select_related("provider_account")
-        .filter(region=region, region_revision=region.revision)
-        .first()
-    )
+    binding = SiteBinding.objects.filter(region=region, region_revision=region.revision).first()
     plants = Plant.objects.filter(region=region).select_related("current_configuration")
     plant = plants.first()
     connection = EpiasConnection.objects.filter(plant=plant).first() if plant else None
@@ -358,7 +354,7 @@ def _render(request: HttpRequest, site: PlatformAdminSite, page: PlantPage) -> T
     shown = declarations(page.region.pk)
     page.action_form.show_declaration(fingerprint_of(shown))
     try:
-        review = review_context(page.region.pk)
+        review = review_context(page.region.pk, include_current_binding=binding is not None)
     except Region.DoesNotExist as missing:
         raise Http404 from missing
     review["plant_summary"] = replace(
@@ -369,6 +365,7 @@ def _render(request: HttpRequest, site: PlatformAdminSite, page: PlantPage) -> T
         page.region.status == RegionStatus.APPROVED
         and page.region.approved_revision == page.region.revision
     )
+    setup_reload = page.setup_form.has_error(NON_FIELD_ERRORS, RELOAD_PLANT)
     return TemplateResponse(
         request,
         "admin/regions/region/setup.html",
@@ -402,8 +399,9 @@ def _render(request: HttpRequest, site: PlatformAdminSite, page: PlantPage) -> T
             ),
             "setup_form": page.setup_form,
             "action_form": page.action_form,
-            "setup_reload": page.setup_form.has_error(NON_FIELD_ERRORS, RELOAD_PLANT),
-            "action_reload": page.action_form.has_error(NON_FIELD_ERRORS, RELOAD_PLANT),
+            "setup_reload": setup_reload,
+            "review_reload": setup_reload
+            or page.action_form.has_error(NON_FIELD_ERRORS, RELOAD_PLANT),
             "epias_form": page.epias_form,
             "epias_connection": page.epias_connection,
             "can_connect_epias": bool(
