@@ -26,7 +26,7 @@ def calibration_request() -> CalibrationRun:
         system.tenant.pk,
         system.region.pk,
         PlantParameters(name="Plant"),
-        Values(100, 130),
+        Values(100, 130, NOW.date() - timedelta(days=7)),
     )
     assert plant.current_configuration_id is not None
     return request_calibration(

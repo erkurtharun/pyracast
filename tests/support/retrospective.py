@@ -13,6 +13,8 @@ from tests.support.method_issues import VERSION, capacity_of, enroll, neutral_pl
 NOW = datetime(2026, 12, 1, 10, tzinfo=UTC)
 DAY = date(2026, 11, 24)
 TIMES = ("08:40",)
+# Before the request moments the tests use, so the list pinned at a request is the enrolled one.
+ENROLLED = NOW - timedelta(hours=1)
 SLOT = datetime(2026, 11, 23, 5, 40, tzinfo=UTC)
 
 
@@ -20,7 +22,7 @@ def retrospective_plant(
     monkeypatch: pytest.MonkeyPatch,
 ) -> tuple[System, Plant, PlantMethodFacts]:
     system, plant = neutral_plant(monkeypatch)
-    facts = enroll(system, plant, monkeypatch, at=NOW)
+    facts = enroll(system, plant, monkeypatch, at=ENROLLED)
     plant.refresh_from_db()
     monkeypatch.setattr(timezone, "now", lambda: NOW)
     return system, plant, facts

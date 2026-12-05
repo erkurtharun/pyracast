@@ -447,7 +447,7 @@ def test_hourly_upload_preserves_native_bounds_and_energy_through_calibration(
         system.tenant.pk,
         system.region.pk,
         PlantParameters(name="Hourly reference"),
-        Values(1, 1),
+        Values(1, 1, date(2026, 11, 1)),
     )
     configuration = plant.current_configuration
     assert configuration is not None

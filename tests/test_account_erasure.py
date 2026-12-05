@@ -63,6 +63,7 @@ from pyracast.forecasts.models import RequestAttempt
 from pyracast.forecasts.revalidation import RevalidationOutcome, revalidate_account
 from pyracast.forecasts.validation import validate_binding
 from pyracast.incidents.models import IncidentRevision, OutageCandidate, PlantIncident
+from pyracast.incidents.operations import capacity_at_start
 from pyracast.notifications import outbox
 from pyracast.notifications.models import (
     DeliveryRecipient,
@@ -367,9 +368,13 @@ def seeded(monkeypatch: pytest.MonkeyPatch) -> Seeded:
         timezone="Europe/Istanbul",
     )
     PlantSubmission.objects.create(plant=plant, submitted_by=person)
+    assert plant.current_configuration is not None
+    declared = capacity_at_start(plant.current_configuration, NOW - timedelta(hours=2))
+    assert declared is not None
     incident = PlantIncident.objects.create(
         plant=plant,
         declared_configuration_id=plant.current_configuration_id,
+        declared_dc_mw=declared.dc_capacity_mw,
         kind="inverter",
         title="Inverter maintenance",
         starts_at=NOW - timedelta(hours=2),
@@ -389,6 +394,7 @@ def seeded(monkeypatch: pytest.MonkeyPatch) -> Seeded:
             "available_inverter_mw": None,
             "available_export_mw": None,
             "declared_configuration_id": plant.current_configuration_id,
+            "declared_dc_mw": declared.dc_capacity_mw,
             "cancelled_at": None,
         },
         actor=person,

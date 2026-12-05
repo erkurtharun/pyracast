@@ -109,7 +109,7 @@ def sibling_plant(system: System) -> Plant:
         system.tenant.pk,
         region.pk,
         PlantParameters(name="Second plant"),
-        Values(2, 2),
+        Values(2, 2, (NOW - timedelta(days=100)).date()),
     )
     assert plant.current_configuration_id is not None
     PlantConfiguration.objects.filter(pk=plant.current_configuration_id).update(

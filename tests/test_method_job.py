@@ -28,6 +28,7 @@ from tests.support.method_issues import (
 )
 from tests.support.method_issues import (
     VERSION,
+    capacity_of,
     enroll,
     fake_version,
     neutral_plant,
@@ -482,6 +483,7 @@ def test_issue_rows_refuse_invalid_status_mode_version_or_missing_payloads(
     row: dict[str, int | date | str | None] = {
         "plant_id": plant.pk,
         "configuration_id": plant.current_configuration_id,
+        "capacity_id": capacity_of(plant).pk,
         "facts_id": facts.pk,
         "version": VERSION,
         "slot_at": SLOT,
@@ -496,9 +498,9 @@ def test_issue_rows_refuse_invalid_status_mode_version_or_missing_payloads(
     accepted_day = SLOT.date() + timedelta(days=2)
     insert = (
         "INSERT INTO plants_methodissue "
-        "(plant_id, configuration_id, facts_id, version, slot_at, reference_at, target_date, "
-        "cutoff_at, issued_at, mode, origin, status, inputs, diagnostics) "
-        "VALUES (%(plant_id)s, %(configuration_id)s, %(facts_id)s, %(version)s, "
+        "(plant_id, configuration_id, capacity_id, facts_id, version, slot_at, reference_at, "
+        "target_date, cutoff_at, issued_at, mode, origin, status, inputs, diagnostics) "
+        "VALUES (%(plant_id)s, %(configuration_id)s, %(capacity_id)s, %(facts_id)s, %(version)s, "
         "%(slot_at)s, %(reference_at)s, %(target_date)s, %(cutoff_at)s, %(issued_at)s, "
         "%(mode)s, %(origin)s, %(status)s, '{}', '{}')"
     )

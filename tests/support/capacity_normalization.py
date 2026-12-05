@@ -9,6 +9,10 @@ from tests.support.plant_operations import make_plant
 
 def scaled_system(monkeypatch: pytest.MonkeyPatch) -> tuple[System, SiteBinding]:
     system, _ = make_plant(monkeypatch)
+    return system, scaled_binding(system)
+
+
+def scaled_binding(system: System) -> SiteBinding:
     ProviderAccount.objects.filter(pk=system.account.pk).update(
         provider="solcast", encrypted_api_key=encrypt_secret("test-only-solcast-key")
     )
@@ -23,7 +27,7 @@ def scaled_system(monkeypatch: pytest.MonkeyPatch) -> tuple[System, SiteBinding]
     system.region.approved_binding = target
     system.region.revision = system.region.approved_revision = target.region_revision
     system.region.save(update_fields=["approved_binding", "revision", "approved_revision"])
-    return system, target
+    return target
 
 
 def normalize(system: System, target: SiteBinding) -> tuple[int, ...]:

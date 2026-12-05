@@ -43,6 +43,12 @@ def capacity_of(plant: Plant) -> PlantCapacity:
     return capacity
 
 
+def capacity_at(plant: Plant, moment: datetime) -> PlantCapacity:
+    capacity = latest_capacity(plant.pk, as_of=moment)
+    assert capacity is not None
+    return capacity
+
+
 def enrol_capacity(
     plant: Plant, actor: User, at: datetime, rows: tuple[Row, ...] = FACTS
 ) -> PlantCapacity:

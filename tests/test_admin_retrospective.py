@@ -35,7 +35,13 @@ from pyracast.trash import trash_region
 from tests.support.api import verified_admin
 from tests.support.concurrency import committed_elsewhere, row_locked_elsewhere
 from tests.support.domain import System, make_system
-from tests.support.method_issues import capacity_of, enroll, neutral_plant, pending_slot
+from tests.support.method_issues import (
+    capacity_at,
+    capacity_of,
+    enroll,
+    neutral_plant,
+    pending_slot,
+)
 from tests.support.retrospective import DAY, NOW, SLOT, TIMES, held_issue, retrospective_plant
 from tests.support.step_up import with_proof
 from tests.support.trash_operations import sibling_plant
@@ -104,7 +110,7 @@ def start(
         last,
         times,
         expected_facts=facts.pk,
-        expected_capacity=capacity_of(facts.plant).pk,
+        expected_capacity=capacity_at(facts.plant, now).pk,
         now=now,
     )
 
