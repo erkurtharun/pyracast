@@ -14,6 +14,7 @@ from pyracast.metering.models import (
 from pyracast.provider_retry import MAX_RETRY_AT, next_retry_at, rate_limit_retry_after
 
 SOURCE_LOCK = 0x4B475550
+PLAN_JOB_MODELS = (OfficialScheduleJob, ScheduleDiscoveryJob)
 
 
 def provider_cooldown(now: datetime, error: Exception | None) -> tuple[datetime | None, bool]:
@@ -40,16 +41,24 @@ def job_retry_at(
     )
 
 
+def shared_provider_pause_until(now: datetime) -> datetime:
+    pauses = (
+        model.objects.filter(provider_pause_until__gt=now)
+        .order_by("-provider_pause_until")
+        .values_list("provider_pause_until", flat=True)
+        .first()
+        for model in PLAN_JOB_MODELS
+    )
+    return max((pause for pause in pauses if pause is not None), default=now)
+
+
 def provider_available(now: datetime) -> bool:
     with connection.cursor() as cursor:
         cursor.execute("SELECT pg_try_advisory_xact_lock(%s)", [SOURCE_LOCK])
         if cursor.fetchone() != (True,):
             return False
     blocked = Q(provider_pause_until__gt=now) | holding(EpiasJobStatus.RUNNING, now)
-    return not any(
-        model.objects.filter(blocked).exists()
-        for model in (OfficialScheduleJob, ScheduleDiscoveryJob)
-    )
+    return not any(model.objects.filter(blocked).exists() for model in PLAN_JOB_MODELS)
 
 
 def due(now: datetime) -> Q:

@@ -5,7 +5,7 @@ from threading import Barrier
 from uuid import uuid4
 
 import pytest
-from django.db import close_old_connections
+from django.db import connections
 from django.urls import reverse
 from django.utils import timezone
 from django.utils.dateformat import format as format_date
@@ -29,7 +29,10 @@ from pyracast.metering.official_schedule_runtime import (
     run_official_schedule_job,
 )
 from pyracast.metering.official_schedule_scheduler import DAY, enqueue_official_schedule_jobs
-from pyracast.metering.official_schedules import configure_official_schedule
+from pyracast.metering.official_schedules import (
+    configure_official_schedule,
+    revoke_official_schedule,
+)
 from pyracast.notifications.models import NotificationDelivery
 from pyracast.plants.models import Plant
 from tests.support.api import verified_admin
@@ -172,8 +175,10 @@ def test_a_new_mapping_hold_supersedes_a_return_before_any_request(
     provider.error = REFUSAL
     assert not _run(job)
     _returns_at(job, 1, NOW + HOUR)
+    revision = mapping.connection_revision
+    assert revision is not None
     ScheduleDiscoveryJob.objects.create(
-        connection_revision=mapping.connection_revision,
+        connection_revision=revision,
         available_at=NOW,
         status=EpiasJobStatus.FAILED,
         last_error=OfficialScheduleDiscoveryError.MAPPING_CHANGED,
@@ -185,7 +190,46 @@ def test_a_new_mapping_hold_supersedes_a_return_before_any_request(
     assert provider.discovery_days == [day]
 
 
-@pytest.mark.parametrize("expired", ["publication", "history"])
+def test_revoking_an_override_resumes_the_same_publication_return(
+    setup: tuple[System, Plant, JobProvider], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    system, plant, provider = setup
+    day = TODAY - 2 * DAY
+    mapping = automatic_mapping(system, plant, day, NOW, provider_plant_id=22, unit=UNIT)
+    job = _job(mapping, day, attempts=2)
+    provider.available_hours = 0
+    assert not _run(job)
+    _returns_at(job, 1, NOW + HOUR)
+    due = job.available_at
+    override = manual_mapping(system, plant)
+
+    assert not _run(job, due)
+    assert (job.status, job.last_error) == (
+        EpiasJobStatus.SUPERSEDED,
+        EpiasJobError.UNPUBLISHED_DATA,
+    )
+    monkeypatch.setattr(timezone, "now", lambda: due)
+    assert revoke_official_schedule(override.pk, actor=system.admin)
+    job.refresh_from_db()
+    assert (job.status, job.available_at, job.attempts, job.automatic_returns, job.last_error) == (
+        EpiasJobStatus.PENDING,
+        due,
+        2,
+        1,
+        EpiasJobError.UNPUBLISHED_DATA,
+    )
+
+    cutoff = datetime.combine(day + 3 * DAY, time(9), TIMEZONE)
+    assert not _run(job, cutoff)
+    assert (job.status, job.automatic_returns, job.last_error) == (
+        EpiasJobStatus.AWAITING_PUBLICATION,
+        1,
+        EpiasJobError.UNPUBLISHED_DATA,
+    )
+    assert provider.requests == [day]
+
+
+@pytest.mark.parametrize("expired", ["publication", "history", "rate_limited", "credentials"])
 def test_a_due_return_observes_its_cutoff_at_claim(
     setup: tuple[System, Plant, JobProvider], expired: str
 ) -> None:
@@ -193,7 +237,7 @@ def test_a_due_return_observes_its_cutoff_at_claim(
     mapping = manual_mapping(system, plant)
     day = TODAY - 2 * DAY
     job = _job(mapping, day, attempts=2)
-    if expired == "publication":
+    if expired != "history":
         provider.available_hours = 0
         cutoff = datetime.combine(day + 3 * DAY, time(9), TIMEZONE)
         status, reason = EpiasJobStatus.AWAITING_PUBLICATION, EpiasJobError.UNPUBLISHED_DATA
@@ -204,10 +248,26 @@ def test_a_due_return_observes_its_cutoff_at_claim(
     assert not _run(job)
     _returns_at(job, 1, NOW + HOUR)
     assert job.available_at < cutoff
+    assert provider.requests == [day]
 
+    if expired in ("rate_limited", "credentials"):
+        provider.error = (
+            EpiasCredentialsError(CREDENTIALS_MISSING)
+            if expired == "credentials"
+            else EpiasError("epias_request_failed", http_status=429)
+        )
+        assert not _run(job)
+        assert (job.status, job.attempts, job.automatic_returns, job.last_error) == (
+            EpiasJobStatus.PENDING,
+            2,
+            1,
+            reason,
+        )
+        assert provider.requests == [day, day]
+    before = provider.requests.copy()
     assert not _run(job, cutoff)
     assert (job.status, job.automatic_returns, job.last_error) == (status, 1, reason)
-    assert provider.requests == [day]
+    assert provider.requests == before
 
 
 @pytest.mark.parametrize("change", ["revoked", "credentials", "recheck", "stored"])
@@ -385,7 +445,7 @@ def test_two_workers_collect_one_due_return_once(
             start.wait(timeout=5)
             return run_official_schedule_job(job.pk, now=due)
         finally:
-            close_old_connections()
+            connections.close_all()
 
     with ThreadPoolExecutor(max_workers=2) as workers:
         results = [workers.submit(run) for _ in range(2)]
@@ -459,7 +519,7 @@ def test_try_again_only_requeues_the_final_day(
             start.wait(timeout=5)
             return client.post(url, {"action": "retry"}, follow=True).content
         finally:
-            close_old_connections()
+            connections.close_all()
 
     if concurrent:
         with ThreadPoolExecutor(max_workers=2) as workers:
@@ -479,11 +539,12 @@ def test_try_again_only_requeues_the_final_day(
     assert final.available_at == due
 
 
+@pytest.mark.parametrize("unpublished", [False, True])
 def test_try_again_keeps_the_spent_returns_and_allows_three_ordinary_attempts(
-    setup: tuple[System, Plant, JobProvider], monkeypatch: pytest.MonkeyPatch
+    setup: tuple[System, Plant, JobProvider], monkeypatch: pytest.MonkeyPatch, unpublished: bool
 ) -> None:
     system, plant, provider = setup
-    day = TODAY - DAY
+    day = TODAY - (3 if unpublished else 1) * DAY
     job = _job(manual_mapping(system, plant), day)
     provider.error = REFUSAL
     _spend_returns(job)
@@ -496,11 +557,13 @@ def test_try_again_keeps_the_spent_returns_and_allows_three_ordinary_attempts(
     )
     job.refresh_from_db()
     assert (job.attempts, job.automatic_returns) == (0, 3)
-    provider.error = UNAVAILABLE
+    provider.error = None if unpublished else UNAVAILABLE
+    provider.available_hours = 0 if unpublished else 24
+    terminal = EpiasJobStatus.AWAITING_PUBLICATION if unpublished else EpiasJobStatus.FAILED
     for attempt in (1, 2, 3):
         assert not _run(job)
         assert job.attempts == attempt
-        assert job.status == (EpiasJobStatus.FAILED if attempt == 3 else EpiasJobStatus.PENDING)
+        assert job.status == (terminal if attempt == 3 else EpiasJobStatus.PENDING)
     assert job.automatic_returns == 3
     assert not _run(job, current + 2 * DAY)
     assert provider.requests == [day] * 7

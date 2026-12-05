@@ -1,10 +1,10 @@
 # Console overview, plant list and operations health
 
-A platform administrator (active superuser with live TOTP or recovery-code proof) opens the server-rendered console at `/admin/` to see plant counts by review status, the location-change queue, recent audit activity, a health summary, a searchable plant list, dispatcher, queue and provider-request status, and the latest collection, email, EPİAŞ and calibration jobs. The pages write no domain record and make no provider or mail call; Operations reads the message broker's queue state, and shared middleware touches session rows. Fixing what the pages show happens elsewhere (`plant-approval`, `provider-credential-recovery`, `dispatcher-cycle`).
+A platform administrator (active superuser with live TOTP or recovery-code proof) opens the server-rendered console at `/admin/` to see plant counts by review status, connections needing attention, plants with a schedule step waiting for them, the location-change queue, recent audit activity, and service health. The console also provides a searchable plant list and an Operations view with dispatch, queue and provider-request status and the latest collection, email, EPİAŞ and calibration jobs. The pages write no domain record and make no provider or mail call. Operations reads the message broker's queue state, and shared middleware touches session rows.
 
 ## Entry points
 
-- `GET /admin/` -> `pyracast.platform_admin.site.PlatformAdminSite.landing` -> `index` -> `pyracast.platform_admin.read_models.overview_context`, template `src/pyracast/regions/templates/admin/workspace/overview.html`.
+- `GET /admin/` -> `pyracast.platform_admin.site.PlatformAdminSite.landing` -> `index` -> `pyracast.platform_admin.read_models.overview_context`, template `src/pyracast/regions/templates/admin/workspace/overview.html`. Schedule steps link to their controls on [Plant schedule (KGÜP)](epias-collection.md#first-kgüp-source-and-coverage).
 - `GET /admin/plants/?q=&status=&page=&issue=&location_change=` -> `pyracast.platform_admin.pages.plants` -> `plant_list_context`, template `plants.html`.
 - `GET /admin/operations/?issue=&window=&collections_page=&deliveries_page=&metering_page=&calibrations_page=` -> `pages.operations` -> `operations_context` (which calls `work_pages`), template `operations.html` with `work_pager.html` per list.
 - Builders: `pyracast.orchestration.delivery_health` (`CHECKS`, `delivery_health`, `listed`, `read_broker`; also used by command `check_delivery_health`, whose dispatcher input is written by `record_dispatch_phase` in `orchestration/dispatcher.py`) and `pyracast.platform_admin.health` (`PRESENTATION`, `summarize_health`). Templates live in `pyracast/regions/templates/admin/workspace/` (`health.html` is included by overview and operations). No SPA screen or `/api/` endpoint is involved.
@@ -34,7 +34,7 @@ sequenceDiagram
         opt plants or operations with an issue of the page's own scope
             W->>DB: "Read the selected check and its filtered rows"
         end
-        W->>DB: "overview: status counts, 6 pending, 6 location requests, 8 audit events"
+        W->>DB: "overview: status counts, waiting schedule steps, 6 pending, 6 location requests, 8 audit events"
         W->>DB: "plants: annotated regions, 20 per page"
         W->>DB: "operations: one page of 20 per job list, last 24 h and open rows by default, request counts"
         W-->>V: "context dict"
@@ -53,6 +53,7 @@ sequenceDiagram
 | `plants_methodissue`, `plants_plantmethodfacts`, `method_forecasts_methodslotjob`, `method_forecasts_methodcheck`, `hosted_weather_hostedrun` | R | Missing forecasts, late mornings, unreadable weather, and grid cell changes |
 | `notifications_notificationdelivery`, `notifications_deliveryrecipient`, `notifications_reminderschedule`, `notifications_reminderrecipient`, `notifications_outboundmail` | R | Delivery rows and recipient counts from the frozen envelope or current candidates. Saved addresses and workspace members are revalidated for the invalid-recipient check. Account and invitation mail contribute outcome counts |
 | `metering_epiascollectionjob`, `plants_calibrationrun` | R | EPİAŞ and calibration job tables and counters; rows of trashed plant locations excluded |
+| `metering_officialschedulemapping`, `metering_officialschedulejob`, `metering_officialschedulesnapshot`, `metering_officialschedulebasis`, `metering_schedulediscoveryjob` | R | Schedule mappings, jobs, archives, measurement basis confirmations and discovery outcomes determine the administrator's waiting steps |
 | `regions_regionlocationchangerequest`, `regions_auditevent` | R | Pending location-change count and queue (6); last 8 events of live plants and of provider accounts |
 | `plants_plant`, `accounts_tenant`, `auth_user` | R | Display name (first plant, else region name), company, plant search, actor username |
 | `plants_methodissue`, `method_forecasts_methodslotjob` | R | Weather key refusals for the latest live update of an approved plant |
@@ -91,10 +92,12 @@ The message broker is read on Operations only (queue message, consumer and dead-
 - Operations displays recipient counts as numbers, including `0`. The plant page displays a singular or plural count, or one "No recipients" line when the count is zero.
 - The Overview, Operations and Settings pages have no lead line; the overview stat and filter link of waiting plants say "In review"; health checks and lists name "forecast emails", and the email list is headed "Forecast email history". The recent-work window shows only the "Show all work" link; the all-work window links back with "Show recent and open work".
 - Operations lists (`WORK_ORDER`, `OPEN_WORK`): each pages by 20 (`<list>_page`), newest first by `created_at` (collections, calibrations) or `scheduled_for` (emails, EPİAŞ), not the most severe. The unfiltered page shows rows of the last 24 hours by that column plus every open row (collections pending, retry or running; deliveries pending, retry, sending or uncertain; EPİAŞ pending or running; calibrations pending or running) unless `window=all`; the window links keep the rest of the query and start each list again at page 1. A filtered page reads only its own list, with all rows of the check and no window bar; so does the dispatch check, which shows no list.
-- The overview counts approved, pending and suspended plants, plants needing attention and pending location changes (linked to `plants/?location_change=pending`).
+- The overview counts approved, pending and suspended plants, **Connections needing attention**, and pending location changes (linked to `plants/?location_change=pending`).
+- **Plant schedule (KGÜP)** appears above **Review queue** when at least one active, approved Istanbul plant has a schedule step waiting for the platform administrator. A single candidate query selects plants with a non-revoked mapping or a discovery job. Each candidate uses the same facts as its schedule page. The links open **Review mapping**, **Confirm basis**, and **Try N days again**, in that order when applicable. Automatic returns and connection setup belong on the individual schedule page.
 
 ## Tests
 
+- `tests/test_console_overview_picture.py` checks the plan step links, Turkish wording, workspace access and query counts as plan days and plants are added.
 - `tests/test_morning_update_followthrough.py` covers the morning and grid advisories, dated reasons, filter links and console wording.
 - `tests/test_admin_workspace.py`: access matrix across identities, GET pages without provider or mail I/O, status counts, connection badges, operations rows and dispatch phases, oldest-pending queue, plant name fallback.
 - `tests/test_console_data_boundary.py` checks recipient counts on Operations and delivery history on the plant page in English and Turkish, including zero and skipped deliveries.

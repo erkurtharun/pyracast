@@ -47,7 +47,7 @@ def test_the_overview_counts_suspended_plants_and_plants_needing_attention() -> 
     assert (counts["suspended"], counts["needs_attention"]) == (1, 1)
     assert "total" not in counts
     assert "?status=suspended" in page
-    assert "Needs attention" in page
+    assert "Connections needing attention" in page
 
 
 def test_the_plant_list_filters_plants_with_a_pending_location_change() -> None:
@@ -113,11 +113,13 @@ def test_the_overview_links_to_each_waiting_plan_control(
     if case in ("final", "basis_and_final"):
         _final_day(mapping, 1)
     if case in ("held", "stopped"):
+        revision = mapping.connection_revision
+        assert revision is not None
         if case == "stopped":
             mapping.revoked_at = NOW
             mapping.save(update_fields=("revoked_at",))
         ScheduleDiscoveryJob.objects.create(
-            connection_revision=mapping.connection_revision,
+            connection_revision=revision,
             available_at=NOW,
             status=EpiasJobStatus.FAILED,
             last_error=(
@@ -222,6 +224,7 @@ def test_overview_queries_follow_candidate_plants_instead_of_plan_days(
     for offset in range(3):
         stored_snapshot(mapping, TODAY - offset * DAY, NOW)
     _final_day(mapping, 31)
+    assert client.get(url).status_code == 200
     one, page = read()
     assert "Try 1 day again" in page
     for offset in range(32, 35):
