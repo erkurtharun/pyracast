@@ -10,7 +10,6 @@ from django.test.utils import CaptureQueriesContext
 from pyracast.irradiance import local_day_bounds
 from pyracast.method_forecasts.plan_replay import verified_plan_replays
 from pyracast.plants import performance
-from pyracast.plants.compared_hours import rounded_mwh
 from pyracast.plants.models import MethodIssue, ProductionObservation
 from pyracast.plants.performance import production_comparison
 from pyracast.solar import daylight_window
@@ -82,9 +81,7 @@ def test_comparison_uses_current_series_for_each_past_day(series_reads: SeriesRe
     assert legacy_only["issue"] is None
     automatic = series_reads.forecast(-4)
     assert issued["issue"] == automatic["issue"]
-    assert issued["predicted_energy_mwh"] == rounded_mwh(
-        automatic["result"]["daylight"]["energy_mwh"]
-    )
+    assert issued["predicted_energy_mwh"] == automatic["result"]["daylight"]["energy_mwh"] == 836
     assert missing["reason"] == "forecast_not_available"
     assert damaged["reason"] == partial["reason"] == "invalid_forecast_data"
     assert all(day["predicted_energy_mwh"] is None for day in (missing, damaged, partial))
@@ -356,9 +353,7 @@ def test_comparison_keeps_daily_scores_when_issued_hours_overlap(
     assert answer["matched_days"] == 2
     assert affected["status"] == intact["status"] == "matched"
     assert issue.payloads is not None
-    assert affected["predicted_energy_mwh"] == rounded_mwh(
-        issue.payloads["60"]["daylight"]["energy_mwh"]
-    )
+    assert affected["predicted_energy_mwh"] == issue.payloads["60"]["daylight"]["energy_mwh"] == 55
     assert affected["measured_energy_mwh"] > 0
     assert affected["error_mwh"] == pytest.approx(
         affected["predicted_energy_mwh"] - affected["measured_energy_mwh"]
@@ -399,6 +394,8 @@ def test_comparison_uses_the_hours_of_each_selected_update(
     series_reads: SeriesReads, offered_issues: tuple[MethodIssue, MethodIssue, MethodIssue]
 ) -> None:
     earlier, latest, tomorrow = offered_issues
+    # 26, 22 and 33 MWh over the 11 daylight hours, shown to the hundredth.
+    hourly = {earlier: 2.36, latest: 2.0, tomorrow: 3.0}
     for clock, issues in ((None, (latest, tomorrow)), ("08:50", (earlier, None))):
         answer = (
             _comparison(series_reads)
@@ -417,10 +414,7 @@ def test_comparison_uses_the_hours_of_each_selected_update(
             assert [
                 (datetime.fromisoformat(row["start"]), row["predicted_energy_mwh"])
                 for row in day["hours"]
-            ] == [
-                (datetime.fromisoformat(row["start"]), rounded_mwh(row["energy_mwh"]))
-                for row in expected
-            ]
+            ] == [(datetime.fromisoformat(row["start"]), hourly[issue]) for row in expected]
 
 
 def test_comparison_omits_hours_for_a_damaged_forecast(series_reads: SeriesReads) -> None:
