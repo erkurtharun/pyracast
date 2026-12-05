@@ -219,6 +219,48 @@ def _official_snapshot(read: SeriesReads, basis: MeasurementBasis | None) -> dat
     return official_day(read, official_mapping(read, basis), -1)
 
 
+def test_automatic_kgup_compares_only_the_selected_forecast_available_by_noon(
+    series_reads: SeriesReads,
+) -> None:
+    read = series_reads
+    mapping = official_mapping(read, MeasurementBasis.NET_EXPORT)
+    for offset in range(-5, 0):
+        official_day(read, mapping, offset)
+        read.meter(offset, 8)
+    for offset in range(-5, -2):
+        retrospective_plan_issue(read, offset, time(9, 50))
+    for offset in (-2, -1):
+        morning = datetime.combine(local_day(offset - 1), time(9, 50), MARKET_ZONE)
+        read.issue(offset, issued_at=morning, power_mw=3)
+    afternoon = datetime.combine(local_day(-2), time(13), MARKET_ZONE)
+    read.issue(-1, issued_at=afternoon, power_mw=17)
+
+    answer = read.read(
+        "performance",
+        start_date=local_day(-5).isoformat(),
+        end_date=local_day(-1).isoformat(),
+        plan_mode="automatic",
+    )
+    *eligible, late = answer["days"]
+    for day in eligible:
+        plan = day["plan_comparison"]
+        assert day["forecast_slot_at"] is not None
+        assert plan["forecast_slot_at"] == day["forecast_slot_at"]
+        by_interval = {(hour["start"], hour["end"]): hour for hour in day["hours"]}
+        for hour in plan["hours"]:
+            predicted = by_interval[hour["start"], hour["end"]]["predicted_energy_mwh"]
+            assert hour["forecast_energy_mwh"] == predicted
+    assert parse_datetime(late["forecast_slot_at"]) == afternoon
+    plan = late["plan_comparison"]
+    assert plan["planned_energy_mwh"] == 12
+    assert plan["forecast_slot_at"] is None
+    assert plan["plan_hourly_mae_mwh"] is None
+    summary = answer["plan_comparison"]
+    assert summary["compared_hour_days"] == 4
+    assert summary["historical_forecast_days"] == 3
+    assert summary["live_forecast_days"] == 1
+
+
 @pytest.mark.parametrize(
     "after_cutoff", [False, True], ids=["both-qualified", "closest-after-noon"]
 )
@@ -581,6 +623,9 @@ def test_first_kgup_displays_but_cannot_score_without_matching_verified_meter(
     assert [sheet[f"{column}14"].value for column in "BCDE"] == [12, actual, forecast, None]
     assert sheet["E1"].comment is not None
     assert "verified common metering basis" in sheet["E1"].comment.text
+    assert report["plan_hourly_mae_mwh"] is None
+    assert summary["forecast_closer_days"] == summary["plan_closer_days"] == 0
+    assert summary["equal_days"] == summary["compared_plan_days"] == 0
 
 
 def test_first_kgup_distinguishes_unmapped_and_unavailable_and_keeps_company_history(

@@ -109,7 +109,7 @@ def official_day(
     mapping: OfficialScheduleMapping,
     offset: int,
     *,
-    energy: Mapping[int, int] | None = None,
+    energy: Mapping[int, int | Decimal] | None = None,
 ) -> datetime:
     retrieved = NOW - HOUR
     snapshot = OfficialScheduleSnapshot.objects.create(
@@ -246,6 +246,7 @@ class SeriesReads:
         slot_at: datetime | None = None,
         cutoff_at: datetime | None = None,
         power_mw: float = 120,
+        by_hour: Mapping[int, float] | None = None,
         mode: str = "paid",
         status: MethodIssueStatus = MethodIssueStatus.ISSUED,
         damage: bool = False,
@@ -270,6 +271,7 @@ class SeriesReads:
                 partial=partial,
                 frozen=frozen,
                 power_mw=power_mw,
+                by_hour=by_hour,
             )
             if status is MethodIssueStatus.ISSUED
             else (None, None, None)
@@ -362,6 +364,7 @@ class SeriesReads:
         partial: bool,
         frozen: bool,
         power_mw: float = 120,
+        by_hour: Mapping[int, float] | None = None,
     ) -> tuple[dict[str, Any], dict[str, Any], list[dict[str, object]]]:
         configuration = self.plant.current_configuration
         assert configuration is not None
@@ -369,7 +372,11 @@ class SeriesReads:
         start, end = local_day_bounds(day, binding.timezone)
         daylight = daylight_window(day, binding.timezone, binding.latitude, binding.longitude)
         steps = tuple(
-            PowerInterval(start + hour * HOUR, start + (hour + 1) * HOUR, power_mw)
+            PowerInterval(
+                start + hour * HOUR,
+                start + (hour + 1) * HOUR,
+                by_hour.get(hour, power_mw) if by_hour is not None else power_mw,
+            )
             for hour in range((end - start) // HOUR)
         )
         common = {
