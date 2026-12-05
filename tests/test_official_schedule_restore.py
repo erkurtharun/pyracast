@@ -22,6 +22,7 @@ from pyracast.metering.official_schedule_scheduler import enqueue_official_sched
 from pyracast.trash import restore_region, trash_region
 from tests.support.domain import NOW
 from tests.support.metering import connect
+from tests.support.official_schedule_jobs import MIDNIGHT
 from tests.support.plant_operations import make_plant
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -30,7 +31,7 @@ DAY = timedelta(days=1)
 TODAY = NOW.astimezone(TIMEZONE).date()
 
 
-@pytest.mark.parametrize("target", [TODAY + DAY, TODAY - DAY], ids=("daily", "history"))
+@pytest.mark.parametrize("target", [TODAY, TODAY - DAY], ids=("daily", "history"))
 def test_restored_plant_resumes_the_same_automatic_collection_job(
     monkeypatch: pytest.MonkeyPatch, target: date
 ) -> None:
@@ -40,7 +41,7 @@ def test_restored_plant_resumes_the_same_automatic_collection_job(
 
     job = OfficialScheduleJob.objects.get(mapping=mapping, target_date=target)
     deadline = job.retry_until
-    assert (deadline is not None) == (target > TODAY)
+    assert deadline == (MIDNIGHT.replace(hour=9) if target == TODAY else None)
     pause_ended = NOW - timedelta(seconds=1)
     OfficialScheduleJob.objects.filter(pk=job.pk).update(
         attempts=2, provider_pause_until=pause_ended, dispatched_at=NOW
@@ -63,7 +64,7 @@ def test_restored_plant_resumes_the_same_automatic_collection_job(
     assert job.attempts == 2
     assert job.provider_pause_until == pause_ended
     assert job.dispatched_at is None
-    if target > TODAY:
+    if target == TODAY:
         assert reserve_official_schedule_jobs(restored_at) == [job.pk]
     lease = claim_official_schedule(job.pk, restored_at)
     assert lease is not None
@@ -133,6 +134,9 @@ def test_automatic_seeding_respects_precedence_and_does_not_reopen_terminal_work
         OfficialScheduleJob.objects.get(mapping=manual, target_date=TODAY - DAY).status
         == EpiasJobStatus.PENDING
     )
+    enqueue_official_schedule_jobs(MIDNIGHT)
+    failed.refresh_from_db()
+    assert failed.status == EpiasJobStatus.FAILED
 
     discovery.delete()
     enqueue_official_schedule_jobs(NOW)

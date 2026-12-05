@@ -46,6 +46,7 @@ HISTORY: tuple[tuple[str, str], ...] = (
     ("metering", "0008_official_schedule_discovery"),
     ("metering", "0009_official_schedule_source_periods"),
     ("metering", "0010_officialschedulejob_automatic_returns"),
+    ("metering", "0011_official_schedule_job_refused_call"),
     ("method_forecasts", "0001_initial"),
     ("method_forecasts", "0002_retrospective_values"),
     ("method_forecasts", "0003_retrospective_unit_dispatch"),

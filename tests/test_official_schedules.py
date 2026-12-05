@@ -272,7 +272,7 @@ def test_missing_or_superseded_evidence_cannot_publish_an_incomplete_or_wrong_ar
     assert OfficialScheduleSnapshot.objects.count() == 1
     assert OfficialScheduleHour.objects.count() == 24
     with pytest.raises(EpiasError, match="invalid_epias_schedule_period"):
-        collect_official_schedule(mapping.pk, NOW.date() + timedelta(days=2), client=provider)
+        collect_official_schedule(mapping.pk, NOW.date() + timedelta(days=1), client=provider)
     provider.response_unit = None
 
     def revoke_while_fetching() -> None:

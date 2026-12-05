@@ -476,7 +476,7 @@ def collect_official_schedule(
     deadline: float | None = None,
     may_publish: Callable[[], bool] | None = None,
 ) -> OfficialScheduleSnapshot | None:
-    if target_date > timezone.localdate(timezone=TIMEZONE) + timedelta(days=1):
+    if target_date > timezone.localdate(timezone=TIMEZONE):
         raise EpiasError("invalid_epias_schedule_period", retryable=False)
     mapping = (
         preferred_schedule_mappings(_mappings(), target_date)

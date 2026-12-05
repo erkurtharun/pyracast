@@ -544,9 +544,6 @@ msgstr "Yok"
 msgid "No forecast yet."
 msgstr "Henüz tahmin yok."
 
-msgid "None saved yet"
-msgstr "Henüz kaydedilmedi"
-
 msgid "Not configured"
 msgstr "Yapılandırılmadı"
 
@@ -3613,32 +3610,14 @@ msgstr "Arşivlenmiş gün için doğrulama sıraya alındı."
 msgid "Verification is already queued or was requested recently."
 msgstr "Doğrulama zaten sırada veya yakın zamanda istendi."
 
-msgid "Publication and collection"
-msgstr "Yayın ve veri toplama"
+msgid "Latest saved plan"
+msgstr "Son kaydedilen plan"
 
-msgid "Pyracast checks for tomorrow's first official daily generation plan from 16:00 Türkiye time. Delayed or incomplete publication is retried."
-msgstr "Pyracast, yarının ilk resmî günlük üretim programını Türkiye saatiyle 16.00'dan itibaren kontrol eder. Yayın gecikir veya eksik olursa tekrar dener."
+msgid "Plan date"
+msgstr "Plan tarihi"
 
-msgid "Tomorrow's plan"
-msgstr "Yarının programı"
-
-msgid "Incomplete publication"
-msgstr "Eksik yayın"
-
-msgid "Collection failed"
-msgstr "Veri toplama başarısız"
-
-msgid "Awaiting collection or publication"
-msgstr "Veri toplama veya yayın bekleniyor"
-
-msgid "Waiting for the publication window"
-msgstr "Yayın saati bekleniyor"
-
-msgid "No verified mapping for this date"
-msgstr "Bu tarih için doğrulanmış eşleme yok"
-
-msgid "Latest archived plan"
-msgstr "Arşivdeki son plan"
+msgid "Saved at"
+msgstr "Kayıt zamanı"
 
 msgid "Verified market unit mappings"
 msgstr "Doğrulanmış piyasa birimi eşlemeleri"
@@ -3744,9 +3723,6 @@ msgstr "Bu kuruluş ve tarih için eşleşen doğrulanabilir birim bulunamadı."
 
 msgid "Confirm the market unit and dates"
 msgstr "Piyasa birimini ve tarihleri onaylayın"
-
-msgid "Unpublished"
-msgstr "Yayımlanmadı"
 
 msgid "No verified market unit matched"
 msgstr "Doğrulanmış piyasa birimi eşleşmedi"
