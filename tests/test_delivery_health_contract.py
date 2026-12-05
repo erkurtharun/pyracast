@@ -5,12 +5,16 @@ import pytest
 from django.core.management import CommandError, call_command
 
 from pyracast.forecasts.models import CollectionJob, DispatcherPhase, DispatcherStatus
+from pyracast.metering.models import EpiasJobError, EpiasJobStatus, OfficialScheduleJob
 from pyracast.notifications.models import ReminderSchedule
-from pyracast.orchestration.delivery_health import CHECKS
+from pyracast.orchestration.delivery_health import CHECKS, delivery_health
+from pyracast.plants.models import Plant
 from tests.support.command_output import process_streams
 from tests.support.delivery_health import NOW, answering_broker, recent_forecast
-from tests.support.domain import make_system
+from tests.support.domain import System, make_system
 from tests.support.notifications import store
+from tests.support.official_schedule_jobs import TODAY, JobProvider, manual_mapping
+from tests.support.official_schedule_jobs import setup as setup
 
 # Operators and scripts read these keys of the printed report: keys may be added, but none of
 # these is removed, renamed or retyped.
@@ -131,3 +135,29 @@ def test_the_printed_report_keeps_every_key_with_its_type_on_degraded_and_health
     assert report["invalid_reminder_recipients"] == 1
     assert report["overdue_collections"] == 1
     assert report["provider_cooldowns"] == 1
+
+
+@pytest.mark.django_db(transaction=True)
+def test_a_final_plan_job_does_not_change_delivery_health(
+    setup: tuple[System, Plant, JobProvider],
+) -> None:
+    system, plant, _ = setup
+    mapping = manual_mapping(system, plant)
+    recent_forecast(system)
+    for phase in DispatcherPhase.values:
+        DispatcherStatus.objects.update_or_create(
+            phase=phase, defaults={"attempted_at": NOW, "succeeded_at": NOW, "last_error": ""}
+        )
+    before = delivery_health(NOW)
+    assert before.healthy
+    OfficialScheduleJob.objects.create(
+        mapping=mapping,
+        target_date=TODAY,
+        available_at=NOW,
+        status=EpiasJobStatus.FAILED,
+        last_error=EpiasJobError.PROVIDER_FAILURE,
+    )
+    after = delivery_health(NOW)
+    assert after.healthy
+    assert after == before
+    assert set(COUNTERS) <= after.counts.keys()

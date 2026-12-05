@@ -184,6 +184,39 @@ def test_permanent_daily_failure_is_not_requeued_by_the_scheduler(
     assert provider.requests == [TODAY + DAY]
 
 
+def test_the_plan_page_counts_a_return_as_waiting_and_links_to_the_waiting_steps(
+    setup: tuple[System, Plant, JobProvider],
+) -> None:
+    system, plant, provider = setup
+    day = TODAY - DAY
+    final_day = TODAY - 2 * DAY
+    mapping = automatic_mapping(system, plant, final_day, NOW, provider_plant_id=22, unit=UNIT)
+    stored_snapshot(mapping, TODAY, NOW)
+    returning = OfficialScheduleJob.objects.create(
+        mapping=mapping, target_date=day, available_at=NOW, attempts=2
+    )
+    OfficialScheduleJob.objects.create(
+        mapping=mapping,
+        target_date=final_day,
+        available_at=NOW,
+        status=EpiasJobStatus.FAILED,
+        last_error=EpiasJobError.PROVIDER_FAILURE,
+    )
+    provider.error = EpiasError("epias_request_failed", http_status=503)
+    assert not run_official_schedule_job(returning.pk, now=NOW)
+    client, _ = verified_admin()
+    url = reverse("admin:workspace_official_schedules", args=(system.region.pk,))
+    page = client.get(url).content.decode()
+    assert format_date(day, "j M Y") not in page
+    assert f"Could not collect the plan: {format_date(final_day, 'j M Y')}" in page
+    assert "Try 1 day again" in page
+    assert "Received 1 of 3 days" in page
+    assert "Collection continues in the background." in page
+    assert "These days are not tried again automatically." in page
+    assert 'id="basis-title"' in page
+    assert 'id="missed-title"' in page
+
+
 def test_retry_restores_missed_days_and_keeps_daily_priority_and_provider_pause(
     setup: tuple[System, Plant, JobProvider], monkeypatch: pytest.MonkeyPatch
 ) -> None:
