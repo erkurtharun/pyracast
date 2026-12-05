@@ -248,10 +248,9 @@ def site_fields(**changes: object) -> dict[str, object]:
     }
 
 
-def test_editing_plant_details_saves_them_and_returns_to_the_plant(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    system, plant = make_plant(monkeypatch)
+def test_editing_plant_details_saves_them_and_returns_to_the_plant() -> None:
+    system = admin_system()
+    plant = submitted_plant(system)
     client, _ = verified_admin()
     url = reverse("admin:workspace_plant_details", args=(system.region.pk,))
     form = client.get(url).context["form"]

@@ -1,6 +1,6 @@
 from dataclasses import dataclass
 from datetime import date, timedelta
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import Decimal
 from math import isfinite
 from zoneinfo import ZoneInfo
 
@@ -17,6 +17,7 @@ from pyracast.accounts.authorization import is_platform_admin, require_platform_
 from pyracast.accounts.models import Tenant
 from pyracast.errors import ConflictError, DomainError, ErrorCode
 from pyracast.hosted_weather.models import HostedRun
+from pyracast.hosted_weather.points import coordinate_decimal
 from pyracast.plants.models import MountingType, Plant, PlantMethodFacts
 from pyracast.plants.parameters import declaration
 from pyracast.regions.models import Region, RegionStatus
@@ -62,10 +63,7 @@ def tracking_at_approved_location(plant: Plant, region: Region) -> bool:
 
 
 def _cell(latitude: float, longitude: float) -> tuple[Decimal, Decimal]:
-    return (
-        Decimal(str(latitude)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP),
-        Decimal(str(longitude)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP),
-    )
+    return coordinate_decimal(latitude), coordinate_decimal(longitude)
 
 
 def _latest_facts(plant: Plant) -> PlantMethodFacts | None:
@@ -114,6 +112,7 @@ def store_facts(
         )
     try:
         with transaction.atomic():
+            require_platform_admin(User.objects.select_for_update(no_key=True).get(pk=actor.pk))
             Tenant.objects.select_for_update(nowait=True).get(pk=plant.region.tenant_id)
             region = Region.objects.active().select_for_update(nowait=True).get(pk=plant.region_id)
             plant = (
@@ -126,15 +125,13 @@ def store_facts(
                     ErrorCode.INVALID_REQUEST,
                     _("Forecasts are not yet available for plants at this location."),
                 )
-            actor = User.objects.get(pk=actor.pk)
-            require_platform_admin(actor)
             last = _latest_facts(plant)
             revision = 0 if last is None else last.revision
             if revision != expected_revision or region.revision != region_revision:
                 raise ConflictError(ErrorCode.CONFLICT, FORECAST_DETAILS_CHANGED)
             record = plant.current_configuration
             if record is None or not tracking_at_approved_location(plant, region):
-                raise DomainError(ErrorCode.CONFIGURATION_UNAVAILABLE)
+                raise ConflictError(ErrorCode.CONFLICT, FORECAST_DETAILS_CHANGED)
             recorded_at = timezone.now()
             today = recorded_at.astimezone(ZoneInfo(region.timezone)).date()
             if not record.production_start <= history_from <= today:

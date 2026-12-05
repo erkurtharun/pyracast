@@ -937,19 +937,19 @@ def test_django_validation_errors_keep_their_field_keys_and_translated_text(lazy
 
     from pyracast.api.errors import api_error
 
-    text = "Choose a time zone."
+    text = "Choose the panel mounting."
     required = gettext_lazy(text) if lazy else text
     with translation.override("tr"):
-        error = api_error(ValidationError({"timezone": [required]}), None, "-")
+        error = api_error(ValidationError({"mounting_type": [required]}), None, "-")
         assert error.body() == {
             "code": "invalid_request",
             "message": "İşaretli değerleri kontrol edip tekrar deneyin.",
-            "fields": {"timezone": "Bir saat dilimi seçin."},
+            "fields": {"mounting_type": "Panel montaj\u0131n\u0131 seçin."},
         }
         sentence = api_error(ValidationError(required), None, "-")
         assert sentence.body() == {
             "code": "invalid_request",
-            "message": "Bir saat dilimi seçin.",
+            "message": "Panel montaj\u0131n\u0131 seçin.",
         }
 
 

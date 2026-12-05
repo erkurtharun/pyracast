@@ -13,7 +13,8 @@
       <dt>{% translate "Latest forecast" %}</dt>
       <dd>
         {% if plant_summary.latest_issue_at %}<time datetime="{{ plant_summary.latest_issue_at|date:'c' }}">{{ plant_summary.latest_issue_at|date:"j M Y, H:i T" }}</time>{% else %}<span class="muted">{% translate "No forecast yet." %}</span>{% endif %}
-        {% if forecast_details_missing %}<p class="callout callout--warn">{% translate "Forecast details missing." %}</p>{% endif %}
+        {% if fixed_forecasts_unavailable %}<p class="callout callout--warn">{% translate "Forecasts are not yet available for fixed panels." %}</p>
+        {% elif forecast_details_missing %}<p class="callout callout--warn">{% translate "Forecast details missing." %}</p>{% endif %}
       </dd>
     </div>
   </dl>
@@ -27,8 +28,11 @@
         {% else %}<p><a href="#provider-title">{% translate "Check the connection fields and messages below." %}</a></p>{% endif %}
       {% endif %}
       {% if action_form.errors %}{% include "admin/workspace/form_errors.html" with form=action_form %}{% endif %}
-      {% if facts_form.errors %}{% include "admin/workspace/form_errors.html" with form=facts_form %}{% endif %}
-      {% if stale_facts and not forecast_details %}
+      {% if facts_form.errors %}
+        {% if forecast_details %}{% include "admin/workspace/form_errors.html" with form=facts_form %}
+        {% else %}{% include "admin/workspace/form_errors.html" with form=facts_form hide_field_links=True %}{% endif %}
+      {% endif %}
+      {% if show_stale_facts_values and not forecast_details %}
         <dl class="facts">
           <div><dt>{{ facts_form.altitude_m.label }}</dt><dd>{{ facts_form.altitude_m.value }}</dd></div>
           <div><dt>{{ facts_form.history_from.label }}</dt><dd>{{ facts_form.history_from.value }}</dd></div>
@@ -74,7 +78,7 @@
       <h3>{% translate "Technical details" %}{% if submitted %} <span class="badge">{% translate "In review" %}</span>{% endif %}</h3>
       {% if record %}
         <dl class="facts">
-          <div><dt>{% translate "Inverter capacity (MW AC)" %}</dt><dd>{{ record.inverter_capacity_mw|default_if_none:_("Unknown") }}</dd></div>
+          {% if record.inverter_capacity_mw is not None %}<div><dt>{% translate "Inverter capacity (MW AC)" %}</dt><dd>{{ record.inverter_capacity_mw }}</dd></div>{% endif %}
           <div><dt>{% translate "Meter point" %}</dt><dd>{{ record.get_measurement_basis_display }}</dd></div>
           <div><dt>{% translate "Mounting" %}</dt><dd>{{ record.get_mounting_type_display }}</dd></div>
           <div><dt>{% translate "Production start date" %}</dt><dd>{{ record.production_start|date:"j F Y" }}</dd></div>
@@ -95,11 +99,11 @@
     {% endfor %}
     {% include "admin/workspace/capacity_table.html" %}
     {% if not binding and approvable and can_approve and not stale_review %}
-      {% if fixed_panels %}<p class="row-meta">{% translate "Forecasts are not yet available for fixed panels." %}</p>{% endif %}
+      {% if fixed_panels %}<p class="callout callout--warn" id="fixed-panel-forecast-hint">{% translate "Forecasts are not yet available for fixed panels." %}</p>{% endif %}
       <form method="post" class="form-actions">
         {% csrf_token %}
         {% for field in action_form.hidden_fields %}{{ field }}{% endfor %}
-        <button type="submit" name="action" value="approve" class="btn btn--primary">{% translate "Approve plant" %}</button>
+        <button type="submit" name="action" value="approve" class="btn btn--primary"{% if fixed_panels %} aria-describedby="fixed-panel-forecast-hint"{% endif %}>{% translate "Approve plant" %}</button>
       </form>
     {% endif %}
   </section>
@@ -110,12 +114,12 @@
     <ul class="plain-list">
       <li><strong>{% translate "Validate" %}</strong> {% translate "sends a real Solcast request and uses the selected account's daily quota." %}</li>
     </ul>
-    {% if approvable and fixed_panels %}<p class="row-meta">{% translate "Forecasts are not yet available for fixed panels." %}</p>{% endif %}
+    {% if approvable and fixed_panels %}<p class="callout callout--warn" id="fixed-panel-forecast-hint">{% translate "Forecasts are not yet available for fixed panels." %}</p>{% endif %}
       <form method="post" class="form-actions">
         {% csrf_token %}
         {% for field in action_form.hidden_fields %}{{ field }}{% endfor %}
         <button type="submit" name="action" value="validate" class="btn btn--quiet">{% translate "Validate connection" %}</button>
-        {% if approvable %}<button type="submit" name="action" value="approve" class="btn btn--primary"{% if not can_approve %} disabled aria-describedby="approve-hint"{% endif %}>{% translate "Approve plant" %}</button>{% endif %}
+        {% if approvable %}<button type="submit" name="action" value="approve" class="btn btn--primary"{% if not can_approve %} disabled{% endif %}{% if fixed_panels or approval_blockers %} aria-describedby="{% if fixed_panels %}fixed-panel-forecast-hint{% endif %}{% if fixed_panels and approval_blockers %} {% endif %}{% if approval_blockers %}approve-hint{% endif %}"{% endif %}>{% translate "Approve plant" %}</button>{% endif %}
       </form>
       {% if approvable and approval_blockers %}<ul class="plain-list row-meta" id="approve-hint">{% for blocker in approval_blockers %}<li>{{ blocker }}</li>{% endfor %}</ul>{% endif %}
   </section>
@@ -124,7 +128,7 @@
   {% if forecast_details %}
   <section class="panel" aria-labelledby="forecast-details-title">
     <div class="panel-head"><h2 id="forecast-details-title">{% translate "Forecast details" %}</h2></div>
-    <p class="row-meta">{% if forecast_details.altitude_recorded_here %}{% translate "Altitude (m)" %}: {{ forecast_details.altitude_m }} · {% endif %}{% translate "Use data from" %}: {{ forecast_details.history_from|date:"j F Y" }}</p>
+    <p class="row-meta">{% if forecast_altitude %}{% translate "Altitude (m)" %}: {{ forecast_altitude }} · {% endif %}{% translate "Use data from" %}: {{ forecast_details.history_from|date:"j F Y" }}</p>
     <details class="disclosure"{% if facts_form.errors %} open{% endif %}>
       <summary>{% translate "Edit forecast details" %}</summary>
       <form method="post" class="form">

@@ -159,10 +159,14 @@ class EpiasConnectionForm(forms.Form):
         rf"^(?ai:{EIC_PATTERN})$",
         min_length=16,
         max_length=16,
+        strip=True,
         label="EIC",
         help_text=gettext_lazy("Enter the plant's 16-character EIC to confirm its identity."),
         error_messages={"invalid": gettext_lazy("Use exactly 16 letters, digits or hyphens.")},
     )
+
+    def clean_expected_eic(self) -> str:
+        return str(self.cleaned_data["expected_eic"]).upper()
 
 
 BINDING_FIELDS = tuple(field.name for field in fields(BindingSpec))

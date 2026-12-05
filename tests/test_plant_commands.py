@@ -214,7 +214,7 @@ def test_operator_workflow_and_permissions(tmp_path: Path, monkeypatch: pytest.M
     out = StringIO()
     call_command(
         "configure_plant",
-        production_start=date(2025, 10, 23),
+        production_start=date(2020, 1, 1),
         mounting_type="tracking",
         username="member",
         region_id=system.region.pk,
@@ -233,7 +233,7 @@ def test_operator_workflow_and_permissions(tmp_path: Path, monkeypatch: pytest.M
     assert plant.current_configuration_id is not None
     call_command(
         "configure_plant",
-        production_start=date(2025, 10, 23),
+        production_start=date(2020, 1, 1),
         username="member",
         region_id=system.region.pk,
         plant_id=plant.pk,
@@ -389,7 +389,7 @@ def test_production_import_reports_the_specific_refusal(
     saved_actuals(system, date(2020, 1, 1))
     call_command(
         "configure_plant",
-        production_start=date(2025, 10, 23),
+        production_start=date(2020, 1, 1),
         mounting_type="tracking",
         username="member",
         region_id=system.region.pk,

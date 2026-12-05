@@ -18,6 +18,7 @@
   <div class="field-grid">
     {% include "admin/workspace/field.html" with field=form.export_limit_mw %}
     {% include "admin/workspace/field.html" with field=form.dc_capacity_mw %}
+    {% include "admin/workspace/field.html" with field=form.production_start %}
     {% include "admin/workspace/field.html" with field=form.capacities_from %}
   </div>
   {% include "admin/workspace/capacity_table.html" with in_capacity_form=True %}
@@ -27,7 +28,6 @@
   <legend>{% translate "Technical details" %}</legend>
   <div class="field-grid">
     {% include "admin/workspace/field.html" with field=form.mounting_type %}
-    {% include "admin/workspace/field.html" with field=form.production_start %}
     {% include "admin/workspace/field.html" with field=form.eic %}
     {% if form.inverter_capacity_mw %}{% include "admin/workspace/field.html" with field=form.inverter_capacity_mw %}{% endif %}
     {% if form.measurement_basis %}{% include "admin/workspace/field.html" with field=form.measurement_basis %}{% endif %}

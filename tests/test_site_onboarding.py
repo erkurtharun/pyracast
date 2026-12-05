@@ -207,7 +207,7 @@ def test_site_api_rejects_invalid_values_and_cross_tenant_access_atomically() ->
 def test_site_list_prepares_plants_without_per_row_queries(django_assert_num_queries: Any) -> None:
     system = make_system()
     for index in range(4):
-        submitted(system.member, system.tenant.pk, latitude=41 + index)
+        submitted(system.member, system.tenant.pk, latitude=39.9 + index / 100)
     from pyracast.plants.site_api import SiteOutput
 
     with django_assert_num_queries(2):

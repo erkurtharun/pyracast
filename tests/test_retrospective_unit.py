@@ -80,6 +80,8 @@ def test_a_retrospective_day_matches_the_real_live_method_for_tomorrow(
         plant=plant,
         revision=2,
         altitude_m=1000,
+        latitude=system.region.latitude,
+        longitude=system.region.longitude,
         history_from=first,
         recorded_at=NOW,
         actor=system.admin,

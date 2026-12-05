@@ -29,7 +29,7 @@ def test_turkish_api_validation_preserves_field_names_and_error_code() -> None:
     }
     response = client.post(
         path,
-        {**site, "timezone": "UTC", "extra": True},
+        {**site, "extra": True},
         content_type="application/json",
         HTTP_ACCEPT_LANGUAGE="tr",
     )
@@ -38,17 +38,18 @@ def test_turkish_api_validation_preserves_field_names_and_error_code() -> None:
         "code": "invalid_request",
         "message": "Bir sorun oluştu. Tekrar deneyin.",
     }
+    del site["production_start"]
     response = client.post(
         path,
-        {**site, "timezone": "invalid"},
+        site,
         content_type="application/json",
         HTTP_ACCEPT_LANGUAGE="tr",
     )
     assert response.status_code == 400
     assert response.json() == {
         "code": "invalid_request",
-        "message": "Bir saat dilimi seçin.",
-        "fields": {"timezone": "Bir saat dilimi seçin."},
+        "message": "İşaretli değerleri kontrol edip tekrar deneyin.",
+        "fields": {"production_start": "Üretime başlama tarihini seçin."},
     }
 
 

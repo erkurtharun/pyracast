@@ -5,6 +5,8 @@ from django.db import migrations, models
 from django.db.backends.base.schema import BaseDatabaseSchemaEditor
 from django.db.migrations.operations.base import Operation
 
+from pyracast.regions.zones import zone_at
+
 DECLARATIONS = ("plantsubmission", "plantconfiguration")
 
 
@@ -13,7 +15,7 @@ def preflight(apps: Apps, schema_editor: BaseDatabaseSchemaEditor) -> None:
         cursor.execute("""
             LOCK TABLE regions_region, regions_regionlocationchangerequest, plants_plant,
                        plants_plantsubmission, plants_plantconfiguration, plants_plantcapacity,
-                       plants_plantcapacityrow
+                       plants_plantcapacityrow, plants_plantmethodfacts
                 IN SHARE ROW EXCLUSIVE MODE
         """)
         cursor.execute("""
@@ -30,6 +32,15 @@ def preflight(apps: Apps, schema_editor: BaseDatabaseSchemaEditor) -> None:
             FROM regions_regionlocationchangerequest
             WHERE status = 'pending' AND timezone <> 'Europe/Istanbul'
             UNION ALL
+            SELECT DISTINCT 'Plant', facts.plant_id,
+                   'forecast details recorded before the first approved location'
+            FROM plants_plantmethodfacts AS facts
+            WHERE NOT EXISTS (
+                SELECT 1 FROM plants_plantconfiguration AS configuration
+                WHERE configuration.plant_id = facts.plant_id
+                  AND configuration.created_at <= facts.recorded_at
+            )
+            UNION ALL
             SELECT 'Plant', plant.id, 'latest capacity revision needs a dated row'
             FROM plants_plant AS plant
             WHERE NOT EXISTS (
@@ -41,6 +52,18 @@ def preflight(apps: Apps, schema_editor: BaseDatabaseSchemaEditor) -> None:
             ORDER BY 1, 2, 3
         """)
         errors = [f"{kind} {identifier}: {rule}" for kind, identifier, rule in cursor.fetchall()]
+        cursor.execute("""
+            SELECT id, latitude, longitude, 'region' FROM regions_region
+            UNION ALL
+            SELECT region_id, latitude, longitude, 'pending request'
+            FROM regions_regionlocationchangerequest WHERE status = 'pending'
+            ORDER BY 1, 4
+        """)
+        errors.extend(
+            f"Region {identifier}: {kind} point is outside the forecast area"
+            for identifier, latitude, longitude, kind in cursor
+            if zone_at(latitude, longitude) is None
+        )
     if errors:
         raise RuntimeError("Plant declaration cutover refused:\n" + "\n".join(errors))
 
@@ -95,10 +118,17 @@ class Migration(migrations.Migration):
                 "ALTER TABLE plants_plantmethodfacts DISABLE TRIGGER plantmethodfacts_immutable",
                 """
                 UPDATE plants_plantmethodfacts AS facts
-                SET latitude = region.latitude, longitude = region.longitude
-                FROM plants_plant AS plant
-                JOIN regions_region AS region ON region.id = plant.region_id
-                WHERE facts.plant_id = plant.id
+                SET latitude = location.latitude, longitude = location.longitude
+                FROM plants_plantmethodfacts AS recorded
+                CROSS JOIN LATERAL (
+                    SELECT latitude, longitude
+                    FROM plants_plantconfiguration AS configuration
+                    WHERE configuration.plant_id = recorded.plant_id
+                      AND configuration.created_at <= recorded.recorded_at
+                    ORDER BY configuration.created_at DESC, configuration.revision DESC
+                    LIMIT 1
+                ) AS location
+                WHERE facts.id = recorded.id
                 """,
                 "SET CONSTRAINTS ALL IMMEDIATE",
                 "ALTER TABLE plants_plantmethodfacts ENABLE TRIGGER plantmethodfacts_immutable",

@@ -37,6 +37,7 @@ def _plant_facts(apps: Apps) -> tuple[int, int, int]:
             "export_limit_mw": 100,
         }
     )
+    configurations.filter(pk=configuration.pk).update(created_at=NOW)
     plant.current_configuration_id = configuration.pk
     plant.save(update_fields=("current_configuration",))
     facts = facts_model.create(

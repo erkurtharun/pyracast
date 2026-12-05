@@ -171,9 +171,9 @@ def test_location_change_events_name_their_request() -> None:
             longitude=29,
         ).pk
 
-    rejected = requested(41)
+    rejected = requested(39.91)
     reject_location_change(system.admin, rejected, expected_revision=1)
-    approved = requested(42)
+    approved = requested(39.92)
     approve_location_change(system.admin, approved, expected_revision=1)
 
     assert sorted(

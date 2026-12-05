@@ -11,9 +11,14 @@ or uses the available fallbacks at the 05:55 check. A later check can recover mi
   `issue_method_forecast` messages from the `method` queue.
 - The plant review page offers **Edit forecast details** for an approved single-axis plant
   with an existing facts revision. A platform administrator saves the altitude, history start
-  and reason. The save checks the shown facts and location revisions under lock, requires a
-  qualified zone, and stores the current coordinates with the new revision. The history start
-  must fall between production start and plant-local today, inclusive.
+  and reason. The save locks and checks the administrator before locking the workspace, then
+  checks the shown facts and location revisions, requires a qualified zone, and stores the
+  current coordinates with the new revision. If the plant changes or becomes ineligible, the
+  console offers **Reload plant**. The history date input accepts production start through
+  plant-local today, inclusive. The summary and the editor use the same plain decimal altitude.
+- The declaration migration ties each existing facts revision to the latest approved
+  configuration at or before its recorded time. It refuses a revision with no such
+  configuration before changing the schema.
 - The form proposes the existing altitude within the same 0.01-degree cell. For a different
   cell it proposes the earliest stored elevation at that point when available. The proposal
   keeps an existing history start. An initial proposal uses the later of the production start

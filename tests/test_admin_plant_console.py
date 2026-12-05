@@ -299,6 +299,100 @@ def test_fixed_panels_show_forecast_availability_before_approval(with_site: bool
     button = b'value="approve"'
     assert notice in page.content
     assert page.content.index(notice) < page.content.index(button)
+    callout = re.search(rb'<p class="callout[^"]*" id="([^"]+)">' + re.escape(notice), page.content)
+    assert callout is not None
+    approval = re.search(rb'<button[^>]*value="approve"[^>]*>', page.content)
+    assert approval is not None
+    description = re.search(rb'aria-describedby="([^"]+)"', approval[0])
+    assert description is not None
+    assert callout[1] in description[1].split()
+
+
+@pytest.mark.parametrize(
+    ("mounting", "notice", "absent"),
+    [
+        (
+            "fixed",
+            b"Forecasts are not yet available for fixed panels.",
+            b"Forecast details missing.",
+        ),
+        (
+            "tracking",
+            b"Forecast details missing.",
+            b"Forecasts are not yet available for fixed panels.",
+        ),
+    ],
+)
+def test_approved_plants_explain_why_forecasts_are_unavailable(
+    mounting: str, notice: bytes, absent: bytes
+) -> None:
+    system = make_system(approved=True)
+    create_plant(
+        system.member,
+        system.tenant.pk,
+        system.region.pk,
+        PlantParameters(
+            production_start=plant_today(), name="Approved plant", mounting_type=mounting
+        ),
+        Values(80, 100),
+    )
+    client, _ = verified_admin()
+
+    page = client.get(f"/admin/plants/{system.region.pk}/")
+
+    assert page.status_code == 200, page.content
+    assert notice in page.content
+    assert absent not in page.content
+
+
+def test_technical_details_omit_an_undeclared_inverter_capacity(site_free: SiteFree) -> None:
+    page = site_free.client.get(f"/admin/plants/{site_free.region.pk}/")
+
+    assert b"Technical details" in page.content
+    assert b"Inverter capacity (MW AC)" not in page.content
+
+
+def test_plant_forms_ask_for_production_start_before_the_capacity_date(
+    site_free: SiteFree,
+) -> None:
+    client = site_free.client
+    for path in (
+        f"/admin/workspaces/{site_free.tenant.pk}/plants/new/",
+        f"/admin/plants/{site_free.region.pk}/details/",
+    ):
+        page = client.get(path)
+
+        assert page.status_code == 200, page.content
+        assert page.content.index(b'name="production_start"') < page.content.index(
+            b'name="capacities_from"'
+        )
+        fields = list(page.context["form"].fields)
+        assert fields.index("export_limit_mw") < fields.index("dc_capacity_mw")
+        assert fields.index("production_start") < fields.index("capacities_from")
+
+
+@pytest.mark.parametrize(
+    ("language", "label", "message"),
+    [
+        ("en", "Production start date", "Choose the production start date."),
+        ("tr", "Üretime başlama tarihi", "Üretime başlama tarihini seçin."),
+    ],
+)
+def test_add_plant_asks_for_the_missing_production_start(
+    language: str, label: str, message: str
+) -> None:
+    tenant = Tenant.objects.create(name="Console customer")
+    client, _ = verified_admin()
+
+    response = client.post(
+        f"/admin/workspaces/{tenant.pk}/plants/new/",
+        site_values(production_start=""),
+        HTTP_ACCEPT_LANGUAGE=language,
+    )
+
+    assert response.status_code == 400, response.content
+    assert response.headers["Content-Language"] == language
+    assert f'href="#id_production_start">{label}: {message}</a>'.encode() in response.content
 
 
 def test_location_requests_follow_the_plant_section_and_show_coordinates_only() -> None:

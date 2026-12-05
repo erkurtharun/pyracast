@@ -76,6 +76,7 @@ def test_site_capacity_defaults_to_production_start(
         ("capacities_from", "2026-05-31", BEFORE_PRODUCTION),
         ("eic", "48W00", "Enter 16 characters."),
         ("eic", "48W00000000012_4", "Use only letters A-Z, digits or hyphens."),
+        ("eic", "48w\u0131000000001234", "Use only letters A-Z, digits or hyphens."),
     ],
 )
 def test_site_names_the_rejected_declaration_field(
@@ -98,6 +99,13 @@ def test_plant_parameters_require_a_supported_mounting(mounting: dict[str, str])
     assert messages
     if not mounting:
         assert messages == ["Choose the panel mounting."]
+
+
+def test_plant_parameters_ask_for_the_missing_production_start() -> None:
+    serializer = PlantParametersInput(data={"name": "Plant", "mounting_type": "fixed"})
+
+    assert not serializer.is_valid()
+    assert serializer.errors == {"production_start": ["Choose the production start date."]}
 
 
 def test_plant_parameters_refuse_an_angle_as_an_unknown_field() -> None:

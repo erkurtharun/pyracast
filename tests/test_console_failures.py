@@ -275,7 +275,8 @@ def decision(monkeypatch: pytest.MonkeyPatch, client: Client, operator: User) ->
 
 
 def plant_details(monkeypatch: pytest.MonkeyPatch, client: Client, operator: User) -> Form:
-    system, plant = make_plant(monkeypatch)
+    system = admin_system()
+    plant = submitted_plant(system)
     url = reverse("admin:workspace_plant_details", args=(system.region.pk,))
     form = client.get(url).context["form"]
     return Form(
@@ -287,7 +288,7 @@ def plant_details(monkeypatch: pytest.MonkeyPatch, client: Client, operator: Use
             "reason": "",
         },
         system.tenant,
-        lambda: Plant.objects.get(pk=plant.pk).name == "Plant",
+        lambda: Plant.objects.get(pk=plant.pk).name == plant.name,
     )
 
 

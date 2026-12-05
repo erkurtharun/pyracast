@@ -94,6 +94,7 @@ sequenceDiagram
 - A plant in review records every technical edit in its submission, also when it was approved before; the submission awaits approval while its `base_configuration` is the plant's current configuration, and `PlantOutput.parameters` shows it, else the current configuration.
 - Only `pending` and `running` runs are superseded; earlier activations stay on their revision. Old EPİAŞ jobs are superseded lazily when claimed (`metering/jobs.py` `_current`).
 - Validation exists in `PlantInput`, `PlantParameters` (the command and the console reach it too), the constraints and the browser; `PlantParameters` is authoritative and names the refused field. Production start cannot be later than the plant-local day or the earliest capacity row. A joint console edit validates the resulting dates under the existing region and plant locks. Tracking mounting changes the transfer (`plants/transfer.py`). Satellite outage references use horizontal geometry for fixed panels.
+- The console locks and checks the platform administrator before taking workspace locks on a details save. The declaration API reports field refusals under `fields` with the shared `invalid_request` message. It accepts ASCII market codes and normalizes accepted letters to uppercase.
 
 ## Tests
 

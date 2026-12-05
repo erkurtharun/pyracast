@@ -120,6 +120,7 @@ MIGRATION = frozenset(
         "test_capacity_migration",
         "test_collection_outcome_migration",
         "test_collection_times_migration",
+        "test_declaration_migration",
         "test_delivery_metadata_migration",
         "test_epias_revision_migration",
         "test_hosted_weather_version_migration",

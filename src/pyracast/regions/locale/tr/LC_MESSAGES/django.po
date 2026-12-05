@@ -3850,6 +3850,9 @@ msgstr "%(date)s veya daha önceki bir günü seçin."
 msgid "Choose the panel mounting."
 msgstr "Panel montajını seçin."
 
+msgid "Choose the production start date."
+msgstr "Üretime başlama tarihini seçin."
+
 msgid "Choose the production start date or a later day."
 msgstr "Üretime başlama tarihini veya daha sonraki bir günü seçin."
 

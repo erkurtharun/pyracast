@@ -183,14 +183,14 @@ def test_the_site_list_reads_a_fixed_number_of_statements_at_one_and_ten_times_t
                 Values(2, 2),
             )
             decide_review(system.admin, suspended.pk, "suspend", reason="Paused.")
-            rejected = _pending_site(system, 10 + added)
+            rejected = _pending_site(system, 39.9 + added / 100)
             decide_review(system.admin, rejected.pk, "reject", reason="Wrong.")
             submit_region(
                 system.member,
                 system.tenant.pk,
                 name=f"Location {added}",
-                latitude=-10 - added,
-                longitude=30,
+                latitude=39.9 + added / 100,
+                longitude=32.8,
             )
 
     client = Client()

@@ -83,7 +83,8 @@ sequenceDiagram
 | Suspended plant | `400 plant_edit_blocked` |
 | Another save changed or deleted the targeted row | `409 capacity_entry_changed` with the entry and current plant, unless the requested result already holds |
 | Database lock timeout, deadlock or canceled query | `503 busy`, `503 database_conflict` or `503 request_timeout`, respectively |
-| Console capacity form invalid, capacity fields submitted after approval, or details form stale | HTTP 400 form page. The latter two use form error codes `invalid_request` and `conflict`, respectively. |
+| Console capacity form invalid or details form stale | HTTP 400 form page. A stale form uses `conflict`. |
+| Console details page opened or submitted after the plant's first approval | HTTP 404. |
 | Capacity changed since the console approval page opened | HTTP 400 review page with the `conflict` refusal message. |
 | Cutover preflight fails | Migration raises `RuntimeError` with plant IDs and failed rules before schema changes. |
 

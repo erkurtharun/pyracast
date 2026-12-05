@@ -58,7 +58,7 @@ from pyracast.platform_admin.forms import (
     form_data,
     validation_failure_message,
 )
-from pyracast.platform_admin.plants import ForecastDetailsForm
+from pyracast.platform_admin.plants import ForecastDetailsForm, _text
 from pyracast.platform_admin.read_models import review_context
 from pyracast.providers import adapter_for
 from pyracast.regions.models import (
@@ -148,9 +148,15 @@ def _page(request: HttpRequest, region_id: int, action: str | None) -> PlantPage
     facts = None
     facts_form = None
     saves_facts = action == "save_forecast_details"
-    if plant is not None and tracking_at_approved_location(plant, region):
+    configuration = plant.current_configuration if plant is not None else None
+    if (
+        plant is not None
+        and configuration is not None
+        and tracking_at_approved_location(plant, region)
+    ):
         plant.region = region
-        proposal = proposed_facts(plant, local_day(timezone.now(), region.timezone))
+        today = local_day(timezone.now(), region.timezone)
+        proposal = proposed_facts(plant, today)
         if proposal.revision:
             facts = proposal
             facts_form = ForecastDetailsForm(
@@ -159,9 +165,12 @@ def _page(request: HttpRequest, region_id: int, action: str | None) -> PlantPage
                 initial={
                     "expected_revision": facts.revision,
                     "region_revision": region.revision,
-                    "altitude_m": facts.altitude_m,
+                    "altitude_m": _text(facts.altitude_m) or None,
                     "history_from": facts.history_from,
                 },
+            )
+            facts_form.fields["history_from"].widget.attrs.update(
+                min=configuration.production_start.isoformat(), max=today.isoformat()
             )
     if saves_facts and facts_form is None and plant is not None:
         facts_form = ForecastDetailsForm(data, prefix="facts")
@@ -423,6 +432,8 @@ def _render(request: HttpRequest, site: PlatformAdminSite, page: PlantPage) -> T
         page.region.status == RegionStatus.APPROVED
         and page.region.approved_revision == page.region.revision
     )
+    configuration = plant.current_configuration if plant is not None else None
+    mounting = configuration.mounting_type if configuration is not None else None
     stale_review = page.setup_form.has_error(NON_FIELD_ERRORS, RELOAD_PLANT) or (
         page.action_form.has_error(NON_FIELD_ERRORS, RELOAD_PLANT)
     )
@@ -459,12 +470,16 @@ def _render(request: HttpRequest, site: PlatformAdminSite, page: PlantPage) -> T
             "official_schedules_available": plant is not None
             and approved
             and page.region.timezone == TIMEZONE.key,
-            "forecast_details_missing": plant is not None
-            and approved
+            "fixed_forecasts_unavailable": approved and mounting == MountingType.FIXED,
+            "forecast_details_missing": approved
+            and mounting == MountingType.TRACKING
             and not Plant.objects.forecast_enrollment(page.region.pk),
             "forecast_details": page.forecast_details,
+            "forecast_altitude": _text(page.forecast_details.altitude_m)
+            if page.forecast_details is not None and page.forecast_details.altitude_recorded_here
+            else "",
             "facts_form": page.facts_form,
-            "stale_facts": stale_facts,
+            "show_stale_facts_values": stale_facts and mounting == MountingType.TRACKING,
             "retrospective_available": plant is not None
             and (computable_period(plant, timezone.now()) is not None or has_requests(plant)),
             "active_provider_delay": bool(

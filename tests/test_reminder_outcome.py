@@ -104,8 +104,8 @@ def test_the_plant_list_reads_reminder_outcomes_in_a_fixed_number_of_statements(
                 system.member,
                 system.tenant.pk,
                 name=f"Site {added}",
-                latitude=41 + added / 10,
-                longitude=30,
+                latitude=39.9 + added / 100,
+                longitude=32.8,
             )
             holder = member(system, f"holder-{added}@example.com")
             configured_schedule = configure_reminders(

@@ -54,6 +54,7 @@ from pyracast.plants.models import (
 from pyracast.plants.parameters import (
     EIC_LENGTH,
     MOUNTING_REQUIRED,
+    PRODUCTION_START_REQUIRED,
     PlantParameters,
     declaration,
 )
@@ -94,7 +95,9 @@ class PlantParametersInput(InputSerializer):
         choices=MountingType.choices,
         error_messages=dict.fromkeys(("required", "null", "invalid_choice"), MOUNTING_REQUIRED),
     )
-    production_start = serializers.DateField()
+    production_start = serializers.DateField(
+        error_messages=dict.fromkeys(("required", "null"), PRODUCTION_START_REQUIRED)
+    )
     eic = serializers.CharField(
         max_length=16, required=False, allow_blank=True, error_messages={"max_length": EIC_LENGTH}
     )

@@ -111,7 +111,7 @@ def test_a_save_from_an_older_revision_is_refused_with_the_current_plant(approve
     assert body["code"] == "plant_parameters_changed"
     assert body["current"]["parameters_revision"] == seen + 1
     assert body["current"]["parameters"]["inverter_capacity_mw"] == 140
-    assert body["current"]["parameters"]["mounting_type"] == "unknown"
+    assert body["current"]["parameters"]["mounting_type"] == "fixed"
     assert declarations(plant) == written
 
     retried = save(

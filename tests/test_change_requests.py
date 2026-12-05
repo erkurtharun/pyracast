@@ -44,7 +44,7 @@ from tests.support.change_request_boundaries import (
     make_request_case,
     production_request,
 )
-from tests.support.domain import NOW, plant_today
+from tests.support.domain import NOW, declared_start
 from tests.support.method_issues import capacity_of
 from tests.support.production_changes import provider
 from tests.support.provisional_measurements import DAY, acquisition
@@ -360,7 +360,7 @@ def test_incident_overlap_and_configuration_change_are_derived_conflicts(
     revise_plant(
         *case.scope(case.system.member),
         PlantParameters(
-            production_start=plant_today(),
+            production_start=declared_start(case.plant),
             mounting_type="fixed",
             name="Plant",
             inverter_capacity_mw=150,

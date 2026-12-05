@@ -1,8 +1,10 @@
-from datetime import date
+from datetime import date, timedelta
 
 import pytest
 from django.apps.registry import Apps
 from django.db import connection
+from django.db.models import Model
+from django.utils import timezone
 
 from pyracast.plants.models import (
     Plant,
@@ -14,23 +16,29 @@ from pyracast.plants.models import (
 )
 from pyracast.regions.models import Region, RegionLocationChangeRequest
 from tests.support.domain import System
-from tests.support.migrations import historical_create, legacy_system, migrate_schema
+from tests.support.migrations import (
+    historical_create,
+    historical_rows,
+    legacy_system,
+    migrate_schema,
+)
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
 PREVIOUS = ("plants", "0018_capacity_only_in_list")
 TARGET = ("plants", "0019_declaration")
 FIRST = date(2025, 10, 23)
+OLDER_FIRST = date(2025, 11, 1)
 PENDING = date(2026, 6, 1)
 HISTORY = date(2025, 12, 4)
 
 
-def capacity(apps: Apps, system: System, plant: Plant, day: date) -> None:
+def capacity(apps: Apps, system: System, plant: Plant, day: date, number: int = 1) -> None:
     revision = historical_create(
         apps,
         PlantCapacity,
         plant_id=plant.pk,
-        revision=1,
+        revision=number,
         origin="workspace",
         actor_id=system.member.pk,
         recorded_at=system.binding.validated_at,
@@ -88,24 +96,37 @@ def pending(apps: Apps, system: System, mounting: str = "fixed") -> int:
     return plant.pk
 
 
-def test_declaration_upgrade_uses_the_dated_list_and_preserves_forecast_details(leaf: None) -> None:
+def test_declaration_upgrade_uses_the_latest_capacity_list_and_locations_at_each_revision(
+    leaf: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
     apps = migrate_schema(PREVIOUS)
     system = legacy_system(apps)
     plant = historical_create(apps, Plant, region_id=system.region.pk, name="Tracking")
-    capacity(apps, system, plant, FIRST)
-    configurations = [configured(apps, system, plant, revision, "tracking") for revision in (1, 2)]
+    capacity(apps, system, plant, OLDER_FIRST)
+    capacity(apps, system, plant, FIRST, number=2)
     pending_id = pending(apps, system)
-    revision = historical_create(
-        apps,
-        PlantMethodFacts,
-        plant_id=plant.pk,
-        revision=1,
-        recorded_at=system.binding.validated_at,
-        altitude_m=812,
-        history_from=HISTORY,
-        actor_id=system.admin.pk,
-        reason="Use the site's recorded history",
-    )
+    configurations = []
+    original_point = system.region.latitude, system.region.longitude
+    moved_point = 39.9334, 32.8597
+    for number, point in enumerate((original_point, moved_point), start=1):
+        recorded_at = timezone.now() + timedelta(days=number)
+        system.region.latitude, system.region.longitude = point
+        system.region.revision = number
+        system.region.save(update_fields=("latitude", "longitude", "revision"))
+        with monkeypatch.context() as clock:
+            clock.setattr(timezone, "now", lambda at=recorded_at: at)
+            configurations.append(configured(apps, system, plant, number, "tracking"))
+        historical_create(
+            apps,
+            PlantMethodFacts,
+            plant_id=plant.pk,
+            revision=number,
+            recorded_at=recorded_at,
+            altitude_m=811 + number,
+            history_from=HISTORY,
+            actor_id=system.admin.pk,
+            reason="Use the site's recorded history",
+        )
 
     migrated = migrate_schema(TARGET)
     declarations = migrated.get_model("plants", "PlantConfiguration")._default_manager
@@ -122,10 +143,12 @@ def test_declaration_upgrade_uses_the_dated_list_and_preserves_forecast_details(
         PENDING,
         "",
     )
-    facts = migrated.get_model("plants", "PlantMethodFacts")._default_manager
-    assert facts.values_list("latitude", "longitude", "altitude_m", "history_from").get(
-        pk=revision.pk
-    ) == (system.region.latitude, system.region.longitude, 812, HISTORY)
+    facts = historical_rows(migrated, PlantMethodFacts).filter(plant_id=plant.pk)
+    assert list(
+        facts.order_by("revision").values_list(
+            "latitude", "longitude", "altitude_m", "history_from"
+        )
+    ) == [(*original_point, 812, HISTORY), (*moved_point, 813, HISTORY)]
 
 
 def table_columns(table: str) -> tuple[str, ...]:
@@ -133,6 +156,67 @@ def table_columns(table: str) -> tuple[str, ...]:
         return tuple(
             item.name for item in connection.introspection.get_table_description(cursor, table)
         )
+
+
+@pytest.mark.parametrize(
+    "rule",
+    [
+        "forecast details recorded before the first approved location",
+        "region point is outside the forecast area",
+        "pending request point is outside the forecast area",
+    ],
+)
+def test_declaration_upgrade_refuses_locations_it_cannot_verify(leaf: None, rule: str) -> None:
+    apps = migrate_schema(PREVIOUS)
+    system = legacy_system(apps)
+    region = system.region
+    row: Model
+    if rule.startswith("forecast"):
+        plant = historical_create(apps, Plant, region_id=region.pk, name="Tracking")
+        capacity(apps, system, plant, FIRST)
+        configuration_id = configured(apps, system, plant, 1, "tracking")
+        configuration = historical_rows(apps, PlantConfiguration).get(pk=configuration_id)
+        row = historical_create(
+            apps,
+            PlantMethodFacts,
+            plant_id=plant.pk,
+            revision=1,
+            recorded_at=configuration.created_at - timedelta(seconds=1),
+            altitude_m=812,
+            history_from=HISTORY,
+            actor_id=system.admin.pk,
+            reason="Use the site's recorded history",
+        )
+        subject = f"Plant {plant.pk}"
+    elif rule.startswith("region"):
+        region.latitude, region.longitude = 40.6401, 22.9444
+        region.deleted_at = timezone.now()
+        region.save(update_fields=("latitude", "longitude", "deleted_at"))
+        row = region
+        subject = f"Region {region.pk}"
+    else:
+        row = historical_create(
+            apps,
+            RegionLocationChangeRequest,
+            region_id=region.pk,
+            requested_by_id=system.member.pk,
+            base_revision=region.revision,
+            latitude=40.6401,
+            longitude=22.9444,
+            timezone="Europe/Istanbul",
+            status="pending",
+        )
+        subject = f"Region {region.pk}"
+    tables = ("plants_plantsubmission", "plants_plantconfiguration", "plants_plantmethodfacts")
+    columns = {table: table_columns(table) for table in tables}
+    rows = type(row)._base_manager.filter(pk=row.pk)
+    stored = rows.values().get()
+
+    with pytest.raises(RuntimeError, match=f"{subject}: {rule}"):
+        migrate_schema(TARGET)
+
+    assert {table: table_columns(table) for table in tables} == columns
+    assert rows.values().get() == stored
 
 
 @pytest.mark.parametrize("rule", ["submission", "configuration", "region", "pending request"])

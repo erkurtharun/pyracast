@@ -336,7 +336,7 @@ def test_a_plant_that_is_or_was_in_review_still_needs_an_operator_decision(state
     if state == "rejected":
         Region.objects.filter(pk=system.region.pk).update(status="rejected")
 
-    status, body = submit(system, latitude=42.5, longitude=31.5)
+    status, body = submit(system, latitude=39.92, longitude=32.8)
 
     assert (status, body["status"]) == (201, "pending")
 

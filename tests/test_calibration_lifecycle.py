@@ -15,7 +15,7 @@ from pyracast.plants.parameters import PlantParameters
 from pyracast.plants.preparation import prepare_calibration
 from tests.support.calibration_preparation import add_days
 from tests.support.concurrency import behind_open_transaction
-from tests.support.domain import NOW, plant_today
+from tests.support.domain import NOW, declared_start
 from tests.support.plant_operations import make_plant, request_run
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -95,7 +95,7 @@ def test_a_configuration_revision_completes_open_runs_as_superseded(
     revise_plant(
         *scope,
         PlantParameters(
-            production_start=plant_today(),
+            production_start=declared_start(plant),
             mounting_type="fixed",
             name="Changed",
             inverter_capacity_mw=140,

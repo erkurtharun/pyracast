@@ -38,7 +38,7 @@ from pyracast.plants.models import (
     Plant,
 )
 from pyracast.plants.operations import revise_pending_declaration
-from pyracast.plants.parameters import MOUNTING_REQUIRED, declaration
+from pyracast.plants.parameters import MOUNTING_REQUIRED, PRODUCTION_START_REQUIRED, declaration
 from pyracast.plants.site_api import SiteInput
 from pyracast.plants.sites import submit_site
 from pyracast.platform_admin.forms import add_refusal, form_data, form_page, submitted
@@ -118,8 +118,13 @@ class SiteForm(forms.Form):
         label=gettext_lazy("Longitude (°)"),
         widget=forms.TextInput(attrs={"autocomplete": "off", "placeholder": "28.9784"}),
     )
-    dc_capacity_mw = _number(gettext_lazy("Panel capacity (MWp)"), error=POSITIVE_CAPACITY)
     export_limit_mw = _number(gettext_lazy("Grid export limit (MW)"), error=POSITIVE_CAPACITY)
+    dc_capacity_mw = _number(gettext_lazy("Panel capacity (MWp)"), error=POSITIVE_CAPACITY)
+    production_start = forms.DateField(
+        label=gettext_lazy("Production start date"),
+        widget=_date_input(),
+        error_messages={"required": PRODUCTION_START_REQUIRED},
+    )
     capacities_from = forms.DateField(
         label=gettext_lazy("These values apply from (optional)"),
         required=False,
@@ -129,9 +134,6 @@ class SiteForm(forms.Form):
         label=gettext_lazy("Mounting"),
         choices=[("", gettext_lazy("Choose the panel mounting.")), *MountingType.choices],
         error_messages=dict.fromkeys(("required", "invalid_choice"), MOUNTING_REQUIRED),
-    )
-    production_start = forms.DateField(
-        label=gettext_lazy("Production start date"), widget=_date_input()
     )
     eic = forms.CharField(
         label=gettext_lazy("EIC code (optional)"),
@@ -166,6 +168,8 @@ class SiteForm(forms.Form):
 
 
 class PlantDetailsForm(SiteForm):
+    field_order = ("name", "latitude", "longitude", "reason")
+
     inverter_capacity_mw = _number(
         gettext_lazy("Inverter capacity (MW AC, optional)"), required=False
     )
@@ -232,6 +236,7 @@ def save_plant_details(
 ) -> tuple[bool, bool] | None:
     require_platform_admin(actor)
     with transaction.atomic():
+        require_platform_admin(User.objects.select_for_update(no_key=True).get(pk=actor.pk))
         tenant_id = Region.objects.active().values_list("tenant_id", flat=True).get(pk=region_id)
         Tenant.objects.select_for_update().get(pk=tenant_id)
         region = Region.objects.active().select_for_update().get(pk=region_id)

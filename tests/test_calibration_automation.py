@@ -44,7 +44,7 @@ from tests.support.calibration_automation import (
     import_fit_history,
     promote,
 )
-from tests.support.domain import NOW, System, plant_today
+from tests.support.domain import NOW, System, declared_start
 from tests.support.plant_operations import make_plant, ready_run, request_run
 from tests.support.plant_training import actual_snapshot_for
 
@@ -253,7 +253,7 @@ def test_a_revision_keeps_the_calibration_schedule_and_supersedes_the_open_run(
         system.member,
         *scope[1:],
         PlantParameters(
-            production_start=plant_today(),
+            production_start=declared_start(plant),
             mounting_type="fixed",
             name="Plant",
             inverter_capacity_mw=140,
@@ -648,7 +648,7 @@ def test_auto_promotion_rejects_stale_incumbent_and_configuration(
         system.member,
         *scope[1:],
         PlantParameters(
-            production_start=plant_today(),
+            production_start=declared_start(plant),
             mounting_type="fixed",
             name="Changed",
             inverter_capacity_mw=140,

@@ -917,7 +917,7 @@ INPUT_VOCABULARIES = (
         "mounting_type",
         _mounting_type,
         accepted="tracking",
-        error="Choose a mounting.",
+        error="Choose the panel mounting.",
     ),
     InputVocabulary(
         "observation_quality",
@@ -1003,7 +1003,9 @@ FREE_TEXT = frozenset(
         ("metering.OfficialScheduleUnit", "uevcb_eic"),
         ("metering.OfficialScheduleUnit", "name"),
         ("plants.Plant", "name"),
+        ("plants.PlantConfiguration", "eic"),
         ("plants.PlantConfiguration", "timezone"),
+        ("plants.PlantSubmission", "eic"),
         ("plants.PlantProductionPlan", "source_version"),
         ("plants.PlantProductionPlanHour", "currency"),
         ("plants.ProductionObservation", "source"),
