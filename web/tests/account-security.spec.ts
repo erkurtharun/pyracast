@@ -74,19 +74,48 @@ test("a workspace administrator can find saved passkeys while loading and on a b
     ).toHaveCount(0);
 });
 
-test("platform staff see why their account uses the provisioned authenticator", async ({
-    page,
-}) => {
-    await mockApi(page, { admin: true });
-    await page.goto("/app/account/");
-    const panel = page.getByRole("region", { name: "Passkeys", exact: true });
-    await expect(
-        panel.getByText(
-            "Passkeys are available for customer accounts. For this platform staff account, use the authenticator app set up by your operator.",
-        ),
-    ).toBeVisible();
-    await expect(panel.getByRole("button")).toHaveCount(0);
-});
+for (const language of ["en", "tr"] as const) {
+    test(
+        "a platform account manages passkeys in the console in " + language,
+        async ({ page, context, baseURL }) => {
+            await page.setViewportSize({ width: 320, height: 812 });
+            await context.addCookies([
+                { name: "pyracast_language", value: language, url: baseURL! },
+            ]);
+            await mockApi(page, { admin: true });
+            await page.goto("/app/account/");
+            const panel = page.getByRole("region", {
+                name: language === "en" ? "Passkeys" : "Geçiş anahtarları",
+                exact: true,
+            });
+            await expect(
+                panel.getByRole("link", {
+                    name:
+                        language === "en"
+                            ? "Manage passkeys"
+                            : "Geçiş anahtarlarını yönet",
+                }),
+            ).toHaveAttribute("href", "/admin/passkeys/");
+            await expect(panel.getByRole("button")).toHaveCount(0);
+            await expect(
+                page.getByRole("heading", {
+                    name:
+                        language === "en"
+                            ? "Two-step verification"
+                            : "İki adımlı doğrulama",
+                    exact: true,
+                }),
+            ).toHaveCount(0);
+            expect(
+                await page.evaluate(
+                    () =>
+                        document.documentElement.scrollWidth <=
+                        window.innerWidth,
+                ),
+            ).toBe(true);
+        },
+    );
+}
 
 test("an expired account session returns to sign in instead of asking for reauthentication", async ({
     page,
@@ -134,10 +163,13 @@ test("an address code that needs a confirmation opens the prompt and reports no 
     await expect(page.getByText(/is now your address/)).toHaveCount(0);
 });
 
-test("administrator recovery codes request a fresh authenticator confirmation", async ({
+test("customer recovery codes request a fresh authenticator confirmation", async ({
     page,
 }) => {
-    await mockApi(page, { admin: true });
+    await mockApi(page);
+    await page.route("**/api/auth/browser/v1/account/authenticators", (route) =>
+        route.fulfill({ json: { status: 200, data: [{ type: "totp" }] } }),
+    );
     await page.route(
         "**/api/auth/browser/v1/account/authenticators/recovery-codes",
         (route) =>
@@ -157,11 +189,7 @@ test("administrator recovery codes request a fresh authenticator confirmation", 
                 },
             }),
     );
-    await page.goto("/app/w/");
-    await expect(
-        page.getByRole("heading", { name: "Plants", exact: true }),
-    ).toBeVisible();
-    await page.getByRole("button", { name: "Account" }).click();
+    await page.goto("/app/account/");
     await page.getByRole("button", { name: "Generate recovery codes" }).click();
     await page.getByRole("button", { name: "Replace codes" }).click();
     await expect(

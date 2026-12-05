@@ -1,0 +1,114 @@
+import secrets
+from typing import Any
+
+from allauth.account.utils import user_pk_to_url_str
+from allauth.mfa.models import Authenticator
+from allauth.mfa.webauthn.internal.auth import WebAuthn
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.asymmetric import ec
+from django.contrib.auth.models import User
+from django.test import Client
+from fido2.cose import CoseKey
+from fido2.utils import sha256, websafe_decode, websafe_encode
+from fido2.webauthn import (
+    Aaguid,
+    AttestationObject,
+    AttestedCredentialData,
+    AuthenticationResponse,
+    AuthenticatorAssertionResponse,
+    AuthenticatorAttestationResponse,
+    AuthenticatorData,
+    CollectedClientData,
+    RegistrationResponse,
+)
+
+from tests.support.auth_lifecycle import AUTH, submit
+
+MANAGE = "account/authenticators/webauthn"
+LOGIN = "auth/webauthn/login"
+SECOND = "auth/webauthn/authenticate"
+CONFIRM = "auth/webauthn/reauthenticate"
+ORIGIN = "https://testserver"
+
+
+class PasskeyDevice:
+    def __init__(self) -> None:
+        self.key = ec.generate_private_key(ec.SECP256R1())
+        self.identifier = secrets.token_bytes(32)
+        self.user_handle = b""
+
+    def enroll(self, client: Client) -> Any:
+        options = client.get(AUTH + MANAGE).json()["data"]["creation_options"]["publicKey"]
+        assert options["authenticatorSelection"]["residentKey"] == "required"
+        assert options["authenticatorSelection"]["userVerification"] == "required"
+        return submit(
+            client, MANAGE, {"name": "My phone", "credential": self.registration(options)}
+        )
+
+    def registration(
+        self,
+        options: dict[str, Any],
+        *,
+        flags: AuthenticatorData.FLAG = AuthenticatorData.FLAG.UP | AuthenticatorData.FLAG.UV,
+    ) -> dict[str, Any]:
+        self.user_handle = websafe_decode(options["user"]["id"])
+        public_key = CoseKey.for_name("ES256").from_cryptography_key(self.key.public_key())
+        attested = AttestedCredentialData.create(Aaguid.NONE, self.identifier, public_key)
+        data = AuthenticatorData.create(
+            sha256(options["rp"]["id"].encode()),
+            flags | AuthenticatorData.FLAG.AT,
+            0,
+            attested,
+        )
+        credential = RegistrationResponse(
+            raw_id=self.identifier,
+            response=AuthenticatorAttestationResponse(
+                client_data=CollectedClientData.create(
+                    "webauthn.create", options["challenge"], ORIGIN
+                ),
+                attestation_object=AttestationObject.create("none", data, {}),
+            ),
+        )
+        return dict(credential)
+
+    def verify(self, client: Client, path: str) -> Any:
+        options = client.get(AUTH + path).json()["data"]["request_options"]["publicKey"]
+        return submit(client, path, {"credential": self.assertion(options)})
+
+    def assertion(
+        self,
+        options: dict[str, Any],
+        *,
+        flags: AuthenticatorData.FLAG = AuthenticatorData.FLAG.UP | AuthenticatorData.FLAG.UV,
+        origin: str = ORIGIN,
+        rp_id: str | None = None,
+        cross_origin: bool = False,
+    ) -> dict[str, Any]:
+        assert options["userVerification"] == "required"
+        client_data = CollectedClientData.create(
+            "webauthn.get", options["challenge"], origin, cross_origin=cross_origin
+        )
+        data = AuthenticatorData.create(
+            sha256((rp_id or options["rpId"]).encode()),
+            flags,
+            0,
+        )
+        credential = AuthenticationResponse(
+            raw_id=self.identifier,
+            response=AuthenticatorAssertionResponse(
+                client_data=client_data,
+                authenticator_data=data,
+                user_handle=self.user_handle,
+                signature=self.key.sign(data + client_data.hash, ec.ECDSA(hashes.SHA256())),
+            ),
+        )
+        return dict(credential)
+
+    def seed(self, user: User, name: str) -> Authenticator:
+        handle = user_pk_to_url_str(user).encode()
+        options = {
+            "user": {"id": websafe_encode(handle)},
+            "rp": {"id": "testserver"},
+            "challenge": websafe_encode(secrets.token_bytes(32)),
+        }
+        return WebAuthn.add(user, name, self.registration(options)).instance
