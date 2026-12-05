@@ -614,7 +614,7 @@ def test_setup_page_shows_the_values_approval_activates_and_marks_a_waiting_subm
     client, _ = verified_admin()
     url = reverse("admin:workspace_plant", args=(system.region.pk,))
     page = client.get(url).content
-    assert b'<td data-label="Panel capacity (MWp)">130.0</td>' in page
+    assert b'<td data-label="Panel capacity (MWp)">130</td>' in page
     assert b"99.0" not in page
     assert b'<span class="badge">In review</span>' not in page
     set_review_status(Region.objects.get(pk=system.region.pk), RegionStatus.PENDING)
@@ -627,7 +627,7 @@ def test_setup_page_shows_the_values_approval_activates_and_marks_a_waiting_subm
     )
     page = client.get(url).content
     assert b"<dt>Inverter capacity (MW AC)</dt><dd>77.0</dd>" in page
-    assert b'<td data-label="Panel capacity (MWp)">130.0</td>' in page
+    assert b'<td data-label="Panel capacity (MWp)">130</td>' in page
     assert b'<span class="badge">In review</span>' in page
 
 

@@ -1,3 +1,4 @@
+from dataclasses import replace
 from datetime import date, timedelta
 from typing import Any, cast
 
@@ -6,8 +7,10 @@ from django.contrib.auth.models import User
 from django.core.exceptions import PermissionDenied, ValidationError
 
 from pyracast.forecasts.faults import CalculationOutOfRangeError, DamagedStoredDataError
+from pyracast.method_forecasts.capacity_save import save_capacity
 from pyracast.plants import forecasting
 from pyracast.plants.activation import activate_calibration
+from pyracast.plants.capacity import Correct, capacity_rows
 from pyracast.plants.forecasting import power_intervals, power_limit
 from pyracast.plants.history import plant_outlook
 from pyracast.plants.models import (
@@ -21,6 +24,7 @@ from pyracast.plants.operations import revise_plant
 from pyracast.plants.parameters import PlantParameters
 from tests.support.domain import NOW
 from tests.support.invariants import stored_again
+from tests.support.method_issues import capacity_of
 from tests.support.plant_operations import make_plant, publish_snapshot, ready_run, snapshot_for
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -153,7 +157,7 @@ def test_historical_issuance_survives_revision_at_both_resolutions(
         system.tenant.pk,
         system.region.pk,
         plant.pk,
-        PlantParameters(name="New"),
+        PlantParameters(name="New", inverter_capacity_mw=140),
     )
     stored.refresh_from_db()
     assert stored.configuration_id == configuration_id
@@ -232,22 +236,33 @@ def test_an_extreme_configuration_cannot_compute_a_new_reference_figure(
     source = publish_snapshot(snapshot_for(system, day, power_kw=power_kw, collected_at=NOW))
     stored = ForecastIssuance.objects.get(plant=plant, snapshot=source)
     frozen = stored.payloads
-    revised = revise_plant(
+    listed = capacity_of(plant)
+    (row,) = capacity_rows(listed)
+    save_capacity(
         system.member,
         system.tenant.pk,
         system.region.pk,
         plant.pk,
-        PlantParameters(name="Large finite capacity"),
+        listed.revision,
+        Correct(replace(row, export_limit_mw=1e308, dc_capacity_mw=1e308)),
     )
-    configuration = revised.current_configuration
-    assert configuration is not None
+    assert plant.current_configuration_id is not None
+    configuration = PlantConfiguration.objects.select_related("binding").get(
+        pk=plant.current_configuration_id
+    )
     with pytest.raises(CalculationOutOfRangeError, match="must be finite"):
         forecasting.forecast_payload(
-            configuration, source, None, day, 60, model_version=MODEL_VERSION
+            configuration,
+            source,
+            None,
+            day,
+            60,
+            model_version=MODEL_VERSION,
+            rows=capacity_rows(capacity_of(plant)),
         )
     stored.refresh_from_db()
     assert stored.payloads == frozen
-    assert stored.configuration_id != configuration.pk
+    assert stored.configuration_id == configuration.pk
     assert ForecastIssuance.objects.count() == 1
 
 

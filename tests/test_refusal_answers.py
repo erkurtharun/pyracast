@@ -244,7 +244,7 @@ def test_a_calibration_of_earlier_technical_details_asks_for_a_new_calibration(
         system.tenant.pk,
         system.region.pk,
         plant.pk,
-        PlantParameters(name="Changed"),
+        PlantParameters(name="Changed", inverter_capacity_mw=140),
     )
 
     with translation.override(accept), pytest.raises(DomainError) as refusal:

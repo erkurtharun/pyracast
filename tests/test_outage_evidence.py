@@ -1,4 +1,5 @@
 from copy import deepcopy
+from dataclasses import replace
 from datetime import date, timedelta
 from typing import Any, cast
 
@@ -10,7 +11,9 @@ from pyracast.accounts.models import Tenant
 from pyracast.incidents.models import IncidentRevision, PlantIncident
 from pyracast.incidents.operations import save_incident
 from pyracast.irradiance import local_day_bounds
+from pyracast.method_forecasts.capacity_save import save_capacity
 from pyracast.plants.activation import activate_calibration
+from pyracast.plants.capacity import Correct, capacity_rows
 from pyracast.plants.forecast_archive import prepare_forecast_issuances
 from pyracast.plants.forecasting import forecast_payload
 from pyracast.plants.incident_forecasts import incident_scenario, with_calibration_evidence
@@ -22,6 +25,7 @@ from pyracast.regions.models import Region
 from tests.support.concurrency import row_locked_elsewhere, short_lock_timeout
 from tests.support.domain import NOW, System
 from tests.support.incident_calibration import incident
+from tests.support.method_issues import capacity_of
 from tests.support.plant_operations import make_plant, publish_snapshot, ready_run, snapshot_for
 from tests.support.trash_operations import sibling_plant
 
@@ -62,7 +66,6 @@ def test_outage_keeps_zero_power_after_rename_and_tilt_edit(
         *scope,
         PlantParameters(
             name="Renamed",
-            inverter_capacity_mw=130,
             mounting_type="fixed",
             surface_tilt_degrees=25,
             surface_azimuth_degrees=180,
@@ -149,6 +152,13 @@ def test_reopening_a_resolved_outage_declares_and_validates_the_current_configur
     outage = incident(system, plant, start, start + timedelta(hours=1), available_dc_mw=100)
     resolved_under = outage.declared_configuration_id
     rebuilt = revise_plant(*scope, PlantParameters(name="Plant", inverter_capacity_mw=80))
+    listed = capacity_of(plant)
+    (row,) = capacity_rows(listed)
+    save_capacity(
+        *scope,
+        listed.revision,
+        Correct(replace(row, export_limit_mw=70, dc_capacity_mw=80)),
+    )
     client = admin(system)
     detail = f"{outages_url(system, plant)}{outage.pk}/"
     payload = {

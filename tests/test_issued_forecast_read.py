@@ -71,7 +71,7 @@ def keys(value: Any) -> set[str]:
     return set()
 
 
-@pytest.mark.parametrize("export", [50, 90, None])
+@pytest.mark.parametrize("export", [50, 70, None])
 def test_an_open_outage_updates_the_shown_issue(
     series_reads: SeriesReads, export: float | None
 ) -> None:
