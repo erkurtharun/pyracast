@@ -93,12 +93,13 @@ def enroll(
     monkeypatch: pytest.MonkeyPatch,
     *,
     at: datetime = SLOT - timedelta(days=4),
+    rows: tuple[Row, ...] = FACTS,
 ) -> PlantMethodFacts:
     from pyracast.plants.models import PlantMethodFacts
 
     with monkeypatch.context() as clock:
         clock.setattr(timezone, "now", lambda: at)
-        enrol_capacity(plant, system.admin, at)
+        enrol_capacity(plant, system.admin, at, rows)
         return PlantMethodFacts.objects.create(
             plant=plant,
             revision=1,

@@ -7,9 +7,11 @@ from django.db import connection, transaction
 from django.utils import timezone
 from psycopg import sql
 
+from pyracast.plants.capacity import Row
 from pyracast.plants.models import MethodIssue, Plant
 from tests.support.domain import NOW
 from tests.support.invariants import stored_again
+from tests.support.method_issues import HISTORY_FROM, enrol_capacity
 from tests.support.series_reads import SeriesReads, days_by_date, local_day
 from tests.support.series_reads import series_reads_fixture as series_reads_fixture
 
@@ -71,10 +73,13 @@ def keys(value: Any) -> set[str]:
     return set()
 
 
-@pytest.mark.parametrize("export", [50, 70, None])
+@pytest.mark.parametrize("export", [50, 90, None])
 def test_an_open_outage_updates_the_shown_issue(
     series_reads: SeriesReads, export: float | None
 ) -> None:
+    # The outage starts under a 100 MW limit; the issued day's row caps exports at 76 MW.
+    rows = (Row(1, HISTORY_FROM, 100, 92), Row(2, local_day(1), 76, 92))
+    enrol_capacity(series_reads.plant, series_reads.system.admin, NOW - timedelta(days=5), rows)
     series_reads.issue(1)
     series_reads.outage(export)
 

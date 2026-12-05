@@ -242,6 +242,7 @@ def test_an_extreme_configuration_cannot_compute_a_new_reference_figure(
     source = publish_snapshot(snapshot_for(system, day, power_kw=power_kw, collected_at=NOW))
     stored = ForecastIssuance.objects.get(plant=plant, snapshot=source)
     frozen = stored.payloads
+    configuration_id = plant.current_configuration_id
     listed = capacity_of(plant)
     (row,) = capacity_rows(listed)
     save_capacity(
@@ -252,10 +253,10 @@ def test_an_extreme_configuration_cannot_compute_a_new_reference_figure(
         listed.revision,
         Correct(replace(row, export_limit_mw=1e308, dc_capacity_mw=1e308)),
     )
-    assert plant.current_configuration_id is not None
-    configuration = PlantConfiguration.objects.select_related("binding").get(
-        pk=plant.current_configuration_id
-    )
+    plant.refresh_from_db()
+    assert configuration_id is not None
+    assert plant.current_configuration_id == configuration_id
+    configuration = PlantConfiguration.objects.select_related("binding").get(pk=configuration_id)
     with pytest.raises(CalculationOutOfRangeError, match="must be finite"):
         forecasting.forecast_payload(
             configuration,

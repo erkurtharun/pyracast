@@ -29,6 +29,7 @@ from tests.support.admin_setup import (
     VALIDATION_FAILURES,
     admin_system,
     form_fields,
+    plant_without_declaration,
     review_fields,
     setup_input,
     setup_url,
@@ -36,7 +37,6 @@ from tests.support.admin_setup import (
 )
 from tests.support.api import verified_admin
 from tests.support.domain import NOW, FakeAdapter, System, make_system
-from tests.support.method_issues import enrol_capacity
 from tests.support.providers import replace_key
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -169,8 +169,7 @@ def test_setup_csrf_deleted_regions_and_missing_binding_states() -> None:
     )
     assert b'value="approve"' not in response.content
     assert b'id="provider-title"' not in response.content
-    legacy = Plant.objects.create(region=region, name="Legacy plant")
-    enrol_capacity(legacy, system.admin, timezone.now())
+    plant_without_declaration(system, region, "Legacy plant")
     response = client.get(reverse("admin:workspace_plant", args=(region.pk,)))
     assert b"No saved technical details or customer submission" in response.content
     system.region.deleted_at = timezone.now()

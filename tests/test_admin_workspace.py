@@ -38,11 +38,15 @@ from pyracast.platform_admin.read_models import (
 from pyracast.regions.models import AuditEvent, Region, RegionStatus
 from pyracast.regions.operations import request_location_change
 from pyracast.regions.review import set_review_status
-from tests.support.admin_setup import admin_system, setup_input, submitted_plant
+from tests.support.admin_setup import (
+    admin_system,
+    plant_without_declaration,
+    setup_input,
+    submitted_plant,
+)
 from tests.support.api import verified_admin
 from tests.support.delivery_health import recent_forecast
 from tests.support.domain import make_system
-from tests.support.method_issues import enrol_capacity
 from tests.support.notifications import freeze, ready
 from tests.support.plant_operations import make_plant
 
@@ -632,10 +636,9 @@ def test_setup_page_shows_the_values_approval_activates_and_marks_a_waiting_subm
     assert b'<span class="badge">In review</span>' in page
 
 
-def test_setup_page_says_when_a_plant_declares_no_values_yet() -> None:
-    system = make_system(approved=True)
-    bare = Plant.objects.create(region=system.region, name="Bare plant")
-    enrol_capacity(bare, system.admin, timezone.now())
+def test_setup_page_says_when_a_damaged_plant_has_no_declaration() -> None:
+    system = make_system()
+    plant_without_declaration(system, system.region, "Bare plant")
     client, _ = verified_admin()
     page = client.get(reverse("admin:workspace_plant", args=(system.region.pk,))).content
     assert b"<h1>Bare plant</h1>" in page
