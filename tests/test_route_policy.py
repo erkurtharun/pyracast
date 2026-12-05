@@ -56,6 +56,7 @@ POLICIES: dict[str, dict[str, tuple[str, str | None]]] = {
     TENANT + "members/": {"GET": (ADMIN, None)},
     TENANT + "members/<int:user_id>/": {"DELETE": (ADMIN, None)},
     TENANT + "sites/": {"GET": (MEMBER, None), "POST": (ADMIN, SUBMISSION)},
+    TENANT + "sites/location-check/": {"POST": (ADMIN, SUBMISSION)},
     TENANT + "trash/regions/": {"GET": (MEMBER, None)},
     REGION: {"DELETE": (ADMIN, None)},
     REGION + "location-change-requests/": {
