@@ -275,7 +275,8 @@ def decision(monkeypatch: pytest.MonkeyPatch, client: Client, operator: User) ->
 
 
 def plant_details(monkeypatch: pytest.MonkeyPatch, client: Client, operator: User) -> Form:
-    system, plant = make_plant(monkeypatch)
+    system = admin_system()
+    plant = submitted_plant(system)
     url = reverse("admin:workspace_plant_details", args=(system.region.pk,))
     form = client.get(url).context["form"]
     return Form(
@@ -287,7 +288,7 @@ def plant_details(monkeypatch: pytest.MonkeyPatch, client: Client, operator: Use
             "reason": "",
         },
         system.tenant,
-        lambda: Plant.objects.get(pk=plant.pk).name == "Plant",
+        lambda: Plant.objects.get(pk=plant.pk).name == plant.name,
     )
 
 
@@ -393,11 +394,10 @@ def new_plant(monkeypatch: pytest.MonkeyPatch, client: Client, operator: User) -
             "name": "Console plant",
             "latitude": "41.0082",
             "longitude": "28.9784",
-            "timezone": "Europe/Istanbul",
             "dc_capacity_mw": "1.5",
             "export_limit_mw": "1.5",
-            "measurement_basis": "net_export",
-            "mounting_type": "unknown",
+            "mounting_type": "fixed",
+            "production_start": "2025-10-23",
         },
         tenant,
         lambda: not Region.objects.filter(tenant=tenant).exists(),

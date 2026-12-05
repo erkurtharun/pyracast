@@ -9,9 +9,7 @@ from rest_framework import serializers
 
 from pyracast.api.serializers import InputSerializer
 from pyracast.errors import DomainError
-from pyracast.plants.models import MountingType
 from pyracast.plants.operations import EDIT_BLOCK_MESSAGES, PlantEditBlock
-from pyracast.plants.parameters import PlantParameters
 from pyracast.plants.production_changes import ObservationInput, normalize_observation
 from pyracast.regions.operations import require_name, validate_location
 
@@ -70,40 +68,13 @@ def test_a_plant_name_with_an_invisible_character_asks_to_type_it_again(
 
 @pytest.mark.parametrize(
     ("language", "text"),
-    [("en", "Choose a time zone."), ("tr", "Bir saat dilimi seçin.")],
-)
-def test_an_unknown_time_zone_asks_to_choose_one(language: str, text: str) -> None:
-    assert refusal(lambda: validate_location(40, 29, "Mars/Base"), language) == {"timezone": [text]}
-
-
-@pytest.mark.parametrize(
-    ("language", "tilt", "azimuth"),
     [
-        (
-            "en",
-            "Enter a panel tilt from 0 to 90°.",
-            "Enter a panel azimuth of at least 0° and less than 360°.",
-        ),
-        (
-            "tr",
-            "0 ile 90° aras\u0131nda bir panel eğimi girin.",
-            "0° veya daha büyük, 360°'den küçük bir panel azimutu girin.",
-        ),
+        ("en", "Forecasts are not yet available for plants at this location."),
+        ("tr", "Bu konumdaki santraller için henüz tahmin yap\u0131lm\u0131yor."),
     ],
 )
-def test_each_panel_angle_refusal_names_the_range_of_its_own_angle(
-    language: str, tilt: str, azimuth: str
-) -> None:
-    def declared(tilt_degrees: float | None, azimuth_degrees: float | None) -> Callable[[], object]:
-        return lambda: PlantParameters(
-            name="Plant",
-            mounting_type=MountingType.FIXED,
-            surface_tilt_degrees=tilt_degrees,
-            surface_azimuth_degrees=azimuth_degrees,
-        )
-
-    assert refusal(declared(91, None), language) == {"surface_tilt_degrees": [tilt]}
-    assert refusal(declared(None, 360), language) == {"surface_azimuth_degrees": [azimuth]}
+def test_an_unsupported_location_explains_forecast_availability(language: str, text: str) -> None:
+    assert refusal(lambda: validate_location(52.52, 13.405), language) == {"latitude": [text]}
 
 
 @pytest.mark.parametrize(

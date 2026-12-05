@@ -28,7 +28,7 @@ from pyracast.regions.models import AuditAction, LocationChangeStatus, Region, R
 from pyracast.regions.operations import request_location_change
 from tests.support.admin_setup import admin_system, setup_url, submitted_plant
 from tests.support.api import verified_admin
-from tests.support.domain import make_system
+from tests.support.domain import make_system, plant_today
 from tests.support.plant_operations import make_plant
 from tests.support.workspaces import verified_account
 
@@ -106,11 +106,10 @@ def test_the_workspace_page_names_the_roles_and_their_actions(
     submit_site(
         owner,
         tenant.pk,
-        PlantParameters(name="Console site"),
+        PlantParameters(production_start=plant_today(), mounting_type="fixed", name="Console site"),
         Values(1.5, 1.5),
         latitude=41,
         longitude=29,
-        timezone="Europe/Istanbul",
     )
     client, operator = verified_admin()
     invite_workspace_member(operator, tenant.pk, "guest@example.com", platform=True)
@@ -282,19 +281,11 @@ def test_an_approved_plant_review_names_its_technical_details_revision(
 @pytest.mark.parametrize(
     ("language", "warning"),
     [
-        (
-            "en",
-            "The time zone changes from Europe/Istanbul to UTC: plant days "
-            "and forecast email send times follow the new time zone.",
-        ),
-        (
-            "tr",
-            "Saat dilimi Europe/Istanbul yerine UTC olur: santral günleri "
-            "ve tahmin e-postas\u0131 gönderim saatleri yeni saat dilimine göre işler.",
-        ),
+        ("en", "The plant will need approval again at its new location."),
+        ("tr", "Santralin yeni konumunda yeniden onaylanmas\u0131 gerekir."),
     ],
 )
-def test_a_location_review_warns_that_the_time_zone_changes(language: str, warning: str) -> None:
+def test_a_location_review_names_the_new_approval(language: str, warning: str) -> None:
     system = make_system()
     request_location_change(
         system.member,
@@ -303,7 +294,6 @@ def test_a_location_review_warns_that_the_time_zone_changes(language: str, warni
         expected_revision=system.region.revision,
         latitude=41,
         longitude=30,
-        timezone="UTC",
     )
     html = page(setup_url(system), language)
     paragraph = f"<p>{warning}</p>"
@@ -313,21 +303,31 @@ def test_a_location_review_warns_that_the_time_zone_changes(language: str, warni
 
 
 @pytest.mark.parametrize(
-    ("language", "expected", "gone"),
+    ("language", "expected"),
     [
-        ("en", ("<h1>Edit plant</h1>", "<legend>Technical details</legend>"), "Capacity"),
-        ("tr", ("<h1>Santrali düzenle</h1>", "<legend>Teknik bilgiler</legend>"), "Kapasite"),
+        (
+            "en",
+            ("<h1>Edit plant</h1>", "<legend>Technical details</legend>", "Production start date"),
+        ),
+        (
+            "tr",
+            (
+                "<h1>Santrali düzenle</h1>",
+                "<legend>Teknik bilgiler</legend>",
+                "Üretime başlama tarihi",
+            ),
+        ),
     ],
 )
 def test_the_plant_edit_page_names_the_plant_and_its_technical_details(
-    monkeypatch: pytest.MonkeyPatch, language: str, expected: tuple[str, ...], gone: str
+    language: str, expected: tuple[str, ...]
 ) -> None:
-    system, _plant = make_plant(monkeypatch)
+    system = make_system()
+    submitted_plant(system)
     html = page(reverse("admin:workspace_plant_details", args=(system.region.pk,)), language)
     for text in expected:
         assert text in html
-    assert html.count("<legend>") == 3
-    assert gone not in html
+    assert html.count("<legend") == 4
 
 
 @pytest.mark.parametrize(
@@ -337,12 +337,10 @@ def test_the_plant_edit_page_names_the_plant_and_its_technical_details(
             "en",
             (
                 "Technical details revision",
-                "Panel capacity (MWp)",
                 "Inverter capacity (MW AC)",
-                "Grid export limit (MW)",
                 "Mounting",
-                "Panel tilt (°)",
-                "Panel azimuth (°)",
+                "Production start date",
+                "EIC code",
                 "Meter point",
             ),
             "Technical details",
@@ -351,12 +349,10 @@ def test_the_plant_edit_page_names_the_plant_and_its_technical_details(
             "tr",
             (
                 "Teknik bilgilerin revizyonu",
-                "Panel kurulu gücü (MWp)",
                 "İnverter gücü (MW AC)",
-                "Şebekeye veriş s\u0131n\u0131r\u0131 (MW)",
                 "Montaj",
-                "Panel eğimi (°)",
-                "Panel azimutu (°)",
+                "Üretime başlama tarihi",
+                "EIC kodu",
                 "Ölçüm noktas\u0131",
             ),
             "Teknik bilgiler",
@@ -460,7 +456,6 @@ def test_the_record_browser_shows_a_waiting_location_change_in_review(
         expected_revision=system.region.revision,
         latitude=41,
         longitude=30,
-        timezone="UTC",
     )
     html = page(reverse("admin:regions_regionlocationchangerequest_changelist"), language)
     assert f'<td class="field-status">{state}</td>' in html

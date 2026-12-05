@@ -51,7 +51,7 @@ from .checking import (
     next_check,
 )
 from .fetching import COMPUTE_START_LIMIT, KEY_REFUSED, Fetches, RunCheck, RunOutcome, RunRecord
-from .inputs import WeatherSite, dated_facts, prepare
+from .inputs import WeatherSite, dated_facts, prepare, recorded_in_cell
 from .models import MethodCheck, MethodSlotJob, SlotPhase, SlotStatus
 from .scheduler import WAITING
 
@@ -79,13 +79,16 @@ def plant_facts(region: Region, facts: PlantMethodFacts, capacity: PlantCapacity
 
 
 def refusal(
-    configuration: PlantConfiguration | None, capacity: PlantCapacity | None
+    configuration: PlantConfiguration | None,
+    capacity: PlantCapacity | None,
+    facts: PlantMethodFacts,
+    region: Region,
 ) -> MethodIssueStatus | None:
     if configuration is None:
         return MethodIssueStatus.NO_CONFIGURATION
     if configuration.mounting_type != MountingType.TRACKING:
         return MethodIssueStatus.UNSUPPORTED_MOUNTING
-    if capacity is None:
+    if capacity is None or not recorded_in_cell(facts, region.latitude, region.longitude):
         return MethodIssueStatus.FACTS_INCOMPLETE
     return None
 
@@ -525,7 +528,8 @@ def _deliver(lease: Lease, elapsed: Callable[[], float]) -> None:
             error="attempts_exhausted",
         )
         return
-    if (refused := refusal(lease.configuration, lease.capacity)) is not None:
+    refused = refusal(lease.configuration, lease.capacity, lease.facts, lease.job.plant.region)
+    if refused is not None:
         _fail(lease, site, progress, refused, errors, error=refused)
         return
     try:

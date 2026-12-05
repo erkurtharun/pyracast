@@ -25,7 +25,7 @@ from pyracast.plants.models import (
 from pyracast.plants.operations import create_plant
 from pyracast.plants.parameters import PlantParameters
 from pyracast.update_clock import morning_of
-from tests.support.domain import NOW, System
+from tests.support.domain import NOW, System, plant_today
 from tests.support.hosted_weather import refuse_socket
 from tests.support.method_issues import capacity_of, enroll
 from tests.support.notification_report_data import report_delivery
@@ -65,7 +65,7 @@ def enroll_reminder(
         system.member,
         system.tenant.pk,
         system.region.pk,
-        PlantParameters(name=name),
+        PlantParameters(production_start=plant_today(), mounting_type="fixed", name=name),
         Values(100, 130),
     )
     return enroll(system, plant, monkeypatch)

@@ -73,7 +73,6 @@ from pyracast.regions.models import (
     active_region,
 )
 from pyracast.regions.review import REVIEW_DECISIONS
-from pyracast.update_clock import qualified_zone
 
 if TYPE_CHECKING:
     from django_stubs_ext import StrOrPromise, WithAnnotations
@@ -755,7 +754,6 @@ def review_context(region_id: int, *, include_current_binding: bool = True) -> d
     work = recent_work_context(region.pk, limit=5)
     return {
         "plant_summary": summary,
-        "update_zone_qualified": qualified_zone(region.timezone),
         "has_provider_history": region.workspace_has_provider_history,
         "recent_collections": work["collections"],
         "recent_deliveries": work["deliveries"],
@@ -780,8 +778,6 @@ def review_context(region_id: int, *, include_current_binding: bool = True) -> d
                 "distance_km": distance_km(
                     (region.latitude, region.longitude), (change.latitude, change.longitude)
                 ),
-                "timezone_changes": change.timezone != region.timezone,
-                "update_zone_qualified": qualified_zone(change.timezone),
             }
             for change in RegionLocationChangeRequest.objects.filter(
                 region=region, status=LocationChangeStatus.PENDING

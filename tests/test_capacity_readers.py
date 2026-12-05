@@ -199,7 +199,7 @@ def test_capacity_added_before_scan_history_rewinds_to_the_history_limit(
     scan = processed_scan(capacity_site)
     response = capacity_site.save(
         "add",
-        first_day="0001-01-01",
+        first_day="2025-10-30",
         dc_capacity_mw=80,
         export_limit_mw=70,
     )

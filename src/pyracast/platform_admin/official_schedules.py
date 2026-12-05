@@ -17,6 +17,7 @@ from django.utils.translation import gettext as _
 from django.utils.translation import gettext_lazy, ngettext
 from django.views.decorators.http import require_http_methods
 
+from pyracast.eic import EIC_PATTERN
 from pyracast.epias import TIMEZONE, EpiasCredentialsError, EpiasError
 from pyracast.metering import official_schedules as schedule_operations
 from pyracast.metering.models import OfficialScheduleMapping
@@ -71,7 +72,7 @@ class ScheduleMappingForm(forms.Form):
     )
     uevcb_id = forms.IntegerField(label=gettext_lazy("UEVÇB ID"), min_value=1, max_value=2**63 - 1)
     uevcb_eic = forms.RegexField(
-        r"^[a-zA-Z0-9-]{16}$", label=gettext_lazy("UEVÇB EIC"), max_length=16
+        rf"^(?ai:{EIC_PATTERN})$", label=gettext_lazy("UEVÇB EIC"), max_length=16
     )
     additional_units = forms.CharField(
         label=gettext_lazy("Additional market units"),
@@ -135,7 +136,7 @@ class StoredBasisForm(forms.Form):
 class ScheduleUnitChoice(forms.Form):
     effective_date = forms.DateField()
     organization_id = forms.IntegerField(min_value=1, max_value=2**63 - 1)
-    unit = forms.RegexField(r"^[1-9][0-9]{0,18},[A-Z0-9-]{16}$")
+    unit = forms.RegexField(rf"^[1-9][0-9]{{0,18}},{EIC_PATTERN}$")
 
     def mapping_initial(self) -> dict[str, object]:
         unit_id, eic = self.cleaned_data["unit"].split(",")

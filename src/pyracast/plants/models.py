@@ -20,9 +20,8 @@ class MeasurementBasis(models.TextChoices):
 
 
 class MountingType(models.TextChoices):
-    UNKNOWN = "unknown", gettext_lazy("Unknown")
     FIXED = "fixed", gettext_lazy("Fixed")
-    TRACKING = "tracking", gettext_lazy("Tracking")
+    TRACKING = "tracking", gettext_lazy("Single-axis tracking")
 
 
 class ObservationQuality(models.TextChoices):
@@ -93,8 +92,8 @@ CONFIGURATION_PARAMETERS = (
     "inverter_capacity_mw",
     "measurement_basis",
     "mounting_type",
-    "surface_tilt_degrees",
-    "surface_azimuth_degrees",
+    "production_start",
+    "eic",
 )
 
 
@@ -218,11 +217,9 @@ class PlantSubmission(models.Model):
     measurement_basis = models.CharField(
         max_length=20, choices=MeasurementBasis, default=MeasurementBasis.NET_EXPORT
     )
-    mounting_type = models.CharField(
-        max_length=10, choices=MountingType, default=MountingType.UNKNOWN
-    )
-    surface_tilt_degrees = models.FloatField(null=True)
-    surface_azimuth_degrees = models.FloatField(null=True)
+    mounting_type = models.CharField(max_length=10, choices=MountingType)
+    production_start = models.DateField(gettext_lazy("Production start date"))
+    eic = models.CharField(gettext_lazy("EIC code"), max_length=16, blank=True)
     submitted_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
     # The configuration current when the submission was saved. The submission awaits
     # approval while it is still the plant's current one (none before a first approval).
@@ -241,21 +238,6 @@ class PlantSubmission(models.Model):
             ),
             choices_check("measurement_basis", MeasurementBasis),
             choices_check("mounting_type", MountingType),
-            models.CheckConstraint(
-                condition=Q(surface_tilt_degrees__isnull=True)
-                | Q(surface_tilt_degrees__gte=0, surface_tilt_degrees__lte=90),
-                name="%(class)s_surface_tilt_degrees_chk",
-            ),
-            models.CheckConstraint(
-                condition=Q(surface_azimuth_degrees__isnull=True)
-                | Q(surface_azimuth_degrees__gte=0, surface_azimuth_degrees__lt=360),
-                name="%(class)s_surface_azimuth_degrees_chk",
-            ),
-            models.CheckConstraint(
-                condition=Q(mounting_type=MountingType.FIXED)
-                | Q(surface_tilt_degrees__isnull=True, surface_azimuth_degrees__isnull=True),
-                name="%(class)s_angles_chk",
-            ),
         )
 
 
@@ -273,10 +255,9 @@ class PlantConfiguration(models.Model):
         gettext_lazy("Mounting"),
         max_length=10,
         choices=MountingType,
-        default=MountingType.UNKNOWN,
     )
-    surface_tilt_degrees = models.FloatField(gettext_lazy("Panel tilt (°)"), null=True)
-    surface_azimuth_degrees = models.FloatField(gettext_lazy("Panel azimuth (°)"), null=True)
+    production_start = models.DateField(gettext_lazy("Production start date"))
+    eic = models.CharField(gettext_lazy("EIC code"), max_length=16, blank=True)
     measurement_basis = models.CharField(
         gettext_lazy("Meter point"),
         max_length=20,
@@ -309,21 +290,6 @@ class PlantConfiguration(models.Model):
                 name="%(class)s_inverter_capacity_mw_chk",
             ),
             choices_check("mounting_type", MountingType),
-            models.CheckConstraint(
-                condition=Q(surface_tilt_degrees__isnull=True)
-                | Q(surface_tilt_degrees__gte=0, surface_tilt_degrees__lte=90),
-                name="%(class)s_surface_tilt_degrees_chk",
-            ),
-            models.CheckConstraint(
-                condition=Q(surface_azimuth_degrees__isnull=True)
-                | Q(surface_azimuth_degrees__gte=0, surface_azimuth_degrees__lt=360),
-                name="%(class)s_surface_azimuth_degrees_chk",
-            ),
-            models.CheckConstraint(
-                condition=Q(mounting_type=MountingType.FIXED)
-                | Q(surface_tilt_degrees__isnull=True, surface_azimuth_degrees__isnull=True),
-                name="%(class)s_angles_chk",
-            ),
         )
 
     def __str__(self) -> str:
@@ -613,6 +579,8 @@ class PlantMethodFacts(models.Model):
     plant = models.ForeignKey(Plant, on_delete=models.PROTECT)
     revision = models.PositiveIntegerField()
     altitude_m = models.FloatField()
+    latitude = models.FloatField()
+    longitude = models.FloatField()
     history_from = models.DateField()
     recorded_at = models.DateTimeField()
     actor = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)

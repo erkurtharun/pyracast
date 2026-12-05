@@ -12,7 +12,7 @@ from pyracast.plants.models import (
     PlantConfiguration,
 )
 from pyracast.regions.operations import configure_binding
-from tests.support.domain import NOW
+from tests.support.domain import NOW, plant_today
 from tests.support.invariants import stored_again
 from tests.support.method_issues import SLOT, VERSION, capacity_of, enroll, neutral_plant
 from tests.support.series_reads import SeriesReads, local_day
@@ -98,6 +98,8 @@ def test_issue_options_and_pick_loading_use_a_statement_each(
     current = read.plant.current_configuration
     assert current is not None
     read.plant.current_configuration = PlantConfiguration.objects.create(
+        production_start=plant_today(),
+        mounting_type="fixed",
         plant=read.plant,
         region_id=current.region_id,
         revision=current.revision + 1,

@@ -35,7 +35,7 @@ from tests.support.admin_setup import (
     submitted_plant,
 )
 from tests.support.api import verified_admin
-from tests.support.domain import NOW, FakeAdapter, System, make_system
+from tests.support.domain import NOW, FakeAdapter, System, make_system, plant_today
 from tests.support.providers import replace_key
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -538,7 +538,6 @@ def test_duplicate_setup_post_does_not_replace_the_binding_at_the_new_location()
         expected_revision=region.revision,
         latitude=41,
         longitude=30,
-        timezone="Europe/Istanbul",
     )
     region.refresh_from_db()
     path = setup_url(system)
@@ -568,7 +567,7 @@ def approved_admin_system() -> tuple[System, list[int]]:
         system.member,
         system.tenant.pk,
         system.region.pk,
-        PlantParameters(name="Plant"),
+        PlantParameters(production_start=plant_today(), mounting_type="fixed", name="Plant"),
         Values(1, 1),
     )
     Plant.objects.update(

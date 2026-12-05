@@ -22,7 +22,7 @@ from pyracast.plants.capacity import Values
 from pyracast.plants.operations import create_plant
 from pyracast.plants.parameters import PlantParameters
 from tests.support.api import verified_admin
-from tests.support.domain import make_system
+from tests.support.domain import make_system, plant_today
 
 OPENAPI = Path(__file__).resolve().parents[1] / "web" / "openapi.json"
 TENANT = "api/tenants/<int:tenant_id>/"
@@ -125,6 +125,7 @@ ANSWERS: dict[str, dict[str, tuple[int, str | None]]] = {
     TENANT + "members/": {"GET": OK},
     TENANT + "members/<int:user_id>/": {"DELETE": NO_CONTENT},
     TENANT + "sites/": {"GET": OK, "POST": INVALID},
+    TENANT + "sites/location-check/": {"POST": INVALID},
     TENANT + "trash/regions/": {"GET": OK},
     REGION: {"DELETE": NO_CONTENT},
     REGION + "location-change-requests/": {"GET": OK, "POST": INVALID},
@@ -246,7 +247,7 @@ def test_each_role_meets_the_route_policy(route: str, method: str) -> None:
         system.member,
         system.tenant.pk,
         system.region.pk,
-        PlantParameters(name="Plant"),
+        PlantParameters(production_start=plant_today(), mounting_type="fixed", name="Plant"),
         Values(10, 10),
     )
     access = POLICIES[route][method][0]
@@ -325,6 +326,7 @@ def test_operations_document_the_refusals_their_policy_allows() -> None:
     location = {"application/json": {"schema": {"$ref": "#/components/schemas/LocationRefusal"}}}
     located = {
         ("/api/tenants/{tenant_id}/sites/", "post"),
+        ("/api/tenants/{tenant_id}/sites/location-check/", "post"),
         ("/api/tenants/{tenant_id}/regions/{region_id}/location-change-requests/", "post"),
     }
     assert schema["components"]["schemas"]["LocationRefusal"]["allOf"][0] == {
@@ -348,6 +350,13 @@ def test_operations_document_the_refusals_their_policy_allows() -> None:
         "404",
     ]
     assert documented[("/api/tenants/{tenant_id}/sites/", "post")] == [
+        "400",
+        "401",
+        "403",
+        "415",
+        "429",
+    ]
+    assert documented[("/api/tenants/{tenant_id}/sites/location-check/", "post")] == [
         "400",
         "401",
         "403",

@@ -102,7 +102,7 @@ from tests.support.concurrency import (
     row_locked_elsewhere,
     short_lock_timeout,
 )
-from tests.support.domain import NOW, FakeAdapter, System, make_system, provider_key
+from tests.support.domain import NOW, FakeAdapter, System, make_system, plant_today, provider_key
 from tests.support.notifications import SLOT, saved
 from tests.support.plant_operations import make_plant
 from tests.support.social_accounts import PROVIDERS, begin, complete, serve_provider_profile
@@ -365,7 +365,9 @@ def seeded(monkeypatch: pytest.MonkeyPatch) -> Seeded:
         longitude=29,
         timezone="Europe/Istanbul",
     )
-    PlantSubmission.objects.create(plant=plant, submitted_by=person)
+    PlantSubmission.objects.create(
+        production_start=plant_today(), mounting_type="fixed", plant=plant, submitted_by=person
+    )
     incident = PlantIncident.objects.create(
         plant=plant,
         declared_configuration_id=plant.current_configuration_id,
@@ -505,6 +507,8 @@ def test_erasure_leaves_no_personal_data_and_keeps_the_history_that_points_at_th
     seed = seeded(monkeypatch)
     person = seed.person
     PlantMethodFacts.objects.create(
+        latitude=Plant.objects.get(region=seed.system.region).region.latitude,
+        longitude=Plant.objects.get(region=seed.system.region).region.longitude,
         plant=Plant.objects.get(region=seed.system.region),
         revision=1,
         altitude_m=1000,

@@ -37,7 +37,7 @@ from pyracast.plants.parameters import PlantParameters
 from pyracast.plants.plant_days import plant_days
 from pyracast.regions.models import Region
 from pyracast.regions.operations import submit_region
-from tests.support.domain import NOW, System
+from tests.support.domain import NOW, System, plant_today
 from tests.support.incident_calibration import incident
 from tests.support.invariants import stored_again
 from tests.support.plant_operations import make_plant, publish_snapshot, snapshot_for
@@ -911,13 +911,12 @@ def test_only_a_member_reads_the_days_of_a_plant_of_an_active_location_in_the_ad
         name="Sibling",
         latitude=41,
         longitude=30,
-        timezone="Europe/Istanbul",
     )
     sibling = create_plant(
         system.member,
         system.tenant.pk,
         sibling_region.pk,
-        PlantParameters(name="Sibling"),
+        PlantParameters(production_start=plant_today(), mounting_type="fixed", name="Sibling"),
         Values(10, 10),
     )
     other_member = User.objects.create(username="other-member")
@@ -927,15 +926,14 @@ def test_only_a_member_reads_the_days_of_a_plant_of_an_active_location_in_the_ad
         other_member,
         other_tenant.pk,
         name="Foreign",
-        latitude=42,
+        latitude=41.1,
         longitude=31,
-        timezone="Europe/Istanbul",
     )
     foreign = create_plant(
         other_member,
         other_tenant.pk,
         foreign_region.pk,
-        PlantParameters(name="Foreign"),
+        PlantParameters(production_start=plant_today(), mounting_type="fixed", name="Foreign"),
         Values(10, 10),
     )
     member = client_for(system.member)

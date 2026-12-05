@@ -30,6 +30,7 @@ from pyracast.regions.models import Region
 from tests.support.api import verified_admin
 from tests.support.auth_lifecycle import LONGEST_ADDRESS, OVERLONG_ACCOUNT_ADDRESS
 from tests.support.concurrency import behind_open_transaction
+from tests.support.domain import plant_today
 from tests.support.outbox import deliver_mail
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -50,11 +51,10 @@ def site(owner: User, tenant: Tenant, name: str = "Console site") -> Region:
     return submit_site(
         owner,
         tenant.pk,
-        PlantParameters(name=name),
+        PlantParameters(production_start=plant_today(), mounting_type="fixed", name=name),
         Values(1.5, 1.5),
         latitude=41,
         longitude=29,
-        timezone="Europe/Istanbul",
     )
 
 

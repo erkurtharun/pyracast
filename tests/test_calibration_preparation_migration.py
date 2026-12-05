@@ -28,6 +28,7 @@ def test_migration_requests_preparation_for_every_configured_plant() -> None:
     apps.get_model("plants", "PlantSubmission")._default_manager.create(
         **{
             "plant_id": unconfigured.pk,
+            "mounting_type": "fixed",
             "submitted_by_id": system.member.pk,
             "dc_capacity_mw": 50,
             "export_limit_mw": 40,

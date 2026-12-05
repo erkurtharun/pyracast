@@ -5625,6 +5625,102 @@
                 }
             }
         },
+        "/api/tenants/{tenant_id}/sites/location-check/": {
+            "post": {
+                "operationId": "tenants_sites_location_check_create",
+                "parameters": [
+                    {
+                        "in": "path",
+                        "name": "tenant_id",
+                        "schema": {
+                            "type": "integer"
+                        },
+                        "required": true
+                    }
+                ],
+                "tags": ["tenants"],
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/LocationInput"
+                            }
+                        }
+                    },
+                    "required": true
+                },
+                "security": [
+                    {
+                        "cookieAuth": []
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "No response body"
+                    },
+                    "400": {
+                        "description": "The request input was refused.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/LocationRefusal"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Sign-in is required.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Access was refused.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "415": {
+                        "description": "Send the request as JSON.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "429": {
+                        "description": "Too many requests; Retry-After gives the seconds to wait.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "default": {
+                        "description": "API failure.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
         "/api/tenants/{tenant_id}/trash/regions/": {
             "get": {
                 "operationId": "tenants_trash_regions_list",
@@ -6345,19 +6441,16 @@
                         "readOnly": true,
                         "title": "Mounting"
                     },
-                    "surface_tilt_degrees": {
-                        "type": "number",
-                        "format": "double",
+                    "production_start": {
+                        "type": "string",
+                        "format": "date",
                         "readOnly": true,
-                        "nullable": true,
-                        "title": "Panel tilt (°)"
+                        "title": "Production start date"
                     },
-                    "surface_azimuth_degrees": {
-                        "type": "number",
-                        "format": "double",
+                    "eic": {
+                        "type": "string",
                         "readOnly": true,
-                        "nullable": true,
-                        "title": "Panel azimuth (°)"
+                        "title": "EIC code"
                     },
                     "created_at": {
                         "type": "string",
@@ -6367,13 +6460,13 @@
                 },
                 "required": [
                     "created_at",
+                    "eic",
                     "id",
                     "inverter_capacity_mw",
                     "measurement_basis",
                     "mounting_type",
-                    "revision",
-                    "surface_azimuth_degrees",
-                    "surface_tilt_degrees"
+                    "production_start",
+                    "revision"
                 ]
             },
             "ConflictOutput": {
@@ -7736,10 +7829,6 @@
             "LocationChangeInput": {
                 "type": "object",
                 "properties": {
-                    "expected_revision": {
-                        "type": "integer",
-                        "minimum": 1
-                    },
                     "latitude": {
                         "type": "number",
                         "format": "double",
@@ -7752,9 +7841,9 @@
                         "maximum": 180,
                         "minimum": -180
                     },
-                    "timezone": {
-                        "type": "string",
-                        "maxLength": 100
+                    "expected_revision": {
+                        "type": "integer",
+                        "minimum": 1
                     },
                     "reason": {
                         "type": "string",
@@ -7762,12 +7851,7 @@
                         "maxLength": 1000
                     }
                 },
-                "required": [
-                    "expected_revision",
-                    "latitude",
-                    "longitude",
-                    "timezone"
-                ]
+                "required": ["expected_revision", "latitude", "longitude"]
             },
             "LocationChangeOutput": {
                 "type": "object",
@@ -7839,6 +7923,24 @@
                 "enum": ["pending", "approved", "rejected", "withdrawn"],
                 "type": "string",
                 "description": "* `pending` - In review\n* `approved` - Approved\n* `rejected` - Rejected\n* `withdrawn` - Withdrawn"
+            },
+            "LocationInput": {
+                "type": "object",
+                "properties": {
+                    "latitude": {
+                        "type": "number",
+                        "format": "double",
+                        "maximum": 90,
+                        "minimum": -90
+                    },
+                    "longitude": {
+                        "type": "number",
+                        "format": "double",
+                        "maximum": 180,
+                        "minimum": -180
+                    }
+                },
+                "required": ["latitude", "longitude"]
             },
             "LocationRefusal": {
                 "description": "A refusal that can name the plant already at the requested location.",
@@ -7932,9 +8034,9 @@
                 "required": ["address", "memberships", "role"]
             },
             "MountingTypeEnum": {
-                "enum": ["unknown", "fixed", "tracking"],
+                "enum": ["fixed", "tracking"],
                 "type": "string",
-                "description": "* `unknown` - Unknown\n* `fixed` - Fixed\n* `tracking` - Tracking"
+                "description": "* `fixed` - Fixed\n* `tracking` - Single-axis tracking"
             },
             "NotificationDeliveryErrorEnum": {
                 "enum": [
@@ -9502,25 +9604,15 @@
                         "default": "net_export"
                     },
                     "mounting_type": {
-                        "allOf": [
-                            {
-                                "$ref": "#/components/schemas/MountingTypeEnum"
-                            }
-                        ],
-                        "default": "unknown"
+                        "$ref": "#/components/schemas/MountingTypeEnum"
                     },
-                    "surface_tilt_degrees": {
-                        "type": "number",
-                        "format": "double",
-                        "maximum": 90,
-                        "minimum": 0,
-                        "nullable": true
+                    "production_start": {
+                        "type": "string",
+                        "format": "date"
                     },
-                    "surface_azimuth_degrees": {
-                        "type": "number",
-                        "format": "double",
-                        "minimum": 0,
-                        "nullable": true
+                    "eic": {
+                        "type": "string",
+                        "maxLength": 16
                     },
                     "dc_capacity_mw": {
                         "type": "number",
@@ -9537,7 +9629,13 @@
                         "format": "date"
                     }
                 },
-                "required": ["dc_capacity_mw", "export_limit_mw", "name"]
+                "required": [
+                    "dc_capacity_mw",
+                    "export_limit_mw",
+                    "mounting_type",
+                    "name",
+                    "production_start"
+                ]
             },
             "PlantOutput": {
                 "type": "object",
@@ -9614,23 +9712,21 @@
                     "mounting_type": {
                         "$ref": "#/components/schemas/MountingTypeEnum"
                     },
-                    "surface_tilt_degrees": {
-                        "type": "number",
-                        "format": "double",
-                        "nullable": true
+                    "production_start": {
+                        "type": "string",
+                        "format": "date"
                     },
-                    "surface_azimuth_degrees": {
-                        "type": "number",
-                        "format": "double",
-                        "nullable": true
+                    "eic": {
+                        "type": "string",
+                        "maxLength": 16
                     }
                 },
                 "required": [
+                    "eic",
                     "inverter_capacity_mw",
                     "measurement_basis",
                     "mounting_type",
-                    "surface_azimuth_degrees",
-                    "surface_tilt_degrees"
+                    "production_start"
                 ]
             },
             "PlantResultConfigurationOutput": {
@@ -9692,25 +9788,15 @@
                         "default": "net_export"
                     },
                     "mounting_type": {
-                        "allOf": [
-                            {
-                                "$ref": "#/components/schemas/MountingTypeEnum"
-                            }
-                        ],
-                        "default": "unknown"
+                        "$ref": "#/components/schemas/MountingTypeEnum"
                     },
-                    "surface_tilt_degrees": {
-                        "type": "number",
-                        "format": "double",
-                        "maximum": 90,
-                        "minimum": 0,
-                        "nullable": true
+                    "production_start": {
+                        "type": "string",
+                        "format": "date"
                     },
-                    "surface_azimuth_degrees": {
-                        "type": "number",
-                        "format": "double",
-                        "minimum": 0,
-                        "nullable": true
+                    "eic": {
+                        "type": "string",
+                        "maxLength": 16
                     },
                     "expected_revision": {
                         "type": "integer",
@@ -9718,7 +9804,12 @@
                         "description": "The parameters_revision the change was made from."
                     }
                 },
-                "required": ["expected_revision", "name"]
+                "required": [
+                    "expected_revision",
+                    "mounting_type",
+                    "name",
+                    "production_start"
+                ]
             },
             "PowerBasisEnum": {
                 "enum": ["ac", "dc"],
@@ -11378,10 +11469,6 @@
             "SiteInput": {
                 "type": "object",
                 "properties": {
-                    "name": {
-                        "type": "string",
-                        "maxLength": 200
-                    },
                     "latitude": {
                         "type": "number",
                         "format": "double",
@@ -11394,9 +11481,9 @@
                         "maximum": 180,
                         "minimum": -180
                     },
-                    "timezone": {
+                    "name": {
                         "type": "string",
-                        "maxLength": 100
+                        "maxLength": 200
                     },
                     "inverter_capacity_mw": {
                         "type": "number",
@@ -11413,25 +11500,15 @@
                         "default": "net_export"
                     },
                     "mounting_type": {
-                        "allOf": [
-                            {
-                                "$ref": "#/components/schemas/MountingTypeEnum"
-                            }
-                        ],
-                        "default": "unknown"
+                        "$ref": "#/components/schemas/MountingTypeEnum"
                     },
-                    "surface_tilt_degrees": {
-                        "type": "number",
-                        "format": "double",
-                        "maximum": 90,
-                        "minimum": 0,
-                        "nullable": true
+                    "production_start": {
+                        "type": "string",
+                        "format": "date"
                     },
-                    "surface_azimuth_degrees": {
-                        "type": "number",
-                        "format": "double",
-                        "minimum": 0,
-                        "nullable": true
+                    "eic": {
+                        "type": "string",
+                        "maxLength": 16
                     },
                     "dc_capacity_mw": {
                         "type": "number",
@@ -11453,8 +11530,9 @@
                     "export_limit_mw",
                     "latitude",
                     "longitude",
+                    "mounting_type",
                     "name",
-                    "timezone"
+                    "production_start"
                 ]
             },
             "SiteOutput": {

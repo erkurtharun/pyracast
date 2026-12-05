@@ -25,6 +25,7 @@ def test_every_stored_submission_keeps_its_row_and_was_last_changed_when_created
     submission_id = submissions.create(
         **{
             "plant_id": plant.pk,
+            "mounting_type": "fixed",
             "submitted_by_id": system.member.pk,
             "dc_capacity_mw": 4.2,
             "export_limit_mw": 3.8,

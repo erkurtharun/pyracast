@@ -18,6 +18,7 @@ from pyracast.plants.models import (
     PlantCapacity,
     PlantConfiguration,
 )
+from pyracast.regions.models import Region
 from tests.support.domain import System, provider_key
 from tests.support.hosted_weather import recorded_history, refuse_socket
 from tests.support.plant_operations import make_plant
@@ -57,6 +58,11 @@ def enrol_capacity(
     )
 
 
+def region_point(plant: Plant) -> tuple[float, float]:
+    """The plant's location as stored now; a cached region may predate a move."""
+    return Region.objects.values_list("latitude", "longitude").get(pk=plant.region_id)
+
+
 def neutral_plant(monkeypatch: pytest.MonkeyPatch) -> tuple[System, Plant]:
     system, plant = make_plant(monkeypatch)
     system.region.latitude = 39.0
@@ -83,10 +89,13 @@ def enroll(
 ) -> PlantMethodFacts:
     from pyracast.plants.models import PlantMethodFacts
 
+    latitude, longitude = region_point(plant)
     with monkeypatch.context() as clock:
         clock.setattr(timezone, "now", lambda: at)
         enrol_capacity(plant, system.admin, at)
         return PlantMethodFacts.objects.create(
+            latitude=latitude,
+            longitude=longitude,
             plant=plant,
             revision=1,
             altitude_m=1000,

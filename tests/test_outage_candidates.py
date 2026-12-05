@@ -26,7 +26,7 @@ from pyracast.plants.operations import create_plant
 from pyracast.plants.outage_signals import OutageSignal, SignalStatus
 from pyracast.plants.parameters import PlantParameters
 from pyracast.trash import RETENTION, purge_expired, restore_region, trash_region
-from tests.support.domain import NOW, System, make_system
+from tests.support.domain import NOW, System, make_system, plant_today
 from tests.support.historical_production_identity import record_identity
 from tests.support.incident_calibration import incident
 from tests.support.metering import connect
@@ -89,7 +89,7 @@ def create(system: System) -> Plant:
         system.member,
         system.tenant.pk,
         system.region.pk,
-        PlantParameters(name="Solar"),
+        PlantParameters(production_start=plant_today(), mounting_type="fixed", name="Solar"),
         Values(10, 10),
     )
 

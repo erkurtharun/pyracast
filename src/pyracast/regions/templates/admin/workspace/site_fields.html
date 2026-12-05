@@ -9,10 +9,8 @@
   <div class="field-grid">
     {% include "admin/workspace/field.html" with field=form.latitude %}
     {% include "admin/workspace/field.html" with field=form.longitude %}
-    {% include "admin/workspace/field.html" with field=form.timezone wide=True %}
     {% if form.reason %}{% include "admin/workspace/field.html" with field=form.reason wide=True %}{% endif %}
   </div>
-  <datalist id="timezone-options">{% for zone in timezones %}<option value="{{ zone }}">{% endfor %}</datalist>
 </fieldset>
 {% if form.dc_capacity_mw %}
 <fieldset class="group">
@@ -20,6 +18,7 @@
   <div class="field-grid">
     {% include "admin/workspace/field.html" with field=form.export_limit_mw %}
     {% include "admin/workspace/field.html" with field=form.dc_capacity_mw %}
+    {% include "admin/workspace/field.html" with field=form.production_start %}
     {% include "admin/workspace/field.html" with field=form.capacities_from %}
   </div>
   {% include "admin/workspace/capacity_table.html" with in_capacity_form=True %}
@@ -28,15 +27,9 @@
 <fieldset class="group">
   <legend>{% translate "Technical details" %}</legend>
   <div class="field-grid">
-    {% include "admin/workspace/field.html" with field=form.inverter_capacity_mw %}
-    {% include "admin/workspace/field.html" with field=form.measurement_basis %}
-  </div>
-  {% include "admin/workspace/field.html" with field=form.mounting_type %}
-  <div class="subgroup" data-fixed-mounting>
-    <p class="subgroup-title">{% translate "Fixed mounting" %}</p>
-    <div class="field-grid">
-      {% include "admin/workspace/field.html" with field=form.surface_tilt_degrees %}
-      {% include "admin/workspace/field.html" with field=form.surface_azimuth_degrees %}
-    </div>
+    {% include "admin/workspace/field.html" with field=form.mounting_type %}
+    {% include "admin/workspace/field.html" with field=form.eic %}
+    {% if form.inverter_capacity_mw %}{% include "admin/workspace/field.html" with field=form.inverter_capacity_mw %}{% endif %}
+    {% if form.measurement_basis %}{% include "admin/workspace/field.html" with field=form.measurement_basis %}{% endif %}
   </div>
 </fieldset>

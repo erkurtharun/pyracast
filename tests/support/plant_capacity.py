@@ -15,7 +15,7 @@ from pyracast.plants.models import (
     PlantMethodFacts,
 )
 from tests.support.domain import System
-from tests.support.method_issues import neutral_plant
+from tests.support.method_issues import neutral_plant, region_point
 
 MORNING = datetime(2026, 12, 10, 5, 40, tzinfo=UTC)
 TODAY = MORNING.date()
@@ -65,7 +65,10 @@ def record_facts(
         revision=revision,
         recorded_at=recorded_at,
     )
+    latitude, longitude = region_point(plant)
     return PlantMethodFacts.objects.create(
+        latitude=latitude,
+        longitude=longitude,
         plant=plant,
         revision=revision,
         recorded_at=recorded_at,

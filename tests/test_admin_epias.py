@@ -1,4 +1,4 @@
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from allauth.mfa.models import Authenticator
@@ -46,6 +46,21 @@ def connection_input(**changes: Any) -> dict[str, Any]:
         "epias-expected_eic": PROVIDER_PLANT.eic,
         **changes,
     }
+
+
+def test_a_lowercase_market_code_connects_to_the_verified_epias_plant(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, plant = make_plant(monkeypatch)
+    monkeypatch.setattr("pyracast.metering.operations.get_epias_client", FixtureClient)
+    client, _ = verified_admin()
+    url = reverse("admin:workspace_plant", args=(system.region.pk,))
+    eic = cast(str, PROVIDER_PLANT.eic)
+
+    response = client.post(url, connection_input(**{"epias-expected_eic": f" {eic.lower()} "}))
+
+    assert response.status_code == 302, response.content
+    assert EpiasConnection.objects.get(plant=plant).eic == eic
 
 
 def test_admin_connects_without_membership_and_disconnects_after_approval_is_withdrawn(

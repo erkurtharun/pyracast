@@ -38,7 +38,7 @@ from pyracast.plants.sites import submit_site
 from pyracast.providers import FixtureProvider
 from pyracast.regions.models import Region, RegionLocationChangeRequest
 from pyracast.regions.operations import request_location_change, submit_region
-from tests.support.domain import FakeAdapter, System, make_system, seed_binding
+from tests.support.domain import FakeAdapter, System, make_system, plant_today, seed_binding
 from tests.support.gateway_routes import SITE, backend_route
 from tests.support.jobs import collect
 from tests.support.notifications import freeze, store
@@ -301,7 +301,11 @@ def seed_other_workspace() -> OtherWorkspace:
     removable = User.objects.create_user(username="removable", email="removable@example.test")
     Membership.objects.create(user=removable, tenant=tenant)
     region = submit_region(
-        owner, tenant.pk, name="Private", latitude=40, longitude=29, timezone="Europe/Istanbul"
+        owner,
+        tenant.pk,
+        name="Private",
+        latitude=40,
+        longitude=29,
     )
     return OtherWorkspace(tenant, owner, removable, region)
 
@@ -319,16 +323,14 @@ def seed_review(accounts: Accounts, other: OtherWorkspace) -> Review:
         other.owner,
         other.tenant.pk,
         PlantParameters(
+            production_start=plant_today(),
             name="Review solar plant",
             inverter_capacity_mw=10,
             mounting_type="fixed",
-            surface_tilt_degrees=25,
-            surface_azimuth_degrees=180,
         ),
         Values(12, 12),
         latitude=39.5,
         longitude=28.5,
-        timezone="Europe/Istanbul",
     )
     binding = seed_binding(
         system.admin,
@@ -346,7 +348,6 @@ def seed_review(accounts: Accounts, other: OtherWorkspace) -> Review:
         expected_revision=region.revision,
         latitude=39.6,
         longitude=28.6,
-        timezone="Europe/Istanbul",
         reason="Confirm the revised survey coordinates.",
     )
     reminder = ReminderSchedule.objects.create(

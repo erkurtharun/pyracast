@@ -7,7 +7,7 @@ from pyracast.incidents.operations import save_incident
 from pyracast.irradiance import local_day_bounds
 from pyracast.metering.models import EpiasConnection
 from pyracast.plants.models import PlantConfiguration, ProductionObservation
-from tests.support.domain import System
+from tests.support.domain import System, plant_today
 from tests.support.method_issues import SLOT, neutral_plant
 from tests.support.provisional_measurements import DAY, acquisition
 
@@ -33,6 +33,8 @@ def test_a_newer_configuration_replaces_overlapping_meter_even_without_valid_hou
     )
     acquisition((old, connection), values=["26"] * 4 + [None] * 20)
     newer = PlantConfiguration.objects.create(
+        production_start=plant_today(),
+        mounting_type="fixed",
         plant=plant,
         region=system.region,
         binding=system.binding,
@@ -94,6 +96,8 @@ def test_meter_selection_uses_the_production_and_outages_known_at_the_slot(
         available_at=SLOT + timedelta(minutes=2),
     )
     newer = PlantConfiguration.objects.create(
+        production_start=plant_today(),
+        mounting_type="fixed",
         plant=plant,
         region=system.region,
         binding=system.binding,

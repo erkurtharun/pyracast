@@ -21,9 +21,11 @@ from pyracast.plants.models import (
     PlantConfiguration,
     ProductionObservation,
 )
+from pyracast.regions.models import Region
 from pyracast.solar import daylight_window
 from pyracast.trash import trash_region
 from tests.support.concurrency import committed_elsewhere
+from tests.support.domain import plant_today
 from tests.support.method_issues import (
     capacity_of,
     enrol_capacity,
@@ -79,6 +81,8 @@ def test_a_retrospective_day_matches_the_real_live_method_for_tomorrow(
         plant=plant,
         revision=2,
         altitude_m=1000,
+        latitude=system.region.latitude,
+        longitude=system.region.longitude,
         history_from=first,
         recorded_at=NOW,
         actor=system.admin,
@@ -201,6 +205,7 @@ def test_a_stored_issue_uses_first_daylight_at_the_site_in_force_at_delivery(
     PlantConfiguration.objects.filter(pk=historical.pk).update(**earlier_site)
     historical.refresh_from_db()
     plant.current_configuration = PlantConfiguration.objects.create(
+        production_start=plant_today(),
         plant=plant,
         region=system.region,
         binding=binding,
@@ -231,7 +236,9 @@ def test_a_stored_issue_uses_first_daylight_at_the_site_in_force_at_delivery(
     )
 
 
-@pytest.mark.parametrize("reason", ["too_few_members", "unsupported_mounting", "method_error"])
+@pytest.mark.parametrize(
+    "reason", ["too_few_members", "unsupported_mounting", "method_error", "facts_incomplete"]
+)
 def test_refused_units_keep_the_reason_without_saving_an_issue(
     monkeypatch: pytest.MonkeyPatch, settings: LazySettings, reason: str
 ) -> None:
@@ -240,6 +247,8 @@ def test_refused_units_keep_the_reason_without_saving_an_issue(
     system, plant, facts = retrospective_plant(monkeypatch)
     recorded_access(monkeypatch, settings)
     request = start(system, facts)
+    if reason == "facts_incomplete":
+        Region.objects.filter(pk=system.region.pk).update(latitude=39.5, longitude=35.5)
     if reason == "unsupported_mounting":
         assert plant.current_configuration_id is not None
         PlantConfiguration.objects.filter(pk=plant.current_configuration_id).update(

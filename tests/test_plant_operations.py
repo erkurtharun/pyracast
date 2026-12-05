@@ -39,7 +39,7 @@ from pyracast.plants.production_changes import (
     import_observations,
 )
 from pyracast.regions.models import AuditEvent, Region
-from tests.support.domain import NOW, System, make_system
+from tests.support.domain import NOW, System, declared_start, make_system, plant_today
 from tests.support.errors import raises_code
 from tests.support.plant_operations import make_plant, ready_run, request_run, saved_actuals
 
@@ -166,7 +166,12 @@ def test_configuration_revision_and_activation_history(monkeypatch: pytest.Monke
         system.tenant.pk,
         system.region.pk,
         plant.pk,
-        PlantParameters(name="New", inverter_capacity_mw=105),
+        PlantParameters(
+            production_start=declared_start(plant),
+            mounting_type="fixed",
+            name="New",
+            inverter_capacity_mw=105,
+        ),
     )
     pending.refresh_from_db()
     first.refresh_from_db()
@@ -186,22 +191,20 @@ def test_configuration_revision_and_activation_history(monkeypatch: pytest.Monke
         {"inverter_capacity_mw": float("inf")},
         {"measurement_basis": "dc"},
         {"mounting_type": "dual_axis"},
-        {"mounting_type": "unknown", "surface_tilt_degrees": 0},
-        {"mounting_type": "tracking", "surface_azimuth_degrees": 180},
-        {"mounting_type": "fixed", "surface_tilt_degrees": True},
-        {"mounting_type": "fixed", "surface_tilt_degrees": float("nan")},
-        {"mounting_type": "fixed", "surface_tilt_degrees": float("inf")},
-        {"mounting_type": "fixed", "surface_tilt_degrees": -1},
-        {"mounting_type": "fixed", "surface_tilt_degrees": 91},
-        {"mounting_type": "fixed", "surface_azimuth_degrees": -1},
-        {"mounting_type": "fixed", "surface_azimuth_degrees": 360},
+        {"mounting_type": "unknown"},
+        {"eic": "48W"},
+        {"eic": "48W00000000012_4"},
     ],
 )
 def test_invalid_configuration_is_atomic(
     monkeypatch: pytest.MonkeyPatch, arguments: dict[str, Any]
 ) -> None:
     system, plant = make_plant(monkeypatch)
-    values: dict[str, Any] = {"name": "Plant"}
+    values: dict[str, Any] = {
+        "name": "Plant",
+        "production_start": declared_start(plant),
+        "mounting_type": "fixed",
+    }
     values.update(arguments)
     with pytest.raises(ValidationError):
         create_plant(
@@ -218,72 +221,52 @@ def test_invalid_configuration_is_atomic(
     assert Plant.objects.count() == PlantConfiguration.objects.count() == 1
 
 
-def test_geometry_revisions_preserve_explicit_unknowns_and_prior_settings(
+def test_declaration_revisions_keep_the_previously_saved_values(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     system, plant = make_plant(monkeypatch)
     initial = plant.current_configuration
     assert initial is not None
-    assert (
-        initial.mounting_type,
-        initial.surface_tilt_degrees,
-        initial.surface_azimuth_degrees,
-    ) == (
-        "unknown",
-        None,
-        None,
-    )
+    assert (initial.mounting_type, initial.eic) == ("fixed", "")
+    start = initial.production_start - timedelta(days=1)
     fixed = revise_plant(
         system.member,
         system.tenant.pk,
         system.region.pk,
         plant.pk,
         PlantParameters(
-            name="Fixed",
-            mounting_type="fixed",
-            surface_tilt_degrees=90,
-            surface_azimuth_degrees=359.9,
+            name="Fixed", production_start=start, mounting_type="fixed", eic="48W0000000001234"
         ),
     ).current_configuration
     assert fixed is not None
-    assert (fixed.mounting_type, fixed.surface_tilt_degrees, fixed.surface_azimuth_degrees) == (
+    assert (fixed.production_start, fixed.mounting_type, fixed.eic) == (
+        start,
         "fixed",
-        90,
-        359.9,
+        "48W0000000001234",
     )
     tracking = revise_plant(
         system.member,
         system.tenant.pk,
         system.region.pk,
         plant.pk,
-        PlantParameters(name="Tracking", mounting_type="tracking"),
+        PlantParameters(name="Tracking", production_start=start, mounting_type="tracking"),
     ).current_configuration
     assert tracking is not None
-    assert (
-        tracking.mounting_type,
-        tracking.surface_tilt_degrees,
-        tracking.surface_azimuth_degrees,
-    ) == (
+    assert (tracking.production_start, tracking.mounting_type, tracking.eic) == (
+        start,
         "tracking",
-        None,
-        None,
+        "",
     )
     assert PlantCapacityRow.objects.get(capacity__plant=plant).export_limit_mw == 100
     assert tracking.inverter_capacity_mw is None
     initial.refresh_from_db()
     fixed.refresh_from_db()
-    assert initial.mounting_type == "unknown"
-    assert (fixed.surface_tilt_degrees, fixed.surface_azimuth_degrees) == (90, 359.9)
-    partial = revise_plant(
-        system.member,
-        system.tenant.pk,
-        system.region.pk,
-        plant.pk,
-        PlantParameters(name="Unknown fixed angles", mounting_type="fixed"),
-    ).current_configuration
-    assert partial is not None
-    assert partial.surface_tilt_degrees is None
-    assert partial.surface_azimuth_degrees is None
+    assert (initial.mounting_type, initial.eic) == ("fixed", "")
+    assert (fixed.production_start, fixed.mounting_type, fixed.eic) == (
+        start,
+        "fixed",
+        "48W0000000001234",
+    )
 
 
 def test_tenant_and_binding_boundaries(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -296,7 +279,7 @@ def test_tenant_and_binding_boundaries(monkeypatch: pytest.MonkeyPatch) -> None:
             stranger,
             system.tenant.pk,
             system.region.pk,
-            PlantParameters(name="X"),
+            PlantParameters(production_start=plant_today(), mounting_type="fixed", name="X"),
             Values(1, 1),
         )
     with pytest.raises(Region.DoesNotExist):
@@ -305,7 +288,9 @@ def test_tenant_and_binding_boundaries(monkeypatch: pytest.MonkeyPatch) -> None:
             other.pk,
             system.region.pk,
             plant.pk,
-            PlantParameters(name="X"),
+            PlantParameters(
+                production_start=declared_start(plant), mounting_type="fixed", name="X"
+            ),
         )
     Region.objects.filter(pk=system.region.pk).update(status="suspended")
     with pytest.raises(ValidationError):
@@ -313,7 +298,7 @@ def test_tenant_and_binding_boundaries(monkeypatch: pytest.MonkeyPatch) -> None:
             system.member,
             system.tenant.pk,
             system.region.pk,
-            PlantParameters(name="X"),
+            PlantParameters(production_start=plant_today(), mounting_type="fixed", name="X"),
             Values(1, 1),
         )
     with pytest.raises(ValidationError):
@@ -324,7 +309,7 @@ def test_tenant_and_binding_boundaries(monkeypatch: pytest.MonkeyPatch) -> None:
             system.member,
             system.tenant.pk,
             system.region.pk,
-            PlantParameters(name="X"),
+            PlantParameters(production_start=plant_today(), mounting_type="fixed", name="X"),
             Values(1, 1),
         )
 
@@ -381,7 +366,7 @@ def test_new_configuration_accepts_old_meter_history_and_future_batch_rolls_back
         system.member,
         system.tenant.pk,
         system.region.pk,
-        PlantParameters(name="New"),
+        PlantParameters(production_start=plant_today(), mounting_type="fixed", name="New"),
         Values(130, 130),
     )
     configuration = plant.current_configuration
@@ -563,7 +548,12 @@ def test_configless_plant_cannot_activate_and_historical_imports_keep_revision(
         system.tenant.pk,
         system.region.pk,
         plant.pk,
-        PlantParameters(name="Revised", inverter_capacity_mw=140),
+        PlantParameters(
+            production_start=declared_start(plant),
+            mounting_type="fixed",
+            name="Revised",
+            inverter_capacity_mw=140,
+        ),
     )
     import_observations(
         system.member,
@@ -631,7 +621,9 @@ def test_identical_save_keeps_configuration_calibration_and_jobs(
         system.tenant.pk,
         system.region.pk,
         plant.pk,
-        PlantParameters(name=" Plant "),
+        PlantParameters(
+            production_start=declared_start(plant), mounting_type="fixed", name=" Plant "
+        ),
     )
     plant.refresh_from_db()
     pending.refresh_from_db()
@@ -655,7 +647,9 @@ def test_rename_only_updates_plant_and_region_names(monkeypatch: pytest.MonkeyPa
         system.tenant.pk,
         system.region.pk,
         plant.pk,
-        PlantParameters(name=" Renamed "),
+        PlantParameters(
+            production_start=declared_start(plant), mounting_type="fixed", name=" Renamed "
+        ),
     )
     system.region.refresh_from_db()
     assert (renamed.name, system.region.name) == ("Renamed", "Renamed")
@@ -679,7 +673,12 @@ def test_plant_put_unchanged_returns_same_configuration(monkeypatch: pytest.Monk
     path = f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}/plants/{plant.pk}/"
     response = client.put(
         path,
-        {"name": "Plant", "expected_revision": 1},
+        {
+            "name": "Plant",
+            "expected_revision": 1,
+            "mounting_type": "fixed",
+            "production_start": declared_start(plant),
+        },
         content_type="application/json",
     )
     assert response.status_code == 200
@@ -712,8 +711,10 @@ CONFIGURATION_FIELD_CHANGES: dict[str, Callable[[System, Plant], dict[str, Any]]
     "region_revision": _set_stale_location_revision,
     "inverter_capacity_mw": lambda system, plant: {"inverter_capacity_mw": 120},
     "mounting_type": lambda system, plant: {"mounting_type": "tracking"},
-    "surface_tilt_degrees": lambda system, plant: {"surface_tilt_degrees": 20},
-    "surface_azimuth_degrees": lambda system, plant: {"surface_azimuth_degrees": 180},
+    "production_start": lambda system, plant: {
+        "production_start": declared_start(plant) - timedelta(days=1)
+    },
+    "eic": lambda system, plant: {"eic": "48W0000000001234"},
     "measurement_basis": lambda system, plant: {"measurement_basis": "ac_generation"},
 }
 
@@ -732,6 +733,7 @@ def test_a_change_of_any_saved_configuration_field_creates_a_revision(
     system, plant = make_plant(monkeypatch)
     submission: dict[str, Any] = {
         "name": "Plant",
+        "production_start": declared_start(plant),
         "mounting_type": "fixed",
     }
     base = revise_plant(
@@ -760,7 +762,7 @@ def test_rename_to_the_region_name_leaves_the_region_unchanged(
         system.tenant.pk,
         system.region.pk,
         plant.pk,
-        PlantParameters(name="Site"),
+        PlantParameters(production_start=declared_start(plant), mounting_type="fixed", name="Site"),
     )
     assert renamed.name == "Site"
     assert PlantEvent.objects.get(action="plant_renamed").details == {"old": "Plant", "new": "Site"}
@@ -781,6 +783,7 @@ def pending_submission(system: System) -> tuple[Plant, dict[str, Any]]:
     submission: dict[str, Any] = {
         "name": "Plant",
         "mounting_type": "fixed",
+        "production_start": plant_today(),
     }
     plant = create_plant(
         system.member,

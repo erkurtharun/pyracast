@@ -21,7 +21,7 @@ from pyracast.regions.models import AuditAction, AuditEvent, Region, RegionStatu
 from pyracast.regions.operations import configure_binding, request_location_change
 from tests.support.admin_setup import admin_system, form_fields, submitted_plant
 from tests.support.api import verified_admin
-from tests.support.domain import NOW, FakeAdapter, System, make_system
+from tests.support.domain import NOW, FakeAdapter, System, declared_start, make_system, plant_today
 from tests.support.plant_operations import make_plant
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -100,7 +100,12 @@ def test_approval_is_refused_when_the_declaration_changed_after_the_page_opened(
         system.tenant.pk,
         system.region.pk,
         plant.pk,
-        PlantParameters(name=plant.name, inverter_capacity_mw=4.1),
+        PlantParameters(
+            production_start=declared_start(plant),
+            mounting_type="fixed",
+            name=plant.name,
+            inverter_capacity_mw=4.1,
+        ),
     )
 
     url = plant_url(system.region)
@@ -226,7 +231,6 @@ def test_a_double_location_approval_reports_the_approval_once() -> None:
         expected_revision=system.region.revision,
         latitude=41,
         longitude=30,
-        timezone="UTC",
     )
     client, _ = verified_admin()
     seen = {**review_decision(system.region, "approve_location"), "location_change_id": change.pk}
@@ -247,7 +251,6 @@ def test_a_location_decision_is_refused_after_the_review_status_changed() -> Non
         expected_revision=system.region.revision,
         latitude=41,
         longitude=30,
-        timezone="UTC",
     )
     client, _ = verified_admin()
     seen = {**review_decision(system.region, "reject_location"), "location_change_id": change.pk}
@@ -259,7 +262,13 @@ def test_a_location_decision_is_refused_after_the_review_status_changed() -> Non
 
 
 def customer_edit(system: System, plant: Plant, **changes: Any) -> None:
-    values: dict[str, Any] = {"name": "East array", "inverter_capacity_mw": 100, **changes}
+    values: dict[str, Any] = {
+        "name": "East array",
+        "inverter_capacity_mw": 100,
+        "production_start": declared_start(plant),
+        "mounting_type": "fixed",
+        **changes,
+    }
     revise_plant(
         system.member, system.tenant.pk, system.region.pk, plant.pk, PlantParameters(**values)
     )
@@ -273,7 +282,12 @@ def edited_while_approved_then_back_in_review() -> tuple[System, Plant, SiteBind
         system.member,
         system.tenant.pk,
         system.region.pk,
-        PlantParameters(name="East array", inverter_capacity_mw=100),
+        PlantParameters(
+            production_start=plant_today(),
+            mounting_type="fixed",
+            name="East array",
+            inverter_capacity_mw=100,
+        ),
         Values(100, 100),
     )
     validate_binding(system.admin, system.binding.pk, FakeAdapter(), NOW)

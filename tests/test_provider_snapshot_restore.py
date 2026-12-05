@@ -45,7 +45,7 @@ from pyracast.plants.models import ForecastIssuance
 from pyracast.plants.operations import create_plant
 from pyracast.plants.parameters import PlantParameters
 from pyracast.regions.models import Region
-from tests.support.domain import NOW, System
+from tests.support.domain import NOW, System, plant_today
 from tests.support.invariants import archived_rows, rewritten_archive_rows
 from tests.support.provider_snapshot_restore import (
     OTHER_SITE,
@@ -1166,7 +1166,7 @@ def test_restored_actuals_request_calibration_preparation_after_commit(
         system.member,
         system.tenant.pk,
         system.region.pk,
-        PlantParameters(name="Plant"),
+        PlantParameters(production_start=plant_today(), mounting_type="fixed", name="Plant"),
         Values(1, 1),
     )
     before = collections_before_reset(system)

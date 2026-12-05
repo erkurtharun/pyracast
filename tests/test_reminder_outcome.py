@@ -40,7 +40,11 @@ def test_the_plant_list_names_each_plant_reminder_state_and_latest_outcome() -> 
     (delivery_id,) = enqueue_due(SLOT)
     assert process_notification(delivery_id, SLOT)
     unconfigured = submit_region(
-        system.member, system.tenant.pk, name="Bare", latitude=41, longitude=29, timezone="UTC"
+        system.member,
+        system.tenant.pk,
+        name="Bare",
+        latitude=41,
+        longitude=29,
     )
     other = second_workspace(system)
     configure_reminders(
@@ -100,9 +104,8 @@ def test_the_plant_list_reads_reminder_outcomes_in_a_fixed_number_of_statements(
                 system.member,
                 system.tenant.pk,
                 name=f"Site {added}",
-                latitude=41 + added / 10,
-                longitude=30,
-                timezone="Europe/Istanbul",
+                latitude=39.9 + added / 100,
+                longitude=32.8,
             )
             holder = member(system, f"holder-{added}@example.com")
             configured_schedule = configure_reminders(

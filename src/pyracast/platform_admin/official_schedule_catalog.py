@@ -1,4 +1,3 @@
-import re
 from collections import Counter
 from dataclasses import dataclass
 from datetime import date
@@ -10,13 +9,13 @@ from django.core.exceptions import ValidationError
 from django.utils.translation import gettext_lazy
 
 from pyracast.accounts.authorization import require_platform_admin
+from pyracast.eic import is_eic
 from pyracast.epias import EpiasClient, EpiasScheduleUnit
 from pyracast.metering.client import get_epias_client
 
 MAX_MARKET_ID = 2**63 - 1
 MAX_CATALOG_OPTIONS = 100
 CATALOG_SECONDS = 12
-UNIT_EIC = re.compile(r"[A-Z0-9-]{16}")
 
 
 @dataclass(frozen=True, slots=True)
@@ -59,7 +58,7 @@ class ScheduleCatalogForm(forms.Form):
             identifier = int(supplied)
             if 1 <= identifier <= MAX_MARKET_ID:
                 return identifier
-        elif UNIT_EIC.fullmatch(supplied):
+        elif is_eic(supplied):
             return str(supplied)
         raise ValidationError(gettext_lazy("Enter the exact numeric UEVÇB ID or its full EIC."))
 
@@ -80,7 +79,7 @@ class ScheduleCatalogForm(forms.Form):
                 unit
                 for unit in units
                 if unit.eic is not None
-                and UNIT_EIC.fullmatch(unit.eic)
+                and is_eic(unit.eic)
                 and counts[unit.eic] == 1
                 and (unit.name is None or len(unit.name) <= 300)
                 and (selector is None or selector in (unit.id, unit.eic))

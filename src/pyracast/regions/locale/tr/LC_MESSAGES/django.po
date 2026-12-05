@@ -50,9 +50,6 @@ msgstr "İncelemedeki tüm santraller"
 msgid "All operations"
 msgstr "Tüm işlemler"
 
-msgid "Choose a time zone."
-msgstr "Bir saat dilimi seçin."
-
 msgid "A location change request is already in review by Pyracast."
 msgstr "Pyracast'in incelediği bir konum değişikliği talebi zaten var."
 
@@ -318,9 +315,6 @@ msgstr "Bir santral bulun ve açın."
 
 msgid "Fixed"
 msgstr "Sabit"
-
-msgid "Panel tilt / azimuth"
-msgstr "Panel eğimi / azimutu"
 
 msgid "Forecast"
 msgstr "Tahmin"
@@ -590,9 +584,6 @@ msgstr ""
 "Yalnızca hesaplanmış ve test günlerinde denenmiş bir kalibrasyon "
 "kullanılabilir."
 
-msgid "Enter panel angles only for fixed mounting."
-msgstr "Panel açılarını yalnızca sabit montaj için girin."
-
 msgid "Open"
 msgstr "Aç"
 
@@ -853,9 +844,6 @@ msgstr "Talep eden"
 msgid "Requested location"
 msgstr "Talep edilen konum"
 
-msgid "Requested time zone"
-msgstr "Talep edilen saat dilimi"
-
 msgid "Requests wait until"
 msgstr "İstekler şu zamana kadar bekler:"
 
@@ -1002,12 +990,6 @@ msgstr "Başvuran"
 
 msgid "Succeeded"
 msgstr "Başarılı"
-
-msgid "Enter a panel tilt from 0 to 90°."
-msgstr "0 ile 90° arasında bir panel eğimi girin."
-
-msgid "Enter a panel azimuth of at least 0° and less than 360°."
-msgstr "0° veya daha büyük, 360°'den küçük bir panel azimutu girin."
 
 msgid "Suspend plant"
 msgstr "Santrali askıya al"
@@ -1184,9 +1166,6 @@ msgstr ""
 msgid "To do"
 msgstr "Yapılacak"
 
-msgid "Tracking"
-msgstr "Takip sistemli"
-
 msgid "Uncertain"
 msgstr "Belirsiz"
 
@@ -1198,9 +1177,6 @@ msgstr "Yayımlanmamış veri"
 
 msgid "Choose a meter point."
 msgstr "Bir ölçüm noktası seçin."
-
-msgid "Choose a mounting."
-msgstr "Bir montaj seçin."
 
 msgid "Update the private API key before validating this connection again."
 msgstr ""
@@ -1918,29 +1894,11 @@ msgstr "Talebi incele"
 msgid "Technical details"
 msgstr "Teknik bilgiler"
 
-msgid "Fixed mounting"
-msgstr "Sabit montaj"
-
 msgid "The plant starts in review."
 msgstr "Santral incelemede başlar."
 
 msgid "Add plant"
 msgstr "Santral ekle"
-
-msgid "Before saving"
-msgstr "Kaydetmeden önce"
-
-msgid ""
-"Saving a changed location starts a new review: the plant needs approval again."
-msgstr ""
-"Değişen konumu kaydetmek yeni bir inceleme başlatır: santralin yeniden "
-"onaylanması gerekir."
-
-msgid ""
-"Changed technical details of an approved plant are saved as a new revision."
-msgstr ""
-"Onaylı bir santralin değişen teknik bilgileri yeni bir revizyon olarak "
-"kaydedilir."
 
 msgid ""
 "Create a workspace for each customer, then add its plants and invite its "
@@ -2117,9 +2075,6 @@ msgstr "Enlem (°)"
 msgid "Longitude (°)"
 msgstr "Boylam (°)"
 
-msgid "IANA name, for example Europe/Istanbul."
-msgstr "IANA adı, örneğin Europe/Istanbul."
-
 msgid "Inverter capacity (MW AC, optional)"
 msgstr "İnverter gücü (MW AC, isteğe bağlı)"
 
@@ -2129,20 +2084,8 @@ msgstr "Kurulu güç"
 msgid "Applies from"
 msgstr "Geçerli olduğu gün"
 
-msgid "Applies from (optional)"
-msgstr "Geçerli olduğu gün (isteğe bağlı)"
-
 msgid "Planned"
 msgstr "Planlandı"
-
-msgid "Panel tilt (°, optional)"
-msgstr "Panel eğimi (°, isteğe bağlı)"
-
-msgid "Panel azimuth (°, optional)"
-msgstr "Panel azimutu (°, isteğe bağlı)"
-
-msgid "Clockwise from north; south is 180."
-msgstr "Kuzeyden saat yönünde; güney 180'dir."
 
 msgid "Reason for a location correction (optional)"
 msgstr "Konum düzeltmesinin nedeni (isteğe bağlı)"
@@ -3152,12 +3095,6 @@ msgstr "Yeniden denenecek"
 msgid "technical details"
 msgstr "teknik bilgiler"
 
-msgid "Panel tilt (°)"
-msgstr "Panel eğimi (°)"
-
-msgid "Panel azimuth (°)"
-msgstr "Panel azimutu (°)"
-
 msgid "Technical details revision created"
 msgstr "Teknik bilgilerin yeni revizyonu oluşturuldu"
 
@@ -3424,15 +3361,6 @@ msgstr "Hava verisi anahtarı son güncellemede reddedildi."
 
 msgid "Previous day, %(time)s plant time"
 msgstr "Önceki gün, santral saatiyle %(time)s"
-
-msgid "The time zone changes from %(old)s to %(new)s: plant days and forecast email send times follow the new time zone."
-msgstr "Saat dilimi %(old)s yerine %(new)s olur: santral günleri ve tahmin e-postası gönderim saatleri yeni saat dilimine göre işler."
-
-msgid "If you approve, forecasts are not updated in time zone %(zone)s, even after the plant is approved again."
-msgstr "Onaylarsanız santral yeniden onaylansa bile %(zone)s saat diliminde tahminler güncellenmez."
-
-msgid "Forecasts are not updated in time zone %(zone)s."
-msgstr "%(zone)s saat diliminde tahminler güncellenmez."
 
 msgid "Missing forecasts"
 msgstr "Eksik tahminler"
@@ -3909,3 +3837,72 @@ msgstr[0] ""
 msgstr[1] ""
 "Ölçüm esası %(day)s tarihinden itibaren kayıtlı %(count)s plan günü için "
 "doğrulandı."
+
+msgid "Altitude (m)"
+msgstr "Rakım (m)"
+
+msgid "Choose %(date)s or a later day, no later than today."
+msgstr "%(date)s veya sonraki, en geç bugün olan bir gün seçin."
+
+msgid "Choose %(date)s or an earlier day."
+msgstr "%(date)s veya daha önceki bir günü seçin."
+
+msgid "Choose the panel mounting."
+msgstr "Panel montajını seçin."
+
+msgid "Choose the production start date."
+msgstr "Üretime başlama tarihini seçin."
+
+msgid "Choose the production start date or a later day."
+msgstr "Üretime başlama tarihini veya daha sonraki bir günü seçin."
+
+msgid "EIC code (optional)"
+msgstr "EIC kodu (isteğe bağlı)"
+
+msgid "EIC code"
+msgstr "EIC kodu"
+
+msgid "Edit forecast details"
+msgstr "Tahmin bilgilerini düzenle"
+
+msgid "Enter 16 characters."
+msgstr "16 karakter girin."
+
+msgid "Enter a reason for this revision."
+msgstr "Bu değişiklik için bir gerekçe girin."
+
+msgid "Enter the altitude in metres."
+msgstr "Rakımı metre olarak girin."
+
+msgid "Forecast details saved."
+msgstr "Tahmin bilgileri kaydedildi."
+
+msgid "Forecast details"
+msgstr "Tahmin bilgileri"
+
+msgid "Forecasts are not yet available for fixed panels."
+msgstr "Sabit paneller için henüz tahmin yapılmıyor."
+
+msgid "Forecasts are not yet available for plants at this location."
+msgstr "Bu konumdaki santraller için henüz tahmin yapılmıyor."
+
+msgid "Production start date"
+msgstr "Üretime başlama tarihi"
+
+msgid "Single-axis tracking"
+msgstr "Tek eksenli takip"
+
+msgid "The plant is no longer active."
+msgstr "Santral artık etkin değil."
+
+msgid "These values apply from (optional)"
+msgstr "Bu değerler şu günden beri geçerli (isteğe bağlı)"
+
+msgid "These values apply from"
+msgstr "Bu değerler şu günden beri geçerli"
+
+msgid "Use data from"
+msgstr "Verilerin kullanılacağı ilk gün"
+
+msgid "Use only letters A-Z, digits or hyphens."
+msgstr "Yalnızca A-Z harfleri, rakam veya kısa çizgi kullanın."

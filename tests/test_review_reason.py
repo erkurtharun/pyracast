@@ -20,7 +20,7 @@ from pyracast.regions.review import SETUP_CHANGED
 from tests.support.admin_setup import admin_system, form_fields, review_snapshot, submitted_plant
 from tests.support.api import verified_admin
 from tests.support.concurrency import behind_open_transaction
-from tests.support.domain import FakeAdapter, System, make_system
+from tests.support.domain import FakeAdapter, System, make_system, plant_today
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -209,7 +209,11 @@ def test_members_read_the_reason_and_time_of_the_decision_of_their_own_plant_onl
     other_tenant = Tenant.objects.create(name="Other workspace")
     other_member = workspace_member(other_tenant, "other-admin", WorkspaceRole.ADMIN)
     other_region = submit_region(
-        other_member, other_tenant.pk, name="Other", latitude=41, longitude=30, timezone="UTC"
+        other_member,
+        other_tenant.pk,
+        name="Other",
+        latitude=41,
+        longitude=30,
     )
     from pyracast.plants.approval import decide_review
 
@@ -289,6 +293,8 @@ def test_a_rejected_plant_accepts_edits_of_its_declaration() -> None:
         {
             "name": plant.name,
             "inverter_capacity_mw": 5,
+            "mounting_type": "fixed",
+            "production_start": plant_today(),
             "expected_revision": plant.parameters_revision,
         },
         content_type="application/json",
@@ -469,6 +475,8 @@ def test_reject_read_edit_resubmit_and_approve_through_the_real_api() -> None:
             "name": plant.name,
             "inverter_capacity_mw": 3.5,
             "expected_revision": read["plant"]["parameters_revision"],
+            "production_start": plant_today(),
+            "mounting_type": "fixed",
         },
         content_type="application/json",
     )

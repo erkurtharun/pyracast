@@ -63,7 +63,6 @@ def submit_site(
     *,
     latitude: float,
     longitude: float,
-    timezone: str,
     platform: bool = False,
 ) -> Region:
     with transaction.atomic():
@@ -73,7 +72,6 @@ def submit_site(
             name=parameters.name,
             latitude=latitude,
             longitude=longitude,
-            timezone=timezone,
             platform=platform,
         )
         create_plant(actor, tenant_id, region.pk, parameters, capacity, platform=platform)

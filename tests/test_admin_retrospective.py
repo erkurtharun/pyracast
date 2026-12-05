@@ -386,6 +386,8 @@ def test_a_refused_selection_saves_no_request(
     else:
         selection = body(DAY, DAY, facts=facts)
         facts = PlantMethodFacts.objects.create(
+            latitude=plant.region.latitude,
+            longitude=plant.region.longitude,
             plant=plant,
             revision=2,
             altitude_m=facts.altitude_m,
@@ -860,8 +862,8 @@ def test_the_plant_links_to_past_calculations_when_days_or_results_exist(
     html = client.get(url).content.decode()
     assert ("Generation estimates for past days</a>" in html) == (availability != "neither")
     if availability != "neither":
-        assert html.index("Historical Solcast data") < html.index(
-            "Generation estimates for past days</a>"
+        assert html.index("Generation estimates for past days</a>") < html.index(
+            "Historical Solcast data"
         )
 
 

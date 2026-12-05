@@ -96,6 +96,10 @@ COLUMNS = {
     },
     "plants_productionobservation": {"recorded_at": "created_at"},
 }
+DROPPED_DECLARATION_COLUMNS = {
+    table: {"surface_tilt_degrees", "surface_azimuth_degrees"}
+    for table in ("plants_plantconfiguration", "plants_plantsubmission")
+}
 ADDED = {"forecasts_requestattempt": {"http_status": None}}
 # notifications.0007 moves the address lists into recipient rows.
 RECIPIENT_LISTS = {
@@ -507,7 +511,10 @@ def test_upgrade_keeps_every_row_and_builds_the_fresh_catalog(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     fresh = catalog()
-    assert all(set(renames.values()) <= columns(table) for table, renames in COLUMNS.items())
+    assert all(
+        set(renames.values()) - DROPPED_DECLARATION_COLUMNS.get(table, set()) <= columns(table)
+        for table, renames in COLUMNS.items()
+    )
     monkeypatch.setattr(timezone, "now", lambda: NOW)
     schema = migrate_schema(*PREVIOUS)
     system, plant_id = populate(schema)
@@ -623,11 +630,15 @@ def test_upgrade_keeps_every_row_and_builds_the_fresh_catalog(
     for row in after["plants_calibrationrun"]:
         assert row.pop("capacity_id") is None
     expected = renamed(before)
-    for table in ("plants_plantconfiguration", "plants_plantsubmission"):
+    for table, dropped_columns in DROPPED_DECLARATION_COLUMNS.items():
         for row in expected[table]:
             assert (row.pop("export_limit_mw"), row.pop("dc_capacity_mw")) == pairs[
                 row["plant_id"]
             ][1:]
+            for column in dropped_columns:
+                del row[column]
+            row["production_start"] = pairs[row["plant_id"]][0]
+            row["eic"] = ""
     bindings = {row["id"]: row for row in expected["connections_sitebinding"]}
     first_forecasts: dict[int, str] = {}
     for row in sorted(

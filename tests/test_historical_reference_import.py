@@ -35,7 +35,7 @@ from pyracast.plants.capacity import Values
 from pyracast.plants.operations import create_plant
 from pyracast.plants.parameters import PlantParameters
 from pyracast.regions.models import AuditEvent, Region
-from tests.support.domain import NOW
+from tests.support.domain import NOW, plant_today
 from tests.support.historical_reference_import import (
     REFERENCE,
     archive,
@@ -406,7 +406,7 @@ def test_calibration_is_prepared_once_after_whole_archive_commits(
         system.member,
         system.tenant.pk,
         system.region.pk,
-        PlantParameters(name="Plant"),
+        PlantParameters(production_start=plant_today(), mounting_type="fixed", name="Plant"),
         Values(1, 1),
     )
     path = power_file(tmp_path)

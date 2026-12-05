@@ -20,7 +20,7 @@ from pyracast.plants.capacity import Values
 from pyracast.plants.models import Plant, PlantMethodFacts
 from pyracast.plants.operations import create_plant
 from pyracast.plants.parameters import PlantParameters
-from tests.support.domain import NOW, System
+from tests.support.domain import NOW, System, plant_today
 from tests.support.method_email import MORNING, SENDS, TOMORROW, issue, morning_sends
 from tests.support.method_email import local_mail as local_mail
 from tests.support.method_issues import enroll
@@ -49,7 +49,9 @@ def test_catch_up_cycle_schedules_method_update_before_publishing_reminder(
         system.member,
         system.tenant.pk,
         system.region.pk,
-        PlantParameters(name="Electrical plant"),
+        PlantParameters(
+            production_start=plant_today(), mounting_type="fixed", name="Electrical plant"
+        ),
         Values(100, 130),
     )
     facts = enroll(system, plant, monkeypatch, at=NOW)

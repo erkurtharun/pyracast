@@ -214,6 +214,8 @@ def test_operator_workflow_and_permissions(tmp_path: Path, monkeypatch: pytest.M
     out = StringIO()
     call_command(
         "configure_plant",
+        production_start=date(2020, 1, 1),
+        mounting_type="tracking",
         username="member",
         region_id=system.region.pk,
         name="Plant",
@@ -225,28 +227,27 @@ def test_operator_workflow_and_permissions(tmp_path: Path, monkeypatch: pytest.M
     plant = Plant.objects.get()
     initial_configuration = plant.current_configuration
     assert initial_configuration is not None
-    assert initial_configuration.mounting_type == "unknown"
-    assert initial_configuration.surface_tilt_degrees is None
+    assert initial_configuration.mounting_type == "tracking"
+    assert initial_configuration.eic == ""
     assert f"Plant {plant.pk}" in out.getvalue()
     assert plant.current_configuration_id is not None
     call_command(
         "configure_plant",
+        production_start=date(2020, 1, 1),
         username="member",
         region_id=system.region.pk,
         plant_id=plant.pk,
         name="Revised",
         inverter_capacity_mw=2.0,
         mounting_type="fixed",
-        surface_tilt_degrees=25,
-        surface_azimuth_degrees=180,
+        eic="48W0000000001234",
         stdout=out,
     )
     plant.refresh_from_db()
     assert plant.current_configuration is not None
     assert plant.current_configuration.inverter_capacity_mw == 2
     assert plant.current_configuration.mounting_type == "fixed"
-    assert plant.current_configuration.surface_tilt_degrees == 25
-    assert plant.current_configuration.surface_azimuth_degrees == 180
+    assert plant.current_configuration.eic == "48W0000000001234"
     config_id = plant.current_configuration_id
     assert config_id is not None
     csv_path = tmp_path / "meter.csv"
@@ -323,6 +324,8 @@ def test_operator_workflow_and_permissions(tmp_path: Path, monkeypatch: pytest.M
     with pytest.raises(CommandError, match="unknown or inaccessible record"):
         call_command(
             "configure_plant",
+            production_start=date(2025, 10, 23),
+            mounting_type="tracking",
             username="intruder",
             region_id=system.region.pk,
             name="No",
@@ -337,6 +340,8 @@ def test_csv_path_and_header_guards(tmp_path: Path, monkeypatch: pytest.MonkeyPa
     system = make_system(approved=True)
     call_command(
         "configure_plant",
+        production_start=date(2025, 10, 23),
+        mounting_type="tracking",
         username="member",
         region_id=system.region.pk,
         name="Plant",
@@ -384,6 +389,8 @@ def test_production_import_reports_the_specific_refusal(
     saved_actuals(system, date(2020, 1, 1))
     call_command(
         "configure_plant",
+        production_start=date(2020, 1, 1),
+        mounting_type="tracking",
         username="member",
         region_id=system.region.pk,
         name="Plant",
@@ -420,6 +427,8 @@ def test_production_import_names_the_row_whose_date_or_time_is_not_valid(
     system = make_system(approved=True)
     call_command(
         "configure_plant",
+        production_start=date(2025, 10, 23),
+        mounting_type="tracking",
         username="member",
         region_id=system.region.pk,
         name="Plant",

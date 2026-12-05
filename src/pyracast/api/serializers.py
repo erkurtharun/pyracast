@@ -79,11 +79,13 @@ class TenantOutput(serializers.ModelSerializer[Tenant]):
         read_only_fields = fields
 
 
-class RegionInput(InputSerializer):
-    name = PlantName()
+class LocationInput(InputSerializer):
     latitude = FiniteFloat(min_value=-90, max_value=90)
     longitude = FiniteFloat(min_value=-180, max_value=180)
-    timezone = serializers.CharField(max_length=100)
+
+
+class RegionInput(LocationInput):
+    name = PlantName()
 
 
 class RegionOutput(serializers.ModelSerializer[Region]):
@@ -112,11 +114,8 @@ class ResubmitInput(InputSerializer):
     expected_revision = serializers.IntegerField(min_value=1)
 
 
-class LocationChangeInput(InputSerializer):
+class LocationChangeInput(LocationInput):
     expected_revision = serializers.IntegerField(min_value=1)
-    latitude = FiniteFloat(min_value=-90, max_value=90)
-    longitude = FiniteFloat(min_value=-180, max_value=180)
-    timezone = serializers.CharField(max_length=100)
     reason = serializers.CharField(max_length=1000, required=False, default="", allow_blank=True)
 
 

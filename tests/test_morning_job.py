@@ -60,7 +60,6 @@ def move_location(morning: Morning) -> None:
         expected_revision=morning.system.region.revision,
         latitude=39.1,
         longitude=35.0,
-        timezone="Europe/Istanbul",
         reason="Correct the plant location",
     )
 

@@ -32,7 +32,9 @@ def make_plant(monkeypatch: pytest.MonkeyPatch) -> tuple[System, Plant]:
             system.member,
             system.tenant.pk,
             system.region.pk,
-            PlantParameters(name="Plant"),
+            PlantParameters(
+                production_start=date(2025, 10, 23), mounting_type="fixed", name="Plant"
+            ),
             Values(100, 130, date(2025, 10, 23)),
         )
     return system, plant

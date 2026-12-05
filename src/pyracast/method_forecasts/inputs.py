@@ -63,6 +63,10 @@ def dated_facts(capacity: PlantCapacity) -> tuple[DatedFacts, ...]:
     )
 
 
+def recorded_in_cell(facts: PlantMethodFacts, latitude: float, longitude: float) -> bool:
+    return rounded_point(facts.latitude, facts.longitude) == rounded_point(latitude, longitude)
+
+
 class RecordedSite(TypedDict):
     latitude: float
     longitude: float

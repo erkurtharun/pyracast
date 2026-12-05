@@ -23,7 +23,7 @@ from pyracast.api.serializers import (
     SingleQueryValue,
 )
 from pyracast.change_requests.models import ProductionChangeAction
-from pyracast.errors import ENTER_A_VALUE, UNEXPECTED, UNKNOWN_FORECAST_TIME, ErrorCode
+from pyracast.errors import ENTER_A_VALUE, UNEXPECTED, UNKNOWN_FORECAST_TIME, DomainError, ErrorCode
 from pyracast.forecasts.selection import REQUESTED_MODES, SELECTION_RULES
 from pyracast.local_time import CLOCK_PATTERN
 from pyracast.plants.capacity import (
@@ -52,12 +52,12 @@ from pyracast.plants.models import (
     ProductionObservation,
 )
 from pyracast.plants.parameters import (
-    AZIMUTH_LIMIT_DEGREES,
-    AZIMUTH_REFUSED,
-    TILT_MAX_DEGREES,
-    TILT_REFUSED,
+    EIC_CODE_LENGTH,
+    MOUNTING_REQUIRED,
+    PRODUCTION_START_REQUIRED,
     PlantParameters,
     declaration,
+    normalize_eic,
 )
 from pyracast.plants.plan_comparison import (
     PLAN_AVAILABILITIES,
@@ -84,6 +84,15 @@ class AwareDateTime(serializers.DateTimeField):
         return super().to_internal_value(value)
 
 
+@extend_schema_field({"type": "string", "maxLength": EIC_CODE_LENGTH})
+class DeclaredEicField(serializers.CharField):
+    def to_internal_value(self, data: Any) -> str:
+        try:
+            return normalize_eic(super().to_internal_value(data))
+        except DomainError as error:
+            raise serializers.ValidationError(error.messages) from error
+
+
 class PlantParametersInput(InputSerializer):
     name = PlantName()
     inverter_capacity_mw = FiniteFloat(
@@ -93,41 +102,20 @@ class PlantParametersInput(InputSerializer):
         choices=MeasurementBasis.choices, default=MeasurementBasis.NET_EXPORT
     )
     mounting_type = serializers.ChoiceField(
-        choices=MountingType.choices, default=MountingType.UNKNOWN
+        choices=MountingType.choices,
+        error_messages=dict.fromkeys(("required", "null", "invalid_choice"), MOUNTING_REQUIRED),
     )
-    surface_tilt_degrees = FiniteFloat(
-        min_value=0,
-        max_value=TILT_MAX_DEGREES,
-        allow_null=True,
-        required=False,
-        default=None,
-        error_messages=dict.fromkeys(("invalid", "min_value", "max_value"), TILT_REFUSED),
+    production_start = serializers.DateField(
+        error_messages=dict.fromkeys(("required", "null"), PRODUCTION_START_REQUIRED)
     )
-    surface_azimuth_degrees = FiniteFloat(
-        min_value=0,
-        below=AZIMUTH_LIMIT_DEGREES,
-        allow_null=True,
-        required=False,
-        default=None,
-        error_messages=dict.fromkeys(("invalid", "min_value", "below"), AZIMUTH_REFUSED),
-    )
-
-    def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:
-        angles = (
-            attrs.get("surface_tilt_degrees") is not None
-            or attrs.get("surface_azimuth_degrees") is not None
-        )
-        if angles and attrs.get("mounting_type") != "fixed":
-            raise serializers.ValidationError(
-                {"mounting_type": [gettext("Enter panel angles only for fixed mounting.")]}
-            )
-        return attrs
+    eic = DeclaredEicField(required=False, allow_blank=True)
 
     def parameters(self) -> PlantParameters:
         return PlantParameters(
             **{
                 field.name: self.validated_data[field.name]
                 for field in dataclass_fields(PlantParameters)
+                if field.name in self.validated_data
             }
         )
 
@@ -206,8 +194,8 @@ class PlantParametersOutput(serializers.Serializer[PlantSubmission | PlantConfig
     inverter_capacity_mw = serializers.FloatField(allow_null=True)
     measurement_basis = serializers.ChoiceField(choices=MeasurementBasis.choices)
     mounting_type = serializers.ChoiceField(choices=MountingType.choices)
-    surface_tilt_degrees = serializers.FloatField(allow_null=True)
-    surface_azimuth_degrees = serializers.FloatField(allow_null=True)
+    production_start = serializers.DateField()
+    eic = serializers.CharField(max_length=16, allow_blank=True)
 
 
 class ConfigurationOutput(serializers.ModelSerializer[PlantConfiguration]):
@@ -219,8 +207,8 @@ class ConfigurationOutput(serializers.ModelSerializer[PlantConfiguration]):
             "inverter_capacity_mw",
             "measurement_basis",
             "mounting_type",
-            "surface_tilt_degrees",
-            "surface_azimuth_degrees",
+            "production_start",
+            "eic",
             "created_at",
         )
         read_only_fields = fields
