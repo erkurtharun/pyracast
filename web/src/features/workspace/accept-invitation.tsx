@@ -52,10 +52,12 @@ export function AcceptInvitation({
             <section className="auth-card">
                 <h1>{t("joinWorkspace")}</h1>
                 <InvitationDetails state={preview} />
-                <p>{t("signedInAs", { email: session?.user?.email ?? "" })}</p>
                 {platform && preview.status === "ready" && (
-                    <p role="status">{t("platformAccountCannotJoin")}</p>
+                    <p className="notice error" role="status">
+                        {t("platformAccountCannotJoin")}
+                    </p>
                 )}
+                <p>{t("signedInAs", { email: session?.user?.email ?? "" })}</p>
                 {!platform && preview.status !== "unavailable" && (
                     <AsyncButton
                         permitted
@@ -80,7 +82,9 @@ export function AcceptInvitation({
                     className="text-button"
                     onClick={() => {
                         clearWorkspaceInvitation();
-                        window.location.replace(routes.workspaces());
+                        window.location.replace(
+                            platform ? "/admin/" : routes.workspaces(),
+                        );
                     }}
                 >
                     {t("dismiss")}

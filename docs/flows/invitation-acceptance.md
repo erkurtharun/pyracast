@@ -39,6 +39,8 @@ sequenceDiagram
         V-->>UI: "400 invitation_unavailable"
     else "pending invitation, actor with either platform flag"
         V-->>UI: "400 platform_account_cannot_join"
+    else "administrator invitation, workspace already has an administrator"
+        V-->>UI: "400 invitation_unavailable"
     else "inactive user or no verified address equal to invited email"
         V-->>UI: "403 invitation_email_unverified"
     else "valid"
@@ -74,9 +76,10 @@ sequenceDiagram
 | Not signed in | 401 `not_authenticated` with `WWW-Authenticate: Session` |
 | Missing or wrong CSRF token | 403 `csrf_failed` |
 | Unknown field, missing or over-long token | 400 `invalid_request` |
-| Unknown token, expired, cancelled, superseded, closed by member removal or administrator change, accepted by another account, administrator invitation while an administrator exists | 400 `invitation_unavailable` (identical for all) |
-| Pending invitation and actor has either platform flag | 400 `platform_account_cannot_join` and the invitation remains pending. The signed-in platform account's ready preview shows the refusal with "Use another account" and Cancel |
-| Actor inactive or without a verified address equal to the invited one (including a different signed-in account) | 403 `invitation_email_unverified`; "Use another account" signs out with `keepInvitation` and ends in a fresh document at `/app/invitation/` with the token; accepting and "Use another account" disable each other while pending, and an acceptance answered after a sign-out began navigates nowhere |
+| Unknown token, expired, cancelled, superseded, closed by member removal or administrator change, accepted by another account | 400 `invitation_unavailable` (identical for all) |
+| Pending invitation and actor has either platform flag (first check for a pending invitation) | 400 `platform_account_cannot_join` and the invitation remains pending. A signed-in platform account sees the refusal notice under the ready invitation details, with "Use another account" and Cancel available |
+| Actor without a platform flag, administrator invitation while an administrator exists | 400 `invitation_unavailable` |
+| Actor without a platform flag who is inactive or lacks a verified address matching the invitation (including a different signed-in account) | 403 `invitation_email_unverified`; "Use another account" signs out with `keepInvitation` and ends in a fresh document at `/app/invitation/` with the token; accepting and "Use another account" disable each other while pending, and an acceptance answered after a sign-out began navigates nowhere |
 | Tenant or invitation lock not obtained within 5 s; same-session request still running | 503 `busy` / 429 `session_busy`, `Retry-After: 1` |
 | More than 30 acceptances an hour, or 60 previews an hour | 429 `throttled` |
 | Signup with an invalid token or another email, or over the signup limit (5 per hour per IP, password and provider) | 400 non-field `invitation_unavailable`, no account created; 429 for the limit |
@@ -94,6 +97,7 @@ sequenceDiagram
 - No code path of this flow deletes invitations. A closed invitation is deleted 90 days after it closed, and by account erasure (see `member-invitation`); its token is then unknown.
 - Security log: acceptance writes `invitation_accepted` (and `workspace_admin_reassigned` for an administrator invitation). A refusal of a known invitation writes `invitation_denied` with the reason, at most once a minute per actor, invitation and reason. A platform account refused a pending invitation records `platform_account`. An unknown token writes none.
 - The token lives in a URL fragment so it is not sent to the server; the query form is not read.
+- Cancel on the signed-in card clears the stored token, then replaces the document with `/admin/` for a platform account and `/app/w/` for a customer account.
 - The preview names the inviter only while that account is an active member, and shows an accepted invitation only to the account that accepted it, so it does not reveal whether an address has an account.
 
 ## Tests

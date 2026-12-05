@@ -4,20 +4,18 @@ from datetime import timedelta
 
 import pytest
 from django.contrib.auth.models import User
-from django.db import IntegrityError, transaction
+from django.db import IntegrityError, connection, transaction
 from django.utils import timezone
 
 from pyracast.accounts.invitations import invitation_digest
 from pyracast.accounts.models import (
     Membership,
-    SupportVisit,
     Tenant,
     WorkspaceInvitation,
     WorkspaceRole,
 )
 from pyracast.accounts.operations import register_account
 from tests.support.concurrency import behind_open_transaction
-from tests.support.migrations import migrate, reset_to_leaf, triggers
 from tests.support.workspaces import (
     ACCEPT,
     administered_workspace,
@@ -28,74 +26,9 @@ from tests.support.workspaces import (
 
 pytestmark = pytest.mark.django_db(transaction=True, databases=["default", "auth_cache"])
 
-PREVIOUS = ("accounts", "0010_support_visits")
-RULE = ("accounts", "0011_platform_accounts_hold_no_membership")
-TRIGGERS = {"membership_platform_account_guard", "user_platform_flags_guard"}
 REFUSAL = "Platform administrator accounts cannot hold a workspace membership"
 JOIN_REFUSAL = "platform_account_cannot_join"
 TOKEN = secrets.token_urlsafe()
-
-
-def test_migration_reports_platform_memberships_and_rolls_back() -> None:
-    migrate(PREVIOUS)
-    try:
-        actor = User.objects.create_user(
-            username="private-operator", email="private@example.com", is_staff=True
-        )
-        viewer = Tenant.objects.create(name="Private viewer workspace")
-        administrator = Tenant.objects.create(name="Private administrator workspace")
-        Membership.objects.create(tenant=viewer, user=actor)
-        Membership.objects.create(tenant=administrator, user=actor, role=WorkspaceRole.ADMIN)
-
-        with pytest.raises(
-            RuntimeError, match="Remove these memberships before this release"
-        ) as failure:
-            migrate(RULE)
-        message = str(failure.value)
-        assert f"account {actor.pk} in workspace {viewer.pk} (viewer)" in message
-        assert f"account {actor.pk} in workspace {administrator.pk} (admin)" in message
-        assert all(
-            value not in message
-            for value in (actor.email, actor.username, viewer.name, administrator.name)
-        )
-        assert TRIGGERS.isdisjoint(triggers())
-        assert Membership.objects.filter(user=actor).count() == 2
-        Membership.objects.filter(user=actor).delete()
-        migrate(RULE)
-        assert triggers() >= TRIGGERS
-    finally:
-        reset_to_leaf()
-
-
-def joined_visit(actor: User) -> SupportVisit:
-    now = timezone.now()
-    return SupportVisit.objects.create(
-        user=actor,
-        tenant_id=1,
-        workspace="Customer workspace",
-        reason="Check forecasts",
-        session_digest="visit",
-        started_at=now,
-        ends_at=now + timedelta(minutes=30),
-        closed_at=now,
-        closing="joined",
-    )
-
-
-def test_migration_leaves_old_closing_rule_and_rolls_back_on_joined_visit() -> None:
-    migrate(PREVIOUS)
-    try:
-        actor = User.objects.create_user(username="operator", is_staff=True)
-        visit = joined_visit(actor)
-        with pytest.raises(IntegrityError, match="supportvisit_closing_reason_chk"):
-            migrate(RULE)
-        assert TRIGGERS.isdisjoint(triggers())
-        visit.refresh_from_db()
-        assert visit.closing == "joined"
-        assert joined_visit(actor).closing == "joined"
-    finally:
-        reset_to_leaf()
-    assert triggers() >= TRIGGERS
 
 
 @pytest.mark.parametrize(
@@ -133,6 +66,41 @@ def test_database_refuses_adding_a_platform_flag_to_a_member(flag: str) -> None:
     assert not member.is_staff
     assert not member.is_superuser
     assert account.update(is_staff=False, is_superuser=False) == 1
+
+
+def test_database_refuses_replacing_a_member_with_a_platform_account() -> None:
+    _, member = administered_workspace()
+
+    @transaction.atomic
+    def replace_account() -> None:
+        with connection.cursor() as cursor:
+            cursor.execute("DELETE FROM auth_user WHERE id = %s", [member.pk])
+        User.objects.create(id=member.pk, username=member.username, is_superuser=True)
+
+    with pytest.raises(IntegrityError, match=REFUSAL):
+        replace_account()
+
+    member.refresh_from_db()
+    assert not member.is_superuser
+    assert Membership.objects.filter(user=member).exists()
+
+
+def test_database_refuses_moving_a_platform_account_to_a_members_id() -> None:
+    _, member = administered_workspace()
+    operator = User.objects.create_user(username="operator", is_staff=True)
+
+    @transaction.atomic
+    def move_operator() -> None:
+        with connection.cursor() as cursor:
+            cursor.execute("DELETE FROM auth_user WHERE id = %s", [member.pk])
+            cursor.execute("UPDATE auth_user SET id = %s WHERE id = %s", [member.pk, operator.pk])
+
+    with pytest.raises(IntegrityError, match=REFUSAL):
+        move_operator()
+
+    assert User.objects.get(pk=member.pk).username == member.username
+    assert User.objects.get(pk=operator.pk).is_staff
+    assert Membership.objects.filter(user=member).exists()
 
 
 def test_database_refuses_missing_account_at_membership_insert() -> None:

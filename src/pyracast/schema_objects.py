@@ -678,7 +678,7 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
     RowTrigger(
         "user_platform_flags_guard",
         "auth_user",
-        "BEFORE UPDATE OF is_staff, is_superuser",
+        "BEFORE INSERT OR UPDATE OF id, is_staff, is_superuser",
         "guard_user_platform_flags",
         """
             BEGIN

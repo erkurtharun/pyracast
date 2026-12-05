@@ -5,7 +5,6 @@ import {
     adminUser,
     firstAccount,
     mockApi,
-    paged,
 } from "./support/workspace";
 import { allauthErrorBody, errorBody } from "./support/errors";
 
@@ -1031,18 +1030,7 @@ test("an administrator opens administration by default", async ({ page }) => {
 test("a platform administrator can return to the console from account settings", async ({
     page,
 }) => {
-    const flags = {
-        is_platform_account: true,
-        can_admin: true,
-        mfa_required: true,
-    };
-    await mockApi(page, {
-        admin: true,
-        account: { current: accountWith(flags) },
-    });
-    await page.route("**/api/tenants/", (route) =>
-        route.fulfill({ json: paged([]) }),
-    );
+    await mockApi(page, { admin: true });
     await page.route("**/admin/", (route) =>
         route.fulfill({
             contentType: "text/html",
@@ -1055,6 +1043,9 @@ test("a platform administrator can return to the console from account settings",
     ).toBeVisible();
     await expect(
         page.getByRole("combobox", { name: "Workspace", exact: true }),
+    ).toHaveCount(0);
+    await expect(
+        page.getByRole("button", { name: "Plants", exact: true }),
     ).toHaveCount(0);
     await page.getByRole("link", { name: "Pyracast console" }).click();
     await expect(

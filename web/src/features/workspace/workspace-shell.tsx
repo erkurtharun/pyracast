@@ -237,22 +237,24 @@ function MemberWorkspaceShell({
                     {user.can_admin && (
                         <a href="/admin/">{t("administration")}</a>
                     )}
-                    <button
-                        {...entry(
-                            screen === "portfolio" ||
-                                screen === "plant" ||
-                                screen === "trash",
-                        )}
-                        onClick={() =>
-                            go(
-                                tenant
-                                    ? routes.portfolio(tenant.id)
-                                    : routes.workspaces(),
-                            )
-                        }
-                    >
-                        <span aria-hidden="true">▦</span> {t("overview")}
-                    </button>
+                    {(!user.is_platform_account || tenant) && (
+                        <button
+                            {...entry(
+                                screen === "portfolio" ||
+                                    screen === "plant" ||
+                                    screen === "trash",
+                            )}
+                            onClick={() =>
+                                go(
+                                    tenant
+                                        ? routes.portfolio(tenant.id)
+                                        : routes.workspaces(),
+                                )
+                            }
+                        >
+                            <span aria-hidden="true">▦</span> {t("overview")}
+                        </button>
+                    )}
                     {tenant && canManage && (
                         <button
                             {...entry(screen === "members")}

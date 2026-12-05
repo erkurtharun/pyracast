@@ -9,7 +9,7 @@ A workspace administrator adds a plant in a three-step wizard (location, technic
 - `POST /api/tenants/{t}/sites/` -> `pyracast.plants.site_api.SitesView.post` (`SiteInput.parameters()`, `SiteInput.location()`) -> `pyracast.plants.sites.submit_site`. Actor: workspace administrator.
 - `POST /api/tenants/{t}/regions/{r}/plants/` -> `pyracast.plants.api.PlantsView.post` -> `pyracast.plants.operations.create_plant`.
 - Console: `GET|POST /admin/workspaces/{id}/plants/new/` -> `pyracast.platform_admin.plants.new_plant` (`SiteForm`, validated through `SiteInput`) -> `submit_site(..., platform=True)`, then a redirect to the plant's review page (`/admin/plants/{id}/`). Actor: platform administrator.
-- Commands: `configure_plant` without `--plant-id` calls `create_plant` for an existing region (actor `--username`; with `--plant-id` it revises, see `plant-configuration-revision`); `fixture_demo` calls `submit_region` and `create_plant`. `submit_region` has no API route. No script or Dramatiq job.
+- Commands and smoke: `configure_plant` without `--plant-id` calls `create_plant` for an existing region (actor `--username`; with `--plant-id` it revises, see `plant-configuration-revision`). `fixture_demo` calls `submit_region` and `create_plant`. `deploy/smoke.sh` calls `submit_region` with platform authorization. `submit_region` has no API route.
 - Reads: `GET sites/` and the portfolio polling are `plant-portfolio`.
 
 ## Sequence

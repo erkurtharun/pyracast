@@ -64,7 +64,7 @@ sequenceDiagram
 - Authentication: `pyracast.api.authentication.SessionAuthentication` (treats inactive users as anonymous) and `RoutePolicy` from `REST_FRAMEWORK` in `src/pyracast/settings.py`. Scope: `TenantsView.get_queryset` filters `user` to `request.user`, so tenant isolation is a database filter. There is no tenant id in the URL; `is_superuser` grants nothing extra.
 - Methods: `route_policy` lists GET for the route and HEAD follows it. A method without a policy, OPTIONS included, answers 405 `method_not_allowed` before the view runs. An authenticated POST, PUT, PATCH or DELETE without a CSRF token fails earlier with 403 `csrf_failed`.
 - Frontend gating is cosmetic and derived from the polled `role`: sidebar entries, the pending count, and `WorkspaceAccess` (`screen === "account" || canManage`), which `useCanManageWorkspace` consumers such as `ActionForm` read to hide or disable write controls. The Members and Recycle bin pages replace themselves with the overview for a viewer (`AdminOnly`). Real checks are the route policy and the per-tenant operations (`tenant_membership`).
-- A platform account's workspace list is empty. The shell hides the workspace selector using `is_platform_account` and offers "Pyracast console" when the session reports `can_admin`.
+- A platform account's workspace list is empty. The shell hides the workspace selector for platform accounts and omits their Plants entry when there is no workspace. It offers "Pyracast console" when the session reports `can_admin`. A support visit supplies its own workspace for navigation back to its plant portfolio.
 
 ## Failure paths
 

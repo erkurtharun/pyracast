@@ -2025,7 +2025,7 @@ erDiagram
 
 #### `auth_user`
 
-- `user_platform_flags_guard`: `TRIGGER BEFORE UPDATE OF is_staff, is_superuser FOR EACH ROW EXECUTE FUNCTION guard_user_platform_flags()`
+- `user_platform_flags_guard`: `TRIGGER BEFORE INSERT OR UPDATE OF id, is_staff, is_superuser FOR EACH ROW EXECUTE FUNCTION guard_user_platform_flags()`
 
 #### `auth_user_groups`
 

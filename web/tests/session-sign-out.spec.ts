@@ -2,6 +2,8 @@ import type { Route } from "@playwright/test";
 import { expect, test, type Page } from "./support/test";
 import { errorBody } from "./support/errors";
 import {
+    accountWith,
+    adminUser,
     answer,
     firstAccount,
     mockApi,
@@ -218,13 +220,9 @@ for (const platform of [false, true]) {
     test(`a ${platform ? "platform" : "customer"} account sees its available invitation actions`, async ({
         page,
     }) => {
-        const flags = { is_platform_account: platform };
         const account = await mockApi(page, {
             account: {
-                current: {
-                    ...firstAccount,
-                    user: { ...firstAccount.user, ...flags },
-                },
+                current: platform ? accountWith(adminUser) : firstAccount,
             },
         });
         await serveSession(page, account);
@@ -240,10 +238,10 @@ for (const platform of [false, true]) {
         });
         await expect(accept).toHaveCount(platform ? 0 : 1);
         await expect(
-            page.getByText(
-                "Platform administrator accounts cannot join a workspace.",
-                { exact: true },
-            ),
+            page.getByRole("status").filter({
+                hasText:
+                    /^Platform administrator accounts cannot join a workspace\.$/,
+            }),
         ).toHaveCount(platform ? 1 : 0);
         await expect(
             page.getByRole("button", {
@@ -251,9 +249,26 @@ for (const platform of [false, true]) {
                 exact: true,
             }),
         ).toBeVisible();
-        await expect(
-            page.getByRole("button", { name: "Cancel", exact: true }),
-        ).toBeVisible();
+        const cancel = page.getByRole("button", {
+            name: "Cancel",
+            exact: true,
+        });
+        await expect(cancel).toBeVisible();
+        if (platform) {
+            await page.route("**/admin/", (route) =>
+                route.fulfill({
+                    contentType: "text/html",
+                    body: "<h1>Administration</h1>",
+                }),
+            );
+            expect(await pendingInvitation(page)).toBe("invite-secret");
+            await cancel.click();
+            await expect(page).toHaveURL("/admin/");
+            await expect(
+                page.getByRole("heading", { name: "Administration" }),
+            ).toBeVisible();
+            expect(await pendingInvitation(page)).toBeNull();
+        }
     });
 }
 
