@@ -48,7 +48,6 @@ def test_transfer_preserves_one_shared_schedule_and_its_deliveries(
     original = old_client.get(url).json()
     assert new_client.get(url).json() == {
         **original,
-        "hidden_by_departure": None,
         "addresses": None,
     }
     assert original["addresses"]["recipients"] == ["original@example.com"]
@@ -95,7 +94,6 @@ def test_transfer_preserves_one_shared_schedule_and_its_deliveries(
     administrator_view = new_client.get(url).json()
     assert old_client.get(url).json() == {
         **administrator_view,
-        "hidden_by_departure": None,
         "addresses": None,
         "deliveries": [
             {**delivery, "recipients": None, "recipient_roles": None}

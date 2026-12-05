@@ -433,7 +433,7 @@ def test_a_member_who_left_and_joined_again_follows_the_default() -> None:
     chosen(schedule, alice, BCC)
     assert remove_workspace_member(system.member, system.tenant.pk, alice.pk)
     joined_again(system, alice)
-    assert "alice@example.com" in headers(sent_on(0))[2]
+    assert "alice@example.com" in headers(sent_on(0))[1]
     confirmed_save(
         system.member,
         system.tenant.pk,

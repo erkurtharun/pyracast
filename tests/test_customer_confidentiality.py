@@ -186,7 +186,6 @@ CUSTOMER_FIELDS = {
     "freshness",
     "has_usable_password",
     "health",
-    "hidden_by_departure",
     "hide_recipients",
     "historical_assumed_days",
     "historical_forecast_days",

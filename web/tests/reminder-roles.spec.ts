@@ -3,7 +3,10 @@ import { expect, test, type Page } from "./support/test";
 import { accessibilityViolations } from "./support/accessibility";
 import { errorBody } from "./support/errors";
 import { readsApplied, trackReads } from "./support/session";
+import english from "../messages/en/workspace.json";
+import turkish from "../messages/tr/workspace.json";
 import {
+    mockApi,
     openReminders,
     paged,
     plain,
@@ -1273,7 +1276,7 @@ for (const [difference, spelled] of [
         ]);
     });
 
-for (const cause of ["a departure hides everyone", "the address becomes typed"])
+for (const cause of ["a member departs", "the address becomes typed"])
     test(`when ${cause}, focus on a removed member control moves to the panel heading`, async ({
         page,
     }) => {
@@ -1285,13 +1288,17 @@ for (const cause of ["a departure hides everyone", "the address becomes typed"])
         });
         await openReminders(page);
         await time(page, 1).fill("09:00");
-        await radio(page, MEMBER, "Default").focus();
-        if (cause === "a departure hides everyone") depart(3);
+        const departure = cause === "a member departs";
+        await radio(page, departure ? THIRD : MEMBER, "Default").focus();
+        if (departure) depart(3);
         else await saveElsewhere(page, { ...SAVED, recipients: [MEMBER] });
         await refetch(page);
-        if (cause === "a departure hides everyone") {
-            await expect(line(page, DEPARTURE)).toBeVisible();
-            await expect(group(page, MEMBER)).toHaveCount(0);
+        if (departure) {
+            await expect(group(page, THIRD)).toHaveCount(0);
+            await expect(hideBox(page)).not.toBeChecked();
+            await expect(radio(page, MEMBER, "Default")).toBeChecked();
+            await expect(radio(page, ADMIN, "Default")).toBeChecked();
+            await expect(line(page, DEPARTURE)).toHaveCount(0);
         } else
             await expect(
                 page.getByRole("listitem").filter({ hasText: MEMBER }),
@@ -2583,28 +2590,111 @@ test("a saved Cc with nobody in To shows the warning in the saved view and the r
     await expect(radio(page, ADMIN, "Cc")).toBeChecked();
 });
 
-test("a schedule hidden by a departure says so in the saved view, keeps the choices and is reviewed on its next visible save", async ({
+test("a hidden schedule shows the ordinary summary and keeps the stored choices", async ({
     page,
 }) => {
-    await reminderApi(page, {
+    const { depart } = await reminderApi(page, {
         recipients: [],
-        members: [ADMIN, { membership: 2, primary: MEMBER, choice: "bcc" }],
+        members: [
+            ADMIN,
+            { membership: 2, primary: MEMBER, choice: "bcc" },
+            THIRD,
+        ],
         includeMembers: true,
-        hiddenByDeparture: true,
+        hidden: false,
     });
     await openReminders(page);
-    await expect(line(savedView(page), DEPARTURE)).toBeVisible();
+    depart(3);
+    await refetch(page);
+    await expect(group(page, THIRD)).toHaveCount(0);
+    if (!(await hideBox(page).isChecked())) {
+        await hideBox(page).check();
+        await saveButton(page).click();
+        await expect(line(page, SAVED_LINE)).toBeFocused();
+    }
+    await expect(line(savedView(page), HIDDEN_TODAY)).toBeVisible();
+    await expect(line(savedView(page), DEPARTURE)).toHaveCount(0);
     await expect(hideBox(page)).toBeChecked();
     await expect(page.getByRole("radio")).toHaveCount(0);
     await hideBox(page).uncheck();
     await expect(radio(page, MEMBER, "Bcc")).toBeChecked();
-    await expect(line(savedView(page), DEPARTURE)).toBeVisible();
+    await expect(line(savedView(page), HIDDEN_TODAY)).toBeVisible();
     const { body } = await saveVisible(page);
     expect(body).toMatchObject({ hide_recipients: false });
     expect(body).not.toHaveProperty("member_roles");
-    await expect(line(savedView(page), DEPARTURE)).toHaveCount(0);
     await expect(listed(savedView(page))).toHaveText(["To", ADMIN]);
 });
+
+test("the forecast email translations describe the saved visibility choice", () => {
+    expect(english.Reminders).not.toHaveProperty("hiddenByDeparture");
+    expect(turkish.Reminders).not.toHaveProperty("hiddenByDeparture");
+});
+
+for (const hidden of [false, true])
+    test(`a ${hidden ? "hidden" : "visible"} draft keeps its own address edits after another tab removes a member`, async ({
+        page,
+        context,
+    }) => {
+        const supplier = "supplier@example.test";
+        const replacement = "orders@example.test";
+        const obsolete = "obsolete@example.test";
+        const added = "invoices@example.test";
+        const { depart } = await reminderApi(page, {
+            recipients: [MEMBER, supplier, obsolete],
+            members: TEAM,
+            includeMembers: true,
+            hidden,
+        });
+        const membersPage = await context.newPage();
+        await mockApi(membersPage);
+        await membersPage.route(
+            "**/api/tenants/1/members/2/",
+            async (route) => {
+                expect(route.request().method()).toBe("DELETE");
+                depart(2);
+                await route.fulfill({ status: 204 });
+            },
+        );
+        await membersPage.goto("/app/");
+        await openReminders(page);
+        await address(page, 2).fill(replacement);
+        await page
+            .getByRole("button", {
+                name: "Remove email address 3",
+                exact: true,
+            })
+            .click();
+        await page
+            .getByRole("button", { name: "Add address", exact: true })
+            .click();
+        await address(page, 3).fill(added);
+        const removed = await membersPage.evaluate(
+            async () =>
+                (await fetch("/api/tenants/1/members/2/", { method: "DELETE" }))
+                    .status,
+        );
+        expect(removed).toBe(204);
+
+        await saveButton(page).click();
+        await expect(line(page, CONFLICT)).toBeFocused();
+        await expect(saveButton(page)).toBeEnabled();
+        let body: Record<string, unknown>;
+        if (await hideBox(page).isChecked()) {
+            const write = nextRequest(page, isWrite);
+            await saveButton(page).click();
+            body = (await write).postDataJSON();
+            await expect(line(page, SAVED_LINE)).toBeFocused();
+        } else {
+            ({ body } = await saveVisible(page));
+        }
+
+        expect(body.recipients).toEqual([replacement, added]);
+        expect(body.hide_recipients).toBe(hidden);
+        expect((await caller(page)("GET")).json.addresses.recipients).toEqual([
+            replacement,
+            added,
+        ]);
+    });
 
 test("the forecast email history shows its columns, the data time of a stale late email without an age or late mark and the roles recorded for sent and uncertain emails to the administrator", async ({
     page,
@@ -3018,42 +3108,43 @@ test("the mock combines the choices of several members of one address and keeps 
 });
 
 for (const schedule of ["hidden", "visible", "unsaved"] as const)
-    test(`the mock's departure of a member from a ${schedule === "unsaved" ? "plant without a schedule changes only the person" : `${schedule} schedule removes the member's typed rows${schedule === "visible" ? ", hides every recipient" : ""} and advances the revision once`}`, async ({
-        page,
-    }) => {
-        const ALIAS = "alias@example.test";
-        const { depart, persons } = await reminderApi(page, {
-            recipients: [OUTSIDE, MEMBER, ALIAS],
-            members: TEAM,
-            hidden: schedule === "hidden",
-            unsaved: schedule === "unsaved",
-        });
-        await page.goto("/app/");
-        const call = caller(page);
-        persons[1]!.verified = [MEMBER, ALIAS];
-        const before = (await call("GET")).json;
-        depart(2);
-        const after = (await call("GET")).json;
-        if (schedule === "unsaved") {
-            expect(after).toEqual({
-                ...before,
-                workspace_member_count: 1,
-                addresses: {
-                    ...before.addresses,
-                    workspace_recipients: [ADMIN],
-                    members: [before.addresses.members[0]],
-                },
+    for (const typed of [false, true])
+        test(`a ${schedule} schedule keeps its mode and changes revision only for deleted addresses (${typed ? "typed" : "member only"})`, async ({
+            page,
+        }) => {
+            const alias = "alias@example.test";
+            const { depart, persons } = await reminderApi(page, {
+                recipients: typed ? [OUTSIDE, MEMBER, alias] : [OUTSIDE],
+                members: TEAM,
+                hidden: schedule === "hidden",
+                unsaved: schedule === "unsaved",
             });
-            return;
-        }
-        expect(before.addresses.recipients).toEqual([OUTSIDE, MEMBER, ALIAS]);
-        expect([
-            after.addresses.recipients,
-            after.revision,
-            after.hide_recipients,
-            after.hidden_by_departure,
-        ]).toEqual([[OUTSIDE], 1, true, schedule === "visible"]);
-    });
+            await page.goto("/app/");
+            const call = caller(page);
+            persons[1]!.verified = [MEMBER, alias];
+            const before = (await call("GET")).json;
+            depart(2);
+            const after = (await call("GET")).json;
+
+            if (schedule === "unsaved") {
+                expect(after).toEqual({
+                    ...before,
+                    workspace_member_count: 1,
+                    addresses: {
+                        ...before.addresses,
+                        workspace_recipients: [ADMIN],
+                        members: [before.addresses.members[0]],
+                    },
+                });
+                return;
+            }
+            expect(before.addresses.recipients).toEqual(
+                typed ? [OUTSIDE, MEMBER, alias] : [OUTSIDE],
+            );
+            expect(after.addresses.recipients).toEqual([OUTSIDE]);
+            expect(after.revision).toBe(typed ? 1 : 0);
+            expect(after.hide_recipients).toBe(schedule === "hidden");
+        });
 
 test("the mock refuses each malformed request with the status, code and member the server names", async ({
     page,

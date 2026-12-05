@@ -11,7 +11,6 @@ from pyracast.notifications.models import (
     DeliveryRecipient,
     ReminderMemberRole,
     ReminderRecipient,
-    ReminderSchedule,
 )
 from tests.support.domain import NOW, System, make_system
 from tests.support.migrations import constraints, forward, migrate
@@ -19,6 +18,7 @@ from tests.support.migrations import constraints, forward, migrate
 pytestmark = pytest.mark.django_db(transaction=True)
 
 PREVIOUS = (("notifications", "0010_delivery_preparation_metadata"),)
+ROLES = (("notifications", "0011_recipient_roles"),)
 SLOT = NOW + timedelta(hours=1)
 
 
@@ -86,10 +86,18 @@ def test_existing_schedules_stay_hidden_and_their_rows_carry_no_visible_role(
     system, apps = previous
     schedule_id, delivery_id = legacy_rows(system, apps)
 
-    forward()
+    migrate(*ROLES)
 
-    schedule = ReminderSchedule.objects.get(pk=schedule_id)
-    assert (schedule.hide_recipients, schedule.hidden_by_departure) == (True, False)
+    role_apps = MigrationExecutor(connection).loader.project_state(ROLES).apps
+    assert (
+        manager(role_apps, "ReminderSchedule")
+        .filter(
+            pk=schedule_id,
+            hide_recipients=True,
+            hidden_by_departure=False,
+        )
+        .exists()
+    )
     assert "reminderschedule_hidden_by_departure_chk" in constraints(
         "notifications_reminderschedule"
     )
@@ -118,8 +126,9 @@ def test_the_migration_reverses_to_the_previous_schema_and_keeps_every_row(
 ) -> None:
     system, apps = previous
     schedule_id, delivery_id = legacy_rows(system, apps)
-    forward()
-    ReminderSchedule.objects.filter(pk=schedule_id).update(hidden_by_departure=True)
+    migrate(*ROLES)
+    role_apps = MigrationExecutor(connection).loader.project_state(ROLES).apps
+    manager(role_apps, "ReminderSchedule").filter(pk=schedule_id).update(hidden_by_departure=True)
     ReminderRecipient.objects.filter(schedule_id=schedule_id).update(role="to")
     ReminderMemberRole.objects.create(
         schedule_id=schedule_id,
