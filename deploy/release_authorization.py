@@ -271,6 +271,41 @@ def _passed_every_job(jobs: Sequence[Mapping[str, Any]], skippable: Collection[s
     )
 
 
+def _tested_tree_records(
+    artifacts: Sequence[Mapping[str, Any]], attempt: int
+) -> list[tuple[re.Match[str], Mapping[str, Any]]]:
+    return [
+        (match, artifact)
+        for artifact in artifacts
+        if (match := TESTED_TREE_ARTIFACT.fullmatch(artifact["name"]))
+        and int(match["attempt"]) == attempt
+    ]
+
+
+def _proves_another_pull_request(candidate: Mapping[str, Any], number: int) -> bool:
+    run = candidate["run"]
+    if (run["status"], run["conclusion"]) != ("completed", "success"):
+        return False
+    records = _tested_tree_records(candidate["artifacts"], int(run["run_attempt"]))
+    return len(records) == 1 and int(records[0][0]["number"]) != number
+
+
+def _run_to_judge(
+    runs: Sequence[Mapping[str, Any]], merged: object, number: int
+) -> Mapping[str, Any] | None:
+    candidates = []
+    for candidate in runs:
+        age = _merge_age(candidate["run"]["created_at"], merged)
+        if age is None or age >= timedelta(0):
+            candidates.append((candidate, age))
+    for candidate, age in sorted(
+        candidates, key=lambda entry: int(entry[0]["run"]["id"]), reverse=True
+    ):
+        if age is None or not _proves_another_pull_request(candidate, number):
+            return candidate
+    return None
+
+
 def _proof(proof: Mapping[str, Any], commit: Any, main: str) -> Proof:
     if proof["sha"] != main:
         raise UnprovenError(f"The pull request facts name {proof['sha']}, not {main}")
@@ -296,10 +331,10 @@ def _proof(proof: Mapping[str, Any], commit: Any, main: str) -> Proof:
         raise UnprovenError(
             f"Pull request #{number} is not a branch of this repository merged into main"
         )
-    tested: Mapping[str, Any] | None = proof["run"]
+    candidate = _run_to_judge(proof["runs"], pull["merged_at"], number)
     if not (
-        tested is not None
-        and _repository_ci(tested, proof)
+        candidate is not None
+        and _repository_ci(tested := candidate["run"], proof)
         and tested["event"] == "pull_request"
         and tested["head_sha"] == pull["head_sha"]
     ):
@@ -309,7 +344,7 @@ def _proof(proof: Mapping[str, Any], commit: Any, main: str) -> Proof:
         )
     identifier = int(tested["id"])
     if (tested["status"], tested["conclusion"]) != ("completed", "success") or (
-        not _passed_every_job(proof["jobs"], _skippable(proof))
+        not _passed_every_job(candidate["jobs"], _skippable(proof))
     ):
         raise UnprovenError(f"CI run {identifier} of pull request #{number} did not pass every job")
     if not _merged_within(tested["created_at"], pull["merged_at"]):
@@ -318,26 +353,17 @@ def _proof(proof: Mapping[str, Any], commit: Any, main: str) -> Proof:
             f"{identifier}"
         )
     attempt = int(tested["run_attempt"])
-    evidence = [
-        (match, artifact)
-        for artifact in proof["artifacts"]
-        if (match := TESTED_TREE_ARTIFACT.fullmatch(artifact["name"]))
-        and int(match["attempt"]) == attempt
-    ]
+    evidence = _tested_tree_records(candidate["artifacts"], attempt)
     if len(evidence) != 1:
         raise UnprovenError(
             f"CI run {identifier} recorded no single tested tree for attempt {attempt}"
         )
     ((match, artifact),) = evidence
-    recorders = [job for job in proof["jobs"] if job["name"] == TESTED_TREE_JOB]
+    recorders = [job for job in candidate["jobs"] if job["name"] == TESTED_TREE_JOB]
     tested_start = {attempt: tested.get("run_started_at")}
     if len(recorders) != 1 or not _made_by(artifact, recorders[0], attempt, tested_start):
         raise UnprovenError(
             f"The tested tree of CI run {identifier} was not recorded by its {TESTED_TREE_JOB} job"
-        )
-    if int(match["number"]) != number:
-        raise UnprovenError(
-            f"The tested tree of CI run {identifier} names pull request #{match['number']}"
         )
     if artifact["expired"] or artifact["head_sha"] != pull["head_sha"]:
         raise UnprovenError(
@@ -360,11 +386,15 @@ def _proof(proof: Mapping[str, Any], commit: Any, main: str) -> Proof:
 
 def _merged_within(created: object, merged: object) -> bool:
     # Tests that read the real clock are inherited only from a run of the same day.
+    age = _merge_age(created, merged)
+    return age is not None and timedelta(0) <= age <= timedelta(hours=PROOF_HOURS)
+
+
+def _merge_age(created: object, merged: object) -> timedelta | None:
     try:
-        age = _instant(merged) - _instant(created)
+        return _instant(merged) - _instant(created)
     except (TypeError, ValueError):
-        return False
-    return timedelta(0) <= age <= timedelta(hours=PROOF_HOURS)
+        return None
 
 
 def _made_by(
