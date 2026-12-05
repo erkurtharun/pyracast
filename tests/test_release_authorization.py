@@ -1178,6 +1178,25 @@ def test_a_newer_run_without_evidence_of_another_pull_request_prevents_proof(
 
 
 @pytest.mark.parametrize(
+    ("status", "conclusion"),
+    [
+        pytest.param("completed", "failure", id="failed"),
+        pytest.param("completed", "cancelled", id="cancelled"),
+        pytest.param("in_progress", None, id="running"),
+        pytest.param("in_progress", "success", id="running with success"),
+    ],
+)
+def test_a_newer_run_of_another_pull_request_must_complete_successfully_to_be_passed_over(
+    release_proof: bool, status: str, conclusion: str | None
+) -> None:
+    newer = pull_request_run(6002, 83, status=status, conclusion=conclusion)
+
+    assert_merged_run_does_not_prove(
+        proof_facts(runs=[newer, candidate_run()]), release_proof, NEWER_RUN_FAILED
+    )
+
+
+@pytest.mark.parametrize(
     ("created", "reason"),
     [
         ("2026-11-21T04:52:01Z", None),

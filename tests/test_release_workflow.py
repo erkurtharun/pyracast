@@ -2,6 +2,7 @@ import ast
 import json
 import re
 import tomllib
+from collections import deque
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from pathlib import Path
 from textwrap import dedent
@@ -1354,20 +1355,19 @@ def test_the_release_collects_the_proof_with_the_step_of_the_first_job_of_a_push
     proof = ci_jobs()[PROOF_JOB]
     authorize = release_jobs()["authorize"]
     collected = step(authorize, COLLECT_PROOF)
-    script = " ".join(collected["with"]["script"].split())
+    ci_collected = step(proof, COLLECT_PROOF)
+    script = " ".join(ci_collected["with"]["script"].split())
 
-    assert collected == step(proof, COLLECT_PROOF)
-    assert collected["continue-on-error"] is True
-    assert collected["env"] == {"SONAR_ENABLED": "${{ vars.SONAR_ENABLED }}"}
-    assert authorize["steps"].index(collected) < step_index(authorize, "authorize")
-    assert (
-        f"require('./{PROOF_COLLECTOR}')" in script,
-        GITHUB_CALL.findall(script),
-    ) == (True, [])
-    assert script.endswith(
+    assert script == (
+        f"const collect = require('./{PROOF_COLLECTOR}'); "
+        "const proof = await collect({ github, context }); "
         "require('fs').writeFileSync(`${process.env.RUNNER_TEMP}/merge-proof.json`, "
         "JSON.stringify(proof));"
     )
+    assert collected == ci_collected
+    assert collected["continue-on-error"] is True
+    assert collected["env"] == {"SONAR_ENABLED": "${{ vars.SONAR_ENABLED }}"}
+    assert authorize["steps"].index(collected) < step_index(authorize, "authorize")
     assert release_authorization.PROOF_FILE == "merge-proof.json"
 
 
@@ -1386,12 +1386,13 @@ def test_the_merge_proof_collector_reads_every_run_with_its_own_attempt() -> Non
         "per_page: 100, });"
     ) in script
     assert (
-        "run: { id: run.id, run_attempt: run.run_attempt, workflow_id: run.workflow_id, "
+        "proof.runs.push({ run: { "
+        "id: run.id, run_attempt: run.run_attempt, workflow_id: run.workflow_id, "
         "path: run.path, repository: run.repository.full_name, "
         "head_repository: run.head_repository?.full_name ?? null, event: run.event, "
         "head_branch: run.head_branch, head_sha: run.head_sha, status: run.status, "
         "conclusion: run.conclusion, created_at: run.created_at, "
-        "run_started_at: run.run_started_at, },"
+        "run_started_at: run.run_started_at, }, jobs, artifacts, });"
     ) in script
     assert (
         "github.paginate(github.rest.actions.listJobsForWorkflowRunAttempt, { "
@@ -1407,7 +1408,6 @@ def test_the_merge_proof_collector_reads_every_run_with_its_own_attempt() -> Non
     ) in script
     assert "runs: []" in script
     assert "for (const run of runs) {" in script
-    assert "proof.runs.push(" in script
     assert "return proof;" in script
     assert "} catch (error) { return { error: error.message }; }" in script
     assert script.count("filter(") == 1
@@ -2082,7 +2082,7 @@ ACTION_SCOPES = {
 }
 LEVELS = {"none": 0, "read": 1, "write": 2}
 GITHUB_CALL = re.compile(r"github\.rest\.(\w+\.\w+)")
-LOCAL_REQUIRE = re.compile(r"""\brequire\(\s*['"](\./[^'"]+)['"]\s*\)""")
+LOCAL_REQUIRE = re.compile(r"""\brequire\(\s*['"](\.{1,2}/[^'"]+)['"]\s*\)""")
 
 
 def needed_scopes(candidate: dict[str, Any]) -> list[tuple[str, tuple[str, str]]]:
@@ -2092,14 +2092,19 @@ def needed_scopes(candidate: dict[str, Any]) -> list[tuple[str, tuple[str, str]]
     if uses.startswith("actions/download-artifact@") and "github-token" in options:
         needed.append((uses, ("actions", "read")))
     if uses.startswith("actions/github-script@"):
-        script = str(options["script"])
-        sources = [script]
-        sources.extend(
-            (ROOT / path).read_text(encoding="utf-8") for path in LOCAL_REQUIRE.findall(script)
-        )
-        needed.extend(
-            (call, API_SCOPES[call]) for source in sources for call in GITHUB_CALL.findall(source)
-        )
+        root = ROOT.resolve()
+        pending = deque([(root, str(options["script"]))])
+        seen: set[Path] = set()
+        while pending:
+            directory, source = pending.popleft()
+            needed.extend((call, API_SCOPES[call]) for call in GITHUB_CALL.findall(source))
+            for required in LOCAL_REQUIRE.findall(source):
+                path = (directory / required).resolve()
+                if not path.is_relative_to(root):
+                    raise ValueError(f"Required script is outside the repository: {path}")
+                if path not in seen:
+                    seen.add(path)
+                    pending.append((path.parent, path.read_text(encoding="utf-8")))
     return needed
 
 
@@ -2152,6 +2157,41 @@ def test_a_workflow_step_cannot_load_a_missing_script() -> None:
     }
 
     with pytest.raises(FileNotFoundError, match=r"missing\.cjs"):
+        needed_scopes(candidate)
+
+
+def test_a_workflow_step_accounts_for_calls_in_nested_scripts_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(f"{__name__}.ROOT", tmp_path)
+    scripts = tmp_path / "scripts"
+    scripts.mkdir()
+    (scripts / "collector.cjs").write_text(
+        "require('./helper.cjs'); require('././helper.cjs');", encoding="utf-8"
+    )
+    (scripts / "helper.cjs").write_text("github.rest.actions.getWorkflow()", encoding="utf-8")
+    candidate = {
+        "uses": "actions/github-script@pinned",
+        "with": {"script": "require('./scripts/collector.cjs')"},
+    }
+
+    assert needed_scopes(candidate) == [("actions.getWorkflow", ("actions", "read"))]
+
+
+def test_a_workflow_step_cannot_load_a_script_outside_the_repository(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "repository"
+    root.mkdir()
+    monkeypatch.setattr(f"{__name__}.ROOT", root)
+    outside = tmp_path / "outside.cjs"
+    outside.write_text("", encoding="utf-8")
+    candidate = {
+        "uses": "actions/github-script@pinned",
+        "with": {"script": "require('./../outside.cjs')"},
+    }
+
+    with pytest.raises(ValueError, match=re.escape(str(outside))):
         needed_scopes(candidate)
 
 
