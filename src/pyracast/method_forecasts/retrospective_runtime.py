@@ -87,7 +87,7 @@ def compute_retrospective(
     assumed = configuration is None
     if assumed:
         configuration = configurations.order_by("revision").first()
-    reason = refusal(configuration, capacity)
+    reason = refusal(configuration, capacity, facts, plant.region)
     if reason is not None:
         return RetrospectiveResult([], None, reason)
     configuration = cast(PlantConfiguration, configuration)

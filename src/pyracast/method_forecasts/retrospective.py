@@ -31,6 +31,7 @@ from pyracast.regions.models import RegionStatus
 from pyracast.update_clock import MORNING_UTC, morning_clock
 
 from .gate import DAY
+from .inputs import recorded_in_cell
 from .models import (
     MethodSlotJob,
     RequestStatus,
@@ -85,7 +86,9 @@ def _period(
     if configuration is None or configuration.mounting_type != MountingType.TRACKING:
         return None
     region = plant.region
-    if update_start(region) is None:
+    if update_start(region) is None or not recorded_in_cell(
+        facts, region.latitude, region.longitude
+    ):
         return None
 
     zone = ZoneInfo(region.timezone)

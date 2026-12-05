@@ -613,6 +613,7 @@ def test_a_moved_plant_issues_only_with_an_altitude_recorded_in_its_cell(
     type(system.binding).objects.filter(pk=system.binding.pk).update(
         latitude=latitude, longitude=longitude
     )
+    assert plant.current_configuration_id is not None
     PlantConfiguration.objects.filter(pk=plant.current_configuration_id).update(
         latitude=latitude, longitude=longitude
     )

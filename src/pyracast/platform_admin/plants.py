@@ -290,14 +290,15 @@ def new_plant(request: HttpRequest, tenant_id: int, *, site: PlatformAdminSite) 
     form = SiteForm(form_data(request))
 
     def create() -> HttpResponse:
-        region = submit_site(
-            cast(User, request.user),
-            tenant.pk,
-            form.site.parameters(),
-            form.site.capacity_values(),
-            platform=True,
-            **form.site.location(),
-        )
+        with transaction.atomic():
+            region = submit_site(
+                User.objects.select_for_update(no_key=True).get(pk=cast(User, request.user).pk),
+                tenant.pk,
+                form.site.parameters(),
+                form.site.capacity_values(),
+                platform=True,
+                **form.site.location(),
+            )
         messages.success(
             request,
             _("Plant %(name)s created.") % {"name": region.name},

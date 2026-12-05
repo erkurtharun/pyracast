@@ -23,6 +23,8 @@ from pyracast.plants.parameters import declaration
 from pyracast.regions.models import Region, RegionStatus
 from pyracast.update_clock import qualified_zone
 
+from .inputs import recorded_in_cell
+
 ALTITUDE_REQUIRED = _("Enter the altitude in metres.")
 FORECAST_DETAILS_CHANGED = _(
     "This plant changed after you opened this page. Reload it to see the current details."
@@ -72,10 +74,11 @@ def _latest_facts(plant: Plant) -> PlantMethodFacts | None:
 
 def proposed_facts(plant: Plant, today: date) -> ProposedFacts:
     last = _latest_facts(plant)
-    latitude, longitude = _cell(plant.region.latitude, plant.region.longitude)
+    region = plant.region
     altitude: float | None
-    if last is not None and _cell(last.latitude, last.longitude) == (latitude, longitude):
+    if last is not None and recorded_in_cell(last, region.latitude, region.longitude):
         return ProposedFacts(last.revision, last.altitude_m, last.history_from, True)
+    latitude, longitude = _cell(region.latitude, region.longitude)
     altitude = (
         HostedRun.objects.filter(latitude=latitude, longitude=longitude)
         .order_by("fetched_at", "pk")
