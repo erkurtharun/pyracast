@@ -2236,7 +2236,7 @@
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/CapacityConflictOutput"
+                                    "$ref": "#/components/schemas/PlantConflict"
                                 }
                             }
                         },
@@ -5874,24 +5874,6 @@
             },
             "BlankEnum": {
                 "enum": [""]
-            },
-            "CapacityConflictOutput": {
-                "type": "object",
-                "properties": {
-                    "code": {
-                        "$ref": "#/components/schemas/ErrorCode"
-                    },
-                    "message": {
-                        "type": "string"
-                    },
-                    "current": {
-                        "$ref": "#/components/schemas/PlantOutput"
-                    },
-                    "entry": {
-                        "type": "integer"
-                    }
-                },
-                "required": ["code", "current", "entry", "message"]
             },
             "CapacityOperationInput": {
                 "type": "object",

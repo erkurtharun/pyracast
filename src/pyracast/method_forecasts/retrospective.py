@@ -89,7 +89,9 @@ def _period(
         return None
 
     zone = ZoneInfo(region.timezone)
-    first = max(SINGLE_RUNS_FROM.date() + 2 * DAY, history_start(facts, capacity) + 60 * DAY)
+    first = max(
+        SINGLE_RUNS_FROM.date() + 2 * DAY, history_start(facts.history_from, capacity) + 60 * DAY
+    )
     first_job = (
         MethodSlotJob.objects.filter(plant=plant)
         .order_by("slot_at")

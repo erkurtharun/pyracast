@@ -8,7 +8,8 @@ declaration requires both values and defaults the start to today in the plant's 
 - Workspace reads include capacity in GET /api/tenants/{tenant}/sites/ and GET
   /api/tenants/{tenant}/regions/{region}/plants/. Site and plant creation declare the first row.
 - POST /api/tenants/{tenant}/regions/{region}/plants/{plant}/capacity/ calls
-  `pyracast.plants.capacity.save_capacity`. Every `add`, `correct` or `delete` sends the seen
+  `pyracast.method_forecasts.capacity_save.save_capacity`, which composes the list change with the
+  calibration and outage-scan follow-ups. Every `add`, `correct` or `delete` sends the seen
   `revision`. Correct and delete identify an `entry`. Add and correct send `first_day` and
   both capacities.
 - The console's plant review at /admin/plants/{region}/ shows the list. Add plant at
@@ -81,7 +82,7 @@ sequenceDiagram
 | Invalid input, unknown revision or entry, nonpositive or nonfinite capacity | `400 invalid_request` |
 | Duplicate day, equal neighboring values, or no row in force today after the change | `400 invalid_request`. A duplicate day identifies the existing entry. |
 | Suspended plant | `400 plant_edit_blocked` |
-| Another save changed or deleted the targeted row | `409 capacity_entry_changed` with the entry and current plant, unless the requested result already holds |
+| Another save changed or deleted the targeted row | `409 capacity_entry_changed` with the current plant as `current` (the shared plant conflict shape), unless the requested result already holds |
 | Database lock timeout, deadlock or canceled query | `503 busy`, `503 database_conflict` or `503 request_timeout`, respectively |
 | Console capacity form invalid, capacity fields submitted after approval, or details form stale | HTTP 400 form page. The latter two use form error codes `invalid_request` and `conflict`, respectively. |
 | Capacity changed since the console approval page opened | HTTP 400 review page with the `conflict` refusal message. |

@@ -290,10 +290,6 @@ class PlantConflict(serializers.Serializer[dict[str, Any]]):
     current = PlantOutput()
 
 
-class CapacityConflictOutput(PlantConflict):
-    entry = serializers.IntegerField()
-
-
 class ObservationRow(InputSerializer):
     starts_at = AwareDateTime()
     ends_at = AwareDateTime()

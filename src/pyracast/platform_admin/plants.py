@@ -22,6 +22,7 @@ from rest_framework import serializers
 from pyracast.accounts.authorization import require_platform_admin
 from pyracast.accounts.models import Tenant
 from pyracast.errors import ConflictError, DomainError, ErrorCode
+from pyracast.method_forecasts.capacity_save import save_capacity
 from pyracast.plants.capacity import (
     CAPACITY_FIELDS,
     POSITIVE_CAPACITY,
@@ -31,7 +32,6 @@ from pyracast.plants.capacity import (
     local_day,
     plant_capacity,
     row_state,
-    save_capacity,
     with_latest_capacity,
 )
 from pyracast.plants.models import (

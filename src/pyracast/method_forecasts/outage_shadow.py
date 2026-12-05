@@ -228,7 +228,7 @@ def _evaluate_issue(row: ScopedMethodIssue, now: datetime) -> Trial:
         _, target_end = local_day_bounds(row.target_date, zone)
         if target_end > now:
             return replace(report, status="target_not_complete")
-        first, _ = local_day_bounds(history_start(row.facts, row.capacity), zone)
+        first, _ = local_day_bounds(history_start(row.facts.history_from, row.capacity), zone)
         support = pending_intervals_as_of(
             row.plant_id,
             known_by=row.reference_at - timedelta(microseconds=1),

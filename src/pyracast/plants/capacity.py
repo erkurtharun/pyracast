@@ -1,5 +1,5 @@
 from collections.abc import Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from datetime import date, datetime
 from itertools import pairwise
 from math import isfinite
@@ -8,21 +8,17 @@ from zoneinfo import ZoneInfo
 
 from django.contrib.auth.models import User
 from django.contrib.postgres.expressions import ArraySubquery
-from django.db import transaction
-from django.db.models import F, Max, OuterRef, QuerySet, Subquery
+from django.db.models import F, OuterRef, QuerySet, Subquery
 from django.db.models.functions import JSONObject
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 
-from pyracast.accounts.authorization import authorize_workspace_admin
 from pyracast.errors import ConflictError, DomainError, ErrorCode
 from pyracast.plants.models import (
     CapacityOrigin,
     Plant,
     PlantCapacity,
     PlantCapacityRow,
-    PlantEventAction,
-    PlantMethodFacts,
 )
 from pyracast.regions.models import Region
 
@@ -88,8 +84,8 @@ class CapacityRowJSON(RowDetails):
 
 
 class CapacityConflictError(ConflictError):
-    def __init__(self, plant: Plant, entry: int) -> None:
-        super().__init__(ErrorCode.CAPACITY_ENTRY_CHANGED, details={"entry": entry})
+    def __init__(self, plant: Plant) -> None:
+        super().__init__(ErrorCode.CAPACITY_ENTRY_CHANGED)
         self.current = plant
 
 
@@ -97,8 +93,8 @@ def in_force[T: Dated](rows: Sequence[T], day: date) -> T | None:
     return next((row for row in reversed(rows) if row.first_day <= day), None)
 
 
-def history_start(facts: PlantMethodFacts, capacity: PlantCapacity) -> date:
-    return max(facts.history_from, capacity_rows(capacity)[0].first_day)
+def history_start(history_from: date, capacity: PlantCapacity) -> date:
+    return max(history_from, capacity_rows(capacity)[0].first_day)
 
 
 def first_difference(before: Sequence[Row], after: Sequence[Row]) -> date | None:
@@ -161,7 +157,7 @@ def apply(
         if current == (None if isinstance(operation, Delete) else operation.row):
             return None
         if current != original:
-            raise CapacityConflictError(plant, entry)
+            raise CapacityConflictError(plant)
         result = [row for row in latest if row.entry != entry]
         if isinstance(operation, Delete):
             if in_force(result, today) is None:
@@ -297,75 +293,3 @@ def declare_capacity(
         recorded_at=now,
         origin=CapacityOrigin.PLATFORM if platform else CapacityOrigin.WORKSPACE,
     )
-
-
-def save_capacity(
-    actor: User,
-    tenant_id: int,
-    region_id: int,
-    plant_id: int,
-    revision: int,
-    operation: Operation,
-    *,
-    platform: bool = False,
-) -> Plant:
-    from pyracast.plants.calibration_runs import SupersedeReason, supersede_open_runs
-    from pyracast.plants.events import record_plant_event
-    from pyracast.plants.operations import EDIT_BLOCK_MESSAGES, _locked_plant, plant_edit_block
-
-    with transaction.atomic():
-        authorize_workspace_admin(actor, tenant_id, platform=platform)
-        region = Region.objects.active().select_for_update().get(pk=region_id, tenant_id=tenant_id)
-        plant = _locked_plant(pk=plant_id, region=region)
-        plant.region = region
-        if block := plant_edit_block(region):
-            raise DomainError(ErrorCode.PLANT_EDIT_BLOCKED, EDIT_BLOCK_MESSAGES[block])
-        latest = PlantCapacity.objects.filter(plant=plant).latest("revision")
-        before = capacity_rows(latest)
-        if platform and (
-            not isinstance(operation, Correct)
-            or plant.current_configuration_id is not None
-            or operation.row.entry != before[0].entry
-        ):
-            raise DomainError(ErrorCode.INVALID_REQUEST)
-        if revision == latest.revision:
-            base = before
-        else:
-            original = PlantCapacity.objects.filter(plant=plant, revision=revision).first()
-            if original is None:
-                raise DomainError(ErrorCode.INVALID_REQUEST, field="revision")
-            base = capacity_rows(original)
-        if isinstance(operation, Add):
-            highest = PlantCapacityRow.objects.filter(capacity__plant=plant).aggregate(
-                last=Max("entry")
-            )["last"]
-            operation = Add(replace(operation.row, entry=highest + 1))
-        now = timezone.now()
-        today = local_day(now, region.timezone)
-        after = apply(operation, base, before, today=today, plant=plant)
-        if after is not None:
-            stored = record_capacity(
-                plant,
-                after,
-                actor=actor,
-                revision=latest.revision + 1,
-                recorded_at=now,
-                origin=CapacityOrigin.PLATFORM if platform else CapacityOrigin.WORKSPACE,
-            )
-            record_plant_event(
-                PlantEventAction.CAPACITY_CHANGED,
-                plant_id=plant.pk,
-                actor=actor,
-                details={
-                    "revision": stored.revision,
-                    "operation": type(operation).__name__.lower(),
-                    "before": [details(row) for row in before],
-                    "after": [details(row) for row in after],
-                },
-            )
-            supersede_open_runs([plant.pk], SupersedeReason.CAPACITY_CHANGED, now)
-            if (changed := first_difference(before, after)) is not None and changed <= today:
-                from pyracast.method_forecasts.outage_runtime import recheck_capacity_history
-
-                recheck_capacity_history(plant, changed, now)
-        return plant

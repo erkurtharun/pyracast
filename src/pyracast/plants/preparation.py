@@ -152,7 +152,7 @@ def prepare_calibration(plant_id: int, now: datetime | None = None) -> Calibrati
             configuration, start, end, moment, observation_id_cutoff=watermark
         )
         days = _matched_days(configuration, rows, moment, capacity)
-        if not days or (days[-1] - days[0]).days < 6:
+        if not days:
             return None
         inputs = pin_inputs(configuration, days[0], days[-1], moment, watermark)
         comparison = current_activation(plant, configuration)

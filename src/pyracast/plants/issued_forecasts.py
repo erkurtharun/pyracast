@@ -43,6 +43,10 @@ ISSUE_STALE_AFTER = timedelta(days=1, minutes=15)
 class Issued:
     issue: MethodIssue
 
+    @property
+    def capacity(self) -> Row | None:
+        return capacity_for_issue(self.issue)
+
 
 class _IssueSummary(TypedDict):
     daylight: object

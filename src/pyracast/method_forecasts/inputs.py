@@ -109,7 +109,7 @@ def held_weather(point: Point, mode: Mode) -> QuerySet[HostedRun]:
 def _weather(
     site: WeatherSite, as_of: datetime, weather_ids: list[int] | None
 ) -> Iterable[StoredWeather]:
-    first = history_start(site.facts, site.capacity)
+    first = history_start(site.facts.history_from, site.capacity)
     start, _ = local_day_bounds(first, site.plant.timezone)
     days = horizons(site.slot, site.plant.timezone)
     oldest = min(
@@ -146,7 +146,7 @@ def prepare(
     meter_known_by: datetime | None = None,
 ) -> Prepared:
     plant, slot = site.plant, site.slot
-    first = history_start(site.facts, site.capacity)
+    first = history_start(site.facts.history_from, site.capacity)
     start, _ = local_day_bounds(first, plant.timezone)
     meter_start, meter_end = local_day_bounds(slot_day(slot, plant.timezone), plant.timezone)
     rows, dropped = select_plant_meter(

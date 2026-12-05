@@ -289,8 +289,8 @@ def test_a_stale_same_row_edit_conflicts_after_administrator_transfer(
         content_type="application/json",
     )
     assert stale.status_code == 409, stale.content
+    assert stale.json().keys() == {"code", "message", "current"}
     assert stale.json()["code"] == "capacity_entry_changed"
-    assert stale.json()["entry"] == 2
     assert stale.json()["current"] == first.json()
     assert PlantEvent.objects.filter(plant=site.plant, action="capacity_changed").count() == 1
 
