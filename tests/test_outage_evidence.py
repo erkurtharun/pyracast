@@ -52,7 +52,7 @@ def _prepared_outage(system: System, day: date) -> dict[str, Any]:
     return scenario
 
 
-def test_outage_keeps_zero_power_after_rename_and_tilt_edit(
+def test_outage_keeps_zero_power_after_rename_and_eic_edit(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     system, plant = make_plant(monkeypatch)
@@ -68,6 +68,7 @@ def test_outage_keeps_zero_power_after_rename_and_tilt_edit(
             production_start=declared_start(plant),
             name="Renamed",
             mounting_type="fixed",
+            eic="40X0000000000002",
         ),
     )
     assert edited.current_configuration_id != declared
