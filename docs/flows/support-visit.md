@@ -1,0 +1,76 @@
+# Open a read-only support visit
+
+The platform administrator can look at one workspace for 30 minutes. The operator's console records
+the reason, the data accessed and how the visit ended.
+
+## Entry points
+
+- The workspace console opens a visit with `POST /admin/workspaces/<id>/open/`.
+- `GET /api/session/` projects the current visit and `POST /api/session/support/end/` leaves it.
+- The console's Support visits record can be filtered by workspace.
+
+## Sequence
+
+```mermaid
+sequenceDiagram
+    actor A as Platform administrator
+    participant C as Console
+    participant D as PostgreSQL
+    participant W as Workspace API
+    A->>C: Submit reason and current authenticator proof
+    C->>D: Lock account, close any previous visit and record entry
+    C-->>A: 303 to the workspace
+    A->>W: Read with session tag and visit ID
+    W->>D: Check access and record first successful read
+    W-->>A: Portfolio, Forecast or Comparison
+    A->>W: Leave
+    W->>D: Close the matching visit once
+    W-->>A: 204
+```
+
+## Data
+
+- `accounts_supportvisit` stores the administrator, workspace ID and name, reason, session tag
+  digest, start, deadline and closing. `accounts_supportread` records the first successful GET
+  for each screen and site. The portfolio read includes current plant settings.
+- PostgreSQL permits one open visit per account and one closing per visit. Both records are retained
+  for at least 365 days. Workspace and site IDs survive deletion of those objects.
+- Security lines `support_entered`, `support_read` and `support_closed` carry IDs. A closing triggered
+  by a request carries its client address. Entry alerts the operator after the transaction commits.
+- Comparison includes modeled costs and savings when the plan supports them. Its JSON answer
+  omits the submitted plan version label.
+
+## Authorization
+
+Entry requires the console's one-hour authenticator proof before it looks up a workspace. When
+the five-minute confirmation is due, the workspace form checks and saves the code under the account's
+locks. The visit opens in its own transaction. Reopening the same visit returns to its original deadline.
+An active membership uses its own role. A visit requires both headers, the original session,
+current platform authority and a matching workspace. Every route starts closed to a visit.
+
+## Failure paths
+
+- Entry without the console proof answers 403 with the confirmation page and returns to the
+  console workspace after confirmation. Invalid entry fields answer 400 on the workspace page.
+- Closed routes answer `permission_denied`. Expired or mismatched visits answer `support_ended`.
+  Before returning a read, the API locks the account and visit and checks the live authority.
+- A GET whose read record cannot be saved answers 500. Refused requests and HEAD write no read row.
+- Leave is idempotent. Replacement, sign-out, loss of authority, joining the workspace and expiry
+  end access. An expired visit records its deadline as the closing time.
+
+## Rules and invariants
+
+Opening and reading send no customer messages and create no membership. The visit document clears
+its figures before Leave, at the deadline, on a session read without its visit and before browser
+history restores it. An ended visit stays ended in that document, also when a later session read
+names it again. From the end on, the document sends no workspace request, a pending next page or
+retry included; such a request settles as a `support_ended` answer. It keeps no workspace data in
+device storage.
+
+## Tests
+
+`tests/test_support_entry.py`, `tests/test_support_access.py`, `tests/test_support_refusals.py`,
+`tests/test_support_figures.py`, `tests/test_support_records.py` and the support cases in
+`tests/test_route_policy.py` cover entry, access, audit, figures and PostgreSQL constraints.
+`web/tests/support-visit.spec.ts`, `web/production-tests/saved-pages.spec.ts` and
+`web/integration/support-visit.spec.ts` cover the app, device and console workflow.

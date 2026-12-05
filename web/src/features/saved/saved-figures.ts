@@ -13,6 +13,7 @@ import {
     useSessionState,
     type Session,
 } from "@/lib/session-client";
+import { useWorkspaceCapabilities } from "@/ui/workspace-access";
 
 type ShownPlant = {
     tenant: number;
@@ -53,15 +54,17 @@ export function subscribeOpened(listener: () => void) {
 }
 
 export function useShownPlant(shown: ShownPlant) {
+    const { keep } = useWorkspaceCapabilities();
     const { tenant, site, plant: id, name, workspace: named } = shown;
     useEffect(() => {
+        if (!keep) return;
         const current = { tenant, site, plant: id, name, workspace: named };
         plant = current;
         for (const listener of opened) listener();
         return () => {
             if (plant === current) plant = undefined;
         };
-    }, [tenant, site, id, name, named]);
+    }, [keep, tenant, site, id, name, named]);
 }
 
 export function useShownWorkspace(tenant: number | undefined) {

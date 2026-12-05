@@ -1,5 +1,8 @@
 # Install and run the app: manifest, worker and releases
 
+The worker receives no figures or workspace records from a [support visit](support-visit.md).
+The visit document hides its figures on `pagehide`, before any restored document can display them.
+
 A person installs Pyracast from any page of the web application, or uses it in a browser tab. Every page advertises
 the same application, whose identity, start address and scope are `/app/`. Inside that scope a service worker passes
 every page load on to the server and answers only a load the server did not answer, with a notice or a page of figures

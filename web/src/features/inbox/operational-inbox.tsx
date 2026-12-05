@@ -21,6 +21,7 @@ import {
 import { usePageTitle } from "@/ui/page-title";
 import { Notice, ReadFailed, RefreshFailed } from "@/ui/ui";
 import { StatusTag, useLabel } from "@/ui/vocabulary";
+import { useCanManageWorkspace } from "@/ui/workspace-access";
 
 type ChangeRequest = components["schemas"]["ChangeRequestOutput"];
 type IncidentKind = components["schemas"]["IncidentKindEnum"];
@@ -79,7 +80,7 @@ export function OperationalInbox({
     }>({ revision: 0, outcome: null, reuse: false });
     const feedback = useRef<HTMLDivElement>(null);
     const [page, setPage] = useState(1);
-    const admin = tenant.role === "admin";
+    const admin = useCanManageWorkspace();
     const effectiveScope = admin ? scope : "mine";
     const changed = (outcome: Decision | null = null) => {
         const reset =

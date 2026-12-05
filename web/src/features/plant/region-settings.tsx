@@ -8,6 +8,7 @@ import type { components } from "@/lib/schema";
 import { ActionForm, AsyncButton, Field, formText } from "@/ui/form";
 import { Resource } from "@/ui/resource";
 import { StatusTag } from "@/ui/vocabulary";
+import { useWorkspaceCapabilities } from "@/ui/workspace-access";
 import { CoordinateField } from "@/features/portfolio/coordinate-field";
 import { coordinateValue } from "@/features/portfolio/site-location";
 import { TimezoneField } from "@/features/portfolio/timezone-field";
@@ -25,6 +26,7 @@ export function RegionSettings({
 }) {
     const t = useTranslations("RegionSettings");
     const format = useFormat();
+    const { manage, propose } = useWorkspaceCapabilities();
     return (
         <section className="panel">
             <h2>{t("plantLocation")}</h2>
@@ -35,14 +37,16 @@ export function RegionSettings({
                     timezone: region.timezone,
                 })}
             </p>
-            <details>
-                <summary>{t("requestLocationChange")}</summary>
-                <LocationRequests
-                    region={region}
-                    scope={scope}
-                    forecastsStopped={forecastsStopped}
-                />
-            </details>
+            {(manage || propose) && (
+                <details>
+                    <summary>{t("requestLocationChange")}</summary>
+                    <LocationRequests
+                        region={region}
+                        scope={scope}
+                        forecastsStopped={forecastsStopped}
+                    />
+                </details>
+            )}
         </section>
     );
 }

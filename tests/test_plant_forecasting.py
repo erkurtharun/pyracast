@@ -2,9 +2,10 @@ from datetime import date, timedelta
 from typing import Any, cast
 
 import pytest
-from django.contrib.auth.models import User
 from django.core.exceptions import PermissionDenied, ValidationError
 
+from pyracast.accounts.authorization import Member
+from pyracast.accounts.models import Membership
 from pyracast.forecasts.faults import CalculationOutOfRangeError, DamagedStoredDataError
 from pyracast.plants import forecasting
 from pyracast.plants.activation import activate_calibration
@@ -55,8 +56,9 @@ def test_native_clipping_zero_missingness_and_immutable_issuance(
 
 def test_absent_configuration_and_source_are_explicit(monkeypatch: pytest.MonkeyPatch) -> None:
     system, plant = make_plant(monkeypatch)
+    access = Member(Membership.objects.get(user=system.member, tenant=system.tenant))
     result = plant_outlook(
-        system.member,
+        access,
         system.tenant.pk,
         system.region.pk,
         plant.pk,
@@ -68,7 +70,7 @@ def test_absent_configuration_and_source_are_explicit(monkeypatch: pytest.Monkey
     assert result["result"] is None
     PlantConfiguration.objects.update(created_at=NOW)
     result = plant_outlook(
-        system.member,
+        access,
         system.tenant.pk,
         system.region.pk,
         plant.pk,
@@ -94,18 +96,19 @@ def test_forecast_input_bounds(monkeypatch: pytest.MonkeyPatch, arguments: dict[
     system, plant = make_plant(monkeypatch)
     values: dict[str, Any] = {"target_date": DAY, "resolution_minutes": 60}
     values.update(arguments)
+    membership = Membership.objects.get(user=system.member, tenant=system.tenant)
     with pytest.raises(ValidationError):
         plant_outlook(
-            system.member,
+            Member(membership),
             system.tenant.pk,
             system.region.pk,
             plant.pk,
             **values,
         )
-    stranger = User.objects.create(username="stranger")
+    membership.delete()
     with pytest.raises(PermissionDenied):
         plant_outlook(
-            stranger,
+            Member(membership),
             system.tenant.pk,
             system.region.pk,
             plant.pk,
@@ -212,7 +215,7 @@ def test_corrupt_source_metadata_and_changed_timezone(monkeypatch: pytest.Monkey
     system.region.timezone = "UTC"
     system.region.save()
     replay = plant_outlook(
-        system.member,
+        Member(Membership.objects.get(user=system.member, tenant=system.tenant)),
         system.tenant.pk,
         system.region.pk,
         plant.pk,

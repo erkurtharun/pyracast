@@ -6,6 +6,7 @@ import {
     mutationEpoch,
     send,
     setCsrfToken,
+    setSupportVisit,
     type LaneRequest,
     type Tag,
 } from "./api/lane";
@@ -18,6 +19,7 @@ import type { CopyState } from "./saved/store";
 
 export type Session = components["schemas"]["SessionOutput"];
 export type SessionUser = components["schemas"]["SessionUserOutput"];
+export type SupportVisit = NonNullable<Session["support"]>;
 export type SignOutState =
     | { status: "idle" }
     | { status: "pending"; keepInvitation: boolean }
@@ -25,6 +27,9 @@ export type SignOutState =
 type Retirement = "signedOutHere" | "otherOwner";
 type SessionState = {
     session?: Session;
+    supportVisit?: SupportVisit;
+    // Final for the document: a visit it once showed as ended never shows again.
+    supportEnded: boolean;
     ended: boolean;
     changed: boolean;
     retired?: Retirement;
@@ -60,6 +65,7 @@ export type SavedStore = typeof import("./saved/store");
 type Handoff = "handed" | "superseded" | "unhanded";
 
 let state: SessionState = {
+    supportEnded: false,
     ended: false,
     changed: false,
     signOut: { status: "idle" },
@@ -106,6 +112,11 @@ function notify() {
 
 export function useSessionState() {
     return useSyncExternalStore(subscribeSession, sessionState, sessionState);
+}
+
+export function endSupportVisit() {
+    state = { ...state, supportEnded: true };
+    notify();
 }
 
 export function useSessionUnconfirmed() {
@@ -592,15 +603,32 @@ async function adoptHandedOver(
     return "handed";
 }
 
+function showsWorkspace(visit: SupportVisit, pathname: string) {
+    const workspace = `/app/w/${visit.tenant_id}`;
+    return pathname === workspace || pathname.startsWith(`${workspace}/`);
+}
+
 function applySession(session: Session, sentAt?: number) {
     const owner = sessionOwner(session) ?? null;
     if (documentOwner === undefined) {
         documentOwner = owner;
         const ended = previousEnd(owner);
+        const visit = session.support;
+        const supportVisit =
+            visit && showsWorkspace(visit, window.location.pathname)
+                ? visit
+                : undefined;
+        setSupportVisit(
+            supportVisit && {
+                id: supportVisit.visit_id,
+                ended: () => state.supportEnded,
+            },
+        );
         if (ended?.clearInvitation) clearTabInvitation();
         state = {
             ...state,
             session,
+            supportVisit,
             ended: ended?.notice === "ended",
             changed: ended?.notice === "changed",
         };
@@ -608,6 +636,10 @@ function applySession(session: Session, sentAt?: number) {
         state = {
             ...state,
             session,
+            supportEnded:
+                state.supportEnded ||
+                (state.supportVisit !== undefined &&
+                    session.support?.visit_id !== state.supportVisit.visit_id),
             retired:
                 state.retired ??
                 (owner === documentOwner ? undefined : "otherOwner"),

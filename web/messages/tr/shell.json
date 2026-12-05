@@ -28,6 +28,7 @@
         "unconfirmedRepeatable": "Kaydedilip kaydedilmediği bilinmiyor. Girdiğiniz bilgiler duruyor; yeniden gönderebilirsiniz.",
         "sessionChanged": "Başka bir sekmede giriş veya çıkış yaptınız.",
         "notSentSigningOut": "Çıkış yapıldığı için gönderilmedi.",
+        "supportEnded": "Destek ziyareti sona erdi.",
         "unexpected": "Bir sorun oluştu. Tekrar deneyin."
     }
 }

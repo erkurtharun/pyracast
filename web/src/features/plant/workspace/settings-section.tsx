@@ -17,7 +17,10 @@ import { CsvDownload } from "@/ui/csv-download";
 import { ActionForm } from "@/ui/form";
 import { Notice } from "@/ui/ui";
 import { useLabel } from "@/ui/vocabulary";
-import { useCanManageWorkspace } from "@/ui/workspace-access";
+import {
+    useCanManageWorkspace,
+    useWorkspaceCapabilities,
+} from "@/ui/workspace-access";
 import { RegionSettings } from "../region-settings";
 import { Reminders } from "../reminders";
 import { ParameterConflict } from "./parameter-conflict";
@@ -48,16 +51,17 @@ export function SettingsSection({
 }) {
     const t = useTranslations("PlantWorkspace");
     const csvFile = useTranslations("CsvFile");
-    const canManage = useCanManageWorkspace();
+    const { manage: canManage, settings } = useWorkspaceCapabilities();
+    const labels = {
+        configuration: t("technicalDetails"),
+        location: t("location"),
+        reminders: t("emailReminders"),
+    };
     return (
         <>
             <ViewNav
                 label={t("plantSettings")}
-                views={[
-                    ["configuration", t("technicalDetails")],
-                    ["location", t("location")],
-                    ["reminders", t("emailReminders")],
-                ]}
+                views={settings.map((name) => [name, labels[name]])}
                 current={view}
                 onSelect={(next) => show({ view: next })}
             />

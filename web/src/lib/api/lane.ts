@@ -4,6 +4,7 @@ import {
     errorFromResponse,
     isContractBody,
     UnconfirmedError,
+    type ErrorBody,
 } from "./errors";
 
 export type Method = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
@@ -16,18 +17,23 @@ export type LaneRequest = {
 };
 type Attachment = { blob: Blob; disposition: string | null };
 export type Exchange = { status: number; ok: boolean; data: unknown };
+// Only a document opened on a support visit has one, so only its requests can be held back at the visit's end.
+type SupportVisit = { id: number; ended: () => boolean };
 
 // Above the 90 s Gunicorn worker timeout, so the server answers or fails first.
 const TIMEOUT_MS = 95_000;
 // session_busy is refused before any view runs, so one retry is safe for every method.
 const MAX_RETRY_SECONDS = 2;
 const SESSION_READ = "/api/session/";
+const TENANT_API = "/api/tenants/";
 // Traefik's bad gateway and header timeout and Cloudflare's 520-524 do not say whether a change was applied.
 const UPSTREAM_LOST = new Set([502, 504, 520, 521, 522, 523, 524]);
 // The gateway also answers with this refusal for a 502 after the upstream ended, when a change may be committed.
 const MAINTENANCE = "maintenance";
 
 let csrfToken: string | undefined;
+let supportVisit: SupportVisit | undefined;
+const supportEnds = new Set<() => void>();
 let epoch = 0;
 let serial: Promise<unknown> = Promise.resolve();
 // The tag of the session this tab adopted: "" while signed out, undefined before its first read.
@@ -48,6 +54,17 @@ const unreadable = Symbol("unreadable");
 
 export function setCsrfToken(token: string | undefined) {
     csrfToken = token;
+}
+
+export function setSupportVisit(visit: SupportVisit | undefined) {
+    supportVisit = visit;
+}
+
+export function onSupportEnd(listener: () => void) {
+    supportEnds.add(listener);
+    return () => {
+        supportEnds.delete(listener);
+    };
 }
 
 export function mutationEpoch() {
@@ -118,6 +135,8 @@ export async function send<T>(request: LaneRequest): Promise<T> {
     const answer = await prepared(request);
     if (answer.ok) return answer.data as T;
     const error = errorFromResponse(answer.status, answer.data);
+    if (error.code === "support_ended" && supportVisit !== undefined)
+        for (const end of supportEnds) end();
     // A session that expired or ended is learnt by a session read; the request is not repeated.
     if (
         !changesSession(request.url) &&
@@ -157,6 +176,18 @@ async function deliver(request: LaneRequest, tag: Tag): Promise<Exchange> {
     refuse(request, tag);
     const { method, url, body, download } = request;
     const t = browserErrors();
+    // Every attempt passes here, a next page and a retry included; the server may hold the visit open again.
+    if (supportVisit?.ended() && url.startsWith(TENANT_API))
+        return {
+            status: 403,
+            ok: false,
+            data: {
+                code: "support_ended",
+                message: t("supportEnded"),
+            } satisfies ErrorBody,
+        };
+    const carriedTag =
+        url === SESSION_READ && supportVisit !== undefined ? sessionTag() : tag;
     const init: RequestInit = {
         method,
         credentials: "same-origin",
@@ -172,7 +203,12 @@ async function deliver(request: LaneRequest, tag: Tag): Promise<Exchange> {
             ...(csrfToken && (unsafe(method) || url.startsWith("/api/auth/"))
                 ? { "X-CSRFToken": csrfToken }
                 : {}),
-            ...(tag === undefined ? {} : { "X-Session-Tag": tag }),
+            ...(carriedTag === undefined
+                ? {}
+                : { "X-Session-Tag": carriedTag }),
+            ...(supportVisit === undefined
+                ? {}
+                : { "X-Support-Visit": String(supportVisit.id) }),
         },
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     };

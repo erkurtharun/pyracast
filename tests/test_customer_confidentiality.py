@@ -54,6 +54,8 @@ from tests.support.series_reads import (
 from tests.support.series_reads import series_reads_fixture as series_reads_fixture
 
 CUSTOMER_FIELDS = {
+    "support",
+    "visit_id",
     "actual_energy_mwh",
     "actual_mwh",
     "action",

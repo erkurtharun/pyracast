@@ -1,5 +1,10 @@
 # Audit trail: region, plant, security and administration events
 
+The [support visit](support-visit.md) keeps entry and closure in `accounts_supportvisit` and
+deduplicated screen reads in `accounts_supportread`. The security log carries `support_entered`,
+`support_read` and `support_closed` with IDs. An HTTP closure also carries the client address.
+The entry line alerts the operator.
+
 Most mutating operations append their own record in the same transaction as their effect. Region and provider-account actions go to `AuditEvent`, plant activity (including worker decisions) to `PlantEvent`, workspace role changes to two ledgers, console workspace changes and the recipient-limit setting to Django's `LogEntry`, and authentication and refusal events only to a log line. Platform administrators read region and provider-account events in the operations console. An automatic promotion rule reads `PlantEvent` as data.
 
 ## Entry points

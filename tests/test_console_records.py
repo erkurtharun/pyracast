@@ -1,4 +1,4 @@
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 import pytest
 from django.db.models import Model
@@ -117,3 +117,78 @@ def test_the_record_browser_keeps_provider_account_events(monkeypatch: pytest.Mo
     events = client.get("/admin/regions/auditevent/").context["cl"].result_list
 
     assert [event.provider_account_id for event in events] != []
+
+
+def test_support_visits_show_their_workspace_and_accessed_data_read_only() -> None:
+    from tests.support.domain import make_system
+    from tests.support.support_visits import operator_in_visit, support_headers
+
+    tenant = make_system().tenant
+    client, visit = operator_in_visit(tenant)
+    assert (
+        client.get(
+            f"/api/tenants/{tenant.pk}/sites/", headers=support_headers(client, visit)
+        ).status_code
+        == 200
+    )
+    records = "/admin/accounts/supportvisit/"
+    page = client.get(records, {"tenant_id": tenant.pk})
+    assert page.status_code == 200
+    assert b"Support visits" in page.content
+    assert b"Ticket 12" in page.content
+    assert b"Add support visit" not in page.content
+    detail = client.get(f"{records}{visit.pk}/change/")
+    assert detail.status_code == 200
+    assert b"Data accessed" in detail.content
+    assert b"Plants and settings" in detail.content
+    assert b'name="_save"' not in detail.content
+    assert client.post(f"{records}{visit.pk}/change/", {}).status_code == 403
+    assert client.get(f"{records}{visit.pk}/delete/").status_code == 404
+    assert client.get(f"{records}add/").status_code == 404
+
+
+def test_support_visit_filters_and_times_use_the_console_record(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pyracast.accounts import support
+    from pyracast.accounts.models import SupportClosing, SupportRead, SupportScreen, Tenant
+    from tests.support.domain import make_system
+    from tests.support.support_visits import open_path, operator_in_visit, visits
+
+    system = make_system()
+    tenant = system.tenant
+    other = Tenant.objects.create(name="Other workspace")
+    client, closed = operator_in_visit(tenant)
+    support.close(closed, SupportClosing.LEFT)
+    assert client.post(open_path(other), {"reason": "Another visit"}).status_code == 303
+    expired = visits().objects.get(tenant_id=other.pk)
+    plant = Plant.objects.create(region=system.region, name="Removed plant")
+    read = SupportRead.objects.create(
+        visit=closed,
+        screen=SupportScreen.FORECAST,
+        site_id=system.region.pk,
+        read_at=closed.started_at,
+    )
+    plant.delete()
+    closed.refresh_from_db()
+    assert closed.closed_at is not None
+    monkeypatch.setattr(timezone, "now", lambda: expired.ends_at)
+    records = "/admin/accounts/supportvisit/"
+    all_rows = client.get(records)
+    assert set(all_rows.context["cl"].result_list) == {closed, expired}
+    for value in ("", "abc", "9223372036854775808"):
+        page = client.get(records, {"tenant_id": value})
+        assert page.status_code == 200
+        assert list(page.context["cl"].result_list) == []
+
+    def formatted(moment: datetime) -> str:
+        local = timezone.localtime(moment)
+        return f"{local.day} {local:%b %Y, %H:%M %Z}"
+
+    assert f"{formatted(closed.closed_at)} · Left".encode() in all_rows.content
+    assert f"{formatted(expired.ends_at)} · Expired".encode() in all_rows.content
+    detail = client.get(f"{records}{closed.pk}/change/")
+    assert formatted(closed.started_at).encode() in detail.content
+    assert f"Forecast · {system.region.pk} · {formatted(read.read_at)}".encode() in detail.content
+    assert b"Removed plant" not in detail.content
+    assert str(closed.started_at).encode() not in detail.content

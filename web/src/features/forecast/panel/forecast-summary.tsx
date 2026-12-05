@@ -6,7 +6,7 @@ import { forecastExport } from "@/lib/exports";
 import { CsvDownload } from "@/ui/csv-download";
 import { useExportPlant } from "@/ui/export-plant";
 import { Notice } from "@/ui/ui";
-import { useCanManageWorkspace } from "@/ui/workspace-access";
+import { useWorkspaceCapabilities } from "@/ui/workspace-access";
 import type { ForecastInterval as Interval } from "../forecast-intervals";
 import { useFormat } from "@/lib/format/use-format";
 import { DayFigureNotice, DayTotal } from "./day-total";
@@ -57,7 +57,7 @@ export function ForecastSummary({
     const t = useTranslations("Forecast");
     const format = useFormat();
     const plant = useExportPlant();
-    const canManage = useCanManageWorkspace();
+    const { manage, propose } = useWorkspaceCapabilities();
     const figure = dayFigure(result);
     const affected = dayFigure(scenario?.result);
     const collected = shownForecastTime(forecast);
@@ -97,7 +97,8 @@ export function ForecastSummary({
                 <OutageNotice
                     scenario={scenario}
                     affectedRows={affectedRows}
-                    canManage={canManage}
+                    canManage={manage}
+                    canPropose={propose}
                 />
             )}
             <DayFigureNotice {...figure} />
@@ -129,10 +130,12 @@ function OutageNotice({
     scenario,
     affectedRows,
     canManage,
+    canPropose,
 }: {
     scenario: OutageScenario;
     affectedRows: Interval[];
     canManage: boolean;
+    canPropose: boolean;
 }) {
     const t = useTranslations("Forecast");
     const changed =
@@ -148,7 +151,8 @@ function OutageNotice({
         );
     const action = withoutCapacity
         ? canManage && t("enter_capacity_in_the_outage_record")
-        : t("update_remaining_capacity_in_outages_after_this");
+        : (canManage || canPropose) &&
+          t("update_remaining_capacity_in_outages_after_this");
     return (
         <Notice>
             {[t("outage_impact_is_unknown_for_some_intervals"), action]
