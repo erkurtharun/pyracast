@@ -544,5 +544,5 @@ test("portfolio filters span all pages and a plant section survives refresh", as
     await expect(
         page.getByRole("button", { name: "Settings", exact: true }),
     ).toHaveAttribute("aria-current", "page");
-    await expect(page.getByText(/Panel capacity 5 MWp/)).toBeVisible();
+    await expect(page.getByText(/Panel capacity 5\u00a0MWp/)).toBeVisible();
 });

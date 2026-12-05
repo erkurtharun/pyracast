@@ -141,7 +141,7 @@ test("one plant request saves location and technical details before approval", a
     ])
         await expect(page.getByText(removed)).toHaveCount(0);
     await page.getByRole("button", { name: "Settings", exact: true }).click();
-    await expect(page.getByText(/Panel capacity 130 MWp/)).toBeVisible();
+    await expect(page.getByText(/Panel capacity 130\u00a0MWp/)).toBeVisible();
     await expect(page.getByText("Capacity and mounting guide")).toHaveCount(0);
     expect(writes).toBe(1);
 });

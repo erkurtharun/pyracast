@@ -434,6 +434,12 @@ test("new plants show only the location and plant steps", async ({ page }) => {
         wizard.getByLabel("Plant name", { exact: true }),
     ).not.toHaveAttribute("placeholder");
     await expect(wizard.getByLabel("Time zone")).toHaveCount(0);
+    await expect
+        .soft(page.getByText("Start with your first plant"))
+        .toHaveCount(0);
+    await expect
+        .soft(page.getByText("Add its location and technical details."))
+        .toHaveCount(0);
     expect(await accessibilityViolations(page, ".onboarding")).toEqual([]);
     for (const width of [320, 1440]) {
         await page.setViewportSize({ width, height: 844 });
@@ -441,6 +447,17 @@ test("new plants show only the location and plant steps", async ({ page }) => {
             await page.evaluate(() => document.documentElement.scrollWidth),
         ).toBe(width);
     }
+    const fieldY = (label: string) =>
+        wizard
+            .getByLabel(label, { exact: true })
+            .evaluate((field) => field.getBoundingClientRect().y);
+    const [name, latitude, longitude] = await Promise.all([
+        fieldY("Plant name"),
+        fieldY("Latitude (°)"),
+        fieldY("Longitude (°)"),
+    ]);
+    expect(name).toBeLessThan(latitude);
+    expect(latitude).toBe(longitude);
 });
 
 for (const status of ["pending", "rejected", "approved"] as const) {
@@ -452,6 +469,12 @@ for (const status of ["pending", "rejected", "approved"] as const) {
         await page.goto("/app/w/1/plants/13/forecast/");
         const wizard = page.locator(".onboarding");
         await expect(wizard).toBeVisible();
+        await expect(
+            wizard.getByRole("heading", {
+                name: "Finish adding plant",
+                level: 1,
+            }),
+        ).toBeVisible();
         await expect(
             wizard.getByRole("list", { name: "Steps of adding a plant" }),
         ).toHaveCount(0);
@@ -573,6 +596,57 @@ test("Continue waits for the recycle bin and checks only after declining restore
     await expect(page.getByLabel("Panel capacity (MWp)")).toBeVisible();
     expect(checks).toBe(1);
 });
+
+for (const result of ["binned", "unavailable"] as const) {
+    test(`Continue uses a fresh recycle-bin result when the list was cached (${result})`, async ({
+        page,
+    }) => {
+        await mockApi(page, { empty: true });
+        let cached = false;
+        let checks = 0;
+        await page.route("**/trash/regions/", (route) => {
+            if (!cached) return route.fulfill({ json: paged([]) });
+            return result === "binned"
+                ? route.fulfill({
+                      json: paged([
+                          binned(15, "Old plant", "2026-11-10T12:00:00Z"),
+                      ]),
+                  })
+                : route.fulfill({
+                      status: 503,
+                      json: errorBody(
+                          "busy",
+                          "The recycle bin is unavailable.",
+                      ),
+                  });
+        });
+        await page.route("**/sites/location-check/", (route) => {
+            checks++;
+            return route.fulfill({ status: 204 });
+        });
+        await openWizard(page);
+        const next = page.getByRole("button", {
+            name: "Continue",
+            exact: true,
+        });
+        await next.click();
+        await page.getByRole("button", { name: "Back", exact: true }).click();
+        cached = true;
+        checks = 0;
+        await next.click();
+        if (result === "binned")
+            await expect(
+                page.getByRole("button", { name: "Restore Old plant" }),
+            ).toBeVisible();
+        else
+            await expect(
+                page.getByText("The location could not be checked.", {
+                    exact: true,
+                }),
+            ).toBeVisible();
+        expect(checks).toBe(0);
+    });
+}
 
 test("an answer for coordinates that changed cannot advance the wizard", async ({
     page,
@@ -789,7 +863,7 @@ test("a suspended plant shows its technical details read-only with the reason", 
         page.getByRole("button", { name: "Save technical details" }),
     ).toHaveCount(0);
     await expect(page.getByLabel("Plant name")).toHaveCount(0);
-    await expect(page.getByText(/Panel capacity 5 MWp/)).toBeVisible();
+    await expect(page.getByText("Panel capacity 5 MWp")).toBeVisible();
 });
 
 test("the plant CSV is offered with the technical details", async ({

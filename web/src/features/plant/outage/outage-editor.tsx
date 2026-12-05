@@ -28,7 +28,7 @@ import { capacityOn, type CapacityRow } from "../workspace/capacity-rows";
 
 export type Ceilings = {
     rows: CapacityRow[];
-    inverter_capacity_mw: number | null;
+    inverter_capacity_mw?: number | null;
 };
 
 const INCIDENT_KINDS = [

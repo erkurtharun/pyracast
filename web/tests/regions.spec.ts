@@ -108,7 +108,7 @@ test("requests a location change and preserves the current location", async ({
     await page
         .getByRole("button", { name: "Send location change to Pyracast" })
         .click();
-    await expect(page.getByText("37°, 31° · Europe/Istanbul")).toBeVisible();
+    await expect(page.getByText("Requested location: 37°, 31°")).toBeVisible();
     await expect(
         page.getByText("Current location: 36.9°, 30.7°"),
     ).toBeVisible();
@@ -173,7 +173,7 @@ test("a failed reload after a location request keeps the form until a retry show
         .getByRole("button", { name: "Try again", exact: true })
         .click();
     await expect(notice).toHaveCount(0);
-    await expect(page.getByText("37°, 31° · Europe/Istanbul")).toBeVisible();
+    await expect(page.getByText("Requested location: 37°, 31°")).toBeVisible();
 });
 
 const pendingRequest = {
@@ -196,7 +196,6 @@ async function openLocationSettings(page: Page) {
         .click();
     await page.getByRole("button", { name: "Settings", exact: true }).click();
     await page.getByRole("button", { name: "Location", exact: true }).click();
-    await page.getByText("Change location", { exact: true }).click();
 }
 
 test("withdraws a pending location request and offers the form again", async ({
@@ -221,10 +220,12 @@ test("withdraws a pending location request and offers the form again", async ({
         route.fulfill({ json: paged(rows) }),
     );
     await openLocationSettings(page);
+    await expect(page.getByText("Requested location: 37°, 31°")).toBeVisible();
     await page.getByRole("button", { name: "Withdraw", exact: true }).click();
     await expect(
         page.getByText("Location change withdrawn on 2 Jan 2026."),
     ).toBeVisible();
+    await page.getByText("Change location", { exact: true }).click();
     await expect(
         page.getByRole("button", { name: "Send location change to Pyracast" }),
     ).toBeVisible();
@@ -254,6 +255,7 @@ test("a direct move of a never-approved plant refills the form with the stored l
         await route.fulfill({ status: 201, json: moved });
     });
     await openLocationSettings(page);
+    await page.getByText("Change location", { exact: true }).click();
     await page.getByLabel("Latitude (°)").fill("37.1234567");
     await page.getByLabel("Reason (optional)").fill("Survey");
     await page
@@ -313,11 +315,6 @@ for (const item of stoppedForecasts)
         );
         await openLocationSettings(page);
         await expect(
-            page.getByText(
-                "Pyracast checks a changed location. Forecasts for the plant pause only while that check is open.",
-            ),
-        ).toBeVisible();
-        await expect(
             page.getByText("Location change approved on 3 Jan 2026.", {
                 exact: true,
             }),
@@ -327,6 +324,12 @@ for (const item of stoppedForecasts)
                 "Forecasts stop until Pyracast approves the plant at its new location.",
             ),
         ).toHaveCount(item.stopped ? 1 : 0);
+        await page.getByText("Change location", { exact: true }).click();
+        await expect(
+            page.getByText(
+                "If Pyracast approves the move, forecasts stop until the plant is approved at its new location.",
+            ),
+        ).toBeVisible();
     });
 
 test("shows the operator's decision and note on the latest request", async ({

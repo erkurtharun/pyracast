@@ -7,7 +7,7 @@ A workspace member (administrator or viewer) lands on the portfolio, which lists
 - Routes (`web/src/app/app/w/[tenantId]/`): the portfolio at `/app/w/{t}/`, an open plant at `/app/w/{t}/plants/{site}/{section}/` with `section` one of `forecast`, `production`, `outages`, `settings` and the date and view in the query (`routes` in `web/src/lib/routes.ts`; an id that is not a positive integer or an unknown section is a 404 page).
 - Screens: `web/src/features/portfolio/portfolio.tsx` `Portfolio` (cards, search in `portfolio-search.ts`, approval filter, attention count, the deletion notice `web/src/features/trash/recent-deletion.tsx` `DeletedNotice`, polls every 30 s), `web/src/features/plant/plant-site.tsx` `PlantSite` (resolves the site from the same list, polls every 120 s, then plant shell, wizard or notice), `web/src/features/plant/plant-workspace.tsx` `PlantWorkspace` (tab bar, review notice), `web/src/features/portfolio/plant-icon.tsx` `PlantIcon`.
 - `GET /api/tenants/{t}/sites/` -> `pyracast.plants.site_api.SitesView.get` (paged, 50 per page, `SiteOutput`). `GET /api/tenants/{t}/regions/{r}/plants/` (`pyracast.plants.api.PlantsView.get`) is a member read with no web caller.
-- Actors: administrator and viewer. Creation is `site-onboarding`.
+- Actors: administrator and viewer. An empty portfolio offers an administrator the add-plant action. The invitation clears while the wizard is open. Creation is `site-onboarding`.
 
 ## Sequence
 

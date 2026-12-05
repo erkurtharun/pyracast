@@ -10,15 +10,6 @@ export function decimalValue(text: string): number | undefined {
     return Number.isFinite(number) ? number : Number.NaN;
 }
 
-const plainDecimal = new Intl.NumberFormat("en", {
-    useGrouping: false,
-    maximumSignificantDigits: 21,
-});
-
-export function decimalText(value: number | null | undefined): string {
-    return value == null ? "" : plainDecimal.format(value);
-}
-
 export type CapacityValues = {
     dc_capacity_mw: string;
     export_limit_mw: string;
@@ -58,6 +49,7 @@ export function CapacityValueFields({
                     ? t("limitAbovePanels")
                     : undefined
             }
+            warningHint
             onChange={(event) => onChange(field, event.currentTarget.value)}
         />
     ));

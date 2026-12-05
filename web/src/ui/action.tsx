@@ -81,7 +81,7 @@ export function ConfirmAction({
                 </button>
                 <button
                     type="button"
-                    className="button"
+                    className="button danger"
                     disabled={pending}
                     onClick={onConfirm}
                 >

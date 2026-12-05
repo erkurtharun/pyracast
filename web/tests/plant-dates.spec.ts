@@ -90,6 +90,7 @@ test("mounting starts unselected and fixed panels can be sent with a forecast no
     await expect(form.fixed).not.toBeChecked();
     await expect(tracking).not.toBeChecked();
     await form.fixed.check();
+    await expect(notice).toHaveClass(/\bfield-warning\b/);
     await expect(notice).toBeVisible();
     await expect(form.send).toBeEnabled();
     await tracking.check();
@@ -164,6 +165,7 @@ for (const language of ["en", "tr"] as const) {
         const warning = page.getByText(words[language].warning, {
             exact: true,
         });
+        await expect.soft(warning).toHaveClass(/\bfield-warning\b/);
         await expect(warning).toBeVisible();
         await form.send.click();
         await expect

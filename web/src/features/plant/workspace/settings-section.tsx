@@ -15,10 +15,7 @@ import {
     meterPointInput,
     type Configuration,
 } from "@/features/portfolio/plant-configuration-fields";
-import {
-    decimalValue,
-    decimalText,
-} from "@/features/portfolio/capacity-value-fields";
+import { decimalValue } from "@/features/portfolio/capacity-value-fields";
 import { MoveToRecycleBin } from "@/features/trash/move-to-recycle-bin";
 import { ViewNav } from "@/ui/action";
 import { CsvDownload } from "@/ui/csv-download";
@@ -58,6 +55,7 @@ export function SettingsSection({
     const t = useTranslations("PlantWorkspace");
     const csvFile = useTranslations("CsvFile");
     const canManage = useCanManageWorkspace();
+    const editable = canManage && !region.edit_blocked_reason;
     return (
         <>
             <ViewNav
@@ -80,7 +78,10 @@ export function SettingsSection({
                         <PlantConfiguration
                             plant={plant}
                             scope={scope}
-                            blocked={region.edit_blocked_reason}
+                            blocked={
+                                canManage ? region.edit_blocked_reason : null
+                            }
+                            editable={editable}
                             timezone={timezone}
                             onSaved={onSaved}
                             onChanged={onChanged}
@@ -92,9 +93,7 @@ export function SettingsSection({
                                     plant.parameters.production_start
                                 }
                                 timezone={timezone}
-                                permitted={
-                                    canManage && !region.edit_blocked_reason
-                                }
+                                permitted={editable}
                                 scope={scope}
                                 onSaved={onSaved}
                                 onChanged={onChanged}
@@ -121,6 +120,7 @@ export function SettingsSection({
                     <RegionSettings
                         region={region}
                         scope={scope}
+                        editable={editable}
                         forecastsStopped={
                             region.status === "pending" &&
                             !!plant.current_configuration
@@ -172,6 +172,7 @@ function PlantConfiguration({
     plant,
     scope,
     blocked,
+    editable,
     timezone,
     onSaved,
     onChanged,
@@ -179,21 +180,19 @@ function PlantConfiguration({
     plant: Plant;
     scope: PlantScope;
     blocked: Site["edit_blocked_reason"];
+    editable: boolean;
     timezone: string;
     onSaved: (plant: Plant) => void;
     onChanged: () => Promise<unknown>;
 }) {
     const t = useTranslations("PlantWorkspace");
     const label = useLabel();
-    const canManage = useCanManageWorkspace();
     return (
         <section className="panel">
             <h2>{t("technicalDetails")}</h2>
-            {canManage && blocked && (
-                <Notice>{label("PlantEditBlock", blocked)}</Notice>
-            )}
+            {blocked && <Notice>{label("PlantEditBlock", blocked)}</Notice>}
             {plant.parameters ? (
-                canManage && !blocked ? (
+                editable ? (
                     <TechnicalDetails
                         plant={plant}
                         parameters={plant.parameters}
@@ -232,6 +231,7 @@ function TechnicalDetails({
 }) {
     const t = useTranslations("PlantWorkspace");
     const labels = useTranslations("PlantConfiguration");
+    const format = useFormat();
     const [draft, setDraft] = useState(() => loadedDraft(plant, parameters, 0));
     if (!draft.edited && draft.base !== plant.parameters_revision)
         setDraft(loadedDraft(plant, parameters, draft.key + 1));
@@ -313,7 +313,7 @@ function TechnicalDetails({
                     label={labels("inverterCapacityLabel")}
                     name="inverter_capacity_mw"
                     inputMode="decimal"
-                    defaultValue={decimalText(
+                    defaultValue={format.editableDecimal(
                         draft.values.inverter_capacity_mw,
                     )}
                     onChange={(event) => {
@@ -352,7 +352,7 @@ function RecordedDetails({
     const rows = [
         [t("plantName"), name],
         [t("mountingType"), t(parameters.mounting_type)],
-        [t("productionStart"), format.day(parameters.production_start)],
+        [t("productionStart"), format.longDay(parameters.production_start)],
         ...(parameters.eic ? [[t("eicCode"), parameters.eic]] : []),
         ...(parameters.inverter_capacity_mw === null
             ? []
@@ -382,7 +382,7 @@ function RecordedDetails({
                 ))}
             </dl>
             {parameters.mounting_type === "fixed" && (
-                <p className="fine">{t("fixedForecastNotice")}</p>
+                <p className="fine field-warning">{t("fixedForecastNotice")}</p>
             )}
         </>
     );

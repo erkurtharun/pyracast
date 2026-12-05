@@ -123,10 +123,7 @@ function NewPlant(props: WizardProps) {
     return (
         <Wizard
             {...props}
-            readTrash={async () =>
-                (trash.data && !trash.error ? trash.data : await trash.reload())
-                    .results
-            }
+            readTrash={async () => (await trash.reload()).results}
         />
     );
 }
@@ -161,6 +158,7 @@ function Wizard({
         };
     }, []);
     const title = useRef<HTMLHeadingElement>(null);
+    const Heading = existing ? "h1" : "h2";
     const form = useRef<HTMLFormElement>(null);
     const restoreButton = useRef<HTMLButtonElement>(null);
     const existingButton = useRef<HTMLButtonElement>(null);
@@ -329,11 +327,11 @@ function Wizard({
         <section className="panel onboarding">
             <div className="section-heading">
                 <div>
-                    <h2 ref={title} tabIndex={-1}>
+                    <Heading ref={title} tabIndex={-1}>
                         {existing
                             ? t("completePlantSetup")
                             : t("addASolarPlant")}
-                    </h2>
+                    </Heading>
                     {rejected && (
                         <>
                             <p>{decision("rejectedNotice")}</p>
@@ -416,12 +414,14 @@ function Wizard({
                         {!existing && (
                             <div data-step hidden={!onLocation}>
                                 <div className="form-grid">
-                                    <Field
-                                        label={t("plantName")}
-                                        name="name"
-                                        maxLength={200}
-                                        required
-                                    />
+                                    <div className="onboarding-name">
+                                        <Field
+                                            label={t("plantName")}
+                                            name="name"
+                                            maxLength={200}
+                                            required
+                                        />
+                                    </div>
                                     <CoordinateField
                                         axis="latitude"
                                         label={t("latitude")}

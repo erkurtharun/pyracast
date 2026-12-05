@@ -73,11 +73,13 @@ async function mockCapacity(
         role = "admin",
         blocked = false,
         language = "en",
+        read = () => snapshot(rows),
     }: {
         rows?: Row[];
         role?: "admin" | "viewer";
         blocked?: boolean;
         language?: "en" | "tr";
+        read?: () => ReturnType<typeof snapshot>;
     } = {},
 ) {
     const account = await mockApi(page);
@@ -99,8 +101,9 @@ async function mockCapacity(
             json: paged([
                 {
                     ...region,
+                    status: blocked ? "suspended" : region.status,
                     edit_blocked_reason: blocked ? "suspended" : null,
-                    plant: snapshot(rows),
+                    plant: read(),
                 },
             ]),
         });
@@ -187,6 +190,10 @@ test("capacity rows show stored figures and fit phone and desktop widths", async
         capacity.getByRole("button", { name: /Güncel.*130,48 MWp/ }),
     ).toBeVisible();
     const rows = capacity.getByRole("button", { name: /MWp/ });
+    await expect
+        .soft(rows.first().locator('[aria-hidden="true"]'))
+        .toBeVisible();
+    expect.soft(await rows.nth(1).textContent()).toContain("130,48 MWp");
     await expect(rows).toHaveText([
         /Planlandı/,
         /Güncel/,
@@ -292,10 +299,21 @@ test("only one correction can open and deleting shows the preceding values and s
     ).toBeFocused();
     await expect(form.limit).toHaveValue("100");
     await expect(form.panels).toHaveValue("130.48");
+    await expect(form.row(/23 October 2025/)).toHaveCount(0);
+    const otherDate = form.capacity.getByText("23 October 2025 – 7 March 2026");
+    await expect(otherDate).toBeVisible();
     await expect(
-        form.capacity.locator("[inert]").filter({ hasText: "23 October 2025" }),
-    ).not.toHaveCount(0);
-    await expect(form.add).not.toBeVisible();
+        form.capacity.getByText(
+            "Export limit 93.01 MW · Panel capacity 121.08 MWp",
+            { exact: true },
+        ),
+    ).toBeVisible();
+    await expect
+        .soft(otherDate.locator("xpath=ancestor::*[@inert]"))
+        .toHaveCount(0);
+    await expect
+        .soft(form.capacity.getByText("Add a change", { exact: true }))
+        .toHaveCount(0);
     await form.remove.click();
     const confirmation = form.capacity.getByRole("region", {
         name: "Delete this change?",
@@ -308,7 +326,9 @@ test("only one correction can open and deleting shows the preceding values and s
     await cancel.click();
     await expect(form.remove).toBeFocused();
     await form.remove.click();
-    await confirmation.getByRole("button", { name: "Delete" }).click();
+    const confirmDelete = confirmation.getByRole("button", { name: "Delete" });
+    await expect.soft(confirmDelete).toHaveClass("button danger");
+    await confirmDelete.click();
     await expect(form.capacity.getByRole("status")).toHaveText("Deleted.");
     await expect(
         form.capacity.getByRole("heading", { name: "Capacity", exact: true }),
@@ -374,45 +394,122 @@ test("a delete that would leave no current capacity is refused and the operation
     await expect(form.row(/23 October 2025/)).toHaveCount(0);
 });
 
-for (const removed of [false, true]) {
-    test(`a correction keeps typed values when the row was ${removed ? "deleted" : "changed"}`, async ({
+for (const scenario of [
+    "changed",
+    "deleted then corrected",
+    "deleted then cancelled",
+] as const) {
+    test(`a correction keeps typed values when the row was ${scenario}`, async ({
         page,
     }) => {
+        const removed = scenario !== "changed";
+        const remaining = { ...past, state: "current" } as const;
+        const rows = removed
+            ? [remaining]
+            : [{ ...current, dc_capacity_mw: 140 }, past];
         await mockCapacity(page);
-        await page.route("**/plants/21/capacity/", (route) =>
-            route.fulfill({
-                status: 409,
-                json: stale(
-                    2,
-                    removed
-                        ? [{ ...past, state: "current" }]
-                        : [{ ...current, dc_capacity_mw: 140 }, past],
-                ),
-            }),
-        );
+        const writes: Operation[] = [];
+        await page.route("**/plants/21/capacity/", (route) => {
+            writes.push(route.request().postDataJSON());
+            return writes.length === 1
+                ? route.fulfill({ status: 409, json: stale(2, rows) })
+                : route.fulfill({
+                      json: snapshot(
+                          [{ ...remaining, export_limit_mw: 95 }],
+                          5,
+                      ),
+                  });
+        });
+
         const form = await openCapacity(page);
         await form.row(/Since 8 March 2026/).click();
         await form.limit.fill("95");
         await form.save.click();
-        await expect(
-            form.capacity.getByText(removed ? deleted : conflict),
-        ).toBeVisible();
+        const notice = form.capacity.getByRole("status").filter({
+            hasText: removed ? deleted : conflict,
+        });
+        await expect(notice).toBeVisible();
+        await expect.soft(notice).toBeFocused();
         await expect(form.limit).toHaveValue("95");
-        if (removed) {
-            await expect(
-                form.capacity.getByRole("heading", { name: "Capacity change" }),
-            ).toBeVisible();
-            await expect(form.remove).toHaveCount(0);
-        } else {
+        if (!removed) {
             await expect(form.capacity.getByText(/130\.48.*140/)).toBeVisible();
+            return;
         }
+        await expect(
+            form.capacity.getByRole("heading", { name: "Capacity change" }),
+        ).toBeVisible();
+        await expect(form.remove).toHaveCount(0);
+        if (scenario === "deleted then cancelled") {
+            await form.cancel.click();
+            await expect(form.add).toBeFocused();
+            return;
+        }
+
+        await form.date.fill("2025-11-01");
+        await expect.soft(form.panels).toHaveValue("121.08");
+        await form.date.fill("2025-10-23");
+        await form.capacity
+            .getByRole("button", { name: "Correct this day's change" })
+            .click();
+        await expect(form.limit).toHaveValue("95");
+        await form.save.click();
+        await expect(form.capacity.getByRole("status")).toHaveText("Saved.");
+        expect(writes[1]).toEqual({
+            operation: "correct",
+            revision: 4,
+            entry: 1,
+            first_day: "2025-10-23",
+            export_limit_mw: 95,
+            dc_capacity_mw: 121.08,
+        });
     });
 }
+
+test("an open Add uses polled capacity values and keeps the typed limit and focus", async ({
+    page,
+}) => {
+    await page.clock.install({ time: new Date("2026-12-10T12:00:00Z") });
+    let listing = snapshot();
+    await mockCapacity(page, { read: () => listing });
+    const writes: Operation[] = [];
+    await page.route("**/plants/21/capacity/", (route) => {
+        writes.push(route.request().postDataJSON());
+        return route.fulfill({ json: snapshot([current, past], 5) });
+    });
+    const form = await openCapacity(page);
+    await form.add.click();
+    await expect(form.add).toHaveCount(0);
+    await expect.soft(form.row(/Since 8 March 2026/)).toHaveCount(0);
+    await form.limit.fill("96");
+    listing = snapshot([{ ...current, dc_capacity_mw: 140 }, past], 4);
+    await page.clock.fastForward(120_000);
+    await expect(
+        form.capacity.getByText(
+            "Export limit 100 MW · Panel capacity 140 MWp",
+            { exact: true },
+        ),
+    ).toBeVisible();
+    await expect(form.limit).toBeFocused();
+    await expect(form.limit).toHaveValue("96");
+    await form.save.click();
+    await expect(form.capacity.getByRole("status")).toHaveText("Saved.");
+    expect(writes).toEqual([
+        {
+            operation: "add",
+            revision: 3,
+            first_day: "2026-12-10",
+            export_limit_mw: 96,
+            dc_capacity_mw: 140,
+        },
+    ]);
+});
 
 test("an unanswered capacity change can be sent again with the same body and revision", async ({
     page,
 }) => {
-    await mockCapacity(page);
+    await page.clock.install({ time: new Date("2026-12-10T12:00:00Z") });
+    let listing = snapshot();
+    await mockCapacity(page, { read: () => listing });
     const writes: Operation[] = [];
     await page.route("**/plants/21/capacity/", (route) => {
         writes.push(route.request().postDataJSON());
@@ -427,6 +524,14 @@ test("an unanswered capacity change can be sent again with the same body and rev
     await form.save.click();
     await expect(
         form.capacity.getByText("Outcome unknown", { exact: false }),
+    ).toBeVisible();
+    listing = snapshot([current, { ...past, dc_capacity_mw: 128 }], 4);
+    await page.clock.fastForward(120_000);
+    await expect(
+        form.capacity.getByText(
+            "Export limit 93.01 MW · Panel capacity 128 MWp",
+            { exact: true },
+        ),
     ).toBeVisible();
     await form.capacity.getByRole("button", { name: "Send again" }).click();
     await expect(form.capacity.getByRole("status")).toHaveText("Saved.");
@@ -460,6 +565,9 @@ for (const role of ["viewer", "admin"] as const) {
             page.getByText("48W0000000001234", { exact: true }),
         ).toBeVisible();
         await expect(page.getByLabel("Plant name")).toHaveCount(0);
+        await expect(
+            page.getByText("1 October 2025", { exact: true }),
+        ).toBeVisible();
         await expect(
             page.getByRole("button", { name: "Save technical details" }),
         ).toHaveCount(0);
@@ -586,6 +694,13 @@ test("a location change sends coordinates and shows the server's latitude refusa
     await page.getByText("Change location", { exact: true }).click();
     const latitude = page.getByLabel(/^Latitude/);
     await expect(latitude).toBeVisible();
+    await expect
+        .soft(
+            page.getByText(
+                "If Pyracast approves the move, forecasts stop until the plant is approved at its new location.",
+            ),
+        )
+        .toBeVisible();
     await expect(page.getByLabel("Time zone")).toHaveCount(0);
     await latitude.fill("37");
     await page
@@ -597,30 +712,84 @@ test("a location change sends coordinates and shows the server's latitude refusa
     ]);
 });
 
-test("viewers see a pending location change without the change form", async ({
+for (const role of [
+    "viewer",
+    "suspended administrator",
+    "editing administrator",
+] as const) {
+    test(`the ${role} sees a pending request with the available actions`, async ({
+        page,
+    }) => {
+        await mockCapacity(page, {
+            role: role === "viewer" ? "viewer" : "admin",
+            blocked: role === "suspended administrator",
+        });
+        await page.route("**/location-change-requests/", (route) =>
+            route.fulfill({
+                json: paged([
+                    {
+                        id: 1,
+                        status: "pending",
+                        latitude: 37,
+                        longitude: 31,
+                        reason: "Move",
+                    },
+                ]),
+            }),
+        );
+        await page.goto(`${settings}?view=location`);
+        await expect(page.getByText(/Current location: 36.9/)).toBeVisible();
+        await expect
+            .soft(page.getByText("Change location", { exact: true }))
+            .toHaveCount(0);
+        await expect
+            .soft(page.getByText("Requested location: 37°, 31°"))
+            .toBeVisible();
+        await expect
+            .soft(page.getByText("In review", { exact: true }))
+            .toBeVisible();
+        const withdraw = page.getByRole("button", {
+            name: "Withdraw",
+            exact: true,
+        });
+        if (role === "editing administrator")
+            await expect(withdraw).toBeVisible();
+        else await expect(withdraw).toHaveCount(0);
+        await expect(page.getByLabel(/^Latitude/)).toHaveCount(0);
+    });
+}
+
+test("a suspended administrator with no pending request reads Location without a form", async ({
     page,
 }) => {
-    await mockCapacity(page, { role: "viewer" });
-    await page.route("**/location-change-requests/", (route) =>
-        route.fulfill({
-            json: paged([
-                {
-                    id: 1,
-                    status: "pending",
-                    latitude: 37,
-                    longitude: 31,
-                    reason: "Move",
-                },
-            ]),
-        }),
-    );
+    await mockCapacity(page, { blocked: true });
     await page.goto(`${settings}?view=location`);
-    await expect(page.getByText(/Current location: 36.9/)).toBeVisible();
+    await expect(
+        page.getByText("Current location: 36.9°, 30.7°"),
+    ).toBeVisible();
     await expect(
         page.getByText("Change location", { exact: true }),
     ).toHaveCount(0);
-    await expect(page.getByText(/37°.*, 31°/)).toBeVisible();
     await expect(page.getByLabel(/^Latitude/)).toHaveCount(0);
+});
+
+test("Turkish capacity and Location inputs prefill editable decimal commas", async ({
+    page,
+}) => {
+    await page.clock.setFixedTime(new Date("2026-12-10T12:00:00Z"));
+    await mockCapacity(page, { language: "tr" });
+    await page.goto(settings);
+    await page.getByRole("button", { name: "Değişiklik ekle" }).click();
+    await expect
+        .soft(page.getByLabel("Panel kurulu gücü (MWp)"))
+        .toHaveValue("130,48");
+    await expect(page.getByLabel("Şebekeye veriş sınırı (MW)")).toHaveValue(
+        "100",
+    );
+    await page.goto(`${settings}?view=location`);
+    await page.getByText("Konumu değiştir", { exact: true }).click();
+    await expect.soft(page.getByLabel(/^Enlem/)).toHaveValue("36,9");
+    await expect.soft(page.getByLabel(/^Boylam/)).toHaveValue("30,7");
 });
 
 test("the portfolio takes panel capacity from the current row", async ({
@@ -687,4 +856,105 @@ test("outage ceilings follow the capacity in force on the plant-local start day"
     await start.fill("2026-12-10T12:00");
     await expect(panels).toHaveAttribute("max", "130.48");
     await expect(limit).toHaveAttribute("max", "100");
+});
+
+test("editing a resolved outage from an older configuration keeps dated panel and export ceilings", async ({
+    page,
+}) => {
+    await mockCapacity(page);
+    await page.route("**/api/**/outages/", (route) =>
+        route.fulfill({
+            json: paged([
+                answer("IncidentOutput", {
+                    id: 51,
+                    revision: 1,
+                    kind: "inverter",
+                    status: "resolved",
+                    title: "Past inverter outage",
+                    starts_at: "2025-11-01T09:00:00Z",
+                    ends_at: "2025-11-01T10:00:00Z",
+                    available_dc_mw: 100,
+                    available_export_mw: 90,
+                    available_inverter_mw: 2,
+                    declared_configuration_id: 30,
+                }),
+            ]),
+        }),
+    );
+    await page.route("**/api/**/outage-candidates/", (route) =>
+        route.fulfill({
+            json: answer("OutageCandidatePage", {
+                ...paged([]),
+                data_status: "available",
+                evaluated_at: null,
+                last_usable_at: null,
+                processed_through: null,
+            }),
+        }),
+    );
+    await page.goto("/app/w/1/plants/11/outages/");
+    await page
+        .getByRole("button", { name: "Edit outage", exact: true })
+        .click();
+    const editor = page.getByRole("region", { name: "Edit outage" });
+    const panels = editor.getByLabel("Panel capacity still in service (MW)");
+    const limit = editor.getByLabel("Power that can still be exported (MW)");
+    await expect.soft(panels).toHaveAttribute("max", "121.08");
+    await expect.soft(limit).toHaveAttribute("max", "93.01");
+    await expect(
+        editor.getByLabel("Inverter capacity still in service (MW)"),
+    ).not.toHaveAttribute("max", /.+/);
+});
+
+test("the capacity editor spaces its actions and shows programmatic row focus on a phone", async ({
+    page,
+}) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await mockCapacity(page);
+    await page.route("**/plants/21/capacity/", (route) =>
+        route.fulfill({ json: snapshot([current, added, past], 4) }),
+    );
+    const form = await openCapacity(page);
+    await form.add.click();
+    await form.date.fill("2026-03-08");
+    const duplicate = form.capacity.getByRole("button", {
+        name: "Correct this day's change",
+    });
+    const limitLabel = form.capacity.getByText("Grid export limit (MW)", {
+        exact: true,
+    });
+    const bottom = await duplicate.evaluate(
+        (button) => button.getBoundingClientRect().bottom,
+    );
+    const top = await limitLabel.evaluate(
+        (label) => label.getBoundingClientRect().top,
+    );
+    expect.soft(top - bottom).toBeGreaterThanOrEqual(12);
+    await form.date.fill("2025-11-01");
+    await form.limit.fill("95");
+    await form.save.click();
+    const receipt = form.capacity.getByRole("status");
+    await expect(receipt).toHaveText("Saved.");
+    expect
+        .soft(
+            await receipt.evaluate((node) =>
+                parseFloat(getComputedStyle(node).marginBottom),
+            ),
+        )
+        .toBeGreaterThan(0);
+    const saved = form.row(/1 November 2025/);
+    await expect(saved).toBeFocused();
+    expect(
+        await saved.evaluate((node) => getComputedStyle(node).outlineWidth),
+    ).toBe("3px");
+});
+
+test("read-only technical details use the Turkish inverter wording", async ({
+    page,
+}) => {
+    await mockCapacity(page, { role: "viewer", language: "tr" });
+    await page.goto(settings);
+    await expect(
+        page.getByText("İnverter gücü (MW AC)", { exact: true }),
+    ).toBeVisible();
 });

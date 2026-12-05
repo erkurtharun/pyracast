@@ -60,7 +60,7 @@ export function MountingField({ initial }: { initial?: Mounting }) {
                 </span>
             )}
             {notice && (
-                <p className="fine" id={`${id}-fixed`}>
+                <p className="fine field-warning" id={`${id}-fixed`}>
                     {t("fixedForecastNotice")}
                 </p>
             )}

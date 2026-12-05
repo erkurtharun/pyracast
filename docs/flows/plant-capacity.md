@@ -7,9 +7,13 @@ declaration requires both values and defaults the first capacity day to the decl
 
 The Capacity panel follows Technical details. The server labels the newest-first rows as planned, current or past. Each past row ends the day before the next row begins. Viewers and blocked administrators read the same dates and figures.
 
-A workspace administrator can open one inline form to add, correct or delete a change. Add starts on the plant-local day and prefills the values in force for the chosen date. Changing the date preserves typed values. Correction opens the selected row, and an occupied day links to its correction. Delete previews the preceding values or the resulting gap, and names any equal neighbour that will be merged. A conflict refreshes the rows and asks for confirmation again if deletion is still allowed.
+An editing workspace administrator can add a change or tap a row marked with a chevron to correct it. While one inline form is open, the other rows remain readable as text and the Add action is hidden. Cancel returns focus to the selected row if it is still listed, or to Add.
 
-Each operation uses the revision it was opened or confirmed on. An unanswered save repeats the original body and revision. After success, a stale poll cannot replace newer capacity or technical details. The portfolio and technical CSV use the current row. Outage ceilings use the capacity in force on the plant-local start day, with the earliest row as the floor for that lookup.
+Add starts on the plant-local day. Untouched fields follow the values in force on the chosen day in the displayed list, including after a poll. Date changes and polls preserve typed fields, and polls preserve focus and field errors. Correction starts with the selected row's values. An occupied day links to its correction and transfers only typed fields.
+
+A correction conflict refreshes the list and focuses the notice. If the row was deleted, the form becomes Add and keeps only the typed fields. Delete previews the preceding values or the resulting gap and names any equal neighbour that will be merged. A delete conflict refreshes the rows and asks for confirmation again if deletion is still allowed.
+
+Each operation uses the revision it was opened or confirmed on. An unanswered save repeats the original body and revision. After success, a stale poll cannot replace newer capacity or technical details. The portfolio and technical CSV use the current row. Outage panel and export ceilings use the capacity in force on the plant-local start day, with the earliest row as the fallback before the first change.
 
 ## Entry points
 

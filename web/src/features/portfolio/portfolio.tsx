@@ -244,22 +244,22 @@ export function Portfolio() {
                             <Empty title={t("noMatches")}>
                                 {t("differentSearch")}
                             </Empty>
-                        ) : canManage ? (
-                            <Empty title={t("firstPlant")}>
-                                {t("addDetails")}
-                            </Empty>
+                        ) : offerCreate ? (
+                            <>
+                                <Empty title={t("firstPlant")}>
+                                    {t("addDetails")}
+                                </Empty>
+                                <div className="empty-action">
+                                    <button
+                                        className="button"
+                                        onClick={() => setCreating(true)}
+                                    >
+                                        {t("addPlant")}
+                                    </button>
+                                </div>
+                            </>
                         ) : (
-                            <Empty title={t("noPlants")} />
-                        )}
-                        {offerCreate && !rows.length && (
-                            <div className="empty-action">
-                                <button
-                                    className="button"
-                                    onClick={() => setCreating(true)}
-                                >
-                                    {t("addPlant")}
-                                </button>
-                            </div>
+                            !canManage && <Empty title={t("noPlants")} />
                         )}
                     </>
                 )}

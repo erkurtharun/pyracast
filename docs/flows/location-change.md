@@ -2,7 +2,7 @@
 
 A workspace administrator asks to move a plant's `Region` (coordinates and their derived time zone) from the plant's Location settings and may withdraw the request while it is pending. A platform administrator approves or rejects it in the operator console. Rejection and withdrawal change only the request. Approval rewrites the region, bumps its `revision`, sets it to `pending` and clears `approved_revision`, `approved_at` and `approved_binding`. The plant needs approval again at the new location. A plant that was never approved and has no connection for its location moves at once, without review.
 
-The Settings view shows current coordinates and derives the time zone on the server. Workspace administrators open Change location to request or withdraw a move. Viewers see the current coordinates and the pending request or latest outcome.
+Settings shows current coordinates and the pending request or latest outcome to everyone. A pending request names the requested coordinates beside its status. An editing workspace administrator can withdraw it. When no request is pending, an editing administrator can open Change location to enter a request. The disclosure explains that approving the move stops forecasts until the plant is approved at its new location. Viewers and blocked administrators see the same location and request information as plain text.
 
 ## Entry points
 

@@ -3,6 +3,7 @@ import { useLocale } from "next-intl";
 import { useMemo } from "react";
 import {
     formatComputed,
+    formatEditableDecimal,
     formatPercent,
     formatRecorded,
     formatRecordedQuantity,
@@ -33,6 +34,8 @@ export function useFormat() {
             recorded: (value: unknown) => formatRecorded(locale, value),
             recordedQuantity: (value: unknown, unit: string) =>
                 formatRecordedQuantity(locale, value, unit),
+            editableDecimal: (value: number | null | undefined) =>
+                formatEditableDecimal(locale, value),
             computed: (value: unknown) => formatComputed(locale, value),
             rounded: (value: unknown, unit: SummaryUnit) =>
                 formatRounded(locale, value, unit),

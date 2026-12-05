@@ -152,10 +152,12 @@ export function useFieldError(name: string) {
 function Messages({
     id,
     hint,
+    warningHint,
     error,
 }: {
     id: string;
     hint?: string;
+    warningHint?: boolean;
     error?: string;
 }) {
     return (
@@ -166,7 +168,12 @@ function Messages({
                 </span>
             )}
             {hint && (
-                <span className="field-hint" id={`${id}-hint`}>
+                <span
+                    className={
+                        warningHint ? "field-hint field-warning" : "field-hint"
+                    }
+                    id={`${id}-hint`}
+                >
                     {hint}
                 </span>
             )}
@@ -180,6 +187,7 @@ export function Field({
     type = "text",
     required = false,
     hint,
+    warningHint,
     onChange,
     ...input
 }: {
@@ -200,6 +208,7 @@ export function Field({
     spellCheck?: boolean;
     inputMode?: "decimal";
     hint?: string;
+    warningHint?: boolean;
     maxLength?: number;
     minLength?: number;
     onChange?: ChangeEventHandler<HTMLInputElement>;
@@ -216,7 +225,12 @@ export function Field({
                 required={required}
                 onChange={onChange}
             />
-            <Messages id={control.id} hint={hint} error={control.error} />
+            <Messages
+                id={control.id}
+                hint={hint}
+                warningHint={warningHint}
+                error={control.error}
+            />
         </div>
     );
 }

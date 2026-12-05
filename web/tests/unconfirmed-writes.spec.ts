@@ -1579,10 +1579,10 @@ for (const language of ["en", "tr"] as const)
         await page
             .getByRole("button", { name: "Continue", exact: true })
             .click();
+        await page.getByRole("radio", { name: "Single-axis tracking" }).check();
         await page.getByLabel("Panel capacity (MWp)").fill("5");
-        await page
-            .getByRole("button", { name: "Continue", exact: true })
-            .click();
+        await page.getByLabel("Grid export limit (MW)").fill("4");
+        await page.getByLabel("Production start date").fill("2025-10-01");
         await page.getByRole("button", { name: "Send for approval" }).click();
         const main = page.locator("main");
         await expectUnconfirmed(main, false);

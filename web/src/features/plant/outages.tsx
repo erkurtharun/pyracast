@@ -192,13 +192,14 @@ export function Outages({
         ((change: OutageChange) =>
             lost.payload === attemptPayload(change, direct, configured));
     const ceilings = (outage?: Outage): Ceilings | undefined =>
-        configuration &&
-        (!outage ||
-            !outage.ends_at ||
-            outage.declared_configuration_id === configuration.id)
+        configuration
             ? {
                   rows: capacity.rows,
-                  inverter_capacity_mw: configuration.inverter_capacity_mw,
+                  ...((!outage?.ends_at ||
+                      outage.declared_configuration_id ===
+                          configuration.id) && {
+                      inverter_capacity_mw: configuration.inverter_capacity_mw,
+                  }),
               }
             : undefined;
     const holdText = (hold: Hold) =>

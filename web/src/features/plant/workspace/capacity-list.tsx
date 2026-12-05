@@ -15,7 +15,6 @@ import {
 import type { components } from "@/lib/schema";
 import {
     CapacityValueFields,
-    decimalText,
     decimalValue,
     type CapacityValues,
 } from "@/features/portfolio/capacity-value-fields";
@@ -44,7 +43,7 @@ type Edits = Partial<CapacityValues>;
 type Target = {
     row?: CapacityRow;
     day: string;
-    base: Capacity;
+    revision: number;
     edits: Edits;
 };
 type Focus = "add" | "heading" | number;
@@ -80,17 +79,23 @@ export function CapacityList({
     const rows = capacity.rows;
     const active = permitted ? target : null;
     useEffect(() => {
-        if (!active && focus !== undefined)
-            panel.current
-                ?.querySelector<HTMLElement>(`[data-capacity-focus="${focus}"]`)
-                ?.focus();
+        if (active || focus === undefined) return;
+        const destination = panel.current?.querySelector<HTMLElement>(
+            `[data-capacity-focus="${focus}"]`,
+        );
+        (
+            destination ??
+            panel.current?.querySelector<HTMLElement>(
+                '[data-capacity-focus="add"]',
+            )
+        )?.focus();
     }, [active, focus]);
 
     function open(row?: CapacityRow, edits: Edits = {}) {
         setReceipt(undefined);
         setTarget({
             row,
-            base: capacity,
+            revision: capacity.revision,
             day: row?.first_day ?? plantDay(timezone),
             edits,
         });
@@ -131,25 +136,23 @@ export function CapacityList({
             <h2 tabIndex={-1} data-capacity-focus="heading">
                 {t("title")}
             </h2>
-            <div role="status">
+            <div className="capacity-receipt" role="status">
                 {receipt === "saved"
                     ? common("saved")
                     : receipt === "deleted"
                       ? t("deleted")
                       : ""}
             </div>
-            {permitted && (!active || active.row) && (
-                <div inert={!!active} aria-hidden={active ? true : undefined}>
-                    <button
-                        type="button"
-                        className="button secondary"
-                        aria-expanded={false}
-                        data-capacity-focus="add"
-                        onClick={() => open()}
-                    >
-                        {t("add")}
-                    </button>
-                </div>
+            {permitted && !active && (
+                <button
+                    type="button"
+                    className="button secondary"
+                    aria-expanded={false}
+                    data-capacity-focus="add"
+                    onClick={() => open()}
+                >
+                    {t("add")}
+                </button>
             )}
             <div className="capacity-rows">
                 {[
@@ -162,8 +165,11 @@ export function CapacityList({
                                 key={row.entry}
                                 rows={rows}
                                 row={row}
-                                inert={!!active}
-                                onOpen={permitted ? () => open(row) : undefined}
+                                onOpen={
+                                    permitted && !active
+                                        ? () => open(row)
+                                        : undefined
+                                }
                             />
                         ),
                     ),
@@ -176,12 +182,10 @@ export function CapacityList({
 function CapacityLine({
     rows,
     row,
-    inert,
     onOpen,
 }: {
     rows: CapacityRow[];
     row: CapacityRow;
-    inert: boolean;
     onOpen?: () => void;
 }) {
     const t = useTranslations("PlantCapacity");
@@ -219,16 +223,21 @@ function CapacityLine({
             type="button"
             className="capacity-row"
             data-capacity-focus={row.entry}
-            inert={inert}
             aria-expanded={false}
             onClick={onOpen}
         >
             {content}
+            <span className="capacity-chevron" aria-hidden="true" />
         </button>
     ) : (
         <div className="capacity-row">{content}</div>
     );
 }
+
+type Attempt = {
+    body: Operation;
+    edits: Edits;
+};
 
 type Changed = { previous: CapacityRow; current: CapacityRow };
 type Draft = Target & {
@@ -281,13 +290,13 @@ function CapacityEditor({
     const labels = useTranslations("PlantConfiguration");
     const format = useFormat();
     const [draft, setDraft] = useState<Draft>({ ...target, dayEdited: false });
-    const [attempt, setAttempt] = useState<Operation>();
+    const [attempt, setAttempt] = useState<Attempt>();
     const [deletion, setDeletion] = useState<DeleteState>({ kind: "idle" });
     const deleteRunning = useRef(false);
     const heading = useRef<HTMLHeadingElement>(null);
     const deleteButton = useRef<HTMLButtonElement>(null);
     const restoreDeleteFocus = useRef(false);
-    const { row, base, day, edits, conflict, dayEdited } = draft;
+    const { row, revision, day, edits, conflict, dayEdited } = draft;
     const confirming =
         deletion.kind === "confirm" || deletion.kind === "sending";
 
@@ -302,12 +311,17 @@ function CapacityEditor({
         deletion.kind === "sending" ? deletion.submission : null,
     );
     useLeaveGuard(deletion.kind === "confirm");
-    const inForce = row ?? capacityOn(base.rows, day);
+    const inForce =
+        attempt?.body.first_day === day && attempt.edits === edits
+            ? attempt.body
+            : (row ?? capacityOn(plant.capacity.rows, day));
     const values = {
         dc_capacity_mw:
-            edits.dc_capacity_mw ?? decimalText(inForce?.dc_capacity_mw),
+            edits.dc_capacity_mw ??
+            format.editableDecimal(inForce?.dc_capacity_mw),
         export_limit_mw:
-            edits.export_limit_mw ?? decimalText(inForce?.export_limit_mw),
+            edits.export_limit_mw ??
+            format.editableDecimal(inForce?.export_limit_mw),
     };
     const duplicate = plant.capacity.rows.find(
         (candidate) =>
@@ -324,7 +338,7 @@ function CapacityEditor({
     function operation(data: FormData): Operation {
         return {
             operation: row ? "correct" : "add",
-            revision: base.revision,
+            revision,
             ...(row && { entry: row.entry }),
             first_day: formText(data, "first_day"),
             export_limit_mw: decimalValue(formText(data, "export_limit_mw")),
@@ -333,16 +347,17 @@ function CapacityEditor({
     }
     const repeats = (data: FormData) =>
         !!attempt &&
-        JSON.stringify(operation(data)) === JSON.stringify(attempt);
+        JSON.stringify(operation(data)) === JSON.stringify(attempt.body);
 
     async function save(data: FormData) {
-        const body = attempt && repeats(data) ? attempt : operation(data);
+        const body = attempt && repeats(data) ? attempt.body : operation(data);
         try {
             const answer = await api.post(capacityPath, { path: scope, body });
             saved(answer, body.first_day);
         } catch (error) {
-            if (error instanceof UnconfirmedError) setAttempt(body);
-            else setAttempt(undefined);
+            setAttempt(
+                error instanceof UnconfirmedError ? { body, edits } : undefined,
+            );
             const current = capacityConflict(error, plant.id);
             if (current && row) {
                 const next = current.capacity.rows.find(
@@ -351,10 +366,9 @@ function CapacityEditor({
                 update(current);
                 setDraft({
                     ...draft,
-                    base: current.capacity,
+                    revision: current.capacity.revision,
                     row: next,
                     day: next && !dayEdited ? next.first_day : day,
-                    edits: next ? edits : { ...values },
                     conflict: next
                         ? { previous: row, current: next }
                         : "deleted",
@@ -484,7 +498,7 @@ function CapacityEditor({
                 </ConfirmAction>
             ) : (
                 <ActionForm
-                    key={base.revision}
+                    key={revision}
                     submit={t("save")}
                     repeatSubmit={t("sendAgain")}
                     onSubmit={save}
@@ -520,7 +534,7 @@ function CapacityEditor({
                     }
                 >
                     {conflict && (
-                        <Notice>
+                        <Notice focus>
                             <p>
                                 {t(
                                     conflict === "deleted"
@@ -582,7 +596,7 @@ function CapacityDayField({
     const t = useTranslations("PlantCapacity");
     const error = useFieldError("first_day");
     return (
-        <div>
+        <div className="capacity-day">
             <Field
                 label={t("day")}
                 name="first_day"
