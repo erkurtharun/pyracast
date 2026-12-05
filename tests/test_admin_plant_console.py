@@ -1,11 +1,13 @@
 import html
 import json
 import re
+from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from django.apps import apps
 from django.db.models import QuerySet
 from django.test import Client
 from django.utils import timezone
@@ -29,11 +31,80 @@ from pyracast.regions.models import (
 from pyracast.regions.operations import request_location_change
 from tests.support.api import verified_admin
 from tests.support.domain import NOW, FakeAdapter, System, make_system
+from tests.support.ob4 import SiteFree, site_free_approval
+from tests.support.ob4 import site_free as site_free
 from tests.support.plant_operations import make_plant, request_run
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def test_review_refuses_a_capacity_change_made_after_the_declaration_was_shown(
+    site_free: SiteFree,
+) -> None:
+    shown = site_free_approval(site_free.region)
+    prefix = f"/api/tenants/{site_free.tenant.pk}/regions/{site_free.region.pk}/plants/"
+    client = Client()
+    client.force_login(site_free.member)
+    saved = client.post(
+        f"{prefix}{site_free.plant.pk}/capacity/",
+        {
+            "operation": "add",
+            "revision": 1,
+            "first_day": "2027-01-01",
+            "dc_capacity_mw": 110,
+            "export_limit_mw": 80,
+        },
+        content_type="application/json",
+    )
+    assert saved.status_code == 200, saved.content
+    url = f"/admin/plants/{site_free.region.pk}/"
+    refused = site_free.client.post(url, shown)
+    assert refused.status_code == 400, refused.content
+    site_free.region.refresh_from_db()
+    assert site_free.region.status == RegionStatus.PENDING
+    approved = site_free.client.post(url, site_free_approval(site_free.region))
+    assert approved.status_code == 302, approved.content
+    result = client.get(prefix).json()["results"][0]
+    assert result["capacity"] == saved.json()["capacity"]
+
+
+def test_console_add_and_preapproval_edit_record_the_platform_capacity(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(timezone, "now", lambda: datetime(2026, 12, 10, 5, 40, tzinfo=UTC))
+    tenant = Tenant.objects.create(name="Console customer")
+    client, operator = verified_admin()
+    response = client.post(
+        f"/admin/workspaces/{tenant.pk}/plants/new/",
+        site_values(export_limit_mw="10"),
+    )
+    assert response.status_code == 302, response.content
+    region = Region.objects.get(tenant=tenant)
+    revisions = apps.get_model("plants", "PlantCapacity")._default_manager
+    original = revisions.get(plant__region=region)
+    assert (original.revision, original.origin, original.actor_id) == (1, "platform", operator.pk)
+    url = f"/admin/plants/{region.pk}/details/"
+    saved = client.post(url, details(client, region, dc_capacity_mw="15"))
+    assert saved.status_code == 302, saved.content
+    current = revisions.get(plant__region=region, revision=2)
+    assert (current.origin, current.actor_id) == ("platform", operator.pk)
+    rows = apps.get_model("plants", "PlantCapacityRow")._default_manager
+    assert rows.get(capacity=current).dc_capacity_mw == 15
+
+
+def test_console_technical_details_cannot_edit_capacity_after_approval() -> None:
+    system, _ = approved_plant()
+    client, _ = verified_admin()
+    url = f"/admin/plants/{system.region.pk}/details/"
+    page = client.get(url)
+    assert page.status_code == 200, page.content
+    assert b'name="dc_capacity_mw"' not in page.content
+    assert b'name="export_limit_mw"' not in page.content
+    assert b'name="capacities_from"' not in page.content
+    response = client.post(url, details(client, system.region, dc_capacity_mw="140"))
+    assert response.status_code == 400, response.content
 
 
 def site_values(**changes: str) -> dict[str, str]:

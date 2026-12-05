@@ -1,4 +1,5 @@
 from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime
 from threading import Barrier
 from typing import Any
 
@@ -93,6 +94,68 @@ def test_combined_site_api_saves_technical_submission_before_provider_approval()
     assert updated.json()["current_configuration"] is None
     assert updated.json()["parameters"]["dc_capacity_mw"] == 130
     assert PlantSubmission.objects.count() == 1
+
+
+def test_site_declaration_records_capacity_from_the_plant_local_day(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system = make_system()
+    monkeypatch.setattr(timezone, "now", lambda: datetime(2026, 12, 9, 22, tzinfo=UTC))
+    client = Client()
+    client.force_login(system.member)
+    response = client.post(
+        f"/api/tenants/{system.tenant.pk}/sites/",
+        site_values(dc_capacity_mw=50, export_limit_mw=40),
+        content_type="application/json",
+    )
+    assert response.status_code == 201, response.content
+    plant = response.json()["plant"]
+    assert plant["capacity"] == {
+        "revision": 1,
+        "rows": [
+            {
+                "entry": 1,
+                "first_day": "2026-12-10",
+                "dc_capacity_mw": 50,
+                "export_limit_mw": 40,
+                "state": "current",
+            }
+        ],
+    }
+    from django.apps import apps
+
+    assert (
+        apps.get_model("plants", "PlantCapacity")._default_manager.get(plant_id=plant["id"]).origin
+        == "workspace"
+    )
+
+
+@pytest.mark.parametrize(
+    ("field", "message"),
+    [
+        ("capacities_from", "Choose today or an earlier day."),
+        ("export_limit_mw", "Enter a value above 0."),
+    ],
+)
+def test_site_declarations_require_a_current_capacity_pair(
+    monkeypatch: pytest.MonkeyPatch, field: str, message: str
+) -> None:
+    system = make_system()
+    monkeypatch.setattr(timezone, "now", lambda: datetime(2026, 12, 10, 5, 40, tzinfo=UTC))
+    client = Client()
+    client.force_login(system.member)
+    values = site_values()
+    if field == "capacities_from":
+        values[field] = "2026-12-11"
+    else:
+        del values[field]
+    response = client.post(
+        f"/api/tenants/{system.tenant.pk}/sites/",
+        values,
+        content_type="application/json",
+    )
+    assert response.status_code == 400, response.content
+    assert response.json()["fields"] == {field: message}
 
 
 def test_site_api_rejects_invalid_values_and_cross_tenant_access_atomically() -> None:

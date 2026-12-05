@@ -32,6 +32,51 @@ pytestmark = pytest.mark.django_db(transaction=True)
 CAPACITY = ("2025-11-01:92:70", "2026-11-30:100:76")
 
 
+def test_setting_method_facts_refuses_capacity_periods(monkeypatch: pytest.MonkeyPatch) -> None:
+    system, plant = neutral_plant(monkeypatch)
+    with pytest.raises(CommandError, match="unrecognized arguments: --facts"):
+        call_command(
+            "set_method_facts",
+            "--username",
+            system.admin.username,
+            "--plant-id",
+            str(plant.pk),
+            "--altitude-m",
+            "1000",
+            "--history-from",
+            HISTORY_FROM.isoformat(),
+            "--reason",
+            "Set the history date",
+            "--facts",
+            CAPACITY[0],
+            stdout=StringIO(),
+        )
+
+
+def test_configuring_existing_technical_details_refuses_capacity_options(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, plant = neutral_plant(monkeypatch)
+    with pytest.raises(
+        CommandError,
+        match=r"capacity changes are made in the plant's capacity list\.",
+    ):
+        call_command(
+            "configure_plant",
+            "--username",
+            system.member.username,
+            "--region-id",
+            str(system.region.pk),
+            "--plant-id",
+            str(plant.pk),
+            "--name",
+            "Plant",
+            "--dc-capacity-mw",
+            "5",
+            stdout=StringIO(),
+        )
+
+
 @pytest.mark.parametrize(
     ("values", "history_from", "message"),
     [
