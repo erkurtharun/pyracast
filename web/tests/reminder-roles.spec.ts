@@ -3157,10 +3157,12 @@ test("the mock combines the choices of several members of one address and keeps 
 });
 
 for (const schedule of ["hidden", "visible", "unsaved"] as const)
-    for (const typed of [false, true])
-        test(`a ${schedule} schedule keeps its mode and changes revision only for deleted addresses (${typed ? "typed" : "member only"})`, async ({
-            page,
-        }) => {
+    for (const typed of [false, true]) {
+        const name =
+            schedule === "unsaved"
+                ? `a member's departure without a saved schedule changes only the member list (${typed ? "typed" : "member only"})`
+                : `a member's departure keeps a ${schedule} schedule's mode and changes its revision only for deleted addresses (${typed ? "typed" : "member only"})`;
+        test(name, async ({ page }) => {
             const alias = "alias@example.test";
             const { depart, persons } = await reminderApi(page, {
                 recipients: typed ? [OUTSIDE, MEMBER, alias] : [OUTSIDE],
@@ -3194,6 +3196,7 @@ for (const schedule of ["hidden", "visible", "unsaved"] as const)
             expect(after.revision).toBe(typed ? 1 : 0);
             expect(after.hide_recipients).toBe(schedule === "hidden");
         });
+    }
 
 test("the mock refuses each malformed request with the status, code and member the server names", async ({
     page,

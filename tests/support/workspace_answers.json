@@ -210,7 +210,6 @@
         }
       ],
       "enabled": true,
-      "hidden_by_departure": false,
       "hide_recipients": false,
       "include_workspace_members": true,
       "language": "tr",
@@ -273,7 +272,6 @@
       "daily_reminder_limit": 10,
       "deliveries": [],
       "enabled": true,
-      "hidden_by_departure": false,
       "hide_recipients": true,
       "include_workspace_members": false,
       "language": "en",
@@ -1229,7 +1227,6 @@
         }
       ],
       "enabled": true,
-      "hidden_by_departure": null,
       "hide_recipients": false,
       "include_workspace_members": true,
       "language": "tr",
@@ -1265,7 +1262,6 @@
       "daily_reminder_limit": 10,
       "deliveries": [],
       "enabled": true,
-      "hidden_by_departure": null,
       "hide_recipients": true,
       "include_workspace_members": false,
       "language": "en",
