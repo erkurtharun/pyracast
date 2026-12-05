@@ -10,6 +10,7 @@ from django.test.utils import CaptureQueriesContext
 from pyracast.irradiance import local_day_bounds
 from pyracast.method_forecasts.plan_replay import verified_plan_replays
 from pyracast.plants import performance
+from pyracast.plants.compared_hours import rounded_mwh
 from pyracast.plants.models import MethodIssue, ProductionObservation
 from pyracast.plants.performance import production_comparison
 from pyracast.solar import daylight_window
@@ -412,7 +413,10 @@ def test_comparison_uses_the_hours_of_each_selected_update(
             assert [
                 (datetime.fromisoformat(row["start"]), row["predicted_energy_mwh"])
                 for row in day["hours"]
-            ] == [(datetime.fromisoformat(row["start"]), row["energy_mwh"]) for row in expected]
+            ] == [
+                (datetime.fromisoformat(row["start"]), rounded_mwh(row["energy_mwh"]))
+                for row in expected
+            ]
 
 
 def test_comparison_omits_hours_for_a_damaged_forecast(series_reads: SeriesReads) -> None:
