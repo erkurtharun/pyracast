@@ -357,14 +357,12 @@ def build_calibration_dataset(
     sources: dict[str, dict[str, object] | None] = {}
     native_by_day: dict[str, tuple[PowerInterval, ...]] = {}
     unmatched = 0
-    binding = configuration.binding
+    binding = run.binding
     for observation in observations:
         day = observation.starts_at.astimezone(zone).date()
         key = day.isoformat()
         if key not in sources:
-            if binding is None:
-                reference = None
-            elif run.reference_snapshot_ids is not None:
+            if run.reference_snapshot_ids is not None:
                 reference = replay_archived_actual_source(
                     binding,
                     day,
