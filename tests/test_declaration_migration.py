@@ -1,8 +1,9 @@
 from dataclasses import replace
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 
 import pytest
 from django.apps.registry import Apps
+from django.db import connection
 from django.db.models import Model
 from django.utils import timezone
 
@@ -250,6 +251,96 @@ def test_declaration_upgrade_stamps_a_plant_whose_approved_time_zone_corrections
 
     facts = historical_rows(migrated, PlantMethodFacts).filter(plant_id=plant.pk)
     assert list(facts.values_list("latitude", "longitude", "altitude_m")) == [(*point, 812)]
+
+
+def test_the_capacity_and_declaration_cutovers_keep_a_plant_whose_configuration_differs(
+    leaf: None, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    earlier = {"first_day": "2025-09-15", "dc_mw": 41.25, "export_limit_mw": 30.5}
+    in_force = {"first_day": "2026-05-04", "dc_mw": 44.75, "export_limit_mw": 33.5}
+    cutover = datetime(2026, 12, 10, 5, 40, tzinfo=UTC)
+    apps = migrate_schema(("plants", "0016_configuration_location"))
+    system = legacy_system(apps)
+    plant = historical_create(apps, Plant, region_id=system.region.pk, name="Tracking")
+    with monkeypatch.context() as clock:
+        clock.setattr(timezone, "now", lambda: cutover - timedelta(days=10))
+        configuration = historical_create(
+            apps,
+            PlantConfiguration,
+            plant_id=plant.pk,
+            region_id=system.region.pk,
+            binding_id=system.binding.pk,
+            region_revision=system.region.revision,
+            revision=1,
+            latitude=system.region.latitude,
+            longitude=system.region.longitude,
+            timezone=system.region.timezone,
+            mounting_type="tracking",
+            export_limit_mw=32.5,
+            dc_capacity_mw=43.25,
+            created_by_id=system.member.pk,
+        )
+        historical_create(
+            apps,
+            PlantSubmission,
+            plant_id=plant.pk,
+            mounting_type="tracking",
+            export_limit_mw=32.5,
+            dc_capacity_mw=43.25,
+            submitted_by_id=system.member.pk,
+        )
+    plant.current_configuration_id = configuration.pk
+    plant.save(update_fields=("current_configuration",))
+    for revision, periods in ((1, [earlier]), (2, [earlier, in_force])):
+        historical_create(
+            apps,
+            PlantMethodFacts,
+            plant_id=plant.pk,
+            revision=revision,
+            recorded_at=cutover - timedelta(days=5 - revision),
+            altitude_m=900,
+            history_from=HISTORY,
+            actor_id=system.admin.pk,
+            reason="Site history",
+            facts=periods,
+        )
+    monkeypatch.setattr(timezone, "now", lambda: cutover)
+    capsys.readouterr()
+
+    migrated = migrate_schema(TARGET)
+
+    assert (
+        f"plants: plant {plant.pk}: configuration 32.5 MW / 43.25 MWp, "
+        "capacity in force 33.5 MW / 44.75 MWp"
+    ) in capsys.readouterr().out
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT name FROM django_migrations WHERE app = 'plants' AND name >= '0017' ORDER BY id"
+        )
+        assert [name for (name,) in cursor.fetchall()] == [
+            "0017_plant_capacity",
+            "0018_capacity_only_in_list",
+            "0019_declaration",
+        ]
+    assert "dc_capacity_mw" not in table_columns("plants_plantconfiguration")
+    latest = historical_rows(migrated, PlantCapacity).filter(plant_id=plant.pk).latest("revision")
+    assert list(
+        historical_rows(migrated, PlantCapacityRow)
+        .filter(capacity_id=latest.pk)
+        .order_by("first_day")
+        .values_list("first_day", "export_limit_mw", "dc_capacity_mw")
+    ) == [(date(2025, 9, 15), 30.5, 41.25), (date(2026, 5, 4), 33.5, 44.75)]
+    for model in (PlantConfiguration, PlantSubmission):
+        assert historical_rows(migrated, model).values_list("production_start", "eic").get(
+            plant_id=plant.pk
+        ) == (date(2025, 9, 15), "")
+    point = system.region.latitude, system.region.longitude
+    assert list(
+        historical_rows(migrated, PlantMethodFacts)
+        .filter(plant_id=plant.pk)
+        .order_by("revision")
+        .values_list("latitude", "longitude")
+    ) == [point, point]
 
 
 @pytest.mark.parametrize(
