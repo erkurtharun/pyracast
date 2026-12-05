@@ -132,10 +132,10 @@ def display_name_problems(document: dict[str, Any]) -> list[str]:
             problems.append(f"Release reads a different name for {identifier}")
 
     proven = {names.get(job) for job in ("python_coverage", "web_coverage", "scientific")}
-    if release_authorization.PROVEN_JOBS != proven:
+    if proven != release_authorization.PROVEN_JOBS:
         problems.append("Release reads different proven job names")
     required = DISPLAY_NAMES.keys() - STOP_NAMES.keys() - {"merge_proof", "pr_tested"}
-    if release_authorization.PR_REQUIRED_JOBS != {names.get(job) for job in required}:
+    if {names.get(job) for job in required} != release_authorization.PR_REQUIRED_JOBS:
         problems.append("Release reads different required job names")
     stops = {name for identifier, name in names.items() if identifier.startswith("stop_after_")}
     if getattr(release_authorization, "STOP_JOBS", None) != stops:
