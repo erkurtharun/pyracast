@@ -3,6 +3,8 @@ from html import unescape
 from pathlib import Path
 
 import pytest
+from django.conf import LazySettings
+from django.core import mail
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
@@ -27,12 +29,16 @@ from pyracast.plants.approval import (
     decide_review,
     declaration_fingerprint,
 )
+from pyracast.plants.models import Plant, PlantMethodFacts
 from pyracast.plants.operations import plant_edit_block, revise_plant
 from pyracast.plants.parameters import PlantParameters
 from pyracast.regions.models import AuditAction, AuditEvent, Region, RegionStatus
 from pyracast.regions.operations import configure_binding, correct_location, submit_region
 from pyracast.regions.review import SETUP_CHANGED
 from tests.support.metering import FixtureClient, connect
+from tests.support.method_email import issue
+from tests.support.method_issues import FACTS, HISTORY_FROM
+from tests.support.notifications import LOCAL_MAIL
 from tests.support.ob4 import (
     APPROVED_AT,
     MORNING,
@@ -183,6 +189,59 @@ def test_forecast_email_starts_with_the_first_slot_at_or_after_approval(
         "pending",
     )
     assert NotificationDelivery.objects.filter(schedule__region=region).count() == 1
+
+
+def test_the_only_send_after_a_reapproval_on_its_day_is_not_an_edition(
+    site_free: SiteFree, monkeypatch: pytest.MonkeyPatch, settings: LazySettings
+) -> None:
+    settings.MAILERS = LOCAL_MAIL
+    region = site_free.region
+    assert approve_without_site(site_free).status_code == 302
+    configure_reminders(
+        site_free.member,
+        site_free.tenant.pk,
+        region.pk,
+        language="en",
+        enabled=True,
+        recipients=["forecast@example.com"],
+        times=["09:00", "10:00"],
+        now=APPROVED_AT,
+    )
+    nine = MORNING.replace(hour=6, minute=0)
+    monkeypatch.setattr(timezone, "now", lambda: nine - timedelta(hours=1))
+    correct_location(
+        site_free.operator,
+        region.pk,
+        expected_revision=1,
+        latitude=39.1,
+        longitude=35,
+        timezone=region.timezone,
+        reason="Correct the plant location.",
+    )
+    region.refresh_from_db()
+    reapproved_at = nine + timedelta(minutes=30)
+    monkeypatch.setattr(timezone, "now", lambda: reapproved_at)
+    assert approve_without_site(site_free).status_code == 302
+    plant = Plant.objects.get(pk=site_free.plant.pk)
+    facts = PlantMethodFacts.objects.create(
+        plant=plant,
+        revision=1,
+        altitude_m=1000,
+        history_from=HISTORY_FROM,
+        facts=FACTS,
+        recorded_at=reapproved_at,
+        actor=site_free.operator,
+        reason="Use the dated capacity declaration",
+    )
+    issue(facts, MORNING.date() + timedelta(days=1), reapproved_at, 50)
+
+    ten = nine + timedelta(hours=1)
+    (delivery_id,) = enqueue_due(ten + timedelta(minutes=8))
+    assert NotificationDelivery.objects.get(pk=delivery_id).scheduled_for == ten
+    assert process_notification(delivery_id, ten + timedelta(minutes=8))
+    (message,) = mail.outbox
+    assert message.subject == "Solar plant: forecast for Fri 11 Dec"
+    assert message.attachments[0][0] == "pyracast-solar-plant-2026-12-11.xlsx"
 
 
 def test_delivery_creation_refuses_a_slot_before_the_locked_regions_approval(
