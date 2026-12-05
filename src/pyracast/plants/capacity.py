@@ -136,6 +136,14 @@ def check_rows(rows: Sequence[Row], today: date, changed_entry: int | None = Non
             raise DomainError(ErrorCode.INVALID_REQUEST, message, field="export_limit_mw")
 
 
+def neighbours(rows: Sequence[Row], entry: int) -> tuple[Row | None, Row | None]:
+    """The rows on either side of an entry in a list ordered by first day."""
+    index = next(index for index, row in enumerate(rows) if row.entry == entry)
+    before = rows[index - 1] if index else None
+    after = rows[index + 1] if index + 1 < len(rows) else None
+    return before, after
+
+
 def apply(
     operation: Operation,
     base: Sequence[Row],
@@ -167,11 +175,15 @@ def apply(
             raise CapacityConflictError(plant)
         result = [row for row in latest if row.entry != entry]
         if isinstance(operation, Delete):
+            before, after = neighbours(latest, entry)
+            # A delete lets the row before run on and may merge the row after away, so it holds
+            # only on the neighbours its confirmation showed.
+            if (before, after) != neighbours(base, entry):
+                raise CapacityConflictError(plant)
             if in_force(result, today) is None:
                 raise DomainError(ErrorCode.INVALID_REQUEST, DELETE_CURRENT, field="entry")
-            index = list(latest).index(original)
-            if 0 < index < len(latest) - 1 and latest[index - 1].values == latest[index + 1].values:
-                del result[index]
+            if before and after and before.values == after.values:
+                result.remove(after)
         else:
             result.append(operation.row)
     check_rows(result, today, entry)
