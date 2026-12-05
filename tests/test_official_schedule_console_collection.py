@@ -27,6 +27,7 @@ from pyracast.metering.official_schedule_scheduler import (
     DAY,
     enqueue_official_schedule_jobs,
     queue_official_schedule_backfill,
+    retry_missed_official_schedules,
 )
 from pyracast.metering.official_schedules import configure_official_schedule
 from pyracast.plants.models import Plant
@@ -35,6 +36,8 @@ from tests.support.domain import NOW, System
 from tests.support.metering import connect
 from tests.support.official_schedule import automatic_mapping, stored_snapshot
 from tests.support.official_schedule_jobs import (
+    EVENING,
+    MIDNIGHT,
     MOVED_UNIT,
     TODAY,
     UNIT,
@@ -45,6 +48,88 @@ from tests.support.official_schedule_jobs import setup as setup
 from tests.support.trash_operations import sibling_plant
 
 pytestmark = pytest.mark.django_db(transaction=True)
+
+
+@pytest.mark.parametrize("status", [EpiasJobStatus.PENDING, EpiasJobStatus.FAILED])
+def test_the_console_counts_and_offers_retry_only_from_the_delivery_day(
+    setup: tuple[System, Plant, JobProvider],
+    monkeypatch: pytest.MonkeyPatch,
+    status: EpiasJobStatus,
+) -> None:
+    system, plant, _ = setup
+    mapping = manual_mapping(system, plant)
+    delivery_day = TODAY + DAY
+    jobs = OfficialScheduleJob.objects.filter(mapping=mapping, target_date=delivery_day)
+    jobs.create(
+        mapping=mapping,
+        target_date=delivery_day,
+        available_at=EVENING,
+        status=status,
+        last_error=EpiasJobError.PROVIDER_FAILURE,
+        retry_until=MIDNIGHT + timedelta(days=1, hours=9),
+        attempts=1,
+    )
+    client, operator = verified_admin()
+    plan_url = reverse("admin:workspace_official_schedules", args=(system.region.pk,))
+    overview_url = reverse("admin:index")
+    first = format_date(mapping.starts_on, "j M Y")
+    label = format_date(delivery_day, "j M Y")
+    before = jobs.values().get()
+
+    monkeypatch.setattr(timezone, "now", lambda: EVENING)
+    evening_plan = client.get(plan_url).content.decode()
+    evening_overview = client.get(overview_url).content.decode()
+    assert f"Received 0 of 7 days since {first}." in evening_plan
+    assert "Plans not received" not in evening_plan
+    assert "Plant schedule (KGÜP)" not in evening_overview
+    assert retry_missed_official_schedules(operator, plant.pk, now=EVENING) == 0
+    assert jobs.values().get() == before
+
+    monkeypatch.setattr(timezone, "now", lambda: MIDNIGHT)
+    midnight_plan = client.get(plan_url).content.decode()
+    midnight_overview = client.get(overview_url).content.decode()
+    assert f"Received 0 of 8 days since {first}." in midnight_plan
+    if status == EpiasJobStatus.FAILED:
+        assert f"Could not collect the plan: {label}" in midnight_plan
+        assert "Plant schedule (KGÜP)" in midnight_overview
+        assert f'href="{plan_url}#missed-title">Try 1 day again' in midnight_overview
+        assert "Try 1 day again" in midnight_plan
+    else:
+        assert "Plans not received" not in midnight_plan
+        assert "Plant schedule (KGÜP)" not in midnight_overview
+
+
+def test_a_held_delivery_day_needs_mapping_review_instead_of_retry(
+    setup: tuple[System, Plant, JobProvider],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, plant, _ = setup
+    delivery_day = TODAY + DAY
+    mapping = automatic_mapping(system, plant, delivery_day, NOW, unit=UNIT)
+    ScheduleDiscoveryJob.objects.create(
+        connection_revision=mapping.connection_revision,
+        status=EpiasJobStatus.FAILED,
+        last_error=OfficialScheduleDiscoveryError.MAPPING_CHANGED,
+        available_at=NOW,
+    )
+    jobs = OfficialScheduleJob.objects.filter(mapping=mapping, target_date=delivery_day)
+    jobs.create(
+        mapping=mapping,
+        target_date=delivery_day,
+        available_at=NOW,
+        status=EpiasJobStatus.FAILED,
+        last_error=EpiasJobError.PROVIDER_FAILURE,
+        retry_until=MIDNIGHT + timedelta(days=1, hours=9),
+    )
+    before = jobs.values().get()
+    monkeypatch.setattr(timezone, "now", lambda: MIDNIGHT)
+    client, operator = verified_admin()
+    plan_url = reverse("admin:workspace_official_schedules", args=(system.region.pk,))
+    page = client.get(plan_url).content.decode()
+    assert "Review mapping" in page
+    assert "Plans not received" not in page
+    assert retry_missed_official_schedules(operator, plant.pk, now=MIDNIGHT) == 0
+    assert jobs.values().get() == before
 
 
 @pytest.mark.parametrize(

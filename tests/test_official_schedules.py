@@ -462,14 +462,18 @@ def test_reassignment_can_start_when_previous_scope_ends(site: tuple[System, Pla
     assert plant.pk != sibling.pk
 
 
-def test_next_delivery_day_is_available_for_a_bounded_collection(
+def test_collection_refuses_a_future_delivery_day_before_making_a_request(
     site: tuple[System, Plant],
 ) -> None:
     mapping = configure(site, ScheduleProvider())
     provider = ScheduleProvider()
     tomorrow = NOW.date() + timedelta(days=1)
-    assert collect_official_schedule(mapping.pk, tomorrow, client=provider)
-    assert provider.requests == [(FIRST.organization_id, FIRST.uevcb_id, tomorrow)]
+    with pytest.raises(EpiasError, match="invalid_epias_schedule_period"):
+        collect_official_schedule(mapping.pk, tomorrow, client=provider)
+    assert provider.requests == []
+    assert not OfficialScheduleSnapshot.objects.filter(
+        mapping=mapping, target_date=tomorrow
+    ).exists()
 
 
 def test_absurd_unit_metadata_and_aggregate_energy_do_not_publish(
