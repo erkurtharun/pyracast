@@ -244,6 +244,35 @@ def test_smoke_sign_in_uses_a_verified_email_identity(tmp_path: Path) -> None:
     assert membership.tenant.name == "Container smoke"
 
 
+@pytest.mark.django_db
+def test_smoke_approves_a_validated_synthetic_site_for_the_worker(tmp_path: Path) -> None:
+    [probe] = [
+        body
+        for body in re.findall(r"<<'PY'\n(.*?)\nPY$", text(DEPLOY / "smoke.sh"), re.M | re.S)
+        if "approve_region(" in body
+    ]
+    imports = re.findall(r"^(?:from \S+ )?import .*$", probe, re.M)
+    setup = re.search(r"^actor = .*?^job = approve_region\(.*?$", probe, re.M | re.S)
+    assert setup
+    fixture = tmp_path / "smoke_approval.py"
+    fixture.write_text("\n".join([*imports, setup[0]]), encoding="utf-8")
+
+    namespace = runpy.run_path(str(fixture))
+
+    region, binding, job = namespace["region"], namespace["binding"], namespace["job"]
+    region.refresh_from_db()
+    binding.refresh_from_db()
+    assert region.approved_revision == region.revision == binding.region_revision
+    assert (binding.latitude, binding.longitude, binding.timezone) == (
+        region.latitude,
+        region.longitude,
+        region.timezone,
+    )
+    assert binding.validated_at is not None
+    assert job is not None
+    assert job.binding_id == binding.pk
+
+
 def test_release_drains_every_application_service_within_its_stop_grace_period() -> None:
     script = text(DEPLOY / "install-release.sh")
     drain = stop_groups(script, cleanup=False)
