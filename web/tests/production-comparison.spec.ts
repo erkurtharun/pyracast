@@ -1,4 +1,4 @@
-import { setFont } from "./support/font";
+import { withFont } from "./support/font";
 import { expect, test } from "./support/test";
 import type { Locator, Page } from "@playwright/test";
 import { readFile } from "node:fs/promises";
@@ -142,42 +142,45 @@ for (const language of ["en", "tr"] as const) {
             for (const width of [320, 390, 1280]) {
                 await page.setViewportSize({ width, height: 844 });
                 for (const font of ["", "Arial, Liberation Sans, sans-serif"]) {
-                    await setFont(page, font || null);
-                    expect(
-                        await page.evaluate(
-                            () => document.documentElement.scrollWidth,
-                        ),
-                    ).toBe(width);
-                    expect(
-                        await values.evaluateAll((elements) =>
-                            elements.every((element) => {
-                                const walker = document.createTreeWalker(
-                                    element,
-                                    NodeFilter.SHOW_TEXT,
-                                );
-                                const rects: DOMRect[] = [];
-                                const range = document.createRange();
-                                while (walker.nextNode()) {
-                                    const text = walker.currentNode;
-                                    if (
-                                        text.parentElement?.closest(
-                                            ".sr-only",
-                                        ) ||
-                                        !text.textContent?.trim()
-                                    )
-                                        continue;
-                                    range.selectNodeContents(text);
-                                    rects.push(...range.getClientRects());
-                                }
-                                return (
-                                    Math.max(...rects.map((rect) => rect.top)) <
-                                    Math.min(
-                                        ...rects.map((rect) => rect.bottom),
-                                    )
-                                );
-                            }),
-                        ),
-                    ).toBe(true);
+                    await withFont(page, font || null, async () => {
+                        expect(
+                            await page.evaluate(
+                                () => document.documentElement.scrollWidth,
+                            ),
+                        ).toBe(width);
+                        expect(
+                            await values.evaluateAll((elements) =>
+                                elements.every((element) => {
+                                    const walker = document.createTreeWalker(
+                                        element,
+                                        NodeFilter.SHOW_TEXT,
+                                    );
+                                    const rects: DOMRect[] = [];
+                                    const range = document.createRange();
+                                    while (walker.nextNode()) {
+                                        const text = walker.currentNode;
+                                        if (
+                                            text.parentElement?.closest(
+                                                ".sr-only",
+                                            ) ||
+                                            !text.textContent?.trim()
+                                        )
+                                            continue;
+                                        range.selectNodeContents(text);
+                                        rects.push(...range.getClientRects());
+                                    }
+                                    return (
+                                        Math.max(
+                                            ...rects.map((rect) => rect.top),
+                                        ) <
+                                        Math.min(
+                                            ...rects.map((rect) => rect.bottom),
+                                        )
+                                    );
+                                }),
+                            ),
+                        ).toBe(true);
+                    });
                 }
             }
         });

@@ -6,7 +6,7 @@ import {
     mockHourlyComparison,
     plantPath,
 } from "./support/forecast-series";
-import { setFont } from "./support/font";
+import { withFont } from "./support/font";
 import { expect, test } from "./support/test";
 
 const comparison = `${plantPath}/production/?view=comparison`;
@@ -112,20 +112,24 @@ async function checkWidths(page: Page) {
     for (const width of [320, 390]) {
         await page.setViewportSize({ width, height: 844 });
         for (const font of ["", "Arial, Liberation Sans, sans-serif"]) {
-            await setFont(page, font || null);
-            expect(
-                await page.evaluate(() => document.documentElement.scrollWidth),
-            ).toBe(width);
-            for (const region of await page
-                .locator(".comparison-results .table-scroll")
-                .all()) {
+            await withFont(page, font || null, async () => {
                 expect(
-                    await region.evaluate(
-                        (element) => element.scrollWidth - element.clientWidth,
+                    await page.evaluate(
+                        () => document.documentElement.scrollWidth,
                     ),
-                ).toBe(0);
-                await expect(region).not.toHaveAttribute("tabindex", "0");
-            }
+                ).toBe(width);
+                for (const region of await page
+                    .locator(".comparison-results .table-scroll")
+                    .all()) {
+                    expect(
+                        await region.evaluate(
+                            (element) =>
+                                element.scrollWidth - element.clientWidth,
+                        ),
+                    ).toBe(0);
+                    await expect(region).not.toHaveAttribute("tabindex", "0");
+                }
+            });
         }
     }
 }

@@ -4,7 +4,7 @@ import {
     mockHourlyComparison,
     plantPath,
 } from "./support/forecast-series";
-import { setFont } from "./support/font";
+import { withFont } from "./support/font";
 import { expect, test } from "./support/test";
 import type { Locator } from "@playwright/test";
 
@@ -127,89 +127,101 @@ for (const language of ["en", "tr"] as const) {
         for (const width of [320, 390]) {
             await page.setViewportSize({ width, height: 740 });
             for (const font of [null, "Arial, Liberation Sans, sans-serif"]) {
-                await setFont(page, font);
-                expect(
-                    await page.evaluate(
-                        () => document.documentElement.scrollWidth,
-                    ),
-                ).toBe(width);
-                for (const table of await page.locator(".table-scroll").all()) {
+                await withFont(page, font, async () => {
                     expect(
-                        await table.evaluate(
-                            (element) =>
-                                element.scrollWidth - element.clientWidth,
+                        await page.evaluate(
+                            () => document.documentElement.scrollWidth,
                         ),
-                    ).toBe(0);
-                }
-                expect(
-                    await provisional.evaluate((element) => {
-                        const style = getComputedStyle(element);
-                        const line = parseFloat(style.lineHeight);
-                        return Math.abs(
-                            element.getBoundingClientRect().height - line,
-                        );
-                    }),
-                ).toBeLessThan(1);
-                const controls = [
-                    excel,
-                    page.getByText(copy.missing, { exact: true }),
-                    ...(await rows.all()),
-                    previous,
-                    next,
-                    back,
-                    page.getByText(copy.hours, { exact: true }),
-                ];
-                await page.locator(".comparison-time select").focus();
-                let last: { x: number; y: number } | undefined;
-                for (const control of controls) {
-                    await page.keyboard.press("Tab");
-                    await expect(control).toBeFocused();
-                    expect(
-                        await control.evaluate((element) =>
-                            element.matches(":focus-visible"),
-                        ),
-                    ).toBe(true);
-                    if (
-                        await control.evaluate((element) =>
-                            element.matches(".comparison-date-button"),
-                        )
-                    ) {
-                        await expect(control).toHaveCSS("outline-width", "0px");
+                    ).toBe(width);
+                    for (const table of await page
+                        .locator(".table-scroll")
+                        .all()) {
                         expect(
-                            await control.evaluate(
+                            await table.evaluate(
                                 (element) =>
-                                    getComputedStyle(element, "::after")
-                                        .outlineWidth,
+                                    element.scrollWidth - element.clientWidth,
                             ),
-                        ).toBe("2px");
+                        ).toBe(0);
                     }
-                    const box = await control.evaluate((element) => {
-                        const { x, y } = element.getBoundingClientRect();
-                        return { x: x + window.scrollX, y: y + window.scrollY };
-                    });
-                    if (last)
+                    expect(
+                        await provisional.evaluate((element) => {
+                            const style = getComputedStyle(element);
+                            const line = parseFloat(style.lineHeight);
+                            return Math.abs(
+                                element.getBoundingClientRect().height - line,
+                            );
+                        }),
+                    ).toBeLessThan(1);
+                    const controls = [
+                        excel,
+                        page.getByText(copy.missing, { exact: true }),
+                        ...(await rows.all()),
+                        previous,
+                        next,
+                        back,
+                        page.getByText(copy.hours, { exact: true }),
+                    ];
+                    await page.locator(".comparison-time select").focus();
+                    let last: { x: number; y: number } | undefined;
+                    for (const control of controls) {
+                        await page.keyboard.press("Tab");
+                        await expect(control).toBeFocused();
                         expect(
-                            box.y > last.y - 8 &&
-                                (box.y > last.y + 8 || box.x > last.x),
+                            await control.evaluate((element) =>
+                                element.matches(":focus-visible"),
+                            ),
                         ).toBe(true);
-                    last = box;
-                }
-                await rows.first().tap();
-                await expect(page).toHaveURL(/day=2026-11-11/);
-                await expect(heading).toBeFocused();
-                await expect(
-                    page
-                        .locator(".comparison-day-heading")
-                        .getByText(copy.provisional, { exact: true }),
-                ).toBeVisible();
-                await previous.click();
-                await expect(page).toHaveURL(/day=2026-11-10/);
-                await expect(previous).toBeFocused();
-                await expect(button).toHaveAttribute("aria-current", "true");
-                expect(await page.evaluate(() => window.history.length)).toBe(
-                    history,
-                );
-                expect(requests).toHaveLength(count);
+                        if (
+                            await control.evaluate((element) =>
+                                element.matches(".comparison-date-button"),
+                            )
+                        ) {
+                            await expect(control).toHaveCSS(
+                                "outline-width",
+                                "0px",
+                            );
+                            expect(
+                                await control.evaluate(
+                                    (element) =>
+                                        getComputedStyle(element, "::after")
+                                            .outlineWidth,
+                                ),
+                            ).toBe("2px");
+                        }
+                        const box = await control.evaluate((element) => {
+                            const { x, y } = element.getBoundingClientRect();
+                            return {
+                                x: x + window.scrollX,
+                                y: y + window.scrollY,
+                            };
+                        });
+                        if (last)
+                            expect(
+                                box.y > last.y - 8 &&
+                                    (box.y > last.y + 8 || box.x > last.x),
+                            ).toBe(true);
+                        last = box;
+                    }
+                    await rows.first().tap();
+                    await expect(page).toHaveURL(/day=2026-11-11/);
+                    await expect(heading).toBeFocused();
+                    await expect(
+                        page
+                            .locator(".comparison-day-heading")
+                            .getByText(copy.provisional, { exact: true }),
+                    ).toBeVisible();
+                    await previous.click();
+                    await expect(page).toHaveURL(/day=2026-11-10/);
+                    await expect(previous).toBeFocused();
+                    await expect(button).toHaveAttribute(
+                        "aria-current",
+                        "true",
+                    );
+                    expect(
+                        await page.evaluate(() => window.history.length),
+                    ).toBe(history);
+                    expect(requests).toHaveLength(count);
+                });
             }
         }
         await page.setViewportSize({ width: 1280, height: 844 });
@@ -382,19 +394,23 @@ for (const language of ["en", "tr"] as const) {
             ),
         ).toBeVisible();
         for (const font of ["", "Arial, Liberation Sans, sans-serif"]) {
-            await setFont(page, font || null);
-            expect(
-                await page.evaluate(() => document.documentElement.scrollWidth),
-            ).toBe(320);
-            for (const region of await page
-                .locator(".comparison-results .table-scroll")
-                .all()) {
+            await withFont(page, font || null, async () => {
                 expect(
-                    await region.evaluate(
-                        (element) => element.scrollWidth - element.clientWidth,
+                    await page.evaluate(
+                        () => document.documentElement.scrollWidth,
                     ),
-                ).toBe(0);
-            }
+                ).toBe(320);
+                for (const region of await page
+                    .locator(".comparison-results .table-scroll")
+                    .all()) {
+                    expect(
+                        await region.evaluate(
+                            (element) =>
+                                element.scrollWidth - element.clientWidth,
+                        ),
+                    ).toBe(0);
+                }
+            });
         }
         allWaiting = true;
         await page.reload();
