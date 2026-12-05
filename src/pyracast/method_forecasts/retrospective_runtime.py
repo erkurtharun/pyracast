@@ -138,6 +138,7 @@ class UnitScope:
 class UnitLease:
     unit: RetrospectiveUnit
     token: UUID
+    region_revision: int
 
 
 def _key_held(unit: RetrospectiveUnit) -> bool:
@@ -210,21 +211,34 @@ def _claim(scope: UnitScope) -> UnitLease | None:
         unit.save(
             update_fields=("status", "attempts", "lease_token", "lease_expires_at", "dispatched_at")
         )
-        return UnitLease(unit, token)
+        return UnitLease(unit, token, unit.request.plant.region.revision)
+
+
+def _retry(unit: RetrospectiveUnit, at: datetime) -> None:
+    unit.status = UnitStatus.RETRY
+    unit.available_at = at
+    release(unit)
+    unit.save(
+        update_fields=("status", "attempts", "available_at", "lease_token", "lease_expires_at")
+    )
 
 
 def _finish(
     scope: UnitScope,
-    token: UUID,
+    lease: UnitLease,
     result: RetrospectiveResult | OpenMeteoError | OperationalError,
 ) -> None:
     with transaction.atomic():
         unit = scope.lock()
         now = timezone.now()
-        if unit is None or not owns(unit, token, UnitStatus.RUNNING, now):
+        if unit is None or not owns(unit, lease.token, UnitStatus.RUNNING, now):
             return
         if _key_held(unit):
             _done(unit, now, UnitOutcome.ALREADY_THERE)
+        elif unit.request.plant.region.revision != lease.region_revision:
+            # A location change voids the result without spending the attempt.
+            unit.attempts -= 1
+            _retry(unit, now)
         elif isinstance(result, RetrospectiveResult):
             if result.reason is None:
                 MethodIssue.objects.bulk_create(result.rows)
@@ -235,10 +249,7 @@ def _finish(
             _done(unit, now, UnitOutcome.NOT_COMPUTED, MethodIssueStatus.ATTEMPTS_EXHAUSTED)
         else:
             retry_after = result.retry_after_seconds if isinstance(result, OpenMeteoError) else None
-            unit.status = UnitStatus.RETRY
-            unit.available_at = next_retry_at(now, unit.attempts, retry_after)
-            release(unit)
-            unit.save(update_fields=("status", "available_at", "lease_token", "lease_expires_at"))
+            _retry(unit, next_retry_at(now, unit.attempts, retry_after))
 
 
 def deliver_retrospective_unit(
@@ -279,4 +290,4 @@ def deliver_retrospective_unit(
             )
     except (OpenMeteoError, OperationalError) as error:
         result = error
-    _finish(scope, lease.token, result)
+    _finish(scope, lease, result)

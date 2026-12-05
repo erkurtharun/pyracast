@@ -86,9 +86,7 @@ def _period(
     if configuration is None or configuration.mounting_type != MountingType.TRACKING:
         return None
     region = plant.region
-    if update_start(region) is None or not recorded_in_cell(
-        facts, region.latitude, region.longitude
-    ):
+    if update_start(region) is None:
         return None
 
     zone = ZoneInfo(region.timezone)
@@ -129,14 +127,25 @@ def computable_period(plant: Plant, now: datetime) -> Period | None:
     return selection.period if selection is not None else None
 
 
+def stored_period(plant: Plant, now: datetime) -> Period | None:
+    # Saved days stay readable after a move; only a new calculation needs facts of the cell.
+    if not Plant.objects.active().filter(pk=plant.pk).exists():
+        return None
+    inputs = _latest_inputs(plant, now)
+    return _period(plant, now, *inputs) if inputs is not None else None
+
+
 def requested_slots(
     plant: Plant,
     first: date,
     last: date,
     times: tuple[str, ...] | None,
     now: datetime,
+    *,
+    stored: bool = False,
 ) -> tuple[Slot, ...]:
-    return _requested_slots(computable_period(plant, now), first, last, times)
+    period = stored_period(plant, now) if stored else computable_period(plant, now)
+    return _requested_slots(period, first, last, times)
 
 
 def _requested_slots(
@@ -344,13 +353,22 @@ def selection_plant(region_id: int) -> Plant | None:
     )
 
 
-def read_selection(plant: Plant | None, now: datetime) -> Selection | None:
-    if plant is None or (facts := latest_facts(plant)) is None:
+def _latest_inputs(plant: Plant, now: datetime) -> tuple[PlantMethodFacts, PlantCapacity] | None:
+    if (facts := latest_facts(plant)) is None:
         return None
     capacity = latest_capacity(plant.pk, as_of=now)
-    if capacity is None:
+    return (facts, capacity) if capacity is not None else None
+
+
+def read_selection(plant: Plant | None, now: datetime) -> Selection | None:
+    if plant is None or (inputs := _latest_inputs(plant, now)) is None:
         return None
-    return Selection(plant, facts, capacity, _period(plant, now, facts, capacity))
+    facts, capacity = inputs
+    region = plant.region
+    in_cell = recorded_in_cell(facts, region.latitude, region.longitude)
+    return Selection(
+        plant, facts, capacity, _period(plant, now, facts, capacity) if in_cell else None
+    )
 
 
 @dataclass(frozen=True)

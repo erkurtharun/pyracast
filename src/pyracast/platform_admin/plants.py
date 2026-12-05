@@ -290,15 +290,18 @@ def new_plant(request: HttpRequest, tenant_id: int, *, site: PlatformAdminSite) 
     form = SiteForm(form_data(request))
 
     def create() -> HttpResponse:
-        with transaction.atomic():
-            region = submit_site(
-                User.objects.select_for_update(no_key=True).get(pk=cast(User, request.user).pk),
-                tenant.pk,
-                form.site.parameters(),
-                form.site.capacity_values(),
-                platform=True,
-                **form.site.location(),
-            )
+        try:
+            with transaction.atomic():
+                region = submit_site(
+                    User.objects.select_for_update(no_key=True).get(pk=cast(User, request.user).pk),
+                    tenant.pk,
+                    form.site.parameters(),
+                    form.site.capacity_values(),
+                    platform=True,
+                    **form.site.location(),
+                )
+        except Tenant.DoesNotExist as missing:
+            raise Http404 from missing
         messages.success(
             request,
             _("Plant %(name)s created.") % {"name": region.name},

@@ -508,17 +508,16 @@ def test_adding_a_plant_waits_for_a_demotion_and_is_refused() -> None:
 def test_adding_a_plant_to_a_workspace_removed_meanwhile_answers_not_found(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from pyracast.platform_admin import plants
+    from pyracast.plants.sites import submit_site
 
     tenant = Tenant.objects.create(name="Console customer")
     client, _ = verified_admin()
-    submit = plants.submit_site
 
     def removed_first(*args: Any, **kwargs: Any) -> Region:
         committed_elsewhere(lambda: Tenant.objects.filter(pk=tenant.pk).delete())
-        return submit(*args, **kwargs)
+        return submit_site(*args, **kwargs)
 
-    monkeypatch.setattr(plants, "submit_site", removed_first)
+    monkeypatch.setattr("pyracast.platform_admin.plants.submit_site", removed_first)
     response = client.post(f"/admin/workspaces/{tenant.pk}/plants/new/", site_values())
 
     assert response.status_code == 404, response.content

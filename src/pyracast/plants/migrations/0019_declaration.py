@@ -19,6 +19,15 @@ def preflight(apps: Apps, schema_editor: BaseDatabaseSchemaEditor) -> None:
                 IN SHARE ROW EXCLUSIVE MODE
         """)
         cursor.execute("""
+            WITH location_event AS (
+                SELECT plant_id, created_at AS at, latitude, longitude
+                FROM plants_plantconfiguration
+                UNION ALL
+                SELECT plant.id, move.reviewed_at, move.latitude, move.longitude
+                FROM regions_regionlocationchangerequest AS move
+                JOIN plants_plant AS plant ON plant.region_id = move.region_id
+                WHERE move.status = 'approved' AND move.reviewed_at IS NOT NULL
+            )
             SELECT 'Plant', plant_id, 'submission has unknown mounting'
             FROM plants_plantsubmission WHERE mounting_type = 'unknown'
             UNION ALL
@@ -60,6 +69,30 @@ def preflight(apps: Apps, schema_editor: BaseDatabaseSchemaEditor) -> None:
                   AND move.base_revision >= stamped.region_revision
                   AND (move.reviewed_at IS NULL OR move.reviewed_at <= facts.recorded_at)
             )
+            UNION ALL
+            -- Facts cannot be ordered against a location event of the same instant: the point in
+            -- force before that instant and every point recorded at it are all possible.
+            SELECT DISTINCT 'Plant', facts.plant_id,
+                   'forecast details recorded at the same instant as a location change'
+            FROM plants_plantmethodfacts AS facts
+            WHERE EXISTS (
+                SELECT 1 FROM location_event AS event
+                WHERE event.plant_id = facts.plant_id AND event.at = facts.recorded_at
+            )
+            AND (
+                SELECT count(DISTINCT (event.latitude, event.longitude))
+                FROM location_event AS event
+                WHERE event.plant_id = facts.plant_id
+                  AND event.at <= facts.recorded_at
+                  AND event.at >= coalesce(
+                      (
+                          SELECT max(earlier.at) FROM location_event AS earlier
+                          WHERE earlier.plant_id = facts.plant_id
+                            AND earlier.at < facts.recorded_at
+                      ),
+                      facts.recorded_at
+                  )
+            ) > 1
             UNION ALL
             SELECT 'Plant', plant.id, 'latest capacity revision needs a dated row'
             FROM plants_plant AS plant
