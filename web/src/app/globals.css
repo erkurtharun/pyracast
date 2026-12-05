@@ -80,6 +80,28 @@ textarea:focus-visible,
     display: flex;
     min-height: 44px;
 }
+.support-navigation {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-1);
+    padding-inline: var(--space-2);
+    border-bottom: 1px solid var(--line);
+}
+.support-navigation > button {
+    min-width: 44px;
+    min-height: 44px;
+    max-width: 100%;
+    padding-inline: var(--space-2);
+    border: 0;
+    background: transparent;
+    color: inherit;
+    overflow-wrap: anywhere;
+}
+.support-navigation > button[aria-current="page"] {
+    font-weight: 700;
+    text-decoration: underline;
+    text-underline-offset: 0.25em;
+}
 .support-strip {
     display: flex;
     flex-wrap: wrap;

@@ -8,7 +8,6 @@ from rest_framework.generics import GenericAPIView
 from rest_framework.request import Request
 from rest_framework.response import Response
 
-from pyracast.accounts.authorization import Member, access_of
 from pyracast.api.schema import LOCATION_REFUSAL
 from pyracast.api.serializers import RegionInput
 from pyracast.notifications.overview import reminder_summaries
@@ -68,11 +67,7 @@ class SitesView(GenericAPIView[Region]):
     @extend_schema(responses=SiteOutput(many=True))
     def get(self, request: Request, tenant_id: int) -> Response:
         page = cast(list[Region], self.paginate_queryset(self.get_queryset()))
-        reminders = (
-            reminder_summaries(tenant_id, [region.pk for region in page])
-            if isinstance(access_of(request._request), Member)
-            else {}
-        )
+        reminders = reminder_summaries(tenant_id, [region.pk for region in page])
         rows = serializers.ListSerializer(
             sites(page), child=SiteOutput(), context={"reminders": reminders}
         )

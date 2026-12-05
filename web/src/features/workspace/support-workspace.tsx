@@ -2,50 +2,25 @@
 
 import { useQueryClient } from "@tanstack/react-query";
 import { useTranslations } from "next-intl";
-import { usePathname, useSearchParams } from "next/navigation";
+import { usePathname } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { displayMessage, readFailure } from "@/lib/api/errors";
 import { send } from "@/lib/api/lane";
 import { deviceZone } from "@/lib/format/time";
 import { useFormat } from "@/lib/format/use-format";
-import { plantAddress, routes, screenOf } from "@/lib/routes";
+import { useNavigate } from "@/lib/leave-guard";
+import { routes, screenOf } from "@/lib/routes";
 import {
     leaveSupportVisit,
     useSessionState,
     type SupportVisit,
 } from "@/lib/session-client";
 import { Notice } from "@/ui/ui";
-import { Replace } from "./redirect";
 
 type Phase =
     | { status: "looking" | "leaving" | "hidden" }
     | { status: "leaveFailed"; message: string };
-
-function visitRedirect(tenant: number, path: string, search: URLSearchParams) {
-    const screen = screenOf(path);
-    if (screen === "portfolio" && path === routes.portfolio(tenant)) return;
-    const plant = path.match(/^\/app\/w\/(\d+)\/plants\/(\d+)\/(\w+)\/$/);
-    if (!plant || Number(plant[1]) !== tenant) return routes.portfolio(tenant);
-    const site = Number(plant[2]);
-    const section = plant[3];
-    if (section === "forecast") return;
-    if (section === "production") {
-        const address = plantAddress("production", search);
-        if (address.view === "comparison") return;
-        return routes.plant(tenant, site, "production", {
-            ...address,
-            view: "comparison",
-        });
-    }
-    if (section === "settings") {
-        const view = search.get("view");
-        if (view === null || view === "location" || view === "configuration")
-            return;
-        return routes.plant(tenant, site, "settings");
-    }
-    return routes.plant(tenant, site, "forecast");
-}
 
 export function SupportWorkspace({
     visit,
@@ -60,13 +35,25 @@ export function SupportWorkspace({
     const format = useFormat();
     const client = useQueryClient();
     const [phase, setPhase] = useState<Phase>({ status: "looking" });
-    const path = usePathname();
-    const search = useSearchParams();
+    const screen = screenOf(usePathname());
+    const navigate = useNavigate();
+    const entries = [
+        [
+            dashboard("overview"),
+            routes.portfolio(visit.tenant_id),
+            screen !== "members" && screen !== "inbox",
+        ],
+        [
+            dashboard("members"),
+            routes.members(visit.tenant_id),
+            screen === "members",
+        ],
+        [dashboard("inbox"), routes.inbox(visit.tenant_id), screen === "inbox"],
+    ] as const;
     const consoleUrl = `/admin/workspaces/${visit.tenant_id}/`;
     const end = useSessionState().supportEnd;
     const ended = end === "ended";
     const hidden = phase.status === "hidden";
-    const redirect = visitRedirect(visit.tenant_id, path, search);
 
     useEffect(() => {
         function hide() {
@@ -131,6 +118,21 @@ export function SupportWorkspace({
                     <header className="topbar">
                         <span className="topbar-label">{visit.workspace}</span>
                     </header>
+                    <nav
+                        className="support-navigation"
+                        aria-label={dashboard("navigation")}
+                    >
+                        {entries.map(([label, href, active]) => (
+                            <button
+                                key={href}
+                                type="button"
+                                aria-current={active ? "page" : undefined}
+                                onClick={() => navigate(href)}
+                            >
+                                {label}
+                            </button>
+                        ))}
+                    </nav>
                 </>
             )}
             <main id="main" tabIndex={-1}>
@@ -144,11 +146,7 @@ export function SupportWorkspace({
                 ) : phase.status === "leaveFailed" ? (
                     <Notice error>{phase.message}</Notice>
                 ) : end === undefined && phase.status === "looking" ? (
-                    redirect ? (
-                        <Replace href={redirect} />
-                    ) : (
-                        children
-                    )
+                    children
                 ) : null}
             </main>
         </div>

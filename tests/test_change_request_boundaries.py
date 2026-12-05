@@ -9,6 +9,7 @@ from django.core.exceptions import PermissionDenied
 from django.db import IntegrityError, transaction
 from django.test import Client
 
+from pyracast.accounts.authorization import Reader
 from pyracast.accounts.models import Membership, Tenant, WorkspaceRole
 from pyracast.accounts.operations import reassign_workspace_admin, remove_workspace_member
 from pyracast.change_requests.models import ChangeRequest, IncidentChange
@@ -34,7 +35,7 @@ from tests.support.change_request_boundaries import (
     production_request,
     review_fingerprint,
 )
-from tests.support.domain import NOW
+from tests.support.domain import NOW, member_access
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -149,7 +150,13 @@ def test_outcome_read_receipt_is_explicit_idempotent_and_separate_from_get(
         assert response.status_code == 200, response.content
     proposal.refresh_from_db()
     assert proposal.outcome_seen_at == NOW
-    assert not inbox(case.system.member, case.system.tenant.pk).filter(pk=proposal.pk).exists()
+    assert (
+        not inbox(
+            Reader.for_member(member_access(case.system.member, case.system.tenant.pk).membership)
+        )
+        .filter(pk=proposal.pk)
+        .exists()
+    )
 
 
 @pytest.mark.parametrize("decision", ["reject", "withdraw"])
@@ -212,8 +219,17 @@ def test_removed_and_rejoined_proposer_cannot_recover_old_request_authority(
         ).status_code
         == 404
     )
-    assert not inbox(case.proposer, case.system.tenant.pk, scope="mine").exists()
-    assert inbox(case.system.member, case.system.tenant.pk).filter(pk=proposal.pk).exists()
+    assert not inbox(
+        Reader.for_member(member_access(case.proposer, case.system.tenant.pk).membership),
+        scope="mine",
+    ).exists()
+    assert (
+        inbox(
+            Reader.for_member(member_access(case.system.member, case.system.tenant.pk).membership)
+        )
+        .filter(pk=proposal.pk)
+        .exists()
+    )
     approve(case, proposal)
     assert PlantIncident.objects.get().created_by_id == case.system.member.pk
 
@@ -237,9 +253,16 @@ def test_admin_transfer_revokes_old_role_and_allows_new_admin_to_review_own_prop
             proposal.pk,
             review_fingerprint=fingerprint,
         )
-    assert inbox(case.proposer, case.system.tenant.pk).filter(pk=proposal.pk).exists()
+    assert (
+        inbox(Reader.for_member(member_access(case.proposer, case.system.tenant.pk).membership))
+        .filter(pk=proposal.pk)
+        .exists()
+    )
     fingerprint = cast(
-        str, request_detail(case.proposer, case.system.tenant.pk, proposal.pk)["review_fingerprint"]
+        str,
+        request_detail(
+            member_access(case.proposer, case.system.tenant.pk), case.system.tenant.pk, proposal.pk
+        )["review_fingerprint"],
     )
     result = approve_request(
         case.proposer, case.system.tenant.pk, proposal.pk, review_fingerprint=fingerprint
@@ -341,7 +364,9 @@ def test_another_workspace_member_cannot_access_the_proposers_request(
         client.get(path) if not suffix else client.post(path, content_type="application/json")
     )
     assert response.status_code == 404, response.content
-    assert not inbox(colleague, case.system.tenant.pk, scope="mine").exists()
+    assert not inbox(
+        Reader.for_member(member_access(colleague, case.system.tenant.pk).membership), scope="mine"
+    ).exists()
     proposal.refresh_from_db()
     assert proposal.status == "pending"
 

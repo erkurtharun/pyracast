@@ -204,6 +204,7 @@ def test_a_visit_cannot_read_another_workspaces_objects(screens: WorkspaceScreen
     plant = create_plant(
         other, foreign.pk, region.pk, PlantParameters(name="Foreign plant", dc_capacity_mw=10)
     )
+    assert plant.current_configuration_id is not None
     proposal = ChangeRequest.objects.create(
         plant=plant,
         configuration_id=plant.current_configuration_id,

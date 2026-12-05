@@ -14,7 +14,7 @@ from rest_framework.negotiation import DefaultContentNegotiation
 from rest_framework.request import Request
 from rest_framework.response import Response
 
-from pyracast.accounts.authorization import WorkspaceAccess, access_of
+from pyracast.accounts.authorization import WorkspaceAccess, access_of, confirm_access
 from pyracast.api.errors import current_on_conflict
 from pyracast.change_requests.queries import with_own_pending_requests
 from pyracast.metering.official_schedules import (
@@ -141,12 +141,9 @@ class ProductionView(ScopedView[Plant]):
         plant = self.plant()
         data = ProductionQuery(data=request.query_params)
         data.is_valid(raise_exception=True)
-        actor = cast(User, request.user)
+        reader = confirm_access(access_of(request._request), self.kwargs["tenant_id"])
         result = with_own_pending_requests(
-            actor,
-            self.kwargs["tenant_id"],
-            plant.pk,
-            production_history(plant, actor=actor, **data.validated_data),
+            reader, plant.pk, production_history(plant, reader=reader, **data.validated_data)
         )
         return Response(ProductionHistoryOutput(result).data)
 

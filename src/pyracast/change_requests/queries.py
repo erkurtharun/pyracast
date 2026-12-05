@@ -7,8 +7,7 @@ from django.core.exceptions import ObjectDoesNotExist, ValidationError
 from django.db import transaction
 from django.db.models import Count, Max, Min, OuterRef, QuerySet, Subquery
 
-from pyracast.accounts.authorization import tenant_membership
-from pyracast.accounts.models import Membership
+from pyracast.accounts.authorization import Member, Reader, WorkspaceAccess, confirm_access
 from pyracast.change_requests.models import (
     INCIDENT_EDITS,
     ChangeRequest,
@@ -46,9 +45,9 @@ LONGEST_PRODUCTION_ITEM = timedelta(hours=1)
 
 
 def inbox(
-    actor: User, tenant_id: int, *, scope: str = "pending", plant_id: int | None = None
+    reader: Reader, *, scope: str = "pending", plant_id: int | None = None
 ) -> QuerySet[ChangeRequest]:
-    rows = inbox_requests(tenant_membership(actor, tenant_id), scope)
+    rows = inbox_requests(reader, scope)
     if plant_id is not None:
         rows = rows.filter(plant_id=plant_id)
     return _with_triage(rows).order_by("-created_at", "-pk")
@@ -116,7 +115,7 @@ def _user(user: User | None) -> dict[str, Any] | None:
     )
 
 
-def _summary(row: Any, membership: Membership, *, former: bool) -> dict[str, Any]:
+def _summary(row: Any, reader: Reader, *, former: bool) -> dict[str, Any]:
     return {
         "id": row.pk,
         "kind": row.kind,
@@ -132,33 +131,32 @@ def _summary(row: Any, membership: Membership, *, former: bool) -> dict[str, Any
         "closed_at": row.closed_at,
         "decision_reason": row.decision_reason,
         "former_member": former,
-        "can_review": can_review(row, membership),
-        "can_withdraw": can_withdraw(row, membership),
-        "unread": is_unread(row, membership),
+        "can_review": can_review(row, reader),
+        "can_withdraw": can_withdraw(row, reader),
+        "unread": is_unread(row, reader),
         **_triage(row),
     }
 
 
-def _single_summary(row: Any, membership: Membership) -> dict[str, Any]:
-    former = former_proposers(membership.tenant_id, [row])
-    return _summary(row, membership, former=row.pk in former)
+def _single_summary(row: Any, reader: Reader) -> dict[str, Any]:
+    former = former_proposers(reader.tenant_id, [row])
+    return _summary(row, reader, former=row.pk in former)
 
 
-def _summary_of(membership: Membership, request_id: int) -> dict[str, Any]:
-    return _single_summary(
-        _with_triage(ChangeRequest.objects.filter(pk=request_id)).get(), membership
-    )
+def _summary_of(reader: Reader, request_id: int) -> dict[str, Any]:
+    return _single_summary(_with_triage(ChangeRequest.objects.filter(pk=request_id)).get(), reader)
 
 
 @transaction.atomic
-def request_detail(actor: User, tenant_id: int, request_id: int) -> dict[str, Any]:
-    membership = tenant_membership(actor, tenant_id)
-    request = request_for(membership, request_id)
+def request_detail(access: WorkspaceAccess, tenant_id: int, request_id: int) -> dict[str, Any]:
+    reader = confirm_access(access, tenant_id)
+    request = request_for(reader, request_id)
     plant = lock_incident_plant(tenant_id, request.plant.region_id, request.plant_id, lock=False)
-    request = _with_triage(visible_requests(membership)).get(pk=request_id)
+    request = _with_triage(visible_requests(reader)).get(pk=request_id)
     items = production_context(request) if request.kind == ChangeRequestKind.PRODUCTION else []
     conflict = None
     if request.status == ChangeRequestStatus.PENDING:
+        actor = access.membership.user if isinstance(access, Member) else access.visit.user
         try:
             _validate(actor, request, plant, lock=False)
         except (ValidationError, ObjectDoesNotExist) as error:
@@ -170,7 +168,7 @@ def request_detail(actor: User, tenant_id: int, request_id: int) -> dict[str, An
             }
     fingerprint = (
         "v1:" + digest(review_context(request, plant, production_items=items))
-        if can_review(request, membership)
+        if can_review(request, reader)
         else None
     )
     incident = None
@@ -197,7 +195,7 @@ def request_detail(actor: User, tenant_id: int, request_id: int) -> dict[str, An
             "applied_revision_id": change.applied_revision_id,
         }
     return {
-        **_single_summary(request, membership),
+        **_single_summary(request, reader),
         "conflict": conflict,
         "review_fingerprint": fingerprint,
         "production_items": items,
@@ -206,15 +204,14 @@ def request_detail(actor: User, tenant_id: int, request_id: int) -> dict[str, An
 
 
 def with_own_pending_requests(
-    actor: User, tenant_id: int, plant_id: int, history: dict[str, Any]
+    reader: Reader, plant_id: int, history: dict[str, Any]
 ) -> dict[str, Any]:
     """Each interval names the actor's latest pending production request with an item
     overlapping it. The pending quota bounds the items read to 20 requests of 100 items."""
-    membership = tenant_membership(actor, tenant_id)
     items = sorted(
-        ProductionChangeItem.objects.filter(
-            request__in=own_pending(membership, plant_id)
-        ).values_list("starts_at", "ends_at", "request_id")
+        ProductionChangeItem.objects.filter(request__in=own_pending(reader, plant_id)).values_list(
+            "starts_at", "ends_at", "request_id"
+        )
     )
     starts = [start for start, _, _ in items]
 
@@ -233,13 +230,11 @@ def with_own_pending_requests(
     }
 
 
-def own_pending_outages(
-    actor: User, tenant_id: int, plant_id: int, incident_ids: list[int]
-) -> dict[int, int]:
+def own_pending_outages(reader: Reader, plant_id: int, incident_ids: list[int]) -> dict[int, int]:
     """The actor's latest pending request per outage it targets."""
     return dict(
         IncidentChange.objects.filter(
-            request__in=own_pending(tenant_membership(actor, tenant_id), plant_id),
+            request__in=own_pending(reader, plant_id),
             incident_id__in=incident_ids,
         )
         .order_by("request_id")
@@ -247,18 +242,17 @@ def own_pending_outages(
     )
 
 
-def outage_proposal(actor: User, tenant_id: int, plant: Plant) -> dict[str, Any]:
-    refusal = outage_proposal_refusal(tenant_membership(actor, tenant_id), plant)
+def outage_proposal(reader: Reader, plant: Plant) -> dict[str, Any]:
+    refusal = outage_proposal_refusal(reader, plant)
     return {"can_propose": refusal is None, "proposal_unavailable_reason": refusal}
 
 
-def request_summary(actor: User, tenant_id: int, request: ChangeRequest) -> dict[str, Any]:
-    return _summary_of(tenant_membership(actor, tenant_id), request.pk)
+def request_summary(
+    access: WorkspaceAccess, tenant_id: int, request: ChangeRequest
+) -> dict[str, Any]:
+    return _summary_of(confirm_access(access, tenant_id), request.pk)
 
 
-def request_summaries(
-    actor: User, tenant_id: int, rows: list[ChangeRequest]
-) -> list[dict[str, Any]]:
-    membership = tenant_membership(actor, tenant_id)
-    former = former_proposers(tenant_id, rows)
-    return [_summary(row, membership, former=row.pk in former) for row in rows]
+def request_summaries(reader: Reader, rows: list[ChangeRequest]) -> list[dict[str, Any]]:
+    former = former_proposers(reader.tenant_id, rows)
+    return [_summary(row, reader, former=row.pk in former) for row in rows]

@@ -92,6 +92,8 @@ sequenceDiagram
 
 ## Authorization
 
+A [support visit](support-visit.md) reads the administrator's settings, recipient addresses and delivery history. Placements in a sent email come from its recorded delivery.
+
 - Authentication and view: `SessionAuthentication` with CSRF on PUT and POST; `RoutePolicy` (`api/permissions.py`) admits GET to active members and PUT and the preview to active tenant administrators (403 `membership_required` or `workspace_admin_required`) before the body is read.
 - Operation: GET calls `tenant_membership`; PUT and the preview call it with `role=ADMIN, lock=True`, which locks the tenant row first.
 - Tenant scope: the region is always fetched with `tenant_id` and `Region.objects.active()`; a foreign or trashed region under the caller's tenant is a 404, a foreign tenant id is a 403. For members who do not administer the workspace, the API returns recipient and delivery counts and sets `addresses`, `hidden_by_departure`, delivery `recipients` and `recipient_roles` to `null`. Only the preview's answer carries `disclosure`.

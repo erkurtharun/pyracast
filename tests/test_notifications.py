@@ -38,7 +38,7 @@ from pyracast.notifications.recipients import effective_recipients
 from pyracast.notifications.scheduler import enqueue_due
 from pyracast.orchestration.delivery_health import Window, check, delivery_health, listed
 from pyracast.regions.models import Region
-from tests.support.domain import NOW, System, make_system
+from tests.support.domain import NOW, System, make_system, member_access
 from tests.support.invariants import stored_again
 from tests.support.method_email import MORNING, TODAY, TOMORROW, enroll_reminder, issue
 from tests.support.notification_transmission import replying
@@ -170,16 +170,20 @@ def test_configuration_validates_times(times: list[str]) -> None:
 def test_configuration_authority_and_defaults() -> None:
     system = make_system()
     empty, administrator = get_reminder_schedule(
-        system.member, system.tenant.pk, system.region.pk, NOW
+        member_access(system.member, system.tenant.pk), system.tenant.pk, system.region.pk, NOW
     )
     assert (empty.enabled, administrator) == (False, True)
     assert reminder_schedule_payload(empty, NOW)["daily_reminder_limit"] == 10
     other = Tenant.objects.create(name="Other")
     with pytest.raises(PermissionDenied):
-        get_reminder_schedule(system.member, other.pk, system.region.pk, NOW)
+        get_reminder_schedule(
+            member_access(system.member, system.tenant.pk), other.pk, system.region.pk, NOW
+        )
     Membership.objects.create(user=system.member, tenant=other)
     with pytest.raises(Region.DoesNotExist):
-        get_reminder_schedule(system.member, other.pk, system.region.pk, NOW)
+        get_reminder_schedule(
+            member_access(system.member, system.tenant.pk), other.pk, system.region.pk, NOW
+        )
     with pytest.raises(ValidationError):
         configure_reminders(
             system.member,
@@ -475,7 +479,9 @@ def test_missing_snapshot_delivery_response_is_shared_and_read_only() -> None:
     user = User.objects.create(username="read_only")
     Membership.objects.create(user=user, tenant=system.tenant)
     before = ReminderSchedule.objects.count()
-    shared, administrator = get_reminder_schedule(user, system.tenant.pk, system.region.pk, SLOT)
+    shared, administrator = get_reminder_schedule(
+        member_access(user, system.tenant.pk), system.tenant.pk, system.region.pk, SLOT
+    )
     assert (shared.pk, administrator) == (schedule.pk, False)
     viewed = reminder_schedule_payload(shared, SLOT, administrator=False)
     assert viewed["addresses"] is None
@@ -1017,7 +1023,9 @@ def test_new_administrator_replaces_one_shared_recipient_list_within_the_cap() -
     reassign_workspace_admin(
         system.admin, system.tenant.pk, other.pk, expected_admin_id=system.member.pk
     )
-    shared, _ = get_reminder_schedule(other, system.tenant.pk, system.region.pk, NOW)
+    shared, _ = get_reminder_schedule(
+        member_access(other, system.tenant.pk), system.tenant.pk, system.region.pk, NOW
+    )
     assert shared.pk == schedule.pk
     assert schedule_addresses(shared) == addresses
     with pytest.raises(ValidationError, match="in total"):

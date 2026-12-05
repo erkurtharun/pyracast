@@ -5,7 +5,7 @@ import type { Plant, PlantScope, Site } from "@/lib/api";
 import { api } from "@/lib/api/client";
 import { ApiError } from "@/lib/api/errors";
 import { plantExport } from "@/lib/exports";
-import type { PlantAddress, PlantView } from "@/lib/routes";
+import { plantViews, type PlantAddress, type PlantView } from "@/lib/routes";
 import {
     PlantConfigurationFields,
     configurationInput,
@@ -17,10 +17,7 @@ import { CsvDownload } from "@/ui/csv-download";
 import { ActionForm } from "@/ui/form";
 import { Notice } from "@/ui/ui";
 import { useLabel } from "@/ui/vocabulary";
-import {
-    useCanManageWorkspace,
-    useWorkspaceCapabilities,
-} from "@/ui/workspace-access";
+import { useCanManageWorkspace } from "@/ui/workspace-access";
 import { RegionSettings } from "../region-settings";
 import { Reminders } from "../reminders";
 import { ParameterConflict } from "./parameter-conflict";
@@ -51,7 +48,7 @@ export function SettingsSection({
 }) {
     const t = useTranslations("PlantWorkspace");
     const csvFile = useTranslations("CsvFile");
-    const { manage: canManage, settings } = useWorkspaceCapabilities();
+    const canManage = useCanManageWorkspace();
     const labels = {
         configuration: t("technicalDetails"),
         location: t("location"),
@@ -61,7 +58,7 @@ export function SettingsSection({
         <>
             <ViewNav
                 label={t("plantSettings")}
-                views={settings.map((name) => [name, labels[name]])}
+                views={plantViews.settings.map((name) => [name, labels[name]])}
                 current={view}
                 onSelect={(next) => show({ view: next })}
             />

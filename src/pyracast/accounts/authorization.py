@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 from dataclasses import dataclass
 from typing import cast
 
@@ -37,6 +39,17 @@ class Support:
 type WorkspaceAccess = Member | Support
 
 
+@dataclass(frozen=True)
+class Reader:
+    tenant_id: int
+    administrator: bool
+    membership: Membership | None
+
+    @classmethod
+    def for_member(cls, membership: Membership) -> Reader:
+        return cls(membership.tenant_id, membership.role == WorkspaceRole.ADMIN, membership)
+
+
 class WorkspaceRequest(HttpRequest):
     workspace_access: WorkspaceAccess
 
@@ -70,17 +83,17 @@ def workspace_access(
     return Support(visit)
 
 
-def confirm_access(access: WorkspaceAccess, tenant_id: int) -> bool:
+def confirm_access(access: WorkspaceAccess, tenant_id: int) -> Reader:
     if isinstance(access, Member):
         membership = active_membership(access.membership.user_id, tenant_id)
         if membership is None:
             raise ForbiddenError(ErrorCode.MEMBERSHIP_REQUIRED)
-        return membership.role == WorkspaceRole.ADMIN
+        return Reader.for_member(membership)
     if not SupportVisit.objects.filter(
         pk=access.visit.pk, tenant_id=tenant_id, closed_at__isnull=True, ends_at__gt=timezone.now()
     ).exists():
         raise ForbiddenError(ErrorCode.SUPPORT_ENDED)
-    return True
+    return Reader(tenant_id, True, None)
 
 
 def tenant_membership(

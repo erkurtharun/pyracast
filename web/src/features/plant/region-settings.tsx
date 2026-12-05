@@ -37,15 +37,23 @@ export function RegionSettings({
                     timezone: region.timezone,
                 })}
             </p>
-            {(manage || propose) && (
+            {manage || propose ? (
                 <details>
                     <summary>{t("requestLocationChange")}</summary>
                     <LocationRequests
                         region={region}
                         scope={scope}
                         forecastsStopped={forecastsStopped}
+                        showForm
                     />
                 </details>
+            ) : (
+                <LocationRequests
+                    region={region}
+                    scope={scope}
+                    forecastsStopped={forecastsStopped}
+                    showForm={false}
+                />
             )}
         </section>
     );
@@ -55,10 +63,12 @@ function LocationRequests({
     region,
     scope,
     forecastsStopped,
+    showForm,
 }: {
     region: Region;
     scope: RegionScope;
     forecastsStopped: boolean;
+    showForm: boolean;
 }) {
     const t = useTranslations("RegionSettings");
     const format = useFormat();
@@ -74,7 +84,7 @@ function LocationRequests({
     });
     return (
         <>
-            <p>{t("approvalHelp")}</p>
+            {showForm && <p>{t("approvalHelp")}</p>}
             <Resource resource={requests} loading={t("loadingRequests")}>
                 {() => (
                     <>
@@ -95,62 +105,70 @@ function LocationRequests({
                                 })}
                             />
                         ) : (
-                            <ActionForm
-                                key={region.revision}
-                                submit={t("submitLocationRequest")}
-                                onSubmit={async (data) => {
-                                    await api.post(
-                                        "/api/tenants/{tenant_id}/regions/{region_id}/location-change-requests/",
-                                        {
-                                            path: scope,
-                                            body: {
-                                                latitude: coordinateValue(
-                                                    "latitude",
-                                                    formText(data, "latitude"),
-                                                ),
-                                                longitude: coordinateValue(
-                                                    "longitude",
-                                                    formText(data, "longitude"),
-                                                ),
-                                                timezone: formText(
-                                                    data,
-                                                    "timezone",
-                                                ),
-                                                reason: formText(
-                                                    data,
-                                                    "reason",
-                                                ),
-                                                expected_revision:
-                                                    region.revision,
+                            showForm && (
+                                <ActionForm
+                                    key={region.revision}
+                                    submit={t("submitLocationRequest")}
+                                    onSubmit={async (data) => {
+                                        await api.post(
+                                            "/api/tenants/{tenant_id}/regions/{region_id}/location-change-requests/",
+                                            {
+                                                path: scope,
+                                                body: {
+                                                    latitude: coordinateValue(
+                                                        "latitude",
+                                                        formText(
+                                                            data,
+                                                            "latitude",
+                                                        ),
+                                                    ),
+                                                    longitude: coordinateValue(
+                                                        "longitude",
+                                                        formText(
+                                                            data,
+                                                            "longitude",
+                                                        ),
+                                                    ),
+                                                    timezone: formText(
+                                                        data,
+                                                        "timezone",
+                                                    ),
+                                                    reason: formText(
+                                                        data,
+                                                        "reason",
+                                                    ),
+                                                    expected_revision:
+                                                        region.revision,
+                                                },
                                             },
-                                        },
-                                    );
-                                    return () =>
-                                        refresh.workspace(scope.tenant_id);
-                                }}
-                            >
-                                <div className="form-grid">
-                                    <CoordinateField
-                                        axis="latitude"
-                                        label={t("latitude")}
-                                        defaultValue={region.latitude}
-                                    />
-                                    <CoordinateField
-                                        axis="longitude"
-                                        label={t("longitude")}
-                                        defaultValue={region.longitude}
-                                    />
-                                    <TimezoneField
-                                        label={t("timezone")}
-                                        defaultValue={region.timezone}
-                                    />
-                                    <Field
-                                        label={t("reasonOptional")}
-                                        name="reason"
-                                        maxLength={1000}
-                                    />
-                                </div>
-                            </ActionForm>
+                                        );
+                                        return () =>
+                                            refresh.workspace(scope.tenant_id);
+                                    }}
+                                >
+                                    <div className="form-grid">
+                                        <CoordinateField
+                                            axis="latitude"
+                                            label={t("latitude")}
+                                            defaultValue={region.latitude}
+                                        />
+                                        <CoordinateField
+                                            axis="longitude"
+                                            label={t("longitude")}
+                                            defaultValue={region.longitude}
+                                        />
+                                        <TimezoneField
+                                            label={t("timezone")}
+                                            defaultValue={region.timezone}
+                                        />
+                                        <Field
+                                            label={t("reasonOptional")}
+                                            name="reason"
+                                            maxLength={1000}
+                                        />
+                                    </div>
+                                </ActionForm>
+                            )
                         )}
                     </>
                 )}

@@ -262,6 +262,8 @@ const secondSite = `${workspace}plants/12/`;
 
 async function serveWorkspaceScreens(page: Page) {
     const snapshot = workspaceAnswers.admin;
+    const [first, second] = snapshot.sites.results;
+    if (!first || !second) throw new Error("The workspace needs two plants.");
     await page.route("**/api/tenants/7/**", async (route) => {
         const url = new URL(route.request().url());
         const rows = url.pathname.split("/").filter(Boolean);
@@ -273,7 +275,7 @@ async function serveWorkspaceScreens(page: Page) {
                           ...region,
                           name: plantName,
                           plant: { ...plant, name: plantName },
-                          reminder: snapshot.sites.results[0].reminder,
+                          reminder: first.reminder,
                       },
                       {
                           ...region,
@@ -285,7 +287,7 @@ async function serveWorkspaceScreens(page: Page) {
                               region_id: 12,
                               name: "Second plant",
                           },
-                          reminder: snapshot.sites.results[1].reminder,
+                          reminder: second.reminder,
                       },
                   ])
                 : last === "reminders" && rows[4] === "12"
@@ -397,7 +399,9 @@ test("a visit opens workspace screens and shows their data without controls", as
     await page
         .getByRole("button", { name: PlantWorkspace.emailReminders })
         .click();
-    const address = page.getByText(longAddress, { exact: true }).first();
+    const address = page
+        .locator(".reminder-recipients")
+        .getByText(longAddress, { exact: true });
     await expect(address).toBeVisible();
     expect(
         await address.evaluate(
@@ -408,7 +412,10 @@ test("a visit opens workspace screens and shows their data without controls", as
         await expect(
             page.getByText(placement, { exact: true }).first(),
         ).toBeVisible();
-    await page.getByText(Reminders.recentDeliveries, { exact: true }).click();
+    await page
+        .locator("summary")
+        .filter({ hasText: Reminders.recentDeliveries })
+        .click();
     await expect(
         page.getByRole("table").getByText("To", { exact: true }),
     ).toBeVisible();
@@ -509,8 +516,10 @@ test("disallowed addresses return a bound visit to Plants before loading a scree
 }) => {
     const session = await visitPage(page);
     await serveWorkspaceScreens(page);
-    await page.goto(`${site}unknown/`);
-    await expect(page).toHaveURL(workspace);
+    for (const path of [`${site}unknown/`, `${workspace}unknown/`]) {
+        await page.goto(path);
+        await expect(page).toHaveURL(workspace);
+    }
     const dashboard = enCore.Dashboard;
     const nav = page.getByRole("navigation", { name: dashboard.navigation });
     for (const path of ["/app/account/", "/app/w/3/", `${workspace}unknown/`]) {

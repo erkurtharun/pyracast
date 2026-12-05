@@ -1,7 +1,6 @@
 "use client";
 import { useTranslations } from "next-intl";
 import { useRef, useState } from "react";
-import type { Tenant } from "@/lib/api";
 import { api } from "@/lib/api/client";
 import { useApiQuery, useRefresh } from "@/lib/api/query";
 import type { components } from "@/lib/schema";
@@ -21,10 +20,10 @@ type Removal =
     | { status: "error"; message: string };
 
 export function MemberList({
-    tenant,
+    tenantId,
     userId,
 }: {
-    tenant: Tenant;
+    tenantId: number;
     userId: number;
 }) {
     const t = useTranslations("WorkspaceMembers");
@@ -36,7 +35,7 @@ export function MemberList({
     const removing = useRef(false);
     const heading = useRef<HTMLHeadingElement>(null);
     const members = useApiQuery("/api/tenants/{tenant_id}/members/", {
-        path: { tenant_id: tenant.id },
+        path: { tenant_id: tenantId },
     });
     async function remove(member: Member) {
         if (removing.current) return;
@@ -44,7 +43,7 @@ export function MemberList({
         setRemoval({ status: "pending", member });
         try {
             await api.delete("/api/tenants/{tenant_id}/members/{user_id}/", {
-                path: { tenant_id: tenant.id, user_id: member.id },
+                path: { tenant_id: tenantId, user_id: member.id },
             });
             setRemoval({ status: "success", email: member.email });
         } catch (failure) {
@@ -54,7 +53,7 @@ export function MemberList({
             });
         } finally {
             removing.current = false;
-            await refresh.workspace(tenant.id);
+            await refresh.workspace(tenantId);
             heading.current?.focus();
         }
     }

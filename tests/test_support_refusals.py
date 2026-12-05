@@ -245,10 +245,10 @@ def test_looking_records_each_screen_and_plant_once_without_customer_side_effect
         with CaptureQueriesContext(connection) as queries:
             response = client.get(sites, headers=headers)
         assert response.status_code == 200
+        assert any("reminder" in query["sql"] for query in queries.captured_queries)
         assert [row["reminder"] for row in response.json()["results"]] == [
             row["reminder"] for row in member.get(sites).json()["results"]
         ]
-        assert any("reminder" in query["sql"] for query in queries.captured_queries)
         assert client.get(forecast, headers=headers).status_code == 200
         assert client.get(comparison, headers=headers).status_code == 200
     expected = {

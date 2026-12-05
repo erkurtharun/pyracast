@@ -63,7 +63,7 @@ export function Portfolio() {
     const refresh = useRefresh();
     const { tenant } = useWorkspace();
     usePageTitle(`${t("plants")} · ${tenant.name}`);
-    const { manage: canManage, keep } = useWorkspaceCapabilities();
+    const { manage: canManage, adminView, keep } = useWorkspaceCapabilities();
     const [creating, setCreating] = useState(false);
     const [search, setSearch] = useState("");
     const [status, setStatus] = useState("all");
@@ -262,7 +262,7 @@ export function Portfolio() {
                         )}
                     </>
                 )}
-                {canManage && (
+                {adminView && (
                     <div className="portfolio-footer">
                         <button
                             className="text-button"

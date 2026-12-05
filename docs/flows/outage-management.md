@@ -186,6 +186,8 @@ sequenceDiagram
 
 ## Authorization
 
+A [support visit](support-visit.md) reads outages and the administrator's candidate evidence, with viewing controls only.
+
 - Route policy: `RoutePolicy` (`pyracast.api.permissions`) runs before validation: writes admit only active administrators of `tenant_id`, so a viewer gets 403 `workspace_admin_required` even for an invalid body; reads admit any member (`membership_required` otherwise). `SessionAuthentication` enforces CSRF on writes (403 `csrf_failed`). Region and plant must belong to the tenant and the region must not be trashed (`ScopedView.plant_queryset`).
 - Operation: `tenant_membership(role=admin, lock=True)` re-checks under `FOR UPDATE` on the tenant (serializes with administrator reassignment). The incident is fetched with `plant=plant`, so an id from another plant or tenant is a 404.
 - Database backstops: exclusion constraint `plantincident_plant_interval_excl` (per plant, uncancelled rows), checks `plantincident_ends_at_chk`, `plantincident_kind_chk` and `plantincident_available_*_mw_chk`, unique `incidentrevision_incident_revision_uniq` and `plantincident_idempotency_key_uniq` (plant, author, key), deferred composite FK `plantincident_declared_configuration_plant_fk` (declared configuration belongs to the same plant).

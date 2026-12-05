@@ -54,6 +54,8 @@ sequenceDiagram
 
 ## Authorization
 
+The recycle bin list is available to workspace administrators and [support visits](support-visit.md). Restore requires an administrator membership.
+
 - View: `RoutePolicy` (`src/pyracast/api/permissions.py`): `DELETE` on the region and `POST` on restore are admin routes (active admin of the URL tenant), the trash list a member route. Viewers, outsiders and anonymous users are refused on `DELETE` and restore. `SessionAuthentication` enforces CSRF (`X-CSRFToken`).
 - Operation: every `trash.py` mutation calls `tenant_membership(role=admin, lock=True)`, which locks the tenant row and rechecks the role, so an administrator transfer cannot interleave.
 - List: any member can read the bin through the API; the web shows it to admins only. A region is fetched by `tenant_id`; a foreign id gives 404.

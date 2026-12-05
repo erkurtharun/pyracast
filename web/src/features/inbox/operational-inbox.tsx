@@ -21,7 +21,11 @@ import {
 import { usePageTitle } from "@/ui/page-title";
 import { Notice, ReadFailed, RefreshFailed } from "@/ui/ui";
 import { StatusTag, useLabel } from "@/ui/vocabulary";
-import { useCanManageWorkspace } from "@/ui/workspace-access";
+import { useWorkspaceMembership } from "@/features/workspace/workspace-shell";
+import {
+    useCanManageWorkspace,
+    useWorkspaceCapabilities,
+} from "@/ui/workspace-access";
 
 type ChangeRequest = components["schemas"]["ChangeRequestOutput"];
 type IncidentKind = components["schemas"]["IncidentKindEnum"];
@@ -66,7 +70,7 @@ export function OperationalInbox({
     tenant,
     linked,
 }: {
-    tenant: Tenant;
+    tenant: Pick<Tenant, "id" | "name">;
     linked?: number;
 }) {
     const t = useTranslations("ChangeRequests");
@@ -80,8 +84,9 @@ export function OperationalInbox({
     }>({ revision: 0, outcome: null, reuse: false });
     const feedback = useRef<HTMLDivElement>(null);
     const [page, setPage] = useState(1);
-    const admin = useCanManageWorkspace();
-    const effectiveScope = admin ? scope : "mine";
+    const { adminView } = useWorkspaceCapabilities();
+    const member = useWorkspaceMembership();
+    const effectiveScope = adminView ? scope : "mine";
     const changed = (outcome: Decision | null = null) => {
         const reset =
             outcome !== null &&
@@ -109,7 +114,7 @@ export function OperationalInbox({
             <div className="page-heading">
                 <h1>{t("inbox")}</h1>
                 <div className="button-group">
-                    {tenant.unread_outcome_count > 0 && (
+                    {(member?.unread_outcome_count ?? 0) > 0 && (
                         <AsyncButton
                             permitted
                             variant="secondary"
@@ -161,25 +166,27 @@ export function OperationalInbox({
                     />
                 </section>
             )}
-            {admin && (
+            {adminView && (
                 <div
                     className="button-group inbox-filters"
                     role="group"
                     aria-label={t("inbox")}
                 >
-                    {(["pending", "history", "mine"] as const).map((value) => (
-                        <button
-                            key={value}
-                            className={`button ${effectiveScope === value ? "" : "secondary"}`}
-                            aria-pressed={effectiveScope === value}
-                            onClick={() => {
-                                setScope(value);
-                                setPage(1);
-                            }}
-                        >
-                            {t(value)}
-                        </button>
-                    ))}
+                    {(["pending", "history", "mine"] as const)
+                        .filter((value) => value !== "mine" || member)
+                        .map((value) => (
+                            <button
+                                key={value}
+                                className={`button ${effectiveScope === value ? "" : "secondary"}`}
+                                aria-pressed={effectiveScope === value}
+                                onClick={() => {
+                                    setScope(value);
+                                    setPage(1);
+                                }}
+                            >
+                                {t(value)}
+                            </button>
+                        ))}
                 </div>
             )}
             <InboxPage
@@ -209,6 +216,7 @@ function InboxPage({
 }) {
     const t = useTranslations("ChangeRequests");
     const label = useLabel();
+    const member = useWorkspaceMembership();
     const path = { tenant_id: tenantId };
     const base = buildUrl("/api/tenants/{tenant_id}/change-requests/", {
         path,
@@ -253,7 +261,7 @@ function InboxPage({
                                 value={item.status}
                             />
                         </div>
-                        {item.unread && (
+                        {member && item.unread && (
                             <p className="inbox-unread">{t("unread")}</p>
                         )}
                         <p>
@@ -361,6 +369,8 @@ function RequestDetail({
     onChanged: (action: Decision | null) => void;
 }) {
     const t = useTranslations("ChangeRequests");
+    const member = useWorkspaceMembership();
+    const manage = useCanManageWorkspace();
     const path = { tenant_id: tenantId, request_id: id };
     const resource = useApiQuery(
         "/api/tenants/{tenant_id}/change-requests/{request_id}/",
@@ -386,7 +396,12 @@ function RequestDetail({
         heading.current?.focus();
     }, []);
     useEffect(() => {
-        if (!item?.unread || item.status === "pending" || receipt.current)
+        if (
+            !member ||
+            !item?.unread ||
+            item.status === "pending" ||
+            receipt.current
+        )
             return;
         // Opening one's own decision is the read receipt; a failed post leaves the manual button.
         receipt.current = true;
@@ -399,7 +414,7 @@ function RequestDetail({
             () => onChanged(null),
             () => {},
         );
-    }, [item, tenantId, id, onChanged]);
+    }, [item, tenantId, id, member, onChanged]);
     async function act(
         action: Decision,
         body: DecisionBody,
@@ -431,15 +446,15 @@ function RequestDetail({
     const approval = item?.review_fingerprint
         ? { review_fingerprint: item.review_fingerprint }
         : null;
+    const rejectable =
+        manage && !!item?.can_review && item.status === "pending";
     const approvable =
         !!approval &&
-        !!item?.can_review &&
-        item.status === "pending" &&
+        rejectable &&
         !pending &&
         !item?.conflict &&
         !reviewBlocked &&
         !resource.error;
-    const rejectable = !!item?.can_review && item.status === "pending";
     const lost = attempt.outstanding;
     // The rejection form tells its own outcome while it is shown; the detail tells every other one.
     const told = (action: Decision) => action !== "reject" || !rejectable;
@@ -582,7 +597,7 @@ function RequestDetail({
                             </ActionForm>
                         </div>
                     )}
-                    {item.can_withdraw && (
+                    {member && item.can_withdraw && (
                         <button
                             className="button secondary"
                             disabled={pending}
@@ -598,7 +613,7 @@ function RequestDetail({
                             {t("withdraw")}
                         </button>
                     )}
-                    {item.unread && item.status !== "pending" && (
+                    {member && item.unread && item.status !== "pending" && (
                         <button
                             className="button secondary"
                             disabled={pending}

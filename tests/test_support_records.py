@@ -5,8 +5,9 @@ from threading import Barrier
 
 import pytest
 from django.db import IntegrityError, connection, connections, transaction
-from django.test import Client, override_settings
+from django.test import Client
 from django.utils import timezone
+from rest_framework.pagination import PageNumberPagination
 
 from pyracast.accounts import support
 from pyracast.accounts.models import SupportClosing, SupportScreen, Tenant
@@ -58,12 +59,12 @@ def test_each_accessed_screen_is_recorded_once_without_customer_values(
     for _ in range(2):
         for name in names:
             assert client.get(paths[name], headers=headers).status_code == 200, name
-    from django.conf import settings
-
-    with override_settings(REST_FRAMEWORK=settings.REST_FRAMEWORK | {"PAGE_SIZE": 1}):
-        first = client.get(paths["sites"], headers=headers)
-        assert first.status_code == 200
-        assert client.get(first.json()["next"], headers=headers).status_code == 200
+    monkeypatch.setattr(PageNumberPagination, "page_size", 1)
+    first = client.get(paths["sites"], headers=headers)
+    assert first.status_code == 200
+    next_page = first.json()["next"]
+    assert next_page is not None
+    assert client.get(next_page, headers=headers).status_code == 200
     expected = {
         ("production", screens.plant.region_id),
         ("outages", screens.plant.region_id),

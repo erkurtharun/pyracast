@@ -9,15 +9,11 @@ import { RecycleBin } from "@/features/trash/recycle-bin";
 import { useWorkspaceCapabilities } from "@/ui/workspace-access";
 import { Replace } from "./redirect";
 import { WorkspaceMembers } from "./workspace-members";
-import {
-    useMemberWorkspace,
-    useOptionalWorkspace,
-    useWorkspace,
-} from "./workspace-shell";
+import { useOptionalWorkspace, useWorkspace } from "./workspace-shell";
 
 function AdminOnly({ children }: { children: ReactNode }) {
     const { tenant } = useWorkspace();
-    return useWorkspaceCapabilities().members ? (
+    return useWorkspaceCapabilities().adminView ? (
         children
     ) : (
         <Replace href={routes.portfolio(tenant.id)} />
@@ -30,7 +26,7 @@ export function WorkspaceIndex() {
 }
 
 export function MembersPage() {
-    const { tenant, user } = useMemberWorkspace();
+    const { tenant, user } = useWorkspace();
     return (
         <AdminOnly>
             <WorkspaceMembers
@@ -43,10 +39,9 @@ export function MembersPage() {
 }
 
 export function InboxPage() {
-    const { tenant } = useMemberWorkspace();
-    const { manage, inbox } = useWorkspaceCapabilities();
+    const { tenant } = useWorkspace();
+    const { manage } = useWorkspaceCapabilities();
     const linked = routeId(useSearchParams().get("request") ?? undefined);
-    if (!inbox) return <Replace href={routes.portfolio(tenant.id)} />;
     return (
         <OperationalInbox
             key={`${tenant.id}:${manage}`}

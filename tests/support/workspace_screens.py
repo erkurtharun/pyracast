@@ -183,6 +183,7 @@ def workspace_screens(monkeypatch: pytest.MonkeyPatch) -> WorkspaceScreens:
         tracked_from=start,
         tracked_through=finish,
     )
+    assert plant.current_configuration_id is not None
     ProductionObservation.objects.create(
         plant=plant,
         configuration_id=plant.current_configuration_id,
