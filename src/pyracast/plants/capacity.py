@@ -114,6 +114,8 @@ def first_difference(before: Sequence[Row], after: Sequence[Row]) -> date | None
 
 
 def check_rows(rows: Sequence[Row], today: date, changed_entry: int | None = None) -> None:
+    """Field errors in one fixed order: a row in force today, positive values, distinct days,
+    then differing neighbours, which exist only once every day is distinct."""
     ordered = sorted(rows, key=lambda row: row.first_day)
     if not ordered or ordered[0].first_day > today:
         raise DomainError(ErrorCode.INVALID_REQUEST, EARLIER_DAY, field="first_day")
@@ -131,6 +133,7 @@ def check_rows(rows: Sequence[Row], today: date, changed_entry: int | None = Non
                 field="first_day",
                 details={"entry": entry},
             )
+    for previous, row in pairwise(ordered):
         if previous.values == row.values:
             message = EQUAL_AFTER if previous.entry == changed_entry else EQUAL_BEFORE
             raise DomainError(ErrorCode.INVALID_REQUEST, message, field="export_limit_mw")
@@ -169,6 +172,13 @@ def apply(
     today: date,
     plant: Plant,
 ) -> list[Row] | None:
+    """The new list, or None when the latest list already holds the request.
+
+    The one order of checks: the targeted entry (unknown, already as requested, changed since);
+    for a delete, its neighbours as shown; for a move, the rows it leaves now being equal, a
+    conflict only when the move was valid on the shown list, as only a reload resolves it; then
+    the field errors of `check_rows` on the latest list.
+    """
     if isinstance(operation, Add):
         request = operation.row
         existing = next((row for row in latest if row.first_day == request.first_day), None)
@@ -203,9 +213,6 @@ def apply(
             if before and after and before.values == after.values:
                 result.remove(after)
         else:
-            # A row moved away joins the rows it stood between; when the move was valid on the
-            # revision its sender saw, only another writer made that join and only a reload
-            # resolves it.
             if joins_equal_rows(before, after, operation.row) and valid_rows(
                 [*(row for row in base if row.entry != entry), operation.row], today, entry
             ):

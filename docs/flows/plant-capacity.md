@@ -95,6 +95,12 @@ sequenceDiagram
 - Each revision is immutable. Both values must be finite and positive. Start days are unique,
   adjacent pairs differ, and one row must be in force today. A stale save can preserve changes
   to other rows. Deleting between equal neighbors keeps the earlier neighbor.
+- A save is checked in one order (`capacity.apply`): the targeted entry (unknown, already as
+  requested, changed since); a delete's neighbors as shown; for a move, the rows it leaves
+  being equal now, a conflict only when the move was valid on the shown list; then on the
+  latest list a row in force today, positive values, a duplicate day, equal neighbors. A request
+  invalid on the shown list therefore keeps a field error, and a move onto a taken day names
+  the entry there even after another writer made other rows equal.
 - Approval checks the capacity values shown during review. A live issue pins the newest list
   recorded by its slot. A retrospective request pins the list seen at request time, and recorded
   replay uses the issue's pin. History starts at the later of the first capacity day and the
