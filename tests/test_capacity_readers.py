@@ -48,7 +48,7 @@ from pyracast.trash import RETENTION, _BudgetSpentError, _delete, purge_expired,
 from tests.support.api import verified_admin
 from tests.support.errors import raises_code
 from tests.support.invariants import stored_again
-from tests.support.method_issues import capacity_of, enrol_capacity, rows_at
+from tests.support.method_issues import capacity_of, enrol_capacity, neutral_plant, rows_at
 from tests.support.plant_capacity import (
     EARLIEST,
     FIRST,
@@ -59,6 +59,7 @@ from tests.support.plant_capacity import (
     CapacitySite,
     make_capacity_site,
     period,
+    record_facts,
 )
 from tests.support.plant_capacity import (
     capacity_site as capacity_site,
@@ -489,9 +490,9 @@ def test_workspace_console_displays_the_current_row_panel_capacity(
 
 
 def test_a_purge_stopped_after_a_trashed_plants_capacity_keeps_the_workspace_console(
-    capacity_site: CapacitySite, monkeypatch: pytest.MonkeyPatch
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    site = capacity_site
+    site = make_capacity_site(monkeypatch, [period(date(2026, 1, 5), 40, 57.25)])
     trashed = sibling_plant(site.system)
     trash_region(site.system.member, site.system.tenant.pk, trashed.region_id)
 
@@ -507,7 +508,7 @@ def test_a_purge_stopped_after_a_trashed_plants_capacity_keeps_the_workspace_con
     operator, _ = verified_admin()
     response = operator.get(reverse("admin:workspace_tenant", args=(site.system.tenant.pk,)))
     assert response.status_code == 200, response.content
-    assert b"130.48" in response.content
+    assert b"57.25" in response.content
 
 
 def test_production_before_the_earliest_row_has_no_reference_or_warning(
@@ -595,16 +596,22 @@ def test_a_list_starting_after_plant_local_today_offers_no_current_capacity(
 def test_the_archive_skips_a_day_before_the_list_and_prepares_the_covered_day(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    site = make_capacity_site(monkeypatch, [period(TODAY, 100, 130)])
-    assert site.plant.current_configuration_id is not None
-    PlantConfiguration.objects.filter(pk=site.plant.current_configuration_id).update(
-        timezone="Pacific/Pago_Pago", latitude=-14.3, longitude=-170.7
+    system, plant = neutral_plant(monkeypatch)
+    configuration = PlantConfiguration.objects.filter(pk=plant.current_configuration_id)
+    # The only row is entered at 00:00 on its first day in Kiritimati (UTC+14); after a move to
+    # Pago Pago (UTC-11) a snapshot collected at 03:00 local on the day before has no capacity.
+    configuration.update(timezone="Pacific/Kiritimati", latitude=1.9, longitude=-157.5)
+    record_facts(
+        system,
+        plant,
+        [period(TODAY, 100, 130)],
+        recorded_at=datetime.combine(TODAY - DAY, time(10), UTC),
     )
-    # 03:00 in Pago Pago (UTC-11) on the day before the only row: that day has no capacity.
+    configuration.update(timezone="Pacific/Pago_Pago", latitude=-14.3, longitude=-170.7)
     collected = datetime.combine(TODAY - DAY, time(14), UTC)
     start = datetime.combine(TODAY - DAY, time(11), UTC)
     snapshot = snapshot_for(
-        site.system,
+        system,
         TODAY,
         collected_at=collected,
         normalized_intervals=half_hours(start, start + 2 * DAY, 0.4),
