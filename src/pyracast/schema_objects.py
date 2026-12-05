@@ -614,7 +614,7 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
     RowTrigger(
         "supportvisit_close_once",
         "accounts_supportvisit",
-        "BEFORE UPDATE OR DELETE",
+        "BEFORE DELETE OR UPDATE",
         "guard_supportvisit_change",
         """
             BEGIN
@@ -636,7 +636,7 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
     RowTrigger(
         "supportread_insert_only",
         "accounts_supportread",
-        "BEFORE UPDATE OR DELETE",
+        "BEFORE DELETE OR UPDATE",
         "guard_supportread_change",
         """
             BEGIN

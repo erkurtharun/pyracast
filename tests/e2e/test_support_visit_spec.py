@@ -1,7 +1,14 @@
+from decimal import ROUND_HALF_UP, Decimal
+
 import pytest
 
+from pyracast.accounts.models import SupportRead, SupportScreen
+from pyracast.plants.models import MethodIssue
+from pyracast.plants.operations import create_plant
+from pyracast.plants.parameters import PlantParameters
 from tests.support.browser import (
     Gateway,
+    issue_forecast_days,
     run_spec,
     seed_accounts,
     seed_forecast_days,
@@ -13,7 +20,20 @@ pytestmark = pytest.mark.django_db(transaction=True, databases=["default", "auth
 
 def test_a_support_visit_opens_forecast_and_leaves_from_the_console(web_gateway: Gateway) -> None:
     accounts = seed_accounts()
-    seed_forecast_days(accounts.system)
+    system = accounts.system
+    days = seed_forecast_days(system)
+    plant = create_plant(
+        system.member,
+        system.tenant.pk,
+        system.region.pk,
+        PlantParameters(name="Visit forecast plant", dc_capacity_mw=130, inverter_capacity_mw=100),
+    )
+    issue_forecast_days(plant, days, system.admin)
+    issued = MethodIssue.objects.get(plant=plant, target_date=days.target)
+    assert issued.payloads is not None
+    energy = Decimal(str(issued.payloads["60"]["energy_mwh"]))
+    assert energy > 0
+    total = energy.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
     other = seed_other_workspace()
     run_spec(
         "support-visit.spec.ts",
@@ -23,4 +43,12 @@ def test_a_support_visit_opens_forecast_and_leaves_from_the_console(web_gateway:
         BROWSER_CONSOLE_RECOVERY_CODES=accounts.console_codes,
         BROWSER_SUPPORT_TENANT=str(accounts.system.tenant.pk),
         BROWSER_SUPPORT_OTHER=str(other.tenant.pk),
+        BROWSER_DATE=days.target.isoformat(),
+        BROWSER_FORECAST_TOTAL=f"{total:,.2f} MWh",
     )
+    assert SupportRead.objects.filter(
+        visit__user=accounts.console,
+        visit__tenant_id=system.tenant.pk,
+        screen=SupportScreen.FORECAST,
+        site_id=system.region.pk,
+    ).exists()

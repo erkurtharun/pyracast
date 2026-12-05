@@ -51,6 +51,8 @@ def assert_closed(
     visit: SupportVisit,
     closing: str,
     logs: pytest.LogCaptureFixture,
+    *,
+    client_ip: str | None = None,
 ) -> None:
     visit.refresh_from_db()
     assert visit.closing == closing
@@ -61,6 +63,8 @@ def assert_closed(
         if '"support_closed"' in record.message
     ]
     assert [(line["target_id"], line["reason"]) for line in matches] == [(visit.pk, closing)]
+    if client_ip is not None:
+        assert matches[0]["client_ip"] == client_ip
 
 
 def test_the_session_read_carries_only_its_own_current_visit() -> None:
@@ -96,6 +100,11 @@ def test_support_reads_require_both_headers_and_the_session_and_workspace_of_ent
         403,
         "support_ended",
     )
+    for invalid in ("", "12345678901234567890", "²", "1x", str(visit.pk + 1)):
+        assert outcome(client.get(sites, headers=headers | {"X-Support-Visit": invalid})) == (
+            403,
+            "support_ended",
+        )
     second = operator_session(visit.user)
     assert outcome(second.get(sites, headers=support_headers(second, visit))) == (
         403,
@@ -185,10 +194,15 @@ def test_leave_is_csrf_protected_idempotent_and_needs_no_confirmation(
         client, visit.user, "mfa", age=301, reauthenticated=True, type=factor.type, id=factor.pk
     )
     headers["X-CSRFToken"] = answer["csrf_token"]
-    assert end(client, headers).status_code == 204
+    assert (
+        client.post(
+            END, {}, content_type="application/json", headers=headers, REMOTE_ADDR="192.0.2.41"
+        ).status_code
+        == 204
+    )
     assert end(client, headers).status_code == 204
     assert session_support(client) is None
-    assert_closed(visit, "left", pyracast_logs)
+    assert_closed(visit, "left", pyracast_logs, client_ip="192.0.2.41")
 
 
 def test_leaving_a_replaced_visit_does_not_close_the_current_visit() -> None:
@@ -216,7 +230,12 @@ def test_sign_out_and_a_late_exit_record_the_end_once(
     if action == "leave":
         assert end(client, support_headers(client, visit)).status_code == 204
     else:
-        assert client.post("/admin/logout/").status_code == 302
-    assert_closed(visit, "expired" if late else "signed_out", pyracast_logs)
+        assert client.post("/admin/logout/", REMOTE_ADDR="192.0.2.42").status_code == 302
+    assert_closed(
+        visit,
+        "expired" if late else "signed_out",
+        pyracast_logs,
+        client_ip="192.0.2.42" if action == "sign out" else None,
+    )
     if late:
         assert visit.closed_at == visit.ends_at

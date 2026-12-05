@@ -601,9 +601,11 @@ function applySession(session: Session, sentAt?: number) {
         documentOwner = owner;
         const ended = previousEnd(owner);
         const visit = session.support;
+        const pathname = window.location.pathname;
+        const workspace = `/app/w/${visit?.tenant_id}`;
         const supportVisit =
             visit &&
-            window.location.pathname.startsWith(`/app/w/${visit.tenant_id}/`)
+            (pathname === workspace || pathname.startsWith(`${workspace}/`))
                 ? visit
                 : undefined;
         setSupportVisit(supportVisit?.visit_id);

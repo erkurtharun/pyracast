@@ -6,8 +6,13 @@ from datetime import timedelta
 import pytest
 from allauth.mfa.models import Authenticator
 from allauth.mfa.totp.internal.auth import TOTP, generate_totp_secret
-from django.db import IntegrityError, transaction
+from django.conf import settings
+from django.contrib.auth.models import User
+from django.db import IntegrityError, connection, transaction
+from django.http import HttpRequest
+from django.test.utils import CaptureQueriesContext
 
+from pyracast.accounts import support
 from pyracast.accounts.models import (
     Membership,
     OutboundMail,
@@ -17,6 +22,8 @@ from pyracast.accounts.models import (
 )
 from pyracast.accounts.session_tag import TAG
 from pyracast.notifications.models import NotificationDelivery
+from pyracast.plants.operations import create_plant
+from pyracast.plants.parameters import PlantParameters
 from tests.support.api import verified_admin
 from tests.support.auth_lifecycle import totp_code
 from tests.support.domain import make_system
@@ -99,8 +106,32 @@ def test_the_workspace_form_verifies_the_code_and_preserves_the_reason_on_error(
     entry = open_path(tenant)
 
     assert b'name="code"' in client.get(entry.removesuffix("open/")).content
-    wrong = client.post(entry, {"reason": "Ticket 12", "code": invalid})
+    blank = client.post(entry, {"reason": " ", "code": valid})
+    assert blank.status_code == 400
+    assert b'name="code"' in blank.content
+    assert not visits().objects.exists()
+
+    missing = client.post(entry, {"reason": "Ticket 12"})
+    assert missing.status_code == 400
+    assert b'value="Ticket 12"' in missing.content
+    assert not visits().objects.exists()
+
+    with CaptureQueriesContext(connection) as captured:
+        wrong = client.post(entry, {"reason": "Ticket 12", "code": invalid})
     assert wrong.status_code == 400
+    destination = entry.removesuffix("open/").replace("/", "%2F")
+    assert f'?next={destination}" data-console-confirm'.encode() in wrong.content
+    sql = [query["sql"] for query in captured.captured_queries]
+    locked = next(
+        index
+        for index, query in enumerate(sql)
+        if "FOR NO KEY UPDATE" in query and 'FROM "auth_user"' in query
+    )
+    committed = sql.index("COMMIT", locked)
+    rendered = next(
+        index for index, query in enumerate(sql) if 'FROM "accounts_membership"' in query
+    )
+    assert committed < rendered
     assert b'value="Ticket 12"' in wrong.content
     assert "admin/workspace/confirm.html" not in {template.name for template in wrong.templates}
     assert not visits().objects.exists()
@@ -167,3 +198,61 @@ def test_a_rolled_back_entry_does_not_alert(pyracast_logs: pytest.LogCaptureFixt
         transaction.set_rollback(True)
     assert not visits().objects.exists()
     assert not any('"support_entered"' in record.message for record in pyracast_logs.records)
+
+
+@pytest.mark.parametrize(("reason", "unknown"), [(" ", False), ("Ticket 12", False), (" ", True)])
+def test_entry_with_stale_console_proof_hides_workspace_details(reason: str, unknown: bool) -> None:
+    system = make_system()
+    system.member.email = "customer-private@example.test"
+    system.member.save(update_fields=["email"])
+    system.tenant.name = "Confidential customer"
+    system.tenant.save(update_fields=["name"])
+    plant = create_plant(
+        system.member,
+        system.tenant.pk,
+        system.region.pk,
+        PlantParameters(name="Confidential array", dc_capacity_mw=10),
+    )
+    client, operator = verified_admin(confirmed=False)
+    Authenticator.objects.filter(user=operator).delete()
+    secret = generate_totp_secret()
+    factor = TOTP.activate(operator, secret).instance
+    invalid = "invalid-code"
+    with_proof(
+        client,
+        operator,
+        "mfa",
+        age=settings.PYRACAST_CONSOLE_PROOF_SECONDS + 1,
+        reauthenticated=False,
+        type=factor.type,
+        id=factor.pk,
+    )
+    tenant_id = system.tenant.pk + int(unknown)
+    workspace = f"/admin/workspaces/{tenant_id}/"
+    with CaptureQueriesContext(connection) as captured:
+        response = client.post(workspace + "open/", {"reason": reason, "code": invalid})
+    assert response.status_code == 403
+    assert "admin/workspace/confirm.html" in {template.name for template in response.templates}
+    assert response.context["refused"] is True
+    assert response.context["next"] == workspace
+    assert system.tenant.name.encode() not in response.content
+    assert system.member.email.encode() not in response.content
+    assert plant.name.encode() not in response.content
+    assert not any('FROM "accounts_tenant"' in item["sql"] for item in captured.captured_queries)
+    assert not visits().objects.exists()
+
+
+def test_entry_rechecks_platform_authority_when_it_locks_the_account(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    tenant = make_system().tenant
+    client, operator = verified_admin()
+    open_visit = support.open_visit
+
+    def demote(request: HttpRequest, tenant_id: int, reason: str) -> object:
+        User.objects.filter(pk=operator.pk).update(is_superuser=False)
+        return open_visit(request, tenant_id, reason)
+
+    monkeypatch.setattr(support, "open_visit", demote)
+    assert client.post(open_path(tenant), {"reason": "Ticket 12"}).status_code == 403
+    assert not visits().objects.exists()

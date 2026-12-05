@@ -1,8 +1,17 @@
+import enCore from "../messages/en/core.json";
+import enForecast from "../messages/en/forecast.json";
+import enShell from "../messages/en/shell.json";
+import enWorkspace from "../messages/en/workspace.json";
+import trCore from "../messages/tr/core.json";
+import trForecast from "../messages/tr/forecast.json";
+import trShell from "../messages/tr/shell.json";
+import trWorkspace from "../messages/tr/workspace.json";
+import { hourlyComparison, publishedForecast } from "./support/forecast-series";
 import { accessibilityViolations } from "./support/accessibility";
 import { errorBody } from "./support/errors";
 import { withFont } from "./support/font";
 import { focusWindow, sessionAnswer } from "./support/session";
-import { expect, instant, test, type Page } from "./support/test";
+import { expect, test, type Page } from "./support/test";
 import {
     accountWith,
     adminUser,
@@ -23,13 +32,16 @@ const support = {
     visit_id: 71,
     tenant_id: 7,
     workspace: portfolioName,
-    ends_at: new Date(instant.getTime() + 32 * 60_000).toISOString(),
 };
 
 async function visitPage(page: Page, language: "en" | "tr" = "en") {
     const account = accountWith(adminUser);
     await mockApi(page, { account: { current: account } });
-    let current = support;
+    const now = await page.evaluate(() => Date.now());
+    let current = {
+        ...support,
+        ends_at: new Date(now + 32 * 60_000).toISOString(),
+    };
     await page.route("**/api/session/", (route) =>
         route.fulfill({
             json: {
@@ -123,6 +135,7 @@ for (const [language, landmark, leave, stripText] of [
             await leaveButton.focus();
             await expect(leaveButton).toBeFocused();
             await expect(leaveButton).toHaveCSS("outline-style", "solid");
+            await expect(leaveButton).toHaveCSS("border-top-width", "0px");
             await withFont(page, "Verdana", async () => {
                 const bounds = await leaveButton.boundingBox();
                 expect(bounds?.width).toBeGreaterThanOrEqual(44);
@@ -165,14 +178,16 @@ for (const [language, landmark, leave, stripText] of [
                 expect(request.headers["x-session-tag"]).toBe(session.headers);
             }
             await expect(page.locator(".tenant-select")).toHaveCount(0);
+            const { Dashboard, InstallApp } =
+                language === "tr" ? trCore : enCore;
             for (const label of [
-                "Members",
-                "Inbox",
-                "Account",
-                "Install",
-                "Add plant",
-                "Recycle bin",
-                "Console",
+                Dashboard.members,
+                Dashboard.inbox,
+                Dashboard.accountSettings,
+                InstallApp.install,
+                Dashboard.addPlant,
+                Dashboard.recycleBin,
+                Dashboard.administration,
             ]) {
                 await expect(
                     page.getByRole("button", { name: label, exact: true }),
@@ -297,9 +312,11 @@ for (const trigger of [
         await expect(
             page.getByText("Support visit ended.", { exact: true }),
         ).toBeVisible();
-        await expect(
-            page.getByRole("link", { name: "Back to console" }),
-        ).toHaveAttribute("href", consoleWorkspace);
+        const back = page.getByRole("link", { name: enShell.Support.console });
+        await expect(back).toHaveAttribute("href", consoleWorkspace);
+        const bounds = await back.boundingBox();
+        expect(bounds?.height).toBeGreaterThanOrEqual(44);
+        expect(bounds?.width).toBeGreaterThanOrEqual(44);
         await expect(page.getByText(plantName, { exact: true })).toHaveCount(0);
         await expect(
             page.getByRole("region", { name: "Support visit" }),
@@ -395,3 +412,215 @@ test("a visit keeps no workspace data on the device and belongs to its own tab",
     );
     await expect(page.getByText(plantName, { exact: true })).toBeHidden();
 });
+
+test("the address without a trailing slash opens the visit portfolio", async ({
+    page,
+}) => {
+    await visitPage(page);
+    await page.goto(workspace.slice(0, -1));
+    await expect(
+        page.getByRole("region", { name: "Support visit" }),
+    ).toBeVisible();
+    await expect(page).toHaveURL(workspace);
+});
+
+test("a lost Leave answer shows the connection message and keeps the exit available", async ({
+    page,
+}) => {
+    await visitPage(page);
+    await page.route("**/api/session/support/end/", (route) =>
+        route.abort("failed"),
+    );
+    await page.goto(workspace);
+    const leave = page.getByRole("button", { name: "Leave" });
+    await leave.click();
+    await expect(
+        page.getByText(enShell.Errors.network, { exact: true }),
+    ).toBeVisible();
+    await expect(
+        page.getByText(enShell.Errors.unconfirmed, { exact: true }),
+    ).toHaveCount(0);
+    await expect(leave).toBeEnabled();
+    await expect(page.getByText(plantName, { exact: true })).toHaveCount(0);
+});
+
+for (const language of ["en", "tr"] as const) {
+    const translations =
+        language === "tr"
+            ? { ...trForecast, ...trWorkspace, ...trShell }
+            : { ...enForecast, ...enWorkspace, ...enShell };
+    const {
+        PlantWorkspace: tabs,
+        Forecast,
+        ForecastPerformance,
+        RegionSettings,
+        Outages,
+        RecycleBin,
+        Support,
+    } = translations;
+    const forbidden = [
+        tabs.outages,
+        tabs.downloadPlantCSV,
+        tabs.saveConfiguration,
+        tabs.emailReminders,
+        Forecast.download_csv,
+        ForecastPerformance.download_excel,
+        Outages.reportOutage,
+        RecycleBin.deletePlant,
+        RegionSettings.requestLocationChange,
+        RegionSettings.submitLocationRequest,
+        translations.ProductionHistory.save,
+        translations.ChangeRequests.proposeOutage,
+    ];
+
+    async function readOnlyTabs(page: Page, active: string) {
+        const sections = page.getByRole("navigation", {
+            name: tabs.plantSections,
+        });
+        await expect(sections.getByRole("button")).toHaveText([
+            tabs.forecast,
+            tabs.comparison,
+            tabs.settings,
+        ]);
+        await expect(
+            sections.getByRole("button", { name: active, exact: true }),
+        ).toHaveAttribute("aria-current", "page");
+        await expect(
+            page.getByRole("navigation", { name: tabs.productionViews }),
+        ).toHaveCount(0);
+        for (const label of forbidden) {
+            await expect(
+                page.getByRole("button", { name: label, exact: true }),
+            ).toHaveCount(0);
+            await expect(
+                page.getByRole("link", { name: label, exact: true }),
+            ).toHaveCount(0);
+        }
+    }
+
+    test(`the populated ${language} plant screens show only visit controls`, async ({
+        page,
+    }) => {
+        await visitPage(page, language);
+        const forecast = publishedForecast(60);
+        await page.route("**/plants/21/forecast/**", (route) =>
+            route.fulfill({
+                json: {
+                    ...forecast,
+                    outage_scenario: {
+                        status: "unknown_impact",
+                        result: {
+                            ...forecast.result,
+                            quality_flags: ["outage_configuration_changed"],
+                        },
+                        incidents: [{ available_dc_mw: 3 }],
+                    },
+                },
+            }),
+        );
+        const comparison = hourlyComparison();
+        await page.route("**/plants/21/performance/**", (route) =>
+            route.fulfill({
+                json: {
+                    ...comparison,
+                    plan_comparison: {
+                        mode: "automatic",
+                        source: "company",
+                        availability: "available",
+                        financial_scenario: {
+                            status: "available",
+                            currency: "TRY",
+                            matched_hours: 12,
+                            priced_hours: 12,
+                            plan_cost: "432.00",
+                            pyracast_cost: "123.00",
+                            savings: "309.00",
+                        },
+                    },
+                },
+            }),
+        );
+
+        await page.goto(`${site}forecast/?date=2026-11-11`);
+        await expect(
+            page.getByRole("heading", { name: Forecast.electrical_generation }),
+        ).toBeVisible();
+        await expect(
+            page.getByText(
+                Forecast.outage_impact_is_unknown_for_some_intervals,
+                { exact: true },
+            ),
+        ).toBeVisible();
+        await expect(
+            page.getByText(
+                Forecast.update_remaining_capacity_in_outages_after_this,
+            ),
+        ).toHaveCount(0);
+        await readOnlyTabs(page, tabs.forecast);
+
+        await page
+            .getByRole("button", { name: tabs.comparison, exact: true })
+            .click();
+        await expect(
+            page.getByRole("heading", {
+                name: ForecastPerformance.daily_values,
+                exact: true,
+            }),
+        ).toBeVisible();
+        await expect(page).toHaveTitle(
+            `${tabs.comparison} · ${plantName} | Pyracast`,
+        );
+        await readOnlyTabs(page, tabs.comparison);
+
+        await page
+            .getByRole("button", { name: tabs.settings, exact: true })
+            .click();
+        const settings = page.getByRole("navigation", {
+            name: tabs.plantSettings,
+        });
+        await expect(settings.getByRole("button")).toHaveText([
+            tabs.technicalDetails,
+            tabs.location,
+        ]);
+        await expect(
+            page.getByText(translations.PlantConfiguration.dcCapacityLabel, {
+                exact: true,
+            }),
+        ).toBeVisible();
+        await readOnlyTabs(page, tabs.settings);
+        await settings.getByRole("button", { name: tabs.location }).click();
+        await expect(settings.getByRole("button")).toHaveText([
+            tabs.technicalDetails,
+            tabs.location,
+        ]);
+        await readOnlyTabs(page, tabs.settings);
+    });
+
+    test(`a ${language} denied forecast keeps the visit and the plant screen`, async ({
+        page,
+    }) => {
+        await visitPage(page, language);
+        const message =
+            language === "tr"
+                ? "Bu işlem için yetkiniz yok."
+                : "You do not have permission for this action.";
+        await page.route("**/plants/21/forecast/**", (route) =>
+            route.fulfill({
+                status: 403,
+                json: errorBody("permission_denied", message),
+            }),
+        );
+        await page.goto(`${site}forecast/`);
+        await expect(
+            page.getByRole("region", { name: Support.label }),
+        ).toBeVisible();
+        await expect(
+            page.getByRole("heading", { name: plantName }),
+        ).toBeVisible();
+        await expect(page.getByText(message, { exact: false })).toBeVisible();
+        await expect(
+            page.getByText(Support.ended, { exact: true }),
+        ).toHaveCount(0);
+        await readOnlyTabs(page, tabs.forecast);
+    });
+}

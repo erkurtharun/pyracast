@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from datetime import datetime
 from typing import TYPE_CHECKING, Any, ClassVar, TypedDict
 
 from django.contrib import admin
@@ -351,6 +352,10 @@ class RegionLocationChangeRequestAdmin(ReadOnlyAdmin):
     list_filter = ("status",)
 
 
+def _console_time(moment: datetime) -> str:
+    return formats.date_format(timezone.localtime(moment), "j M Y, H:i T")
+
+
 class SupportWorkspaceFilter(admin.SimpleListFilter):
     title = gettext_lazy("Workspace")
     parameter_name = "tenant_id"
@@ -369,7 +374,10 @@ class SupportWorkspaceFilter(admin.SimpleListFilter):
             return queryset
         if not value.isascii() or not value.isdecimal() or len(value) > 19:
             return queryset.none()
-        return queryset.filter(tenant_id=int(value))
+        tenant_id = int(value)
+        if tenant_id > 2**63 - 1:
+            return queryset.none()
+        return queryset.filter(tenant_id=tenant_id)
 
 
 class SupportVisitAdmin(ReadOnlyAdmin):
@@ -381,8 +389,8 @@ class SupportVisitAdmin(ReadOnlyAdmin):
     readonly_fields = fields
 
     @admin.display(description=gettext_lazy("Start"), ordering="started_at")
-    def start(self, visit: SupportVisit) -> object:
-        return visit.started_at
+    def start(self, visit: SupportVisit) -> str:
+        return _console_time(visit.started_at)
 
     @admin.display(description=gettext_lazy("Administrator"), ordering="user__username")
     def administrator(self, visit: SupportVisit) -> object:
@@ -400,7 +408,7 @@ class SupportVisitAdmin(ReadOnlyAdmin):
     def end(self, visit: SupportVisit) -> str:
         if visit.closed_at is None and timezone.now() < visit.ends_at:
             return pgettext("support ending", "Open")
-        moment = formats.localize(timezone.localtime(visit.closed_at or visit.ends_at))
+        moment = _console_time(visit.closed_at or visit.ends_at)
         closing = SupportClosing(visit.closing or SupportClosing.EXPIRED)
         return f"{moment} · {closing.label}"
 
@@ -422,7 +430,7 @@ class SupportVisitAdmin(ReadOnlyAdmin):
                 (
                     read.get_screen_display(),
                     "" if read.site_id is None else f" · {names.get(read.site_id, read.site_id)}",
-                    formats.localize(timezone.localtime(read.read_at)),
+                    _console_time(read.read_at),
                 )
                 for read in reads
             ),

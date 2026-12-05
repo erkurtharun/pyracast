@@ -1,16 +1,28 @@
 import json
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import timedelta
 from typing import Any
 
 import pytest
 from django.contrib.auth.models import User
 from django.db import connection, models
+from django.http import HttpRequest
 from django.test import Client
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
-from pyracast.accounts.models import Membership, OutboundMail, Tenant, WorkspaceInvitation
+from pyracast.accounts import support
+from pyracast.accounts.models import (
+    Membership,
+    OutboundMail,
+    SupportClosing,
+    Tenant,
+    WorkspaceInvitation,
+    WorkspaceRole,
+)
 from pyracast.change_requests.models import ChangeRequest
+from pyracast.db import read_snapshot
 from pyracast.incidents.models import PlantIncident
 from pyracast.notifications.models import NotificationDelivery, ReminderRecipient, ReminderSchedule
 from pyracast.plants.models import Plant, ProductionObservation
@@ -240,4 +252,83 @@ def test_a_read_that_cannot_be_recorded_does_not_return_the_figures(
     assert response.status_code == 500
     assert tenant.name.encode() not in response.content
     assert b'"results"' not in response.content
+    assert not reads().objects.exists()
+
+
+@pytest.mark.parametrize(
+    "closing",
+    [
+        SupportClosing.LEFT,
+        SupportClosing.EXPIRED,
+        SupportClosing.JOINED,
+        SupportClosing.REVOKED,
+    ],
+)
+def test_a_visit_ending_after_the_view_cannot_release_the_read(
+    closing: SupportClosing,
+    monkeypatch: pytest.MonkeyPatch,
+    pyracast_logs: pytest.LogCaptureFixture,
+) -> None:
+    system = make_system()
+    client, visit = operator_in_visit(system.tenant)
+    original = support.record_read
+    url = f"/api/tenants/{system.tenant.pk}/sites/"
+    headers = support_headers(client, visit)
+
+    def end_before_recording(request: HttpRequest) -> bool:
+        if closing == SupportClosing.LEFT:
+            support.close(visit, closing)
+        elif closing == SupportClosing.EXPIRED:
+            monkeypatch.setattr(timezone, "now", lambda: visit.ends_at)
+        elif closing == SupportClosing.JOINED:
+            Membership.objects.create(
+                user_id=visit.user_id, tenant=system.tenant, role=WorkspaceRole.VIEWER
+            )
+        else:
+            User.objects.filter(pk=visit.user_id).update(is_staff=False, is_superuser=False)
+        return original(request)
+
+    monkeypatch.setattr(support, "record_read", end_before_recording)
+    for _ in range(2):
+        response = client.get(url, headers=headers)
+        assert (response.status_code, response.json()["code"]) == (403, "support_ended")
+        assert b'"results"' not in response.content
+    visit.refresh_from_db()
+    assert visit.closing == closing
+    assert not reads().objects.exists()
+    lines = [
+        json.loads(record.message)
+        for record in pyracast_logs.records
+        if '"authorization_denied"' in record.message
+    ]
+    recorded = [line for line in lines if line["view"] == "support_read"]
+    assert [(line["tenant_id"], line["reason"]) for line in recorded] == [
+        (system.tenant.pk, "support_ended"),
+    ]
+
+
+@pytest.mark.parametrize("expired", [False, True])
+def test_forecast_rechecks_the_support_visit_inside_the_snapshot(
+    expired: bool,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, plant = make_plant(monkeypatch)
+    client, visit = operator_in_visit(system.tenant)
+
+    @contextmanager
+    def changed_snapshot() -> Iterator[None]:
+        if expired:
+            monkeypatch.setattr(timezone, "now", lambda: visit.ends_at)
+        else:
+            support.close(visit, SupportClosing.LEFT)
+        with read_snapshot():
+            yield
+
+    monkeypatch.setattr("pyracast.plants.history.read_snapshot", changed_snapshot)
+    url = (
+        f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}/plants/{plant.pk}/"
+        f"forecast/?date={timezone.localdate()}"
+    )
+    response = client.get(url, headers=support_headers(client, visit))
+    assert (response.status_code, response.json()["code"]) == (403, "support_ended")
     assert not reads().objects.exists()

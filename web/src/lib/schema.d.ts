@@ -2300,7 +2300,6 @@ export interface components {
         };
         PlanComparisonDayOutput: {
             source: components["schemas"]["SourceEnum"];
-            source_version: string;
             measurement_basis:
                 | (
                       | components["schemas"]["MeasurementBasisEnum"]

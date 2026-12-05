@@ -5,7 +5,7 @@ import { useTranslations } from "next-intl";
 import { usePathname, useSearchParams } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
-import { displayMessage } from "@/lib/api/errors";
+import { displayMessage, readFailure } from "@/lib/api/errors";
 import { onSupportEnd, send } from "@/lib/api/lane";
 import { deviceZone } from "@/lib/format/time";
 import { useFormat } from "@/lib/format/use-format";
@@ -106,7 +106,10 @@ export function SupportWorkspace({
                 previous.status === "leaving"
                     ? {
                           status: "leaveFailed",
-                          message: displayMessage(error, errors("network")),
+                          message: displayMessage(
+                              readFailure(error),
+                              errors("network"),
+                          ),
                       }
                     : previous,
             );
@@ -146,7 +149,9 @@ export function SupportWorkspace({
                 {hidden ? null : ended ? (
                     <>
                         <Notice>{t("ended")}</Notice>
-                        <a href={consoleUrl}>{t("console")}</a>
+                        <a className="text-button" href={consoleUrl}>
+                            {t("console")}
+                        </a>
                     </>
                 ) : phase.status === "leaveFailed" ? (
                     <Notice error>{phase.message}</Notice>

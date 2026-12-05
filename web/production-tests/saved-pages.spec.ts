@@ -449,7 +449,12 @@ if (workerState === "figures")
         const visitedName = "Visited customer";
         const visitedPlant = "Visited site";
         await controlled(page);
+        await page.clock.setSystemTime(await workerClock(page));
         await seed(page, fresh);
+        const now = await page.evaluate(() => Date.now());
+        const returning = Promise.withResolvers<void>();
+        const release = Promise.withResolvers<void>();
+        let goingBack = false;
         let current: {
             visit_id: number;
             tenant_id: number;
@@ -459,10 +464,14 @@ if (workerState === "figures")
             visit_id: 47,
             tenant_id: 7,
             workspace: visitedName,
-            ends_at: new Date(Date.now() + 30 * 60_000).toISOString(),
+            ends_at: new Date(now + 30 * 60_000).toISOString(),
         };
-        await page.route("**/api/session/", (route) =>
-            route.fulfill({
+        await page.route("**/api/session/", async (route) => {
+            if (goingBack) {
+                returning.resolve();
+                await release.promise;
+            }
+            await route.fulfill({
                 json: {
                     ...sessionAnswer(
                         {
@@ -473,8 +482,8 @@ if (workerState === "figures")
                     ),
                     support: current,
                 },
-            }),
-        );
+            });
+        });
         await page.route("**/api/tenants/", (route) =>
             route.fulfill({
                 json: paged([
@@ -529,13 +538,19 @@ if (workerState === "figures")
 
         await page.getByRole("button", { name: "Leave" }).click();
         await expect(page).toHaveURL(consolePath);
-        await page.goBack();
-        await expect(page.getByText(visitedPlant, { exact: true })).toHaveCount(
-            0,
-        );
-        await expect(page.getByText(visitedName, { exact: true })).toHaveCount(
-            0,
-        );
+        goingBack = true;
+        await page.goBack({ waitUntil: "commit" });
+        try {
+            await returning.promise;
+            await expect(
+                page.getByText(visitedPlant, { exact: true }),
+            ).toHaveCount(0);
+            await expect(
+                page.getByText(visitedName, { exact: true }),
+            ).toHaveCount(0);
+        } finally {
+            release.resolve();
+        }
         expect(await stored(page)).toEqual({
             active: true,
             plants: 1,

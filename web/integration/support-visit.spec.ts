@@ -16,19 +16,23 @@ test("the console opens one visit and leave returns to the workspace", async ({
     );
 
     await page.goto(first);
-    await page.getByLabel("Reason", { exact: true }).fill("Check the forecast");
+    await page.getByLabel(/^Reason/).fill("Check the forecast");
     await page.getByRole("button", { name: "Start support visit" }).click();
     await expect(
         page.getByRole("region", { name: "Support visit" }),
     ).toBeVisible();
-    await page.getByRole("button", { name: /\bSite\b/ }).click();
+    await page.getByRole("button", { name: /Visit forecast plant/ }).click();
     await expect(page).toHaveURL(/\/forecast\//);
+    await expect(page.getByLabel("Forecast date")).toHaveValue(
+        process.env.BROWSER_DATE!,
+    );
+    await expect(page.locator(".forecast-stats strong")).toHaveText(
+        process.env.BROWSER_FORECAST_TOTAL!,
+    );
 
     const other = await context.newPage();
     await other.goto(second);
-    await other
-        .getByLabel("Reason", { exact: true })
-        .fill("Review another workspace");
+    await other.getByLabel(/^Reason/).fill("Review another workspace");
     await other.getByRole("button", { name: "Start support visit" }).click();
     await expect(
         other.getByRole("region", { name: "Support visit" }),

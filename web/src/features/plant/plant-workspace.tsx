@@ -109,7 +109,13 @@ export function PlantWorkspace({
               : productionView === "comparison"
                 ? comparisonDays
                 : [productionDay, productionDay];
-    usePageTitle(`${t(tab)} · ${currentPlant.name}`);
+    const tabLabel = (section: PlantSection) =>
+        t(
+            section === "production" && production.length === 1
+                ? "comparison"
+                : section,
+        );
+    usePageTitle(`${tabLabel(tab)} · ${currentPlant.name}`);
     useShownPlant({
         tenant: scope.tenant_id,
         site: scope.region_id,
@@ -148,14 +154,7 @@ export function PlantWorkspace({
                 tabs
                 label={t("plantSections")}
                 busy={navigation.navigating}
-                views={sections.map((section) => [
-                    section,
-                    t(
-                        section === "production" && production.length === 1
-                            ? "comparison"
-                            : section,
-                    ),
-                ])}
+                views={sections.map((section) => [section, tabLabel(section)])}
                 current={tab}
                 onSelect={navigation.selectTab}
             />

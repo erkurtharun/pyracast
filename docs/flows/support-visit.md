@@ -35,19 +35,25 @@ sequenceDiagram
   for each screen and site. The portfolio read includes current plant settings.
 - PostgreSQL permits one open visit per account and one closing per visit. Both records are retained
   for at least 365 days. Workspace and site IDs survive deletion of those objects.
-- Security lines `support_entered`, `support_read` and `support_closed` carry IDs. Entry alerts the
-  operator through the security monitoring channel after the transaction commits.
+- Security lines `support_entered`, `support_read` and `support_closed` carry IDs. A closing triggered
+  by a request carries its client address. Entry alerts the operator after the transaction commits.
+- Comparison includes modeled costs and savings when the plan supports them. Its JSON answer
+  omits the submitted plan version label.
 
 ## Authorization
 
-The console uses its existing authenticator confirmation window. Entry uses the confirmation field
-on the workspace page when proof is due. Reopening the same visit returns to its original deadline.
+Entry requires the console's one-hour authenticator proof before it looks up a workspace. When
+the five-minute confirmation is due, the workspace form checks and saves the code under the account's
+locks. The visit opens in its own transaction. Reopening the same visit returns to its original deadline.
 An active membership uses its own role. A visit requires both headers, the original session,
 current platform authority and a matching workspace. Every route starts closed to a visit.
 
 ## Failure paths
 
+- Entry without the console proof answers 403 with the confirmation page and returns to the
+  console workspace after confirmation. Invalid entry fields answer 400 on the workspace page.
 - Closed routes answer `permission_denied`. Expired or mismatched visits answer `support_ended`.
+  Before returning a read, the API locks the account and visit and checks the live authority.
 - A GET whose read record cannot be saved answers 500. Refused requests and HEAD write no read row.
 - Leave is idempotent. Replacement, sign-out, loss of authority, joining the workspace and expiry
   end access. An expired visit records its deadline as the closing time.

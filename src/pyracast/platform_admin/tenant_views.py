@@ -26,7 +26,7 @@ from pyracast.accounts.models import (
 )
 from pyracast.accounts.operations import remove_workspace_member
 from pyracast.accounts.processes import confirmation
-from pyracast.accounts.security import CONFIRMATION, has_mfa_evidence
+from pyracast.accounts.security import CONFIRMATION, CONSOLE_PROOF, has_mfa_evidence
 from pyracast.platform_admin.forms import (
     ConfirmationForm,
     SupportEntryForm,
@@ -105,9 +105,10 @@ def _workspace_page(
     *,
     status: int = 200,
 ) -> HttpResponse:
-    member = active_membership(_actor(request), tenant.pk)
+    member = active_membership(_actor(request).pk, tenant.pk)
     visit = None if member else support.current_visit(request)
     context = workspace_context(tenant) | {
+        "confirmation_next": reverse("admin:workspace_tenant", args=(tenant.pk,)),
         "support_member": member is not None,
         "support_return": visit is not None and visit.tenant_id == tenant.pk,
         "support_entry": entry,
@@ -122,6 +123,11 @@ def _workspace_page(
 def workspace_support_open(
     request: HttpRequest, tenant_id: int, *, site: PlatformAdminSite
 ) -> HttpResponse:
+    destination = reverse("admin:workspace_tenant", args=(tenant_id,))
+    if not has_mfa_evidence(request, within=CONSOLE_PROOF):
+        return site.confirmation(
+            request, ConfirmationForm(user=request.user), destination, status=403, refused=True
+        )
     tenant = get_object_or_404(Tenant, pk=tenant_id)
     entry = SupportEntryForm(request.POST)
     proof = (
@@ -132,18 +138,15 @@ def workspace_support_open(
     if not entry.is_valid():
         empty_proof = ConfirmationForm(user=request.user) if proof is not None else None
         return _workspace_page(request, site, tenant, entry, empty_proof, status=400)
-    visit: SupportVisit | None
-    with confirmation(request):
-        if proof is not None and not proof.is_valid():
+    if proof is not None:
+        with confirmation(request):
+            valid = proof.is_valid()
+            if valid:
+                proof.save()
+        if not valid:
             return _workspace_page(request, site, tenant, entry, proof, status=400)
-        if proof is not None:
-            proof.save()
-        visit = support.open_visit(request, tenant_id, entry.cleaned_data["reason"])
-    location = (
-        reverse("admin:workspace_tenant", args=(tenant_id,))
-        if visit is None
-        else f"/app/w/{tenant_id}/"
-    )
+    visit = support.open_visit(request, tenant_id, entry.cleaned_data["reason"])
+    location = destination if visit is None else f"/app/w/{tenant_id}/"
     return HttpResponse(status=303, headers={"Location": location})
 
 

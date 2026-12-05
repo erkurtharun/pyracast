@@ -182,7 +182,7 @@ REVOKING_SIGNALS: dict[Signal, str] = {
 
 def _close_support_visit(*, request: HttpRequest, **_kwargs: Any) -> None:
     if visit := session_visit(request):
-        close(visit, SupportClosing.SIGNED_OUT)
+        close(visit, SupportClosing.SIGNED_OUT, request=request)
 
 
 def connect_session_lifecycle() -> None:

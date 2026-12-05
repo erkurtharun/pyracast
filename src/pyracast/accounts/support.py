@@ -18,6 +18,7 @@ from pyracast.accounts.models import (
     SupportVisit,
     Tenant,
 )
+from pyracast.accounts.security import has_mfa_evidence
 
 VISIT_LENGTH = timedelta(minutes=30)
 VISIT_HEADER = "X-Support-Visit"
@@ -55,7 +56,7 @@ def current_visit(request: HttpRequest) -> SupportVisit | None:
         return None
     return (
         None
-        if authorization.active_membership(cast(User, request.user), visit.tenant_id)
+        if authorization.active_membership(cast(User, request.user).pk, visit.tenant_id)
         else visit
     )
 
@@ -78,7 +79,9 @@ def named_visit(request: HttpRequest, tenant_id: int | None = None) -> SupportVi
     return visit if tenant_id is None or visit.tenant_id == tenant_id else None
 
 
-def close(visit: SupportVisit, closing: SupportClosing) -> None:
+def close(
+    visit: SupportVisit, closing: SupportClosing, *, request: HttpRequest | None = None
+) -> None:
     now = timezone.now()
     if closing == SupportClosing.EXPIRED or now >= visit.ends_at:
         now, closing = visit.ends_at, SupportClosing.EXPIRED
@@ -88,6 +91,7 @@ def close(visit: SupportVisit, closing: SupportClosing) -> None:
     if changed:
         record_security_event(
             SecurityEvent.SUPPORT_CLOSED,
+            request=request,
             user_id=visit.user_id,
             tenant_id=visit.tenant_id,
             target_id=visit.pk,
@@ -97,23 +101,18 @@ def close(visit: SupportVisit, closing: SupportClosing) -> None:
 
 @transaction.atomic
 def open_visit(request: HttpRequest, tenant_id: int, reason: str) -> SupportVisit | None:
-    actor_id = request.user.pk
-    if actor_id is None:
-        raise PermissionDenied
-    actor = User.objects.select_for_update().filter(pk=actor_id).first()
+    actor = User.objects.select_for_update().filter(pk=cast(User, request.user).pk).first()
     if actor is None or not authorization.is_platform_admin(actor):
         raise PermissionDenied
-    if not authorization.has_platform_admin_session(request):
+    if not has_mfa_evidence(request):
         raise PermissionDenied
     tenant = Tenant.objects.filter(pk=tenant_id).first()
     if tenant is None:
         raise Http404
-    if authorization.active_membership(actor, tenant_id) is not None:
+    if authorization.active_membership(actor.pk, tenant_id) is not None:
         return None
-    session_tag.session_tag(request)
-    digest = session_digest(request)
-    if digest is None:
-        raise PermissionDenied
+    tag = cast(str, session_tag.session_tag(request))
+    digest = sha256(tag.encode()).hexdigest()
     previous = SupportVisit.objects.filter(user=actor, closed_at__isnull=True).first()
     now = timezone.now()
     if previous is not None:
@@ -123,7 +122,7 @@ def open_visit(request: HttpRequest, tenant_id: int, reason: str) -> SupportVisi
             and previous.ends_at > now
         ):
             return previous
-        close(previous, SupportClosing.REPLACED)
+        close(previous, SupportClosing.REPLACED, request=request)
     visit = SupportVisit.objects.create(
         user=actor,
         tenant_id=tenant_id,
@@ -147,6 +146,8 @@ def open_visit(request: HttpRequest, tenant_id: int, reason: str) -> SupportVisi
 def record_read(request: HttpRequest) -> bool:
     target = cast(VisitRequest, request).support_read
     visit = target.visit
+    actor = User.objects.select_for_update().get(pk=visit.user_id)
+    revoked = not authorization.is_platform_admin(actor) or not has_mfa_evidence(request)
     open_visit = (
         SupportVisit.objects.select_for_update().filter(pk=visit.pk, closed_at__isnull=True).first()
     )
@@ -154,13 +155,13 @@ def record_read(request: HttpRequest) -> bool:
         return False
     now = timezone.now()
     if open_visit.ends_at <= now:
-        close(open_visit, SupportClosing.EXPIRED)
+        close(open_visit, SupportClosing.EXPIRED, request=request)
         return False
-    if authorization.active_membership(cast(User, request.user), visit.tenant_id) is not None:
-        close(open_visit, SupportClosing.JOINED)
+    if authorization.active_membership(actor.pk, visit.tenant_id) is not None:
+        close(open_visit, SupportClosing.JOINED, request=request)
         return False
-    if not authorization.has_platform_admin_session(request):
-        close(open_visit, SupportClosing.REVOKED)
+    if revoked:
+        close(open_visit, SupportClosing.REVOKED, request=request)
         return False
     _, created = SupportRead.objects.get_or_create(
         visit=visit,

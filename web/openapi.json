@@ -8748,9 +8748,6 @@
                     "source": {
                         "$ref": "#/components/schemas/SourceEnum"
                     },
-                    "source_version": {
-                        "type": "string"
-                    },
                     "measurement_basis": {
                         "nullable": true,
                         "oneOf": [
@@ -8848,8 +8845,7 @@
                     "planned_energy_mwh",
                     "planned_hours",
                     "retrieved_at",
-                    "source",
-                    "source_version"
+                    "source"
                 ]
             },
             "PlanComparisonHourOutput": {

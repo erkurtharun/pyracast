@@ -40,6 +40,7 @@ from tests.support.step_up import call, with_proof
 
 pytestmark = pytest.mark.django_db
 CONFIRMATION = "admin/workspace/confirm.html"
+# Sign-out, confirm/, and the support entry, which checks its own code, are exempt.
 UNGUARDED = {"logout", "workspace_confirm", "workspace_support_open"}
 REDIRECTS = {"login"}
 SAMPLES = {"app_label": "regions", "url": "unknown/"}

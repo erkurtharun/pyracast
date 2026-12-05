@@ -94,6 +94,7 @@ textarea:focus-visible,
     min-height: 44px;
     min-width: 44px;
     padding: 0 var(--space-2);
+    border: 0;
     background: transparent;
     color: inherit;
     text-decoration: underline;
@@ -101,6 +102,9 @@ textarea:focus-visible,
 .support-strip > button:focus-visible {
     outline-color: var(--amber);
     outline-offset: -3px;
+}
+.support-shell .text-button {
+    min-width: 44px;
 }
 .sidebar {
     width: 248px;

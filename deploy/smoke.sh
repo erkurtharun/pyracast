@@ -462,7 +462,7 @@ import django
 django.setup()
 from pyracast.accounts.language import LANGUAGES
 session = json.load(sys.stdin)
-signed_in_only = {"expires_at", "idle_seconds", "session_tag"}
+signed_in_only = {"expires_at", "idle_seconds", "session_tag", "support"}
 assert set(session) == {"user", "csrf_token", "language", *signed_in_only}, session
 assert session["user"] is None and session["language"] in LANGUAGES, session
 assert all(session[key] is None for key in signed_in_only), session

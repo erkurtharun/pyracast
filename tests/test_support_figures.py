@@ -101,6 +101,10 @@ def test_a_visit_sees_administrator_comparison_costs_and_a_viewer_does_not(
     operator_answer = answer(operator, path, query, headers)
     administrator = answer(read.client, path, query, {})
     assert operator_answer == administrator
+    for body in (administrator, operator_answer):
+        comparison = body["days"][0]["plan_comparison"]
+        assert "source_version" not in comparison
+        assert "dispatch-sheet-1" not in str(body)
     hours = administrator["days"][0]["plan_comparison"]["hours"]
     assert [hour["actual_energy_mwh"] for hour in hours] == [8, 0, None]
     financial = administrator["plan_comparison"]["financial_scenario"]
@@ -108,6 +112,8 @@ def test_a_visit_sees_administrator_comparison_costs_and_a_viewer_does_not(
     assert Decimal(financial["savings"]).is_finite()
     Membership.objects.create(user=user, tenant=read.system.tenant, role=WorkspaceRole.VIEWER)
     viewer = answer(operator, path, query, {})
+    assert "source_version" not in viewer["days"][0]["plan_comparison"]
+    assert "dispatch-sheet-1" not in str(viewer)
     assert viewer["plan_comparison"]["financial_scenario"] is None
     for hour in viewer["days"][0]["plan_comparison"]["hours"]:
         assert all(

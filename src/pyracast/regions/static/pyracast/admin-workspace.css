@@ -675,21 +675,39 @@ a.stat:hover {
     gap: 12px 32px;
     margin-top: 16px;
 }
+.state-strip dd {
+    margin-top: 4px;
+}
+.support-workspace-entry {
+    margin-top: 16px;
+}
 .support-entry {
-  display: grid;
-  gap: 12px;
-  justify-items: start;
+    display: grid;
+    gap: 12px;
+}
+.support-entry > .btn {
+    justify-self: start;
+}
+.support-entry .field > .errorlist {
+    order: 1;
 }
 
 @media (min-width: 600px) {
-  .support-entry {
-    display: flex;
-    align-items: end;
-  }
-}
-
-.state-strip dd {
-    margin-top: 4px;
+    .support-entry {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: flex-start;
+    }
+    .support-entry > .field:first-child {
+        flex: 1 1 24rem;
+        max-width: 24rem;
+    }
+    .support-entry > .field {
+        flex: 0 1 18rem;
+    }
+    .support-entry > .btn {
+        margin-top: calc(1lh + 6px);
+    }
 }
 
 .steps {

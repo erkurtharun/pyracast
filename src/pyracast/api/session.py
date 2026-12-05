@@ -116,7 +116,7 @@ class SessionSupportEndView(APIView):
     @extend_schema(request=None, responses={204: None})
     def post(self, request: Request) -> Response:
         if visit := support.named_visit(http_request(request)):
-            support.close(visit, SupportClosing.LEFT)
+            support.close(visit, SupportClosing.LEFT, request=request)
         return Response(status=204)
 
 
