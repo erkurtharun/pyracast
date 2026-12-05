@@ -118,7 +118,14 @@ def _golden_configuration(name: str) -> PlantConfiguration:
         longitude=LONGITUDE,
         timezone="Europe/Istanbul",
     )
-    return PlantConfiguration(binding=binding, dc_capacity_mw=130.0, mounting_type=mounting)
+    return PlantConfiguration(
+        binding=binding,
+        latitude=LATITUDE,
+        longitude=LONGITUDE,
+        timezone="Europe/Istanbul",
+        dc_capacity_mw=130.0,
+        mounting_type=mounting,
+    )
 
 
 def _golden_power(row: list[Any], model: str) -> float:
@@ -271,7 +278,12 @@ def _configuration(**binding: object) -> PlantConfiguration:
         "timezone": "Europe/Istanbul",
     }
     return PlantConfiguration(
-        binding=SiteBinding(**(values | binding)), dc_capacity_mw=130.0, mounting_type="tracking"
+        binding=SiteBinding(**(values | binding)),
+        latitude=LATITUDE,
+        longitude=LONGITUDE,
+        timezone="Europe/Istanbul",
+        dc_capacity_mw=130.0,
+        mounting_type="tracking",
     )
 
 
