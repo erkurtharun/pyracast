@@ -93,6 +93,28 @@ use NaN for missing data. Diagnostics give the members' levels and run times, th
 eligible analog hours and the number of meter days through D−2. The `blend_mwh` diagnostic sums
 the day's finite hard-blend values during daylight and is `None` when no daylight hour has one.
 
+Each issued day can carry seven arrays in forecast-hour order. The power values are hourly mean MW,
+numerically equal to MWh for the hour. An unavailable checkpoint is `None`.
+
+| Field | Value |
+| --- | --- |
+| `daylight` | The method's daylight flag for each hour. |
+| `unity_mw` | The hard blend using the same members with levels set to one and the per-member cap in force. |
+| `blend_mw` | The levelled hard blend with the cap applied to each member. |
+| `pooled_mw` | The pooled levelled sub-steps clipped to zero and the export limit before the hourly mean. |
+| `uncapped_mw` | The hourly mean of the pooled levelled sub-steps before clipping. |
+| `corrected_mw` | The hourly mean after applying the analog P50 correction, or the pooled low-sun baseline plus the median residual when at least 100 residuals are available. |
+| `floored_mw` | The corrected hourly mean with the zero floor applied per analog sub-step or per low-sun hour. |
+
+Subtract unity from blend for the levels adjustment. On analog and low-sun hours, subtract blend
+from pooled for pooling. On analog hours, subtract pooled from uncapped for uncapping and uncapped
+from corrected for the P50 change.
+On low-sun hours, subtract pooled from corrected. Subtract corrected from floored for the zero
+floor and floored from issued for the export cap. For blend hours, issued minus blend gives the
+night or fallback change. Outage effects are in the stored scenarios, and the guarded 60-minute
+payload minus the issued steps gives the payload adjustment. To score a step, compare its two
+checkpoints against the meter over the same daylight hours.
+
 ## In the product
 
 The morning job prepares weather for each ready day and uses meter history known at its

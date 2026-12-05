@@ -20,7 +20,7 @@ no model and is not shown.
 
 ## Overview
 
-82 tables and 155 single-column foreign keys.
+82 tables and 156 single-column foreign keys.
 
 ```mermaid
 erDiagram
@@ -202,6 +202,7 @@ erDiagram
     forecasts_forecastsnapshot |o--o{ notifications_notificationdelivery : "snapshot_id"
     notifications_reminderschedule ||--o{ notifications_notificationdelivery : "schedule_id"
     plants_methodissue |o--o{ notifications_notificationdelivery : "method_issue_id"
+    plants_methodissue |o--o{ notifications_notificationdelivery : "today_issue_id"
     accounts_workspaceinvitation |o--o{ notifications_outboundmail : "invitation_id"
     accounts_membership ||--o{ notifications_remindermemberrole : "membership_id"
     notifications_reminderschedule ||--o{ notifications_remindermemberrole : "schedule_id"
@@ -763,6 +764,7 @@ erDiagram
         bigint facts_id FK "references plants_plantmethodfacts.id"
         varchar_13 origin
         timestamp_with_time_zone reference_at
+        jsonb stages "nullable"
     }
     plants_plant {
         bigint id PK
@@ -967,6 +969,7 @@ erDiagram
 - `methodissue_reference_idx`: `INDEX ("plant_id", "reference_at")`
 - `methodissue_retrospective_chk`: `CHECK (("origin" = 'live' OR ("issued_at" >= ("cutoff_at") AND "status" = 'issued')))`
 - `methodissue_slot_day_uniq`: `UNIQUE ("plant_id", "version", "slot_at", "target_date")`
+- `methodissue_stages_chk`: `CHECK (("stages" IS NULL OR ("status" = 'issued' AND jsonb_typeof("stages") = 'object')))`
 - `methodissue_status_chk`: `CHECK ("status" IN ('issued', 'too_few_members', 'short_meter_history', 'short_analog_history', 'missing_hours', 'no_configuration', 'unsupported_mounting', 'facts_incomplete', 'method_error', 'attempts_exhausted'))`
 - `methodissue_version_chk`: `CHECK ("version" IN ('open-blend-v2'))`
 
@@ -1235,6 +1238,7 @@ erDiagram
         timestamp_with_time_zone prepared_at "nullable"
         bigint method_issue_id FK "nullable; references plants_methodissue.id"
         integer region_revision
+        bigint today_issue_id FK "nullable; references plants_methodissue.id"
     }
     notifications_notificationsettings {
         smallint id PK
@@ -1297,6 +1301,7 @@ erDiagram
     forecasts_forecastsnapshot |o--o{ notifications_notificationdelivery : "snapshot_id"
     notifications_reminderschedule ||--o{ notifications_notificationdelivery : "schedule_id"
     plants_methodissue |o--o{ notifications_notificationdelivery : "method_issue_id"
+    plants_methodissue |o--o{ notifications_notificationdelivery : "today_issue_id"
     accounts_workspaceinvitation |o--o{ notifications_outboundmail : "invitation_id"
     accounts_membership ||--o{ notifications_remindermemberrole : "membership_id"
     notifications_reminderschedule ||--o{ notifications_remindermemberrole : "schedule_id"

@@ -95,6 +95,7 @@ def archived(monkeypatch: pytest.MonkeyPatch) -> Archived:
                     (Member.ICON_GLOBAL,),
                     tuple(HourForecast(begin, power, "blend") for begin in hours_on(day, zone)),
                     diagnostics,
+                    stages=None,
                 )
                 for day in inputs.target_days
             ),

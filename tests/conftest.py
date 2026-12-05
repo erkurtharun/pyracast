@@ -129,6 +129,7 @@ MIGRATION = frozenset(
         "test_ledger_invitation_and_recipient_migrations",
         "test_location_request_migration",
         "test_method_issue_origin_migration",
+        "test_method_issue_stages_migration",
         "test_official_schedule_returns_migration",
         "test_plant_parameters_migration",
         "test_provider_key_fingerprint_migration",

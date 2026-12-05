@@ -3,10 +3,12 @@ from dataclasses import replace
 import numpy as np
 import pytest
 
+from pyracast.forecast_method import open_blend
 from pyracast.forecast_method.analog import analog_day
 from pyracast.forecast_method.blend import Blend
 from pyracast.forecast_method.contract import BoolArray, ChainMatrices, Member
 from pyracast.forecast_method.open_blend import World, build_world, issue_day, world_hours
+from tests.support.analog_7a088f26 import analog_day as reference_analog_day
 from tests.support.open_blend import sub_steps, synthetic_day_inputs
 
 LEVEL_WARMUP_DAYS = 8
@@ -65,6 +67,11 @@ def test_low_sun_uses_the_median_residual_once_one_hundred_hours_are_available(
     assert result.status == "issued"
     assert [hour.source for hour in result.hours[16:20]] == ["low_sun"] * 4
     assert [hour.power_mw for hour in result.hours[16:20]] == pytest.approx([expected_mw] * 4)
+    stages = result.stages
+    assert stages is not None
+    assert stages.pooled_mw[16:20] == (1.0,) * 4
+    assert stages.corrected_mw[16:20] == stages.floored_mw[16:20] == (expected_mw,) * 4
+    assert tuple(hour.power_mw for hour in result.hours[16:20]) == (expected_mw,) * 4
 
 
 def test_low_sun_keeps_the_blend_until_the_first_analog_median() -> None:
@@ -79,6 +86,76 @@ def test_low_sun_keeps_the_blend_until_the_first_analog_median() -> None:
     assert result.diagnostics.analog_history_hours == 400
     assert result.hours[0].source == "blend"
     assert result.hours[0].power_mw == pytest.approx(10.0)
+    stages = result.stages
+    assert stages is not None
+    assert stages.corrected_mw[0] is stages.floored_mw[0] is None
+
+
+def test_analog_floor_and_cap_apply_to_each_substep(monkeypatch: pytest.MonkeyPatch) -> None:
+    world, blend, target = analog_world()
+    history = ~target & (blend.hard_mw == 10.0)
+    world.meter_mwh[history & np.isfinite(world.meter_mwh)] = 8.0
+    first, second = np.flatnonzero(target)[:2]
+    blend.power_mw[first, 0] = 1.0
+    blend.power_mw[second, 0] = 90.0
+    monkeypatch.setattr(open_blend, "fit_levels", lambda *_: np.ones(len(world.days)))
+    chain = ChainMatrices(blend.power_mw, blend.clear_mw)
+
+    result = issue_day(world, {Member.ICON_GLOBAL: chain, Member.IFS025: chain}, world.days[-1])
+
+    stages = result.stages
+    assert stages is not None
+    corrected, floored = stages.corrected_mw[0], stages.floored_mw[0]
+    assert result.hours[0].source == "analog"
+    assert corrected is not None
+    assert floored is not None
+    assert floored > corrected
+    assert result.hours[0].power_mw == floored
+    issued = result.hours[1].power_mw
+    floored = stages.floored_mw[1]
+    assert result.hours[1].source == "analog"
+    assert issued is not None
+    assert floored is not None
+    assert floored > issued
+
+
+def test_low_sun_records_the_negative_correction_before_its_floor(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    world, blend, target = analog_world()
+    low_sun_history = ~target & world.daylight & (blend.hard_mw == 0)
+    blend.power_mw[low_sun_history] = 4.0
+    monkeypatch.setattr(open_blend, "fit_levels", lambda *_: np.ones(len(world.days)))
+    chain = ChainMatrices(blend.power_mw, blend.clear_mw)
+
+    result = issue_day(world, {Member.ICON_GLOBAL: chain, Member.IFS025: chain}, world.days[-1])
+
+    stages = result.stages
+    assert stages is not None
+    assert result.hours[16].source == "low_sun"
+    assert stages.corrected_mw[16] == -1.0
+    assert stages.floored_mw[16] == result.hours[16].power_mw == 0.0
+
+
+@pytest.mark.parametrize("case", ["clipping", "low-sun-100", "low-sun-99", "fallback", "short"])
+def test_analog_issues_the_same_values_as_the_reference(case: str) -> None:
+    world, blend, target = analog_world(usable=399 if case == "short" else 400)
+    meter = np.where(world.day_index >= LEVEL_WARMUP_DAYS, world.meter_mwh, np.nan)
+    if case == "clipping":
+        meter[(blend.hard_mw == 10.0) & np.isfinite(meter)] = 8.0
+        first, second = np.flatnonzero(target)[:2]
+        blend.power_mw[first, 0] = 1.0
+        blend.power_mw[second, 0] = 90.0
+    if case == "low-sun-99":
+        meter[LEVEL_WARMUP_DAYS * 24 + 16] = np.nan
+    if case == "fallback":
+        blend.clear_mw[target] = 1.0
+
+    expected = reference_analog_day(world, blend, target, meter)
+    actual = analog_day(world, blend, target, meter)
+
+    assert np.array_equal(actual.p50_mw, expected.p50_mw, equal_nan=True)
+    assert np.array_equal(actual.usable, expected.usable)
 
 
 def test_missing_daylight_blend_has_no_total_and_keeps_zero_night_hours() -> None:

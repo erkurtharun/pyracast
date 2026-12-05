@@ -9,7 +9,7 @@ from django.db import models
 from django.db.models import F, Q
 from django.utils.translation import gettext_lazy
 
-from pyracast.db import choices_check, lease_check
+from pyracast.db import choices_check, json_shape, lease_check
 from pyracast.plants.measurement_policy import MEASUREMENT_POLICY
 from pyracast.regions.models import NAME_MAX_LENGTH, active_region
 
@@ -619,6 +619,10 @@ class MethodIssue(models.Model):
     payloads = models.JSONField(null=True)
     outage_scenarios = models.JSONField(null=True)
     steps = models.JSONField(null=True)
+    stages = models.JSONField(
+        null=True,
+        db_comment="Hourly mean MW at each step of an issued day. Null when unrecorded.",
+    )
     inputs = models.JSONField(default=dict)
     diagnostics = models.JSONField(default=dict)
 
@@ -658,6 +662,11 @@ class MethodIssue(models.Model):
                     & Q(payloads__isnull=True, outage_scenarios__isnull=True, steps__isnull=True)
                 ),
                 name="methodissue_payload_chk",
+            ),
+            models.CheckConstraint(
+                condition=Q(stages__isnull=True)
+                | (Q(status=MethodIssueStatus.ISSUED) & json_shape("stages", "object")),
+                name="methodissue_stages_chk",
             ),
             choices_check("origin", MethodIssueOrigin),
             models.CheckConstraint(

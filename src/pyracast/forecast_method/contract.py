@@ -1,5 +1,5 @@
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime
 from enum import StrEnum
 from typing import Literal
@@ -131,6 +131,17 @@ class DayDiagnostics:
 
 
 @dataclass(frozen=True)
+class DayStages:  # Hourly mean MW in the same order as DayForecast.hours.
+    daylight: tuple[bool, ...]
+    unity_mw: tuple[float | None, ...]
+    blend_mw: tuple[float | None, ...]
+    pooled_mw: tuple[float | None, ...]
+    uncapped_mw: tuple[float | None, ...]
+    corrected_mw: tuple[float | None, ...]
+    floored_mw: tuple[float | None, ...]
+
+
+@dataclass(frozen=True)
 class DayForecast:
     day: date
     status: DayStatus
@@ -139,6 +150,8 @@ class DayForecast:
         HourForecast, ...
     ]  # every hour of the day for issued and missing_hours, else empty
     diagnostics: DayDiagnostics
+    stages: DayStages | None
+    stages_error: Exception | None = field(default=None, compare=False, repr=False)
 
 
 @dataclass(frozen=True)
