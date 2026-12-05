@@ -206,7 +206,7 @@ def retrospective_lines(
     if stored:
         yield from _stored_lines(plant, slots)
         return
-    facts = latest_facts(plant)
+    facts = latest_facts(plant, now)
     if facts is None:
         raise CommandError("The plant has no method facts.", returncode=2)
     capacity = latest_capacity(plant.pk, as_of=now)

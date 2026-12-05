@@ -31,7 +31,7 @@ sequenceDiagram
     API->>S: Save one row change
     S->>DB: Begin, lock workspace, recheck membership, lock active region and plant
     S->>DB: Read latest and, if different, seen revision
-    S->>S: Compare the target row (and a delete's neighbours) and validate the resulting list
+    S->>S: Compare the target row (and the neighbours a delete or a move joins) and validate the resulting list
     alt Refused
         S-->>API: Roll back and return error
     else Identical retry or no change
@@ -82,7 +82,7 @@ sequenceDiagram
 | Invalid input, unknown revision or entry, nonpositive or nonfinite capacity | `400 invalid_request` |
 | Duplicate day, equal neighboring values, or no row in force today after the change | `400 invalid_request`. A duplicate day identifies the existing entry. |
 | Suspended plant | `400 plant_edit_blocked` |
-| Another save changed or deleted the targeted row, or, for a delete, changed, deleted or added a row directly before or after it | `409 capacity_entry_changed` with the current plant as `current` (the shared plant conflict shape), unless the requested result already holds |
+| Another save changed or deleted the targeted row; for a delete, changed, deleted or added a row directly before or after it; for a correction that moves its row away, made the two rows it stood between equal | `409 capacity_entry_changed` with the current plant as `current` (the shared plant conflict shape), unless the requested result already holds |
 | Database lock timeout, deadlock or canceled query | `503 busy`, `503 database_conflict` or `503 request_timeout`, respectively |
 | Console capacity form invalid, capacity fields submitted after approval, or details form stale | HTTP 400 form page. The latter two use form error codes `invalid_request` and `conflict`, respectively. |
 | Capacity changed since the console approval page opened | HTTP 400 review page with the `conflict` refusal message. |

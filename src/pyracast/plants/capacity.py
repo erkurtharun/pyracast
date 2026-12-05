@@ -144,6 +144,15 @@ def neighbours(rows: Sequence[Row], entry: int) -> tuple[Row | None, Row | None]
     return before, after
 
 
+def joins_equal_rows(before: Row | None, after: Row | None, moved: Row) -> bool:
+    return (
+        before is not None
+        and after is not None
+        and before.values == after.values
+        and not before.first_day < moved.first_day < after.first_day
+    )
+
+
 def apply(
     operation: Operation,
     base: Sequence[Row],
@@ -174,17 +183,22 @@ def apply(
         if current != original:
             raise CapacityConflictError(plant)
         result = [row for row in latest if row.entry != entry]
+        before, after = neighbours(latest, entry)
+        shown = (before, after) == neighbours(base, entry)
         if isinstance(operation, Delete):
-            before, after = neighbours(latest, entry)
             # A delete lets the row before run on and may merge the row after away, so it holds
             # only on the neighbours its confirmation showed.
-            if (before, after) != neighbours(base, entry):
+            if not shown:
                 raise CapacityConflictError(plant)
             if in_force(result, today) is None:
                 raise DomainError(ErrorCode.INVALID_REQUEST, DELETE_CURRENT, field="entry")
             if before and after and before.values == after.values:
                 result.remove(after)
         else:
+            # A row moved away joins the rows it stood between; when another writer made them
+            # equal, only a reload can resolve it.
+            if not shown and joins_equal_rows(before, after, operation.row):
+                raise CapacityConflictError(plant)
             result.append(operation.row)
     check_rows(result, today, entry)
     return sorted(result, key=lambda row: row.first_day)

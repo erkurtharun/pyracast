@@ -70,8 +70,12 @@ class Slot:
     slot_at: datetime
 
 
-def latest_facts(plant: Plant) -> PlantMethodFacts | None:
-    return PlantMethodFacts.objects.filter(plant=plant).order_by("-revision").first()
+def latest_facts(plant: Plant, as_of: datetime) -> PlantMethodFacts | None:
+    return (
+        PlantMethodFacts.objects.filter(plant=plant, recorded_at__lte=as_of)
+        .order_by("-revision")
+        .first()
+    )
 
 
 def _slot_on(day: date) -> Slot:
@@ -344,7 +348,7 @@ def selection_plant(region_id: int) -> Plant | None:
 
 
 def read_selection(plant: Plant | None, now: datetime) -> Selection | None:
-    if plant is None or (facts := latest_facts(plant)) is None:
+    if plant is None or (facts := latest_facts(plant, now)) is None:
         return None
     capacity = latest_capacity(plant.pk, as_of=now)
     if capacity is None:
