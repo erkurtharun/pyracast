@@ -1,4 +1,6 @@
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import Any, cast
 
 from allauth.account.internal.flows.password_reset_by_code import PasswordResetVerificationProcess
@@ -12,7 +14,6 @@ from allauth.headless.mfa import inputs, views
 from allauth.headless.mfa.response import (
     AddWebAuthnResponse,
     AuthenticatorResponse,
-    WebAuthnRequestOptionsResponse,
 )
 from allauth.mfa.adapter import get_adapter
 from allauth.mfa.models import Authenticator
@@ -20,12 +21,13 @@ from allauth.mfa.webauthn.internal import auth, flows
 from django import forms
 from django.conf import settings
 from django.contrib.auth.models import User
-from django.core.exceptions import PermissionDenied, ValidationError
+from django.core.exceptions import ValidationError
 from django.http import HttpRequest, HttpResponse, HttpResponseBase
 from fido2.utils import websafe_decode
 from fido2.webauthn import CollectedClientData
 
 from pyracast.accounts.adapters import acting_on_judged_confirmation
+from pyracast.accounts.audit import SecurityEvent, record_security_event
 from pyracast.accounts.authorization import requires_admin_mfa
 from pyracast.accounts.mfa_views import PendingFactorView, shown_once
 from pyracast.accounts.processes import (
@@ -36,9 +38,9 @@ from pyracast.accounts.processes import (
     end_confirmations,
     lock_account,
 )
-from pyracast.accounts.security import Factor
+from pyracast.accounts.security import Factor, strongest_factor
 from pyracast.accounts.sessions import revoke_other_sessions
-from pyracast.accounts.step_up import StepUpAnswers, StrongestFactor, require_recent_mfa
+from pyracast.accounts.step_up import StepUpAnswers, require_recent_mfa
 
 
 def invalid_passkey() -> ValidationError:
@@ -59,11 +61,26 @@ def validate_passkey_origin(credential: Any) -> None:
         if data.origin != settings.PYRACAST_PUBLIC_ORIGIN or data.cross_origin:
             raise invalid_passkey()
         if data.type == CollectedClientData.TYPE.CREATE:
-            auth.parse_registration_response(credential)
+            registration = auth.parse_registration_response(credential)
+            if registration.response.attestation_object.auth_data.credential_data is None:
+                raise invalid_passkey()
         else:
             auth.parse_authentication_response(credential)
     except (AttributeError, KeyError, TypeError, ValueError) as error:
         raise invalid_passkey() from error
+
+
+def replaced_assertion(credential: Any, state: dict[str, Any]) -> bool:
+    try:
+        data = auth.parse_authentication_response(credential).response.client_data
+    except AttributeError, KeyError, TypeError, ValidationError, ValueError:
+        return False
+    return (
+        data.type == CollectedClientData.TYPE.GET
+        and data.origin == settings.PYRACAST_PUBLIC_ORIGIN
+        and not data.cross_origin
+        and data.challenge != websafe_decode(state["challenge"])
+    )
 
 
 class PasskeyInput(forms.Form):
@@ -78,7 +95,7 @@ class LoginPasskeyInput(PasskeyInput, inputs.LoginWebAuthnInput):
     def clean_credential(self) -> Authenticator:
         verified = super().clean_credential()
         # Only a valid assertion identifies an account to lock. Re-read the credential and its
-        # owner under those locks before issuing a session, including after an operator promotion.
+        # owner under those locks before issuing a session.
         lock_account(verified.user_id)
         current: Authenticator | None = (
             Authenticator.objects.select_related("user")
@@ -88,8 +105,6 @@ class LoginPasskeyInput(PasskeyInput, inputs.LoginWebAuthnInput):
                 type=Authenticator.Type.WEBAUTHN,
                 data=verified.data,
                 user__is_active=True,
-                user__is_staff=False,
-                user__is_superuser=False,
             )
             .first()
         )
@@ -106,34 +121,68 @@ class ReauthenticatePasskeyInput(PasskeyInput, inputs.ReauthenticateWebAuthnInpu
     pass
 
 
+def bind_ceremony(path: str, state: dict[str, Any]) -> None:
+    auth.set_state({**state, "path": path, "expires": time.time() + 300})
+
+
+@contextmanager
+def consume_ceremony(path: str) -> Iterator[dict[str, Any] | None]:
+    # allauth holds one challenge per session. Every submitted answer spends that challenge.
+    state = auth.get_state() or {}
+    try:
+        fresh = state.get("path") == path and time.time() < state.get("expires", 0)
+        yield state if fresh else None
+    finally:
+        auth.clear_state()
+
+
+def record_passkey_failure(
+    request: HttpRequest, event: SecurityEvent, *, user_id: int | None
+) -> None:
+    record_security_event(
+        event, request=request, user_id=user_id, authenticator_type=Authenticator.Type.WEBAUTHN
+    )
+
+
 class PasskeyCeremony(APIView):
     answer_input: type[Input]
+    failure_event: SecurityEvent | None = None
 
     def get_input_class(self) -> type[Input] | None:
         return self.answer_input if self.request.method == "POST" else super().get_input_class()
 
     def handle(self, request: HttpRequest, *args: Any, **kwargs: Any) -> HttpResponseBase:
-        # allauth keeps one challenge per session. Bind it to this operation and a short
-        # lifetime. A submitted answer consumes it, including when validation fails.
         if request.method == "POST":
-            state = auth.get_state() or {}
-            try:
-                if state.get("path") != request.path or time.time() >= state.get("expires", 0):
-                    return ConflictResponse(request)
-                return super().handle(request, *args, **kwargs)
-            finally:
-                auth.clear_state()
+            with consume_ceremony(request.path) as state:
+                response = (
+                    ConflictResponse(request)
+                    if state is None or self.replaced_answer(request, state)
+                    else super().handle(request, *args, **kwargs)
+                )
+                if response.status_code in {400, 409, 429}:
+                    self.audit_failure(request)
+                return response
         response = super().handle(request, *args, **kwargs)
         if request.method == "GET" and response.status_code == 200:
-            state = request.session[auth.STATE_SESSION_KEY]
-            auth.set_state({**state, "path": request.path, "expires": time.time() + 300})
+            bind_ceremony(request.path, request.session[auth.STATE_SESSION_KEY])
         return response
+
+    def replaced_answer(self, request: HttpRequest, state: dict[str, Any]) -> bool:
+        return False
+
+    def audit_failure(self, request: HttpRequest) -> None:
+        if self.failure_event is not None:
+            stage = getattr(self, "stage", None)
+            user_id = request.user.pk if stage is None else stage.login.user.pk
+            record_passkey_failure(request, self.failure_event, user_id=user_id)
 
 
 AUTOFILL_STATE = "pyracast.passkey_autofill"
 
 
 class LoginCeremony(PasskeyCeremony):
+    failure_event = SecurityEvent.MFA_FAILED
+
     def handle(self, request: HttpRequest, *args: Any, **kwargs: Any) -> HttpResponseBase:
         if request.user.is_authenticated or LOGIN_SESSION_KEY in request.session:
             return ConflictResponse(request)
@@ -151,6 +200,7 @@ class LoginCeremony(PasskeyCeremony):
         if request.method == "POST":
             state = request.session.get(AUTOFILL_STATE)
             if state is None or state["challenge"] != request.GET["autofill"]:
+                self.audit_failure(request)
                 return ConflictResponse(request)
             auth.set_state(request.session.pop(AUTOFILL_STATE))
         try:
@@ -175,28 +225,30 @@ class LoginView(StartingView, LoginCeremony, views.LoginWebAuthnView):
 
 class AuthenticateView(PendingFactorView, views.AuthenticateWebAuthnView, PasskeyCeremony):
     answer_input = AuthenticatePasskeyInput
-
-    def get_input_kwargs(self) -> dict[str, Any]:
-        user = cast(User, self.stage.login.user)
-        if requires_admin_mfa(user):
-            raise PermissionDenied
-        return {"user": user}
-
-    def get(self, request: HttpRequest, *args: Any, **kwargs: Any) -> HttpResponse:
-        return WebAuthnRequestOptionsResponse(
-            request, auth.begin_authentication(self.get_input_kwargs()["user"])
-        )
+    failure_event = SecurityEvent.MFA_FAILED
 
 
-class ReauthenticateView(StrongestFactor, PasskeyCeremony, views.ReauthenticateWebAuthnView):
-    factor = Factor.MFA
+class ReauthenticateView(PasskeyCeremony, views.ReauthenticateWebAuthnView):
     answer_input = ReauthenticatePasskeyInput
+    failure_event = SecurityEvent.REAUTHENTICATION_FAILED
 
     def handle(self, request: HttpRequest, *args: Any, **kwargs: Any) -> HttpResponseBase:
+        if not request.user.is_authenticated:
+            return ForbiddenResponse(request)
         with confirmation(request):
-            if not active_customer(cast(User, request.user)):
+            user = User.objects.filter(pk=request.user.pk, is_active=True).first()
+            if user is None or (
+                strongest_factor(user) is not Factor.MFA
+                and not (request.method == "POST" and requires_admin_mfa(user))
+            ):
                 return ForbiddenResponse(request)
             return super().handle(request, *args, **kwargs)
+
+    def replaced_answer(self, request: HttpRequest, state: dict[str, Any]) -> bool:
+        if not requires_admin_mfa(request.user):
+            return False
+        data = self._parse_json(request)
+        return isinstance(data, dict) and replaced_assertion(data.get("credential"), state)
 
 
 class ManageView(StepUpAnswers, PasskeyCeremony, views.ManageWebAuthnView):

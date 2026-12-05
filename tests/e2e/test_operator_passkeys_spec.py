@@ -34,4 +34,6 @@ def test_an_operator_uses_passkeys_in_the_console_under_csp(web_gateway: Gateway
         "webauthn"
     ]
     assert NotificationSettings.objects.get().max_recipients == 6
-    assert SupportVisit.objects.get(user=operator, tenant=tenant).reason == "Check the forecast"
+    assert (
+        SupportVisit.objects.get(user=operator, tenant_id=tenant.pk).reason == "Check the forecast"
+    )

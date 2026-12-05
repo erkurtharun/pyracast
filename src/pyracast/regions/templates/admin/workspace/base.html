@@ -7,6 +7,7 @@
   <title>{% block title %}{% translate "Overview" %}{% endblock %} {% translate "· Pyracast console" %}</title>
   <link rel="stylesheet" href="{% static 'pyracast/admin-workspace.css' %}">
   <script src="{% static 'pyracast/admin-workspace.js' %}" defer></script>
+  <script src="{% static 'pyracast/admin-passkeys.js' %}" defer></script>
   {% block extrahead %}{% endblock %}
 </head>
 <body>
@@ -53,6 +54,7 @@
       <div class="rail-foot rail-desktop">
         {% if user.is_authenticated %}<p class="rail-user">{% translate "Signed in as" %} <strong>{{ user.get_username }}</strong></p>{% endif %}
         <ul>
+          <li><a href="{% url 'admin:workspace_passkeys' %}"{% if workspace_section == "passkeys" %} aria-current="page"{% endif %}>{% translate "Passkeys" %}</a></li>
           <li><a href="/app/account/">{% translate "Account security" %}</a></li>
           <li><a href="/app/w/">{% translate "Pyracast app" %}</a></li>
         </ul>
@@ -79,6 +81,7 @@
           <div class="rail-foot">
             {% if user.is_authenticated %}<p class="rail-user">{% translate "Signed in as" %} <strong>{{ user.get_username }}</strong></p>{% endif %}
             <ul>
+              <li><a href="{% url 'admin:workspace_passkeys' %}"{% if workspace_section == "passkeys" %} aria-current="page"{% endif %}>{% translate "Passkeys" %}</a></li>
               <li><a href="/app/account/">{% translate "Account security" %}</a></li>
               <li><a href="/app/w/">{% translate "Pyracast app" %}</a></li>
             </ul>
@@ -107,7 +110,10 @@
         </div>
       {% endif %}
       {% if confirmation_needed and workspace_section != "confirm" %}
-        <p class="notice notice--warning" role="status">{% translate "Changes need a recent confirmation with your authenticator." %} <a href="{% url 'admin:workspace_confirm' %}?next={{ confirmation_next|default:request.get_full_path|urlencode:'' }}" data-console-confirm>{% translate "Confirm with your authenticator" %}</a></p>
+        <p class="notice notice--warning" role="status">{% if passkey %}{% translate "Changes need a recent confirmation with your passkey." %}{% else %}{% translate "Changes need a recent confirmation with your authenticator." %}{% endif %} <a href="{% url 'admin:workspace_confirm' %}?next={{ confirmation_next|default:request.get_full_path|urlencode:'' }}" data-console-confirm>{% if passkey %}{% translate "Confirm with your passkey" %}{% else %}{% translate "Confirm with your authenticator" %}{% endif %}</a></p>
+      {% endif %}
+      {% if not passkey and not passkey_creation %}
+        <p class="notice" role="status">{% translate "Protect the console with a passkey." %} <a href="{% url 'admin:workspace_passkey_new' %}">{% translate "Add a passkey" %}</a></p>
       {% endif %}
       {% block content %}{% endblock %}
     </main>

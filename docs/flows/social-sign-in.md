@@ -54,7 +54,7 @@ sequenceDiagram
     V->>D: "take the stored login, one transaction: lock the account the identity names"
     alt "no stored login"
         V-->>W: "409"
-    else "signed in, provider disabled, identity moved, or staff without TOTP"
+    else "signed in, provider disabled, identity moved, or a privileged account without TOTP or a passkey"
         V-->>W: "403"
     else "uid already linked"
         V->>D: "refresh extra_data with the address only"
@@ -85,7 +85,7 @@ sequenceDiagram
 | `account_emailaddress` | R/W | Uniqueness check at signup and verified check in the login stage; the signup row is `verified` only when the provider vouches for the typed address (Google `@gmail.com` or `hd`, verified by the provider). |
 | `accounts_tenant`, `accounts_membership`, `accounts_userlanguagepreference` | W | Tenant (names need not be unique) and administrator membership of a company signup (none for invitation signup); the request language, always. |
 | `accounts_workspaceinvitation` | R | `pending_invitation` validates token, email, expiry and not-accepted; never marked accepted here. |
-| `mfa_authenticator` | R | Staff TOTP requirement and the `mfa_authenticate` stage. |
+| `mfa_authenticator` | R | Privileged TOTP or passkey requirement and the `mfa_authenticate` stage. |
 | `django_session` | R/W | OAuth states (`socialaccount_states`), pending `socialaccount_sociallogin`, login stages with their credential-state stamp, the console return path, login. |
 | `usersessions_usersession` | R/W | allauth `usersessions` purges stale rows and records the session on every completed login. |
 | `pyracast_authentication_cache` | R/W | The verified login (`provider-login:<hmac of the session key>`, `statekit.STATE_TTL` 600 s, taken by one atomic delete), the `signup` counter and the verification mail limit. |
@@ -98,7 +98,8 @@ sequenceDiagram
 - Provider enablement: only environment credentials (`settings.py` loop over `PYRACAST_{GOOGLE,MICROSOFT}_CLIENT_*`), checked in `SocialAccountAdapter.list_apps` (redirect form, config, pending deserialization), `provider_callback` and again in `pre_social_login`.
 - Open redirect: `RedirectToProviderView.post` accepts exactly `social_callback_url()`, built from `PYRACAST_PUBLIC_ORIGIN` on each request. State: allauth stashes it in the session, bound to the provider, single use, 600 s TTL, about ten kept per session.
 - Account takeover: `SOCIALACCOUNT_EMAIL_AUTHENTICATION`, `..._AUTO_CONNECT` and `SOCIALACCOUNT_AUTO_SIGNUP` are off, so a new identity always goes through the signup form.
-- Administrators: `pre_social_login` refuses an existing staff or superuser identity without a TOTP authenticator; allauth MFA adds the `mfa_authenticate` stage for users with one.
+- `pre_social_login` refuses staff and superusers without a TOTP authenticator or passkey.
+  The `mfa_authenticate` stage offers the factors the account holds.
 - Workspace access: signup grants a tenant only through a new company; an invitation needs the separate, verified-email-checked acceptance. Database backstops: unique `(provider, uid)`, `unique_verified_email`.
 
 ## Failure paths
@@ -110,7 +111,7 @@ sequenceDiagram
 | Provider removed before the callback | 302 `error=provider_unavailable`, `social_login_refused` `provider_disabled`; a completion after it answers 409 |
 | State foreign, reused, expired or for another provider; provider `error`; token, profile or network failure; session ended before the state was taken | 302 with `error` (`cancelled` for `access_denied`, else `unknown`; `error_process=login`), `social_login_refused` `provider_error`; an ended session stores nothing and sends no cookie; generic `callbackError` |
 | Completion without a stored login (another browser, session ended or changed, expired, already completed) | 409, nothing changes |
-| Existing staff identity without TOTP, signed-in browser, identity connected after the lookup | 403, no session, `social_login_refused` (`mfa_not_provisioned`, `signed_in`, `identity_changed`) |
+| Existing privileged identity without TOTP or a passkey, signed-in browser, identity connected after the lookup | 403, no session, `social_login_refused` (`mfa_not_provisioned`, `signed_in`, `identity_changed`) |
 | Existing identity whose user is deactivated | 401 without pending flow, no session, `social_login_refused` `inactive` |
 | Unverified email on existing identity, or TOTP present | 401 pending `verify_email` or `mfa_authenticate`, screen switches mode |
 | Another request of the same session holds the lock for 5 s | 429 `session_busy` JSON with `retry_after`, shown raw when it hits the callback or the form post |

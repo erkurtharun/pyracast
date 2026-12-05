@@ -51,10 +51,7 @@ type CustomerSettings = {
     totpRevision: number;
 };
 
-export function PasskeySettings({
-    mfaRequired,
-    ...customer
-}: CustomerSettings & { mfaRequired: boolean }) {
+export function PasskeySettings(customer: CustomerSettings) {
     const t = useTranslations("Passkeys");
     const title = useRef<HTMLHeadingElement>(null);
     return (
@@ -62,14 +59,10 @@ export function PasskeySettings({
             <h2 ref={title} id="account-passkeys" tabIndex={-1}>
                 {t("title")}
             </h2>
-            {mfaRequired ? (
-                <p>{t("staffPolicy")}</p>
-            ) : (
-                <CustomerPasskeys
-                    {...customer}
-                    focusTitle={() => title.current?.focus()}
-                />
-            )}
+            <CustomerPasskeys
+                {...customer}
+                focusTitle={() => title.current?.focus()}
+            />
         </section>
     );
 }

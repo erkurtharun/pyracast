@@ -111,4 +111,5 @@ class PasskeyDevice:
             "rp": {"id": "testserver"},
             "challenge": websafe_encode(secrets.token_bytes(32)),
         }
-        return WebAuthn.add(user, name, self.registration(options)).instance
+        authenticator: Authenticator = WebAuthn.add(user, name, self.registration(options)).instance
+        return authenticator

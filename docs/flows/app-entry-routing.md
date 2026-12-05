@@ -65,7 +65,7 @@ sequenceDiagram
 | --- | --- | --- |
 | `django_session` | R, W | Session load; `SessionLifetime` rewrites `last_activity_at` at most every 60 s; a session without a tag gets one at its first read; `logout` flushes an expired session |
 | `auth_user` | R | User, `is_staff`, `is_superuser` for `can_admin` and `mfa_required`; `has_usable_password` |
-| `mfa_authenticator` | R | `has_mfa_evidence`, only for staff superusers: a live TOTP or recovery-code row named in the session's authentication records, of any age |
+| `mfa_authenticator` | R | `has_mfa_evidence` for staff superusers: a live authenticator named in the session's authentication records, of any age |
 | `accounts_userlanguagepreference` | R | `RequestLanguage` and `language_preference`; not written here (the hand-off POST is sent only for anonymous callers) |
 | `usersessions_usersession` | R/W | `record_activity` upserts the device row when the activity marker is refreshed (every 60 s) or the session has no device marker yet; `revoke_other_sessions` finds sessions through these rows |
 

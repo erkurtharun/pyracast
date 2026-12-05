@@ -76,7 +76,7 @@
     "Passkeys": {
         "title": "Passkeys",
         "loading": "Loading passkeys…",
-        "staffPolicy": "Passkeys are available for customer accounts. For this platform staff account, use the authenticator app set up by your operator.",
+        "manage": "Manage passkeys",
         "signIn": "Sign in with a passkey",
         "verify": "Confirm with a passkey",
         "verifyOptions": "Confirm with a passkey or a verification code",
@@ -122,9 +122,6 @@
         "retry": "Try again",
         "statusEnabled": "Enabled",
         "statusDisabled": "Authenticator app not set up",
-        "statusRequired": "Required",
-        "policyRequiredNote": "Two-step verification is required for this account.",
-        "policySetupUnavailable": "Two-step verification is required for this account. Write to Pyracast: {contact}",
         "setupTitle": "Set up authenticator app",
         "setupStepScan": "Scan the QR code with your authenticator app.",
         "qrCodeLabel": "Two-step verification QR code",

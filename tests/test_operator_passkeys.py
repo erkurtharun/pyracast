@@ -48,7 +48,7 @@ VERIFY = NEW + "verify/"
 RECOVERY = "account/authenticators/recovery-codes"
 CONFIRMATION = "admin/workspace/confirm.html"
 UP = AuthenticatorData.FLAG.UP
-FAULTS = {
+FAULTS: dict[str, dict[str, Any]] = {
     "no-user-verification": {"flags": UP},
     "origin": {"origin": "https://evil.example"},
     "cross-origin": {"cross_origin": True},
@@ -441,7 +441,10 @@ def test_refused_passkey_registration_keeps_the_bridge(
     assert finish(client, {}).status_code == 409
 
 
-@pytest.mark.parametrize("refusal", ["another-key", "no-user-verification", "expired", "replaced"])
+@pytest.mark.parametrize(
+    "refusal",
+    ["another-key", "no-user-verification", "expired", "replaced", "confirmation-expired"],
+)
 def test_refused_verifying_use_keeps_the_bridge(
     refusal: str, monkeypatch: pytest.MonkeyPatch, events: Callable[[], list[dict[str, Any]]]
 ) -> None:
@@ -459,11 +462,18 @@ def test_refused_verifying_use_keeps_the_bridge(
         clock.time = lambda: now + 300
     elif refusal == "replaced":
         staged_options(client, PasskeyDevice())
-    result = finish(client, answer)
-    assert result.status_code == (409 if refusal in {"expired", "replaced"} else 400)
+    if refusal == "confirmation-expired":
+        with monkeypatch.context() as expired_confirmation:
+            expired_confirmation.setattr(security, "time", SimpleNamespace(time=lambda: now + 300))
+            assert confirmed_page(finish(client, answer))
+    else:
+        result = finish(client, answer)
+        assert result.status_code == (409 if refusal in {"expired", "replaced"} else 400)
     assert factors(user) == ["recovery_codes", "totp"]
     assert not OutboundMail.objects.filter(recipient=user.email).exists()
     assert len(failures(events, "mfa_failed")) == 1
+    if refusal == "confirmation-expired":
+        assert finish(client, answer).status_code == 409
 
 
 @pytest.mark.parametrize("codes", [False, True])
@@ -544,6 +554,7 @@ def test_removal_requires_confirmation_with_a_passkey_that_stays(
     kept_device = PasskeyDevice()
     kept_device.seed(user, "Phone")
     other = session(user, first)
+    assert session_user(other) == user.pk
     assert first_device.verify(client, CONFIRM).status_code == 200
     denied = console_post(client, removal(first), {})
     assert confirmed_page(denied)
@@ -620,4 +631,4 @@ def test_support_entry_requires_a_recent_passkey_confirmation() -> None:
     assert device.verify(client, CONFIRM).status_code == 200
     opened = console_post(client, entry, {"reason": "Ticket 12"})
     assert (opened.status_code, opened["Location"]) == (303, f"/app/w/{tenant.pk}/")
-    assert SupportVisit.objects.get(user=user, tenant=tenant).reason == "Ticket 12"
+    assert SupportVisit.objects.get(user=user, tenant_id=tenant.pk).reason == "Ticket 12"
