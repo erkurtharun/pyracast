@@ -674,9 +674,10 @@ test("disallowed addresses return a bound visit to Plants before loading a scree
     }
     const dashboard = enCore.Dashboard;
     const nav = page.getByRole("navigation", { name: dashboard.navigation });
+    // A click on the address already shown commits later and would push its own entry over the next one.
+    await nav.getByRole("button", { name: dashboard.members }).click();
+    await expect(page).toHaveURL(`${workspace}members/`);
     for (const path of ["/app/account/", "/app/w/3/", `${workspace}unknown/`]) {
-        await nav.getByRole("button", { name: dashboard.members }).click();
-        await expect(page).toHaveURL(`${workspace}members/`);
         await page.evaluate(
             (address) => history.pushState(null, "", address),
             path,
@@ -684,6 +685,9 @@ test("disallowed addresses return a bound visit to Plants before loading a scree
         await expect(page).toHaveURL(workspace);
         await page.goBack();
         await expect(page).toHaveURL(`${workspace}members/`);
+        await expect(
+            page.getByText(viewerAddress, { exact: true }),
+        ).toBeVisible();
     }
     expect(
         session.requests.every(({ path }) =>
