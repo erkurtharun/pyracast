@@ -64,7 +64,7 @@ POLICIES: dict[str, dict[str, tuple[str, str | None]]] = {
     TENANT + "members/": {"GET": (ADMIN, None)},
     TENANT + "members/<int:user_id>/": {"DELETE": (ADMIN, None)},
     TENANT + "sites/": {"GET": (MEMBER, None), "POST": (ADMIN, SUBMISSION)},
-    TENANT + "trash/regions/": {"GET": (MEMBER, None)},
+    TENANT + "trash/regions/": {"GET": (ADMIN, None)},
     REGION: {"DELETE": (ADMIN, None)},
     REGION + "location-change-requests/": {
         "GET": (MEMBER, None),
@@ -400,25 +400,25 @@ def test_a_request_that_bypassed_the_url_resolver_is_refused() -> None:
 
 
 SUPPORT_DECISIONS = {
-    TENANT + "change-requests/": {"GET": "closed"},
-    TENANT + "change-requests/<int:request_id>/": {"GET": "closed"},
+    TENANT + "change-requests/": {"GET": "inbox"},
+    TENANT + "change-requests/<int:request_id>/": {"GET": "inbox"},
     TENANT + "change-requests/<int:request_id>/approve/": {"POST": "closed"},
     TENANT + "change-requests/<int:request_id>/reject/": {"POST": "closed"},
     TENANT + "change-requests/<int:request_id>/seen/": {"POST": "closed"},
     TENANT + "change-requests/seen/": {"POST": "closed"},
     TENANT + "change-requests/<int:request_id>/withdraw/": {"POST": "closed"},
-    TENANT + "invitations/": {"GET": "closed", "POST": "closed"},
+    TENANT + "invitations/": {"GET": "members", "POST": "closed"},
     TENANT + "invitations/<int:invitation_id>/": {"DELETE": "closed"},
     TENANT + "invitations/<int:invitation_id>/resend/": {"POST": "closed"},
-    TENANT + "members/": {"GET": "closed"},
+    TENANT + "members/": {"GET": "members"},
     TENANT + "members/<int:user_id>/": {"DELETE": "closed"},
     TENANT + "sites/": {"GET": "portfolio", "POST": "closed"},
-    TENANT + "trash/regions/": {"GET": "closed"},
+    TENANT + "trash/regions/": {"GET": "trash"},
     REGION: {"DELETE": "closed"},
-    REGION + "location-change-requests/": {"GET": "closed", "POST": "closed"},
+    REGION + "location-change-requests/": {"GET": "location", "POST": "closed"},
     REGION + "location-change-requests/<int:request_id>/withdraw/": {"POST": "closed"},
     REGION + "plants/": {"GET": "closed", "POST": "closed"},
-    REGION + "reminders/": {"GET": "closed", "PUT": "closed"},
+    REGION + "reminders/": {"GET": "email", "PUT": "closed"},
     REGION + "reminders/preview/": {"POST": "closed"},
     REGION + "restore/": {"POST": "closed"},
     REGION + "resubmit/": {"POST": "closed"},
@@ -427,19 +427,19 @@ SUPPORT_DECISIONS = {
     PLANT + "change-requests/production/": {"POST": "closed"},
     PLANT + "days/": {"GET": "closed"},
     PLANT + "forecast/": {"GET": "forecast"},
-    PLANT + "outage-candidates/": {"GET": "closed"},
+    PLANT + "outage-candidates/": {"GET": "outages"},
     PLANT + "outage-candidates/<int:candidate_id>/confirm/": {"POST": "closed"},
     PLANT + "outage-candidates/<int:candidate_id>/link/": {"POST": "closed"},
     PLANT + "outage-candidates/<int:candidate_id>/reject/": {"POST": "closed"},
-    PLANT + "outages/": {"GET": "closed", "POST": "closed"},
+    PLANT + "outages/": {"GET": "outages", "POST": "closed"},
     PLANT + "outages/<int:incident_id>/": {"PUT": "closed"},
     PLANT + "outages/<int:incident_id>/cancel/": {"POST": "closed"},
     PLANT + "outages/<int:incident_id>/resolve/": {"POST": "closed"},
     PLANT + "performance/": {"GET": "comparison"},
     PLANT + "performance/export/": {"GET": "closed"},
     PLANT + "production-plan/": {"POST": "closed"},
-    PLANT + "production-source/": {"GET": "closed"},
-    PLANT + "production/": {"GET": "closed"},
+    PLANT + "production-source/": {"GET": "production"},
+    PLANT + "production/": {"GET": "production"},
     PLANT + "production/changes/": {"POST": "closed"},
     PLANT + "production/preview/": {"POST": "closed"},
 }
@@ -467,6 +467,13 @@ def test_every_tenant_method_has_an_explicit_support_decision() -> None:
         "portfolio",
         "forecast",
         "comparison",
+        "production",
+        "outages",
+        "location",
+        "email",
+        "inbox",
+        "members",
+        "trash",
     }
 
 
@@ -566,7 +573,10 @@ def test_support_visit_routes_are_read_only_and_bound_to_their_document(
     )
     assert call(client, support_headers(client, current)) == ended
 
-    Membership.objects.create(user=visit.user, tenant=system.tenant, role=WorkspaceRole.VIEWER)
     if method != "HEAD":
+        viewer = User.objects.create_user(username="visit-matrix-viewer")
+        Membership.objects.create(user=viewer, tenant=system.tenant, role=WorkspaceRole.VIEWER)
+        viewer_client = Client()
+        viewer_client.force_login(viewer)
         access = POLICIES[route][method][0]
-        assert call(client, {}) == REFUSALS[access].get("viewer", ANSWERS[route][method])
+        assert call(viewer_client, {}) == REFUSALS[access].get("viewer", ANSWERS[route][method])

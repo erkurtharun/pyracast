@@ -5,7 +5,7 @@ from threading import Barrier
 
 import pytest
 from django.db import IntegrityError, connection, connections, transaction
-from django.test import Client
+from django.test import Client, override_settings
 from django.utils import timezone
 
 from pyracast.accounts import support
@@ -20,6 +20,7 @@ from tests.support.support_visits import (
     support_headers,
     visits,
 )
+from tests.support.workspace_screens import ADDRESS, LOCATION_NOTE, OUTAGE_TITLE, workspace_screens
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -28,6 +29,71 @@ def test_the_visit_and_read_records_have_tables() -> None:
     assert {"accounts_supportvisit", "accounts_supportread"} <= set(
         connection.introspection.table_names()
     )
+
+
+def test_each_accessed_screen_is_recorded_once_without_customer_values(
+    monkeypatch: pytest.MonkeyPatch, pyracast_logs: pytest.LogCaptureFixture
+) -> None:
+    screens = workspace_screens(monkeypatch)
+    client, visit = operator_in_visit(screens.tenant)
+    headers = support_headers(client, visit)
+    paths = screens.paths()
+    names = (
+        "production",
+        "source",
+        "outages",
+        "candidates",
+        "location",
+        "email",
+        "pending",
+        "history",
+        "proposal",
+        "members",
+        "invitations",
+        "trash",
+    )
+    for name in names:
+        assert client.head(paths[name], headers=headers).status_code == 200, name
+    assert not reads().objects.filter(visit=visit).exists()
+    for _ in range(2):
+        for name in names:
+            assert client.get(paths[name], headers=headers).status_code == 200, name
+    from django.conf import settings
+
+    with override_settings(REST_FRAMEWORK=settings.REST_FRAMEWORK | {"PAGE_SIZE": 1}):
+        first = client.get(paths["sites"], headers=headers)
+        assert first.status_code == 200
+        assert client.get(first.json()["next"], headers=headers).status_code == 200
+    expected = {
+        ("production", screens.plant.region_id),
+        ("outages", screens.plant.region_id),
+        ("location", screens.plant.region_id),
+        ("email", screens.plant.region_id),
+        ("inbox", None),
+        ("members", None),
+        ("trash", None),
+        ("portfolio", None),
+    }
+    actual = list(reads().objects.filter(visit=visit).values_list("screen", "site_id"))
+    assert len(actual) == len(expected)
+    assert set(actual) == expected
+    logs = [
+        record.message for record in pyracast_logs.records if '"support_read"' in record.message
+    ]
+    assert len(logs) == len(expected)
+    assert all(
+        not any(value in line for value in (ADDRESS, LOCATION_NOTE, OUTAGE_TITLE)) for line in logs
+    )
+    payloads = [json.loads(line) for line in logs]
+    assert {(line["view"], line.get("site_id")) for line in payloads} == expected
+
+
+def test_a_visit_record_accepts_forecast_email_and_refuses_account_reads() -> None:
+    _, visit = operator_in_visit(make_system().tenant)
+    row = reads().objects.create(visit=visit, screen="email", read_at=visit.started_at)
+    assert row.screen == "email"
+    with pytest.raises(IntegrityError, match="supportread_screen_chk"), transaction.atomic():
+        reads().objects.create(visit=visit, screen="account", read_at=visit.started_at)
 
 
 def test_a_visit_can_only_be_updated_to_close_it_once() -> None:
