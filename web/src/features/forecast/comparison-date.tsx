@@ -1,6 +1,6 @@
 import { useLocale, useTranslations } from "next-intl";
+import { MISSING } from "@/lib/format/number";
 import { useFormat } from "@/lib/format/use-format";
-import type { components } from "@/lib/schema";
 
 const compactDates = new Map<string, Intl.DateTimeFormat>();
 
@@ -20,43 +20,68 @@ function shortTurkishDate(value: string, timeZone: string, year?: "numeric") {
 }
 
 export function ComparisonDate({
-    day,
-    timezone,
-    compact = false,
-    provisional = false,
+    date,
+    includeYear,
+    provisional,
 }: {
-    day: Pick<
-        components["schemas"]["PerformanceDay"],
-        "date" | "issue" | "forecast_slot_at"
-    >;
-    timezone: string;
-    compact?: boolean;
-    provisional?: boolean;
+    date: string;
+    includeYear: boolean;
+    provisional: boolean;
 }) {
     const t = useTranslations("ForecastPerformance");
     const locale = useLocale();
     const format = useFormat();
-    const short = compact && locale === "tr";
-    const date = short
-        ? shortTurkishDate(day.date, "UTC", "numeric")
-        : format.day(day.date);
-    const slot = day.forecast_slot_at ?? day.issue?.slot_at;
-    const reference =
-        slot &&
-        (short
-            ? `${shortTurkishDate(slot, timezone, format.date(slot, timezone).endsWith(day.date.slice(0, 4)) ? undefined : "numeric")}, ${format.clock(slot, timezone)}`
-            : format.time(slot, timezone));
+    let label;
+    if (locale === "tr") {
+        label = shortTurkishDate(
+            date,
+            "UTC",
+            includeYear ? "numeric" : undefined,
+        );
+    } else {
+        const fullDate = format.day(date);
+        label = includeYear ? fullDate : fullDate.replace(/ \d+$/, "");
+    }
     return (
         <>
-            <time dateTime={day.date}>{date}</time>
+            <time dateTime={date}>{label}</time>
             {provisional && (
                 <div className="fine">{t("provisional_production")}</div>
             )}
-            {slot && (
-                <div className="fine comparison-reference">
-                    <time dateTime={slot}>{reference}</time>
-                </div>
-            )}
         </>
+    );
+}
+
+export function ComparisonForecastTime({
+    slot,
+    date,
+    timezone,
+}: {
+    slot: string | null | undefined;
+    date: string;
+    timezone: string;
+}) {
+    const interval = useTranslations("ForecastIntervals");
+    const locale = useLocale();
+    const format = useFormat();
+    if (!slot)
+        return <td aria-label={interval("data_unavailable")}>{MISSING}</td>;
+
+    let reference;
+    if (locale === "tr") {
+        const sameYear = format.date(slot, timezone).endsWith(date.slice(0, 4));
+        const day = shortTurkishDate(
+            slot,
+            timezone,
+            sameYear ? undefined : "numeric",
+        );
+        reference = `${day}, ${format.clock(slot, timezone)}`;
+    } else {
+        reference = format.time(slot, timezone);
+    }
+    return (
+        <td>
+            <time dateTime={slot}>{reference}</time>
+        </td>
     );
 }

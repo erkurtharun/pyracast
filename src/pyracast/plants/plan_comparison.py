@@ -121,7 +121,7 @@ class PlanComparisonSummary(_PlanErrors):
     matched_hours: int
     planned_hours: int
     provisional_hours: int
-    financial_scenario: PlanFinancialScenario
+    financial_scenario: PlanFinancialScenario | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -262,6 +262,7 @@ def _day_report(
     timezone: str,
     *,
     configuration_assumed: bool | None,
+    include_costs: bool,
 ) -> PlanComparisonDay:
     start, end = local_day_bounds(plan.target_date, timezone)
     plan_starts = sorted(amount.starts_at.astimezone(UTC) for amount in plan.amounts)
@@ -295,7 +296,9 @@ def _day_report(
         "matched_forecast_energy_mwh": _sum(float(hour.forecast_mwh) for hour in matched)
         if matched
         else None,
-        "hours": tuple(hour.report(priced_basis=plan.supports_cost) for hour in hours),
+        "hours": tuple(
+            hour.report(priced_basis=plan.supports_cost and include_costs) for hour in hours
+        ),
     }
 
 
@@ -435,6 +438,7 @@ def plan_comparison(
     verify_plan_replays: PlanReplayVerifier,
     *,
     source: PlanSource | None,
+    include_costs: bool,
     official_read: OfficialPlanRead | None,
     automatic_forecasts: AutomaticPlanForecasts | None,
 ) -> tuple[PlanComparisonSummary, dict[date, PlanComparisonDay]]:
@@ -494,6 +498,7 @@ def plan_comparison(
             matched,
             _MARKET_ZONE.key if source == "epias_first_kgup" else production.timezone,
             configuration_assumed=assumed,
+            include_costs=include_costs,
         )
     return (
         {
@@ -510,9 +515,9 @@ def plan_comparison(
             "planned_hours": sum(report["planned_hours"] for report in reports.values()),
             "provisional_hours": provisional_hours,
             **_errors(all_matched),
-            "financial_scenario": plan_financial_scenario(
-                all_matched, supported_basis=priced_basis
-            ),
+            "financial_scenario": plan_financial_scenario(all_matched, supported_basis=priced_basis)
+            if include_costs
+            else None,
         },
         reports,
     )

@@ -2360,7 +2360,8 @@ export interface components {
             plan_hourly_mae_mwh: number | null;
             /** Format: double */
             forecast_hourly_mae_mwh: number | null;
-            financial_scenario: components["schemas"]["PlanFinancialScenarioOutput"];
+            financial_scenario:
+                components["schemas"]["PlanFinancialScenarioOutput"] | null;
         };
         /**
          * @description * `live` - live

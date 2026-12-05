@@ -707,9 +707,7 @@ def _route_queries(route: str) -> Iterator[dict[str, str]]:
         yield {}
 
 
-def _workbook_strings(
-    content: bytes, disposition: str, retrospective_notice: str | None
-) -> set[str]:
+def _workbook_strings(content: bytes, disposition: str, automatic: bool) -> set[str]:
     header = Message()
     header["Content-Disposition"] = disposition
     filename = header.get_filename()
@@ -719,10 +717,8 @@ def _workbook_strings(
     try:
         _, _, plan = workbook.worksheets
         assert plan.max_row > 1
-        if retrospective_notice is not None:
-            comment = plan["E2"].comment
-            assert comment is not None
-            assert retrospective_notice in comment.text
+        if automatic:
+            assert all(cell.comment is None for row in plan.iter_rows() for cell in row)
         for sheet in workbook.worksheets:
             strings.add(sheet.title)
             for row in sheet.iter_rows():
@@ -773,10 +769,7 @@ def test_customer_surfaces_never_name_a_weather_source(series_reads: SeriesReads
     routes = sorted(_get_routes(get_resolver().url_patterns))
     assert len(routes) == 19
     hits: dict[str, list[str]] = {}
-    for language, retrospective_notice in (
-        ("en", "Calculated retrospectively on"),
-        ("tr", "geriye dönük olarak hesapland\N{LATIN SMALL LETTER DOTLESS I}"),
-    ):
+    for language in ("en", "tr"):
         for route in routes:
             path = "/" + route
             for name, value in values.items():
@@ -790,9 +783,7 @@ def test_customer_surfaces_never_name_a_weather_source(series_reads: SeriesReads
                     strings = _workbook_strings(
                         response.content,
                         response.headers["Content-Disposition"],
-                        retrospective_notice
-                        if query["start_date"] == local_day(-2).isoformat()
-                        else None,
+                        query["plan_mode"] == "automatic",
                     )
                     content, keys = "\n".join(strings), strings
                 else:

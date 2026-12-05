@@ -5,8 +5,6 @@ import { useFormat } from "@/lib/format/use-format";
 import type { components } from "@/lib/schema";
 import { Select } from "@/ui/form";
 import { ScrollRegion } from "@/ui/scroll-region";
-import { Stat } from "@/ui/ui";
-import { ComparisonDate } from "./comparison-date";
 
 type Day = components["schemas"]["PerformanceDay"];
 type Hour = Omit<Day["hours"][number], "provisional_production"> & {
@@ -52,9 +50,6 @@ export function HourlyComparison({
     hasPlan,
     timezone,
     selected,
-    open,
-    error,
-    matchedHours,
     onChoose,
 }: {
     days: readonly Day[];
@@ -62,9 +57,6 @@ export function HourlyComparison({
     hasPlan: boolean;
     timezone: string;
     selected?: string;
-    open: boolean;
-    error: number | null | undefined;
-    matchedHours: number;
     onChoose: (date: string) => void;
 }) {
     const t = useTranslations("ForecastPerformance");
@@ -82,16 +74,8 @@ export function HourlyComparison({
     const date = selected ?? latest.date;
     const day = days.find((entry) => entry.date === date);
     return (
-        <details open={open}>
+        <details open>
             <summary>{t("hourly_comparison")}</summary>
-            <div className="stats comparison-hourly-metrics">
-                <Stat
-                    label={t("hourly_error")}
-                    value={format.rounded(error, "MWh")}
-                    unit="MWh"
-                />
-                <Stat label={t("matched_hours")} value={matchedHours} />
-            </div>
             {(days.length > 1 || !day) && (
                 <div className="forecast-time">
                     <Select
@@ -148,6 +132,7 @@ function HourlyTable({
     const t = useTranslations("ForecastPerformance");
     const interval = useTranslations("ForecastIntervals");
     const format = useFormat();
+    const slot = single ? null : (day.forecast_slot_at ?? day.issue?.slot_at);
     const hours = comparisonHours(day, hasPlan);
     const clock = format.intervals(
         timezone,
@@ -177,10 +162,15 @@ function HourlyTable({
                     tabIndex={-1}
                 >
                     <caption className={single ? "sr-only" : undefined}>
-                        {single ? (
-                            format.day(day.date)
-                        ) : (
-                            <ComparisonDate day={day} timezone={timezone} />
+                        <time dateTime={day.date}>{format.day(day.date)}</time>
+                        {slot && (
+                            <div className="fine">
+                                <time dateTime={slot}>
+                                    {t("forecast_time_value", {
+                                        reference: format.time(slot, timezone),
+                                    })}
+                                </time>
+                            </div>
                         )}
                     </caption>
                     <thead>
@@ -189,12 +179,7 @@ function HourlyTable({
                             <th scope="col">{t("measured_mwh")}</th>
                             <th scope="col">{t("shown_mwh")}</th>
                             {hasPlan && (
-                                <th
-                                    scope="col"
-                                    aria-label={t("plant_plan_mwh")}
-                                >
-                                    {t("plant_plan")}
-                                </th>
+                                <th scope="col">{t("plant_plan_mwh")}</th>
                             )}
                             <th scope="col">{t("error_mwh")}</th>
                         </tr>
@@ -202,12 +187,11 @@ function HourlyTable({
                     <tbody>
                         {hours.map((hour) => (
                             <tr key={intervalKey(hour)}>
-                                <th scope="row">
+                                <th className="comparison-interval" scope="row">
                                     <time dateTime={hour.start}>
                                         {clock(hour.start)}
                                     </time>
                                     {"–"}
-                                    <wbr />
                                     <time dateTime={hour.end}>
                                         {clock(hour.end)}
                                     </time>

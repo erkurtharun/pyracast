@@ -379,9 +379,7 @@ for (const width of [320, 390, 768, 1440]) {
                 .getByRole("rowheader")
                 .locator(`time[datetime="${methodDate}"]`);
             await expect(comparedDay).toBeVisible();
-            await expect(comparedDay).toHaveText(
-                tr ? "11 Kas 2026" : "11 Nov 2026",
-            );
+            await expect(comparedDay).toHaveText(tr ? "11 Kas" : "11 Nov");
             await fits(page, "Comparison", width === 390);
             if (width === 390 || width === 1440) {
                 await page.screenshot({
