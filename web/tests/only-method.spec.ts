@@ -130,7 +130,7 @@ test("automatic forecast and comparison reads omit source and time parameters", 
         new Set(forecastReads.map((query) => query.get("resolution_minutes"))),
     ).toEqual(new Set(["60"]));
     await page.goto(comparisonPath);
-    await expect(page.getByRole("table")).toBeVisible();
+    await expect(page.getByRole("table").first()).toBeVisible();
     expect(
         urls.find((url) => url.pathname.endsWith("/performance/"))?.search,
     ).toBe("?plan_mode=automatic");
@@ -311,7 +311,7 @@ for (const language of ["en", "tr"] as const) {
                 )
                 .toBe(0);
             await page.goto(comparisonPath);
-            await expect(page.getByRole("table")).toBeVisible();
+            await expect(page.getByRole("table").first()).toBeVisible();
             expect
                 .soft(
                     await page
