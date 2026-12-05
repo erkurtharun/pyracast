@@ -6,6 +6,7 @@ import trCore from "../messages/tr/core.json";
 import trForecast from "../messages/tr/forecast.json";
 import trShell from "../messages/tr/shell.json";
 import trWorkspace from "../messages/tr/workspace.json";
+import { cadence } from "../src/lib/api/query";
 import { hourlyComparison, publishedForecast } from "./support/forecast-series";
 import { accessibilityViolations } from "./support/accessibility";
 import { errorBody } from "./support/errors";
@@ -14,6 +15,7 @@ import {
     focusWindow,
     readsApplied,
     sessionAnswer,
+    tagObserver,
     trackReads,
 } from "./support/session";
 import { expect, test, type Page } from "./support/test";
@@ -39,13 +41,17 @@ const support = {
     workspace: portfolioName,
 };
 
-async function visitPage(page: Page, language: "en" | "tr" = "en") {
+async function visitPage(
+    page: Page,
+    language: "en" | "tr" = "en",
+    minutes = 32,
+) {
     const account = accountWith(adminUser);
     await mockApi(page, { account: { current: account } });
     const now = await page.evaluate(() => Date.now());
     const opened = {
         ...support,
-        ends_at: new Date(now + 32 * 60_000).toISOString(),
+        ends_at: new Date(now + minutes * 60_000).toISOString(),
     };
     let current: typeof opened | null = opened;
     await page.route("**/api/session/", (route) =>
@@ -438,12 +444,13 @@ test("a retry pending after a busy answer is not sent once the visit ended", asy
     const session = await visitPage(page);
     await trackReads(page, portfolioPath);
     const queries = portfolioQueries(page);
-    await page.route(`**${portfolioPath}`, (route) =>
-        route.fulfill({
+    await page.route(`**${portfolioPath}`, async (route) => {
+        await pauseClock(page);
+        await route.fulfill({
             status: 429,
             json: errorBody("session_busy", "Busy.", { retry_after: 2 }),
-        }),
-    );
+        });
+    });
     const busy = page.waitForResponse(`**${portfolioPath}`);
     await page.goto(workspace);
     await busy;
@@ -452,6 +459,160 @@ test("a retry pending after a busy answer is not sent once the visit ended", asy
     await page.clock.fastForward(2_000);
     await readsApplied(page, portfolioPath);
     expect(queries).toEqual([""]);
+});
+
+// A paused clock fires a retry timer only when the test advances it, however slow the runner is.
+async function pauseClock(page: Page) {
+    await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1_000));
+}
+
+// Another tab observes a different session: the visit's screens unmount while the confirming
+// session read stays unanswered.
+async function hideScreens(page: Page) {
+    const observe = await tagObserver(page);
+    let reach = () => {};
+    const reached = new Promise<void>((resolve) => {
+        reach = resolve;
+    });
+    await page.route("**/api/session/", () => reach());
+    await observe("tag-of-another-tab");
+    await reached;
+    await expect(
+        page.getByRole("region", { name: enWorkspace.Support.label }),
+    ).toHaveCount(0);
+}
+
+for (const [passing, pass] of [
+    ["the deadline passes", (page: Page) => page.clock.fastForward(61_000)],
+    [
+        "the clock passes the deadline before its timer runs",
+        async (page: Page) =>
+            page.clock.setSystemTime(
+                await page.evaluate(() => Date.now() + 61_000),
+            ),
+    ],
+] as const) {
+    test(`a portfolio page answered after ${passing} with the screens hidden does not lead to the next page`, async ({
+        page,
+    }) => {
+        // The page's fetch times out 95 s after it was sent, so the visit is shorter than that.
+        const session = await visitPage(page, "en", 1);
+        await trackReads(page, portfolioPath);
+        const queries = portfolioQueries(page);
+        let arrive = () => {};
+        const arrived = new Promise<void>((resolve) => {
+            arrive = resolve;
+        });
+        let release = () => {};
+        const released = new Promise<void>((resolve) => {
+            release = resolve;
+        });
+        await page.route(`**${portfolioPath}**`, async (route) => {
+            if (new URL(route.request().url()).search) {
+                await route.fulfill({ json: paged([]) });
+                return;
+            }
+            arrive();
+            await released;
+            await route.fulfill({
+                json: {
+                    ...paged([{ ...region, plant, reminder: null }]),
+                    count: 2,
+                    next: `${portfolioPath}?page=2`,
+                },
+            });
+        });
+        await page.goto(workspace);
+        await arrived;
+        await expect(
+            page.getByRole("region", { name: enWorkspace.Support.label }),
+        ).toBeVisible();
+        await hideScreens(page);
+        await pass(page);
+        release();
+        await readsApplied(page, portfolioPath);
+        expect(queries).toEqual([""]);
+        expect(session.requests.map(({ path }) => path)).toEqual([
+            portfolioPath,
+        ]);
+    });
+}
+
+test("a retry pending after a busy answer is not sent once an ended answer arrived with the screens hidden", async ({
+    page,
+}) => {
+    const session = await visitPage(page);
+    const forecastPath = `/api/tenants/7/regions/${siteId}/plants/${plant.id}/forecast/`;
+    await trackReads(page, portfolioPath);
+    await trackReads(page, forecastPath);
+    let holdForecast = false;
+    let arrive = () => {};
+    const arrived = new Promise<void>((resolve) => {
+        arrive = resolve;
+    });
+    let release = () => {};
+    const released = new Promise<void>((resolve) => {
+        release = resolve;
+    });
+    await page.route(`**${forecastPath}**`, async (route) => {
+        if (!holdForecast) return route.fallback();
+        arrive();
+        await released;
+        return route.fulfill({
+            status: 403,
+            json: errorBody("support_ended", "Support visit ended."),
+        });
+    });
+    let portfolioReads = 0;
+    await page.route(`**${portfolioPath}`, (route) => {
+        portfolioReads += 1;
+        return route.fulfill(
+            portfolioReads === 1
+                ? {
+                      json: paged([
+                          {
+                              ...region,
+                              name: plantName,
+                              plant: { ...plant, name: plantName },
+                              reminder: null,
+                          },
+                      ]),
+                  }
+                : {
+                      status: 429,
+                      json: errorBody("session_busy", "Busy.", {
+                          retry_after: 2,
+                      }),
+                  },
+        );
+    });
+    await page.goto(`${site}forecast/`);
+    await expect(page.getByRole("heading", { name: plantName })).toBeVisible();
+    await readsApplied(page, forecastPath);
+    await pauseClock(page);
+    // The forecast polls every 30 s and the plant list every 120 s; the held forecast poll times
+    // out 95 s after it was sent, long after the busy retry is due.
+    await page.clock.fastForward(60_000);
+    await readsApplied(page, forecastPath);
+    holdForecast = true;
+    await page.clock.fastForward(30_000);
+    await arrived;
+    const busy = page.waitForResponse(
+        (response) =>
+            new URL(response.url()).pathname === portfolioPath &&
+            response.status() === 429,
+    );
+    await page.clock.fastForward(cadence.background - 90_000);
+    await busy;
+    await readsApplied(page, portfolioPath);
+    const sent = session.requests.length;
+    await hideScreens(page);
+    release();
+    await readsApplied(page, forecastPath);
+    await page.clock.fastForward(2_000);
+    await readsApplied(page, portfolioPath);
+    expect(portfolioReads).toBe(2);
+    expect(session.requests.slice(sent)).toEqual([]);
 });
 
 test("a visit keeps no workspace data on the device and belongs to its own tab", async ({
