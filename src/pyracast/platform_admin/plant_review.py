@@ -70,6 +70,7 @@ SETUP_REFUSED = gettext_lazy(
     "The setup could not be applied. Check the values or reload if the plant or account changed."
 )
 RELOAD_PLANT = "reload_plant"
+DECLARATION_CHANGED_CODE = "declaration_changed"
 
 
 @dataclass(frozen=True)
@@ -175,11 +176,12 @@ def _applied(
     except ProviderError as error:
         form.add_error(None, validation_failure_message(error))
     except ConflictError as refusal:
-        code = (
-            RELOAD_PLANT
-            if refusal.message in (SETUP_CHANGED, STATUS_CHANGED, DECLARATION_CHANGED)
-            else refusal.code
-        )
+        if refusal.message in (SETUP_CHANGED, STATUS_CHANGED):
+            code = RELOAD_PLANT
+        elif refusal.message == DECLARATION_CHANGED:
+            code = DECLARATION_CHANGED_CODE
+        else:
+            code = refusal.code
         form.add_error(None, ValidationError(refusal.message, code=code))
     except ValidationError as refusal:
         form.add_error(None, " ".join(refusal.messages) if named else str(SETUP_REFUSED))
@@ -365,7 +367,9 @@ def _render(request: HttpRequest, site: PlatformAdminSite, page: PlantPage) -> T
         page.region.status == RegionStatus.APPROVED
         and page.region.approved_revision == page.region.revision
     )
-    setup_reload = page.setup_form.has_error(NON_FIELD_ERRORS, RELOAD_PLANT)
+    stale_review = page.setup_form.has_error(NON_FIELD_ERRORS, RELOAD_PLANT) or (
+        page.action_form.has_error(NON_FIELD_ERRORS, RELOAD_PLANT)
+    )
     return TemplateResponse(
         request,
         "admin/regions/region/setup.html",
@@ -399,9 +403,9 @@ def _render(request: HttpRequest, site: PlatformAdminSite, page: PlantPage) -> T
             ),
             "setup_form": page.setup_form,
             "action_form": page.action_form,
-            "setup_reload": setup_reload,
-            "review_reload": setup_reload
-            or page.action_form.has_error(NON_FIELD_ERRORS, RELOAD_PLANT),
+            "stale_review": stale_review,
+            "review_reload": stale_review
+            or page.action_form.has_error(NON_FIELD_ERRORS, DECLARATION_CHANGED_CODE),
             "epias_form": page.epias_form,
             "epias_connection": page.epias_connection,
             "can_connect_epias": bool(

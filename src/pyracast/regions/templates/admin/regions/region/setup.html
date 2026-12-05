@@ -42,7 +42,7 @@
     <section class="notice notice--error" role="alert" tabindex="-1" data-error-summary aria-labelledby="errors-title">
       <h2 id="errors-title">{% translate "Review the changes" %}</h2>
       {% if setup_form.errors %}
-        {% if setup_reload or not has_provider_history %}{% include "admin/workspace/form_errors.html" with form=setup_form %}
+        {% if review_reload or not has_provider_history %}{% include "admin/workspace/form_errors.html" with form=setup_form %}
         {% else %}<p><a href="#provider-title">{% translate "Check the connection fields and messages below." %}</a></p>{% endif %}
       {% endif %}
       {% if action_form.errors %}{% include "admin/workspace/form_errors.html" with form=action_form %}{% endif %}
@@ -143,7 +143,7 @@
     {% empty %}
       <p class="empty">{% translate "No plant has been submitted for this location." %}</p>
     {% endfor %}
-    {% if not binding and approvable and can_approve and not review_reload %}
+    {% if not binding and approvable and can_approve and not stale_review %}
       <form method="post" class="form-actions">
         {% csrf_token %}
         {% for field in action_form.hidden_fields %}{{ field }}{% endfor %}
@@ -177,7 +177,7 @@
       {% csrf_token %}
       <input type="hidden" name="action" value="configure">
       {% for field in setup_form.hidden_fields %}{{ field }}{{ field.errors }}{% endfor %}
-      {% if not setup_reload %}{{ setup_form.non_field_errors }}{% endif %}
+      {% if not review_reload %}{{ setup_form.non_field_errors }}{% endif %}
       <p class="callout">{% if binding %}{% translate "Saving a changed setup creates a new pending revision that must be validated and approved again. Saving the same setup changes nothing." %} {% translate "The selected account's key and daily quota are shared by every plant using that account." %}{% else %}{% translate "Saving creates a pending revision that must be validated and approved." %}{% endif %}</p>
 
       <fieldset class="group">
@@ -260,7 +260,7 @@
   </section>
   {% endif %}
 
-  {% if binding and not review_reload %}
+  {% if binding and not stale_review %}
   <section class="panel" aria-labelledby="approval-title">
     <div class="panel-head"><h2 id="approval-title">{% translate "Validate and approve" %}</h2></div>
     <ul class="plain-list">
