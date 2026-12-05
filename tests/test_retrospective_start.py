@@ -72,6 +72,8 @@ def test_the_period_ends_before_live_work_and_starts_after_weather_and_meter_his
             plant=plant,
             revision=2,
             altitude_m=1000,
+            latitude=system.region.latitude,
+            longitude=system.region.longitude,
             history_from=date(2026, 5, 1),
             recorded_at=NOW,
             actor=system.admin,

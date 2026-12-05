@@ -68,7 +68,10 @@ def test_a_plant_name_with_an_invisible_character_asks_to_type_it_again(
 
 @pytest.mark.parametrize(
     ("language", "text"),
-    [("en", "Choose a time zone."), ("tr", "Bir saat dilimi seçin.")],
+    [
+        ("en", "Forecasts are not yet available for plants at this location."),
+        ("tr", "Bu konumdaki santraller için henüz tahmin yap\u0131lm\u0131yor."),
+    ],
 )
 def test_an_unsupported_location_explains_forecast_availability(language: str, text: str) -> None:
     assert refusal(lambda: validate_location(52.52, 13.405), language) == {"latitude": [text]}

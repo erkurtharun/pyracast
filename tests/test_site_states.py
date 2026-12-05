@@ -189,7 +189,7 @@ def test_the_site_list_reads_a_fixed_number_of_statements_at_one_and_ten_times_t
                 system.member,
                 system.tenant.pk,
                 name=f"Location {added}",
-                latitude=39.9 + added / 100,
+                latitude=39.8 + added / 100,
                 longitude=32.8,
             )
 

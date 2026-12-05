@@ -111,17 +111,17 @@ def test_workspace_search_filters_pagination_and_safe_cross_company_summaries() 
         Region.objects.create(
             tenant=other,
             name=f"Other {index}",
-            latitude=index,
-            longitude=0,
-            timezone="UTC",
+            latitude=39.9 + index / 100,
+            longitude=32.8,
+            timezone="Europe/Istanbul",
             status="suspended",
         )
     Region.objects.create(
         tenant=other,
         name="Deleted",
-        latitude=50,
-        longitude=0,
-        timezone="UTC",
+        latitude=40.2,
+        longitude=32.8,
+        timezone="Europe/Istanbul",
         deleted_at=timezone.now(),
     )
     context = plant_list_context("", "unknown", "2")
@@ -492,9 +492,9 @@ def test_overview_keeps_the_oldest_pending_review_visible() -> None:
         Region.objects.create(
             tenant=system.tenant,
             name=f"Later plant {index}",
-            latitude=index,
-            longitude=0,
-            timezone="UTC",
+            latitude=39.9 + index / 100,
+            longitude=32.8,
+            timezone="Europe/Istanbul",
         )
     queue = overview_context()["review_plants"]
     assert len(queue) == 6

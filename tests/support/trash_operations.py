@@ -80,7 +80,7 @@ def sibling(system: System) -> tuple[Region, SiteBinding]:
     region = Region.objects.create(
         tenant=system.tenant,
         name="Other region",
-        latitude=39.7 + Region.objects.filter(tenant=system.tenant).count() / 100,
+        latitude=39.7 + Region.objects.filter(tenant=system.tenant).count() / 1000,
         longitude=29,
         timezone=system.region.timezone,
     )

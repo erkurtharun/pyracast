@@ -122,7 +122,7 @@ def test_location_change_refusals_answer_their_own_codes() -> None:
         post(client, path, {**current, "latitude": 41, "expected_revision": revision}).status_code
         == 201
     )
-    pending = post(client, path, {**current, "latitude": 42, "expected_revision": revision})
+    pending = post(client, path, {**current, "latitude": 40.2, "expected_revision": revision})
     assert pending.status_code == 409
     assert pending.json()["code"] == "location_change_already_pending"
 

@@ -135,7 +135,11 @@ def test_configuration_owner_keys_protect_parent_updates(
     ):
         if parent == "plant":
             empty = Region.objects.create(
-                tenant=second.region.tenant, name="Empty", latitude=42, longitude=31, timezone="UTC"
+                tenant=second.region.tenant,
+                name="Empty",
+                latitude=39.9,
+                longitude=31,
+                timezone="Europe/Istanbul",
             )
             Plant.objects.filter(pk=first.plant_id).update(region=empty)
         else:
