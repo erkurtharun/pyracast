@@ -25,11 +25,13 @@ export type SignOutState =
     | { status: "pending"; keepInvitation: boolean }
     | { status: "failed"; keepInvitation: boolean; error: unknown };
 type Retirement = "signedOutHere" | "otherOwner";
+type SupportEnd = "leaving" | "ended";
 type SessionState = {
     session?: Session;
     supportVisit?: SupportVisit;
-    // Final for the document: a visit it once showed as ended never shows again.
-    supportEnded: boolean;
+    // Final for the document: from Leave or the visit's end on, it shows no figure of the visit and
+    // sends no workspace request; only an end turns "leaving" into "ended".
+    supportEnd?: SupportEnd;
     ended: boolean;
     changed: boolean;
     retired?: Retirement;
@@ -65,7 +67,6 @@ export type SavedStore = typeof import("./saved/store");
 type Handoff = "handed" | "superseded" | "unhanded";
 
 let state: SessionState = {
-    supportEnded: false,
     ended: false,
     changed: false,
     signOut: { status: "idle" },
@@ -83,6 +84,7 @@ let adopted: { mark: Mark; session: Session } | undefined;
 let confirming: Promise<Tag> | undefined;
 let signingOut = false;
 let clearTabInvitation = () => {};
+let forgetSupportData = () => {};
 let savedStore: Promise<SavedStore> | undefined;
 let savedWork: Promise<unknown> = Promise.resolve();
 const pendingAnswers = new Set<Promise<unknown>>();
@@ -114,9 +116,29 @@ export function useSessionState() {
     return useSyncExternalStore(subscribeSession, sessionState, sessionState);
 }
 
+// Every way a visit ends for the document, Leave included, passes here, whether or not its screens
+// are mounted.
+function stopSupportVisit(end: SupportEnd) {
+    if (state.supportEnd === "ended" || state.supportEnd === end) return;
+    state = { ...state, supportEnd: end };
+    forgetSupportData();
+}
+
 function endSupportVisit() {
-    state = { ...state, supportEnded: true };
+    stopSupportVisit("ended");
     notify();
+}
+
+export function leaveSupportVisit() {
+    stopSupportVisit("leaving");
+    notify();
+}
+
+export function forgetSupportDataWith(forget: () => void) {
+    forgetSupportData = forget;
+    return () => {
+        if (forgetSupportData === forget) forgetSupportData = () => {};
+    };
 }
 
 export function useSessionUnconfirmed() {
@@ -608,14 +630,16 @@ function showsWorkspace(visit: SupportVisit, pathname: string) {
     return pathname === workspace || pathname.startsWith(`${workspace}/`);
 }
 
-// The document's visit ends at its deadline and on a support_ended answer whether or not its
-// screens are mounted; a request sent after the deadline is held back even before the timer runs.
+// A request asked after the deadline ends the visit even before the timer runs.
 function bindSupportVisit(visit: SupportVisit) {
     const endsAt = Date.parse(visit.ends_at);
     window.setTimeout(endSupportVisit, Math.max(0, endsAt - Date.now()));
     return {
         id: visit.visit_id,
-        ended: () => state.supportEnded || Date.now() >= endsAt,
+        stopped: () => {
+            if (Date.now() >= endsAt) endSupportVisit();
+            return state.supportEnd !== undefined;
+        },
         end: endSupportVisit,
     };
 }
@@ -639,18 +663,20 @@ function applySession(session: Session, sentAt?: number) {
             ended: ended?.notice === "ended",
             changed: ended?.notice === "changed",
         };
-    } else
+    } else {
         state = {
             ...state,
             session,
-            supportEnded:
-                state.supportEnded ||
-                (state.supportVisit !== undefined &&
-                    session.support?.visit_id !== state.supportVisit.visit_id),
             retired:
                 state.retired ??
                 (owner === documentOwner ? undefined : "otherOwner"),
         };
+        if (
+            state.supportVisit !== undefined &&
+            session.support?.visit_id !== state.supportVisit.visit_id
+        )
+            stopSupportVisit("ended");
+    }
     if (sentAt !== undefined) confirm(sentAt);
     setCsrfToken(session.csrf_token);
     observe(session.session_tag ?? "");

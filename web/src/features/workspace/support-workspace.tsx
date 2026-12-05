@@ -10,7 +10,11 @@ import { send } from "@/lib/api/lane";
 import { deviceZone } from "@/lib/format/time";
 import { useFormat } from "@/lib/format/use-format";
 import { plantAddress, routes, screenOf } from "@/lib/routes";
-import { useSessionState, type SupportVisit } from "@/lib/session-client";
+import {
+    leaveSupportVisit,
+    useSessionState,
+    type SupportVisit,
+} from "@/lib/session-client";
 import { Notice } from "@/ui/ui";
 import { Replace } from "./redirect";
 
@@ -59,14 +63,10 @@ export function SupportWorkspace({
     const path = usePathname();
     const search = useSearchParams();
     const consoleUrl = `/admin/workspaces/${visit.tenant_id}/`;
-    const ended = useSessionState().supportEnded;
+    const end = useSessionState().supportEnd;
+    const ended = end === "ended";
     const hidden = phase.status === "hidden";
     const redirect = visitRedirect(visit.tenant_id, path, search);
-
-    useEffect(() => {
-        if (!ended) return;
-        client.clear();
-    }, [client, ended]);
 
     useEffect(() => {
         function hide() {
@@ -78,8 +78,10 @@ export function SupportWorkspace({
     }, [client]);
 
     async function leave() {
-        flushSync(() => setPhase({ status: "leaving" }));
-        client.clear();
+        flushSync(() => {
+            setPhase({ status: "leaving" });
+            leaveSupportVisit();
+        });
         try {
             await send({
                 method: "POST",
@@ -141,7 +143,7 @@ export function SupportWorkspace({
                     </>
                 ) : phase.status === "leaveFailed" ? (
                     <Notice error>{phase.message}</Notice>
-                ) : phase.status === "looking" ? (
+                ) : end === undefined && phase.status === "looking" ? (
                     redirect ? (
                         <Replace href={redirect} />
                     ) : (

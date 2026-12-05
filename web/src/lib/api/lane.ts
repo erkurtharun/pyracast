@@ -4,7 +4,6 @@ import {
     errorFromResponse,
     isContractBody,
     UnconfirmedError,
-    type ErrorBody,
 } from "./errors";
 
 export type Method = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
@@ -17,8 +16,8 @@ export type LaneRequest = {
 };
 type Attachment = { blob: Blob; disposition: string | null };
 export type Exchange = { status: number; ok: boolean; data: unknown };
-// Only a document opened on a support visit has one, so only its requests can be held back at the visit's end.
-type SupportVisit = { id: number; ended: () => boolean; end: () => void };
+// Only a document opened on a support visit has one, so only its requests can be held back once the visit is left or ended.
+type SupportVisit = { id: number; stopped: () => boolean; end: () => void };
 
 // Above the 90 s Gunicorn worker timeout, so the server answers or fails first.
 const TIMEOUT_MS = 95_000;
@@ -168,15 +167,12 @@ async function deliver(request: LaneRequest, tag: Tag): Promise<Exchange> {
     const { method, url, body, download } = request;
     const t = browserErrors();
     // Every attempt passes here, a next page and a retry included; the server may hold the visit open again.
-    if (supportVisit?.ended() && url.startsWith(TENANT_API))
-        return {
+    // Thrown rather than answered, so this refusal never ends a visit that is being left.
+    if (url.startsWith(TENANT_API) && supportVisit?.stopped())
+        throw new ApiError(t("supportEnded"), {
             status: 403,
-            ok: false,
-            data: {
-                code: "support_ended",
-                message: t("supportEnded"),
-            } satisfies ErrorBody,
-        };
+            code: "support_ended",
+        });
     const carriedTag =
         url === SESSION_READ && supportVisit !== undefined ? sessionTag() : tag;
     const init: RequestInit = {

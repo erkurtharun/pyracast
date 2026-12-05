@@ -17,6 +17,7 @@ import { browserErrors } from "@/i18n/browser";
 import {
     clearInvitationWith,
     confirmIdleSession,
+    forgetSupportDataWith,
     isCurrent,
     isHandoffFailure,
     loadSession,
@@ -52,6 +53,7 @@ clearInvitationWith(clearWorkspaceInvitation);
 
 export function AppRoot({ children }: { children: ReactNode }) {
     const [client] = useState(createQueryClient);
+    useEffect(() => forgetSupportDataWith(() => client.clear()), [client]);
     const { session, failure, fail, clear, retry } = useSessionBootstrap();
     const { retired, signOut: leaving } = useSessionState();
     const unchecked = useHandoffFailed();
