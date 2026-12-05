@@ -714,10 +714,19 @@ def _workbook_strings(content: bytes, disposition: str, automatic: bool) -> set[
     strings = {filename}
     workbook = load_workbook(BytesIO(content))
     try:
-        _, _, plan = workbook.worksheets
-        assert plan.max_row > 1
+        daily, hourly, *plan = workbook.worksheets
+        assert daily.max_row > 1
+        assert hourly.max_row > 1
+        assert len(plan) == (0 if automatic else 1)
         if automatic:
-            assert all(cell.comment is None for row in plan.iter_rows() for cell in row)
+            assert all(
+                cell.comment is None
+                for sheet in workbook.worksheets
+                for row in sheet.iter_rows()
+                for cell in row
+            )
+        else:
+            assert plan[0].max_row > 1
         for sheet in workbook.worksheets:
             strings.add(sheet.title)
             for row in sheet.iter_rows():
