@@ -726,6 +726,7 @@ test("every plant file keeps its dates and kind when the plant name is long or h
             long,
             { latitude: 0, longitude: 0 },
             null,
+            { revision: 1, rows: [] },
             "teknik-bilgiler",
         ),
     ].map((file) => file.filename);
@@ -833,24 +834,34 @@ test("the technical details file names the location and technical details as the
         plant,
         { latitude: 36.9, longitude: 30.7 },
         {
-            dc_capacity_mw: 5,
             inverter_capacity_mw: 4,
-            export_limit_mw: null,
             measurement_basis: "net_export",
             mounting_type: "fixed",
-            surface_tilt_degrees: 25,
-            surface_azimuth_degrees: 180,
+            production_start: "2025-10-01",
+            eic: "48W0000000001234",
+        },
+        {
+            revision: 1,
+            rows: [
+                {
+                    entry: 1,
+                    first_day: "2025-10-01",
+                    state: "current",
+                    dc_capacity_mw: 5,
+                    export_limit_mw: 4,
+                },
+            ],
         },
         "technical-details",
     );
     expect(file.filename).toBe("pyracast-dogu-array-technical-details.csv");
     expect(lines(file).slice(0, 2)).toEqual([
-        '"Plant","Latitude (°)","Longitude (°)","Time zone","Panel capacity (MWp)","Inverter capacity (MW AC)","Grid export limit (MW)","Meter point","Mounting","Panel tilt (°)","Panel azimuth (°)"',
-        '"Doğu: array",36.9,30.7,"Europe/Istanbul",5,4,,"Energy delivered to the grid","Fixed",25,180',
+        '"Plant","Latitude (°)","Longitude (°)","Time zone","Panel capacity (MWp)","Inverter capacity (MW AC)","Grid export limit (MW)","Meter point","Mounting","Production start date","EIC code"',
+        '"Doğu: array",36.9,30.7,"Europe/Istanbul",5,4,4,"Energy delivered to the grid","Fixed","2025-10-01","48W0000000001234"',
     ]);
     expect(lines(file, "tr").slice(0, 2)).toEqual([
-        '"Santral","Enlem (°)","Boylam (°)","Saat dilimi","Panel kurulu gücü (MWp)","İnverter gücü (MW AC)","Şebekeye veriş sınırı (MW)","Ölçüm noktası","Montaj","Panel eğimi (°)","Panel azimutu (°)"',
-        '"Doğu: array",36.9,30.7,"Europe/Istanbul",5,4,,"Şebekeye verilen enerji","Sabit",25,180',
+        '"Santral","Enlem (°)","Boylam (°)","Saat dilimi","Panel kurulu gücü (MWp)","İnverter gücü (MW AC)","Şebekeye veriş sınırı (MW)","Ölçüm noktası","Montaj","Üretime başlama tarihi","EIC kodu"',
+        '"Doğu: array",36.9,30.7,"Europe/Istanbul",5,4,4,"Şebekeye verilen enerji","Sabit","2025-10-01","48W0000000001234"',
     ]);
 });
 
@@ -859,6 +870,7 @@ test("a plant whose technical details are not saved yet leaves them empty", () =
         plant,
         { latitude: 36.9, longitude: 30.7 },
         null,
+        { revision: 1, rows: [] },
         "technical-details",
     );
     expect(lines(file)[1]).toBe(

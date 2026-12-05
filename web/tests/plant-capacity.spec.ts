@@ -5,6 +5,7 @@ import { errorBody } from "./support/errors";
 import { expect, test, type Page } from "./support/test";
 import {
     accountWith,
+    answer,
     mockApi,
     paged,
     plant,
@@ -472,8 +473,20 @@ test("technical details revise the declaration and keep typed dates and market c
     await mockCapacity(page);
     const writes: unknown[] = [];
     await page.route("**/plants/21/", (route) => {
-        writes.push(route.request().postDataJSON());
+        const body = route.request().postDataJSON();
+        writes.push(body);
         const saved = snapshot();
+        if (writes.length === 3)
+            return route.fulfill({
+                json: {
+                    ...saved,
+                    parameters_revision: 3,
+                    parameters: {
+                        ...saved.parameters,
+                        inverter_capacity_mw: null,
+                    },
+                },
+            });
         return writes.length === 1
             ? route.fulfill({
                   status: 400,
@@ -536,6 +549,18 @@ test("technical details revise the declaration and keep typed dates and market c
         production_start: "2025-10-02",
         eic: "48W0000000000002",
         expected_revision: 1,
+    });
+    const inverter = details.getByLabel("Inverter capacity (MW AC, optional)");
+    await inverter.fill("4,2.5");
+    await save.click();
+    await expect(inverter.and(page.locator(":invalid"))).toHaveCount(1);
+    expect(writes).toHaveLength(2);
+    await inverter.fill("");
+    await save.click();
+    await expect(details.getByText("Saved.", { exact: true })).toBeVisible();
+    expect(writes[2]).toMatchObject({
+        inverter_capacity_mw: null,
+        expected_revision: 2,
     });
 });
 
@@ -621,7 +646,7 @@ test("the technical details download contains the current capacities and the dec
         .getByRole("button", { name: "Download technical details (CSV)" })
         .click();
     const [header, record] = (
-        await readFile((await (await download).path())!, "utf8")
+        await readFile(await (await download).path(), "utf8")
     ).split("\r\n");
     expect(header).toContain('"Production start date"');
     expect(header).toContain('"EIC code"');
@@ -637,8 +662,16 @@ test("outage ceilings follow the capacity in force on the plant-local start day"
     await page.route("**/api/**/outages/", (route) =>
         route.fulfill({ json: paged([]) }),
     );
-    await page.route("**/outage-candidates/", (route) =>
-        route.fulfill({ json: paged([]) }),
+    await page.route("**/api/**/outage-candidates/", (route) =>
+        route.fulfill({
+            json: answer("OutageCandidatePage", {
+                ...paged([]),
+                data_status: "available",
+                evaluated_at: null,
+                last_usable_at: null,
+                processed_through: null,
+            }),
+        }),
     );
     await page.goto("/app/w/1/plants/11/outages/");
     await page

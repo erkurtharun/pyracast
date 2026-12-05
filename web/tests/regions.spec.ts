@@ -19,7 +19,8 @@ test("renames a plant without changing its location", async ({ page }) => {
             );
             expect(route.request().postDataJSON()).toMatchObject({
                 name: "New name",
-                dc_capacity_mw: 5,
+                production_start: "2026-01-01",
+                eic: "",
             });
             current = { ...plant, name: "New name", parameters_revision: 2 };
             await route.fulfill({ json: current });
@@ -33,10 +34,9 @@ test("renames a plant without changing its location", async ({ page }) => {
     await expect(page.getByRole("heading", { name: "New name" })).toBeVisible();
     await page.getByRole("button", { name: "Location", exact: true }).click();
     await expect(
-        page.getByText(
-            "Current location: 36.9\u00b0, 30.7\u00b0 \u00b7 Europe/Istanbul",
-            { exact: true },
-        ),
+        page.getByText("Current location: 36.9\u00b0, 30.7\u00b0", {
+            exact: true,
+        }),
     ).toBeVisible();
     await page.getByRole("button", { name: "All plants" }).click();
     await expect(page.getByRole("button", { name: /New name/ })).toBeVisible();
@@ -57,7 +57,6 @@ test("requests a location change and preserves the current location", async ({
             expect(route.request().postDataJSON()).toEqual({
                 latitude: 37,
                 longitude: 31,
-                timezone: "Europe/Istanbul",
                 reason: "Move",
                 expected_revision: 1,
             });
@@ -111,7 +110,7 @@ test("requests a location change and preserves the current location", async ({
         .click();
     await expect(page.getByText("37°, 31° · Europe/Istanbul")).toBeVisible();
     await expect(
-        page.getByText("Current location: 36.9°, 30.7° · Europe/Istanbul"),
+        page.getByText("Current location: 36.9°, 30.7°"),
     ).toBeVisible();
     await expect(page.getByText("In review", { exact: true })).toBeVisible();
     expect(

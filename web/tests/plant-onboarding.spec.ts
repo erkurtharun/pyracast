@@ -22,17 +22,21 @@ test("a temporary site refresh failure preserves an open technical draft", async
     await page.goto("/app/");
     await page.getByRole("button", { name: /East array/ }).click();
     await page.getByRole("button", { name: "Settings", exact: true }).click();
-    await page.getByLabel("Panel capacity (MWp)").fill("6.25");
+    await page.getByLabel("Inverter capacity (MW AC, optional)").fill("6.25");
     fail = true;
     await page.clock.fastForward(120_000);
-    await expect(page.getByLabel("Panel capacity (MWp)")).toHaveValue("6.25");
+    await expect(
+        page.getByLabel("Inverter capacity (MW AC, optional)"),
+    ).toHaveValue("6.25");
     await expect(page.locator("main").getByRole("alert")).toContainText(
         message,
     );
     fail = false;
     await page.clock.fastForward(120_000);
     await expect(page.locator("main").getByRole("alert")).toHaveCount(0);
-    await expect(page.getByLabel("Panel capacity (MWp)")).toHaveValue("6.25");
+    await expect(
+        page.getByLabel("Inverter capacity (MW AC, optional)"),
+    ).toHaveValue("6.25");
 });
 
 test("an older pending submission cannot replace a saved technical update", async ({
@@ -49,12 +53,15 @@ test("an older pending submission cannot replace a saved technical update", asyn
         release = resolve;
     });
     let hold = false;
-    let serverCapacity = 5;
+    let serverInverter = 4;
     let serverRevision = 1;
     await page.route("**/sites/", async (route) => {
         const snapshot = {
             ...pending,
-            parameters: { ...plant.parameters, dc_capacity_mw: serverCapacity },
+            parameters: {
+                ...plant.parameters,
+                inverter_capacity_mw: serverInverter,
+            },
             parameters_revision: serverRevision,
         };
         if (hold) {
@@ -69,7 +76,7 @@ test("an older pending submission cannot replace a saved technical update", asyn
         route.fulfill({
             json: {
                 ...pending,
-                parameters: { ...plant.parameters, dc_capacity_mw: 6.25 },
+                parameters: { ...plant.parameters, inverter_capacity_mw: 6.25 },
                 parameters_revision: 2,
             },
         }),
@@ -78,7 +85,7 @@ test("an older pending submission cannot replace a saved technical update", asyn
     await page.goto("/app/");
     await page.getByRole("button", { name: /East array/ }).click();
     await page.getByRole("button", { name: "Settings", exact: true }).click();
-    const capacity = page.getByLabel("Panel capacity (MWp)");
+    const capacity = page.getByLabel("Inverter capacity (MW AC, optional)");
     await capacity.fill("6.250");
     hold = true;
     await page.clock.fastForward(120_000);
@@ -104,13 +111,13 @@ test("an older pending submission cannot replace a saved technical update", asyn
         .click();
     await expect(capacity).toHaveValue("6.25");
     hold = false;
-    serverCapacity = 6.25;
+    serverInverter = 6.25;
     serverRevision = 2;
     const confirmed = page.waitForResponse("**/sites/");
     await page.clock.fastForward(120_000);
     await (await confirmed).finished();
     await readsApplied(page, sites);
-    serverCapacity = 7;
+    serverInverter = 7;
     serverRevision = 3;
     const updated = page.waitForResponse("**/sites/");
     await page.clock.fastForward(120_000);
@@ -149,7 +156,7 @@ test("technical details shown before a reload ends follow the reloaded revision"
                               ...plant,
                               parameters: {
                                   ...plant.parameters,
-                                  dc_capacity_mw: 7,
+                                  inverter_capacity_mw: 7,
                               },
                               parameters_revision: 2,
                           }
@@ -161,8 +168,8 @@ test("technical details shown before a reload ends follow the reloaded revision"
     await page.goto("/app/");
     await page.getByRole("button", { name: /East array/ }).click();
     await page.getByRole("button", { name: "Settings", exact: true }).click();
-    const capacity = page.getByLabel("Panel capacity (MWp)");
-    await expect(capacity).toHaveValue("5");
+    const capacity = page.getByLabel("Inverter capacity (MW AC, optional)");
+    await expect(capacity).toHaveValue("4");
     reloaded = true;
     const answered = page.waitForResponse("**/sites/");
     await page.clock.fastForward(120_000);
@@ -175,10 +182,10 @@ test("technical details shown before a reload ends follow the reloaded revision"
 const conflictMessage =
     "The technical details changed after you opened them. Check the values and save again.";
 
-function elsewhere(revision: number, dc_capacity_mw: number) {
+function elsewhere(revision: number, inverter_capacity_mw: number) {
     return {
         ...plant,
-        parameters: { ...plant.parameters, dc_capacity_mw },
+        parameters: { ...plant.parameters, inverter_capacity_mw },
         parameters_revision: revision,
     };
 }
@@ -206,7 +213,7 @@ test("saves from older revisions in a row keep every edit and name what changed"
                       ...elsewhere(4, 8),
                       parameters: {
                           ...elsewhere(4, 8).parameters,
-                          export_limit_mw: 3,
+                          eic: "48W0000000001234",
                       },
                   },
               });
@@ -215,32 +222,35 @@ test("saves from older revisions in a row keep every edit and name what changed"
     await page.getByRole("button", { name: /East array/ }).click();
     await page.getByRole("button", { name: "Settings", exact: true }).click();
     const save = page.getByRole("button", { name: "Save technical details" });
-    const capacity = page.getByLabel("Panel capacity (MWp)");
-    const exportLimit = page.getByLabel("Grid export limit (MW, optional)");
-    await exportLimit.fill("3");
+    const capacity = page.getByLabel("Inverter capacity (MW AC, optional)");
+    const eic = page.getByLabel("EIC code (optional)");
+    await eic.fill("48W0000000001234");
     await save.click();
     await expect(page.locator("main").getByRole("alert")).toContainText(
         conflictMessage,
     );
-    const first = page.getByText("Panel capacity (MWp): 5 → 6", {
+    const first = page.getByText("Inverter capacity (MW AC, optional): 4 → 6", {
         exact: true,
     });
-    const second = page.getByText("Panel capacity (MWp): 5 → 8", {
-        exact: true,
-    });
+    const second = page.getByText(
+        "Inverter capacity (MW AC, optional): 4 → 8",
+        {
+            exact: true,
+        },
+    );
     await expect(first).toBeVisible();
     await expect(capacity).toHaveValue("6");
-    await expect(exportLimit).toHaveValue("3");
+    await expect(eic).toHaveValue("48W0000000001234");
     await save.click();
     await expect(second).toBeVisible();
     await expect(capacity).toHaveValue("8");
-    await expect(exportLimit).toHaveValue("3");
+    await expect(eic).toHaveValue("48W0000000001234");
     await save.click();
     await expect.poll(() => bodies.length).toBe(3);
     expect(bodies.map((body) => body.expected_revision)).toEqual([1, 2, 3]);
     expect(bodies[2]).toMatchObject({
-        dc_capacity_mw: 8,
-        export_limit_mw: 3,
+        inverter_capacity_mw: 8,
+        eic: "48W0000000001234",
     });
     await expect(page.locator("main").getByRole("alert")).toHaveCount(0);
     await expect(first).toHaveCount(0);
@@ -268,21 +278,23 @@ test("a value both sides changed keeps the typed one beside the server's", async
     await page.goto("/app/");
     await page.getByRole("button", { name: /East array/ }).click();
     await page.getByRole("button", { name: "Settings", exact: true }).click();
-    const capacity = page.getByLabel("Panel capacity (MWp)");
+    const capacity = page.getByLabel("Inverter capacity (MW AC, optional)");
     await capacity.fill("7");
     await page.getByRole("button", { name: "Save technical details" }).click();
     await expect(page.locator("main").getByRole("alert")).toContainText(
         conflictMessage,
     );
     await expect(
-        page.getByText("Panel capacity (MWp): 5 → 6 (your entry 7 is kept)"),
+        page.getByText(
+            "Inverter capacity (MW AC, optional): 4 → 6 (your entry 7 is kept)",
+        ),
     ).toBeVisible();
     await expect(capacity).toHaveValue("7");
     await page.getByRole("button", { name: "Save technical details" }).click();
     await expect.poll(() => bodies.length).toBe(2);
     expect(bodies[1]).toMatchObject({
         expected_revision: 2,
-        dc_capacity_mw: 7,
+        inverter_capacity_mw: 7,
     });
 });
 
@@ -353,10 +365,12 @@ for (const section of ["Forecast", "Settings"] as const) {
         await page
             .getByRole("button", { name: "Continue", exact: true })
             .click();
+        await page.getByRole("radio", { name: "Single-axis tracking" }).check();
         await page.getByLabel("Panel capacity (MWp)").fill("5");
         await page
-            .getByRole("button", { name: "Continue", exact: true })
-            .click();
+            .getByLabel("Grid export limit (MW)", { exact: true })
+            .fill("4");
+        await page.getByLabel("Production start date").fill("2025-10-01");
         await page.getByRole("button", { name: "Send for approval" }).click();
         await expect(
             page.getByText(/Waiting for approval by Pyracast/),
@@ -373,7 +387,9 @@ for (const section of ["Forecast", "Settings"] as const) {
             await page
                 .getByRole("button", { name: "Settings", exact: true })
                 .click();
-            await page.getByLabel("Panel capacity (MWp)").fill("6.25");
+            await page
+                .getByLabel("Inverter capacity (MW AC, optional)")
+                .fill("6.25");
         }
         approved = true;
         await page.clock.fastForward(120_000);
@@ -387,9 +403,9 @@ for (const section of ["Forecast", "Settings"] as const) {
             await expect(
                 page.getByRole("button", { name: "Settings", exact: true }),
             ).toHaveAttribute("aria-current", "page");
-            await expect(page.getByLabel("Panel capacity (MWp)")).toHaveValue(
-                "6.25",
-            );
+            await expect(
+                page.getByLabel("Inverter capacity (MW AC, optional)"),
+            ).toHaveValue("6.25");
             await page
                 .getByRole("button", { name: "Forecast", exact: true })
                 .click();
@@ -402,11 +418,14 @@ for (const section of ["Forecast", "Settings"] as const) {
         ).toBeEnabled();
         expect(siteReads).toBeGreaterThanOrEqual(2);
         expect(writes).toBe(1);
-        expect(mutations).toEqual(["POST /api/tenants/1/sites/"]);
+        expect(mutations).toEqual([
+            "POST /api/tenants/1/sites/location-check/",
+            "POST /api/tenants/1/sites/",
+        ]);
     });
 }
 
-test("plant submission errors preserve review and every field for retry", async ({
+test("plant submission errors preserve the declaration for retry", async ({
     page,
 }) => {
     await mockApi(page, { empty: true });
@@ -417,8 +436,8 @@ test("plant submission errors preserve review and every field for retry", async 
         expect(route.request().postDataJSON()).toMatchObject({
             name: "West plant",
             dc_capacity_mw: 5,
-            inverter_capacity_mw: null,
-            export_limit_mw: null,
+            export_limit_mw: 4,
+            production_start: "2025-10-01",
         });
         if (attempts === 1)
             return route.fulfill({
@@ -436,18 +455,16 @@ test("plant submission errors preserve review and every field for retry", async 
     await page.getByLabel("Latitude").fill("37");
     await page.getByLabel("Longitude").fill("31");
     await page.getByRole("button", { name: "Continue", exact: true }).click();
+    await page.getByRole("radio", { name: "Single-axis tracking" }).check();
     await page.getByLabel("Panel capacity (MWp)").fill("5");
-    await page.getByRole("button", { name: "Continue", exact: true }).click();
+    await page.getByLabel("Grid export limit (MW)", { exact: true }).fill("4");
+    await page.getByLabel("Production start date").fill("2025-10-01");
     await page.getByRole("button", { name: "Send for approval" }).click();
     await expect(page.locator("main").getByRole("alert")).toContainText(
         "already has a plant at this location",
     );
-    await expect(
-        page.getByRole("heading", { name: "Check the details" }),
-    ).toBeVisible();
-    await page.getByRole("button", { name: "Back", exact: true }).click();
+    await expect(page.getByLabel("Production start date")).toBeVisible();
     await expect(page.getByLabel("Panel capacity (MWp)")).toHaveValue("5");
-    await page.getByRole("button", { name: "Continue", exact: true }).click();
     await page.getByRole("button", { name: "Send for approval" }).click();
     await expect(
         page.getByRole("heading", { name: "West plant" }),
@@ -479,9 +496,11 @@ test("an existing location without a plant offers complete setup", async ({
     await expect(
         page.getByRole("heading", { name: "Finish adding plant" }),
     ).toBeVisible();
+    await page.getByRole("radio", { name: "Single-axis tracking" }).check();
     await page.getByLabel("Panel capacity (MWp)").fill("5");
-    await page.getByRole("button", { name: "Continue", exact: true }).click();
-    await page.getByRole("button", { name: "Send for approval" }).click();
+    await page.getByLabel("Grid export limit (MW)", { exact: true }).fill("4");
+    await page.getByLabel("Production start date").fill("2025-10-01");
+    await page.getByRole("button", { name: "Save technical details" }).click();
     await expect(page.getByRole("heading", { name: plant.name })).toBeVisible();
 });
 
@@ -525,5 +544,5 @@ test("portfolio filters span all pages and a plant section survives refresh", as
     await expect(
         page.getByRole("button", { name: "Settings", exact: true }),
     ).toHaveAttribute("aria-current", "page");
-    await expect(page.getByLabel("Panel capacity (MWp)")).toHaveValue("5");
+    await expect(page.getByText(/Panel capacity 5 MWp/)).toBeVisible();
 });

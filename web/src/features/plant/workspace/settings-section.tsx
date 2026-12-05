@@ -3,23 +3,32 @@ import { useTranslations } from "next-intl";
 import { useState } from "react";
 import type { Plant, PlantScope, Site } from "@/lib/api";
 import { api } from "@/lib/api/client";
-import { ApiError } from "@/lib/api/errors";
+import { ApiError, DisplayError } from "@/lib/api/errors";
+import { plantDay } from "@/lib/format/time";
+import { useFormat } from "@/lib/format/use-format";
 import { plantExport } from "@/lib/exports";
 import type { PlantAddress, PlantView } from "@/lib/routes";
 import {
-    PlantConfigurationFields,
-    configurationInput,
+    EicField,
+    MountingField,
+    mountingInput,
+    meterPointInput,
     type Configuration,
 } from "@/features/portfolio/plant-configuration-fields";
+import {
+    decimalValue,
+    decimalText,
+} from "@/features/portfolio/capacity-value-fields";
 import { MoveToRecycleBin } from "@/features/trash/move-to-recycle-bin";
 import { ViewNav } from "@/ui/action";
 import { CsvDownload } from "@/ui/csv-download";
-import { ActionForm } from "@/ui/form";
+import { ActionForm, Field, Select, formText } from "@/ui/form";
 import { Notice } from "@/ui/ui";
 import { useLabel } from "@/ui/vocabulary";
 import { useCanManageWorkspace } from "@/ui/workspace-access";
 import { RegionSettings } from "../region-settings";
 import { Reminders } from "../reminders";
+import { CapacityList } from "./capacity-list";
 import { ParameterConflict } from "./parameter-conflict";
 import { conflictDraft, loadedDraft } from "./parameters-draft";
 
@@ -72,9 +81,25 @@ export function SettingsSection({
                             plant={plant}
                             scope={scope}
                             blocked={region.edit_blocked_reason}
+                            timezone={timezone}
                             onSaved={onSaved}
                             onChanged={onChanged}
                         />
+                        {plant.parameters && (
+                            <CapacityList
+                                plant={plant}
+                                productionStart={
+                                    plant.parameters.production_start
+                                }
+                                timezone={timezone}
+                                permitted={
+                                    canManage && !region.edit_blocked_reason
+                                }
+                                scope={scope}
+                                onSaved={onSaved}
+                                onChanged={onChanged}
+                            />
+                        )}
                         <CsvDownload
                             label={t("downloadPlantCSV")}
                             build={() =>
@@ -85,8 +110,8 @@ export function SettingsSection({
                                         timezone,
                                     },
                                     region,
-                                    plant.current_configuration ??
-                                        plant.parameters,
+                                    plant.parameters,
+                                    plant.capacity,
                                     csvFile("files.technical_details"),
                                 )
                             }
@@ -147,12 +172,14 @@ function PlantConfiguration({
     plant,
     scope,
     blocked,
+    timezone,
     onSaved,
     onChanged,
 }: {
     plant: Plant;
     scope: PlantScope;
     blocked: Site["edit_blocked_reason"];
+    timezone: string;
     onSaved: (plant: Plant) => void;
     onChanged: () => Promise<unknown>;
 }) {
@@ -166,14 +193,21 @@ function PlantConfiguration({
                 <Notice>{label("PlantEditBlock", blocked)}</Notice>
             )}
             {plant.parameters ? (
-                <TechnicalDetails
-                    plant={plant}
-                    parameters={plant.parameters}
-                    scope={scope}
-                    permitted={canManage && !blocked}
-                    onSaved={onSaved}
-                    onChanged={onChanged}
-                />
+                canManage && !blocked ? (
+                    <TechnicalDetails
+                        plant={plant}
+                        parameters={plant.parameters}
+                        scope={scope}
+                        timezone={timezone}
+                        onSaved={onSaved}
+                        onChanged={onChanged}
+                    />
+                ) : (
+                    <RecordedDetails
+                        name={plant.name}
+                        parameters={plant.parameters}
+                    />
+                )
             ) : (
                 <Notice>{t("approvalDetailsRequired")}</Notice>
             )}
@@ -185,30 +219,43 @@ function TechnicalDetails({
     plant,
     parameters,
     scope,
-    permitted,
+    timezone,
     onSaved,
     onChanged,
 }: {
     plant: Plant;
     parameters: Configuration;
     scope: PlantScope;
-    permitted: boolean;
+    timezone: string;
     onSaved: (plant: Plant) => void;
     onChanged: () => Promise<unknown>;
 }) {
     const t = useTranslations("PlantWorkspace");
+    const labels = useTranslations("PlantConfiguration");
     const [draft, setDraft] = useState(() => loadedDraft(plant, parameters, 0));
     if (!draft.edited && draft.base !== plant.parameters_revision)
         setDraft(loadedDraft(plant, parameters, draft.key + 1));
     return (
         <ActionForm
             submit={t("saveConfiguration")}
-            permitted={permitted}
+
             onEdit={() => {
                 if (!draft.edited) setDraft({ ...draft, edited: true });
             }}
             onSubmit={async (data) => {
-                const typed = configurationInput(data);
+                const inverter = decimalValue(
+                    formText(data, "inverter_capacity_mw"),
+                );
+                if (Number.isNaN(inverter))
+                    throw new DisplayError(labels("invalidInverterCapacity"));
+                const typed = {
+                    name: formText(data, "name"),
+                    mounting_type: mountingInput(data),
+                    production_start: formText(data, "production_start"),
+                    eic: formText(data, "eic"),
+                    inverter_capacity_mw: inverter ?? null,
+                    measurement_basis: meterPointInput(data),
+                };
                 try {
                     const saved = await api.put(
                         "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/",
@@ -244,11 +291,99 @@ function TechnicalDetails({
             }}
         >
             {draft.conflict && <ParameterConflict conflict={draft.conflict} />}
-            <PlantConfigurationFields
-                key={draft.key}
-                name={draft.values.name}
-                configuration={draft.values}
-            />
+            <div className="form-grid" key={draft.key}>
+                <Field
+                    label={labels("plantName")}
+                    name="name"
+                    defaultValue={draft.values.name}
+                    maxLength={200}
+                    required
+                />
+                <MountingField initial={draft.values.mounting_type} />
+                <Field
+                    label={labels("productionStart")}
+                    name="production_start"
+                    type="date"
+                    defaultValue={draft.values.production_start}
+                    max={plantDay(timezone)}
+                    required
+                />
+                <EicField initial={draft.values.eic} />
+                <Field
+                    label={labels("inverterCapacityLabel")}
+                    name="inverter_capacity_mw"
+                    inputMode="decimal"
+                    defaultValue={decimalText(
+                        draft.values.inverter_capacity_mw,
+                    )}
+                    onChange={(event) => {
+                        const control = event.currentTarget;
+                        control.setCustomValidity(
+                            Number.isNaN(decimalValue(control.value))
+                                ? labels("invalidInverterCapacity")
+                                : "",
+                        );
+                    }}
+                />
+                <Select
+                    label={labels("measurementPoint")}
+                    name="measurement_basis"
+                    defaultValue={draft.values.measurement_basis}
+                >
+                    <option value="net_export">{labels("netExport")}</option>
+                    <option value="ac_generation">
+                        {labels("acGeneration")}
+                    </option>
+                </Select>
+            </div>
         </ActionForm>
+    );
+}
+
+function RecordedDetails({
+    name,
+    parameters,
+}: {
+    name: string;
+    parameters: Configuration;
+}) {
+    const t = useTranslations("PlantConfiguration");
+    const format = useFormat();
+    const rows = [
+        [t("plantName"), name],
+        [t("mountingType"), t(parameters.mounting_type)],
+        [t("productionStart"), format.day(parameters.production_start)],
+        ...(parameters.eic ? [[t("eicCode"), parameters.eic]] : []),
+        ...(parameters.inverter_capacity_mw === null
+            ? []
+            : [
+                  [
+                      t("inverterCapacity"),
+                      format.recorded(parameters.inverter_capacity_mw),
+                  ],
+              ]),
+        [
+            t("measurementPoint"),
+            t(
+                parameters.measurement_basis === "net_export"
+                    ? "netExport"
+                    : "acGeneration",
+            ),
+        ],
+    ];
+    return (
+        <>
+            <dl className="review-grid">
+                {rows.map(([label, value]) => (
+                    <div key={label}>
+                        <dt>{label}</dt>
+                        <dd>{value}</dd>
+                    </div>
+                ))}
+            </dl>
+            {parameters.mounting_type === "fixed" && (
+                <p className="fine">{t("fixedForecastNotice")}</p>
+            )}
+        </>
     );
 }

@@ -3,6 +3,14 @@
 A plant has one dated list of panel capacities in MWp and grid export limits in MW. The first
 declaration requires both values and defaults the first capacity day to the declared production start.
 
+## Settings
+
+The Capacity panel follows Technical details. The server labels the newest-first rows as planned, current or past. Each past row ends the day before the next row begins. Viewers and blocked administrators read the same dates and figures.
+
+A workspace administrator can open one inline form to add, correct or delete a change. Add starts on the plant-local day and prefills the values in force for the chosen date. Changing the date preserves typed values. Correction opens the selected row, and an occupied day links to its correction. Delete previews the preceding values or the resulting gap, and names any equal neighbour that will be merged. A conflict refreshes the rows and asks for confirmation again if deletion is still allowed.
+
+Each operation uses the revision it was opened or confirmed on. An unanswered save repeats the original body and revision. After success, a stale poll cannot replace newer capacity or technical details. The portfolio and technical CSV use the current row. Outage ceilings use the capacity in force on the plant-local start day, with the earliest row as the floor for that lookup.
+
 ## Entry points
 
 - Workspace reads include capacity in GET /api/tenants/{tenant}/sites/ and GET

@@ -411,7 +411,16 @@ for (const width of [320, 390, 768, 1440]) {
             fullPage: true,
         });
         await page.getByRole("button", { name: "Add plant" }).click();
-        await fits(page, "New region", audit);
+        await fits(page, "Plant location", audit);
+        await page.getByLabel("Plant name", { exact: true }).fill("Test plant");
+        await page.getByLabel("Latitude").fill("37");
+        await page.getByLabel("Longitude").fill("31");
+        await page
+            .getByRole("button", { name: "Continue", exact: true })
+            .click();
+        await page.getByRole("radio", { name: "Fixed" }).check();
+        await fits(page, "Plant declaration", audit);
+        await page.getByRole("button", { name: "Cancel", exact: true }).click();
         await page
             .getByRole("button", { name: /East array|Antalya solar park/ })
             .click();

@@ -162,7 +162,10 @@ test("viewer reads shared settings without write controls or requests", async ({
     await expect(
         page.getByRole("button", { name: "Delete plant", exact: true }),
     ).toHaveCount(0);
-    await expect(page.locator(".readonly-form input").first()).toBeDisabled();
+    await expect(page.getByLabel("Plant name")).toHaveCount(0);
+    await expect(
+        page.locator("dd").filter({ hasText: /^East array$/ }),
+    ).toBeVisible();
     await page
         .getByRole("button", { name: "Forecast email", exact: true })
         .click();

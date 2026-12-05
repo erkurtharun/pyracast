@@ -24,11 +24,11 @@ import {
     type Stale,
 } from "./model";
 import { StaleChanges } from "./stale-changes";
+import { capacityOn, type CapacityRow } from "../workspace/capacity-rows";
 
 export type Ceilings = {
-    dc_capacity_mw: number;
+    rows: CapacityRow[];
     inverter_capacity_mw: number | null;
-    export_limit_mw: number | null;
 };
 
 const INCIDENT_KINDS = [
@@ -61,12 +61,14 @@ export function OutageTimeField({
     timezone,
     filledFrom,
     required,
+    onEdit,
 }: {
     label: string;
     name: OutageTimeName;
     timezone: string;
     filledFrom: string | number | null | undefined;
     required?: boolean;
+    onEdit?: (value: string) => void;
 }) {
     const [original] = useState(() => instant(filledFrom)?.toISOString() ?? "");
     return (
@@ -77,6 +79,9 @@ export function OutageTimeField({
                 type="datetime-local"
                 defaultValue={toPlantInput(original, timezone)}
                 required={required}
+                onChange={
+                    onEdit && ((event) => onEdit(event.currentTarget.value))
+                }
             />
             <input
                 type="hidden"
@@ -206,6 +211,14 @@ export function OutageFields({
     );
     const blankHelp = useId();
     const [openedAt] = useState(startOfCurrentMinute);
+    const initialStart = outage?.starts_at ?? candidate?.starts_at ?? openedAt;
+    const [startDay, setStartDay] = useState(() =>
+        toPlantInput(initialStart, timezone).slice(0, 10),
+    );
+    const capacity =
+        startDay && ceilings
+            ? (capacityOn(ceilings.rows, startDay) ?? ceilings.rows.at(-1))
+            : undefined;
     const ceiling = (value?: number | null) =>
         value == null
             ? undefined
@@ -237,9 +250,8 @@ export function OutageFields({
                     label={t("startedAt")}
                     name="starts_at"
                     timezone={timezone}
-                    filledFrom={
-                        outage?.starts_at ?? candidate?.starts_at ?? openedAt
-                    }
+                    filledFrom={initialStart}
+                    onEdit={(value) => setStartDay(value.slice(0, 10))}
                     required
                 />
                 <OutageTimeField
@@ -277,7 +289,7 @@ export function OutageFields({
                                 {
                                     name: "available_dc_mw",
                                     label: t("availablePanelDCCapacityMW"),
-                                    max: ceilings?.dc_capacity_mw,
+                                    max: capacity?.dc_capacity_mw,
                                 },
                                 {
                                     name: "available_inverter_mw",
@@ -287,7 +299,7 @@ export function OutageFields({
                                 {
                                     name: "available_export_mw",
                                     label: t("availableGridExportCapacityMW"),
-                                    max: ceilings?.export_limit_mw,
+                                    max: capacity?.export_limit_mw,
                                 },
                             ] as const
                         ).map(({ name, label, max }) => (

@@ -1600,7 +1600,7 @@ export interface components {
             kind: components["schemas"]["IncidentKindEnum"];
             title: string;
             /** @default  */
-            notes: string;
+            notes?: string;
             /** Format: date-time */
             starts_at: string;
             /** Format: date-time */
@@ -1641,7 +1641,7 @@ export interface components {
             kind: components["schemas"]["IncidentKindEnum"];
             title: string;
             /** @default  */
-            notes: string;
+            notes?: string;
             /** Format: date-time */
             starts_at: string;
             /** Format: date-time */
@@ -1659,7 +1659,7 @@ export interface components {
             kind: components["schemas"]["IncidentKindEnum"];
             title: string;
             /** @default  */
-            notes: string;
+            notes?: string;
             /** Format: date-time */
             starts_at: string;
             /** Format: date-time */
@@ -1742,7 +1742,7 @@ export interface components {
             /** Format: uuid */
             idempotency_key: string;
             /** @default  */
-            reason: string;
+            reason?: string;
             incident_id?: number;
             expected_revision?: number;
             values?: components["schemas"]["IncidentInput"];
@@ -1760,7 +1760,7 @@ export interface components {
             kind: components["schemas"]["IncidentKindEnum"];
             title: string;
             /** @default  */
-            notes: string;
+            notes?: string;
             /** Format: date-time */
             starts_at: string;
             /** Format: date-time */
@@ -1847,7 +1847,7 @@ export interface components {
             longitude: number;
             expected_revision: number;
             /** @default  */
-            reason: string;
+            reason?: string;
         };
         LocationChangeOutput: {
             readonly id: number;
@@ -2029,7 +2029,7 @@ export interface components {
             /** Format: double */
             energy: number;
             /** @default valid */
-            quality: components["schemas"]["ObservationQualityEnum"];
+            quality?: components["schemas"]["ObservationQualityEnum"];
             source: string;
         };
         /**
@@ -2090,7 +2090,7 @@ export interface components {
             kind: components["schemas"]["IncidentKindEnum"];
             title: string;
             /** @default  */
-            notes: string;
+            notes?: string;
             /** Format: date-time */
             starts_at: string;
             /** Format: date-time */
@@ -2136,7 +2136,7 @@ export interface components {
         OutageCandidateReject: {
             expected_revision: number;
             /** @default  */
-            reason: string;
+            reason?: string;
         };
         /**
          * @description * `ongoing` - Ongoing
@@ -2586,7 +2586,7 @@ export interface components {
             /** Format: double */
             inverter_capacity_mw?: number | null;
             /** @default net_export */
-            measurement_basis: components["schemas"]["MeasurementBasisEnum"];
+            measurement_basis?: components["schemas"]["MeasurementBasisEnum"];
             mounting_type: components["schemas"]["MountingTypeEnum"];
             /** Format: date */
             production_start: string;
@@ -2637,7 +2637,7 @@ export interface components {
             /** Format: double */
             inverter_capacity_mw?: number | null;
             /** @default net_export */
-            measurement_basis: components["schemas"]["MeasurementBasisEnum"];
+            measurement_basis?: components["schemas"]["MeasurementBasisEnum"];
             mounting_type: components["schemas"]["MountingTypeEnum"];
             /** Format: date */
             production_start: string;
@@ -2698,9 +2698,9 @@ export interface components {
             /** Format: double */
             energy?: number;
             /** @default valid */
-            quality: components["schemas"]["ObservationQualityEnum"];
+            quality?: components["schemas"]["ObservationQualityEnum"];
             /** @default operator */
-            source: string;
+            source?: string;
         };
         ProductionCommitInput: {
             configuration_id: number;
@@ -2710,7 +2710,7 @@ export interface components {
             file_name?: string;
             file_sha256?: string;
             /** @default false */
-            confirm_implausible: boolean;
+            confirm_implausible?: boolean;
         };
         ProductionDayOutput: {
             /** Format: date */
@@ -3202,7 +3202,7 @@ export interface components {
             /** Format: double */
             inverter_capacity_mw?: number | null;
             /** @default net_export */
-            measurement_basis: components["schemas"]["MeasurementBasisEnum"];
+            measurement_basis?: components["schemas"]["MeasurementBasisEnum"];
             mounting_type: components["schemas"]["MountingTypeEnum"];
             /** Format: date */
             production_start: string;

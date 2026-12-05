@@ -6,30 +6,19 @@ export type ValueField = keyof Values;
 
 const VALUE_FIELDS = [
     "name",
-    "dc_capacity_mw",
-    "inverter_capacity_mw",
-    "export_limit_mw",
-    "measurement_basis",
     "mounting_type",
-    "surface_tilt_degrees",
-    "surface_azimuth_degrees",
+    "production_start",
+    "eic",
+    "inverter_capacity_mw",
+    "measurement_basis",
 ] as const satisfies readonly ValueField[];
 
-const ANGLES = [
-    "surface_tilt_degrees",
-    "surface_azimuth_degrees",
-] as const satisfies readonly ValueField[];
-
-// What a save from an older revision met: the server's values when the person started
-// editing (`before`) and now (`current`), the fields that differ, those the person also
-// edited and kept (`contested`) and the edits that no longer apply (`dropped`).
 export type Conflict = {
     before: Values;
     current: Values;
     typed: Values;
     changed: ValueField[];
     contested: ValueField[];
-    dropped: ValueField[];
 };
 
 // The fields show `values` and remount when `key` changes; `server` holds the server's
@@ -76,13 +65,6 @@ export function conflictDraft(
     );
     const values: Values = { ...now };
     for (const field of edits) Object.assign(values, { [field]: typed[field] });
-    const fixed = values.mounting_type === "fixed";
-    const dropped: ValueField[] = fixed
-        ? []
-        : ANGLES.filter(
-              (field) => edits.includes(field) && typed[field] !== null,
-          );
-    if (!fixed) for (const field of ANGLES) values[field] = null;
     const changed = VALUE_FIELDS.filter(
         (field) => before[field] !== now[field],
     );
@@ -98,12 +80,8 @@ export function conflictDraft(
             typed,
             changed,
             contested: changed.filter(
-                (field) =>
-                    edits.includes(field) &&
-                    !dropped.includes(field) &&
-                    typed[field] !== now[field],
+                (field) => edits.includes(field) && typed[field] !== now[field],
             ),
-            dropped,
         },
     };
 }

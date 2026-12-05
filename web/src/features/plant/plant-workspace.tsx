@@ -175,6 +175,7 @@ export function PlantWorkspace({
                     ) : tab === "outages" ? (
                         <Outages
                             configuration={configuration}
+                            capacity={currentPlant.capacity}
                             scope={scope}
                             timezone={timezone}
                             onChanged={changed}
@@ -188,7 +189,11 @@ export function PlantWorkspace({
                             view={plantView("settings", address)}
                             leaving={navigation.leaving("settings")}
                             show={navigation.show}
-                            onSaved={setSavedPlant}
+                            onSaved={(saved) =>
+                                setSavedPlant((previous) =>
+                                    latestPlant(saved, previous),
+                                )
+                            }
                             onChanged={changed}
                             onDeleted={async () => {
                                 await changed();

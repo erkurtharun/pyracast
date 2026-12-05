@@ -145,6 +145,10 @@ function useControl(name: string | undefined, hint?: string) {
     };
 }
 
+export function useFieldError(name: string) {
+    return useContext(FormErrors)[name];
+}
+
 function Messages({
     id,
     hint,
@@ -185,13 +189,16 @@ export function Field({
     defaultValue?: string | number;
     value?: string;
     required?: boolean;
-    min?: number;
-    max?: number;
+    min?: number | string;
+    max?: number | string;
     step?: string;
     pattern?: string;
     title?: string;
     placeholder?: string;
     autoComplete?: string;
+    autoCapitalize?: string;
+    spellCheck?: boolean;
+    inputMode?: "decimal";
     hint?: string;
     maxLength?: number;
     minLength?: number;
@@ -448,6 +455,8 @@ export function ActionForm({
     variant = "primary",
     onEdit,
     attempt,
+    repeatSubmit,
+    actions,
     guard = true,
     unsaved = false,
 }: {
@@ -463,6 +472,8 @@ export function ActionForm({
     variant?: Variant;
     // The owner's write whose answer was lost, while it keeps it: whether a submission of `data` sends it again.
     attempt?: { repeats: (data: FormData) => boolean } | null;
+    repeatSubmit?: string;
+    actions?: ReactNode;
     guard?: boolean;
     unsaved?: boolean;
 }) {
@@ -596,8 +607,11 @@ export function ActionForm({
                                 className={buttonClass(variant)}
                                 type="submit"
                             >
-                                {busy ? t("saving") : submit}
+                                {busy
+                                    ? t("saving")
+                                    : (repeats && repeatSubmit) || submit}
                             </button>
+                            {actions}
                             <span className="form-status" aria-live="polite">
                                 {state.status === "success" && success !== null
                                     ? (success ?? t("saved"))

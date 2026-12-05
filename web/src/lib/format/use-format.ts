@@ -41,6 +41,7 @@ export function useFormat() {
             percent: (fraction: unknown, digits?: number) =>
                 formatPercent(locale, fraction, digits),
             day: (day: string) => formatDay(locale, day),
+            longDay: (day: string) => formatDay(locale, day, "long"),
             date: (value: Instant, timeZone: string) =>
                 formatDate(locale, value, timeZone),
             clock: (value: Instant, timeZone: string) =>

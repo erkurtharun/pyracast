@@ -1,11 +1,11 @@
 # Onboard a site: location plus plant submitted for approval
 
-A workspace administrator adds a plant in a three-step wizard (location, technical details, review). One request creates a `pending` region, its plant and a typed technical declaration (`PlantSubmission`) in one transaction. A region that exists without a plant completes setup through the plant endpoint in two steps (technical details, review). Before a new plant the wizard offers to restore a plant from the recycle bin at the entered coordinates, and a refused duplicate location offers to open the plant that holds it. A platform administrator can add the same site for a workspace in the console. The site then waits for `provider-connection-setup` and `plant-approval`; nothing here touches a provider.
+A workspace administrator adds a plant in two steps (Location and Plant). The wizard offers a matching plant from the recycle bin before checking availability. A duplicate location offers to open the plant that holds it. The final request creates a `pending` region, its plant and a typed technical declaration (`PlantSubmission`) in one transaction. A region that exists without a plant completes setup through the plant endpoint in one step. A platform administrator can add the same site for a workspace in the console. The site then waits for [provider connection setup](provider-connection-setup.md) and [plant approval](plant-approval.md).
 
 ## Entry points
 
-- `web/src/features/portfolio/portfolio.tsx` `Portfolio`: the admin-only "Add a plant" button renders `web/src/features/portfolio/plant-onboarding.tsx` `PlantOnboarding` and, on success, refreshes the workspace and opens the new plant. Steps and refusal targets: `onboarding-steps.ts`; coordinates, pasted pairs and the bin match: `site-location.ts`, `coordinate-field.tsx`. A new plant reads `GET trash/regions/` for the bin offer and restores through `POST regions/{r}/restore/` (`plant-trash-and-restore`).
-- `web/src/features/plant/plant-site.tsx` `PlantSite`: a region without a plant (the portfolio's "Finish adding plant" card) renders `PlantOnboarding` with `existing` for administrators (technical details with the plant name prefilled from the region name, then review; the location is kept and shown; finishing a refused plant ends with "Save technical details" and "After saving, choose Send for approval again on the plant page."); other members read "The workspace administrator needs to finish adding this plant."; a location with `edit_blocked_reason` shows that reason to everyone instead. Fields live in `plant-configuration-fields.tsx` `PlantConfigurationFields`, `configurationInput`.
+- `web/src/features/portfolio/portfolio.tsx` `Portfolio`: the admin-only "Add plant" button renders `web/src/features/portfolio/plant-onboarding.tsx` `PlantOnboarding` and, on success, refreshes the workspace and opens the new plant. Steps and refusal targets: `onboarding-steps.ts`; coordinates, pasted pairs and the bin match: `site-location.ts`, `coordinate-field.tsx`. A new plant reads `GET trash/regions/` for the bin offer and restores through `POST regions/{r}/restore/` (`plant-trash-and-restore`).
+- `web/src/features/plant/plant-site.tsx` `PlantSite` opens the single Plant step for an administrator finishing a stored location. The name is prefilled and the stored coordinates are displayed. A pending location uses "Send for approval". An approved or rejected location uses "Save technical details". A rejected location also tells the administrator to send the plant for approval again after saving. Members see who can finish setup, and a location with `edit_blocked_reason` displays its reason.
 - `POST /api/tenants/{t}/sites/` -> `pyracast.plants.site_api.SitesView.post` (`SiteInput.parameters()`, `SiteInput.location()`) -> `pyracast.plants.sites.submit_site`. Actor: workspace administrator.
 - `POST /api/tenants/{t}/regions/{r}/plants/` -> `pyracast.plants.api.PlantsView.post` -> `pyracast.plants.operations.create_plant`.
 - Console: `GET|POST /admin/workspaces/{id}/plants/new/` -> `pyracast.platform_admin.plants.new_plant` (`SiteForm`, validated through `SiteInput`) -> `submit_site(..., platform=True)`, then a redirect to the plant's review page (`/admin/plants/{id}/`). Actor: platform administrator.
@@ -28,7 +28,9 @@ sequenceDiagram
         UI-->>A: "offer Restore name or Add new plant"
         A->>UI: "Restore: POST restore, refresh, open the plant"
     end
-    A->>UI: "technical step, review step, per-step validity check"
+    UI->>V: "POST sites/location-check/ after the recycle-bin read"
+    V-->>UI: "204, or a location refusal"
+    A->>UI: "fill the Plant step and send for approval"
     UI->>V: "POST sites/ with X-CSRFToken"
     V->>V: "session auth and CSRF, route policy, submission throttle, SiteInput, PlantParameters"
     alt not signed in, not admin, throttled or invalid body
@@ -46,7 +48,7 @@ sequenceDiagram
     Op->>DB: "re-read through site_queryset, then COMMIT"
     V-->>UI: "201 SiteOutput with nested plant"
     UI->>UI: "refresh workspace, open /plants/id/forecast/"
-    Note over UI,V: "existing region: POST regions/{r}/plants/ to PlantsView and create_plant, technical and review steps, 201 PlantOutput"
+    Note over UI,V: "existing region: POST regions/{r}/plants/ to PlantsView and create_plant, one Plant step, 201 PlantOutput"
 ```
 
 ## Data
@@ -102,8 +104,10 @@ sequenceDiagram
 - Coordinates are text fields: one decimal comma or point is read as that number ("41,0082" is 41.0082); a second separator, a comma and a point together, a plus sign, a leading zero, an exponent or a value out of range is refused at the field (`coordinatePattern`, `coordinateValue`). A paste into Latitude fills both fields only when the text is a pair: split at a semicolon, a comma followed by white space or white space, at a bare comma only when both parts hold a decimal point or the second starts with a minus, and both parts are values the fields accept; "1.234,5" or "1,234.5" stays in Latitude and is refused there. The console's `admin-workspace.js` applies the same pair rule, and its `SiteForm` reads a coordinate by the same number rule (`platform_admin.plants.coordinate_number`), refusing anything else with "A valid number is required."; its fields offer the full keyboard.
 - The server derives Europe/Istanbul for points inside or on the boundary of the stored outline using the six-decimal coordinates it saves. Creation checks availability again under the workspace lock.
 - A plant declares fixed or single-axis tracking mounting and may give an EIC. The declaration input and stored parameters share the same normalization rule. It trims the code, requires 16 ASCII letters, digits or hyphens when present, and uppercases accepted letters. The production connection verifies its own identity.
-- Submit and restore run once at a time (`running` ref); a running request disables the form and Cancel, and a wizard closed meanwhile navigates nowhere.
+- Each check, submit or restore runs once at a time. Submitting or restoring disables the form and Cancel. The wizard only navigates if it is still open when the request finishes.
 - No idempotency key: a retried POST after a lost response fails with the duplicate-location error instead of duplicating.
+- Location asks for name and coordinates. Continue waits for the recycle bin, checks the coordinates through the API, and ignores a response if they changed. An unsupported point opens its Latitude error. A failed check can be tried again. A duplicate on final submit returns focus to Open existing plant with the declaration kept.
+- Plant asks for mounting, panel capacity, grid export limit, production start, an optional distinct capacity start and EIC. Fixed mounting and a limit above capacity show guidance while the administrator can still send. The server supplies the default meter point. Both date limits are validated against the plant day on the server.
 - The wizard keeps every step mounted (hidden) so one `FormData` spans all steps. It is read before the fieldset is disabled, because disabled controls drop out of `FormData`.
 
 ## Tests
