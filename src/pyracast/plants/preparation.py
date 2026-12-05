@@ -26,6 +26,7 @@ from pyracast.plants.calibration_runs import (
     pin_inputs,
 )
 from pyracast.plants.capacity import Row, capacity_rows, current_capacity, in_force
+from pyracast.plants.forecasting import power_limit
 from pyracast.plants.incident_policy import exclusions_changed
 from pyracast.plants.measurements import (
     Measurement,
@@ -160,14 +161,20 @@ def prepare_calibration(plant_id: int, now: datetime | None = None) -> Calibrati
         equal_inputs = Q(input_sha256=inputs.input_sha256)
         if latest is not None and not inputs.production_snapshot_ids:
             equal_inputs |= Q(input_sha256="", observation_id_cutoff__gte=watermark)
+        # A run from before the cutover has no list pin; the values its fit recorded stand for it.
+        equal_capacity = Q(capacity=revision) | Q(
+            capacity=None,
+            dataset_manifest__dc_capacity_mw=capacity.dc_capacity_mw,
+            dataset_manifest__limit_mw=power_limit(configuration, capacity.export_limit_mw),
+        )
         previous = CalibrationRun.objects.filter(
             compared,
             Q(status=CalibrationStatus.FAILED, last_error=CalibrationError.INVALID_CALIBRATION_DATA)
             | Q(status=CalibrationStatus.FAILED, completed_at__gt=moment - FAILED_RUN_RETRY_DELAY)
             | Q(result__policy_version=POLICY_VERSION),
             equal_inputs,
+            equal_capacity,
             configuration=configuration,
-            capacity=revision,
             window_start__lte=days[0],
             window_end__gte=days[-1],
         ).select_related("binding")
