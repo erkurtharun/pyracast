@@ -1,5 +1,5 @@
 from datetime import datetime, time, timedelta
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 from io import BytesIO
 from math import copysign
 from zoneinfo import ZoneInfo
@@ -12,6 +12,7 @@ from pyracast.plants.compared_hours import rounded_mwh
 from pyracast.plants.models import MeasurementBasis, ProductionObservation
 from tests.support.invariants import stored_again
 from tests.support.series_reads import (
+    HOUR,
     SeriesReads,
     company_plan,
     local_day,
@@ -41,6 +42,182 @@ DECEMBER_HOURS = (
 
 def _morning(offset: int) -> datetime:
     return datetime.combine(local_day(offset - 1), time(9, 50), ZoneInfo("Europe/Istanbul"))
+
+
+def _seed_two_day_hourly_errors(read: SeriesReads, *, include_late_day: bool = False) -> None:
+    mapping = official_mapping(read, MeasurementBasis.NET_EXPORT)
+    read.meter(-1, 0, by_hour={hour: float(a) for hour, (a, _, _) in enumerate(DECEMBER_HOURS, 7)})
+    read.issue(
+        -1,
+        issued_at=_morning(-1),
+        power_mw=0,
+        by_hour={hour: float(f) for hour, (_, f, _) in enumerate(DECEMBER_HOURS, 7)},
+    )
+    official_day(
+        read,
+        mapping,
+        -1,
+        energy={hour: Decimal(p) for hour, (_, _, p) in enumerate(DECEMBER_HOURS, 7)},
+    )
+    read.meter(-2, 0, by_hour={11: 10, 12: 10, 13: 10})
+    start = plan_day_start(read, -2)
+    ProductionObservation.objects.filter(plant=read.plant, starts_at__gte=start).filter(
+        starts_at__lt=start + 24 * HOUR
+    ).exclude(starts_at__in=[start + hour * HOUR for hour in (11, 12, 13)]).delete()
+    read.issue(-2, issued_at=_morning(-2), power_mw=0, by_hour={11: 11, 12: 8, 13: 13})
+    official_day(
+        read, mapping, -2, energy={11: Decimal("9.50"), 12: Decimal("10.50"), 13: Decimal("10.51")}
+    )
+    if include_late_day:
+        official_day(read, mapping, -3)
+        read.meter(-3, 8)
+        read.issue(-3, issued_at=_morning(-3).replace(hour=13, minute=0), power_mw=3)
+
+
+def _range_query(first: int, last: int = -1) -> dict[str, str]:
+    return {
+        "start_date": local_day(first).isoformat(),
+        "end_date": local_day(last).isoformat(),
+        "plan_mode": "automatic",
+    }
+
+
+def test_range_hourly_totals_add_paired_errors_before_averaging(series_reads: SeriesReads) -> None:
+    read = series_reads
+    _seed_two_day_hourly_errors(read)
+
+    answer = read.read("performance", **_range_query(-2))
+    summary = answer["plan_comparison"]
+    assert (summary["matched_hours"], summary["compared_hour_days"]) == (14, 2)
+    assert (summary["forecast_hourly_mae_mwh"], summary["plan_hourly_mae_mwh"]) == (8.04, 7.24)
+    assert summary["forecast_hourly_error_sum_mwh"] == 112.55
+    assert summary["plan_hourly_error_sum_mwh"] == 101.39
+    reports = [day["plan_comparison"] for day in answer["days"]]
+    pairs = [
+        hour
+        for report in reports
+        for hour in report["hours"]
+        if hour["actual_energy_mwh"] is not None and hour["forecast_energy_mwh"] is not None
+    ]
+    for side, field in (("forecast", "forecast_energy_mwh"), ("plan", "planned_energy_mwh")):
+        sum_key = f"{side}_hourly_error_sum_mwh"
+        assert all(sum_key not in report for report in reports)
+        total = sum(
+            (
+                abs(Decimal(str(hour[field])) - Decimal(str(hour["actual_energy_mwh"])))
+                for hour in pairs
+            ),
+            Decimal(0),
+        )
+        mean = Decimal(str(summary[f"{side}_hourly_mae_mwh"]))
+        assert Decimal(str(summary[sum_key])) == total
+        assert mean == (total / 14).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        assert mean * 14 != total
+    single = read.read("performance", **_range_query(-1))["plan_comparison"]
+    assert single["forecast_hourly_error_sum_mwh"] == 106.55
+    assert single["plan_hourly_error_sum_mwh"] == 99.88
+
+
+def test_range_hourly_totals_can_favor_a_different_side_from_daily_error(
+    series_reads: SeriesReads,
+) -> None:
+    read = series_reads
+    mapping = official_mapping(read, MeasurementBasis.NET_EXPORT)
+    for offset in (-2, -1):
+        read.meter(offset, 0, by_hour={11: 10, 12: 10})
+        read.issue(offset, issued_at=_morning(offset), power_mw=0, by_hour={11: 15, 12: 5})
+        official_day(read, mapping, offset, energy={11: 13, 12: 13})
+
+    summary = read.read("performance", **_range_query(-2))["plan_comparison"]
+    assert (summary["matched_hours"], summary["compared_plan_days"]) == (22, 2)
+    assert (summary["forecast_hourly_mae_mwh"], summary["plan_hourly_mae_mwh"]) == (0.91, 0.55)
+    assert (summary["forecast_daily_mae_mwh"], summary["plan_daily_mae_mwh"]) == (0, 6)
+    assert summary["forecast_hourly_error_sum_mwh"] == 20.0
+    assert summary["plan_hourly_error_sum_mwh"] == 12.0
+
+
+@pytest.mark.parametrize(("forecast_total", "plan_total"), [(22.0, 22.0), (22.10, 21.90)])
+def test_range_hourly_totals_preserve_differences_hidden_by_rounded_averages(
+    series_reads: SeriesReads, forecast_total: float, plan_total: float
+) -> None:
+    read = series_reads
+    mapping = official_mapping(read, MeasurementBasis.NET_EXPORT)
+    for offset in (-2, -1):
+        read.meter(offset, 0, by_hour=dict.fromkeys(range(7, 18), 10))
+        forecast = dict.fromkeys(range(7, 18), 11.0)
+        plan = dict.fromkeys(range(7, 18), Decimal("9"))
+        if offset == -1 and forecast_total != plan_total:
+            forecast.update({12: 11.05, 13: 11.05})
+            plan.update({12: Decimal("9.05"), 13: Decimal("9.05")})
+        read.issue(offset, issued_at=_morning(offset), power_mw=0, by_hour=forecast)
+        official_day(read, mapping, offset, energy=plan)
+
+    summary = read.read("performance", **_range_query(-2))["plan_comparison"]
+    assert summary["matched_hours"] == 22
+    assert (summary["forecast_hourly_mae_mwh"], summary["plan_hourly_mae_mwh"]) == (1.0, 1.0)
+    assert summary["forecast_hourly_error_sum_mwh"] == forecast_total
+    assert summary["plan_hourly_error_sum_mwh"] == plan_total
+
+
+def test_matching_hourly_values_publish_zero_error_totals(series_reads: SeriesReads) -> None:
+    read = series_reads
+    mapping = official_mapping(read, MeasurementBasis.NET_EXPORT)
+    read.meter(-1, 0, by_hour={12: 12})
+    read.issue(-1, issued_at=_morning(-1), power_mw=0, by_hour={12: 12})
+    official_day(read, mapping, -1)
+
+    summary = read.read("performance", **_range_query(-1))["plan_comparison"]
+    assert summary["matched_hours"] == 11
+    assert (summary["forecast_hourly_mae_mwh"], summary["plan_hourly_mae_mwh"]) == (0.0, 0.0)
+    assert summary["forecast_hourly_error_sum_mwh"] == 0.0
+    assert summary["plan_hourly_error_sum_mwh"] == 0.0
+
+
+def test_range_hourly_totals_match_workbook_errors_on_compared_days(
+    series_reads: SeriesReads,
+) -> None:
+    read = series_reads
+    _seed_two_day_hourly_errors(read, include_late_day=True)
+    query = _range_query(-3)
+    response = read.client.get(
+        read.path("performance/export"), query, headers={"Accept-Language": "en"}
+    )
+    assert response.status_code == 200
+    daily, hourly = load_workbook(BytesIO(response.content)).worksheets
+    daily_header, *daily_rows = daily.values
+    hourly_header, *hourly_rows = hourly.values
+    day_column = daily_header.index("Date")
+    average_column = daily_header.index("Plant plan average hourly error (MW)")
+    compared = set()
+    for row in daily_rows:
+        if isinstance(row[average_column], int | float):
+            day = row[day_column]
+            assert isinstance(day, datetime)
+            compared.add(day.date())
+    assert compared == {local_day(-2), local_day(-1)}
+    start_column = hourly_header.index("Start")
+    forecast_column = hourly_header.index("Pyracast \N{MINUS SIGN} actual (MWh)")
+    plan_column = hourly_header.index("Plan \N{MINUS SIGN} actual (MWh)")
+    paired = []
+    for row in hourly_rows:
+        if row[forecast_column] is not None and row[plan_column] is not None:
+            start = row[start_column]
+            assert isinstance(start, datetime)
+            paired.append(
+                (
+                    start.date(),
+                    abs(Decimal(str(row[forecast_column]))),
+                    abs(Decimal(str(row[plan_column]))),
+                )
+            )
+    forecast = sum(value for date, value, _ in paired if date in compared)
+    plan = sum(value for date, _, value in paired if date in compared)
+    assert (forecast, plan) == (Decimal("112.55"), Decimal("101.39"))
+    assert sum(value for _, value, _ in paired) != forecast
+    assert sum(value for _, _, value in paired) != plan
+    summary = read.read("performance", **query)["plan_comparison"]
+    assert Decimal(str(summary["forecast_hourly_error_sum_mwh"])) == forecast
+    assert Decimal(str(summary["plan_hourly_error_sum_mwh"])) == plan
 
 
 def test_comparison_scores_paired_hours_and_whole_day_totals(series_reads: SeriesReads) -> None:
