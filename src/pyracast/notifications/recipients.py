@@ -645,16 +645,20 @@ def _remaining_ties(
     leaving: frozenset[int],
     people: DepartureWorkspace,
     unheld_keys: set[str],
+    visible_memberships: set[int],
 ) -> frozenset[int] | None:
     if row.key in unheld_keys:
         return None
     remaining = ties - leaving
-    if ties and not remaining:
-        if row.key not in people.verified_keys:
-            return None
-        (planned,) = planned_recipients(people.after, [], [row.address])
+    if not ties or remaining:
+        return remaining
+    if ties.isdisjoint(people.before.active) or row.key not in people.verified_keys:
+        return None
+    (planned,) = planned_recipients(people.after, [], [row.address])
+    if row.role != RecipientRole.BCC or planned.ties.isdisjoint(visible_memberships):
         return planned.ties
-    return remaining
+    safe_ties = planned.ties - visible_memberships
+    return safe_ties if safe_ties & people.after.active else frozenset()
 
 
 def _visible_keys(
@@ -680,19 +684,13 @@ def _visible_keys(
 def _preserve_privacy(
     edits: DepartureEdits,
     schedule: ReminderSchedule,
-    people: DepartureWorkspace,
+    people: Workspace,
     leaving: frozenset[int],
-    before: list[TypedRow],
-    after: list[TypedRow],
     rows: Mapping[str, ReminderRecipient],
+    newly_visible: set[str],
 ) -> None:
-    chosen = member_choices(schedule)
-    remaining = {pk: role for pk, role in chosen.items() if pk not in leaving}
-    newly_visible = _visible_keys(schedule, people.after, after, remaining) - _visible_keys(
-        schedule, people.before, before, chosen
-    )
     for key in sorted(newly_visible):
-        if memberships := people.after.memberships(key):
+        if memberships := people.memberships(key):
             edits.member_roles.extend(
                 ReminderMemberRole(schedule=schedule, membership_id=pk, role=RecipientRole.BCC)
                 for pk in sorted(memberships)
@@ -712,19 +710,32 @@ def _plan_schedule_departure(
     leaving: frozenset[int],
 ) -> None:
     people = edits.workspaces[schedule.region.tenant_id]
-    before: list[TypedRow] = []
+    ties_by_row = {row.pk: {tie.membership_id: tie.pk for tie in row.ties.all()} for row in rows}
+    before = [
+        (
+            row.address,
+            TypedChoice(row.role, frozenset(row.role_members)),
+            frozenset(ties_by_row[row.pk]),
+        )
+        for row in rows
+    ]
+    chosen = {} if schedule.hide_recipients else member_choices(schedule)
+    visible = (
+        set()
+        if schedule.hide_recipients
+        else _visible_keys(schedule, people.before, before, chosen)
+    )
+    visible_memberships = {pk for key in visible for pk in people.before.memberships(key)}
     after: list[TypedRow] = []
-    for row in rows:
-        ties = {tie.membership_id: tie.pk for tie in row.ties.all()}
-        original = frozenset(ties)
-        choice = TypedChoice(row.role, frozenset(row.role_members))
-        before.append((row.address, choice, original))
-        remaining = _remaining_ties(row, original, leaving, people, edits.unheld_keys)
+    for row, (_, choice, original) in zip(rows, before, strict=True):
+        remaining = _remaining_ties(
+            row, original, leaving, people, edits.unheld_keys, visible_memberships
+        )
         if remaining is None:
             edits.removed.add(row.pk)
         else:
             after.append((row.address, choice, remaining))
-            edits.removed_ties.update(ties[pk] for pk in original - remaining)
+            edits.removed_ties.update(ties_by_row[row.pk][pk] for pk in original - remaining)
             edits.added_ties.extend(
                 ReminderRecipientTie(recipient=row, membership_id=pk)
                 for pk in sorted(remaining - original)
@@ -734,8 +745,10 @@ def _plan_schedule_departure(
     if not schedule.hide_recipients and (
         schedule.pk in edits.revised or not people.before.active.isdisjoint(leaving)
     ):
+        remaining_choices = {pk: role for pk, role in chosen.items() if pk not in leaving}
+        newly_visible = _visible_keys(schedule, people.after, after, remaining_choices) - visible
         _preserve_privacy(
-            edits, schedule, people, leaving, before, after, {row.key: row for row in rows}
+            edits, schedule, people.after, leaving, {row.key: row for row in rows}, newly_visible
         )
 
 

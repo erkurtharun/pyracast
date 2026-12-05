@@ -337,6 +337,27 @@ def test_departure_distinguishes_another_verified_holder_from_the_leaving_addres
     assert_send(system, expected, 2)
 
 
+def test_erasure_removes_a_key_that_only_the_leaving_account_verifies() -> None:
+    system, alice, _ = workspace()
+    address = "kate@example.org"
+    outsider_with("\u212aate@example.org")
+    save(system, include_workspace_members=False, recipients=[address, EXT])
+    moved(alice, address)
+    row = ReminderRecipient.objects.get(schedule=schedule_of(system), address=address)
+    assert tied_to(row) == set()
+    assert_send(system, ([], [], [address, EXT]), 0)
+    queued = queued_on(system, 1)
+    delivery_rows = DeliveryRecipient.objects.filter(delivery_id=queued, address=address)
+    assert delivery_rows.exists()
+
+    assert erase(system, alice)
+
+    assert not ReminderRecipient.objects.filter(pk=row.pk).exists()
+    assert not delivery_rows.exists()
+    assert_send(system, ([], [], [EXT]), 1, queued)
+    assert_send(system, ([], [], [EXT]), 2)
+
+
 @pytest.mark.parametrize("departure", DEPARTURES)
 @pytest.mark.parametrize("typed", [False, True], ids=["shared-member", "shared-typed"])
 def test_a_shared_key_stays_hidden_and_keeps_the_remaining_holder(
@@ -458,6 +479,72 @@ def test_a_successor_keeps_the_hidden_row_only_if_verified_at_the_read(
     assert after.revision == before.revision + 1
     assert events(system) == logged
     assert schedule_snapshot(separate) == untouched
+
+
+@pytest.mark.parametrize(
+    "departure", [*DEPARTURES, pytest.param(remove_from_console, id="console")]
+)
+def test_departing_inactive_member_does_not_start_delivery_to_a_hidden_address(
+    departure: Departure,
+) -> None:
+    system, alice, bob = workspace()
+    supplier, ops = "supplier@example.org", "ops@example.org"
+    moved(alice, ops)
+    save(
+        system,
+        include_workspace_members=False,
+        recipients=[supplier, ops],
+        address_roles=[
+            {"address": supplier, "role": "to", "memberships": []},
+            {"address": ops, "role": "bcc", "memberships": [membership(alice)]},
+        ],
+    )
+    moved(alice, ALICE)
+    alice.is_active = False
+    alice.save(update_fields=["is_active"])
+    EmailAddress.objects.create(user=bob, email=ops, verified=True)
+    row = ReminderRecipient.objects.get(schedule=schedule_of(system), address=ops)
+    assert tied_to(row) == {membership(alice)}
+    expected: recipient_rows.Headers = ([supplier], [], [])
+    assert_send(system, expected, 0)
+    queued = queued_on(system, 1)
+
+    assert departure(system, alice)
+
+    assert not ReminderRecipient.objects.filter(pk=row.pk).exists()
+    assert_send(system, expected, 1, queued)
+    assert_send(system, expected, 2)
+
+
+@pytest.mark.parametrize("departure", DEPARTURES)
+def test_departing_member_keeps_a_hidden_alias_and_its_holders_visible_primary(
+    departure: Departure,
+) -> None:
+    system, alice, bob = workspace()
+    ops = "ops@example.org"
+    moved(alice, ops)
+    save(
+        system,
+        recipients=[ops],
+        address_roles=[{"address": ops, "role": "bcc", "memberships": [membership(alice)]}],
+    )
+    moved(alice, ALICE)
+    EmailAddress.objects.create(user=bob, email=ops, verified=True)
+    schedule = schedule_of(system)
+    chosen(schedule, bob, RecipientRole.CC)
+    row = ReminderRecipient.objects.get(schedule=schedule, address=ops)
+    assert tied_to(row) == {membership(alice)}
+    assert_send(system, ([ADMIN], [BOB], [ops, ALICE]), 0)
+    queued = queued_on(system, 1)
+
+    assert departure(system, alice)
+
+    expected: recipient_rows.Headers = ([ADMIN], [BOB], [ops])
+    assert_send(system, expected, 1, queued)
+    assert_send(system, expected, 2)
+    row.refresh_from_db()
+    assert (row.address, row.role, tied_to(row)) == (ops, "bcc", set())
+    assert stored_roles(schedule) == {membership(bob): "cc"}
 
 
 @pytest.mark.parametrize("departure", DEPARTURES)

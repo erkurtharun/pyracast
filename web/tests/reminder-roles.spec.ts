@@ -2696,6 +2696,55 @@ for (const hidden of [false, true])
         ]);
     });
 
+for (const hidden of [false, true])
+    test(`a ${hidden ? "hidden" : "visible"} retry leaves out a member who departed after an unacknowledged save`, async ({
+        page,
+    }) => {
+        const alice = "alice@example.test";
+        const { answerLater, depart, failNext } = await reminderApi(page, {
+            recipients: [OUTSIDE],
+            members: [ADMIN, alice],
+            includeMembers: true,
+            hidden,
+        });
+        await openReminders(page);
+        await address(page, 1).fill(alice);
+        if (!hidden) await review(page);
+        const write = answerLater("PUT");
+        failNext("PUT", "after", "lost");
+        try {
+            await (hidden ? saveButton(page) : confirmButton(page)).click();
+            const request = await write.request;
+            const refresh = nextRequest(page, isRead);
+            const lost = page.waitForEvent(
+                "requestfailed",
+                (failed) => failed === request,
+            );
+            write.release();
+            await lost;
+            const response = await (await refresh).response();
+            expect((await response!.json()).addresses.recipients).toEqual([
+                alice,
+            ]);
+            await expect(line(page, KEPT(UNKNOWN))).toBeFocused();
+            await expect(address(page, 1)).toHaveValue(alice);
+        } finally {
+            write.release();
+        }
+
+        depart(2);
+        await saveButton(page).click();
+        await expect(line(page, CONFLICT)).toBeFocused();
+        await expect(saveButton(page)).toBeEnabled();
+        if (!hidden) await review(page);
+        const retry = nextRequest(page, isWrite);
+        await (hidden ? saveButton(page) : confirmButton(page)).click();
+        expect((await retry).postDataJSON().recipients).toEqual([]);
+        await expect(line(page, SAVED_LINE)).toBeFocused();
+        await expect(typedFields(page)).toHaveCount(1);
+        await expect(address(page, 1)).toHaveValue("");
+    });
+
 test("the forecast email history shows its columns, the data time of a stale late email without an age or late mark and the roles recorded for sent and uncertain emails to the administrator", async ({
     page,
 }) => {

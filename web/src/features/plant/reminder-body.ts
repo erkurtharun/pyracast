@@ -23,33 +23,32 @@ export function rebaseDraft(answer: Answer, draft: Draft): Draft {
     if (!draft.rows) return { ...draft, base: answer.revision };
 
     const { saved, edited: local } = draft.rows;
-    const original = new Map(saved.map((row) => [row.id, row.text]));
-    const previousIds = new Map(
-        saved.map((row) => [typedIdentity(row.text), row.id]),
+    const rowKey = (row: Row) => typedIdentity(row.text);
+    const previous = new Set(saved.map(rowKey));
+    const localIds = new Map(local.map((row) => [rowKey(row), row.id]));
+    let nextId = Math.max(-1, ...local.map((row) => row.id)) + 1;
+    const fresh = new Map(
+        (answer.addresses?.recipients ?? []).map((text) => {
+            const key = typedIdentity(text);
+            const id = previous.has(key) ? localIds.get(key) : undefined;
+            return [key, { id: id ?? nextId++, text }];
+        }),
     );
-    const localRows = new Map(local.map((row) => [row.id, row]));
-    const changed = local.filter(
-        (row) => row.text.trim() !== original.get(row.id),
-    );
-    const changedIds = new Set(changed.map((row) => row.id));
-    const changedKeys = new Set(changed.map((row) => typedIdentity(row.text)));
-    let nextId = Math.max(-1, ...localRows.keys(), ...original.keys()) + 1;
-    const fresh = (answer.addresses?.recipients ?? []).map((text) => ({
-        id: previousIds.get(identity(text)) ?? nextId++,
-        text,
-    }));
-    const freshIds = new Set(fresh.map((row) => row.id));
-    const rows = fresh.flatMap((row) => {
-        if (!original.has(row.id))
-            return changedKeys.has(identity(row.text)) ? [] : [row];
-        const edit = localRows.get(row.id);
-        return edit ? [changedIds.has(row.id) ? edit : row] : [];
+    const rows = local.flatMap((row) => {
+        const key = rowKey(row);
+        const stored = fresh.get(key);
+        if (stored) return localIds.get(key) === row.id ? [stored] : [];
+        return !key || !previous.has(key) ? [row] : [];
     });
-    rows.push(...changed.filter((row) => !freshIds.has(row.id)));
+    for (const [key, row] of fresh)
+        if (!previous.has(key) && !localIds.has(key)) rows.push(row);
     return {
         ...draft,
         base: answer.revision,
-        rows: { saved: fresh, edited: rows.length ? rows : rowsOf([]) },
+        rows: {
+            saved: [...fresh.values()],
+            edited: rows.length ? rows : rowsOf([]),
+        },
     };
 }
 

@@ -185,23 +185,21 @@ def _mail() -> models.QuerySet[OutboundMail]:
     )
 
 
-def _addresses(account: User) -> tuple[set[str], int]:
-    """The account's current addresses, the earlier ones its reminder entries still tie to its
-    memberships, and every address the outbox names as changed or removed for one of them, with
-    how many were left out. An address another account holds verified is left out and not
-    followed. Of its rows, mail, invitations, sessions and authentication cache entries age out
-    by their retention periods or expiry; reminder entries other memberships or administrators
-    still hold and delivery recipient rows have no period. Each round adds at least one address
-    the outbox names, so the rounds are bounded by those."""
-    found: set[str] = set()
-    held: set[str] = set()
-    new = _normalized(
-        [account.email, *EmailAddress.objects.filter(user=account).values_list("email", flat=True)]
-    ) | _normalized(
+def _addresses(account: User) -> tuple[set[str], set[str], int]:
+    current = [
+        account.email,
+        *EmailAddress.objects.filter(user=account).values_list("email", flat=True),
+    ]
+    tied = list(
         ReminderRecipient.objects.filter(
             ties__membership_id__in=Membership.objects.filter(user=account).values("pk")
-        ).values_list("address", flat=True)
+        ).values_list("address", "key")
     )
+    forecast_keys = {recipient_key(address) for address in current if address.strip()}
+    forecast_keys.update(key for _, key in tied)
+    found: set[str] = set()
+    held: set[str] = set()
+    new = _normalized([*current, *(address for address, _ in tied)])
     while new:
         held |= _held_elsewhere(account.pk, new)
         new -= held
@@ -212,9 +210,13 @@ def _addresses(account: User) -> tuple[set[str], int]:
             .filter(_naming(account.pk, new), kind__in=ADDRESS_HISTORY_MAIL)
             .values_list("recipient", "context")
         ):
-            named |= _normalized([recipient, *(context.get(key) for key in MAIL_ADDRESS_KEYS)])
+            values = [recipient, *(context.get(key) for key in MAIL_ADDRESS_KEYS)]
+            forecast_keys.update(
+                recipient_key(value) for value in values if isinstance(value, str) and value.strip()
+            )
+            named |= _normalized(values)
         new = named - found - held
-    return found, len(held)
+    return found, forecast_keys, len(held)
 
 
 def _refuse_administrator(account_id: int) -> None:
@@ -375,8 +377,7 @@ def _erase(account_id: int) -> Erasure:
         .exists()
     ):
         raise LastPlatformAdministratorError(account_id)
-    addresses, left_out = _addresses(account)
-    keys = {recipient_key(address) for address in addresses}
+    addresses, keys, left_out = _addresses(account)
     memberships = dict(Membership.objects.filter(user_id=account_id).values_list("pk", "tenant_id"))
     entries = ReminderRecipient.objects.filter(
         Q(key__in=keys) | Q(ties__membership_id__in=memberships)

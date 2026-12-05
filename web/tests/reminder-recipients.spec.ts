@@ -672,7 +672,7 @@ test("a save refused after another change keeps the draft, reads again and the n
     );
     await page.getByRole("button", { name: "Save" }).click();
     expect((await outgoing).postDataJSON()).toMatchObject({
-        recipients: ["mine@example.test"],
+        recipients: ["mine@example.test", "current@example.test"],
         expected_revision: 1,
     });
     await expect(conflict).toHaveCount(0);
