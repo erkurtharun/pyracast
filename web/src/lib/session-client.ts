@@ -618,7 +618,12 @@ function applySession(session: Session, sentAt?: number) {
             visit && showsWorkspace(visit, window.location.pathname)
                 ? visit
                 : undefined;
-        setSupportVisit(supportVisit?.visit_id);
+        setSupportVisit(
+            supportVisit && {
+                id: supportVisit.visit_id,
+                ended: () => state.supportEnded,
+            },
+        );
         if (ended?.clearInvitation) clearTabInvitation();
         state = {
             ...state,
