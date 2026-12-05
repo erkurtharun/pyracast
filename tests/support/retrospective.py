@@ -19,10 +19,10 @@ SLOT = datetime(2026, 11, 23, 5, 40, tzinfo=UTC)
 
 
 def retrospective_plant(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, *, enrolled_at: datetime = ENROLLED
 ) -> tuple[System, Plant, PlantMethodFacts]:
     system, plant = neutral_plant(monkeypatch)
-    facts = enroll(system, plant, monkeypatch, at=ENROLLED)
+    facts = enroll(system, plant, monkeypatch, at=enrolled_at)
     plant.refresh_from_db()
     monkeypatch.setattr(timezone, "now", lambda: NOW)
     return system, plant, facts

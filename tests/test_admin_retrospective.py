@@ -11,6 +11,7 @@ from zoneinfo import ZoneInfo
 import pytest
 from allauth.mfa.models import Authenticator
 from django.contrib.auth.models import User
+from django.core.management.base import CommandError
 from django.db import connection
 from django.test import Client
 from django.test.utils import CaptureQueriesContext
@@ -24,6 +25,7 @@ from pyracast.method_forecasts import retrospective as retrospective_reads
 from pyracast.method_forecasts.models import REFUSALS, RetrospectiveRequest, RetrospectiveUnit
 from pyracast.method_forecasts.retrospective import start_retrospective
 from pyracast.method_forecasts.retrospective_throttle import live_priority
+from pyracast.method_forecasts.status import retrospective_lines
 from pyracast.plants.models import (
     MountingType,
     Plant,
@@ -796,6 +798,17 @@ def test_selection_reads_the_latest_facts_and_period_once(
     assert len(facts_reads) == 1
 
 
+def test_a_moment_before_the_first_facts_selects_nothing_although_a_list_exists(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _, plant, facts = retrospective_plant(monkeypatch)
+    moment = facts.recorded_at - timedelta(minutes=1)
+    assert capacity_at(plant, moment).recorded_at < moment
+    assert retrospective_reads.read_selection(plant, moment) is None
+    with pytest.raises(CommandError, match=r"The plant has no method facts\."):
+        list(retrospective_lines(plant, [], stored=False, now=moment))
+
+
 @pytest.mark.parametrize("missing", ["plant", "facts", "period"])
 def test_a_plant_without_a_period_has_an_empty_preview(
     monkeypatch: pytest.MonkeyPatch, missing: str
@@ -1197,10 +1210,11 @@ def test_a_pinned_finished_calculation_links_to_the_running_calculation(
 def test_other_calculations_take_ten_after_excluding_the_shown_request(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, _, facts = retrospective_plant(monkeypatch)
+    enrolled = NOW - timedelta(days=12)
+    system, _, facts = retrospective_plant(monkeypatch, enrolled_at=enrolled)
     requests = []
     for offset in range(11, 0, -1):
-        day = DAY - timedelta(days=offset)
+        day = enrolled.date() - timedelta(days=offset)
         request = start(system, facts, day, day, now=NOW - timedelta(days=offset))
         finish(request)
         requests.append(request)
@@ -1211,7 +1225,7 @@ def test_other_calculations_take_ten_after_excluding_the_shown_request(
     assert f'href="?request={requests[-1].pk}"' not in history
     links = [f'href="?request={request.pk}"' for request in reversed(requests[:-1])]
     assert [history.index(link) for link in links] == sorted(history.index(link) for link in links)
-    assert f'<a class="text-link" {links[0]}>22 Nov 2026 · 08:40</a>' in history
+    assert f'<a class="text-link" {links[0]}>17 Nov 2026 · 08:40</a>' in history
     assert f"Started by {system.admin.username} · 29 Nov 2026 10:00 UTC" in history
 
 

@@ -1,5 +1,5 @@
 from dataclasses import replace
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from typing import Any, cast
 
 import pytest
@@ -30,6 +30,8 @@ from pyracast.plants.models import (
     CalibrationRun,
     MethodIssueStatus,
     MountingType,
+    Plant,
+    PlantCapacity,
     PlantConfiguration,
     PlantEvent,
 )
@@ -42,6 +44,7 @@ from pyracast.plants.production_changes import PreparedChange, capacity_warnings
 from pyracast.plants.training import run_calibration
 from pyracast.regions.models import Region
 from pyracast.solar import daylight_window
+from pyracast.trash import RETENTION, _BudgetSpentError, _delete, purge_expired, trash_region
 from tests.support.api import verified_admin
 from tests.support.errors import raises_code
 from tests.support.invariants import stored_again
@@ -60,8 +63,15 @@ from tests.support.plant_capacity import (
 from tests.support.plant_capacity import (
     capacity_site as capacity_site,
 )
-from tests.support.plant_operations import ready_run, request_run, saved_actuals, snapshot_for
+from tests.support.plant_operations import (
+    half_hours,
+    ready_run,
+    request_run,
+    saved_actuals,
+    snapshot_for,
+)
 from tests.support.plant_training import history
+from tests.support.trash_operations import sibling_plant
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -468,6 +478,28 @@ def test_workspace_console_displays_the_current_row_panel_capacity(
     assert b"130.48" in response.content
 
 
+def test_a_purge_stopped_after_a_trashed_plants_capacity_keeps_the_workspace_console(
+    capacity_site: CapacitySite, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    site = capacity_site
+    trashed = sibling_plant(site.system)
+    trash_region(site.system.member, site.system.tenant.pk, trashed.region_id)
+
+    def stop_after_capacity(queryset: Any, budget: Any) -> None:
+        _delete(queryset, budget)
+        if queryset.model is PlantCapacity:
+            raise _BudgetSpentError
+
+    monkeypatch.setattr("pyracast.trash._delete", stop_after_capacity)
+    assert purge_expired(MORNING + RETENTION) == {"regions": 0, "plants": 0}
+    assert Plant.objects.filter(pk=trashed.pk).exists()
+    assert not PlantCapacity.objects.filter(plant=trashed).exists()
+    operator, _ = verified_admin()
+    response = operator.get(reverse("admin:workspace_tenant", args=(site.system.tenant.pk,)))
+    assert response.status_code == 200, response.content
+    assert b"130.48" in response.content
+
+
 def test_production_before_the_earliest_row_has_no_reference_or_warning(
     capacity_site: CapacitySite,
 ) -> None:
@@ -548,6 +580,26 @@ def test_a_list_starting_after_plant_local_today_offers_no_current_capacity(
         b'<td data-label="Panel capacity (MWp)"><span class="muted">Not set</span></td>'
         in response.content
     )
+
+
+def test_the_archive_skips_a_day_before_the_list_and_prepares_the_covered_day(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    site = make_capacity_site(monkeypatch, [period(TODAY, 100, 130)])
+    PlantConfiguration.objects.filter(pk=site.plant.current_configuration_id).update(
+        timezone="Pacific/Pago_Pago", latitude=-14.3, longitude=-170.7
+    )
+    # 03:00 in Pago Pago (UTC-11) on the day before the only row: that day has no capacity.
+    collected = datetime.combine(TODAY - DAY, time(14), UTC)
+    start = datetime.combine(TODAY - DAY, time(11), UTC)
+    snapshot = snapshot_for(
+        site.system,
+        TODAY,
+        collected_at=collected,
+        normalized_intervals=half_hours(start, start + 2 * DAY, 0.4),
+    )
+    prepared = prepare_forecast_issuances(snapshot)
+    assert [item.target_date for item in prepared] == [TODAY]
 
 
 def test_the_outage_recheck_keeps_a_pending_recheck_and_skips_history_before_its_limit(

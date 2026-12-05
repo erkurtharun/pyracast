@@ -240,8 +240,11 @@ def test_deleting_between_equal_rows_keeps_only_the_earlier_row(
     }
 
 
-THIRD = period(date(2026, 6, 1), 95, 125)
-MERGING = period(date(2026, 6, 1), 93.01, 121.08)
+ONE = period(date(2025, 11, 4), 40, 52)
+TWO = period(date(2026, 2, 16), 45, 58)
+THREE = period(date(2026, 6, 1), 48, 62)
+MERGING = period(date(2026, 6, 1), 40, 52)
+LATER = period(date(2027, 2, 1), 50, 66)
 
 
 def other_writer(site: CapacitySite) -> Client:
@@ -269,22 +272,20 @@ def assert_refused_for(stale: Any, changed: Any) -> None:
 @pytest.mark.parametrize(
     ("operation", "values"),
     [
-        pytest.param("correct", {"entry": 1, **(FIRST | {"dc_capacity_mw": 122})}, id="before"),
-        pytest.param(
-            "correct", {"entry": 1, **period(date(2025, 10, 24), 93.01, 121.08)}, id="before-day"
-        ),
-        pytest.param("correct", {"entry": 3, **(THIRD | {"dc_capacity_mw": 126})}, id="after"),
-        pytest.param("correct", {"entry": 3, **period(date(2026, 6, 2), 95, 125)}, id="after-day"),
+        pytest.param("correct", {"entry": 1, **(ONE | {"dc_capacity_mw": 53})}, id="before"),
+        pytest.param("correct", {"entry": 1, **period(date(2025, 11, 5), 40, 52)}, id="before-day"),
+        pytest.param("correct", {"entry": 3, **(THREE | {"dc_capacity_mw": 63})}, id="after"),
+        pytest.param("correct", {"entry": 3, **period(date(2026, 6, 2), 48, 62)}, id="after-day"),
         pytest.param("delete", {"entry": 1}, id="before-deleted"),
         pytest.param("delete", {"entry": 3}, id="after-deleted"),
-        pytest.param("add", period(date(2026, 1, 1), 94, 122), id="added-before"),
-        pytest.param("add", period(date(2026, 4, 1), 96, 126), id="added-after"),
+        pytest.param("add", period(date(2026, 1, 1), 42, 54), id="added-before"),
+        pytest.param("add", period(date(2026, 4, 1), 46, 60), id="added-after"),
     ],
 )
 def test_a_delete_is_refused_when_a_neighbour_changed_since_its_confirmation(
     monkeypatch: pytest.MonkeyPatch, operation: str, values: dict[str, Any]
 ) -> None:
-    site = make_capacity_site(monkeypatch, [FIRST, SECOND, THIRD])
+    site = make_capacity_site(monkeypatch, [ONE, TWO, THREE])
     changed = post_capacity(other_writer(site), site, operation, **values)
     assert changed.status_code == 200, changed.content
     assert_refused_for(site.save("delete", entry=2), changed)
@@ -292,31 +293,31 @@ def test_a_delete_is_refused_when_a_neighbour_changed_since_its_confirmation(
 
 
 @pytest.mark.parametrize(
-    "corrected", [FIRST | {"entry": 1}, MERGING | {"entry": 3}], ids=["before", "after"]
+    "corrected", [ONE | {"entry": 1}, MERGING | {"entry": 3}], ids=["before", "after"]
 )
 def test_a_delete_that_merges_is_refused_when_a_merged_neighbour_changed(
     monkeypatch: pytest.MonkeyPatch, corrected: dict[str, Any]
 ) -> None:
-    site = make_capacity_site(monkeypatch, [FIRST, SECOND, MERGING])
-    changed = site.save("correct", **(corrected | {"dc_capacity_mw": 122}))
+    site = make_capacity_site(monkeypatch, [ONE, TWO, MERGING])
+    changed = site.save("correct", **(corrected | {"dc_capacity_mw": 53}))
     assert changed.status_code == 200, changed.content
     assert_refused_for(site.save("delete", entry=2), changed)
 
 
 @pytest.mark.parametrize(
     ("third", "kept"),
-    [(MERGING, []), (THIRD, [THIRD | {"entry": 3, "state": "current"}])],
+    [(MERGING, []), (THREE, [THREE | {"entry": 3, "state": "current"}])],
     ids=["merged", "separate"],
 )
 def test_a_delete_holds_while_only_rows_beyond_its_neighbours_changed(
     monkeypatch: pytest.MonkeyPatch, third: dict[str, Any], kept: list[dict[str, Any]]
 ) -> None:
-    site = make_capacity_site(monkeypatch, [FIRST, SECOND, third, FUTURE])
-    planned = FUTURE | {"dc_capacity_mw": 141}
+    site = make_capacity_site(monkeypatch, [ONE, TWO, third, LATER])
+    planned = LATER | {"dc_capacity_mw": 67}
     assert site.save("correct", entry=4, **planned).status_code == 200
     response = site.save("delete", entry=2)
     assert response.status_code == 200, response.content
-    first = FIRST | {"entry": 1, "state": "past" if kept else "current"}
+    first = ONE | {"entry": 1, "state": "past" if kept else "current"}
     assert response.json()["capacity"] == {
         "revision": 3,
         "rows": [planned | {"entry": 4, "state": "planned"}, *kept, first],
@@ -324,7 +325,7 @@ def test_a_delete_holds_while_only_rows_beyond_its_neighbours_changed(
 
 
 def test_a_repeated_delete_after_a_merge_changes_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
-    site = make_capacity_site(monkeypatch, [FIRST, SECOND, MERGING])
+    site = make_capacity_site(monkeypatch, [ONE, TWO, MERGING])
     first = site.save("delete", entry=2)
     assert first.status_code == 200, first.content
     repeated = site.save("delete", entry=2)
@@ -333,10 +334,15 @@ def test_a_repeated_delete_after_a_merge_changes_nothing(monkeypatch: pytest.Mon
     assert PlantEvent.objects.filter(plant=site.plant, action="capacity_changed").count() == 1
 
 
+CORRECTED_PANELS = 64
+
+
 def correct_end_site(monkeypatch: pytest.MonkeyPatch, entry: int) -> tuple[CapacitySite, Any]:
-    rows = [FIRST, SECOND, THIRD]
+    rows = [ONE, TWO, THREE]
     site = make_capacity_site(monkeypatch, rows)
-    changed = site.save("correct", entry=entry, **(rows[entry - 1] | {"dc_capacity_mw": 127}))
+    changed = site.save(
+        "correct", entry=entry, **(rows[entry - 1] | {"dc_capacity_mw": CORRECTED_PANELS})
+    )
     assert changed.status_code == 200, changed.content
     return site, changed
 
@@ -344,8 +350,8 @@ def correct_end_site(monkeypatch: pytest.MonkeyPatch, entry: int) -> tuple[Capac
 @pytest.mark.parametrize(
     ("deleted", "corrected", "kept"),
     [
-        (1, 3, [THIRD | {"entry": 3, "state": "current"}, SECOND | {"entry": 2, "state": "past"}]),
-        (3, 1, [SECOND | {"entry": 2, "state": "current"}, FIRST | {"entry": 1, "state": "past"}]),
+        (1, 3, [THREE | {"entry": 3, "state": "current"}, TWO | {"entry": 2, "state": "past"}]),
+        (3, 1, [TWO | {"entry": 2, "state": "current"}, ONE | {"entry": 1, "state": "past"}]),
     ],
     ids=["first-row", "last-row"],
 )
@@ -356,7 +362,8 @@ def test_deleting_an_end_row_holds_while_the_far_row_changed(
     response = site.save("delete", entry=deleted)
     assert response.status_code == 200, response.content
     assert response.json()["capacity"]["rows"] == [
-        row | {"dc_capacity_mw": 127} if row["entry"] == corrected else row for row in kept
+        row | {"dc_capacity_mw": CORRECTED_PANELS} if row["entry"] == corrected else row
+        for row in kept
     ]
 
 
@@ -371,8 +378,8 @@ def test_deleting_an_end_row_is_refused_when_its_one_neighbour_changed(
 def test_a_delete_of_the_last_row_is_refused_after_a_row_was_added_behind_it(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    site = make_capacity_site(monkeypatch, [FIRST, SECOND, THIRD])
-    changed = site.save("add", **period(PLANNED, 100, 130.48))
+    site = make_capacity_site(monkeypatch, [ONE, TWO, THREE])
+    changed = site.save("add", **period(PLANNED, 45, 58))
     assert changed.status_code == 200, changed.content
     assert_refused_for(site.save("delete", entry=3), changed)
 
@@ -381,14 +388,14 @@ def test_a_delete_of_the_last_row_is_refused_after_a_row_was_added_behind_it(
 def test_a_delete_and_a_neighbour_correction_racing_never_store_an_unconfirmed_list(
     monkeypatch: pytest.MonkeyPatch, delete_first: bool
 ) -> None:
-    site = make_capacity_site(monkeypatch, [FIRST, SECOND, MERGING])
+    site = make_capacity_site(monkeypatch, [ONE, TWO, MERGING])
     other = other_writer(site)
 
     def delete() -> Any:
         return site.save("delete", entry=2)
 
     def correct() -> Any:
-        return post_capacity(other, site, "correct", entry=3, **(MERGING | {"dc_capacity_mw": 122}))
+        return post_capacity(other, site, "correct", entry=3, **(MERGING | {"dc_capacity_mw": 53}))
 
     first, second = behind_open_transaction(
         *((delete, correct) if delete_first else (correct, delete))
@@ -404,30 +411,59 @@ def test_a_delete_and_a_neighbour_correction_racing_never_store_an_unconfirmed_l
 def test_a_correction_moved_past_a_neighbour_keeps_that_neighbours_own_change(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    site = make_capacity_site(monkeypatch, [FIRST, SECOND, THIRD])
-    neighbour = THIRD | {"dc_capacity_mw": 126}
+    site = make_capacity_site(monkeypatch, [ONE, TWO, THREE])
+    neighbour = THREE | {"dc_capacity_mw": 63}
     assert site.save("correct", entry=3, **neighbour).status_code == 200
-    moved = period(date(2026, 7, 1), 100, 130.48)
+    moved = period(date(2026, 7, 1), 45, 58)
     response = site.save("correct", entry=2, **moved)
     assert response.status_code == 200, response.content
     assert response.json()["capacity"]["rows"] == [
         moved | {"entry": 2, "state": "current"},
         neighbour | {"entry": 3, "state": "past"},
-        FIRST | {"entry": 1, "state": "past"},
+        ONE | {"entry": 1, "state": "past"},
     ]
+
+
+JANUARY = period(date(2026, 1, 10), 10, 10)
+MARCH = period(date(2026, 3, 20), 20, 20)
+JUNE = period(date(2026, 6, 30), 30, 30)
+JULY = date(2026, 7, 30).isoformat()
+
+
+def test_a_correction_moved_away_from_rows_changed_to_equal_values_conflicts(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    site = make_capacity_site(monkeypatch, [JANUARY, MARCH, JUNE])
+    changed = post_capacity(
+        other_writer(site), site, "correct", entry=3, **(JANUARY | {"first_day": JUNE["first_day"]})
+    )
+    assert changed.status_code == 200, changed.content
+    assert_refused_for(site.save("correct", entry=2, **(MARCH | {"first_day": JULY})), changed)
+    assert PlantEvent.objects.filter(plant=site.plant, action="capacity_changed").count() == 1
+
+
+def test_a_correction_moved_away_from_rows_shown_with_equal_values_stays_a_field_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    site = make_capacity_site(monkeypatch, [JANUARY, MARCH, JANUARY | {"first_day": "2026-06-30"}])
+    response = site.save("correct", entry=2, **(MARCH | {"first_day": JULY}))
+    assert response.status_code == 400, response.content
+    assert response.json()["fields"] == {
+        "export_limit_mw": "The values are the same as the period before. Change a value."
+    }
 
 
 def test_an_add_beside_a_neighbour_changed_to_its_values_is_refused_not_merged(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    site = make_capacity_site(monkeypatch, [FIRST, SECOND, THIRD])
+    site = make_capacity_site(monkeypatch, [ONE, TWO, THREE])
     assert (
         site.save(
-            "correct", entry=2, **(SECOND | {"export_limit_mw": 96, "dc_capacity_mw": 126})
+            "correct", entry=2, **(TWO | {"export_limit_mw": 46, "dc_capacity_mw": 60})
         ).status_code
         == 200
     )
-    response = site.save("add", **period(date(2026, 4, 1), 96, 126))
+    response = site.save("add", **period(date(2026, 4, 1), 46, 60))
     assert response.status_code == 400, response.content
     assert response.json()["fields"] == {
         "export_limit_mw": "The values are the same as the period before. Change a value."
