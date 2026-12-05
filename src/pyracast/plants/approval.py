@@ -130,10 +130,8 @@ def fingerprint_of(rows: Declarations) -> str:
             plant.name,
             [
                 {field: without_negative_zero(value) for field, value in details(row).items()}
-                for row in capacity[1]
-            ]
-            if (capacity := plant_capacity(plant)) is not None
-            else [],
+                for row in plant_capacity(plant)[1]
+            ],
             *(
                 without_negative_zero(getattr(record, field, None))
                 for field in sorted(DECLARED_FIELDS)

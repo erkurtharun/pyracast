@@ -421,7 +421,9 @@ NUMERIC_FIELDS = (
 
 
 def _declared_hash(**values: Any) -> str:
-    return fingerprint_of([(Plant(pk=1, name="P"), PlantSubmission(**values))])
+    plant = Plant(pk=1, name="P")
+    vars(plant)["capacity_version"] = {"revision": 1, "rows": []}
+    return fingerprint_of([(plant, PlantSubmission(**values))])
 
 
 @pytest.mark.parametrize(
