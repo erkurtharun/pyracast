@@ -1,3 +1,4 @@
+import json
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from threading import Barrier
@@ -7,7 +8,8 @@ from django.db import IntegrityError, connection, connections, transaction
 from django.test import Client
 from django.utils import timezone
 
-from pyracast.accounts.models import Tenant
+from pyracast.accounts import support
+from pyracast.accounts.models import SupportClosing, SupportScreen, Tenant
 from tests.support.api import verified_admin
 from tests.support.domain import make_system
 from tests.support.support_visits import (
@@ -37,6 +39,77 @@ def test_a_visit_can_only_be_updated_to_close_it_once() -> None:
     for changes in ({"closing": "replaced"}, {"reason": "Rewritten"}, {"closed_at": None}):
         with pytest.raises(IntegrityError), transaction.atomic():
             rows.update(**changes)
+
+
+def test_a_late_leave_keeps_the_replacement_closing_and_its_audit_line(
+    pyracast_logs: pytest.LogCaptureFixture,
+) -> None:
+    tenant = Tenant.objects.create(name="First workspace")
+    client, stale_visit = operator_in_visit(tenant)
+    other = Tenant.objects.create(name="Second workspace")
+    assert client.post(open_path(other), {"reason": "Second"}).status_code == 303
+    first_closing = visits().objects.get(pk=stale_visit.pk)
+    assert first_closing.closed_at is not None
+    assert first_closing.closing == SupportClosing.REPLACED
+    assert stale_visit.closed_at is None
+
+    support.close(stale_visit, SupportClosing.LEFT)
+
+    persisted = visits().objects.get(pk=stale_visit.pk)
+    assert (persisted.closed_at, persisted.closing) == (
+        first_closing.closed_at,
+        first_closing.closing,
+    )
+    lines = [
+        json.loads(record.message)
+        for record in pyracast_logs.records
+        if '"support_closed"' in record.message
+    ]
+    assert [(line["target_id"], line["reason"]) for line in lines] == [
+        (stale_visit.pk, SupportClosing.REPLACED)
+    ]
+
+
+def test_the_console_filters_visits_and_shows_their_end_and_reads(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system = make_system()
+    client, visit = operator_in_visit(system.tenant)
+    for screen, site_id in (
+        (SupportScreen.PORTFOLIO, None),
+        (SupportScreen.FORECAST, system.region.pk),
+    ):
+        reads().objects.create(
+            visit=visit, screen=screen, site_id=site_id, read_at=visit.started_at
+        )
+    path = "/admin/accounts/supportvisit/"
+    active = client.get(path)
+    assert active.status_code == 200
+    assert list(active.context["cl"].result_list) == [visit]
+    assert b">Open<" in active.content
+
+    other = Tenant.objects.create(name="Second workspace")
+    assert client.post(open_path(other), {"reason": "Second"}).status_code == 303
+    current = visits().objects.get(tenant_id=other.pk)
+    monkeypatch.setattr(timezone, "now", lambda: current.ends_at)
+    listing = client.get(path)
+    assert listing.status_code == 200
+    assert set(listing.context["cl"].result_list) == {visit, current}
+    assert " · Replaced".encode() in listing.content
+    assert " · Expired".encode() in listing.content
+
+    filtered = client.get(path, {"tenant_id": visit.tenant_id})
+    assert filtered.status_code == 200
+    assert list(filtered.context["cl"].result_list) == [visit]
+    for value in ("abc", "9223372036854775808"):
+        rejected = client.get(path, {"tenant_id": value})
+        assert rejected.status_code == 200
+        assert list(rejected.context["cl"].result_list) == []
+
+    detail = client.get(f"{path}{visit.pk}/change/")
+    assert detail.status_code == 200
+    assert "Plants and settings · ".encode() in detail.content
+    assert f"Forecast · {system.region.pk} · ".encode() in detail.content
 
 
 @pytest.mark.parametrize(("age", "removable"), [(364, False), (366, True)])

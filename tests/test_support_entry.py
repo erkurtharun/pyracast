@@ -242,17 +242,29 @@ def test_entry_with_stale_console_proof_hides_workspace_details(reason: str, unk
     assert not visits().objects.exists()
 
 
-def test_entry_rechecks_platform_authority_when_it_locks_the_account(
+@pytest.mark.parametrize(
+    ("change", "status"), [("demotion", 403), ("factor removal", 403), ("workspace deletion", 404)]
+)
+def test_entry_rechecks_authority_and_workspace_when_it_locks_the_account(
+    change: str,
+    status: int,
     monkeypatch: pytest.MonkeyPatch,
+    pyracast_logs: pytest.LogCaptureFixture,
 ) -> None:
-    tenant = make_system().tenant
+    tenant = Tenant.objects.create(name="Customer workspace")
     client, operator = verified_admin()
     open_visit = support.open_visit
 
-    def demote(request: HttpRequest, tenant_id: int, reason: str) -> object:
-        User.objects.filter(pk=operator.pk).update(is_superuser=False)
+    def change_before_entry(request: HttpRequest, tenant_id: int, reason: str) -> object:
+        if change == "demotion":
+            User.objects.filter(pk=operator.pk).update(is_superuser=False)
+        elif change == "factor removal":
+            Authenticator.objects.filter(user=operator).delete()
+        else:
+            Tenant.objects.get(pk=tenant_id).delete()
         return open_visit(request, tenant_id, reason)
 
-    monkeypatch.setattr(support, "open_visit", demote)
-    assert client.post(open_path(tenant), {"reason": "Ticket 12"}).status_code == 403
+    monkeypatch.setattr(support, "open_visit", change_before_entry)
+    assert client.post(open_path(tenant), {"reason": "Ticket 12"}).status_code == status
     assert not visits().objects.exists()
+    assert not any('"support_entered"' in record.message for record in pyracast_logs.records)

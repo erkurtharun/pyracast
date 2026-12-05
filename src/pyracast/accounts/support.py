@@ -35,9 +35,13 @@ class VisitRequest(HttpRequest):
     support_read: ReadTarget
 
 
+def _tag_digest(tag: str) -> str:
+    return sha256(tag.encode()).hexdigest()
+
+
 def session_digest(request: HttpRequest) -> str | None:
     tag = request.session.get(session_tag.TAG)
-    return sha256(tag.encode()).hexdigest() if isinstance(tag, str) else None
+    return _tag_digest(tag) if isinstance(tag, str) else None
 
 
 def session_visit(request: HttpRequest) -> SupportVisit | None:
@@ -112,7 +116,7 @@ def open_visit(request: HttpRequest, tenant_id: int, reason: str) -> SupportVisi
     if authorization.active_membership(actor.pk, tenant_id) is not None:
         return None
     tag = cast(str, session_tag.session_tag(request))
-    digest = sha256(tag.encode()).hexdigest()
+    digest = _tag_digest(tag)
     previous = SupportVisit.objects.filter(user=actor, closed_at__isnull=True).first()
     now = timezone.now()
     if previous is not None:

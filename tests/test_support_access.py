@@ -1,4 +1,6 @@
 import json
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import timedelta
 from typing import TYPE_CHECKING, Any
 
@@ -6,16 +8,19 @@ import pytest
 from allauth.account.models import EmailAddress
 from allauth.mfa.models import Authenticator
 from django.contrib.auth.models import User
+from django.http import HttpRequest
 from django.test import Client
 from django.utils import timezone
 
+from pyracast.accounts import support
 from pyracast.accounts.invitations import (
     accept_workspace_invitation,
     invitation_digest,
     invite_workspace_member,
 )
-from pyracast.accounts.models import Tenant, WorkspaceRole
+from pyracast.accounts.models import Membership, SupportClosing, Tenant, WorkspaceRole
 from pyracast.accounts.session_tag import TAG
+from pyracast.db import read_snapshot
 from pyracast.plants.operations import create_plant
 from pyracast.plants.parameters import PlantParameters
 from tests.support.api import verified_admin
@@ -25,6 +30,7 @@ from tests.support.support_visits import (
     open_path,
     operator_in_visit,
     operator_session,
+    reads,
     support_headers,
 )
 
@@ -119,6 +125,99 @@ def test_support_reads_require_both_headers_and_the_session_and_workspace_of_ent
     assert visit.closed_at is None
     for url in (sites, forecast, child + "performance/"):
         assert outcome(client.get(url, headers=headers)) == (200, None)
+    assert outcome(client.get(base + "members/", headers=headers)) == (403, "permission_denied")
+    assert outcome(client.get(sites, headers=headers)) == (200, None)
+    assert reads().objects.filter(visit=visit, screen="portfolio").count() == 1
+
+
+@pytest.mark.parametrize(
+    ("boundary", "code"), [("membership", "membership_required"), ("visit", "support_ended")]
+)
+def test_forecast_checks_access_again_inside_its_snapshot(
+    boundary: str,
+    code: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system = make_system()
+    plant = create_plant(
+        system.member,
+        system.tenant.pk,
+        system.region.pk,
+        PlantParameters(name="Plant", dc_capacity_mw=10),
+    )
+    url = (
+        f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}/plants/{plant.pk}/"
+        f"forecast/?date={timezone.localdate()}"
+    )
+    client, visit = operator_in_visit(system.tenant)
+    if boundary == "membership":
+        client = Client()
+        client.force_login(system.member)
+        assert client.get(url).status_code == 200
+    headers = support_headers(client, visit) if boundary == "visit" else {}
+
+    @contextmanager
+    def changed_snapshot() -> Iterator[None]:
+        if boundary == "membership":
+            Membership.objects.filter(user=system.member, tenant=system.tenant).delete()
+        else:
+            support.close(visit, SupportClosing.LEFT)
+        with read_snapshot():
+            yield
+
+    monkeypatch.setattr("pyracast.plants.history.read_snapshot", changed_snapshot)
+    assert outcome(client.get(url, headers=headers)) == (403, code)
+    assert not reads().objects.exists()
+
+
+@pytest.mark.parametrize(
+    ("change", "status", "code", "closing"),
+    [
+        ("closed", 403, "support_ended", SupportClosing.LEFT),
+        ("expired", 403, "support_ended", SupportClosing.EXPIRED),
+        ("joined", 403, "support_ended", SupportClosing.JOINED),
+        ("revoked", 403, "support_ended", SupportClosing.REVOKED),
+        ("recording failed", 500, "server_error", ""),
+    ],
+)
+def test_portfolio_withholds_data_that_can_no_longer_be_recorded(
+    change: str,
+    status: int,
+    code: str,
+    closing: str,
+    monkeypatch: pytest.MonkeyPatch,
+    pyracast_logs: pytest.LogCaptureFixture,
+) -> None:
+    tenant = Tenant.objects.create(name="Customer workspace")
+    client, visit = operator_in_visit(tenant)
+    record_read = support.record_read
+
+    def change_before_recording(request: HttpRequest) -> bool:
+        match change:
+            case "closed":
+                support.close(visit, SupportClosing.LEFT)
+            case "expired":
+                monkeypatch.setattr(timezone, "now", lambda: visit.ends_at)
+            case "joined":
+                Membership.objects.create(user=visit.user, tenant=tenant, role=WorkspaceRole.VIEWER)
+            case "revoked":
+                Authenticator.objects.filter(user=visit.user).delete()
+            case "recording failed":
+                raise RuntimeError("Recording unavailable")
+        return record_read(request)
+
+    monkeypatch.setattr(support, "record_read", change_before_recording)
+    response = client.get(
+        f"/api/tenants/{tenant.pk}/sites/", headers=support_headers(client, visit)
+    )
+    assert outcome(response) == (status, code)
+    assert b'"results"' not in response.content
+    assert not reads().objects.exists()
+    if closing:
+        assert_closed(visit, closing, pyracast_logs)
+    else:
+        visit.refresh_from_db()
+        assert visit.closed_at is None
 
 
 @pytest.mark.parametrize("trigger", ["deadline", "staff", "authenticator"])
@@ -239,3 +338,25 @@ def test_sign_out_and_a_late_exit_record_the_end_once(
     )
     if late:
         assert visit.closed_at == visit.ends_at
+
+
+@pytest.mark.parametrize("signed_in", [False, True], ids=["anonymous", "without-session-tag"])
+def test_sign_out_without_a_bound_session_leaves_the_visit_open(
+    signed_in: bool,
+    pyracast_logs: pytest.LogCaptureFixture,
+) -> None:
+    tenant = Tenant.objects.create(name="Customer workspace")
+    operator_client, visit = operator_in_visit(tenant)
+    client = operator_client if signed_in else Client()
+    if signed_in:
+        session = client.session
+        del session[TAG]
+        session.save()
+
+    response = client.post("/admin/logout/")
+
+    assert (response.status_code, response["Location"]) == (302, "/app/")
+    assert client.get("/api/session/").json()["user"] is None
+    visit.refresh_from_db()
+    assert visit.closed_at is None
+    assert not any('"support_closed"' in record.message for record in pyracast_logs.records)
