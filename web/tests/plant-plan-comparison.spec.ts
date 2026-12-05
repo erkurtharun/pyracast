@@ -738,6 +738,7 @@ for (const language of ["en", "tr"] as const) {
             tr ? "(%99 daha az hata)." : "(99% less error).",
         );
         await expect(verdict).not.toContainText(tr ? "%100" : "100%");
+        expect(await accessibilityViolations(page)).toEqual([]);
     });
 
     test(`a range with very large errors shows the error share in ${language}`, async ({
@@ -761,6 +762,7 @@ for (const language of ["en", "tr"] as const) {
             tr ? "(%100 daha az hata)" : "(100% less error)",
         );
         await expect(verdict).not.toContainText("NaN");
+        expect(await accessibilityViolations(page)).toEqual([]);
     });
 }
 
