@@ -4,6 +4,7 @@ import {
     mockHourlyComparison,
     plantPath,
 } from "./support/forecast-series";
+import { setFont } from "./support/font";
 import { expect, test } from "./support/test";
 import type { Locator } from "@playwright/test";
 
@@ -126,11 +127,7 @@ for (const language of ["en", "tr"] as const) {
         for (const width of [320, 390]) {
             await page.setViewportSize({ width, height: 740 });
             for (const font of [null, "Arial, Liberation Sans, sans-serif"]) {
-                const style =
-                    font &&
-                    (await page.addStyleTag({
-                        content: `* { font-family: ${font} !important; }`,
-                    }));
+                await setFont(page, font);
                 expect(
                     await page.evaluate(
                         () => document.documentElement.scrollWidth,
@@ -213,10 +210,6 @@ for (const language of ["en", "tr"] as const) {
                     history,
                 );
                 expect(requests).toHaveLength(count);
-                if (style)
-                    await style.evaluate((element) =>
-                        element.parentNode?.removeChild(element),
-                    );
             }
         }
         await page.setViewportSize({ width: 1280, height: 844 });
@@ -389,10 +382,7 @@ for (const language of ["en", "tr"] as const) {
             ),
         ).toBeVisible();
         for (const font of ["", "Arial, Liberation Sans, sans-serif"]) {
-            if (font)
-                await page.addStyleTag({
-                    content: `* { font-family: ${font} !important; }`,
-                });
+            await setFont(page, font || null);
             expect(
                 await page.evaluate(() => document.documentElement.scrollWidth),
             ).toBe(320);

@@ -1,3 +1,4 @@
+import { setFont } from "./support/font";
 import { expect, test } from "./support/test";
 import type { Locator, Page } from "@playwright/test";
 import { readFile } from "node:fs/promises";
@@ -141,11 +142,7 @@ for (const language of ["en", "tr"] as const) {
             for (const width of [320, 390, 1280]) {
                 await page.setViewportSize({ width, height: 844 });
                 for (const font of ["", "Arial, Liberation Sans, sans-serif"]) {
-                    const style =
-                        font &&
-                        (await page.addStyleTag({
-                            content: `* {font-family: ${font} !important}`,
-                        }));
+                    await setFont(page, font || null);
                     expect(
                         await page.evaluate(
                             () => document.documentElement.scrollWidth,
@@ -181,10 +178,6 @@ for (const language of ["en", "tr"] as const) {
                             }),
                         ),
                     ).toBe(true);
-                    if (style)
-                        await style.evaluate((element) =>
-                            element.parentNode?.removeChild(element),
-                        );
                 }
             }
         });
