@@ -48,7 +48,7 @@ from pyracast.trash import RETENTION, _BudgetSpentError, _delete, purge_expired,
 from tests.support.api import verified_admin
 from tests.support.errors import raises_code
 from tests.support.invariants import stored_again
-from tests.support.method_issues import capacity_of, enrol_capacity
+from tests.support.method_issues import capacity_of, enrol_capacity, rows_at
 from tests.support.plant_capacity import (
     EARLIEST,
     FIRST,
@@ -129,7 +129,13 @@ def test_outage_scenarios_scale_panels_and_recognize_technical_changes(
     assert configuration is not None
     snapshot = snapshot_for(site.system, target, power_kw=1, collected_at=MORNING)
     normal = forecast_payload(
-        configuration, snapshot, None, target, 60, model_version=MODEL_VERSION
+        configuration,
+        snapshot,
+        None,
+        target,
+        60,
+        model_version=MODEL_VERSION,
+        rows=rows_at(site.plant.pk, snapshot.collected_at),
     )
     outlook = {
         "plant_id": site.plant.pk,
@@ -462,7 +468,11 @@ def test_background_intervals_scale_by_the_panels_in_force_on_each_day(
         for start in days
     )
     power = power_intervals(
-        snapshot, configuration, model_version=MODEL_VERSION, source_intervals=intervals
+        snapshot,
+        configuration,
+        model_version=MODEL_VERSION,
+        rows=rows_at(site.plant.pk, snapshot.collected_at),
+        source_intervals=intervals,
     )
     assert [interval.power_mw for interval in power] == [121.08, 130.48, 130.48]
 
@@ -586,6 +596,7 @@ def test_the_archive_skips_a_day_before_the_list_and_prepares_the_covered_day(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     site = make_capacity_site(monkeypatch, [period(TODAY, 100, 130)])
+    assert site.plant.current_configuration_id is not None
     PlantConfiguration.objects.filter(pk=site.plant.current_configuration_id).update(
         timezone="Pacific/Pago_Pago", latitude=-14.3, longitude=-170.7
     )

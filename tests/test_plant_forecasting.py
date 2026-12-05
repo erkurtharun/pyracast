@@ -24,7 +24,7 @@ from pyracast.plants.operations import revise_plant
 from pyracast.plants.parameters import PlantParameters
 from tests.support.domain import NOW
 from tests.support.invariants import stored_again
-from tests.support.method_issues import capacity_of
+from tests.support.method_issues import capacity_of, rows_at
 from tests.support.plant_operations import make_plant, publish_snapshot, ready_run, snapshot_for
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -192,7 +192,12 @@ def test_corrupt_source_power_is_rejected(monkeypatch: pytest.MonkeyPatch, value
         pk=plant.current_configuration_id
     )
     with pytest.raises(DamagedStoredDataError) as damage:
-        power_intervals(source, configuration, model_version=MODEL_VERSION)
+        power_intervals(
+            source,
+            configuration,
+            model_version=MODEL_VERSION,
+            rows=rows_at(plant.pk, source.collected_at),
+        )
     assert (damage.value.kind, damage.value.fault) == ("forecast_snapshot", "ValueError")
 
 
@@ -205,13 +210,14 @@ def test_corrupt_source_metadata_and_changed_timezone(monkeypatch: pytest.Monkey
     )
     binding = configuration.binding
     assert binding is not None
+    rows = rows_at(plant.pk, source.collected_at)
     binding.capacity_kw = float("inf")
     with pytest.raises(ValueError, match="Invalid reference capacity"):
-        power_intervals(source, configuration, model_version=MODEL_VERSION)
+        power_intervals(source, configuration, model_version=MODEL_VERSION, rows=rows)
     binding.capacity_kw = 1
     source.normalized_intervals[0]["start"] = 1
     with pytest.raises(DamagedStoredDataError) as damage:
-        power_intervals(source, configuration, model_version=MODEL_VERSION)
+        power_intervals(source, configuration, model_version=MODEL_VERSION, rows=rows)
     assert (damage.value.kind, damage.value.fault) == ("forecast_snapshot", "ValueError")
     system.region.timezone = "UTC"
     system.region.save()
@@ -274,7 +280,13 @@ def test_pure_projection_claims_archive_selection_only_after_publication(
     assert configuration is not None
     source = snapshot_for(system, DAY)
     projected = forecasting.forecast_payload(
-        configuration, source, None, DAY, 60, model_version=MODEL_VERSION
+        configuration,
+        source,
+        None,
+        DAY,
+        60,
+        model_version=MODEL_VERSION,
+        rows=rows_at(plant.pk, source.collected_at),
     )
     provenance = cast(dict[str, Any], projected["provenance"])
     assert provenance["selection_policy"] == "single-snapshot-forecast-projection-v1"

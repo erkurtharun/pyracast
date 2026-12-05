@@ -25,7 +25,7 @@ from pyracast.regions.models import Region
 from tests.support.concurrency import row_locked_elsewhere, short_lock_timeout
 from tests.support.domain import NOW, System
 from tests.support.incident_calibration import incident
-from tests.support.method_issues import capacity_of
+from tests.support.method_issues import capacity_of, rows_at
 from tests.support.plant_operations import make_plant, publish_snapshot, ready_run, snapshot_for
 from tests.support.trash_operations import sibling_plant
 
@@ -277,6 +277,7 @@ def test_an_outage_scenario_retains_the_calibration_of_its_forecast(
         target,
         60,
         model_version=transfer_model(ready.configuration, ready),
+        rows=rows_at(plant.pk, snapshot.collected_at),
     )
     outlook = {
         "plant_id": plant.pk,
@@ -316,6 +317,7 @@ def test_scenario_of_a_calibrated_outlook_keeps_its_factor_and_flags_changed_evi
         target,
         60,
         model_version=transfer_model(ready.configuration, ready),
+        rows=rows_at(plant.pk, snapshot.collected_at),
     )
     outlook = {
         "plant_id": plant.pk,

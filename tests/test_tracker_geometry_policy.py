@@ -18,6 +18,7 @@ from pyracast.plants.training import run_calibration
 from pyracast.plants.transfer import reference_power_mw, transfer_model
 from tests.support.domain import NOW, System
 from tests.support.incident_calibration import incident
+from tests.support.method_issues import rows_at
 from tests.support.plant_operations import (
     make_plant,
     publish_snapshot,
@@ -73,6 +74,7 @@ def _new_payload(
         day,
         resolution,
         model_version=transfer_model(configuration, calibration),
+        rows=rows_at(configuration.plant_id, snapshot.collected_at),
     )
 
 
