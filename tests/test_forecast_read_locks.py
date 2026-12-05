@@ -77,7 +77,8 @@ def _incident(system: System, plant: Plant) -> None:
         notes="",
         starts_at=start + timedelta(hours=9),
         ends_at=None,
-        available_dc_mw=65,
+        # 40 of 92 MWp scales the 120 MW issue below its 76 MW export cap.
+        available_dc_mw=40,
         available_inverter_mw=None,
         available_export_mw=None,
     )
