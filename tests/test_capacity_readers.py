@@ -35,6 +35,7 @@ from pyracast.plants.models import (
     PlantCapacity,
     PlantConfiguration,
     PlantEvent,
+    PlantMethodFacts,
 )
 from pyracast.plants.numerics import MODEL_VERSION, PowerInterval
 from pyracast.plants.operations import request_calibration, revise_plant
@@ -709,6 +710,8 @@ def test_stored_outage_evidence_needs_a_positive_declared_panel_capacity(
 
 def test_rules_for_a_missing_capacity_pin() -> None:
     tracking = PlantConfiguration(mounting_type=MountingType.TRACKING, timezone="UTC")
-    assert refusal(tracking, None) == MethodIssueStatus.FACTS_INCOMPLETE
+    assert (
+        refusal(tracking, None, PlantMethodFacts(), Region()) == MethodIssueStatus.FACTS_INCOMPLETE
+    )
     with pytest.raises(ValueError, match="requires a capacity revision"):
         calibration_capacity(CalibrationRun(), tracking)

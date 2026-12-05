@@ -173,7 +173,7 @@ def plant_without_declaration(system: System, region: Region, name: str) -> Plan
         system.member,
         system.tenant.pk,
         region.pk,
-        PlantParameters(name=name),
+        PlantParameters(production_start=plant_today(), mounting_type="fixed", name=name),
         Values(40, 52),
     )
     PlantSubmission.objects.filter(plant=plant).delete()
