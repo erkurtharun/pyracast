@@ -14,12 +14,12 @@ from pyracast.forecasts.timing import update_start
 from pyracast.forecasts.validation import validate_binding
 from pyracast.notifications.models import NotificationDelivery, ReminderSchedule
 from pyracast.plants.approval import approve_region
-from pyracast.plants.models import Plant, PlantConfiguration
+from pyracast.plants.models import Plant, PlantConfiguration, PlantMethodFacts
 from pyracast.regions.models import Region, RegionStatus
 from pyracast.regions.operations import configure_binding, correct_location
 from tests.support.admin_setup import admin_system
 from tests.support.domain import NOW, FakeAdapter, make_system
-from tests.support.migrations import forward, leaf_nodes, migrate, row_values
+from tests.support.migrations import forward, leaf_nodes, migrate, row_values, table_columns
 
 pytestmark = [pytest.mark.django_db(transaction=True), pytest.mark.usefixtures("leaf")]
 
@@ -182,12 +182,18 @@ def test_upgrade_keeps_the_live_approval_slot_and_each_historical_location(
             "region_revision": revision,
         }
     # The configured plant needs facts (plants 0017) and has been at two points.
+    tables = ("plants_plantsubmission", "plants_plantconfiguration", "plants_plantmethodfacts")
+    columns = {table: table_columns(table) for table in tables}
+    recorded = PlantMethodFacts.objects.filter(plant_id=legacy.pk)
+    stored = row_values(recorded)
     with pytest.raises(
         RuntimeError,
         match=f"Plant {legacy.pk}: forecast details of a plant that has been at more than one "
         "location",
     ):
         forward()
+    assert {table: table_columns(table) for table in tables} == columns
+    assert row_values(recorded) == stored
 
 
 @pytest.mark.parametrize("trashed", [False, True], ids=["suspended", "trashed"])

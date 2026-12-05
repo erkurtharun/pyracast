@@ -3,7 +3,6 @@ from datetime import date, datetime, timedelta
 
 import pytest
 from django.apps.registry import Apps
-from django.db import connection
 from django.db.models import Model
 from django.utils import timezone
 
@@ -22,6 +21,7 @@ from tests.support.migrations import (
     historical_rows,
     legacy_system,
     migrate_schema,
+    table_columns,
 )
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -100,8 +100,12 @@ def pending(apps: Apps, system: System, mounting: str = "fixed") -> int:
     return plant.pk
 
 
-def approved_move(
-    apps: Apps, system: System, point: tuple[float, float], reviewed_at: datetime
+def move(
+    apps: Apps,
+    system: System,
+    point: tuple[float, float],
+    reviewed_at: datetime,
+    zone: str = "Europe/Istanbul",
 ) -> None:
     historical_create(
         apps,
@@ -111,18 +115,15 @@ def approved_move(
         base_revision=system.region.revision,
         latitude=point[0],
         longitude=point[1],
-        timezone="Europe/Istanbul",
+        timezone=zone,
         status="approved",
         reviewed_by_id=system.admin.pk,
         reviewed_at=reviewed_at,
     )
-
-
-def move(apps: Apps, system: System, point: tuple[float, float], reviewed_at: datetime) -> None:
-    approved_move(apps, system, point, reviewed_at)
     system.region.latitude, system.region.longitude = point
+    system.region.timezone = zone
     system.region.revision += 1
-    system.region.save(update_fields=("latitude", "longitude", "revision"))
+    system.region.save(update_fields=("latitude", "longitude", "timezone", "revision"))
 
 
 def configured_at(
@@ -230,11 +231,25 @@ def test_declaration_upgrade_uses_the_latest_capacity_list_and_the_only_location
     ) == [(*point, 812, HISTORY), (*point, 813, HISTORY)]
 
 
-def table_columns(table: str) -> tuple[str, ...]:
-    with connection.cursor() as cursor:
-        return tuple(
-            item.name for item in connection.introspection.get_table_description(cursor, table)
-        )
+def test_declaration_upgrade_stamps_a_plant_whose_approved_time_zone_corrections_kept_its_point(
+    leaf: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    apps = migrate_schema(PREVIOUS)
+    system = legacy_system(apps)
+    plant = historical_create(apps, Plant, region_id=system.region.pk, name="Tracking")
+    capacity(apps, system, plant, FIRST)
+    point = system.region.latitude, system.region.longitude
+    start = timezone.now()
+    configured_at(apps, system, plant, 1, start, monkeypatch)
+    recorded_facts(apps, system, plant, 1, start + timedelta(hours=1))
+    move(apps, system, point, start + timedelta(hours=2), zone="UTC")
+    move(apps, system, point, start + timedelta(hours=3))
+    configured_at(apps, system, plant, 2, start + timedelta(hours=3), monkeypatch)
+
+    migrated = migrate_schema(TARGET)
+
+    facts = historical_rows(migrated, PlantMethodFacts).filter(plant_id=plant.pk)
+    assert list(facts.values_list("latitude", "longitude", "altitude_m")) == [(*point, 812)]
 
 
 @pytest.mark.parametrize(
@@ -309,6 +324,10 @@ def test_declaration_upgrade_refuses_locations_it_cannot_verify(leaf: None, rule
             (("configure", 0), ("facts", 1), ("move", 2), ("configure", 2)),
             id="move-after-the-facts-refused-on-purpose",
         ),
+        pytest.param(
+            (("configure", 0), ("facts", 1), ("move", 2), ("return", 3), ("configure", 3)),
+            id="move-away-and-back-with-every-configuration-at-one-point",
+        ),
     ],
 )
 def test_declaration_upgrade_refuses_forecast_details_of_a_plant_that_moved(
@@ -318,6 +337,7 @@ def test_declaration_upgrade_refuses_forecast_details_of_a_plant_that_moved(
     system = legacy_system(apps)
     plant = historical_create(apps, Plant, region_id=system.region.pk, name="Tracking")
     capacity(apps, system, plant, FIRST)
+    origin = system.region.latitude, system.region.longitude
     start = timezone.now()
     revision = 0
     for step, hour in steps:
@@ -325,8 +345,8 @@ def test_declaration_upgrade_refuses_forecast_details_of_a_plant_that_moved(
         if step == "configure":
             revision += 1
             configured_at(apps, system, plant, revision, at, monkeypatch)
-        elif step == "move":
-            move(apps, system, MOVED, at)
+        elif step in ("move", "return"):
+            move(apps, system, MOVED if step == "move" else origin, at)
         else:
             recorded_facts(apps, system, plant, 1, at)
     tables = ("plants_plantsubmission", "plants_plantconfiguration", "plants_plantmethodfacts")

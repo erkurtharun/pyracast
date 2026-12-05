@@ -223,6 +223,13 @@ def row_values(rows: QuerySet[Model], fields: Collection[str] | None = None) -> 
     return rows.values(*names).get()
 
 
+def table_columns(table: str) -> tuple[str, ...]:
+    with connection.cursor() as cursor:
+        return tuple(
+            item.name for item in connection.introspection.get_table_description(cursor, table)
+        )
+
+
 def forward() -> None:
     migrate(*leaf_nodes())
 
