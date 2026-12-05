@@ -6,6 +6,11 @@ export type ComparisonDayData = Performance["days"][number];
 export type Closer =
     { kind: "equal" } | { kind: "forecast" | "plan"; margin: number };
 
+export function closer(forecast: number, plan: number): Closer;
+export function closer(
+    forecast: number | null,
+    plan: number | null,
+): Closer | null;
 export function closer(
     forecast: number | null,
     plan: number | null,
@@ -19,8 +24,44 @@ export function closer(
     };
 }
 
-export function hundredths(value: number) {
+function hundredths(value: number) {
     return Math.round(value * 100);
+}
+
+export function hourlyErrorShare(
+    margin: number,
+    forecast: number,
+    plan: number,
+) {
+    return Math.round(
+        (hundredths(margin) * 100) / hundredths(Math.max(forecast, plan)),
+    );
+}
+
+export function rangeTotals(data: Performance) {
+    const plan = data.plan_comparison;
+    if (
+        !plan ||
+        plan.compared_hour_days < 2 ||
+        plan.forecast_hourly_mae_mwh == null ||
+        plan.plan_hourly_mae_mwh == null ||
+        plan.forecast_hourly_error_sum_mwh == null ||
+        plan.plan_hourly_error_sum_mwh == null
+    )
+        return null;
+    return {
+        forecast: {
+            average: plan.forecast_hourly_mae_mwh,
+            total: plan.forecast_hourly_error_sum_mwh,
+        },
+        plan: {
+            average: plan.plan_hourly_mae_mwh,
+            total: plan.plan_hourly_error_sum_mwh,
+        },
+        hours: plan.matched_hours,
+        days: plan.compared_hour_days,
+        requested: data.days.length,
+    };
 }
 
 function difference(value: number, actual: number) {

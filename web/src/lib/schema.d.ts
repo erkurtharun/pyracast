@@ -2356,6 +2356,10 @@ export interface components {
             plan_hourly_mae_mwh: number | null;
             /** Format: double */
             forecast_hourly_mae_mwh: number | null;
+            /** Format: double */
+            plan_hourly_error_sum_mwh: number | null;
+            /** Format: double */
+            forecast_hourly_error_sum_mwh: number | null;
             financial_scenario:
                 components["schemas"]["PlanFinancialScenarioOutput"] | null;
         };
