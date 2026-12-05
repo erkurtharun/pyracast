@@ -156,59 +156,9 @@ jobs:
           SONAR_ENABLED: ${{ vars.SONAR_ENABLED }}
         with:
           script: |
-            const fs = require('fs');
-            const repository = context.repo;
-            let proof;
-            try {
-              const { data: workflow } = await github.rest.actions.getWorkflow({
-                ...repository, workflow_id: 'ci.yml',
-              });
-              const pulls = await github.paginate(github.rest.repos.listPullRequestsAssociatedWithCommit, {
-                ...repository, commit_sha: context.sha, per_page: 100,
-              });
-              const merged = pulls.filter(pull => pull.merged_at && pull.merge_commit_sha === context.sha);
-              proof = {
-                sha: context.sha, repository: `${repository.owner}/${repository.repo}`,
-                workflow_id: workflow.id, sonar_enabled: process.env.SONAR_ENABLED === 'true',
-                pull_requests: merged.map(pull => ({
-                  number: pull.number, merge_commit_sha: pull.merge_commit_sha, merged_at: pull.merged_at,
-                  base_ref: pull.base.ref, base_repository: pull.base.repo.full_name,
-                  head_repository: pull.head.repo?.full_name ?? null, head_sha: pull.head.sha,
-                })),
-                run: null, jobs: [], artifacts: [],
-              };
-              if (merged.length === 1) {
-                const runs = await github.paginate(github.rest.actions.listWorkflowRuns, {
-                  ...repository, workflow_id: workflow.id, event: 'pull_request', head_sha: merged[0].head.sha, per_page: 100,
-                });
-                const tested = runs.reduce((newest, candidate) =>
-                  newest && newest.id > candidate.id ? newest : candidate, null);
-                if (tested) {
-                  proof.run = {
-                    id: tested.id, run_attempt: tested.run_attempt, workflow_id: tested.workflow_id,
-                    path: tested.path, repository: tested.repository.full_name,
-                    head_repository: tested.head_repository?.full_name ?? null, event: tested.event,
-                    head_branch: tested.head_branch, head_sha: tested.head_sha, status: tested.status,
-                    conclusion: tested.conclusion, created_at: tested.created_at,
-                    run_started_at: tested.run_started_at,
-                  };
-                  proof.jobs = (await github.paginate(github.rest.actions.listJobsForWorkflowRunAttempt, {
-                    ...repository, run_id: tested.id, attempt_number: tested.run_attempt, per_page: 100,
-                  })).map(job => ({
-                    name: job.name, conclusion: job.conclusion, started_at: job.started_at, completed_at: job.completed_at,
-                  }));
-                  proof.artifacts = (await github.paginate(github.rest.actions.listWorkflowRunArtifacts, {
-                    ...repository, run_id: tested.id, per_page: 100,
-                  })).map(artifact => ({
-                    id: artifact.id, name: artifact.name, expired: artifact.expired,
-                    head_sha: artifact.workflow_run?.head_sha ?? null, created_at: artifact.created_at,
-                  }));
-                }
-              }
-            } catch (error) {
-              proof = { error: error.message };
-            }
-            fs.writeFileSync(`${process.env.RUNNER_TEMP}/merge-proof.json`, JSON.stringify(proof));
+            const collect = require('./.github/scripts/merge_proof_facts.cjs');
+            const proof = await collect({ github, context });
+            require('fs').writeFileSync(`${process.env.RUNNER_TEMP}/merge-proof.json`, JSON.stringify(proof));
       - name: Authorize the current main commit against its exact CI run
         id: decision
         run: python3 deploy/release_authorization.py authorize "$RUNNER_TEMP/release-facts.json" "$RUNNER_TEMP/merge-proof.json"

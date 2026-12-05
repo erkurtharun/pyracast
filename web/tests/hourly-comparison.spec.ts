@@ -13,7 +13,7 @@ const labels = {
         hourly: "Hourly comparison",
         hourlyError: "Average hourly error",
         dailyError: "Average daily error",
-        count: "Hours compared",
+        count: "12 hours compared",
         day: "Day",
         time: "Forecast time",
         range: "Date range",
@@ -35,7 +35,7 @@ const labels = {
         hourly: "Saatlik karşılaştırma",
         hourlyError: "Ortalama saatlik hata",
         dailyError: "Ortalama günlük hata",
-        count: "Karşılaştırılan saatler",
+        count: "12 saat karşılaştırıldı",
         day: "Gün",
         time: "Tahmin saati",
         range: "Tarih aralığı",
@@ -55,9 +55,50 @@ const labels = {
     },
 };
 
+test("a wide hourly table with a missing last value scrolls within the phone viewport", async ({
+    page,
+}) => {
+    await page.setViewportSize({ width: 320, height: 844 });
+    const data = hourlyComparison();
+    const latest = data.days.at(-1)!;
+    const wideValue = 123456789012.01;
+    await mockHourlyComparison(page, "tr", "viewer", () => ({
+        ...data,
+        days: [
+            ...data.days.slice(0, -1),
+            {
+                ...latest,
+                hours: latest.hours.map((hour) => ({
+                    ...hour,
+                    predicted_energy_mwh: wideValue,
+                    measured_energy_mwh:
+                        hour.measured_energy_mwh == null ? null : wideValue,
+                    error_mwh: hour.error_mwh == null ? null : wideValue,
+                })),
+            },
+        ],
+    }));
+    await page.goto(address);
+    const region = page.getByRole("region", {
+        name: labels.tr.hourly,
+        exact: true,
+    });
+    await expect(
+        region.locator("tbody tr").first().locator("td").last(),
+    ).toContainText(labels.tr.missing);
+    expect(
+        await region.evaluate(
+            ({ scrollWidth, clientWidth }) => scrollWidth - clientWidth,
+        ),
+    ).toBeGreaterThan(0);
+    expect(
+        await page.evaluate(() => document.documentElement.scrollWidth),
+    ).toBeLessThanOrEqual(320);
+});
+
 for (const language of ["en", "tr"] as const) {
     for (const role of ["admin", "viewer"] as const) {
-        test(`daylight hours can be opened for a ${role} in ${language}`, async ({
+        test(`daylight hours start open for a ${role} in ${language}`, async ({
             page,
         }) => {
             const words = labels[language];
@@ -102,12 +143,6 @@ for (const language of ["en", "tr"] as const) {
             const hourlyError = page
                 .locator(".stat")
                 .filter({ hasText: words.hourlyError });
-            await expect(hourlyError).toContainText(
-                language === "tr" ? "3,50 MWh" : "3.50 MWh",
-            );
-            await expect(
-                page.locator(".stat").filter({ hasText: words.count }),
-            ).toContainText("12");
             const block = page.locator("details", {
                 has: page.locator("summary", { hasText: words.hourly }),
             });
@@ -125,11 +160,17 @@ for (const language of ["en", "tr"] as const) {
             const dailyOverview = page
                 .locator("summary")
                 .getByText(words.dailyOverview, { exact: true });
-            await expect(block).toHaveJSProperty("open", false);
-            await summary.click();
             await expect(block).toHaveJSProperty("open", true);
+            await expect(table).toBeVisible();
             await expect(table.locator("caption")).toContainText(words.first);
-            await expect(table.locator("caption")).toContainText("09:00");
+            await expect(hourlyError.locator("strong")).toHaveText(
+                language === "tr" ? "3,50 MW" : "3.50 MW",
+            );
+            await expect(hourlyError).toContainText(words.count);
+            await expect(table.locator("caption")).toBeVisible();
+            await expect(table.locator("caption")).toContainText(
+                `${words.time}: ${words.second}, 09:00`,
+            );
             await expect(table.locator("caption")).not.toContainText(
                 words.provisional,
             );
@@ -191,11 +232,11 @@ for (const language of ["en", "tr"] as const) {
             const order = await Promise.all(
                 [
                     download,
+                    hourlyError,
                     page.locator(".stat").filter({ hasText: words.dailyError }),
                     notCompared,
                     dailyOverview,
                     summary,
-                    hourlyError,
                 ].map(async (element) => {
                     const box = await element.boundingBox();
                     return box?.y;
@@ -265,8 +306,9 @@ for (const language of ["en", "tr"] as const) {
             await expect(page).toHaveURL(/start=2026-11-08&end=2026-11-11/);
             await expect(page).not.toHaveURL(/day=/);
             await expect(page).not.toHaveURL(/time=/);
-            await expect(block).toHaveJSProperty("open", false);
-            await summary.click();
+            await expect(block).toHaveJSProperty("open", true);
+            await expect(table).toBeVisible();
+            await expect(table.locator("caption")).toContainText(words.first);
             await expect(rows).toHaveCount(10);
 
             await page.goto(`${address}&day=2026-11-09`);
@@ -309,6 +351,7 @@ for (const [scenario, language] of [
                     .map((day) => ({
                         ...day,
                         status: matched ? "matched" : "missing",
+                        reason: matched ? null : "incomplete_or_invalid_day",
                         hours:
                             scenario === "one day"
                                 ? day.hours
@@ -332,20 +375,24 @@ for (const [scenario, language] of [
             .locator(".stat")
             .filter({ hasText: words.hourlyError });
         if (scenario === "one day" || scenario === "no complete hours") {
-            const value = language === "tr" ? "3,50 MWh" : "3.50 MWh";
-            await expect(error).toHaveText(
-                `${words.hourlyError}${scenario === "one day" ? value : "—"}`,
-            );
+            if (scenario === "one day") {
+                await expect(error.locator("strong")).toHaveText(
+                    language === "tr" ? "3,50 MW" : "3.50 MW",
+                );
+                await expect(error).toContainText(
+                    language === "tr"
+                        ? "9 saat karşılaştırıldı"
+                        : "9 hours compared",
+                );
+            } else {
+                await expect(error).toHaveCount(0);
+            }
             await expect(
                 block.getByRole("table").locator("caption"),
             ).toContainText(words.first);
             await expect(
                 block.getByLabel(words.day, { exact: true }),
             ).toHaveCount(0);
-            if (scenario === "no complete hours")
-                await expect(
-                    page.locator(".stat").filter({ hasText: words.count }),
-                ).toHaveText(`${words.count}0`);
         } else {
             await expect(error).toHaveCount(0);
             await expect(block).toHaveCount(0);
@@ -356,7 +403,12 @@ for (const [scenario, language] of [
             await expect(download).toBeEnabled();
             if (scenario === "no compared days") {
                 await expect(
-                    page.getByText("Days not compared (1)", { exact: true }),
+                    page.getByText(
+                        "Production values are missing or not usable",
+                        {
+                            exact: true,
+                        },
+                    ),
                 ).toBeVisible();
                 await expect(
                     page.locator("details", {
@@ -364,7 +416,7 @@ for (const [scenario, language] of [
                             hasText: words.notCompared,
                         }),
                     }),
-                ).toHaveJSProperty("open", true);
+                ).toHaveCount(0);
             }
         }
     });
@@ -445,8 +497,8 @@ test("a historical forecast keeps its hourly values when production is missing",
     await expect(hourly).toHaveJSProperty("open", true);
     await expect(hourly.locator("caption")).toHaveText("11 Nov 2026");
     await expect(
-        page.getByRole("status").filter({ hasText: "Forecast reference" }),
-    ).toContainText("Forecast reference 10 Nov 2026, 09:00");
+        page.getByRole("status").filter({ hasText: "Forecast time:" }),
+    ).toContainText("Forecast time: 10 Nov 2026, 09:00");
     const row = hourly.getByRole("row").filter({
         has: page.getByRole("rowheader", { name: "07:00–08:00", exact: true }),
     });
@@ -457,7 +509,7 @@ test("a historical forecast keeps its hourly values when production is missing",
         row.getByRole("cell", { name: "1.00", exact: true }),
     ).toBeVisible();
     await expect(
-        page.getByText("No forecast to compare for these dates.", {
+        page.getByText("No forecast to compare", {
             exact: true,
         }),
     ).toHaveCount(0);
@@ -516,18 +568,15 @@ for (const language of ["en", "tr"] as const) {
                 .locator("summary")
                 .getByText(words.dailyOverview, { exact: true }),
         ).toBeVisible();
-        await page
-            .locator("summary")
-            .getByText(words.hourly, { exact: true })
-            .click();
         for (const summary of [words.hourly, words.dailyOverview]) {
+            const columnCount = summary === words.hourly ? 4 : 5;
             const table = page
                 .locator("details", {
                     has: page.locator("summary", { hasText: summary }),
                 })
                 .getByRole("table");
             const headers = table.getByRole("columnheader");
-            await expect(headers).toHaveCount(4);
+            await expect(headers).toHaveCount(columnCount);
             const splitWords = await headers.evaluateAll((elements) =>
                 elements.flatMap((header) => {
                     const text = header.firstChild;
@@ -556,7 +605,9 @@ for (const language of ["en", "tr"] as const) {
                         return left >= 0 && right <= window.innerWidth;
                     }),
                 );
-            expect(cells, summary).toEqual([true, true, true, true]);
+            expect(cells, summary).toEqual(
+                Array.from({ length: columnCount }, () => true),
+            );
             expect(
                 await table.evaluate((element) => {
                     const region = element.parentElement!;

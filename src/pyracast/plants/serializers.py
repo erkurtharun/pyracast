@@ -446,7 +446,7 @@ class PlanComparisonOutput(serializers.Serializer[PlanComparisonSummary]):
     absolute_error_reduction_mwh = serializers.FloatField(allow_null=True)
     plan_hourly_mae_mwh = serializers.FloatField(allow_null=True)
     forecast_hourly_mae_mwh = serializers.FloatField(allow_null=True)
-    financial_scenario = PlanFinancialScenarioOutput()
+    financial_scenario = PlanFinancialScenarioOutput(allow_null=True)
 
 
 class PerformanceDay(serializers.Serializer[dict[str, Any]]):

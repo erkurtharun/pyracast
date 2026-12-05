@@ -9,7 +9,7 @@ from zoneinfo import ZoneInfo
 
 from pyracast.epias import TIMEZONE as _MARKET_ZONE
 from pyracast.forecasts.faults import CALCULATION_FAULTS, log_fault
-from pyracast.forecasts.selection import ForecastOption, automatic_selection, update_time
+from pyracast.forecasts.selection import ForecastOption, update_time
 from pyracast.irradiance import local_day_bounds
 from pyracast.plants.compared_hours import compared_hours, finite_mean
 from pyracast.plants.issued_forecasts import (
@@ -51,6 +51,7 @@ class AutomaticPlanForecasts:
     options: Mapping[date, tuple[ForecastOption, ...]]
     at: time | None
     zone: ZoneInfo
+    pick_forecast: Callable[[date, tuple[ForecastOption, ...]], int | None]
 
     def select(
         self, day: date, live: Sequence[int], historical: Sequence[int]
@@ -61,10 +62,8 @@ class AutomaticPlanForecasts:
             if self.at is None or update_time(option, self.zone) == self.at
         )
         live_ids, historical_ids = set(live), set(historical)
-        chosen = automatic_selection(
-            tuple(option for option in options if option.forecast_id in live_ids), None
-        )
-        return chosen.forecast_id, [
+        live_options = tuple(option for option in options if option.forecast_id in live_ids)
+        return self.pick_forecast(day, live_options), [
             option.forecast_id for option in options if option.forecast_id in historical_ids
         ]
 
@@ -122,7 +121,7 @@ class PlanComparisonSummary(_PlanErrors):
     matched_hours: int
     planned_hours: int
     provisional_hours: int
-    financial_scenario: PlanFinancialScenario
+    financial_scenario: PlanFinancialScenario | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -263,6 +262,7 @@ def _day_report(
     timezone: str,
     *,
     configuration_assumed: bool | None,
+    include_costs: bool,
 ) -> PlanComparisonDay:
     start, end = local_day_bounds(plan.target_date, timezone)
     plan_starts = sorted(amount.starts_at.astimezone(UTC) for amount in plan.amounts)
@@ -296,7 +296,9 @@ def _day_report(
         "matched_forecast_energy_mwh": _sum(float(hour.forecast_mwh) for hour in matched)
         if matched
         else None,
-        "hours": tuple(hour.report(priced_basis=plan.supports_cost) for hour in hours),
+        "hours": tuple(
+            hour.report(priced_basis=plan.supports_cost and include_costs) for hour in hours
+        ),
     }
 
 
@@ -436,6 +438,7 @@ def plan_comparison(
     verify_plan_replays: PlanReplayVerifier,
     *,
     source: PlanSource | None,
+    include_costs: bool,
     official_read: OfficialPlanRead | None,
     automatic_forecasts: AutomaticPlanForecasts | None,
 ) -> tuple[PlanComparisonSummary, dict[date, PlanComparisonDay]]:
@@ -495,6 +498,7 @@ def plan_comparison(
             matched,
             _MARKET_ZONE.key if source == "epias_first_kgup" else production.timezone,
             configuration_assumed=assumed,
+            include_costs=include_costs,
         )
     return (
         {
@@ -511,9 +515,9 @@ def plan_comparison(
             "planned_hours": sum(report["planned_hours"] for report in reports.values()),
             "provisional_hours": provisional_hours,
             **_errors(all_matched),
-            "financial_scenario": plan_financial_scenario(
-                all_matched, supported_basis=priced_basis
-            ),
+            "financial_scenario": plan_financial_scenario(all_matched, supported_basis=priced_basis)
+            if include_costs
+            else None,
         },
         reports,
     )

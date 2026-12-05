@@ -371,6 +371,7 @@ def test_member_visibility_admin_review_and_normal_incident_exclusion() -> None:
     listed, yellow = page["results"]
     assert [listed["priority"], yellow["priority"]] == ["red", "yellow"]
     assert "reference_source" not in listed
+    assert "algorithm_version" not in listed
     assert listed["expected_mwh"] == 10
     assert listed["expected_lower_mwh"] == 8
     assert datetime.fromisoformat(listed["comparison_start"]) == START
@@ -409,6 +410,50 @@ def test_member_visibility_admin_review_and_normal_incident_exclusion() -> None:
     )
     assert admin.post(target, changed, content_type="application/json").status_code == 409
     assert IncidentRevision.objects.count() == 1
+
+
+def test_confirm_requires_kind_but_accepts_an_open_outage_with_unknown_capacity() -> None:
+    system = make_system(approved=True)
+    plant = create(system)
+    admin = client_for(system.member)
+    record(plant, signal((START, START + HOUR)))
+    candidate = OutageCandidate.objects.get(plant=plant)
+    path = scoped_path(plant)
+    target = f"{path}outage-candidates/{candidate.pk}/confirm/"
+    start = START + HOUR / 2
+    payload = {
+        "expected_revision": candidate.revision,
+        "title": "Verified outage",
+        "starts_at": start.isoformat(),
+    }
+
+    missing_kind = admin.post(target, payload, content_type="application/json")
+    assert missing_kind.status_code == 400, missing_kind.json()
+    error = missing_kind.json()
+    assert error["code"] == "invalid_request"
+    assert set(error["fields"]) == {"kind"}
+    assert not IncidentRevision.objects.filter(incident__plant=plant).exists()
+
+    accepted = admin.post(target, {**payload, "kind": "other"}, content_type="application/json")
+    assert accepted.status_code == 200, accepted.json()
+    decision = accepted.json()
+    assert decision["review_status"] == "confirmed"
+
+    outages = admin.get(f"{path}outages/")
+    assert outages.status_code == 200, outages.json()
+    [outage] = outages.json()["results"]
+    assert outage["id"] == decision["incident_id"]
+    assert outage["kind"] == "other"
+    assert outage["status"] == "active"
+    revision = IncidentRevision.objects.get(incident_id=outage["id"])
+    for field in ("ends_at", "available_dc_mw", "available_inverter_mw", "available_export_mw"):
+        assert outage[field] is None
+        assert revision.snapshot[field] is None
+
+    (selected,) = select_incidents(plant.pk, START + HOUR, START + 2 * HOUR, timezone.now())
+    assert selected.revision_id == revision.pk
+    assert selected.starts_at == start
+    assert selected.ends_at is None
 
 
 def test_link_requires_real_overlap_on_the_same_plant_and_purges_its_history() -> None:

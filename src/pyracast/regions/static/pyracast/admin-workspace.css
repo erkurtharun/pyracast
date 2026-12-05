@@ -345,7 +345,7 @@ h3 {
     max-width: 640px;
 }
 
-.calculation-results progress {
+progress {
     width: 100%;
     accent-color: var(--teal-753);
 }

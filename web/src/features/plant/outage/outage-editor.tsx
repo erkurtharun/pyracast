@@ -2,7 +2,7 @@
 import { useTranslations } from "next-intl";
 import { useEffect, useId, useRef, useState, type RefObject } from "react";
 import { DisplayError } from "@/lib/api/errors";
-import { fromPlantInput, toPlantInput } from "@/lib/format/time";
+import { fromPlantInput, instant, toPlantInput } from "@/lib/format/time";
 import { useFormat } from "@/lib/format/use-format";
 import { serverTrim } from "@/lib/idempotency";
 import type { components } from "@/lib/schema";
@@ -42,16 +42,64 @@ const INCIDENT_KINDS = [
 const IMPACTS = ["total", "reduced", "unknown"] as const;
 
 type Translate = ReturnType<typeof useTranslations<"Outages">>;
+type OutageTimeName = "starts_at" | "ends_at";
+
+export function startOfCurrentMinute(): number {
+    const millisecondsPerMinute = 60_000;
+    return (
+        Math.floor(Date.now() / millisecondsPerMinute) * millisecondsPerMinute
+    );
+}
+
+function originalInstantName(name: OutageTimeName) {
+    return `${name}_original_instant`;
+}
+
+export function OutageTimeField({
+    label,
+    name,
+    timezone,
+    filledFrom,
+    required,
+}: {
+    label: string;
+    name: OutageTimeName;
+    timezone: string;
+    filledFrom: string | number | null | undefined;
+    required?: boolean;
+}) {
+    const [original] = useState(() => instant(filledFrom)?.toISOString() ?? "");
+    return (
+        <>
+            <Field
+                label={label}
+                name={name}
+                type="datetime-local"
+                defaultValue={toPlantInput(original, timezone)}
+                required={required}
+            />
+            <input
+                type="hidden"
+                name={originalInstantName(name)}
+                defaultValue={original}
+            />
+        </>
+    );
+}
 
 export function plantInstant(
     data: FormData,
-    key: string,
+    name: OutageTimeName,
     timezone: string,
     t: Translate,
 ): string | null {
-    const value = formText(data, key);
+    const value = formText(data, name);
     if (!value) return null;
-    const instant = fromPlantInput(value, timezone);
+    const original = formText(data, originalInstantName(name));
+    const instant =
+        value === toPlantInput(original, timezone)
+            ? original
+            : fromPlantInput(value, timezone);
     if (!instant) throw new DisplayError(t("nonexistentTime"));
     if (Date.parse(instant) > Date.now())
         throw new DisplayError(t("invalidTime"));
@@ -157,7 +205,7 @@ export function OutageFields({
         candidate ? "unknown" : capacityImpact(outage),
     );
     const blankHelp = useId();
-    const [openedAt] = useState(Date.now);
+    const [openedAt] = useState(startOfCurrentMinute);
     const ceiling = (value?: number | null) =>
         value == null
             ? undefined
@@ -168,12 +216,11 @@ export function OutageFields({
                 <Select
                     label={t("outageType")}
                     name="kind"
-                    defaultValue={outage?.kind ?? (candidate ? "" : "inverter")}
+                    defaultValue={
+                        outage?.kind ?? (candidate ? "other" : "inverter")
+                    }
                     required
                 >
-                    {candidate && (
-                        <option value="">{t("chooseAValidOutageType")}</option>
-                    )}
                     {INCIDENT_KINDS.map((kind) => (
                         <option key={kind} value={kind}>
                             {label("IncidentKind", kind)}
@@ -186,24 +233,20 @@ export function OutageFields({
                     defaultValue={outage?.title ?? candidate?.title}
                     required
                 />
-                <Field
+                <OutageTimeField
                     label={t("startedAt")}
                     name="starts_at"
-                    type="datetime-local"
-                    defaultValue={toPlantInput(
-                        outage?.starts_at ?? candidate?.starts_at ?? openedAt,
-                        timezone,
-                    )}
+                    timezone={timezone}
+                    filledFrom={
+                        outage?.starts_at ?? candidate?.starts_at ?? openedAt
+                    }
                     required
                 />
-                <Field
+                <OutageTimeField
                     label={t("resolvedAtOptional")}
                     name="ends_at"
-                    type="datetime-local"
-                    defaultValue={toPlantInput(
-                        outage?.ends_at ?? candidate?.ends_at,
-                        timezone,
-                    )}
+                    timezone={timezone}
+                    filledFrom={outage?.ends_at ?? candidate?.ends_at}
                 />
             </div>
             <Select
@@ -229,36 +272,37 @@ export function OutageFields({
                         aria-label={t("reducedCapacity")}
                         aria-describedby={blankHelp}
                     >
-                        <Field
-                            label={t("availablePanelDCCapacityMW")}
-                            name="available_dc_mw"
-                            type="number"
-                            min={0}
-                            max={ceilings?.dc_capacity_mw}
-                            hint={ceiling(ceilings?.dc_capacity_mw)}
-                            step="any"
-                            defaultValue={outage?.available_dc_mw ?? ""}
-                        />
-                        <Field
-                            label={t("availableInverterACCapacityMW")}
-                            name="available_inverter_mw"
-                            type="number"
-                            min={0}
-                            max={ceilings?.inverter_capacity_mw ?? undefined}
-                            hint={ceiling(ceilings?.inverter_capacity_mw)}
-                            step="any"
-                            defaultValue={outage?.available_inverter_mw ?? ""}
-                        />
-                        <Field
-                            label={t("availableGridExportCapacityMW")}
-                            name="available_export_mw"
-                            type="number"
-                            min={0}
-                            max={ceilings?.export_limit_mw ?? undefined}
-                            hint={ceiling(ceilings?.export_limit_mw)}
-                            step="any"
-                            defaultValue={outage?.available_export_mw ?? ""}
-                        />
+                        {(
+                            [
+                                {
+                                    name: "available_dc_mw",
+                                    label: t("availablePanelDCCapacityMW"),
+                                    max: ceilings?.dc_capacity_mw,
+                                },
+                                {
+                                    name: "available_inverter_mw",
+                                    label: t("availableInverterACCapacityMW"),
+                                    max: ceilings?.inverter_capacity_mw,
+                                },
+                                {
+                                    name: "available_export_mw",
+                                    label: t("availableGridExportCapacityMW"),
+                                    max: ceilings?.export_limit_mw,
+                                },
+                            ] as const
+                        ).map(({ name, label, max }) => (
+                            <Field
+                                key={name}
+                                label={label}
+                                name={name}
+                                type="number"
+                                min={0}
+                                max={max ?? undefined}
+                                hint={ceiling(max)}
+                                step="any"
+                                defaultValue={outage?.[name] ?? ""}
+                            />
+                        ))}
                     </div>
                     <p id={blankHelp} className="fine">
                         {t("remainingCapacityHelp")}

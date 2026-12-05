@@ -165,7 +165,9 @@ def _option_total(row: WithAnnotations[MethodIssue, _IssueSummary]) -> float | N
 def _check_summary(summary: Mapping[str, object]) -> None:
     if not isinstance(summary["complete"], bool):
         raise TypeError("A stored summary needs a completeness flag.")
-    stored_figure(summary.get("energy_mwh"))
+    energy = stored_figure(summary.get("energy_mwh"))
+    if energy is not None and energy < 0:
+        raise ValueError("Stored forecast energy must be nonnegative.")
 
 
 def issues_by_id(plant_id: int, ids: Collection[int]) -> dict[int, MethodIssue]:

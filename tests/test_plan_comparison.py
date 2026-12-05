@@ -219,6 +219,36 @@ def _official_snapshot(read: SeriesReads, basis: MeasurementBasis | None) -> dat
     return official_day(read, official_mapping(read, basis), -1)
 
 
+@pytest.mark.parametrize(
+    "after_cutoff", [False, True], ids=["both-qualified", "closest-after-noon"]
+)
+def test_automatic_kgup_scores_the_closest_forecast_published_by_the_cutoff(
+    series_reads: SeriesReads, after_cutoff: bool
+) -> None:
+    read = series_reads
+    _official_snapshot(read, MeasurementBasis.NET_EXPORT)
+    cutoff = datetime.combine(local_day(-2), time(12), MARKET_ZONE)
+    older = read.issue(-1, issued_at=cutoff - 3 * HOUR, power_mw=5)
+    read.issue(-1, issued_at=cutoff - HOUR, power_mw=12)
+    expected = older
+    if after_cutoff:
+        expected = read.issue(-1, issued_at=cutoff + timedelta(minutes=1), power_mw=4)
+    read.meter(-1, energy_mwh=2)
+
+    [day] = read.compare(-1, -1, plan_mode="automatic", plan_source="epias_first_kgup")
+    plan = day["plan_comparison"]
+    assert parse_datetime(plan["forecast_issued_at"]) == older.issued_at
+    assert plan["matched_hours"] == 11
+    [noon] = [
+        hour
+        for hour in plan["hours"]
+        if datetime.fromisoformat(hour["start"]).astimezone(MARKET_ZONE).hour == 12
+    ]
+    assert noon["forecast_energy_mwh"] == 5
+    assert parse_datetime(day["issue"]["issued_at"]) == expected.issued_at
+    assert day["issue"] == read.forecast(-1)["issue"]
+
+
 def test_automatic_kgup_keeps_daylight_rows_and_the_complete_official_day(
     series_reads: SeriesReads,
 ) -> None:
@@ -270,7 +300,7 @@ def test_automatic_kgup_keeps_daylight_rows_and_the_complete_official_day(
     unmatched_workbook = load_workbook(BytesIO(unmatched_response.content))
     assert unmatched_workbook.sheetnames == ["Daily comparison", "Hourly comparison"]
     assert unmatched_workbook["Hourly comparison"]["D7"].value == 20
-    assert unmatched_workbook["Hourly comparison"]["G7"].value == 12
+    assert unmatched_workbook["Hourly comparison"]["E7"].value == 12
 
     for language, daily_title, hourly_title, plan_title in (
         ("en", "Daily comparison", "Hourly comparison", "Plan comparison"),
@@ -286,19 +316,20 @@ def test_automatic_kgup_keeps_daylight_rows_and_the_complete_official_day(
         )
         assert response.status_code == 200
         workbook = load_workbook(BytesIO(response.content))
-        assert workbook[daily_title]["F2"].value == 17
+        assert workbook[daily_title]["D2"].value == 17
         hourly = workbook[hourly_title]
         assert hourly.tables["HourlyComparison"].ref == "A1:G12"
-        assert [hourly[f"{column}7"].value for column in "CDEG"] == [8, 20, 12, 12]
-        assert [hourly[f"G{row}"].value for row in (2, 12)] == [0, 0]
+        assert [hourly[f"{column}7"].value for column in "CDEF"] == [8, 20, 12, 12]
+        assert hourly["G7"].value == later.slot_at.astimezone(MARKET_ZONE).replace(tzinfo=None)
+        assert [hourly[f"E{row}"].value for row in (2, 12)] == [0, 0]
         sheet = workbook[plan_title]
         assert sheet.max_row == plan["matched_hours"] + 1
         rows = list(sheet.iter_rows(min_row=2, values_only=True))
         noon_row = next(row for row in rows if row[0] == datetime.combine(local_day(-1), time(12)))
         assert noon_row[1:] == (
             8,
-            12,
             9,
+            12,
             chosen.slot_at.astimezone(MARKET_ZONE).replace(tzinfo=None),
         )
     assert parse_datetime(plan["retrieved_at"]) == retrieved
@@ -362,12 +393,10 @@ def test_automatic_kgup_keeps_verified_past_hours_when_live_days_are_added(
         old["plan_comparison"]["matched_hours"] + live_day["plan_comparison"]["matched_hours"]
     )
 
-    for language, titles, calculation, assumption in (
+    for language, titles in (
         (
             "en",
             ("Daily comparison", "Hourly comparison", "Plan comparison"),
-            "Calculated retrospectively on",
-            "Uses the earliest saved plant configuration.",
         ),
         (
             "tr",
@@ -376,8 +405,6 @@ def test_automatic_kgup_keeps_verified_past_hours_when_live_days_are_added(
                 "Saatlik karş\u0131laşt\u0131rma",
                 "Plan karş\u0131laşt\u0131rmas\u0131",
             ),
-            "tarihinde geriye dönük olarak hesapland\u0131.",
-            "Santralin en eski kay\u0131tl\u0131",
         ),
     ):
         response = read.client.get(
@@ -388,30 +415,22 @@ def test_automatic_kgup_keeps_verified_past_hours_when_live_days_are_added(
         daily, hourly, sheet = (workbook[title] for title in titles)
         assert sheet.tables["PlantPlanComparison"].ref == f"A1:E{sheet.max_row}"
         assert sheet.max_row == mixed["plan_comparison"]["matched_hours"] + 1
-        assert [daily[f"F{row}"].value for row in (2, 3)] == [None, 0]
         assert sheet["E2"].value == verified.slot_at.astimezone(MARKET_ZONE).replace(tzinfo=None)
-        comment = sheet["E2"].comment
-        assert comment is not None
-        assert calculation in comment.text
-        assert (
-            verified.issued_at.astimezone(MARKET_ZONE).isoformat(sep=" ", timespec="minutes")
-            in comment.text
-        )
-        assert (assumption in comment.text) == assumed
-        assert all(sheet[f"E{row}"].comment is None for row in range(3, sheet.max_row + 1))
+        assert all(cell.comment is None for row in sheet.iter_rows() for cell in row)
+        assert [daily[f"D{row}"].value for row in (2, 3)] == [None, 0]
         no_plan_row = next(
             row
             for row in hourly.iter_rows(min_row=2, values_only=True)
             if row[0] == datetime.combine(local_day(-4), time(12))
         )
         assert no_plan_row[3] == 7
-        assert no_plan_row[6] is None
+        assert no_plan_row[4] is None
         plan_only = next(
             row
             for row in hourly.iter_rows(min_row=2, values_only=True)
             if row[0] == datetime.combine(local_day(-1), time(12))
         )
-        assert plan_only[2:] == (8, None, None, None, 12)
+        assert plan_only[2:] == (8, None, 12, None, None)
 
 
 @pytest.mark.parametrize(
@@ -507,10 +526,8 @@ def test_first_kgup_selects_forecast_as_of_market_cutoff_and_exports_provenance(
     sheet = workbook["First KGÜP simulation" if historical else "First KGÜP"]
     assert sheet["B1"].value == "First KGÜP (MWh)"
     assert sheet["F1"].value == "Comparison cutoff"
-    assert sheet["G1"].value == (
-        "Forecast reference time" if historical else "Forecast publication time"
-    )
-    assert sheet["H1"].value == "EPİAŞ retrieval time"
+    assert sheet["G1"].value == ("Forecast time" if historical else "Forecast publication time")
+    assert sheet["H1"].value == "Plan retrieval time"
     assert sheet["F14"].value == cutoff.replace(tzinfo=None)
     assert sheet["G14"].value == (chosen.slot_at if historical else chosen.issued_at).astimezone(
         MARKET_ZONE

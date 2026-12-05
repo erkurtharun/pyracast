@@ -80,7 +80,6 @@ class OutageCandidateOutput(serializers.ModelSerializer[OutageCandidate]):
             "evidence_start",
             "evidence_end",
             "evaluated_at",
-            "algorithm_version",
             "meter_sources",
             "comparison_start",
             "comparison_end",

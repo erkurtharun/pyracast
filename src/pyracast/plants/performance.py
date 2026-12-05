@@ -1,4 +1,5 @@
-from dataclasses import dataclass
+from collections.abc import Callable
+from dataclasses import dataclass, replace
 from datetime import date, datetime, time, timedelta
 from math import fsum, isfinite
 from typing import Any
@@ -10,6 +11,7 @@ from django.utils import timezone
 from django.utils.translation import gettext
 
 from pyracast.accounts.authorization import tenant_membership
+from pyracast.accounts.models import WorkspaceRole
 from pyracast.db import read_snapshot
 from pyracast.errors import UNKNOWN_FORECAST_TIME
 from pyracast.forecasts.faults import CALCULATION_FAULTS, log_fault, stored_data
@@ -46,6 +48,8 @@ from pyracast.regions.models import Region
 
 # Days are compared at the forecast screen's default resolution, so they compare its figures.
 RESOLUTION_MINUTES = 60
+# Meter data usually arrives two days late.
+DEFAULT_WINDOW_DAYS = 7
 
 
 @dataclass(frozen=True)
@@ -72,7 +76,7 @@ def plant_production_comparison(
     plan_source: PlanSource | None = None,
 ) -> dict[str, Any]:
     with read_snapshot():
-        tenant_membership(actor, tenant_id)
+        membership = tenant_membership(actor, tenant_id)
         region = Region.objects.active().get(pk=region_id, tenant_id=tenant_id)
         plants = Plant.objects.select_related("current_configuration")
         plant = plants.get(pk=plant_id, region=region)
@@ -87,6 +91,7 @@ def plant_production_comparison(
             forecast_time=forecast_time,
             plan_mode=plan_mode,
             plan_source=plan_source,
+            include_costs=membership.role == WorkspaceRole.ADMIN,
         )
 
 
@@ -101,14 +106,48 @@ def production_comparison(
     forecast_time: time | None = None,
     plan_mode: PlanMode = "live",
     plan_source: PlanSource | None = None,
+    include_costs: bool = False,
 ) -> dict[str, Any]:
     now = timezone.now()
     today = plant_today(plant, now)
     first, last = _validated_range(start_date, end_date, today)
     with stored_data("plant", plant.pk, first, "production"):
         production = native_production_days(plant, first, last, now, configuration=configuration)
-    dates = tuple(row.date for row in production.days)
-    figures, times, forecast_options = _forecast_figures(plant, dates, now, today, forecast_time)
+    production_totals = {row.date: row.total_mwh for row in production.days}
+    zone = ZoneInfo(plant.region.timezone)
+
+    def pick_forecast(day: date, options: tuple[ForecastOption, ...]) -> int | None:
+        return choose(
+            options,
+            day="past",
+            mode="auto",
+            forecast_id=None,
+            production_mwh=production_totals.get(day),
+            at=forecast_time,
+            zone=zone,
+        ).forecast_id
+
+    figures, forecast_options = _forecast_figures(
+        plant, tuple(production_totals), now, today, forecast_time, pick_forecast
+    )
+    if start_date is None:
+        selected = next(
+            (
+                day
+                for day in reversed(production.days)
+                if _daily_error(day, figures[day.date]) is not None
+            ),
+            production.days[-1],
+        )
+        first = last = selected.date
+        production = replace(production, days=(selected,))
+        figures = {first: figures[first]}
+        forecast_options = {first: forecast_options.get(first, ())}
+    times = update_times(
+        (option for options in forecast_options.values() for option in options), zone
+    )
+    if forecast_time is not None and forecast_time not in times:
+        raise ValidationError({"forecast_time": [UNKNOWN_FORECAST_TIME]})
     plan_summary, plan_days = plan_comparison(
         plant,
         production,
@@ -116,9 +155,10 @@ def production_comparison(
         plan_mode,
         verify_plan_replays,
         source=plan_source,
+        include_costs=include_costs,
         official_read=official_plan_read,
         automatic_forecasts=AutomaticPlanForecasts(
-            forecast_options, forecast_time, ZoneInfo(plant.region.timezone)
+            forecast_options, forecast_time, zone, pick_forecast
         )
         if plan_mode == "automatic"
         else None,
@@ -151,7 +191,7 @@ def _validated_range(start: date | None, end: date | None, today: date) -> tuple
         raise ValidationError(gettext("Enter both the start and the end date."))
     if start is None or end is None:
         yesterday = today - timedelta(days=1)
-        return yesterday, yesterday
+        return today - timedelta(days=DEFAULT_WINDOW_DAYS), yesterday
     # The following year's anniversary is exclusive. With a February 29 start this includes
     # February 28 of the following year.
     years = end.year - start.year
@@ -168,26 +208,14 @@ def _forecast_figures(
     now: datetime,
     today: date,
     forecast_time: time | None,
-) -> tuple[dict[date, Figure], tuple[time, ...], dict[date, tuple[ForecastOption, ...]]]:
-    zone = ZoneInfo(plant.region.timezone)
+    pick_forecast: Callable[[date, tuple[ForecastOption, ...]], int | None],
+) -> tuple[dict[date, Figure], dict[date, tuple[ForecastOption, ...]]]:
     historical = retrospective_options(plant.pk, dates[0], dates[-1], today, known_by=now)
     available = historical | issue_options(plant.pk, dates, known_by=now, today=today)
-    times = update_times((option for options in available.values() for option in options), zone)
-    if forecast_time is not None and forecast_time not in times:
-        raise ValidationError({"forecast_time": [UNKNOWN_FORECAST_TIME]})
     selected: dict[date, int] = {}
     for day, options in available.items():
-        selection = choose(
-            options,
-            day="past",
-            mode="auto",
-            forecast_id=None,
-            production_mwh=None,
-            at=forecast_time,
-            zone=zone,
-        )
-        if selection.forecast_id is not None:
-            selected[day] = selection.forecast_id
+        if (forecast_id := pick_forecast(day, options)) is not None:
+            selected[day] = forecast_id
     issues = comparison_issues_by_id(plant.pk, set(selected.values()))
     missing = (
         DayReason.FORECAST_NOT_AVAILABLE if forecast_time is None else DayReason.NO_FORECAST_AT_TIME
@@ -195,7 +223,6 @@ def _forecast_figures(
     return (
         dict.fromkeys(dates, Figure(None, missing))
         | {day: _method_figure(issues[pk]) for day, pk in selected.items()},
-        times,
         available,
     )
 
@@ -233,9 +260,14 @@ def _forecast_hours(
     return hours if any(hour.predicted_energy_mwh is not None for hour in hours) else ()
 
 
+def _daily_error(production: NativeProductionDay, figure: Figure) -> float | None:
+    measured, predicted = production.total_mwh, figure.energy_mwh
+    return predicted - measured if measured is not None and predicted is not None else None
+
+
 def _day(plant_id: int, production: NativeProductionDay, figure: Figure) -> dict[str, Any]:
     measured, predicted = production.total_mwh, figure.energy_mwh
-    error = predicted - measured if measured is not None and predicted is not None else None
+    error = _daily_error(production, figure)
     return {
         "date": production.date,
         "status": "missing" if error is None else "matched",

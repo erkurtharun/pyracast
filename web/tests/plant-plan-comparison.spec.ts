@@ -13,6 +13,7 @@ const singleDay = `${comparison}&start=${methodDate}&end=${methodDate}`;
 const plantPlan = {
     source: "epias_first_kgup" as const,
     measurement_basis_matches: true,
+    forecast_slot_at: "2026-11-09T05:50:00Z",
     forecast_calculated_at: "2026-11-12T08:00:00Z",
     forecast_configuration_assumed: true,
     matched_hours: 2,
@@ -48,6 +49,59 @@ const summary = {
     plan_absolute_error_mwh: 5,
     forecast_absolute_error_mwh: 3,
 } as const;
+const unavailableSummary = {
+    ...summary,
+    incompatible_plan_days: 1,
+    matched_hours: 0,
+    absolute_error_reduction_mwh: null,
+    plan_absolute_error_mwh: null,
+    forecast_absolute_error_mwh: null,
+};
+const unverifiedPlan = {
+    ...plantPlan,
+    measurement_basis_matches: false,
+    matched_hours: 0,
+};
+const labels = {
+    en: {
+        article: "Plant plan comparison",
+        verdict: "With Pyracast, deviation was 2.00 MWh lower",
+        coverage: "2 of 4 planned daylight hours compared.",
+        hiddenCopy: /planned daylight hour|verified common basis|With Pyracast/,
+        basis: "verified common basis",
+        planLine: "Forecast compared with plan:",
+        planLabel: "Plant plan (KGÜP)",
+        dayLabel: "Day",
+        resultLine: "Forecast time:",
+        timestamp: "9 Nov 2026,",
+        earlier: "10 Nov 2026",
+        latest: "11 Nov 2026",
+        first: "9 Nov 2026",
+        planTotal: "20.00",
+        actual: "2.00",
+        planZero: "0.00",
+        missing: "No value.",
+    },
+    tr: {
+        article: "Santral planıyla karşılaştırma",
+        verdict: "Pyracast ile sapma 2,00 MWh daha düşük",
+        coverage: "Plandaki 4 gündüz saatinden 2 saat karşılaştırıldı.",
+        hiddenCopy: /gündüz saatinden|ortak ölçüm esası|Pyracast ile/,
+        basis: "ortak ölçüm esası",
+        planLine: "Planla karşılaştırılan tahmin:",
+        planLabel: "Santral planı (KGÜP)",
+        dayLabel: "Gün",
+        resultLine: "Tahmin saati:",
+        timestamp: "9 Kasım 2026,",
+        earlier: "10 Kasım 2026",
+        latest: "11 Kasım 2026",
+        first: "9 Kasım 2026",
+        planTotal: "20,00",
+        actual: "2,00",
+        planZero: "0,00",
+        missing: "Değer yok.",
+    },
+};
 
 test("KGÜP adds its daylight hours without changing the selected Pyracast forecast", async ({
     page,
@@ -134,8 +188,10 @@ test("KGÜP adds its daylight hours without changing the selected Pyracast forec
     await expect(table).toHaveCount(1);
     await expect(table.locator("caption")).toHaveText("11 Kasım 2026");
     await expect(
-        page.getByText("Tahmin referansı", { exact: false }),
-    ).toContainText("08:50");
+        page
+            .getByRole("status")
+            .getByText("Tahmin saati: 10 Kasım 2026, 08:50"),
+    ).toBeVisible();
     await expect(
         table.getByRole("columnheader", {
             name: "Santral planı (KGÜP), MWh",
@@ -146,7 +202,7 @@ test("KGÜP adds its daylight hours without changing the selected Pyracast forec
         "Saat",
         "Gerçekleşen (MWh)",
         "Pyracast (MWh)",
-        "Santral planı (KGÜP)",
+        "Santral planı (KGÜP), MWh",
         "Tahmin − gerçekleşen (MWh)",
     ]);
     await expect(rows.getByRole("rowheader")).toHaveText([
@@ -176,23 +232,18 @@ test("KGÜP adds its daylight hours without changing the selected Pyracast forec
     await expect(report).toContainText(
         "Plandaki 2 gündüz saatinden 2 saat karşılaştırıldı.",
     );
-    const replay = report.getByText(
-        "1 günün tahmini arşivlenmiş hava tahminleriyle sonradan hesaplandı.",
-    );
+    const replay = report.getByText(/sonradan hesaplandı/);
     const configuration = report.getByText(/kayıtlı en eski ayarları/);
-    await expect(replay).toBeHidden();
-    await expect(configuration).toBeHidden();
-    const help = report.getByText("Nasıl hesaplanır?", { exact: true });
+    await expect(replay).toHaveCount(0);
+    await expect(configuration).toHaveCount(0);
+    await expect(
+        report.getByText("Nasıl hesaplanır?", { exact: true }),
+    ).toHaveCount(0);
     await time.focus();
     await page.keyboard.press("Tab");
     await expect(
         page.getByRole("button", { name: "Excel indir" }),
     ).toBeFocused();
-    await page.keyboard.press("Tab");
-    await expect(help).toBeFocused();
-    await page.keyboard.press("Enter");
-    await expect(replay).toBeVisible();
-    await expect(configuration).toBeVisible();
     await page.keyboard.press("Tab");
     await expect(
         page
@@ -261,7 +312,7 @@ test("KGÜP adds its daylight hours without changing the selected Pyracast forec
     ]);
 });
 
-test("KGÜP describes only the replayed forecast in a mix of published and replayed days", async ({
+test("KGÜP shows the verdict in a mix of published and replayed days", async ({
     page,
 }) => {
     await mockHourlyComparison(page, "en", "viewer", () => {
@@ -284,97 +335,262 @@ test("KGÜP describes only the replayed forecast in a mix of published and repla
                                   day.date === methodDate
                                       ? null
                                       : (day.issue?.issued_at ?? null),
-                              forecast_configuration_assumed: false,
+                              forecast_configuration_assumed:
+                                  day.date === methodDate,
                           },
                       },
             ),
-            plan_comparison: { ...summary, historical_assumed_days: 0 },
+            plan_comparison: summary,
         };
     });
     await page.goto(comparison);
     const report = page.getByRole("article", { name: "Plant plan comparison" });
-    const replay = report.getByText(
-        "The forecast for 1 day was calculated later using archived weather forecasts.",
-    );
-    await expect(replay).toBeHidden();
-    await report.getByText("How is this calculated?").click();
-    await expect(replay).toBeVisible();
+    await expect(
+        report.getByText(/With Pyracast, deviation was/),
+    ).toBeVisible();
+    await expect(
+        report.getByText(/calculated later using archived weather forecasts/),
+    ).toHaveCount(0);
     await expect(
         report.getByText(/earliest saved plant configuration/),
     ).toHaveCount(0);
+    await expect(report.getByText("How is this calculated?")).toHaveCount(0);
 });
 
-test("unverified KGÜP values remain visible for a plan-only day without a deviation score", async ({
-    page,
-}) => {
-    const data = hourlyComparison();
-    await mockHourlyComparison(page, "en", "viewer", () => ({
-        ...data,
-        matched_days: 2,
-        days: [
-            ...data.days.slice(0, -1),
-            {
-                ...missingPerformanceDay(methodDate),
-                plan_comparison: {
-                    ...plantPlan,
-                    measurement_basis_matches: false,
-                    matched_hours: 0,
+for (const language of ["en", "tr"] as const) {
+    const words = labels[language];
+
+    test(`the plan verdict names its forecast when the day has no forecast time in ${language}`, async ({
+        page,
+    }) => {
+        const data = hourlyComparison();
+        await mockHourlyComparison(page, language, "viewer", () => ({
+            ...data,
+            start_date: methodDate,
+            requested_days: 1,
+            matched_days: 0,
+            days: [
+                {
+                    ...missingPerformanceDay(methodDate),
+                    reason: "invalid_forecast_data",
+                    measured_energy_mwh: 10,
+                    forecast_slot_at: null,
+                    issue: null,
+                    plan_comparison: plantPlan,
                 },
-            },
-        ],
-        plan_comparison: {
-            ...summary,
-            incompatible_plan_days: 1,
-            matched_hours: 0,
-            absolute_error_reduction_mwh: null,
-            plan_absolute_error_mwh: null,
-            forecast_absolute_error_mwh: null,
-        },
-    }));
-    await page.goto(
-        `${comparison}&start=2026-11-09&end=${methodDate}&day=${methodDate}`,
-    );
-    const report = page.getByRole("article", { name: "Plant plan comparison" });
-    await expect(report).toContainText(
-        "1 day was excluded from the deviation calculation",
-    );
-    await expect(report.getByText(/absolute deviation/)).toHaveCount(0);
-
-    const daily = page.getByRole("table", { name: /9 Nov 2026/ });
-    const row = daily.getByRole("row").filter({ hasText: "11 Nov 2026" });
-    await expect(row.getByRole("cell").nth(2)).toHaveText("20.00");
-    await expect(
-        daily
-            .getByRole("row")
-            .filter({ hasText: "10 Nov 2026" })
-            .getByRole("cell")
-            .nth(2),
-    ).toHaveAttribute("aria-label", "No value.");
-
-    const hourly = page.getByRole("table", {
-        name: "11 Nov 2026",
-        exact: true,
+            ],
+            plan_comparison: summary,
+        }));
+        await page.goto(singleDay);
+        const report = page.getByRole("article", { name: words.article });
+        await expect(
+            report.getByText(words.verdict, { exact: true }),
+        ).toBeVisible();
+        await expect(page.locator(".comparison-result-time")).toHaveCount(0);
+        await expect(report.locator("time")).toHaveText(
+            `${words.planLine} ${words.timestamp} 08:50`,
+        );
     });
-    await expect(hourly.locator("tbody tr")).toHaveCount(2);
-    await expect(hourly.locator("tbody tr").first().locator("td")).toHaveText([
-        "2.00",
-        /—/,
-        "0.00",
-        /—/,
-    ]);
-    await page
-        .getByRole("combobox", { name: "Day", exact: true })
-        .selectOption("2026-11-10");
-    await expect(page).toHaveURL(/day=2026-11-10/);
-    await expect(
-        page
-            .getByRole("table", { name: /10 Nov 2026/ })
-            .locator("tbody tr")
-            .first()
-            .locator("td")
-            .nth(2),
-    ).toContainText("No value.");
-});
+
+    test(`the plan verdict names a different forecast only for a single day in ${language}`, async ({
+        page,
+    }) => {
+        const date = "2026-11-10";
+        const differentSlot = "2026-11-09T06:50:00Z";
+        const equalSlot = "2026-11-09T08:50:00+03:00";
+        await mockHourlyComparison(page, language, "viewer", (query) => {
+            const data = hourlyComparison();
+            const single = query.get("end_date") === date;
+            const selected = {
+                ...data.days[1]!,
+                forecast_slot_at: query.get("forecast_time")
+                    ? equalSlot
+                    : differentSlot,
+                plan_comparison: plantPlan,
+            };
+            return {
+                ...data,
+                start_date: date,
+                end_date: single ? date : methodDate,
+                requested_days: single ? 1 : 2,
+                matched_days: single ? 1 : 2,
+                forecast_times: ["08:50"],
+                days: single ? [selected] : [selected, data.days[2]!],
+                plan_comparison: summary,
+            };
+        });
+        const dated = `${comparison}&start=${date}&end=`;
+        const status = page.getByRole("status");
+        const report = page.getByRole("article", { name: words.article });
+        const verdict = report.getByText(words.verdict, { exact: true });
+        const planLine = report.getByText(words.planLine, { exact: false });
+        await page.goto(`${dated}${date}`);
+        await expect(verdict).toBeVisible();
+        await expect(planLine).toHaveText(
+            `${words.planLine} ${words.timestamp} 08:50`,
+        );
+        await expect(report.locator("time")).toHaveAttribute(
+            "datetime",
+            plantPlan.forecast_slot_at,
+        );
+        await expect(
+            report
+                .locator("time")
+                .locator(
+                    "xpath=ancestor-or-self::p[1]/preceding-sibling::*[1]",
+                ),
+        ).toHaveText(words.verdict);
+        await expect(
+            status.getByText(`${words.resultLine} ${words.timestamp} 09:50`),
+        ).toBeVisible();
+
+        await page.goto(`${dated}${date}&time=08%3A50`);
+        await expect(
+            status.getByText(`${words.resultLine} ${words.timestamp} 08:50`),
+        ).toBeVisible();
+        await expect(verdict).toBeVisible();
+        await expect(planLine).toHaveCount(0);
+
+        await page.goto(`${dated}${methodDate}`);
+        await expect(verdict).toBeVisible();
+        await expect(planLine).toHaveCount(0);
+    });
+
+    test(`an unverified KGÜP day keeps its plan total and hours in ${language}`, async ({
+        page,
+    }) => {
+        await mockHourlyComparison(page, language, "viewer", () => {
+            const data = hourlyComparison();
+            return {
+                ...data,
+                start_date: methodDate,
+                requested_days: 1,
+                matched_days: 1,
+                days: [
+                    { ...data.days.at(-1)!, plan_comparison: unverifiedPlan },
+                ],
+                plan_comparison: unavailableSummary,
+            };
+        });
+        await page.goto(singleDay);
+        const hourly = page.getByRole("table", {
+            name: words.latest,
+            exact: true,
+        });
+        await expect(
+            page.locator(".stat").filter({ hasText: words.planLabel }),
+        ).toContainText(words.planTotal);
+        await expect(
+            hourly.locator("tbody tr").first().locator("td").nth(2),
+        ).toHaveText(words.planZero);
+        await expect(
+            page.getByRole("article", { name: words.article }),
+        ).toHaveCount(0);
+        await expect(page.getByText(words.hiddenCopy)).toHaveCount(0);
+    });
+
+    test(`only verified KGÜP days contribute to the verdict in ${language}`, async ({
+        page,
+    }) => {
+        const start = "2026-11-10";
+        await mockHourlyComparison(page, language, "viewer", () => {
+            const data = hourlyComparison();
+            return {
+                ...data,
+                start_date: start,
+                requested_days: 2,
+                matched_days: 2,
+                days: [
+                    { ...data.days[1]!, plan_comparison: plantPlan },
+                    { ...data.days[2]!, plan_comparison: unverifiedPlan },
+                ],
+                plan_comparison: {
+                    ...summary,
+                    planned_hours: 4,
+                    incompatible_plan_days: 1,
+                },
+            };
+        });
+        await page.goto(`${comparison}&start=${start}&end=${methodDate}`);
+        const report = page.getByRole("article", { name: words.article });
+        await expect(
+            report.getByText(words.verdict, { exact: true }),
+        ).toBeVisible();
+        await expect(
+            report.getByText(words.coverage, { exact: true }),
+        ).toBeVisible();
+        await expect(
+            report.getByText(words.basis, { exact: false }),
+        ).toHaveCount(0);
+    });
+    test(`an unverified KGÜP day keeps its daily and hourly table values in ${language}`, async ({
+        page,
+    }) => {
+        const data = hourlyComparison();
+        await mockHourlyComparison(page, language, "viewer", () => ({
+            ...data,
+            matched_days: 2,
+            days: [
+                ...data.days.slice(0, -1),
+                {
+                    ...missingPerformanceDay(methodDate),
+                    plan_comparison: unverifiedPlan,
+                },
+            ],
+            plan_comparison: unavailableSummary,
+        }));
+        await page.goto(
+            `${comparison}&start=2026-11-09&end=${methodDate}&day=${methodDate}`,
+        );
+        const daily = page.getByRole("table", {
+            name: new RegExp(words.first),
+        });
+        const row = daily
+            .getByRole("row")
+            .filter({ has: page.locator(`time[datetime="${methodDate}"]`) });
+        await expect(row.getByRole("cell").nth(2)).toHaveText(words.planTotal);
+        await expect(
+            daily
+                .getByRole("row")
+                .filter({ has: page.locator('time[datetime="2026-11-10"]') })
+                .getByRole("cell")
+                .nth(2),
+        ).toHaveAttribute("aria-label", words.missing);
+
+        const hourly = page.getByRole("table", {
+            name: words.latest,
+            exact: true,
+        });
+        await expect(hourly.locator("tbody tr")).toHaveCount(2);
+        const planHeader = hourly.getByRole("columnheader", {
+            name: `${words.planLabel}, MWh`,
+        });
+        await expect(planHeader).toHaveText(`${words.planLabel}, MWh`);
+        await expect(planHeader).not.toHaveAttribute("aria-label");
+        await expect(
+            hourly.locator("tbody tr").first().locator("td"),
+        ).toHaveText([words.actual, /—/, words.planZero, /—/]);
+        await expect(
+            page.getByRole("article", { name: words.article }),
+        ).toHaveCount(0);
+        await expect(page.getByText(words.hiddenCopy)).toHaveCount(0);
+        await expect(daily.getByRole("columnheader").nth(3)).toHaveText(
+            `${words.planLabel}, MWh`,
+        );
+        await page
+            .getByRole("combobox", { name: words.dayLabel, exact: true })
+            .selectOption("2026-11-10");
+        await expect(page).toHaveURL(/day=2026-11-10/);
+        await expect(
+            page
+                .getByRole("table", { name: new RegExp(words.earlier) })
+                .locator("tbody tr")
+                .first()
+                .locator("td")
+                .nth(2),
+        ).toContainText(words.missing);
+    });
+}
 
 test("the comparison distinguishes an unmapped plant from a period without KGÜP", async ({
     page,
@@ -391,11 +607,11 @@ test("the comparison distinguishes an unmapped plant from a period without KGÜP
         },
     }));
     await page.goto(comparison);
+    await expect(page.getByRole("table").first()).toBeVisible();
     await expect(
-        page.getByText(
-            "The plant needs an EPİAŞ unit mapping to show its plan (KGÜP).",
-        ),
-    ).toBeVisible();
+        page.getByRole("article", { name: "Plant plan comparison" }),
+    ).toHaveCount(0);
+    await expect(page.getByRole("main")).not.toContainText("EPİAŞ");
     await page
         .getByRole("combobox", { name: "Date range" })
         .selectOption("last_week");

@@ -32,7 +32,7 @@ from pyracast.incidents.models import OutageCandidate
 from pyracast.irradiance import local_day_bounds
 from pyracast.openmeteo.series import Model
 from pyracast.plants.models import CalibrationRun, ForecastSeries, MeasurementBasis
-from pyracast.plants.outage_signals import OutageSignal
+from pyracast.plants.outage_signals import DERATING_ALGORITHM, STOP_ALGORITHM, OutageSignal
 from pyracast.plants.production_changes import ProductionChange, change_production
 from tests.support.change_request_boundaries import (
     RequestCase,
@@ -65,7 +65,6 @@ CUSTOMER_FIELDS = {
     "affected",
     "affected_mwh",
     "aggregated",
-    "algorithm_version",
     "applied_observation_id",
     "applied_revision_id",
     "archived_days",
@@ -407,6 +406,7 @@ PRIVATE_VALUES = (
     "private-reference-k05",
 )
 PRIVATE_KEYS = {
+    "algorithm_version",
     "api_key",
     "authorization_reference",
     "authorized_by_id",
@@ -449,6 +449,8 @@ PROVIDER_NAMES = sorted(
             "NOAA",
             "NCEP",
             "open blend",
+            STOP_ALGORITHM,
+            DERATING_ALGORITHM,
             *[member.value for member in Member],
             *[model.value for model in Model],
             *[domain for model in Model for domain in model.domains],
@@ -488,6 +490,8 @@ def _json_strings(node: Any) -> Iterator[str]:
         ('"\N{LATIN SMALL LETTER DOTLESS I}con"', ["icon"]),
         ('"dwd_mtg_open_meteo"', ["dwd", "dwd mtg open meteo", "mtg", "open meteo"]),
         ('["NCEP", "ncep_gfs013"]', ["ncep", "ncep gfs013"]),
+        ('"strong-sun-stop-v1"', ["strong sun stop v1"]),
+        ('{"algorithm_version": "frozen-reference-derating-v1"}', ["frozen reference derating v1"]),
         ('"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"', []),
         ('"aZ7qDWD9k2sOLCASTx4kM0tG9b1Qf5U8Lx3yI9A7c6VeX8j1pH2m4rT0wN3k6s5u"', []),
         ('"EPİAŞ"', []),
@@ -642,7 +646,9 @@ def _store_provider_records(read: SeriesReads) -> None:
 
 def _outage_candidates(read: SeriesReads) -> set[int]:
     signals = []
-    for index, source in enumerate(OutageReferenceSource):
+    for index, (source, algorithm_version) in enumerate(
+        zip(OutageReferenceSource, (STOP_ALGORITHM, DERATING_ALGORITHM), strict=True)
+    ):
         start = NOW - (4 - 2 * index) * HOUR
         end = start + HOUR
         signals.append(
@@ -663,7 +669,7 @@ def _outage_candidates(read: SeriesReads) -> set[int]:
                     "source_site_id": "private-site-k05",
                     "authorization_reference": "private-authorization-k05",
                 },
-                algorithm_version="fixture-stop-v1",
+                algorithm_version=algorithm_version,
             )
         )
     sync_signals(
@@ -673,13 +679,14 @@ def _outage_candidates(read: SeriesReads) -> set[int]:
         evidence_start=NOW - 4 * HOUR,
         evidence_end=NOW,
     )
-    stored = dict(
+    stored = tuple(
         OutageCandidate.objects.filter(plant=read.plant).values_list(
-            "pk", "evidence__reference_source"
+            "pk", "evidence__reference_source", "algorithm_version"
         )
     )
-    assert sorted(stored.values()) == sorted(OutageReferenceSource.values)
-    return set(stored)
+    assert sorted(source for _, source, _ in stored) == sorted(OutageReferenceSource.values)
+    assert {algorithm for _, _, algorithm in stored} == {STOP_ALGORITHM, DERATING_ALGORITHM}
+    return {pk for pk, _, _ in stored}
 
 
 def _route_queries(route: str) -> Iterator[dict[str, str]]:
@@ -700,9 +707,7 @@ def _route_queries(route: str) -> Iterator[dict[str, str]]:
         yield {}
 
 
-def _workbook_strings(
-    content: bytes, disposition: str, retrospective_notice: str | None
-) -> set[str]:
+def _workbook_strings(content: bytes, disposition: str, automatic: bool) -> set[str]:
     header = Message()
     header["Content-Disposition"] = disposition
     filename = header.get_filename()
@@ -712,10 +717,8 @@ def _workbook_strings(
     try:
         _, _, plan = workbook.worksheets
         assert plan.max_row > 1
-        if retrospective_notice is not None:
-            comment = plan["E2"].comment
-            assert comment is not None
-            assert retrospective_notice in comment.text
+        if automatic:
+            assert all(cell.comment is None for row in plan.iter_rows() for cell in row)
         for sheet in workbook.worksheets:
             strings.add(sheet.title)
             for row in sheet.iter_rows():
@@ -729,9 +732,13 @@ def _workbook_strings(
     return strings
 
 
-def _assert_private_fields_absent(content: str, keys: set[str], surface: str) -> None:
+def _confidentiality_hits(
+    content: str, keys: set[str], strings: set[str], surface: str
+) -> list[str]:
     assert not [value for value in PRIVATE_VALUES if value in content], surface
-    assert not PRIVATE_KEYS & keys, surface
+    return sorted(
+        (PRIVATE_KEYS & keys) | {name for value in strings for name in provider_names(value)}
+    )
 
 
 @pytest.mark.django_db(transaction=True)
@@ -762,10 +769,7 @@ def test_customer_surfaces_never_name_a_weather_source(series_reads: SeriesReads
     routes = sorted(_get_routes(get_resolver().url_patterns))
     assert len(routes) == 19
     hits: dict[str, list[str]] = {}
-    for language, retrospective_notice in (
-        ("en", "Calculated retrospectively on"),
-        ("tr", "geriye dönük olarak hesapland\N{LATIN SMALL LETTER DOTLESS I}"),
-    ):
+    for language in ("en", "tr"):
         for route in routes:
             path = "/" + route
             for name, value in values.items():
@@ -779,11 +783,9 @@ def test_customer_surfaces_never_name_a_weather_source(series_reads: SeriesReads
                     strings = _workbook_strings(
                         response.content,
                         response.headers["Content-Disposition"],
-                        retrospective_notice
-                        if query["start_date"] == local_day(-2).isoformat()
-                        else None,
+                        query["plan_mode"] == "automatic",
                     )
-                    _assert_private_fields_absent("\n".join(strings), strings, surface)
+                    content, keys = "\n".join(strings), strings
                 else:
                     data = response.json()
                     if route.endswith("/outage-candidates/"):
@@ -797,10 +799,10 @@ def test_customer_surfaces_never_name_a_weather_source(series_reads: SeriesReads
                         assert day["plan_comparison"]["hours"]
                         assert data["plan_comparison"]["matched_hours"] > 0
                     content = response.content.decode()
-                    _assert_private_fields_absent(content, set(_keys(data)), surface)
+                    keys = set(_keys(data))
                     strings = set(_json_strings(data))
-                if names := sorted({name for value in strings for name in provider_names(value)}):
-                    hits[surface] = names
+                if disclosures := _confidentiality_hits(content, keys, strings, surface):
+                    hits[surface] = disclosures
 
         messages = Path(__file__).resolve().parents[1] / "web" / "messages" / language
         catalogs = sorted(messages.glob("*.json"))
@@ -809,11 +811,10 @@ def test_customer_surfaces_never_name_a_weather_source(series_reads: SeriesReads
             content = catalog.read_text(encoding="utf-8")
             surface = f"web/messages/{language}/{catalog.name}"
             data = json.loads(content)
-            _assert_private_fields_absent(content, set(_keys(data)), surface)
-            if names := sorted(
-                {name for value in _json_strings(data) for name in provider_names(value)}
+            if disclosures := _confidentiality_hits(
+                content, set(_keys(data)), set(_json_strings(data)), surface
             ):
-                hits[surface] = names
+                hits[surface] = disclosures
     assert hits == {}
 
 

@@ -388,7 +388,14 @@ def test_the_shipped_path_check_sees_a_dockerfile_specific_ignore_file(added: st
     assert _unmodelled_ignore_files(tracked, _image_contexts()) == [added]
 
 
-FORBIDDEN_ROOTS = (".github/workflows/", "deploy/", "infra/", "src/", "web/src/")
+FORBIDDEN_ROOTS = (
+    ".github/scripts/",
+    ".github/workflows/",
+    "deploy/",
+    "infra/",
+    "src/",
+    "web/src/",
+)
 FORBIDDEN_NAMES = ("pyproject.toml", "package.json", "uv.lock", "package-lock.json")
 
 
@@ -415,6 +422,7 @@ def test_the_allowlist_holds_only_plain_paths_outside_build_inputs() -> None:
     "entry",
     [
         ".github/workflows/x.yml",
+        ".github/scripts/**",
         ".github/**",
         "infra/terraform/.terraform.lock.hcl",
         "web/package-lock.json",

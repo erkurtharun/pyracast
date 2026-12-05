@@ -6,34 +6,28 @@ import type { components } from "@/lib/schema";
 export function PlantPlanComparison({
     days,
     summary,
+    timezone,
+    daySlot,
 }: {
     days: readonly components["schemas"]["PerformanceDay"][];
     summary: components["schemas"]["PlanComparisonOutput"];
+    timezone: string;
+    daySlot: string | null | undefined;
 }) {
     const t = useTranslations("ForecastPerformance");
     const format = useFormat();
     const id = useId();
-    if (summary.availability !== "available")
-        return (
-            <p className="fine">
-                {t(
-                    summary.availability === "missing_mapping"
-                        ? "official_plan_missing_mapping"
-                        : "official_plan_missing",
-                )}
-            </p>
-        );
-    if (!summary.planned_hours) return null;
+    if (summary.availability === "missing_plan")
+        return <p className="fine">{t("official_plan_missing")}</p>;
+    if (
+        summary.availability !== "available" ||
+        !summary.planned_hours ||
+        !days.some((day) => day.plan_comparison?.measurement_basis_matches)
+    )
+        return null;
 
-    let replayedDays = 0;
-    let assumedConfigurationDays = 0;
-    for (const { plan_comparison: plan } of days) {
-        if (!plan || plan.matched_hours <= 0 || !plan.forecast_calculated_at)
-            continue;
-        replayedDays++;
-        if (plan.forecast_configuration_assumed) assumedConfigurationDays++;
-    }
-
+    const planSlot =
+        days.length === 1 ? days[0]?.plan_comparison?.forecast_slot_at : null;
     const delta = summary.absolute_error_reduction_mwh;
     const size = Math.abs(delta ?? 0);
     const amount =
@@ -56,6 +50,20 @@ export function PlantPlanComparison({
                             amount,
                         })}
                     </p>
+                    {planSlot &&
+                        (!daySlot ||
+                            Date.parse(planSlot) !== Date.parse(daySlot)) && (
+                            <p className="fine">
+                                <time dateTime={planSlot}>
+                                    {t("plan_forecast_time", {
+                                        reference: format.time(
+                                            planSlot,
+                                            timezone,
+                                        ),
+                                    })}
+                                </time>
+                            </p>
+                        )}
                     <dl className="plan-errors">
                         <div>
                             <dt>{t("official_plan_deviation")}</dt>
@@ -86,29 +94,6 @@ export function PlantPlanComparison({
                     planned: summary.planned_hours,
                 })}
             </p>
-            {summary.incompatible_plan_days > 0 && (
-                <p className="fine">
-                    {t("official_plan_meter_mismatch", {
-                        count: summary.incompatible_plan_days,
-                    })}
-                </p>
-            )}
-            <details className="plan-cutoff">
-                <summary>{t("plan_cutoff_label")}</summary>
-                <p className="fine">{t("official_plan_cutoff_help")}</p>
-                {replayedDays > 0 && (
-                    <p className="fine">
-                        {t("plan_replayed_days", { count: replayedDays })}
-                    </p>
-                )}
-                {assumedConfigurationDays > 0 && (
-                    <p className="fine">
-                        {t("plan_assumed_configurations", {
-                            count: assumedConfigurationDays,
-                        })}
-                    </p>
-                )}
-            </details>
         </article>
     );
 }

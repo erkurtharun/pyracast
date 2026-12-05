@@ -36,7 +36,15 @@ def test_viewer_reads_the_same_customer_figures_as_the_workspace_admin(
         admin_answer = read.client.get(read.path(endpoint), query)
         viewer_answer = client.get(read.path(endpoint), query)
         assert admin_answer.status_code == viewer_answer.status_code == 200
-        assert viewer_answer.content == admin_answer.content
+        if endpoint == "performance":
+            viewer_figures = viewer_answer.json()
+            admin_figures = admin_answer.json()
+            assert validate("PerformanceOutput", viewer_figures) == []
+            assert viewer_figures["plan_comparison"].pop("financial_scenario") is None
+            assert admin_figures["plan_comparison"].pop("financial_scenario") is not None
+            assert viewer_figures == admin_figures
+        else:
+            assert viewer_answer.content == admin_answer.content
 
 
 @pytest.mark.parametrize("endpoint", ["forecast", "days", "performance"])

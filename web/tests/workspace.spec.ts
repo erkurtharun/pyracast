@@ -1083,7 +1083,10 @@ test("comparison hides the Excel download while a selected range is loading", as
                 relative_error: null,
                 daily_mae_mwh: null,
                 daily_bias_mwh: null,
-                days: dates.map(missingPerformanceDay),
+                days: dates.map((date) => ({
+                    ...missingPerformanceDay(date),
+                    measured_energy_mwh: 10,
+                })),
             }),
         });
     });
@@ -1178,7 +1181,7 @@ test("the forecast comparison shows its metrics, days not compared and the selec
 
     await page.getByText("Days not compared (1)", { exact: true }).click();
     await expect(
-        page.getByText("No forecast to compare for this day: 2 Nov 2026"),
+        page.getByText("No forecast to compare: 2 Nov 2026"),
     ).toBeVisible();
     await expect(
         page.locator(".stat").filter({

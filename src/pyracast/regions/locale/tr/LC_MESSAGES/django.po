@@ -3778,9 +3778,6 @@ msgstr "Ölçüm esasını doğrula"
 msgid "The plant changed while its measurement basis was confirmed."
 msgstr "Ölçüm esası doğrulanırken santral bilgileri değişti."
 
-msgid "Measurement basis confirmed for the effective date."
-msgstr "Ölçüm esası geçerlilik tarihi için doğrulandı."
-
 msgid "The verified market unit mapping changed"
 msgstr "Doğrulanmış piyasa birimi eşlemesi değişti"
 
@@ -3795,3 +3792,111 @@ msgstr "Piyasa kataloğu santral kimliği"
 
 msgid "Manually verified mapping"
 msgstr "Operatör tarafından doğrulanan eşleme"
+
+msgid "Market unit"
+msgstr "Piyasa birimi"
+
+msgid "EPİAŞ connection"
+msgstr "EPİAŞ bağlantısı"
+
+msgid "Confirm what the plan measures"
+msgstr "Planın neyi ölçtüğünü doğrulayın"
+
+msgid "Applies from %(first)s."
+msgstr "%(first)s tarihinden itibaren geçerli."
+
+msgid "Applies to %(first)s – %(last)s."
+msgstr "%(first)s – %(last)s için geçerli."
+
+msgid "What does the plan measure?"
+msgstr "Plan hangi enerjiyi gösteriyor?"
+
+msgid "Plant meter: %(basis)s."
+msgstr "Santral sayacı: %(basis)s."
+
+msgid "Choose what the plan measures."
+msgstr "Planın neyi ölçtüğünü seçin."
+
+msgid "This plan was confirmed in the meantime. Nothing was changed."
+msgstr "Bu plan bu arada doğrulandı. Hiçbir şey değiştirilmedi."
+
+msgid "The market unit could not be verified."
+msgstr "Piyasa birimi doğrulanamadı."
+
+msgid "Plans not received"
+msgstr "Alınamayan planlar"
+
+msgid "EPİAŞ did not publish a complete plan: %(days)s"
+msgstr "EPİAŞ eksiksiz bir plan yayımlamadı: %(days)s"
+
+msgid "Could not collect the plan: %(days)s"
+msgstr "Plan alınamadı: %(days)s"
+
+msgid "These days are not tried again automatically."
+msgstr "Bu günler kendiliğinden yeniden denenmez."
+
+msgid "No day is waiting to be tried again."
+msgstr "Yeniden denenecek gün yok."
+
+msgid "The plant changed while its missing plans were retried."
+msgstr "Alınamayan planlar yeniden denenirken santral bilgileri değişti."
+
+msgid "Plans received"
+msgstr "Alınan planlar"
+
+msgid "Applies from this date until the next confirmed period."
+msgstr "Bu tarihten bir sonraki doğrulanmış döneme kadar geçerlidir."
+
+msgid "From %(first)s · %(basis)s"
+msgstr "%(first)s tarihinden itibaren · %(basis)s"
+
+msgid ""
+"%(count)s stored plan day is not compared with measured energy until you "
+"confirm this."
+msgid_plural ""
+"%(count)s stored plan days are not compared with measured energy until you "
+"confirm this."
+msgstr[0] ""
+"Bunu doğrulayana kadar kayıtlı %(count)s plan günü ölçülen enerjiyle "
+"karşılaştırılmaz."
+msgstr[1] ""
+"Bunu doğrulayana kadar kayıtlı %(count)s plan günü ölçülen enerjiyle "
+"karşılaştırılmaz."
+
+msgid "and %(count)s more"
+msgid_plural "and %(count)s more"
+msgstr[0] "ve %(count)s gün daha"
+msgstr[1] "ve %(count)s gün daha"
+
+msgid "Try %(count)s day again"
+msgid_plural "Try %(count)s days again"
+msgstr[0] "%(count)s günü yeniden dene"
+msgstr[1] "%(count)s günü yeniden dene"
+
+msgid "%(count)s day will be tried again."
+msgid_plural "%(count)s days will be tried again."
+msgstr[0] "%(count)s gün yeniden denenecek."
+msgstr[1] "%(count)s gün yeniden denenecek."
+
+msgid "Received %(received)s of %(total)s day since %(first)s."
+msgid_plural "Received %(received)s of %(total)s days since %(first)s."
+msgstr[0] ""
+"%(first)s tarihinden bu yana %(total)s günün %(received)s günü alındı."
+msgstr[1] ""
+"%(first)s tarihinden bu yana %(total)s günün %(received)s günü alındı."
+
+msgid "The %(total)s day since %(first)s is received."
+msgid_plural "All %(total)s days since %(first)s received."
+msgstr[0] "%(first)s tarihinden bu yana %(total)s günün tamamı alındı."
+msgstr[1] "%(first)s tarihinden bu yana %(total)s günün tamamı alındı."
+
+msgid ""
+"Measurement basis confirmed from %(day)s for %(count)s stored plan day."
+msgid_plural ""
+"Measurement basis confirmed from %(day)s for %(count)s stored plan days."
+msgstr[0] ""
+"Ölçüm esası %(day)s tarihinden itibaren kayıtlı %(count)s plan günü için "
+"doğrulandı."
+msgstr[1] ""
+"Ölçüm esası %(day)s tarihinden itibaren kayıtlı %(count)s plan günü için "
+"doğrulandı."

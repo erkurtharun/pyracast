@@ -2000,7 +2000,6 @@ export interface components {
             readonly evidence_end: string;
             /** Format: date-time */
             readonly evaluated_at: string;
-            readonly algorithm_version: string;
             readonly meter_sources: string[];
             /** Format: date-time */
             readonly comparison_start: string | null;
@@ -2361,7 +2360,8 @@ export interface components {
             plan_hourly_mae_mwh: number | null;
             /** Format: double */
             forecast_hourly_mae_mwh: number | null;
-            financial_scenario: components["schemas"]["PlanFinancialScenarioOutput"];
+            financial_scenario:
+                components["schemas"]["PlanFinancialScenarioOutput"] | null;
         };
         /**
          * @description * `live` - live

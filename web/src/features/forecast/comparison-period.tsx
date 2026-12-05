@@ -15,7 +15,6 @@ function periodOptions(latest: string) {
     const today = shiftDay(latest, 1);
     const lastMonthEnd = shiftDay(`${today.slice(0, 7)}-01`, -1);
     return [
-        { label: "yesterday", start: latest, end: latest },
         { label: "last_week", start: shiftDay(latest, -6), end: latest },
         { label: "last_month", start: shiftDay(latest, -29), end: latest },
         {
@@ -53,62 +52,72 @@ function rangeProblem(
 
 export function ComparisonPeriod({
     period,
+    defaultDay,
     latest,
     onChoose,
     picker,
     children,
 }: {
-    period: Period;
+    period?: Period;
+    defaultDay: string;
     latest: string;
-    onChoose: (period: Period) => void;
+    onChoose: (period: Period | undefined) => void;
     picker: RefObject<HTMLSelectElement | null>;
     children: ReactNode;
 }) {
     const t = useTranslations("ForecastPerformance");
     const locale = useLocale();
-    const { start, end } = period;
     const fieldsId = useId();
     const startInput = useRef<HTMLInputElement>(null);
     const endInput = useRef<HTMLInputElement>(null);
     const presets = periodOptions(latest);
     const [preferred, setPreferred] = useState<string>();
     const matches = presets.filter(
-        (preset) => preset.start === start && preset.end === end,
+        (preset) => preset.start === period?.start && preset.end === period.end,
     );
-    const active = (
+    const matchingPreset = (
         matches.find(({ label }) => label === preferred) ?? matches[0]
     )?.label;
+    const active = period ? matchingPreset : "latest_compared_day";
     const customLabel =
-        active === undefined
+        period && matchingPreset === undefined
             ? new Intl.DateTimeFormat(locale === "en" ? "en-GB" : locale, {
                   day: "numeric",
                   month: "short",
                   year: "numeric",
                   timeZone: "UTC",
-              }).formatRange(new Date(start), new Date(end))
+              }).formatRange(new Date(period.start), new Date(period.end))
             : undefined;
-    const key = `${start}/${end}`;
+    const key = period
+        ? `${period.start}/${period.end}`
+        : "latest_compared_day";
     const [draft, setDraft] = useState<{
         key: string;
         period: Period;
         problem?: Problem;
     }>();
     const editing = draft?.key === key ? draft : undefined;
-    const values = editing?.period ?? period;
+    const values = editing?.period ??
+        period ?? { start: defaultDay, end: defaultDay };
     const problem = editing?.problem;
 
-    function choose(next: Period) {
+    function choose(next: Period | undefined) {
         closeEditor();
-        if (next.start !== start || next.end !== end) onChoose(next);
+        if (next?.start !== period?.start || next?.end !== period?.end)
+            onChoose(next);
     }
 
     function choosePreset(value: string) {
         if (value === "custom_range") {
-            setDraft({ key, period });
+            setDraft({ key, period: values });
             return;
         }
         if (value === "applied_custom") {
             closeEditor();
+            return;
+        }
+        if (value === "latest_compared_day") {
+            choose(undefined);
             return;
         }
         const preset = presets.find(({ label }) => label === value);
@@ -155,6 +164,9 @@ export function ComparisonPeriod({
                         }
                         onChange={(event) => choosePreset(event.target.value)}
                     >
+                        <option value="latest_compared_day">
+                            {t("latest_compared_day")}
+                        </option>
                         {presets.map(({ label }) => (
                             <option key={label} value={label}>
                                 {t(label)}

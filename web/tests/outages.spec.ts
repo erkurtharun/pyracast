@@ -33,7 +33,12 @@ async function workspace(
     {
         configured = true,
         role = "admin",
-    }: { configured?: boolean; role?: "admin" | "viewer" } = {},
+        timezone = "Europe/Istanbul",
+    }: {
+        configured?: boolean;
+        role?: "admin" | "viewer";
+        timezone?: string;
+    } = {},
 ) {
     const paged = <T>(results: T[]) => ({
         results,
@@ -61,7 +66,7 @@ async function workspace(
         name: "Outage region",
         latitude: 36.9,
         longitude: 30.7,
-        timezone: "Europe/Istanbul",
+        timezone,
         revision: 1,
         status: "approved",
     };
@@ -1086,6 +1091,38 @@ test.describe("in a browser zone west of the plant", () => {
 });
 
 type OutageRow = Schemas["IncidentListOutput"];
+
+test("editing only an outage title keeps the start in the second occurrence of a repeated hour", async ({
+    page,
+}) => {
+    const state = await workspace(page, false, false, {
+        timezone: "Europe/Berlin",
+    });
+    state.elsewhere({
+        ...listedOutage(51, "Inverter offline", null),
+        starts_at: "2026-10-25T01:00:00Z",
+    });
+    await page.getByRole("button", { name: "Outages", exact: true }).click();
+    await page
+        .getByRole("button", { name: "Edit outage", exact: true })
+        .click();
+    const editor = page.getByRole("region", { name: "Edit outage" });
+    await expect(editor.getByLabel("Start", { exact: true })).toHaveValue(
+        "2026-10-25T02:00",
+    );
+    await editor.getByLabel("Title").fill("Inverter disconnected");
+
+    const sent = page.waitForRequest(
+        (request) =>
+            request.method() === "PUT" &&
+            request.url().endsWith("/outages/51/"),
+    );
+    await editor.getByRole("button", { name: "Save", exact: true }).click();
+    expect((await sent).postDataJSON()).toMatchObject({
+        title: "Inverter disconnected",
+        starts_at: "2026-10-25T01:00:00.000Z",
+    });
+});
 
 function listedOutage(
     id: number,

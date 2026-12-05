@@ -4,10 +4,11 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from django.utils import timezone
 
-from pyracast.forecast_method.contract import PlantFacts, Site
+from pyracast.forecast_method.contract import MeterHour, PlantFacts, Site
 from pyracast.incidents.operations import save_incident
 from pyracast.irradiance import local_day_bounds
 from pyracast.metering.models import EpiasConnection
+from pyracast.method_forecasts.assemble import meter_digest
 from pyracast.method_forecasts.inputs import WeatherSite, dated_facts, prepare
 from pyracast.openmeteo.access import Mode
 from pyracast.plants.models import MethodIssueStatus, ProductionObservation
@@ -118,7 +119,7 @@ def test_retrospective_meter_uses_the_request_vintage_and_stops_before_the_slot_
         ends_at=start + 2 * hour,
         available_dc_mw=None,
         available_inverter_mw=None,
-        available_export_mw=None,
+        available_export_mw=0,
     )
     ProductionObservation.objects.create(
         plant=plant,
@@ -138,3 +139,62 @@ def test_retrospective_meter_uses_the_request_vintage_and_stops_before_the_slot_
     ]
     assert result.manifest["meter_snapshot_ids"] == [acquired.pk]
     assert result.manifest["meter_known_by"] == known_by.isoformat()
+
+
+@pytest.mark.parametrize("export_mw", [None, 0], ids=["unknown", "stop"])
+def test_live_and_past_day_training_keep_meter_under_an_outage_of_unknown_capacity(
+    weather_site: WeatherSite, monkeypatch: pytest.MonkeyPatch, export_mw: float | None
+) -> None:
+    plant = weather_site.facts.plant
+    configuration = plant.current_configuration
+    assert configuration is not None
+    member = configuration.created_by
+    provider = EpiasConnection.objects.create(
+        plant=plant,
+        provider_plant_id=2,
+        settlement_plant_id=77,
+        eic="EIC",
+        name="Plant",
+        connected_by=member,
+    )
+    acquisition((configuration, provider), values=["26"] * 3 + [None] * 21)
+    start, _ = local_day_bounds(DAY, weather_site.plant.timezone)
+    hour = timedelta(hours=1)
+    known_by = RUN_SLOT + 4 * hour
+    initial_meter = tuple(MeterHour(start + index * hour, 26.0) for index in range(3))
+    initial_digest = meter_digest(initial_meter)
+    before_live = prepare(weather_site, RUN_SLOT, {})
+    before_past = prepare(weather_site, known_by, {}, meter_known_by=known_by)
+    assert (before_live.inputs.meter, before_live.manifest["meter_sha256"]) == (
+        initial_meter,
+        initial_digest,
+    )
+    assert (before_past.inputs.meter, before_past.manifest["meter_sha256"]) == (
+        initial_meter,
+        initial_digest,
+    )
+
+    monkeypatch.setattr(timezone, "now", lambda: RUN_SLOT - hour)
+    save_incident(
+        member,
+        plant.region.tenant_id,
+        plant.region_id,
+        plant.pk,
+        kind="grid",
+        title="Grid outage",
+        notes="",
+        starts_at=start + hour,
+        ends_at=start + 2 * hour,
+        available_dc_mw=None,
+        available_inverter_mw=None,
+        available_export_mw=export_mw,
+    )
+
+    expected = initial_meter if export_mw is None else (initial_meter[0], initial_meter[2])
+    digest = meter_digest(expected)
+    live = prepare(weather_site, RUN_SLOT, {})
+    past = prepare(weather_site, known_by, {}, meter_known_by=known_by)
+    assert (
+        (live.inputs.meter, live.manifest["meter_sha256"]),
+        (past.inputs.meter, past.manifest["meter_sha256"]),
+    ) == ((expected, digest), (expected, digest))
