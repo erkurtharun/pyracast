@@ -1,7 +1,7 @@
 import html
 import json
 import re
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -177,6 +177,182 @@ def test_console_technical_details_cannot_edit_capacity_after_approval() -> None
         == before
     )
     assert Plant.objects.get(region=system.region).name != "Injected"
+
+
+def test_pending_plant_edit_shows_the_declaration_and_first_capacity_row(
+    site_free: SiteFree,
+) -> None:
+    path = f"/admin/plants/{site_free.region.pk}/"
+    assert f'href="{path}details/"'.encode() in site_free.client.get(path).content
+    page = site_free.client.get(f"{path}details/")
+    assert page.status_code == 200, page.content
+    fields = page.context["form"].fields
+    assert {
+        "production_start",
+        "eic",
+        "dc_capacity_mw",
+        "export_limit_mw",
+        "capacities_from",
+    } <= fields.keys()
+    assert fields["capacities_from"].label == "These values apply from"
+    assert {"timezone", "surface_tilt_degrees", "surface_azimuth_degrees"}.isdisjoint(fields)
+    assert "unknown" not in dict(fields["mounting_type"].choices)
+
+
+@pytest.mark.parametrize("suspended", [False, True])
+def test_platform_cannot_edit_the_declaration_after_first_approval(suspended: bool) -> None:
+    system, plant = approved_plant()
+    client, _ = verified_admin()
+    if suspended:
+        decide_review(system.admin, system.region.pk, "suspend", reason="Pause review")
+    path = f"/admin/plants/{system.region.pk}/"
+    page = client.get(path)
+    assert page.status_code == 200, page.content
+    assert f'href="{path}details/"'.encode() not in page.content
+
+    refused = client.post(f"{path}details/", site_values(name="Unexpected edit"))
+    assert refused.status_code in (400, 404), refused.content
+    plant.refresh_from_db()
+    assert plant.name != "Unexpected edit"
+
+
+def test_preapproval_edit_can_move_production_and_first_capacity_earlier_together(
+    site_free: SiteFree,
+) -> None:
+    path = f"/admin/plants/{site_free.region.pk}/details/"
+    saved = site_free.client.post(
+        path,
+        details(
+            site_free.client,
+            site_free.region,
+            latitude=str(site_free.region.latitude),
+            longitude=str(site_free.region.longitude),
+            mounting_type="tracking",
+            production_start="2026-03-01",
+            capacities_from="2026-03-08",
+        ),
+    )
+
+    assert saved.status_code == 302, saved.content
+    submission = PlantSubmission.objects.values("production_start").get(plant=site_free.plant)
+    assert submission["production_start"] == date(2026, 3, 1)
+    row = PlantCapacityRow.objects.filter(capacity__plant=site_free.plant).latest(
+        "capacity__revision"
+    )
+    assert row.first_day == date(2026, 3, 8)
+
+
+def test_console_add_asks_for_production_start_and_the_mounting_without_defaults(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(timezone, "now", lambda: datetime(2026, 12, 9, 22, tzinfo=UTC))
+    tenant = Tenant.objects.create(name="Console customer")
+    client, _ = verified_admin()
+    path = f"/admin/workspaces/{tenant.pk}/plants/new/"
+    page = client.get(path)
+    form = page.context["form"]
+    fields = form.fields
+    assert {
+        "inverter_capacity_mw",
+        "measurement_basis",
+        "timezone",
+        "surface_tilt_degrees",
+        "surface_azimuth_degrees",
+    }.isdisjoint(fields)
+    assert form["mounting_type"].value() in (None, "")
+    assert dict(fields["mounting_type"].choices)[""]
+    assert fields["capacities_from"].label == "These values apply from (optional)"
+    assert fields["eic"].label == "EIC code (optional)"
+    for field in ("production_start", "capacities_from"):
+        assert fields[field].widget.attrs["max"] == "2026-12-10"
+
+    saved = client.post(
+        path,
+        {
+            "name": "Istanbul plant",
+            "latitude": "41.0082",
+            "longitude": "28.9784",
+            "mounting_type": "fixed",
+            "production_start": "2026-06-01",
+            "capacities_from": "2026-09-01",
+            "dc_capacity_mw": "100",
+            "export_limit_mw": "80",
+        },
+        follow=True,
+    )
+    region = Region.objects.get(tenant=tenant)
+    assert saved.redirect_chain == [(f"/admin/plants/{region.pk}/", 302)]
+    assert b"Plant Istanbul plant created." in saved.content
+    assert PlantCapacityRow.objects.get(capacity__plant__region=region).first_day == date(
+        2026, 9, 1
+    )
+
+
+@pytest.mark.parametrize("with_site", [False, True])
+def test_fixed_panels_show_forecast_availability_before_approval(with_site: bool) -> None:
+    system = make_system()
+    if not with_site:
+        system.binding.delete()
+    create_plant(
+        system.member,
+        system.tenant.pk,
+        system.region.pk,
+        PlantParameters(name="Fixed plant", mounting_type="fixed"),
+        Values(80, 100),
+    )
+    client, _ = verified_admin()
+    page = client.get(f"/admin/plants/{system.region.pk}/")
+
+    notice = b"Forecasts are not yet available for fixed panels."
+    button = b'value="approve"'
+    assert notice in page.content
+    assert page.content.index(notice) < page.content.index(button)
+
+
+def test_location_requests_follow_the_plant_section_and_show_coordinates_only() -> None:
+    system, _ = approved_plant()
+    client, _ = verified_admin()
+    request_location_change(
+        system.member,
+        system.region.pk,
+        system.tenant.pk,
+        expected_revision=system.region.revision,
+        latitude=39.9334,
+        longitude=32.8597,
+        timezone="Europe/Istanbul",
+    )
+    page = client.get(f"/admin/plants/{system.region.pk}/")
+
+    headings = (b'id="details-title"', b'id="location-title"', "Plant schedule (KGÜP)".encode())
+    positions = [page.content.index(heading) for heading in headings]
+    assert positions == sorted(positions)
+    assert b"Requested time zone" not in page.content
+
+
+def test_epias_form_prefills_the_declared_eic(site_free: SiteFree) -> None:
+    client = Client()
+    client.force_login(site_free.member)
+    path = (
+        f"/api/tenants/{site_free.tenant.pk}/regions/{site_free.region.pk}/"
+        f"plants/{site_free.plant.pk}/"
+    )
+    eic = "48W0000000001234"
+    saved = client.put(
+        path,
+        {
+            "name": site_free.plant.name,
+            "expected_revision": site_free.plant.parameters_revision,
+            "mounting_type": "tracking",
+            "production_start": "2025-10-23",
+            "eic": eic,
+        },
+        content_type="application/json",
+    )
+    assert saved.status_code == 200, saved.content
+    approved = site_free.client.post(
+        f"/admin/plants/{site_free.region.pk}/", site_free_approval(site_free.region), follow=True
+    )
+    assert approved.context["epias_form"]["expected_eic"].value() == eic
 
 
 def site_values(**changes: str) -> dict[str, str]:

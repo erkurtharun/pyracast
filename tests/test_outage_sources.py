@@ -126,3 +126,15 @@ def test_satellite_request_respects_local_day_grid_geometry_and_archive_scope() 
 
     plant.latitude = 70
     assert satellite_request(plant, *local_day_bounds(day, plant.timezone)) is None
+
+
+def test_fixed_panels_use_horizontal_satellite_geometry(monkeypatch: pytest.MonkeyPatch) -> None:
+    configuration = PlantConfiguration(latitude=39, longitude=35, mounting_type="fixed")
+    monkeypatch.setattr(configuration, "surface_tilt_degrees", 30.0, raising=False)
+    monkeypatch.setattr(configuration, "surface_azimuth_degrees", 225.0, raising=False)
+    request = satellite_request(
+        configuration, *local_day_bounds(date(2026, 5, 1), "Europe/Istanbul")
+    )
+
+    assert request is not None
+    assert (request.tilt, request.azimuth) == ("0", "0")
