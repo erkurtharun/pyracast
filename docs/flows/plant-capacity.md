@@ -1,22 +1,121 @@
 # Plant capacity over time
 
-A plant has one list of dated panel capacities in MWp and grid export limits in MW. The declaration records the first list. Both values are required and must be positive and finite. The first day defaults to today in the plant’s time zone. Approval keeps the existing list and checks it against the list shown during review.
+A plant has one dated list of panel capacities in MWp and grid export limits in MW. The first
+declaration requires both values and defaults the start to today in the plant's time zone.
 
-Each saved list is an immutable revision. On any plant-local day, the row with the latest start on or before that day supplies both values. The plant API returns the rows newest first and identifies the current, planned and past rows. Days before the first row have no capacity.
+## Entry points
 
-## Edit one row
+- Workspace reads include capacity in GET /api/tenants/{tenant}/sites/ and GET
+  /api/tenants/{tenant}/regions/{region}/plants/. Site and plant creation declare the first row.
+- POST /api/tenants/{tenant}/regions/{region}/plants/{plant}/capacity/ calls
+  `pyracast.plants.capacity.save_capacity`. Every `add`, `correct` or `delete` sends the seen
+  `revision`. Correct and delete identify an `entry`. Add and correct send `first_day` and
+  both capacities.
+- The console's plant review at /admin/plants/{region}/ shows the list. Add plant at
+  /admin/workspaces/{tenant}/plants/new/ declares the first row. Edit plant at
+  /admin/plants/{region}/details/ can correct that row before first approval and lists later rows.
+- `src/pyracast/plants/management/commands/configure_plant.py` accepts capacity options at
+  creation. Those options are refused with `--plant-id`.
 
-A workspace administrator posts `add`, `correct` or `delete` to `/api/tenants/{tenant}/regions/{region}/plants/{plant}/capacity/`. Every operation includes the list `revision` that the administrator saw. Corrections and deletions identify the row by `entry`. Additions and corrections provide `first_day`, `dc_capacity_mw` and `export_limit_mw`.
+## Sequence
 
-The save compares the referenced row with the latest revision under the workspace, region and plant locks. A change to a different row is preserved. An identical retry returns the current list with no new revision. An intervening edit to the same row returns `409 capacity_entry_changed` with the current plant. Duplicate start days, equal neighboring values, a first row after today and deleting the only current row are refused. Deleting a row between two equal rows keeps the earlier of those neighbors.
+```mermaid
+sequenceDiagram
+    actor A as Workspace administrator
+    participant API as Capacity API
+    participant S as Save capacity
+    participant DB as PostgreSQL
+    A->>API: POST operation and seen revision
+    API->>API: Check access, plant scope and input
+    API->>S: Save one row change
+    S->>DB: Begin, lock workspace, recheck membership, lock active region and plant
+    S->>DB: Read latest and, if different, seen revision
+    S->>S: Compare the target row and validate the resulting list
+    alt Refused
+        S-->>API: Roll back and return error
+    else Identical retry or no change
+        S-->>API: Current plant without writes
+    else Changed
+        S->>DB: Insert new revision and rows, record capacity change event
+        S->>DB: Supersede open calibration runs and record completion events
+        opt Values changed in processed outage history
+            S->>DB: Rewind scan, flag affected signals and queue recheck
+        end
+        S->>DB: Commit
+        S-->>API: Current plant
+    end
+    API-->>A: 200 with plant and latest list, or error
+```
 
-Workspace members can read the list. A suspended plant refuses saves. The platform console shows the list. Before first approval, Edit plant requires the earliest row?s date and shows later rows below it. Add plant defaults an empty date to plant-local today and accepts an earlier date. Technical details remain a separate revision. The `configure_plant` command takes capacity when it creates the plant.
+## Data
 
-## Use the values in force
+| Table | R/W | What |
+| --- | --- | --- |
+| `auth_user`, `accounts_membership`, `accounts_tenant` | R | Active workspace membership is rechecked under the workspace lock. |
+| `regions_region`, `plants_plant`, `plants_plantconfiguration`, `plants_plantsubmission` | R | Capacity saves lock the active region and plant. Reads include the time zone and technical declaration. |
+| `plants_plantcapacity`, `plants_plantcapacityrow` | R/W | Read the seen and latest lists and allocate new entry IDs. Write a full list on each changed revision. |
+| `plants_plantevent`, `plants_calibrationrun` | W, R/W | Record the capacity change and the runs it superseded. |
+| `connections_sitebinding`, `metering_epiasconnection`, `metering_epiasconnectionrevision` | R | Installation date and connected meter bound the scan's history. |
+| `incidents_outagedetectionscan`, `incidents_outagecandidate`, `incidents_outagecandidateevidence` | R/W | Queue the rewind and version the affected pending signals and their evidence. |
+| `plants_methodissue`, `method_forecasts_retrospectiverequest` | R/W | The forecast and retrospective flows record and read capacity pins. |
+| `incidents_plantincident`, `incidents_incidentrevision` | R/W | The outage flow records and reads the declared panel capacity. |
 
-- A live forecast pins the newest list recorded by its slot. Retrospective requests pin the list shown at request time, and recorded replay reads the issued revision. The history starts on the later of the first capacity day and the facts history start.
-- The background forecast uses the list available at snapshot collection. New payloads read day-specific capacity. Existing payloads and their saved scenarios stay as issued.
-- An outage records the panel capacity in force at its local start. A start before the first row uses that first row. Scenarios scale a reported available panel capacity against its recorded denominator. The production preview checks each hour against the applicable row.
-- A save records one capacity event and supersedes open calibration runs. A change within processed outage history queues a recheck bounded by the scan?s history limit. The scan can rewind to the start of a stop or baseline that overlaps the changed day. A planned step needs no recheck. The save performs no weather or meter collection.
+## Authorization
 
-The cutover checks existing values before adding tables. A submission awaiting approval must agree with the capacity in force on the cutover day. It copies each facts revision into a capacity revision, links issued work by its original facts revision and preserves the panel value used in each outage declaration.
+- Active workspace members can read capacity. The capacity API requires the workspace
+  administrator and rechecks the role while holding the workspace lock.
+- The platform administrator uses the MFA-gated console to read capacity, declare it on Add
+  plant and correct the earliest row before first approval. After approval the console shows
+  capacity read-only.
+- Suspended plants can be read and refuse capacity saves. Trashed plants are outside the active
+  region scope for reads and saves.
+
+## Failure paths
+
+| Condition | Result |
+| --- | --- |
+| Signed out, missing or stale CSRF token | `401 not_authenticated` or `403 csrf_failed`, respectively |
+| No active workspace membership, or member without the administrator role tries to save | `403 membership_required` or `403 workspace_admin_required`, respectively |
+| Region or plant missing, outside the requested scope or trashed | `404 not_found` |
+| Unsupported method, malformed JSON | `405 method_not_allowed` or `400 bad_request`, respectively |
+| Invalid input, unknown revision or entry, nonpositive or nonfinite capacity | `400 invalid_request` |
+| Duplicate day, equal neighboring values, or no row in force today after the change | `400 invalid_request`. A duplicate day identifies the existing entry. |
+| Suspended plant | `400 plant_edit_blocked` |
+| Another save changed or deleted the targeted row | `409 capacity_entry_changed` with the entry and current plant, unless the requested result already holds |
+| Database lock timeout, deadlock or canceled query | `503 busy`, `503 database_conflict` or `503 request_timeout`, respectively |
+| Console capacity form invalid, capacity fields submitted after approval, or details form stale | HTTP 400 form page. The latter two use form error codes `invalid_request` and `conflict`, respectively. |
+| Capacity changed since the console approval page opened | HTTP 400 review page with the `conflict` refusal message. |
+| Cutover preflight fails | Migration raises `RuntimeError` with plant IDs and failed rules before schema changes. |
+
+## Rules and invariants
+
+- The row in force is the last start on or before the plant-local day. Before the first row
+  there is no capacity. The API returns newest first with current, planned and past states.
+- Each revision is immutable. Both values must be finite and positive. Start days are unique,
+  adjacent pairs differ, and one row must be in force today. A stale save can preserve changes
+  to other rows. Deleting between equal neighbors keeps the earlier neighbor.
+- Approval checks the capacity values shown during review. A live issue pins the newest list
+  recorded by its slot. A retrospective request pins the list seen at request time, and recorded
+  replay uses the issue's pin. History starts at the later of the first capacity day and the
+  facts history start. Background forecasts use the list held at snapshot collection.
+- An outage records the panel capacity in force at its local start, using the first row for
+  earlier starts. Scenario scaling uses that recorded value as the denominator. Production
+  plausibility uses the capacity in force on the observed day.
+- Every changed save supersedes pending or running calibration runs. An effective change in
+  processed outage history queues a recheck within the scan's history limit. The scan can
+  rewind further to the start of an active stop or overlapping baseline within that limit.
+- Before schema changes, `src/pyracast/plants/migrations/0017_plant_capacity.py` validates the
+  latest dated list wherever facts exist. A configured plant requires facts and a current
+  configuration matching today's pair, as must any submission awaiting approval for that
+  plant. An unconfigured plant requires a submission with both values. The cutover copies
+  facts revisions, links existing issues and retrospective requests by their original facts
+  revision, and preserves the panel value from each outage's declared configuration.
+
+## Tests
+
+- `tests/test_plant_capacity.py` covers access, validation, concurrent saves and immutable lists.
+- `tests/test_site_onboarding.py` and `tests/test_admin_plant_console.py` cover declaration,
+  pre-approval correction and stale approval.
+- `tests/test_capacity_pins.py` and `tests/test_capacity_readers.py` cover forecast pins,
+  retrospective replay, outage rechecks, calibration, background forecasts and production.
+- `tests/test_capacity_migration.py` covers backfill and refusal before schema changes.

@@ -83,6 +83,10 @@ class RowDetails(TypedDict):
     dc_capacity_mw: float
 
 
+class CapacityRowJSON(RowDetails):
+    entry: int
+
+
 class CapacityConflictError(ConflictError):
     def __init__(self, plant: Plant, entry: int) -> None:
         super().__init__(ErrorCode.CAPACITY_ENTRY_CHANGED, details={"entry": entry})
@@ -180,9 +184,9 @@ def latest_capacity(plant_id: int, *, as_of: datetime | None = None) -> PlantCap
     return revisions.prefetch_related("rows").first()
 
 
-def with_latest_capacity(plants: QuerySet[Plant]) -> QuerySet[Plant]:
+def capacity_rows_subquery(capacity_id: OuterRef) -> ArraySubquery:
     rows = (
-        PlantCapacityRow.objects.filter(capacity_id=OuterRef("pk"))
+        PlantCapacityRow.objects.filter(capacity_id=capacity_id)
         .order_by("first_day")
         .values(
             item=JSONObject(
@@ -193,25 +197,34 @@ def with_latest_capacity(plants: QuerySet[Plant]) -> QuerySet[Plant]:
             )
         )
     )
+    return ArraySubquery(rows)
+
+
+def decode_capacity_rows(rows: Sequence[CapacityRowJSON]) -> tuple[Row, ...]:
+    return tuple(
+        Row(
+            row["entry"],
+            date.fromisoformat(row["first_day"]),
+            row["export_limit_mw"],
+            row["dc_capacity_mw"],
+        )
+        for row in rows
+    )
+
+
+def with_latest_capacity(plants: QuerySet[Plant]) -> QuerySet[Plant]:
+    rows = capacity_rows_subquery(OuterRef("pk"))
     revision = (
         PlantCapacity.objects.filter(plant_id=OuterRef("pk"))
         .order_by("-revision")
-        .values(item=JSONObject(revision=F("revision"), rows=ArraySubquery(rows)))[:1]
+        .values(item=JSONObject(revision=F("revision"), rows=rows))[:1]
     )
     return plants.annotate(capacity_version=Subquery(revision))
 
 
 def plant_capacity(plant: Plant) -> tuple[int, tuple[Row, ...]] | None:
     if (version := getattr(plant, "capacity_version", None)) is not None:
-        return version["revision"], tuple(
-            Row(
-                row["entry"],
-                date.fromisoformat(row["first_day"]),
-                row["export_limit_mw"],
-                row["dc_capacity_mw"],
-            )
-            for row in version["rows"]
-        )
+        return version["revision"], decode_capacity_rows(version["rows"])
     if (capacity := latest_capacity(plant.pk)) is None:
         return None
     return capacity.revision, capacity_rows(capacity)

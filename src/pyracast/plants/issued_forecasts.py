@@ -7,11 +7,17 @@ from typing import TYPE_CHECKING, TypedDict, cast
 from django.contrib.postgres.expressions import ArraySubquery
 from django.db.models import F, OuterRef, Q, QuerySet, Subquery, Value
 from django.db.models.fields.json import KeyTransform
-from django.db.models.functions import Coalesce, JSONObject
+from django.db.models.functions import Coalesce
 
 from pyracast.forecasts.faults import DamagedStoredDataError, decoding, log_fault
 from pyracast.forecasts.selection import ForecastOption, day_total, is_day_ahead
-from pyracast.plants.capacity import Row, capacity_rows, in_force
+from pyracast.plants.capacity import (
+    Row,
+    capacity_rows,
+    capacity_rows_subquery,
+    decode_capacity_rows,
+    in_force,
+)
 from pyracast.plants.forecast_archive import forecast_cutoff
 from pyracast.plants.forecasting import stored_figure
 
@@ -21,7 +27,6 @@ from .models import (
     MethodIssueOrigin,
     MethodIssueStatus,
     Plant,
-    PlantCapacityRow,
     PlantConfiguration,
     PlantProductionPlan,
     ProductionPlanSource,
@@ -62,33 +67,15 @@ def _eligible_issues(plant_id: int, known_by: datetime) -> QuerySet[MethodIssue]
 
 
 def _with_capacity(issues: QuerySet[MethodIssue]) -> QuerySet[MethodIssue]:
-    rows = PlantCapacityRow.objects.filter(capacity_id=OuterRef("capacity_id")).values(
-        row=JSONObject(
-            entry=F("entry"),
-            first_day=F("first_day"),
-            export_limit_mw=F("export_limit_mw"),
-            dc_capacity_mw=F("dc_capacity_mw"),
-        )
+    return issues.select_related("capacity").annotate(
+        pinned_rows=capacity_rows_subquery(OuterRef("capacity_id"))
     )
-    return issues.select_related("capacity").annotate(pinned_rows=ArraySubquery(rows))
 
 
 def capacity_for_issue(issue: MethodIssue) -> Row | None:
-    if (held := getattr(issue, "pinned_rows", None)) is None:
-        return in_force(capacity_rows(issue.capacity), issue.target_date)
-    return next(
-        (
-            Row(
-                row["entry"],
-                date.fromisoformat(row["first_day"]),
-                row["export_limit_mw"],
-                row["dc_capacity_mw"],
-            )
-            for row in reversed(held)
-            if row["first_day"] <= issue.target_date.isoformat()
-        ),
-        None,
-    )
+    held = getattr(issue, "pinned_rows", None)
+    rows = capacity_rows(issue.capacity) if held is None else decode_capacity_rows(held)
+    return in_force(rows, issue.target_date)
 
 
 def issue_at_current_location() -> Q:

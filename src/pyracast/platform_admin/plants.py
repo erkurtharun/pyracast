@@ -61,6 +61,7 @@ def timezone_options() -> tuple[str, ...]:
     return tuple(sorted(available_zones()))
 
 
+# The web's coordinateValue in site-location.ts parses coordinates the same way.
 PLANT_NUMBER = re.compile(r"-?(?:0|[1-9]\d*)(?:[.,]\d+)?", re.ASCII)
 DEFAULT_ZONE = "Europe/Istanbul"
 
