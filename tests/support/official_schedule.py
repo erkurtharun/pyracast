@@ -14,8 +14,7 @@ from pyracast.plants.approval import approve_region
 from pyracast.plants.models import Plant
 from pyracast.plants.parameters import PlantParameters
 from pyracast.plants.sites import submit_site
-from pyracast.regions.operations import configure_binding
-from tests.support.domain import FakeAdapter, System
+from tests.support.domain import FakeAdapter, System, seed_binding
 
 _DEFAULT_UNIT = OfficialScheduleUnitInput(31, 843, "40W000000000843U")
 
@@ -89,7 +88,7 @@ def verified_schedule(
         longitude=29,
         timezone=TIMEZONE.key,
     )
-    binding = configure_binding(
+    binding = seed_binding(
         system.admin,
         region.pk,
         provider_account_id=system.account.pk,
