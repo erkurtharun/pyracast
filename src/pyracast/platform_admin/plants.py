@@ -21,6 +21,7 @@ from rest_framework import serializers
 from pyracast.accounts.authorization import require_platform_admin
 from pyracast.accounts.models import Tenant
 from pyracast.errors import ConflictError, DomainError, ErrorCode
+from pyracast.method_forecasts.capacity_save import revise_pending_declaration
 from pyracast.method_forecasts.operator import ALTITUDE_REQUIRED, FORECAST_DETAILS_CHANGED
 from pyracast.plants.capacity import (
     POSITIVE_CAPACITY,
@@ -37,7 +38,6 @@ from pyracast.plants.models import (
     MountingType,
     Plant,
 )
-from pyracast.plants.operations import revise_pending_declaration
 from pyracast.plants.parameters import MOUNTING_REQUIRED, PRODUCTION_START_REQUIRED, declaration
 from pyracast.plants.site_api import SiteInput
 from pyracast.plants.sites import submit_site
@@ -255,8 +255,6 @@ def save_plant_details(
         if not form.is_valid():
             return None
         site = form.site
-        if capacity is None:
-            raise DomainError(ErrorCode.CONFIGURATION_UNAVAILABLE)
         values = site.capacity_values()
         row = Row(
             capacity[1][0].entry,

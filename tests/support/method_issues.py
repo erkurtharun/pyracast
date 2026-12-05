@@ -10,7 +10,7 @@ from django.contrib.auth.models import User
 from django.utils import timezone
 
 from pyracast.irradiance import local_day_bounds
-from pyracast.plants.capacity import Row, latest_capacity, record_capacity
+from pyracast.plants.capacity import Row, capacity_rows, latest_capacity, record_capacity
 from pyracast.plants.models import (
     CapacityOrigin,
     MountingType,
@@ -42,6 +42,19 @@ def capacity_of(plant: Plant) -> PlantCapacity:
     capacity = latest_capacity(plant.pk)
     assert capacity is not None
     return capacity
+
+
+def capacity_at(plant: Plant, moment: datetime) -> PlantCapacity:
+    capacity = latest_capacity(plant.pk, as_of=moment)
+    assert capacity is not None
+    return capacity
+
+
+def rows_at(plant_id: int, moment: datetime) -> tuple[Row, ...]:
+    """The rows a reader selects for a forecast collected at `moment`."""
+    capacity = latest_capacity(plant_id, as_of=moment)
+    assert capacity is not None
+    return capacity_rows(capacity)
 
 
 def enrol_capacity(
@@ -86,13 +99,14 @@ def enroll(
     monkeypatch: pytest.MonkeyPatch,
     *,
     at: datetime = SLOT - timedelta(days=4),
+    rows: tuple[Row, ...] = FACTS,
 ) -> PlantMethodFacts:
     from pyracast.plants.models import PlantMethodFacts
 
     latitude, longitude = region_point(plant)
     with monkeypatch.context() as clock:
         clock.setattr(timezone, "now", lambda: at)
-        enrol_capacity(plant, system.admin, at)
+        enrol_capacity(plant, system.admin, at, rows)
         return PlantMethodFacts.objects.create(
             latitude=latitude,
             longitude=longitude,

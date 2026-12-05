@@ -8,7 +8,8 @@ declaration requires both values and defaults the first capacity day to the decl
 - Workspace reads include capacity in GET /api/tenants/{tenant}/sites/ and GET
   /api/tenants/{tenant}/regions/{region}/plants/. Site and plant creation declare the first row.
 - POST /api/tenants/{tenant}/regions/{region}/plants/{plant}/capacity/ calls
-  `pyracast.plants.capacity.save_capacity`. Every `add`, `correct` or `delete` sends the seen
+  `pyracast.method_forecasts.capacity_save.save_capacity`, which composes the list change with the
+  calibration and outage-scan follow-ups. Every `add`, `correct` or `delete` sends the seen
   `revision`. Correct and delete identify an `entry`. Add and correct send `first_day` and
   both capacities.
 - The console's plant review at /admin/plants/{region}/ shows the list. Add plant at
@@ -30,7 +31,7 @@ sequenceDiagram
     API->>S: Save one row change
     S->>DB: Begin, lock workspace, recheck membership, lock active region and plant
     S->>DB: Read latest and, if different, seen revision
-    S->>S: Compare the target row and validate the resulting list
+    S->>S: Compare the target row (and the neighbours a delete or a move joins) and validate the resulting list
     alt Refused
         S-->>API: Roll back and return error
     else Identical retry or no change
@@ -81,7 +82,7 @@ sequenceDiagram
 | Invalid input, unknown revision or entry, nonpositive or nonfinite capacity | `400 invalid_request` |
 | Duplicate day, equal neighboring values, or no row in force today after the change | `400 invalid_request`. A duplicate day identifies the existing entry. |
 | Suspended plant | `400 plant_edit_blocked` |
-| Another save changed or deleted the targeted row | `409 capacity_entry_changed` with the entry and current plant, unless the requested result already holds |
+| Another save changed or deleted the targeted row; for a delete, changed, deleted or added a row directly before or after it; for a correction that moves its row away, made the two rows it stood between equal while the move was valid on the confirmed list (a move already invalid there keeps its field error) | `409 capacity_entry_changed` with the current plant as `current` (the shared plant conflict shape), unless the requested result already holds |
 | Database lock timeout, deadlock or canceled query | `503 busy`, `503 database_conflict` or `503 request_timeout`, respectively |
 | Console capacity form invalid or details form stale | HTTP 400 form page. A stale form uses `conflict`. |
 | Console details page opened or submitted after the plant's first approval | HTTP 404. |
@@ -97,6 +98,12 @@ sequenceDiagram
 - Each revision is immutable. Both values must be finite and positive. Start days are unique,
   adjacent pairs differ, and one row must be in force today. A stale save can preserve changes
   to other rows. Deleting between equal neighbors keeps the earlier neighbor.
+- A save is checked in one order (`capacity.apply`): the targeted entry (unknown, already as
+  requested, changed since); a delete's neighbors as shown; for a move, the rows it leaves
+  being equal now, a conflict only when the move was valid on the shown list; then on the
+  latest list a row in force today, positive values, a duplicate day, equal neighbors. A request
+  invalid on the shown list therefore keeps a field error, and a move onto a taken day names
+  the entry there even after another writer made other rows equal.
 - Approval checks the capacity values shown during review. A live issue pins the newest list
   recorded by its slot. A retrospective request pins the list seen at request time, and recorded
   replay uses the issue's pin. History starts at the later of the first capacity day and the
@@ -108,11 +115,13 @@ sequenceDiagram
   processed outage history queues a recheck within the scan's history limit. The scan can
   rewind further to the start of an active stop or overlapping baseline within that limit.
 - Before schema changes, `src/pyracast/plants/migrations/0017_plant_capacity.py` validates the
-  latest dated list wherever facts exist. A configured plant requires facts and a current
-  configuration matching today's pair, as must any submission awaiting approval for that
-  plant. An unconfigured plant requires a submission with both values. The cutover copies
-  facts revisions, links existing issues and retrospective requests by their original facts
-  revision, and preserves the panel value from each outage's declared configuration.
+  latest dated list wherever facts exist. A configured plant requires facts, and any submission
+  awaiting approval for it must match today's row. A current configuration whose pair differs
+  from today's row is reported in the migration output (plant ID and both pairs) and enters no
+  row: the dated list stays. An unconfigured plant requires a submission with both values. The
+  cutover copies facts revisions, links existing issues and retrospective requests by their
+  original facts revision, and preserves the panel value from each outage's declared
+  configuration, so scenarios of issued days keep their figures.
 
 ## Tests
 

@@ -11,7 +11,7 @@ from pyracast.plants.models import CalibrationRun, Plant, PlantConfiguration, Pr
 from pyracast.plants.operations import create_plant
 from pyracast.plants.parameters import PlantParameters
 from pyracast.regions.models import Region, RegionStatus
-from tests.support.domain import NOW, System, plant_today
+from tests.support.domain import NOW, System
 from tests.support.production_changes import edit, write
 
 # Deleted by name in `pyracast.trash`.
@@ -59,6 +59,8 @@ PURGED = frozenset(
         "plants.ForecastIssuance",
         "plants.MethodIssue",
         "plants.Plant",
+        "plants.PlantCapacity",
+        "plants.PlantCapacityRow",
         "plants.PlantConfiguration",
         "plants.PlantEvent",
         "plants.PlantMethodFacts",
@@ -106,8 +108,12 @@ def sibling_plant(system: System) -> Plant:
         system.member,
         system.tenant.pk,
         region.pk,
-        PlantParameters(production_start=plant_today(), mounting_type="fixed", name="Second plant"),
-        Values(2, 2),
+        PlantParameters(
+            production_start=(NOW - timedelta(days=100)).date(),
+            mounting_type="fixed",
+            name="Second plant",
+        ),
+        Values(2, 2, (NOW - timedelta(days=100)).date()),
     )
     assert plant.current_configuration_id is not None
     PlantConfiguration.objects.filter(pk=plant.current_configuration_id).update(

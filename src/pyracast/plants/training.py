@@ -31,7 +31,7 @@ from pyracast.plants.calibration_runs import (
     requeue_run,
     start_run,
 )
-from pyracast.plants.capacity import latest_capacity
+from pyracast.plants.capacity import current_capacity
 from pyracast.plants.forecasting import power_limit
 from pyracast.plants.incident_policy import exclusions_changed
 from pyracast.plants.measurements import production_identity_current
@@ -79,8 +79,7 @@ def _supersede_reason(
         return SupersedeReason.CONFIGURATION_CHANGED
     if run.binding_id != configuration.binding_id:
         return SupersedeReason.BINDING_CHANGED
-    capacity = latest_capacity(run.plant_id)
-    if capacity is None or capacity.pk != run.capacity_id:
+    if current_capacity(run.plant_id).pk != run.capacity_id:
         return SupersedeReason.CAPACITY_CHANGED
     if not production_identity_current(run):
         return SupersedeReason.PRODUCTION_SOURCE_CHANGED

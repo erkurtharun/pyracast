@@ -29,6 +29,7 @@ from tests.support.admin_setup import (
     VALIDATION_FAILURES,
     admin_system,
     form_fields,
+    plant_without_declaration,
     review_fields,
     setup_input,
     setup_url,
@@ -168,7 +169,7 @@ def test_setup_csrf_deleted_regions_and_missing_binding_states() -> None:
     )
     assert b'value="approve"' not in response.content
     assert b'id="provider-title"' not in response.content
-    Plant.objects.create(region=region, name="Legacy plant")
+    plant_without_declaration(system, region, "Legacy plant")
     response = client.get(reverse("admin:workspace_plant", args=(region.pk,)))
     assert b"No saved technical details or customer submission" in response.content
     system.region.deleted_at = timezone.now()

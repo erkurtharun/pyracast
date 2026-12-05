@@ -362,18 +362,19 @@ def test_new_configuration_accepts_old_meter_history_and_future_batch_rolls_back
 ) -> None:
     monkeypatch.setattr(timezone, "now", lambda: NOW)
     system = make_system(approved=True)
+    start = NOW - timedelta(days=7)
+    history_day = start.astimezone(ZoneInfo(system.binding.timezone)).date()
     plant = create_plant(
         system.member,
         system.tenant.pk,
         system.region.pk,
-        PlantParameters(production_start=plant_today(), mounting_type="fixed", name="New"),
-        Values(130, 130),
+        PlantParameters(production_start=history_day, mounting_type="fixed", name="New"),
+        Values(130, 130, history_day),
     )
     configuration = plant.current_configuration
     assert configuration is not None
     assert configuration.created_at == NOW
-    start = NOW - timedelta(days=7)
-    saved_actuals(system, start.astimezone(ZoneInfo(system.binding.timezone)).date())
+    saved_actuals(system, history_day)
     past = ObservationInput(start, start + timedelta(hours=1), 26)
     future = ObservationInput(NOW, NOW + timedelta(hours=1), 26)
     with pytest.raises(ValidationError, match="already ended"):

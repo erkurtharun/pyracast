@@ -22,7 +22,12 @@ from pyracast.plants.measurements import (
     production_identity_current,
     select_measurements,
 )
-from pyracast.plants.models import CalibrationRun, PlantConfiguration, ProductionObservation
+from pyracast.plants.models import (
+    CalibrationRun,
+    PlantCapacity,
+    PlantConfiguration,
+    ProductionObservation,
+)
 from pyracast.plants.numerics import (
     DAYLIGHT_COVERAGE_POLICY,
     CalibrationSample,
@@ -325,8 +330,6 @@ def _select_reference_cohort(
 def build_calibration_dataset(
     run: CalibrationRun, configuration: PlantConfiguration
 ) -> CalibrationDataset:
-    if run.capacity is None:
-        raise ValueError("A calibration requires a capacity revision.")
     capacity = calibration_capacity(run, configuration)
     limit = power_limit(configuration, capacity.export_limit_mw)
     required_windows = _daylight_windows(run, configuration)
@@ -437,7 +440,7 @@ def build_calibration_dataset(
         "configuration_declared_at": configuration.created_at.isoformat(),
         "configuration_time_policy": "current-declaration-applied-retrospectively-v1",
         "binding_id": configuration.binding_id,
-        "capacity_revision": run.capacity.revision,
+        "capacity_revision": cast(PlantCapacity, run.capacity).revision,
         "dc_capacity_mw": capacity.dc_capacity_mw,
         "limit_mw": limit,
         "measurement_basis": configuration.measurement_basis,

@@ -66,6 +66,7 @@ def test_storage_enforces_the_issue_origin(
     issue = MethodIssue(
         plant=live.plant,
         configuration=live.configuration,
+        capacity=live.capacity,
         facts=live.facts,
         version=live.version,
         target_date=live.target_date,

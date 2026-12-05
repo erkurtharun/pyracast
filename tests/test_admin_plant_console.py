@@ -15,8 +15,9 @@ from django.utils import timezone
 
 from pyracast.accounts.models import Tenant
 from pyracast.forecasts.validation import validate_binding
+from pyracast.method_forecasts.capacity_save import save_capacity
 from pyracast.plants.approval import approve_region, decide_review
-from pyracast.plants.capacity import Add, Row, Values, save_capacity
+from pyracast.plants.capacity import Add, Row, Values
 from pyracast.plants.models import (
     Plant,
     PlantCapacityRow,

@@ -232,6 +232,7 @@ def test_only_applicable_paid_issues_visible_before_cutoff_are_selected(
             data
             | {
                 "plant": sibling,
+                "capacity": capacity_of(sibling),
                 "facts": sibling_facts,
                 "configuration_id": sibling.current_configuration_id,
             }

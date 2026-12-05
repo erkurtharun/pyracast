@@ -16,6 +16,7 @@ from pyracast.connections.models import BindingHealth, ProviderAccount, SiteBind
 from pyracast.errors import ConflictError, ErrorCode
 from pyracast.forecasts.models import CollectionJob
 from pyracast.forecasts.validation import validate_binding
+from pyracast.method_forecasts.capacity_save import save_capacity
 from pyracast.plants.approval import (
     DECLARED_FIELDS,
     UNDECLARED_FIELDS,
@@ -25,7 +26,7 @@ from pyracast.plants.approval import (
     decide_review,
     declaration_fingerprint,
 )
-from pyracast.plants.capacity import Correct, Row, save_capacity
+from pyracast.plants.capacity import Correct, Row
 from pyracast.plants.models import PlantConfiguration, PlantSubmission
 from pyracast.regions.models import AuditAction, AuditEvent, Region, RegionStatus
 from pyracast.regions.review import TRANSITIONS, set_review_status

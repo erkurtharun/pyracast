@@ -25,7 +25,8 @@ from pyracast.plants.calibration_runs import (
     finish_run,
     pin_inputs,
 )
-from pyracast.plants.capacity import Row, capacity_rows, in_force, latest_capacity
+from pyracast.plants.capacity import Row, capacity_rows, current_capacity, in_force
+from pyracast.plants.forecasting import power_limit
 from pyracast.plants.incident_policy import exclusions_changed
 from pyracast.plants.measurements import (
     Measurement,
@@ -122,9 +123,7 @@ def prepare_calibration(plant_id: int, now: datetime | None = None) -> Calibrati
             return None
         moment = timezone.now() if now is None else max(now, timezone.now())
         today = moment.astimezone(ZoneInfo(configuration.timezone)).date()
-        revision = latest_capacity(plant.pk)
-        if revision is None:
-            return None
+        revision = current_capacity(plant.pk)
         capacity = in_force(capacity_rows(revision), today)
         if capacity is None:
             return None
@@ -152,7 +151,7 @@ def prepare_calibration(plant_id: int, now: datetime | None = None) -> Calibrati
             configuration, start, end, moment, observation_id_cutoff=watermark
         )
         days = _matched_days(configuration, rows, moment, capacity)
-        if not days or (days[-1] - days[0]).days < 6:
+        if not days:
             return None
         inputs = pin_inputs(configuration, days[0], days[-1], moment, watermark)
         comparison = current_activation(plant, configuration)
@@ -162,14 +161,20 @@ def prepare_calibration(plant_id: int, now: datetime | None = None) -> Calibrati
         equal_inputs = Q(input_sha256=inputs.input_sha256)
         if latest is not None and not inputs.production_snapshot_ids:
             equal_inputs |= Q(input_sha256="", observation_id_cutoff__gte=watermark)
+        # A run from before the cutover has no list pin; the values its fit recorded stand for it.
+        equal_capacity = Q(capacity=revision) | Q(
+            capacity=None,
+            dataset_manifest__dc_capacity_mw=capacity.dc_capacity_mw,
+            dataset_manifest__limit_mw=power_limit(configuration, capacity.export_limit_mw),
+        )
         previous = CalibrationRun.objects.filter(
             compared,
             Q(status=CalibrationStatus.FAILED, last_error=CalibrationError.INVALID_CALIBRATION_DATA)
             | Q(status=CalibrationStatus.FAILED, completed_at__gt=moment - FAILED_RUN_RETRY_DELAY)
             | Q(result__policy_version=POLICY_VERSION),
             equal_inputs,
+            equal_capacity,
             configuration=configuration,
-            capacity=revision,
             window_start__lte=days[0],
             window_end__gte=days[-1],
         ).select_related("binding")

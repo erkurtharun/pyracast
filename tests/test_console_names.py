@@ -331,7 +331,7 @@ def test_the_plant_edit_page_names_the_plant_and_its_technical_details(
 
 
 @pytest.mark.parametrize(
-    ("language", "labels", "breadcrumb"),
+    ("language", "labels", "capacity_labels", "breadcrumb"),
     [
         (
             "en",
@@ -343,6 +343,7 @@ def test_the_plant_edit_page_names_the_plant_and_its_technical_details(
                 "EIC code",
                 "Meter point",
             ),
+            ("Panel capacity (MWp)", "Grid export limit (MW)"),
             "Technical details",
         ),
         (
@@ -355,12 +356,17 @@ def test_the_plant_edit_page_names_the_plant_and_its_technical_details(
                 "EIC kodu",
                 "Ölçüm noktas\u0131",
             ),
+            ("Panel kurulu gücü (MWp)", "Şebekeye veriş s\u0131n\u0131r\u0131 (MW)"),
             "Teknik bilgiler",
         ),
     ],
 )
 def test_the_record_browser_names_the_technical_details(
-    monkeypatch: pytest.MonkeyPatch, language: str, labels: tuple[str, ...], breadcrumb: str
+    monkeypatch: pytest.MonkeyPatch,
+    language: str,
+    labels: tuple[str, ...],
+    capacity_labels: tuple[str, ...],
+    breadcrumb: str,
 ) -> None:
     _system, plant = make_plant(monkeypatch)
     html = page(
@@ -369,6 +375,8 @@ def test_the_record_browser_names_the_technical_details(
     )
     for label in labels:
         assert f"<label>{label}:</label>" in html
+    for label in capacity_labels:
+        assert f"<label>{label}:</label>" not in html
     assert f'<a href="/admin/plants/plantconfiguration/">{breadcrumb}</a>' in html
 
 

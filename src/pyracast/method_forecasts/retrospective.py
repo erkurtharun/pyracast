@@ -71,8 +71,12 @@ class Slot:
     slot_at: datetime
 
 
-def latest_facts(plant: Plant) -> PlantMethodFacts | None:
-    return PlantMethodFacts.objects.filter(plant=plant).order_by("-revision").first()
+def latest_facts(plant: Plant, as_of: datetime) -> PlantMethodFacts | None:
+    return (
+        PlantMethodFacts.objects.filter(plant=plant, recorded_at__lte=as_of)
+        .order_by("-revision")
+        .first()
+    )
 
 
 def _slot_on(day: date) -> Slot:
@@ -90,7 +94,9 @@ def _period(
         return None
 
     zone = ZoneInfo(region.timezone)
-    first = max(SINGLE_RUNS_FROM.date() + 2 * DAY, history_start(facts, capacity) + 60 * DAY)
+    first = max(
+        SINGLE_RUNS_FROM.date() + 2 * DAY, history_start(facts.history_from, capacity) + 60 * DAY
+    )
     first_job = (
         MethodSlotJob.objects.filter(plant=plant)
         .order_by("slot_at")
@@ -354,10 +360,9 @@ def selection_plant(region_id: int) -> Plant | None:
 
 
 def _latest_inputs(plant: Plant, now: datetime) -> tuple[PlantMethodFacts, PlantCapacity] | None:
-    if (facts := latest_facts(plant)) is None:
-        return None
     capacity = latest_capacity(plant.pk, as_of=now)
-    return (facts, capacity) if capacity is not None else None
+    facts = latest_facts(plant, now)
+    return (facts, capacity) if capacity is not None and facts is not None else None
 
 
 def read_selection(plant: Plant | None, now: datetime) -> Selection | None:

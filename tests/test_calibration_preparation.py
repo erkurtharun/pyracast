@@ -13,10 +13,13 @@ from pyracast.irradiance import local_day_bounds
 from pyracast.plants import measurements, training
 from pyracast.plants.activation import activate_calibration, reset_calibration
 from pyracast.plants.calibration_data import build_calibration_dataset
+from pyracast.plants.calibration_runs import calibration_capacity
+from pyracast.plants.forecasting import power_limit
 from pyracast.plants.models import (
     CalibrationActivation,
     CalibrationRun,
     Plant,
+    PlantEvent,
     ProductionObservation,
 )
 from pyracast.plants.numerics import POLICY_VERSION, FitResult
@@ -147,6 +150,30 @@ def test_activating_candidate_does_not_repeat_the_same_dataset(
     run = ready_run(system, plant)
     activate_calibration(system.admin, system.tenant.pk, system.region.pk, plant.pk, run.pk)
     assert prepare_calibration(plant.pk) is None
+
+
+@pytest.mark.parametrize("panels_added", [0, 1], ids=["same-capacity", "other-capacity"])
+def test_an_active_fit_from_before_the_cutover_does_not_repeat_on_the_same_data(
+    monkeypatch: pytest.MonkeyPatch, panels_added: int
+) -> None:
+    system, plant = make_plant(monkeypatch)
+    add_days(system, plant, 2, 7)
+    run = ready_run(system, plant)
+    activate_calibration(system.admin, system.tenant.pk, system.region.pk, plant.pk, run.pk)
+    capacity = calibration_capacity(run, run.configuration)
+    CalibrationRun.objects.filter(pk=run.pk).update(
+        capacity=None,
+        dataset_manifest=run.dataset_manifest
+        | {
+            "dc_capacity_mw": capacity.dc_capacity_mw + panels_added,
+            "limit_mw": power_limit(run.configuration, capacity.export_limit_mw),
+        },
+    )
+    scheduled = PlantEvent.objects.filter(plant=plant, action="calibration_scheduled")
+    before = scheduled.count()
+    next_run = prepare_calibration(plant.pk)
+    assert (next_run is not None) == bool(panels_added)
+    assert scheduled.count() == before + panels_added
 
 
 @pytest.mark.parametrize("old_status", ["ready", "rejected", "insufficient"])

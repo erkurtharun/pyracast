@@ -59,6 +59,36 @@ def test_configuring_existing_technical_details_refuses_capacity_options(
         )
 
 
+def test_creating_a_plant_requires_both_capacity_options(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pyracast.plants.models import Plant
+
+    system, _ = neutral_plant(monkeypatch)
+    plants = Plant.objects.count()
+    with pytest.raises(
+        CommandError,
+        match=r"Plant configuration failed: supply panel capacity and grid export limit\.",
+    ):
+        call_command(
+            "configure_plant",
+            "--username",
+            system.member.username,
+            "--region-id",
+            str(system.region.pk),
+            "--name",
+            "Second plant",
+            "--mounting-type",
+            "fixed",
+            "--production-start",
+            HISTORY_FROM.isoformat(),
+            "--dc-capacity-mw",
+            "5",
+            stdout=StringIO(),
+        )
+    assert Plant.objects.count() == plants
+
+
 def test_status_replays_the_same_inputs_after_another_run_is_stored(
     monkeypatch: pytest.MonkeyPatch, settings: LazySettings
 ) -> None:

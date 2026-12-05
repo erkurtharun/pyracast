@@ -810,6 +810,12 @@ CASES: dict[str, Case] = {
         "De\u011ferleri kontrol edip yeniden kaydedin.",
         domain("ConflictError", "plant_parameters_changed"),
     ),
+    "capacity_entry_changed": Case(
+        409,
+        "This change was edited while you were editing. Check it and save again.",
+        "Bu değişiklik siz düzenlerken değişti. Kontrol edip yeniden kaydedin.",
+        domain("ConflictError", "capacity_entry_changed"),
+    ),
     "plant_edit_blocked": Case(
         400,
         "The plant's technical details cannot be changed now.",

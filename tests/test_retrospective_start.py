@@ -364,6 +364,7 @@ def test_postgresql_refuses_an_invalid_request(
         )
     values: dict[str, SqlValue] = {
         "plant_id": plant.pk,
+        "capacity_id": capacity_of(plant).pk,
         "facts_id": facts.pk,
         "actor_id": system.admin.pk,
         "first_day": DAY,
@@ -379,10 +380,10 @@ def test_postgresql_refuses_an_invalid_request(
     ):
         cursor.execute(
             "INSERT INTO method_forecasts_retrospectiverequest "
-            "(plant_id, facts_id, actor_id, first_day, last_day, times, created_at, "
+            "(plant_id, capacity_id, facts_id, actor_id, first_day, last_day, times, created_at, "
             "status, finished_at) "
-            "VALUES (%(plant_id)s, %(facts_id)s, %(actor_id)s, %(first_day)s, %(last_day)s, "
-            "'[\"09:50\"]', %(created_at)s, %(status)s, %(finished_at)s)",
+            "VALUES (%(plant_id)s, %(capacity_id)s, %(facts_id)s, %(actor_id)s, %(first_day)s, "
+            "%(last_day)s, '[\"09:50\"]', %(created_at)s, %(status)s, %(finished_at)s)",
             values | change,
         )
     assert violated_constraint(error.value) == constraint
