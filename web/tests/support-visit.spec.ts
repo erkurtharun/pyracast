@@ -424,6 +424,35 @@ test("the address without a trailing slash opens the visit portfolio", async ({
     await expect(page).toHaveURL(workspace);
 });
 
+test("a workspace whose number only begins with the visited one's opens without the visit", async ({
+    page,
+}) => {
+    await visitPage(page);
+    await page.route("**/api/tenants/", (route) =>
+        route.fulfill({
+            json: paged([
+                tenantRow({
+                    id: 70,
+                    name: "Neighbour workspace",
+                    role: "viewer",
+                }),
+            ]),
+        }),
+    );
+    await page.route("**/api/tenants/70/sites/", (route) =>
+        route.fulfill({ json: paged([]) }),
+    );
+    await page.goto("/app/w/70/");
+    await expect(
+        page
+            .getByRole("banner")
+            .getByText("Neighbour workspace", { exact: true }),
+    ).toBeVisible();
+    await expect(
+        page.getByRole("region", { name: "Support visit" }),
+    ).toHaveCount(0);
+});
+
 test("a lost Leave answer shows the connection message and keeps the exit available", async ({
     page,
 }) => {
@@ -596,7 +625,7 @@ for (const language of ["en", "tr"] as const) {
         await readOnlyTabs(page, tabs.settings);
     });
 
-    test(`a ${language} denied forecast keeps the visit and the plant screen`, async ({
+    test(`a denied forecast keeps the visit and the plant screen in ${language}`, async ({
         page,
     }) => {
         await visitPage(page, language);

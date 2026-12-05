@@ -595,17 +595,19 @@ async function adoptHandedOver(
     return "handed";
 }
 
+function showsWorkspace(visit: SupportVisit, pathname: string) {
+    const workspace = `/app/w/${visit.tenant_id}`;
+    return pathname === workspace || pathname.startsWith(`${workspace}/`);
+}
+
 function applySession(session: Session, sentAt?: number) {
     const owner = sessionOwner(session) ?? null;
     if (documentOwner === undefined) {
         documentOwner = owner;
         const ended = previousEnd(owner);
         const visit = session.support;
-        const pathname = window.location.pathname;
-        const workspace = `/app/w/${visit?.tenant_id}`;
         const supportVisit =
-            visit &&
-            (pathname === workspace || pathname.startsWith(`${workspace}/`))
+            visit && showsWorkspace(visit, window.location.pathname)
                 ? visit
                 : undefined;
         setSupportVisit(supportVisit?.visit_id);

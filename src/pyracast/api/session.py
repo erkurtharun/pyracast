@@ -115,8 +115,9 @@ class LanguageInput(InputSerializer):
 class SessionSupportEndView(APIView):
     @extend_schema(request=None, responses={204: None})
     def post(self, request: Request) -> Response:
-        if visit := support.named_visit(http_request(request)):
-            support.close(visit, SupportClosing.LEFT, request=request)
+        django_request = http_request(request)
+        if visit := support.named_visit(django_request):
+            support.close(visit, SupportClosing.LEFT, request=django_request)
         return Response(status=204)
 
 
