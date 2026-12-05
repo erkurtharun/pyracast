@@ -14,6 +14,7 @@ from pyracast.forecasts.history import HISTORY_SELECTION_POLICY
 from pyracast.forecasts.models import SnapshotSourceKind
 from pyracast.plants.automation_state import AutomationCause, set_automation_state
 from pyracast.plants.calibration_runs import current_activation
+from pyracast.plants.capacity import latest_capacity
 from pyracast.plants.events import record_plant_event
 from pyracast.plants.incident_policy import exclusions_changed
 from pyracast.plants.measurements import production_identity_current
@@ -81,6 +82,9 @@ def activation_blocker(
         or run.configuration_id != configuration.pk
         or not provider_configuration_is_current(configuration)
     ):
+        return ActivationBlocker.CONFIGURATION_CHANGED
+    capacity = latest_capacity(plant.pk)
+    if capacity is None or capacity.pk != run.capacity_id:
         return ActivationBlocker.CONFIGURATION_CHANGED
     if not production_identity_current(run):
         return ActivationBlocker.PRODUCTION_SOURCE_CHANGED

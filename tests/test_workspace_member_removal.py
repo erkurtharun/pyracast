@@ -38,6 +38,7 @@ from pyracast.errors import DomainError, ErrorCode
 from pyracast.notifications import recipients
 from pyracast.notifications.models import ReminderRecipientTie, ReminderSchedule
 from pyracast.notifications.recipients import recipient_key
+from pyracast.plants.capacity import Values
 from pyracast.plants.models import Plant
 from pyracast.plants.operations import create_plant
 from pyracast.plants.parameters import PlantParameters
@@ -89,7 +90,8 @@ def test_removal_revokes_access_in_existing_session_and_preserves_account_and_re
         system.member,
         system.tenant.pk,
         system.region.pk,
-        PlantParameters(name="PV", dc_capacity_mw=1),
+        PlantParameters(name="PV"),
+        Values(1, 1),
     )
     viewer = User.objects.create_user(username="viewer", email="viewer@example.com")
     Membership.objects.create(tenant=system.tenant, user=viewer)

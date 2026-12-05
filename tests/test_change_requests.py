@@ -319,7 +319,9 @@ def test_incident_overlap_and_configuration_change_are_derived_conflicts(
         request_detail(case.system.member, case.system.tenant.pk, request.pk)["conflict"]
         is not None
     )
-    revise_plant(*case.scope(case.system.member), PlantParameters(name="Plant", dc_capacity_mw=150))
+    revise_plant(
+        *case.scope(case.system.member), PlantParameters(name="Plant", inverter_capacity_mw=150)
+    )
     with pytest.raises(ConflictError, match="changed after this change request was sent"):
         approve(case, request)
     detail = request_detail(case.system.member, case.system.tenant.pk, request.pk)

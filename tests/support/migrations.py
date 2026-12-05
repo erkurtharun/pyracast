@@ -1,11 +1,57 @@
 from collections.abc import Collection
+from datetime import date, datetime
 from typing import Any
 
+from django.apps.registry import Apps
 from django.core.management.color import no_style
 from django.db import connection
 from django.db.migrations.executor import MigrationExecutor
 from django.db.migrations.recorder import MigrationRecorder
 from django.db.models import Model, QuerySet
+
+from tests.support.domain import System
+
+
+def historical_state(*targets: tuple[str, str]) -> Apps:
+    return MigrationExecutor(connection).loader.project_state(list(targets)).apps
+
+
+def legacy_configuration(apps: Apps, system: System) -> tuple[int, int]:
+    plant = apps.get_model("plants", "Plant")._default_manager.create(
+        region_id=system.region.pk, name="Plant"
+    )
+    configuration = apps.get_model("plants", "PlantConfiguration")._default_manager.create(
+        **{
+            "plant_id": plant.pk,
+            "region_id": system.region.pk,
+            "binding_id": system.binding.pk,
+            "created_by_id": system.member.pk,
+            "revision": 1,
+            "dc_capacity_mw": 130,
+            "export_limit_mw": 100,
+        }
+    )
+    plant.current_configuration_id = configuration.pk
+    plant.save(update_fields=("current_configuration",))
+    return plant.pk, configuration.pk
+
+
+def record_cutover_facts(plant_id: int, actor_id: int, recorded_at: datetime) -> None:
+    location = ("plants", "0016_configuration_location")
+    migrate(location)
+    facts = historical_state(location).get_model("plants", "PlantMethodFacts")
+    facts._default_manager.create(
+        **{
+            "plant_id": plant_id,
+            "revision": 1,
+            "altitude_m": 1000,
+            "history_from": date(2025, 11, 1),
+            "recorded_at": recorded_at,
+            "actor_id": actor_id,
+            "reason": "Record plant history",
+            "facts": [{"first_day": "2025-11-01", "dc_mw": 130, "export_limit_mw": 100}],
+        }
+    )
 
 
 def leaf_nodes() -> list[tuple[str, str]]:

@@ -47,6 +47,7 @@ def test_capacity_save_updates_the_list_without_recollecting_data(
     capacity_site: CapacitySite, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     site = capacity_site
+    assert site.plant.current_configuration_id is not None
     scan, _ = OutageDetectionScan.objects.update_or_create(
         plant=site.plant,
         defaults={
@@ -289,6 +290,7 @@ def test_a_stale_same_row_edit_conflicts_after_administrator_transfer(
     )
     assert stale.status_code == 409, stale.content
     assert stale.json()["code"] == "capacity_entry_changed"
+    assert stale.json()["entry"] == 2
     assert stale.json()["current"] == first.json()
     assert PlantEvent.objects.filter(plant=site.plant, action="capacity_changed").count() == 1
 

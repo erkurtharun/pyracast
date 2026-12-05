@@ -77,7 +77,7 @@ def test_configuration_revision_enqueues_its_own_ninety_day_history(
         system.tenant.pk,
         system.region.pk,
         plant.pk,
-        PlantParameters(name=plant.name, dc_capacity_mw=140, export_limit_mw=100),
+        PlantParameters(name=plant.name, inverter_capacity_mw=140),
     )
     jobs = EpiasCollectionJob.objects.filter(connection=linked)
     assert jobs.filter(configuration_id=prior_configuration_id).count() == 90

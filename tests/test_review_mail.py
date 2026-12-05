@@ -74,7 +74,7 @@ def plant_system(*, language: str | None = None, approved: bool = False) -> Syst
     system = make_system()
     addressed(system.member, ADMIN_ADDRESS, language)
     plant = Plant.objects.create(region=system.region, name="Kayseri solar park")
-    PlantSubmission.objects.create(plant=plant, dc_capacity_mw=4.2, submitted_by=system.member)
+    PlantSubmission.objects.create(plant=plant, submitted_by=system.member)
     validate_binding(system.admin, system.binding.pk, FakeAdapter(), timezone.now())
     if approved:
         approve(system)

@@ -11,7 +11,7 @@ from django.core.management.base import CommandError
 from pyracast.forecasts.models import CollectionJob
 from pyracast.hosted_weather.models import HostedRun
 from pyracast.plants.models import MethodIssue, PlantMethodFacts
-from tests.support.method_issues import fake_version, recorded_access
+from tests.support.method_issues import capacity_of, fake_version, recorded_access
 from tests.support.retrospective import (
     DAY,
     NOW,
@@ -69,6 +69,7 @@ def test_trial_computes_the_same_retrospective_day_without_storing_any_rows(
         DAY,
         TIMES,
         expected_facts=facts.pk,
+        expected_capacity=capacity_of(facts.plant).pk,
         now=NOW,
     )
     deliver_retrospective_unit(request.units.get().pk, monotonic=lambda: 0)
@@ -116,6 +117,7 @@ def test_stored_lines_preserve_digests_and_include_a_refused_and_an_untouched_up
         DAY,
         TIMES,
         expected_facts=facts.pk,
+        expected_capacity=capacity_of(facts.plant).pk,
         now=NOW,
     )
     midnight = SLOT.replace(hour=0, minute=0)
@@ -163,8 +165,11 @@ def test_live_input_export_ignores_retrospective_rows_without_live_inputs(
 
     system, _, facts = retrospective_plant(monkeypatch)
     site = WeatherSite(
-        PlantFacts(Site(39, 35, 1000), system.region.timezone, dated_facts(facts)),
+        PlantFacts(
+            Site(39, 35, 1000), system.region.timezone, dated_facts(capacity_of(facts.plant))
+        ),
         facts,
+        capacity_of(facts.plant),
         SLOT,
         Mode.PAID,
     )

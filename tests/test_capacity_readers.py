@@ -10,7 +10,7 @@ from pyracast.incidents.operations import save_incident
 from pyracast.method_forecasts.outage_runtime import _claim, _publish, evaluate_claim
 from pyracast.plants.activation import activate_calibration
 from pyracast.plants.forecasting import power_intervals
-from pyracast.plants.models import PlantConfiguration, PlantEvent
+from pyracast.plants.models import PlantEvent
 from pyracast.plants.numerics import MODEL_VERSION
 from pyracast.plants.operations import request_calibration
 from pyracast.plants.production_changes import PreparedChange, capacity_warnings
@@ -68,6 +68,7 @@ def test_capacity_history_corrections_rewind_the_scan_to_the_first_changed_day(
     capacity_site: CapacitySite,
 ) -> None:
     site = capacity_site
+    assert site.plant.current_configuration_id is not None
     scan, _ = OutageDetectionScan.objects.update_or_create(
         plant=site.plant,
         defaults={
@@ -92,6 +93,7 @@ def test_a_scan_claimed_before_a_capacity_save_cannot_publish(
     capacity_site: CapacitySite,
 ) -> None:
     site = capacity_site
+    assert site.plant.current_configuration_id is not None
     scan, _ = OutageDetectionScan.objects.update_or_create(
         plant=site.plant,
         defaults={
@@ -137,20 +139,19 @@ def test_a_calibration_of_an_older_capacity_list_cannot_be_activated(
     old = ready_run(site.system, site.plant)
     response = site.save("add", **FUTURE)
     assert response.status_code == 200, response.content
-    with pytest.raises(ValidationError, match="no longer"):
+    with pytest.raises(ValidationError, match="calculated for earlier technical details"):
         activate_calibration(
             site.system.admin, site.system.tenant.pk, site.system.region.pk, site.plant.pk, old.pk
         )
     run = request_run(site.system, site.plant)
+    assert run.capacity is not None
     assert run.capacity.revision == 2
 
 
 def test_a_run_without_a_capacity_pin_is_superseded_at_claim(capacity_site: CapacitySite) -> None:
     site = capacity_site
     run = request_run(site.system, site.plant)
-    model = type(run)
-    if hasattr(model, "capacity"):
-        model.objects.filter(pk=run.pk).update(**{"capacity_id": None})
+    type(run).objects.filter(pk=run.pk).update(capacity_id=None)
     run_calibration(run.pk, MORNING)
     run.refresh_from_db()
     assert run.status == "superseded"
@@ -160,9 +161,6 @@ def test_a_run_without_a_capacity_pin_is_superseded_at_claim(capacity_site: Capa
 
 def test_calibration_normalizes_by_the_current_capacity_row(capacity_site: CapacitySite) -> None:
     site = capacity_site
-    PlantConfiguration.objects.filter(pk=site.plant.current_configuration_id).update(
-        dc_capacity_mw=130
-    )
     history(site.system, site.plant)
     run = request_run(site.system, site.plant)
     assert run_calibration(run.pk, MORNING)
@@ -207,9 +205,6 @@ def test_workspace_console_displays_the_current_row_panel_capacity(
     capacity_site: CapacitySite,
 ) -> None:
     site = capacity_site
-    PlantConfiguration.objects.filter(pk=site.plant.current_configuration_id).update(
-        dc_capacity_mw=115.5
-    )
     operator, _ = verified_admin()
     url = reverse("admin:workspace_tenant", args=(site.system.tenant.pk,))
     response = operator.get(url)

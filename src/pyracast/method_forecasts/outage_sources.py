@@ -17,6 +17,7 @@ from pyracast.forecasts.sources import stored_intervals
 from pyracast.forecasts.trust import reference_problems
 from pyracast.irradiance import local_day_bounds
 from pyracast.openmeteo.satellite import HOUR, SatelliteRequest, SatelliteSeries
+from pyracast.plants.capacity import Row, in_force, local_day
 from pyracast.plants.measurements import Measurement
 from pyracast.plants.models import MountingType, ObservationQuality, PlantConfiguration
 from pyracast.plants.outage_signals import DetectionHour, ReferencePiece
@@ -43,7 +44,11 @@ class PowerEvidence:
 
 
 def solcast_hours(
-    configuration: PlantConfiguration, start: datetime, end: datetime, cutoff: datetime
+    configuration: PlantConfiguration,
+    start: datetime,
+    end: datetime,
+    cutoff: datetime,
+    rows: tuple[Row, ...],
 ) -> dict[datetime, tuple[ReferencePiece, ...]]:
     binding = configuration.binding
     if binding is None or reference_problems(binding):
@@ -95,8 +100,16 @@ def solcast_hours(
                 or left in pieces
             ):
                 continue
+            capacity = in_force(rows, local_day(left, configuration.timezone))
+            if capacity is None:
+                continue
             power = reference_power_mw(
-                configuration, left, right, row.power_kw, model_version=model
+                configuration,
+                left,
+                right,
+                row.power_kw,
+                model_version=model,
+                dc_capacity_mw=capacity.dc_capacity_mw,
             )
             if isfinite(power) and power >= 0:
                 pieces[left] = ReferencePiece(
@@ -189,6 +202,7 @@ def comparable_day(
     references: ReferenceHours,
     *,
     source: str,
+    dc_capacity_mw: float,
 ) -> tuple[DetectionHour, ...]:
     start, end = local_day_bounds(day, configuration.timezone)
     observer = Observer(configuration.latitude, configuration.longitude)
@@ -204,11 +218,7 @@ def comparable_day(
         else:
             irradiance = solar.get(hour)
             gti = irradiance.gti_wm2 if irradiance is not None else None
-            pieces = (
-                ()
-                if gti is None
-                else (ReferencePiece(1, configuration.dc_capacity_mw * gti / 1000, None),)
-            )
+            pieces = () if gti is None else (ReferencePiece(1, dc_capacity_mw * gti / 1000, None),)
         result.append(
             DetectionHour(
                 hour,

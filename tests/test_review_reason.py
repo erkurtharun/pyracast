@@ -13,7 +13,7 @@ from pyracast.accounts.models import Membership, Tenant, WorkspaceRole
 from pyracast.errors import ConflictError
 from pyracast.forecasts.validation import validate_binding
 from pyracast.plants.approval import ReviewDecision, approve_region
-from pyracast.plants.models import PlantSubmission
+from pyracast.plants.models import PlantCapacityRow
 from pyracast.regions.models import AuditAction, AuditEvent, Region, RegionStatus
 from pyracast.regions.operations import configure_binding, submit_region
 from pyracast.regions.review import SETUP_CHANGED
@@ -271,7 +271,7 @@ def test_a_rejected_plant_accepts_edits_of_its_declaration() -> None:
     )
 
     assert response.status_code == 200, response.content
-    assert PlantSubmission.objects.get(plant=plant).dc_capacity_mw == 5.5
+    assert PlantCapacityRow.objects.get(capacity__plant=plant).dc_capacity_mw == 5.5
     assert status_of(system.region) == RegionStatus.REJECTED
 
 

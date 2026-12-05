@@ -8,7 +8,7 @@ from pyracast.forecast_method.contract import Member
 from pyracast.hosted_weather.models import HostedRun
 from pyracast.plants.models import MethodIssue, MethodIssueOrigin, Plant, PlantMethodFacts
 from tests.support.domain import System
-from tests.support.method_issues import VERSION, enroll, neutral_plant
+from tests.support.method_issues import VERSION, capacity_of, enroll, neutral_plant
 
 NOW = datetime(2026, 12, 1, 10, tzinfo=UTC)
 DAY = date(2026, 11, 24)
@@ -75,6 +75,7 @@ def held_issue(
 ) -> MethodIssue:
     return MethodIssue.objects.create(
         plant=facts.plant,
+        capacity=capacity_of(facts.plant),
         configuration=facts.plant.current_configuration,
         facts=facts,
         version=VERSION,

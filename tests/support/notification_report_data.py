@@ -3,6 +3,7 @@ from django.utils import timezone
 
 from pyracast.notifications.models import NotificationDelivery
 from pyracast.notifications.scheduler import enqueue_due
+from pyracast.plants.capacity import Values
 from pyracast.plants.models import Plant
 from pyracast.plants.operations import create_plant
 from pyracast.plants.parameters import PlantParameters
@@ -20,7 +21,8 @@ def report_delivery(
         system.member,
         system.tenant.pk,
         system.region.pk,
-        PlantParameters(name="Electrical plant", dc_capacity_mw=130, export_limit_mw=100),
+        PlantParameters(name="Electrical plant"),
+        Values(100, 130),
     )
     if with_snapshot:
         return system, plant, saved_delivery(system)

@@ -31,6 +31,7 @@ from pyracast.forecasts.models import CollectionJob, ForecastSnapshot, Historica
 from pyracast.forecasts.trust import PROBLEM_MESSAGES, reference_problems
 from pyracast.irradiance import local_day_bounds
 from pyracast.irradiance.solcast_export import load_json_file
+from pyracast.plants.capacity import Values
 from pyracast.plants.operations import create_plant
 from pyracast.plants.parameters import PlantParameters
 from pyracast.regions.models import AuditEvent, Region
@@ -405,7 +406,8 @@ def test_calibration_is_prepared_once_after_whole_archive_commits(
         system.member,
         system.tenant.pk,
         system.region.pk,
-        PlantParameters(name="Plant", dc_capacity_mw=1),
+        PlantParameters(name="Plant"),
+        Values(1, 1),
     )
     path = power_file(tmp_path)
     observed: list[int] = []

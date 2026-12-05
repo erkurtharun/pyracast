@@ -14,9 +14,7 @@ from pyracast.forecasts.timing import update_start
 from pyracast.forecasts.validation import validate_binding
 from pyracast.notifications.models import NotificationDelivery, ReminderSchedule
 from pyracast.plants.approval import approve_region
-from pyracast.plants.models import PlantConfiguration
-from pyracast.plants.operations import create_plant
-from pyracast.plants.parameters import PlantParameters
+from pyracast.plants.models import Plant, PlantConfiguration
 from pyracast.regions.models import Region, RegionStatus
 from pyracast.regions.operations import configure_binding, correct_location
 from tests.support.admin_setup import admin_system
@@ -59,9 +57,6 @@ def test_upgrade_keeps_the_live_approval_slot_and_each_historical_location(
     region_id = system.region.pk
     Region.objects.filter(pk=region_id).update(timezone="Europe/Berlin")
     SiteBinding.objects.filter(pk=system.binding.pk).update(timezone="Europe/Berlin")
-    plant = create_plant(
-        system.member, system.tenant.pk, region_id, PlantParameters(name="Plant", dc_capacity_mw=13)
-    )
     old_approval = NOW - timedelta(days=2)
     validate_binding(system.admin, system.binding.pk, FakeAdapter(), old_approval)
     approve_region(system.admin, region_id, system.binding.pk, old_approval)
@@ -108,6 +103,37 @@ def test_upgrade_keeps_the_live_approval_slot_and_each_historical_location(
 
     schedule = ReminderSchedule.objects.create(region_id=region_id, effective_from=NOW)
     apps = _previous_schema()
+    legacy = apps.get_model("plants", "Plant")._default_manager.create(
+        region_id=region_id, name="Plant"
+    )
+    configurations = apps.get_model("plants", "PlantConfiguration")._default_manager
+    for revision, binding in enumerate((system.binding, current), start=1):
+        legacy_configuration = configurations.create(
+            **{
+                "plant_id": legacy.pk,
+                "region_id": region_id,
+                "binding_id": binding.pk,
+                "created_by_id": system.admin.pk,
+                "revision": revision,
+                "dc_capacity_mw": 13,
+                "export_limit_mw": 13,
+            }
+        )
+        legacy.current_configuration_id = legacy_configuration.pk
+    legacy.save(update_fields=("current_configuration",))
+    facts = apps.get_model("plants", "PlantMethodFacts")._default_manager
+    facts.create(
+        **{
+            "plant_id": legacy.pk,
+            "revision": 1,
+            "altitude_m": 1000,
+            "history_from": NOW.date(),
+            "recorded_at": NOW,
+            "actor_id": system.admin.pk,
+            "reason": "Record history",
+            "facts": [{"first_day": NOW.date().isoformat(), "dc_mw": 13, "export_limit_mw": 13}],
+        }
+    )
     old_delivery = _legacy_delivery(apps, schedule.pk, system.binding.pk, old_approval)
     new_delivery = _legacy_delivery(apps, schedule.pk, current.pk, NOW)
     forward()
@@ -125,7 +151,7 @@ def test_upgrade_keeps_the_live_approval_slot_and_each_historical_location(
         "approved_revision": 2,
         "approved_at": before,
     }
-    plant.refresh_from_db()
+    plant = Plant.objects.get(pk=legacy.pk)
     configuration = plant.current_configuration
     assert configuration is not None
     assert configuration.region_revision == Region.objects.get(pk=region_id).revision

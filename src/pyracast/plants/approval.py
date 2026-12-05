@@ -16,6 +16,7 @@ from pyracast.accounts.event_mail import enqueue_review_mail
 from pyracast.connections.models import BindingHealth, Provider, ProviderAccount, SiteBinding
 from pyracast.errors import ConflictError, DomainError, ErrorCode
 from pyracast.forecasts.models import CollectionEndpoint, CollectionJob
+from pyracast.plants.capacity import capacity_rows, details, latest_capacity
 from pyracast.plants.models import (
     CONFIGURATION_PARAMETERS,
     Plant,
@@ -127,6 +128,12 @@ def fingerprint_of(rows: Declarations) -> str:
         [
             plant.pk,
             plant.name,
+            [
+                {field: without_negative_zero(value) for field, value in details(row).items()}
+                for row in capacity_rows(capacity)
+            ]
+            if (capacity := latest_capacity(plant.pk)) is not None
+            else [],
             *(
                 without_negative_zero(getattr(record, field, None))
                 for field in sorted(DECLARED_FIELDS)

@@ -23,6 +23,7 @@ from pyracast.accounts.models import (
 )
 from pyracast.accounts.operations import reassign_workspace_admin
 from pyracast.mail.errors import PermanentlyNotSentError
+from pyracast.plants.capacity import Values
 from pyracast.plants.parameters import PlantParameters
 from pyracast.plants.sites import submit_site
 from pyracast.regions.models import Region
@@ -49,7 +50,8 @@ def site(owner: User, tenant: Tenant, name: str = "Console site") -> Region:
     return submit_site(
         owner,
         tenant.pk,
-        PlantParameters(name=name, dc_capacity_mw=1.5),
+        PlantParameters(name=name),
+        Values(1.5, 1.5),
         latitude=41,
         longitude=29,
         timezone="Europe/Istanbul",

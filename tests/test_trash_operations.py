@@ -31,6 +31,7 @@ from pyracast.notifications.models import (
     ReminderMemberRole,
     ReminderSchedule,
 )
+from pyracast.plants.capacity import Values
 from pyracast.plants.models import (
     CalibrationActivation,
     CalibrationRun,
@@ -302,7 +303,8 @@ def test_purge_region_removes_owned_dependencies_and_preserves_shared_quota_ledg
         system.member,
         system.tenant.pk,
         region.pk,
-        PlantParameters(name="Other plant", dc_capacity_mw=2),
+        PlantParameters(name="Other plant"),
+        Values(2, 2),
     )
     other_job = CollectionJob.objects.create(
         binding=binding, target_date=NOW.date(), scheduled_for=NOW, available_at=NOW

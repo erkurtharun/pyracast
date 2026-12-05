@@ -5,6 +5,7 @@ from typing import Any, cast
 
 from pyracast.forecasts.faults import decoding, finite_numbers
 from pyracast.forecasts.selection import ForecastSelection
+from pyracast.plants.capacity import capacity_rows, in_force
 from pyracast.plants.forecasting import (
     missing_forecast,
     stored_figure,
@@ -99,7 +100,10 @@ def method_outlook(
         daylight = daylight_window(
             target_date, configuration.timezone, configuration.latitude, configuration.longitude
         )
-        power = MethodDayPower(steps, daylight)
+        capacity = in_force(capacity_rows(issue.capacity), target_date)
+        if capacity is None:
+            return outlook
+        power = MethodDayPower(steps, daylight, capacity)
         outlook["outage_scenario"] = incident_scenario(
             outlook, target_date, resolution_minutes, now, method_day=power
         ).scenario

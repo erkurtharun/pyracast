@@ -13,6 +13,7 @@ from django.utils import timezone
 from pyracast.incidents.evidence import pinned_incidents, select_incidents
 from pyracast.incidents.models import IncidentRevision, PlantIncident
 from pyracast.incidents.operations import save_incident
+from pyracast.plants.capacity import Values
 from pyracast.plants.models import Plant
 from pyracast.plants.operations import create_plant, revise_plant
 from pyracast.plants.parameters import PlantParameters
@@ -29,7 +30,8 @@ def test_incident_api_revision_and_historical_evidence() -> None:
         system.member,
         system.tenant.pk,
         system.region.pk,
-        PlantParameters(name="PV", dc_capacity_mw=10),
+        PlantParameters(name="PV"),
+        Values(10, 10),
     )
     client = Client()
     client.force_login(system.member)
@@ -95,7 +97,8 @@ def test_validation_and_overlap() -> None:
         system.member,
         system.tenant.pk,
         system.region.pk,
-        PlantParameters(name="PV", dc_capacity_mw=10),
+        PlantParameters(name="PV"),
+        Values(10, 10),
     )
     scope = (system.member, system.tenant.pk, system.region.pk, plant.pk)
     start = timezone.now() - timedelta(hours=3)
@@ -135,7 +138,8 @@ def test_concurrent_overlaps_are_serialized() -> None:
         system.member,
         system.tenant.pk,
         system.region.pk,
-        PlantParameters(name="PV", dc_capacity_mw=10),
+        PlantParameters(name="PV"),
+        Values(10, 10),
     )
     barrier = Barrier(2)
     start = timezone.now() - timedelta(hours=1)
@@ -174,7 +178,8 @@ def test_incident_updates_and_validation() -> None:
         system.member,
         system.tenant.pk,
         system.region.pk,
-        PlantParameters(name="PV", dc_capacity_mw=10),
+        PlantParameters(name="PV"),
+        Values(10, 10),
     )
     client = Client()
     client.force_login(system.member)
@@ -245,7 +250,8 @@ def test_active_incident_reconfirmation_uses_current_configuration() -> None:
         system.member,
         system.tenant.pk,
         system.region.pk,
-        PlantParameters(name="PV", dc_capacity_mw=10),
+        PlantParameters(name="PV"),
+        Values(10, 10),
     )
     client = Client()
     client.force_login(system.member)
@@ -260,7 +266,7 @@ def test_active_incident_reconfirmation_uses_current_configuration() -> None:
     }
     initial = client.post(url, payload, content_type="application/json").json()
     first_revision = IncidentRevision.objects.get(incident_id=initial["id"])
-    revised = revise_plant(*scope, PlantParameters(name="PV", dc_capacity_mw=5))
+    revised = revise_plant(*scope, PlantParameters(name="PV", inverter_capacity_mw=5))
     detail = f"{url}{initial['id']}/"
     rejected = client.put(
         detail, payload | {"expected_revision": 1}, content_type="application/json"
@@ -284,7 +290,7 @@ def test_active_incident_reconfirmation_uses_current_configuration() -> None:
         content_type="application/json",
     )
     assert resolved.status_code == 200
-    revise_plant(*scope, PlantParameters(name="PV", dc_capacity_mw=3))
+    revise_plant(*scope, PlantParameters(name="PV", inverter_capacity_mw=3))
     corrected = client.put(
         detail,
         payload
@@ -305,14 +311,16 @@ def test_incident_history_survives_restore_and_is_purged_with_plant() -> None:
         system.member,
         system.tenant.pk,
         system.region.pk,
-        PlantParameters(name="PV", dc_capacity_mw=10),
+        PlantParameters(name="PV"),
+        Values(10, 10),
     )
     other_region, _ = sibling(system)
     other = create_plant(
         system.member,
         system.tenant.pk,
         other_region.pk,
-        PlantParameters(name="Other", dc_capacity_mw=10),
+        PlantParameters(name="Other"),
+        Values(10, 10),
     )
     parent = (system.member, system.tenant.pk, system.region.pk)
     start = timezone.now() - timedelta(hours=2)
@@ -355,7 +363,8 @@ def test_active_incident_update_requires_current_configuration() -> None:
         system.member,
         system.tenant.pk,
         system.region.pk,
-        PlantParameters(name="PV", dc_capacity_mw=10),
+        PlantParameters(name="PV"),
+        Values(10, 10),
     )
     parent = (system.member, system.tenant.pk, system.region.pk, plant.pk)
     values: dict[str, Any] = dict(

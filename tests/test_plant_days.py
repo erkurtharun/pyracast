@@ -25,6 +25,7 @@ from pyracast.connections.models import SiteBinding
 from pyracast.errors import DomainError, ErrorCode
 from pyracast.forecasts.models import ForecastSnapshot
 from pyracast.irradiance import local_day_bounds
+from pyracast.plants.capacity import Values
 from pyracast.plants.history import day_outlook
 from pyracast.plants.models import (
     Plant,
@@ -916,7 +917,8 @@ def test_only_a_member_reads_the_days_of_a_plant_of_an_active_location_in_the_ad
         system.member,
         system.tenant.pk,
         sibling_region.pk,
-        PlantParameters(name="Sibling", dc_capacity_mw=10),
+        PlantParameters(name="Sibling"),
+        Values(10, 10),
     )
     other_member = User.objects.create(username="other-member")
     other_tenant = Tenant.objects.create(name="Other")
@@ -933,7 +935,8 @@ def test_only_a_member_reads_the_days_of_a_plant_of_an_active_location_in_the_ad
         other_member,
         other_tenant.pk,
         foreign_region.pk,
-        PlantParameters(name="Foreign", dc_capacity_mw=10),
+        PlantParameters(name="Foreign"),
+        Values(10, 10),
     )
     member = client_for(system.member)
     assert member.get(plant_path(system, plant)).status_code == 200

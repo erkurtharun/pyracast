@@ -10,6 +10,7 @@ from django.utils import timezone
 
 from pyracast.background.lease import release, take
 from pyracast.irradiance import local_day_bounds
+from pyracast.plants.capacity import Row, capacity_rows, in_force, local_day
 from pyracast.plants.events import record_plant_event
 from pyracast.plants.incident_policy import pin_incidents
 from pyracast.plants.measurement_policy import MEASUREMENT_POLICY
@@ -19,6 +20,7 @@ from pyracast.plants.models import (
     CalibrationRun,
     CalibrationStatus,
     Plant,
+    PlantCapacity,
     PlantConfiguration,
     PlantEventAction,
 )
@@ -27,6 +29,7 @@ OPEN_STATUSES = (CalibrationStatus.PENDING, CalibrationStatus.RUNNING)
 
 
 class SupersedeReason(models.TextChoices):
+    CAPACITY_CHANGED = "capacity_changed"
     CONFIGURATION_CHANGED = "configuration_changed"
     BINDING_CHANGED = "binding_changed"
     PRODUCTION_SOURCE_CHANGED = "production_source_changed"
@@ -79,17 +82,28 @@ def pin_inputs(
     )
 
 
+def calibration_capacity(run: CalibrationRun, configuration: PlantConfiguration) -> Row:
+    if run.capacity is None:
+        raise ValueError("A calibration requires a capacity revision.")
+    row = in_force(capacity_rows(run.capacity), local_day(run.cutoff_at, configuration.timezone))
+    if row is None:
+        raise ValueError("A calibration requires capacity for its cutoff day.")
+    return row
+
+
 def create_run(
     plant: Plant,
     configuration: PlantConfiguration,
     inputs: RunInputs,
     *,
+    capacity: PlantCapacity,
     comparison: CalibrationActivation | None,
     requested_by: User,
     manual: bool,
 ) -> CalibrationRun:
     run = CalibrationRun.objects.create(
         plant=plant,
+        capacity=capacity,
         configuration=configuration,
         binding_id=cast("int", configuration.binding_id),
         comparison_activation=comparison,

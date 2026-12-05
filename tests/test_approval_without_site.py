@@ -404,7 +404,7 @@ def test_approved_plant_can_save_technical_details_and_connect_metering(
         site_free.tenant.pk,
         site_free.region.pk,
         site_free.plant.pk,
-        PlantParameters(name=site_free.plant.name, dc_capacity_mw=110, export_limit_mw=76),
+        PlantParameters(name=site_free.plant.name, inverter_capacity_mw=110),
     )
     configuration = plant.configurations.get(revision=2)
     assert (
@@ -412,7 +412,7 @@ def test_approved_plant_can_save_technical_details_and_connect_metering(
         configuration.latitude,
         configuration.longitude,
         configuration.timezone,
-        configuration.dc_capacity_mw,
+        configuration.inverter_capacity_mw,
     ) == (1, 39, 35, "Europe/Istanbul", 110)
     assert configuration.binding_id is None
 

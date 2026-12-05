@@ -530,10 +530,11 @@ def test_a_slot_failure_saves_the_reason_for_every_target_day(
     monkeypatch: pytest.MonkeyPatch, failure: str
 ) -> None:
     from pyracast.method_forecasts.runtime import deliver_method_issue
-    from pyracast.plants.models import MethodIssue, MountingType, PlantMethodFacts
+    from pyracast.plants.models import MethodIssue, MountingType, PlantCapacity, PlantCapacityRow
+    from tests.support.method_issues import enrol_capacity
 
     system, plant = neutral_plant(monkeypatch)
-    facts = enroll(system, plant, monkeypatch)
+    enroll(system, plant, monkeypatch)
     weather_transport(monkeypatch)
     monkeypatch.setattr(timezone, "now", lambda: SLOT)
     job = pending_slot(plant)
@@ -544,16 +545,9 @@ def test_a_slot_failure_saves_the_reason_for_every_target_day(
     elif failure == "unsupported_mounting":
         configuration.update(mounting_type=MountingType.FIXED)
     elif failure == "facts_incomplete":
-        PlantMethodFacts.objects.create(
-            plant=plant,
-            revision=2,
-            altitude_m=facts.altitude_m,
-            history_from=facts.history_from,
-            facts=[{"first_day": "2026-11-30", "dc_mw": 100.0, "export_limit_mw": 76.0}],
-            recorded_at=SLOT,
-            actor=system.admin,
-            reason="Updated declaration",
-        )
+        PlantCapacityRow.objects.filter(capacity__plant=plant).delete()
+        PlantCapacity.objects.filter(plant=plant).delete()
+        enrol_capacity(plant, system.admin, SLOT + timedelta(seconds=1))
 
     def break_method() -> None:
         if failure == "method_error":
@@ -587,7 +581,12 @@ def test_a_slot_failure_saves_the_reason_for_every_target_day(
     rows = MethodIssue.objects.filter(plant=plant).values_list(
         "status", "payloads", "outage_scenarios", "steps"
     )
-    assert list(rows) == [(failure, None, None, None)] * 3
+    if failure == "facts_incomplete":
+        job.refresh_from_db()
+        assert (job.status, job.last_error) == ("failed", "facts_incomplete")
+        assert not rows
+    else:
+        assert list(rows) == [(failure, None, None, None)] * 3
     assert [inputs.target_days for inputs in calls] == (
         [(SLOT.date() + timedelta(days=1), SLOT.date() + timedelta(days=2))]
         if failure == "method_error"

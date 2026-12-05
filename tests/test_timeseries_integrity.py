@@ -49,7 +49,6 @@ def owners() -> tuple[System, PlantConfiguration, PlantConfiguration]:
         longitude=system.binding.longitude,
         timezone=system.binding.timezone,
         revision=1,
-        dc_capacity_mw=1,
         created_by=system.member,
     )
     second = PlantConfiguration.objects.create(
@@ -61,7 +60,6 @@ def owners() -> tuple[System, PlantConfiguration, PlantConfiguration]:
         longitude=other_binding.longitude,
         timezone=other_binding.timezone,
         revision=1,
-        dc_capacity_mw=1,
         created_by=system.member,
     )
     return system, first, second

@@ -19,6 +19,7 @@ from pyracast.connections.secrets import api_key_fingerprints, decrypt_api_key
 from pyracast.db import RenameInPlace
 from pyracast.forecasts.models import HistoricalReferenceImport
 from pyracast.metering.models import EpiasCollectionJob, EpiasSnapshot
+from pyracast.plants.capacity import Values
 from pyracast.plants.models import MountingType
 from pyracast.plants.operations import create_plant
 from pyracast.plants.parameters import PlantParameters
@@ -337,11 +338,11 @@ def populate(monkeypatch: pytest.MonkeyPatch) -> None:
         pending.pk,
         PlantParameters(
             name="Second site",
-            dc_capacity_mw=10,
             mounting_type=MountingType.FIXED,
             surface_tilt_degrees=25,
             surface_azimuth_degrees=180,
         ),
+        Values(10, 10),
     )
 
 

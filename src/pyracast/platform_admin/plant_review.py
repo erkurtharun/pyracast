@@ -39,6 +39,7 @@ from pyracast.plants.approval import (
     declarations,
     fingerprint_of,
 )
+from pyracast.plants.capacity import capacity_rows, in_force, latest_capacity, local_day, row_state
 from pyracast.plants.models import Plant, PlantSubmission
 from pyracast.plants.operations import configuration_is_current
 from pyracast.platform_admin.forms import (
@@ -370,6 +371,10 @@ def _render(request: HttpRequest, site: PlatformAdminSite, page: PlantPage) -> T
     stale_review = page.setup_form.has_error(NON_FIELD_ERRORS, RELOAD_PLANT) or (
         page.action_form.has_error(NON_FIELD_ERRORS, RELOAD_PLANT)
     )
+    capacity = latest_capacity(plant.pk) if plant is not None else None
+    rows = capacity_rows(capacity) if capacity is not None else ()
+    today = local_day(timezone.now(), page.region.timezone)
+    current = in_force(rows, today)
     return TemplateResponse(
         request,
         "admin/regions/region/setup.html",
@@ -380,6 +385,7 @@ def _render(request: HttpRequest, site: PlatformAdminSite, page: PlantPage) -> T
             "title": _("Review and set up %(name)s") % {"name": page.region.name},
             "region": page.region,
             "plants": page.plants,
+            "capacity_rows": [(row, row_state(row, current, today)) for row in reversed(rows)],
             "declarations": [
                 (plant, record, isinstance(record, PlantSubmission)) for plant, record in shown
             ],

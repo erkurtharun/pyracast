@@ -97,7 +97,6 @@ def test_each_panel_angle_refusal_names_the_range_of_its_own_angle(
     def declared(tilt_degrees: float | None, azimuth_degrees: float | None) -> Callable[[], object]:
         return lambda: PlantParameters(
             name="Plant",
-            dc_capacity_mw=10,
             mounting_type=MountingType.FIXED,
             surface_tilt_degrees=tilt_degrees,
             surface_azimuth_degrees=azimuth_degrees,

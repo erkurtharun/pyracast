@@ -17,6 +17,7 @@ from django.utils import translation
 
 from pyracast.accounts.models import Membership, Tenant, WorkspaceRole
 from pyracast.errors import DomainError
+from pyracast.plants.capacity import Values
 from pyracast.plants.parameters import PlantParameters
 from pyracast.plants.sites import submit_site
 from pyracast.regions import operations
@@ -301,7 +302,8 @@ def test_the_administrator_corrects_a_never_approved_plant_without_a_review() ->
     region = submit_site(
         system.member,
         system.tenant.pk,
-        PlantParameters(name="Typo", dc_capacity_mw=1.0),
+        PlantParameters(name="Typo"),
+        Values(1.0, 1.0),
         latitude=37.0,
         longitude=27.0,
         timezone="Europe/Istanbul",

@@ -11,6 +11,7 @@ from django.contrib.auth.models import User
 from django.db import transaction
 from django.http import Http404, HttpRequest, HttpResponse
 from django.shortcuts import get_object_or_404, redirect
+from django.utils import timezone
 from django.utils.translation import gettext as _
 from django.utils.translation import gettext_lazy
 from django.views.decorators.http import require_http_methods
@@ -18,7 +19,16 @@ from rest_framework import serializers
 
 from pyracast.accounts.authorization import require_platform_admin
 from pyracast.accounts.models import Tenant
-from pyracast.errors import ConflictError, ErrorCode
+from pyracast.errors import ConflictError, DomainError, ErrorCode
+from pyracast.plants.capacity import (
+    CAPACITY_FIELDS,
+    Correct,
+    Row,
+    capacity_rows,
+    latest_capacity,
+    local_day,
+    save_capacity,
+)
 from pyracast.plants.models import (
     CONFIGURATION_PARAMETERS,
     MeasurementBasis,
@@ -27,7 +37,7 @@ from pyracast.plants.models import (
 )
 from pyracast.plants.operations import revise_plant
 from pyracast.plants.parameters import declaration, declared_parameters
-from pyracast.plants.site_api import SiteInput
+from pyracast.plants.site_api import PlantDetailsInput, SiteInput
 from pyracast.plants.sites import submit_site
 from pyracast.platform_admin.forms import form_data, form_page, submitted
 from pyracast.regions.models import LocationChangeStatus, Region, RegionLocationChangeRequest
@@ -109,7 +119,12 @@ class SiteForm(forms.Form):
     inverter_capacity_mw = _number(
         gettext_lazy("Inverter capacity (MW AC, optional)"), required=False
     )
-    export_limit_mw = _number(gettext_lazy("Grid export limit (MW, optional)"), required=False)
+    export_limit_mw = _number(gettext_lazy("Grid export limit (MW)"))
+    capacities_from = forms.DateField(
+        label=gettext_lazy("Applies from (optional)"),
+        required=False,
+        widget=forms.DateInput(attrs={"type": "date"}),
+    )
     measurement_basis = forms.ChoiceField(
         label=gettext_lazy("Meter point"), choices=MeasurementBasis.choices
     )
@@ -124,7 +139,7 @@ class SiteForm(forms.Form):
         required=False,
         help_text=gettext_lazy("Clockwise from north; south is 180."),
     )
-    site: SiteInput
+    site: SiteInput | PlantDetailsInput
 
     def clean_latitude(self) -> float:
         return coordinate_number(self.cleaned_data["latitude"])
@@ -134,7 +149,14 @@ class SiteForm(forms.Form):
 
     def clean(self) -> dict[str, Any]:
         data = super().clean() or {}
-        site = SiteInput(
+        input_class = SiteInput if "dc_capacity_mw" in self.fields else PlantDetailsInput
+        if (
+            self.is_bound
+            and input_class is PlantDetailsInput
+            and any(name in self.data for name in CAPACITY_FIELDS)
+        ):
+            raise forms.ValidationError(gettext_lazy("Check the highlighted values and try again."))
+        site = input_class(
             data={
                 name: value
                 for name, value in data.items()
@@ -159,14 +181,33 @@ class PlantDetailsForm(SiteForm):
     )
     expected_version = forms.CharField(widget=forms.HiddenInput)
 
+    def __init__(self, *args: Any, capacity_editable: bool, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        if not capacity_editable:
+            for name in CAPACITY_FIELDS:
+                self.fields.pop(name)
+
 
 def plant_details(region: Region, plant: Plant) -> dict[str, Any]:
     record = declaration(plant)
+    capacity = latest_capacity(plant.pk)
+    rows = capacity_rows(capacity) if capacity is not None else ()
+    first_row = rows[0] if rows and plant.current_configuration_id is None else None
     return {
         "name": plant.name,
         "latitude": region.latitude,
         "longitude": region.longitude,
         "timezone": region.timezone,
+        "capacity_revision": capacity.revision if capacity is not None else None,
+        **(
+            {
+                "dc_capacity_mw": first_row.dc_capacity_mw,
+                "export_limit_mw": first_row.export_limit_mw,
+                "capacities_from": first_row.first_day,
+            }
+            if first_row is not None
+            else {}
+        ),
         **{name: getattr(record, name) if record else None for name in CONFIGURATION_PARAMETERS},
     }
 
@@ -201,6 +242,32 @@ def save_plant_details(actor: User, region_id: int, form: PlantDetailsForm) -> t
                     "Reload it to see the current details."
                 ),
             )
+        capacity_changed = False
+        if isinstance(site, SiteInput):
+            if plant.current_configuration_id is not None:
+                raise DomainError(ErrorCode.INVALID_REQUEST)
+            capacity = latest_capacity(plant.pk)
+            if capacity is None:
+                raise DomainError(ErrorCode.CONFIGURATION_UNAVAILABLE)
+            previous = capacity_rows(capacity)[0]
+            values = site.capacity_values()
+            row = Row(
+                previous.entry,
+                values.first_day or local_day(timezone.now(), region.timezone),
+                values.export_limit_mw,
+                values.dc_capacity_mw,
+            )
+            if row != previous:
+                save_capacity(
+                    actor,
+                    tenant_id,
+                    region.pk,
+                    plant.pk,
+                    capacity.revision,
+                    Correct(row),
+                    platform=True,
+                )
+                capacity_changed = True
         parameters = site.parameters()
         location = site.location()
         parameters_changed = parameters != declared_parameters(plant)
@@ -227,7 +294,7 @@ def save_plant_details(actor: User, region_id: int, form: PlantDetailsForm) -> t
                 reason=form.cleaned_data["reason"],
                 **location,
             )
-    return parameters_changed, location_changed
+    return parameters_changed or capacity_changed, location_changed
 
 
 @require_http_methods(["GET", "POST"])
@@ -243,10 +310,13 @@ def new_plant(request: HttpRequest, tenant_id: int, *, site: PlatformAdminSite) 
     )
 
     def create() -> HttpResponse:
+        if not isinstance(form.site, SiteInput):
+            raise DomainError(ErrorCode.INVALID_REQUEST)
         region = submit_site(
             cast(User, request.user),
             tenant.pk,
             form.site.parameters(),
+            form.site.capacity_values(),
             platform=True,
             **form.site.location(),
         )
@@ -276,6 +346,7 @@ def plant_details_page(
     details = plant_details(region, plant)
     form = PlantDetailsForm(
         form_data(request),
+        capacity_editable=plant.current_configuration_id is None,
         initial={
             **{name: _text(value) for name, value in details.items()},
             "expected_version": details_version(region, details),

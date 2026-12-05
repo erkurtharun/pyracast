@@ -6,7 +6,14 @@ import pytest
 from django.test import Client
 from django.utils import timezone
 
-from pyracast.plants.models import Plant, PlantConfiguration, PlantMethodFacts
+from pyracast.plants.capacity import Row, record_capacity
+from pyracast.plants.models import (
+    CapacityOrigin,
+    Plant,
+    PlantCapacity,
+    PlantCapacityRow,
+    PlantMethodFacts,
+)
 from tests.support.domain import System
 from tests.support.method_issues import neutral_plant
 
@@ -35,6 +42,29 @@ def record_facts(
     revision: int = 1,
     recorded_at: datetime = MORNING - timedelta(days=4),
 ) -> PlantMethodFacts:
+    if revision == 1:
+        PlantCapacityRow.objects.filter(capacity__plant=plant).delete()
+        PlantCapacity.objects.filter(plant=plant).delete()
+    previous = PlantCapacityRow.objects.filter(
+        capacity__plant=plant, capacity__revision=revision - 1
+    )
+    entries = {row.first_day: row.entry for row in previous}
+    highest = max(entries.values(), default=0)
+    rows = []
+    for values in periods:
+        day = date.fromisoformat(values["first_day"])
+        if day not in entries:
+            highest += 1
+            entries[day] = highest
+        rows.append(Row(entries[day], day, values["export_limit_mw"], values["dc_capacity_mw"]))
+    record_capacity(
+        plant,
+        rows,
+        actor=system.admin,
+        origin=CapacityOrigin.SYSTEM,
+        revision=revision,
+        recorded_at=recorded_at,
+    )
     return PlantMethodFacts.objects.create(
         plant=plant,
         revision=revision,
@@ -43,14 +73,6 @@ def record_facts(
         history_from=HISTORY,
         actor=system.admin,
         reason="Record the site's calculation details",
-        facts=[
-            {
-                "first_day": row["first_day"],
-                "export_limit_mw": row["export_limit_mw"],
-                "dc_mw": row["dc_capacity_mw"],
-            }
-            for row in periods
-        ],
     )
 
 
@@ -85,9 +107,6 @@ def make_capacity_site(
     monkeypatch: pytest.MonkeyPatch, periods: list[dict[str, Any]]
 ) -> CapacitySite:
     system, plant = neutral_plant(monkeypatch)
-    PlantConfiguration.objects.filter(pk=plant.current_configuration_id).update(
-        dc_capacity_mw=130.48, export_limit_mw=100
-    )
     plant.refresh_from_db()
     facts = record_facts(system, plant, periods)
     monkeypatch.setattr(timezone, "now", lambda: MORNING)

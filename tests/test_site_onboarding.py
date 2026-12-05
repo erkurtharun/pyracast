@@ -15,6 +15,7 @@ from pyracast.accounts.models import Membership, Tenant, WorkspaceRole
 from pyracast.forecasts.models import CollectionJob
 from pyracast.forecasts.validation import validate_binding
 from pyracast.plants.approval import approve_region
+from pyracast.plants.capacity import Values
 from pyracast.plants.models import Plant, PlantConfiguration, PlantSubmission
 from pyracast.plants.operations import create_plant, revise_plant
 from pyracast.plants.parameters import PlantParameters
@@ -60,7 +61,8 @@ def pending_plant(system: System) -> Plant:
         system.member,
         system.tenant.pk,
         system.region.pk,
-        PlantParameters(name="Pending", dc_capacity_mw=120),
+        PlantParameters(name="Pending"),
+        Values(120, 120),
     )
 
 
@@ -75,9 +77,9 @@ def test_combined_site_api_saves_technical_submission_before_provider_approval()
     assert site["status"] == "pending"
     assert site["latitude"] == 41.123456
     assert site["plant"]["current_configuration"] is None
-    assert site["plant"]["parameters"]["dc_capacity_mw"] == 120
+    assert site["plant"]["capacity"]["rows"][0]["dc_capacity_mw"] == 120
     assert site["plant"]["parameters"]["inverter_capacity_mw"] is None
-    assert site["plant"]["parameters"]["export_limit_mw"] == 100
+    assert site["plant"]["capacity"]["rows"][0]["export_limit_mw"] == 100
     assert PlantConfiguration.objects.count() == CollectionJob.objects.count() == 0
     rows = client.get(base).json()["results"]
     assert rows[0]["plant"] is None
@@ -200,7 +202,7 @@ def test_approval_materializes_submission_once_and_preserves_customer_declaratio
         system.tenant.pk,
         system.region.pk,
         plant.pk,
-        PlantParameters(name="Declared", dc_capacity_mw=140, mounting_type="tracking"),
+        PlantParameters(name="Declared", inverter_capacity_mw=140, mounting_type="tracking"),
     )
     validate_binding(system.admin, system.binding.pk, FakeAdapter(), NOW)
     job = approve_region(system.admin, system.region.pk, system.binding.pk, NOW).job
@@ -210,21 +212,21 @@ def test_approval_materializes_submission_once_and_preserves_customer_declaratio
     assert repeated_job.pk == job.pk
     plant.refresh_from_db()
     assert plant.current_configuration is not None
-    assert plant.current_configuration.dc_capacity_mw == 140
+    assert plant.current_configuration.inverter_capacity_mw == 140
     assert plant.current_configuration.mounting_type == "tracking"
     assert plant.current_configuration.binding_id == system.binding.pk
     assert PlantConfiguration.objects.count() == 1
     submission.refresh_from_db()
-    assert submission.dc_capacity_mw == 140
+    assert submission.inverter_capacity_mw == 140
     revise_plant(
         system.member,
         system.tenant.pk,
         system.region.pk,
         plant.pk,
-        PlantParameters(name="Later", dc_capacity_mw=150),
+        PlantParameters(name="Later", inverter_capacity_mw=150),
     )
     submission.refresh_from_db()
-    assert submission.dc_capacity_mw == 140
+    assert submission.inverter_capacity_mw == 140
     assert PlantConfiguration.objects.count() == 2
 
 
@@ -249,7 +251,7 @@ def test_reapproval_rebinds_current_technical_parameters_without_rewriting_histo
         system.tenant.pk,
         system.region.pk,
         plant.pk,
-        PlantParameters(name="Revised", dc_capacity_mw=150, export_limit_mw=100),
+        PlantParameters(name="Revised", inverter_capacity_mw=150),
     )
     previous = plant.current_configuration
     assert previous is not None
@@ -268,9 +270,9 @@ def test_reapproval_rebinds_current_technical_parameters_without_rewriting_histo
     assert plant.current_configuration is not None
     assert plant.current_configuration.revision == 3
     assert plant.current_configuration.binding_id == replacement.pk
-    assert plant.current_configuration.dc_capacity_mw == 150
+    assert plant.current_configuration.inverter_capacity_mw == 150
     assert previous.binding_id == system.binding.pk
-    assert PlantSubmission.objects.get(plant=plant).dc_capacity_mw == 120
+    assert PlantSubmission.objects.get(plant=plant).inverter_capacity_mw is None
     system.region.refresh_from_db()
     system.region.status = "suspended"
     system.region.save(update_fields=("status",))
@@ -368,7 +370,8 @@ def test_concurrent_site_and_plant_submission_preserve_uniqueness(kind: str) -> 
                     actor,
                     system.tenant.pk,
                     system.region.pk,
-                    PlantParameters(name="PV", dc_capacity_mw=1),
+                    PlantParameters(name="PV"),
+                    Values(1, 1),
                 )
             return "created"
         except ValidationError:

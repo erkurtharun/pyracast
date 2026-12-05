@@ -6,6 +6,7 @@ from django.db.models import Q
 from pyracast.connections.models import SiteBinding
 from pyracast.forecasts.models import RequestAttempt
 from pyracast.irradiance import local_day_bounds
+from pyracast.plants.capacity import Values
 from pyracast.plants.models import CalibrationRun, Plant, PlantConfiguration, ProductionObservation
 from pyracast.plants.operations import create_plant
 from pyracast.plants.parameters import PlantParameters
@@ -105,7 +106,8 @@ def sibling_plant(system: System) -> Plant:
         system.member,
         system.tenant.pk,
         region.pk,
-        PlantParameters(name="Second plant", dc_capacity_mw=2),
+        PlantParameters(name="Second plant"),
+        Values(2, 2),
     )
     assert plant.current_configuration_id is not None
     PlantConfiguration.objects.filter(pk=plant.current_configuration_id).update(

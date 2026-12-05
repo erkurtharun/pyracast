@@ -12,7 +12,7 @@ to use live issues.
   confirmed start. `/admin/plants/{region_id}/retrospective/progress/` reads the progress fragment.
   `/admin/plants/{region_id}/retrospective/preview/` reads the selection size.
 - `start_retrospective` records a request from an active platform administrator and creates its
-  units in one transaction. The caller supplies the facts revision it reviewed.
+  units in one transaction. The caller supplies the facts and capacity revisions it reviewed. The request retains both revisions for calculation.
 - `dispatch_retrospective` reserves a due unit during the dispatcher cycle. The
   `compute_retrospective_unit` actor calls `deliver_retrospective_unit` to claim and compute it.
 - `retrospective_page` reads the selection, default dates and other requests.
@@ -37,7 +37,7 @@ sequenceDiagram
     participant D as Dispatcher
     participant C as Shared worker
     participant S as forecast_method_status
-    A->>R: Start with the reviewed facts revision
+    A->>R: Start with the reviewed facts and capacity revisions
     R->>P: Lock tenant, region and plant. Check facts, period and days.<br/>Save request and units in one transaction.
     D->>P: Reserve one due unit while quiet
     D-->>C: Send the unit id after commit
@@ -56,7 +56,7 @@ sequenceDiagram
 
 | Table | Use |
 | --- | --- |
-| `method_forecasts_retrospectiverequest` | Plant, pinned facts, actor, dates, update times, creation vintage and completion. One open request per plant. |
+| `method_forecasts_retrospectiverequest` | Plant, pinned facts and capacity revisions, actor, dates, update times, creation vintage and completion. One open request per plant. |
 | `method_forecasts_retrospectiveunit` | A target day and slot, dispatch reservation timestamp, lease, attempt count, outcome and refusal reason. |
 | `plants_methodissue` | Immutable successful values and their recorded inputs, under the shared plant, version, slot and day key. |
 
@@ -94,7 +94,7 @@ previous day's morning update time in plant time as read-only text.
 Changing a date clears the stable size status and disables Start until the preview settles.
 The preview updates that same status element with work, saved keys and previous refusals. If it
 fails, the empty status stays and Start is available. The confirmed start revalidates the selection
-and facts revision, and a refused submission keeps the selection preview. The address keeps the
+and facts and capacity revisions, and a refused submission keeps the selection preview. The address keeps the
 selection through language changes, confirmation and a busy response.
 
 The open card refreshes every ten seconds while visible. Pausing shows the last update time in
@@ -112,7 +112,7 @@ the console updates the results, form, history and authenticator notice in place
 
 | Condition | Result |
 | --- | --- |
-| Stale facts revision or a request already open at start | Refuse with a conflict. |
+| Stale facts or capacity revision, or a request already open at start | Refuse with a conflict. |
 | No eligible period, dates outside it or a reversed range at start | Refuse with a date-out-of-range error. |
 | An explicit time other than the single morning reference, or more than 1,000 days at start | Refuse with an invalid-request error. |
 | Busy plant at start | Fail immediately on lock contention. |
@@ -137,7 +137,7 @@ the console updates the results, form, history and authenticator notice in place
   recorded history start. It ends by yesterday, before the first day with a live issued forecast
   made strictly before its cutoff.
   The previous day's morning reference must be strictly before the first live method job,
-  or before the latest facts revision if no job exists.
+  or before the latest facts revision if no job exists. The first eligible day is at least 60 days after the later of the facts history start and the earliest capacity row.
 - New requests store one unit per date for up to 1,000 dates. Requests already in progress use
   their stored unit instants.
 - The request creation time bounds stored weather acquisitions and meter and outage evidence.

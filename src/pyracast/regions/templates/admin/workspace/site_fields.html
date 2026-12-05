@@ -14,12 +14,20 @@
   </div>
   <datalist id="timezone-options">{% for zone in timezones %}<option value="{{ zone }}">{% endfor %}</datalist>
 </fieldset>
+{% if form.dc_capacity_mw %}
+<fieldset class="group">
+  <legend>{% translate "Capacity" %}</legend>
+  <div class="field-grid">
+    {% include "admin/workspace/field.html" with field=form.export_limit_mw %}
+    {% include "admin/workspace/field.html" with field=form.dc_capacity_mw %}
+    {% include "admin/workspace/field.html" with field=form.capacities_from %}
+  </div>
+</fieldset>
+{% endif %}
 <fieldset class="group">
   <legend>{% translate "Technical details" %}</legend>
   <div class="field-grid">
-    {% include "admin/workspace/field.html" with field=form.dc_capacity_mw %}
     {% include "admin/workspace/field.html" with field=form.inverter_capacity_mw %}
-    {% include "admin/workspace/field.html" with field=form.export_limit_mw %}
     {% include "admin/workspace/field.html" with field=form.measurement_basis %}
   </div>
   {% include "admin/workspace/field.html" with field=form.mounting_type %}

@@ -24,6 +24,7 @@ from pyracast.plants.models import (
     MethodIssueOrigin,
     MethodIssueStatus,
     Plant,
+    PlantCapacity,
     PlantConfiguration,
     PlantMethodFacts,
 )
@@ -76,6 +77,7 @@ class RetrospectiveResult:
 def compute_retrospective(
     plant: Plant,
     facts: PlantMethodFacts,
+    capacity: PlantCapacity,
     slot_at: datetime,
     known_by: datetime,
     elapsed: Callable[[], float],
@@ -85,13 +87,15 @@ def compute_retrospective(
     assumed = configuration is None
     if assumed:
         configuration = configurations.order_by("revision").first()
-    reason = refusal(configuration, facts)
+    reason = refusal(configuration, capacity)
     if reason is not None:
         return RetrospectiveResult([], None, reason)
     configuration = cast(PlantConfiguration, configuration)
     facts.plant = plant
     region = plant.region
-    site = WeatherSite(plant_facts(region, facts), facts, slot_at, configured_access().mode)
+    site = WeatherSite(
+        plant_facts(region, facts, capacity), facts, capacity, slot_at, configured_access().mode
+    )
     day = horizons(slot_at, region.timezone)[0]
     try:
         prepared = prepare(site, known_by, {}, meter_known_by=known_by, target_days=(day,))
@@ -268,6 +272,7 @@ def deliver_retrospective_unit(
             result = compute_retrospective(
                 plant,
                 request.facts,
+                request.capacity,
                 unit.slot_at,
                 request.created_at,
                 lambda: monotonic() - started,

@@ -11,6 +11,7 @@ from pyracast.metering.models import (
 )
 from pyracast.metering.official_schedules import OfficialScheduleUnitInput
 from pyracast.plants.approval import approve_region
+from pyracast.plants.capacity import Values
 from pyracast.plants.models import Plant
 from pyracast.plants.parameters import PlantParameters
 from pyracast.plants.sites import submit_site
@@ -83,7 +84,8 @@ def verified_schedule(
     region = submit_site(
         system.member,
         system.tenant.pk,
-        PlantParameters(name=name, dc_capacity_mw=15, export_limit_mw=10),
+        PlantParameters(name=name),
+        Values(10, 15),
         latitude=latitude,
         longitude=29,
         timezone=TIMEZONE.key,

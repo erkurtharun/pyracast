@@ -51,13 +51,13 @@ def test_an_approved_plant_can_save_details_with_a_disabled_provider_account(
         system.tenant.pk,
         system.region.pk,
         plant.pk,
-        PlantParameters(name=plant.name, dc_capacity_mw=140, export_limit_mw=100),
+        PlantParameters(name=plant.name, inverter_capacity_mw=140),
     )
 
     configuration = updated.current_configuration
     assert configuration is not None
     assert configuration.revision == 2
-    assert configuration.dc_capacity_mw == 140
+    assert configuration.inverter_capacity_mw == 140
     assert configuration.binding_id == system.binding.pk
     assert (configuration.latitude, configuration.longitude, configuration.timezone) == (
         40,

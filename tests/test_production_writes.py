@@ -295,7 +295,7 @@ def test_earlier_configuration_correction_stays_visible_without_entering_totals(
         system.tenant.pk,
         system.region.pk,
         plant.pk,
-        PlantParameters(name="New", dc_capacity_mw=150),
+        PlantParameters(name="New", inverter_capacity_mw=150),
     )
     plant.refresh_from_db()
     for native in (True, False):

@@ -33,7 +33,7 @@ from tests.support.api import verified_admin
 from tests.support.delivery_health import answering_broker, recent_forecast, weather_issue
 from tests.support.domain import System
 from tests.support.metering import NEXT_NIGHT, connect, connected
-from tests.support.method_issues import enroll, neutral_plant, pending_slot
+from tests.support.method_issues import capacity_of, enroll, neutral_plant, pending_slot
 from tests.support.retrospective import held_issue, held_run
 from tests.support.trash_operations import sibling, sibling_plant
 
@@ -97,6 +97,7 @@ def test_an_open_past_day_request_keeps_its_stored_reference(
     slot = datetime(2026, 12, 2, 6, 50, tzinfo=UTC)
     request = RetrospectiveRequest.objects.create(
         plant=plant,
+        capacity=capacity_of(plant),
         facts=facts,
         actor=system.admin,
         first_day=DAY,

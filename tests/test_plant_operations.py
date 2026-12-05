@@ -16,10 +16,12 @@ from pyracast.accounts.models import Membership, Tenant, WorkspaceRole
 from pyracast.errors import DomainError
 from pyracast.forecasts.history import HISTORY_SELECTION_POLICY
 from pyracast.plants.activation import activate_calibration, reset_calibration
+from pyracast.plants.capacity import Values
 from pyracast.plants.models import (
     CalibrationActivation,
     CalibrationRun,
     Plant,
+    PlantCapacityRow,
     PlantConfiguration,
     PlantEvent,
     PlantSubmission,
@@ -164,14 +166,12 @@ def test_configuration_revision_and_activation_history(monkeypatch: pytest.Monke
         system.tenant.pk,
         system.region.pk,
         plant.pk,
-        PlantParameters(
-            name="New", dc_capacity_mw=140, inverter_capacity_mw=105, export_limit_mw=100
-        ),
+        PlantParameters(name="New", inverter_capacity_mw=105),
     )
     pending.refresh_from_db()
     first.refresh_from_db()
     assert pending.status == "superseded"
-    assert first.dc_capacity_mw == 130
+    assert PlantCapacityRow.objects.get(capacity__plant=plant).dc_capacity_mw == 130
     assert revised.current_configuration is not None
     assert revised.current_configuration.revision == 2
     assert CalibrationActivation.objects.count() == 2
@@ -183,11 +183,7 @@ def test_configuration_revision_and_activation_history(monkeypatch: pytest.Monke
     [
         {"name": " "},
         {"name": "x" * 201},
-        {"dc_capacity_mw": True},
-        {"dc_capacity_mw": float("nan")},
-        {"dc_capacity_mw": 0},
         {"inverter_capacity_mw": float("inf")},
-        {"export_limit_mw": -1},
         {"measurement_basis": "dc"},
         {"mounting_type": "dual_axis"},
         {"mounting_type": "unknown", "surface_tilt_degrees": 0},
@@ -205,10 +201,16 @@ def test_invalid_configuration_is_atomic(
     monkeypatch: pytest.MonkeyPatch, arguments: dict[str, Any]
 ) -> None:
     system, plant = make_plant(monkeypatch)
-    values: dict[str, Any] = {"name": "Plant", "dc_capacity_mw": 130}
+    values: dict[str, Any] = {"name": "Plant"}
     values.update(arguments)
     with pytest.raises(ValidationError):
-        create_plant(system.member, system.tenant.pk, system.region.pk, PlantParameters(**values))
+        create_plant(
+            system.member,
+            system.tenant.pk,
+            system.region.pk,
+            PlantParameters(**values),
+            Values(100, 130),
+        )
     with pytest.raises(ValidationError):
         revise_plant(
             system.member, system.tenant.pk, system.region.pk, plant.pk, PlantParameters(**values)
@@ -238,8 +240,6 @@ def test_geometry_revisions_preserve_explicit_unknowns_and_prior_settings(
         plant.pk,
         PlantParameters(
             name="Fixed",
-            dc_capacity_mw=130,
-            export_limit_mw=100,
             mounting_type="fixed",
             surface_tilt_degrees=90,
             surface_azimuth_degrees=359.9,
@@ -256,9 +256,7 @@ def test_geometry_revisions_preserve_explicit_unknowns_and_prior_settings(
         system.tenant.pk,
         system.region.pk,
         plant.pk,
-        PlantParameters(
-            name="Tracking", dc_capacity_mw=130, export_limit_mw=100, mounting_type="tracking"
-        ),
+        PlantParameters(name="Tracking", mounting_type="tracking"),
     ).current_configuration
     assert tracking is not None
     assert (
@@ -270,7 +268,7 @@ def test_geometry_revisions_preserve_explicit_unknowns_and_prior_settings(
         None,
         None,
     )
-    assert tracking.export_limit_mw == 100
+    assert PlantCapacityRow.objects.get(capacity__plant=plant).export_limit_mw == 100
     assert tracking.inverter_capacity_mw is None
     initial.refresh_from_db()
     fixed.refresh_from_db()
@@ -281,7 +279,7 @@ def test_geometry_revisions_preserve_explicit_unknowns_and_prior_settings(
         system.tenant.pk,
         system.region.pk,
         plant.pk,
-        PlantParameters(name="Unknown fixed angles", dc_capacity_mw=1, mounting_type="fixed"),
+        PlantParameters(name="Unknown fixed angles", mounting_type="fixed"),
     ).current_configuration
     assert partial is not None
     assert partial.surface_tilt_degrees is None
@@ -298,7 +296,8 @@ def test_tenant_and_binding_boundaries(monkeypatch: pytest.MonkeyPatch) -> None:
             stranger,
             system.tenant.pk,
             system.region.pk,
-            PlantParameters(name="X", dc_capacity_mw=1),
+            PlantParameters(name="X"),
+            Values(1, 1),
         )
     with pytest.raises(Region.DoesNotExist):
         revise_plant(
@@ -306,7 +305,7 @@ def test_tenant_and_binding_boundaries(monkeypatch: pytest.MonkeyPatch) -> None:
             other.pk,
             system.region.pk,
             plant.pk,
-            PlantParameters(name="X", dc_capacity_mw=1),
+            PlantParameters(name="X"),
         )
     Region.objects.filter(pk=system.region.pk).update(status="suspended")
     with pytest.raises(ValidationError):
@@ -314,7 +313,8 @@ def test_tenant_and_binding_boundaries(monkeypatch: pytest.MonkeyPatch) -> None:
             system.member,
             system.tenant.pk,
             system.region.pk,
-            PlantParameters(name="X", dc_capacity_mw=1),
+            PlantParameters(name="X"),
+            Values(1, 1),
         )
     with pytest.raises(ValidationError):
         request_run(system, plant)
@@ -324,7 +324,8 @@ def test_tenant_and_binding_boundaries(monkeypatch: pytest.MonkeyPatch) -> None:
             system.member,
             system.tenant.pk,
             system.region.pk,
-            PlantParameters(name="X", dc_capacity_mw=1),
+            PlantParameters(name="X"),
+            Values(1, 1),
         )
 
 
@@ -380,7 +381,8 @@ def test_new_configuration_accepts_old_meter_history_and_future_batch_rolls_back
         system.member,
         system.tenant.pk,
         system.region.pk,
-        PlantParameters(name="New", dc_capacity_mw=130),
+        PlantParameters(name="New"),
+        Values(130, 130),
     )
     configuration = plant.current_configuration
     assert configuration is not None
@@ -561,7 +563,7 @@ def test_configless_plant_cannot_activate_and_historical_imports_keep_revision(
         system.tenant.pk,
         system.region.pk,
         plant.pk,
-        PlantParameters(name="Revised", dc_capacity_mw=140),
+        PlantParameters(name="Revised", inverter_capacity_mw=140),
     )
     import_observations(
         system.member,
@@ -629,7 +631,7 @@ def test_identical_save_keeps_configuration_calibration_and_jobs(
         system.tenant.pk,
         system.region.pk,
         plant.pk,
-        PlantParameters(name=" Plant ", dc_capacity_mw=130.0, export_limit_mw=100),
+        PlantParameters(name=" Plant "),
     )
     plant.refresh_from_db()
     pending.refresh_from_db()
@@ -653,7 +655,7 @@ def test_rename_only_updates_plant_and_region_names(monkeypatch: pytest.MonkeyPa
         system.tenant.pk,
         system.region.pk,
         plant.pk,
-        PlantParameters(name=" Renamed ", dc_capacity_mw=130, export_limit_mw=100),
+        PlantParameters(name=" Renamed "),
     )
     system.region.refresh_from_db()
     assert (renamed.name, system.region.name) == ("Renamed", "Renamed")
@@ -677,7 +679,7 @@ def test_plant_put_unchanged_returns_same_configuration(monkeypatch: pytest.Monk
     path = f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}/plants/{plant.pk}/"
     response = client.put(
         path,
-        {"name": "Plant", "dc_capacity_mw": 130, "export_limit_mw": 100, "expected_revision": 1},
+        {"name": "Plant", "expected_revision": 1},
         content_type="application/json",
     )
     assert response.status_code == 200
@@ -708,9 +710,7 @@ CONFIGURATION_FIELDS_OUTSIDE_SAVE = {
 }
 CONFIGURATION_FIELD_CHANGES: dict[str, Callable[[System, Plant], dict[str, Any]]] = {
     "region_revision": _set_stale_location_revision,
-    "dc_capacity_mw": lambda system, plant: {"dc_capacity_mw": 131},
     "inverter_capacity_mw": lambda system, plant: {"inverter_capacity_mw": 120},
-    "export_limit_mw": lambda system, plant: {"export_limit_mw": None},
     "mounting_type": lambda system, plant: {"mounting_type": "tracking"},
     "surface_tilt_degrees": lambda system, plant: {"surface_tilt_degrees": 20},
     "surface_azimuth_degrees": lambda system, plant: {"surface_azimuth_degrees": 180},
@@ -732,8 +732,6 @@ def test_a_change_of_any_saved_configuration_field_creates_a_revision(
     system, plant = make_plant(monkeypatch)
     submission: dict[str, Any] = {
         "name": "Plant",
-        "dc_capacity_mw": 130,
-        "export_limit_mw": 100,
         "mounting_type": "fixed",
     }
     base = revise_plant(
@@ -762,7 +760,7 @@ def test_rename_to_the_region_name_leaves_the_region_unchanged(
         system.tenant.pk,
         system.region.pk,
         plant.pk,
-        PlantParameters(name="Site", dc_capacity_mw=130, export_limit_mw=100),
+        PlantParameters(name="Site"),
     )
     assert renamed.name == "Site"
     assert PlantEvent.objects.get(action="plant_renamed").details == {"old": "Plant", "new": "Site"}
@@ -782,12 +780,14 @@ SUBMISSION_FIELDS_OUTSIDE_SAVE = {
 def pending_submission(system: System) -> tuple[Plant, dict[str, Any]]:
     submission: dict[str, Any] = {
         "name": "Plant",
-        "dc_capacity_mw": 130,
-        "export_limit_mw": 100,
         "mounting_type": "fixed",
     }
     plant = create_plant(
-        system.member, system.tenant.pk, system.region.pk, PlantParameters(**submission)
+        system.member,
+        system.tenant.pk,
+        system.region.pk,
+        PlantParameters(**submission),
+        Values(100, 130),
     )
     assert plant.current_configuration_id is None
     return plant, submission

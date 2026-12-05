@@ -10,10 +10,12 @@ from pyracast.method_forecasts.outage_sources import (
     satellite_request,
     solcast_hours,
 )
+from pyracast.plants.capacity import capacity_rows
 from pyracast.plants.measurements import Measurement
 from pyracast.plants.models import PlantConfiguration
 from tests.support.domain import NOW
 from tests.support.historical_reference_import import allow_import
+from tests.support.method_issues import capacity_of
 from tests.support.plant_operations import half_hours, make_plant, snapshot_for
 
 HOUR = timedelta(hours=1)
@@ -52,7 +54,9 @@ def test_solcast_prefers_newer_native_intervals_and_drops_unrepresentable_plant_
         snapshot.job.status = "succeeded"
         snapshot.job.save(update_fields=("endpoint", "status"))
 
-    hours = solcast_hours(configuration, START, START + 2 * HOUR, NOW)
+    hours = solcast_hours(
+        configuration, START, START + 2 * HOUR, NOW, capacity_rows(capacity_of(configuration.plant))
+    )
 
     assert set(hours) == {START}
     assert [part.snapshot_id for part in hours[START]] == [snapshots[1].pk] * 2

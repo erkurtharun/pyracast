@@ -1,26 +1,16 @@
 from datetime import UTC, date, datetime, timedelta
+from typing import Any, cast
 
 import pytest
+from django.apps.registry import Apps
 from django.db import connection
+from django.db.migrations.executor import MigrationExecutor
 from django.utils import timezone
 
-from pyracast.incidents.operations import save_incident
-from pyracast.method_forecasts.models import RetrospectiveRequest
-from pyracast.plants.models import Plant, PlantConfiguration
-from pyracast.plants.parameters import PlantParameters
-from pyracast.plants.sites import submit_site
-from tests.support.method_issues import neutral_plant
-from tests.support.migrations import forward, migrate
-from tests.support.plant_capacity import (
-    FIRST,
-    FUTURE,
-    MORNING,
-    SECOND,
-    CapacitySite,
-    make_capacity_site,
-    record_facts,
-)
-from tests.support.retrospective import held_issue
+from pyracast.regions.operations import submit_region
+from tests.support.domain import System, make_system
+from tests.support.migrations import migrate, reset_to_leaf
+from tests.support.plant_capacity import FIRST, FUTURE, HISTORY, MORNING, SECOND
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -29,16 +19,95 @@ CAPACITY = ("plants", "0017_plant_capacity")
 TARGET = ("plants", "0018_capacity_only_in_list")
 
 
-def declare_pending(site: CapacitySite, *, export: float | None) -> int:
-    region = submit_site(
-        site.system.member,
-        site.system.tenant.pk,
-        PlantParameters(name="Pending plant", dc_capacity_mw=50, export_limit_mw=export),
+def old_models() -> Apps:
+    return (
+        MigrationExecutor(connection)
+        .loader.project_state(
+            [
+                PREVIOUS,
+                ("incidents", "0006_outage_reference_selection"),
+                ("method_forecasts", "0005_outage_shadow_sample"),
+            ]
+        )
+        .apps
+    )
+
+
+def historical(apps: Apps, app: str, name: str) -> Any:
+    return cast("Any", apps.get_model(app, name))._default_manager
+
+
+def configured_plant(apps: Apps) -> tuple[System, Any]:
+    system = make_system(approved=True)
+    plant = apps.get_model("plants", "Plant")._default_manager.create(
+        region_id=system.region.pk,
+        name="Tracking plant",
+    )
+    configuration = historical(apps, "plants", "PlantConfiguration").create(
+        plant_id=plant.pk,
+        binding_id=system.binding.pk,
+        region_id=system.region.pk,
+        revision=1,
+        region_revision=system.region.revision,
+        latitude=39,
+        longitude=35,
+        timezone="Europe/Istanbul",
+        mounting_type="tracking",
+        dc_capacity_mw=130.48,
+        export_limit_mw=100,
+        created_by_id=system.member.pk,
+    )
+    plant.current_configuration_id = configuration.pk
+    plant.save(update_fields=("current_configuration",))
+    return system, plant
+
+
+def facts_revision(
+    apps: Apps,
+    system: System,
+    plant_id: int,
+    revision: int,
+    periods: list[dict[str, Any]],
+) -> Any:
+    return historical(apps, "plants", "PlantMethodFacts").create(
+        plant_id=plant_id,
+        revision=revision,
+        recorded_at=MORNING - timedelta(days=5 - revision),
+        altitude_m=1000,
+        history_from=HISTORY,
+        actor_id=system.admin.pk,
+        reason="Site history",
+        facts=[
+            {
+                "first_day": row["first_day"],
+                "dc_mw": row["dc_capacity_mw"],
+                "export_limit_mw": row["export_limit_mw"],
+            }
+            for row in periods
+        ],
+    )
+
+
+def declare_pending(apps: Apps, system: System, *, export: float | None) -> int:
+    region = submit_region(
+        system.member,
+        system.tenant.pk,
+        name="Pending plant",
         latitude=41,
         longitude=28,
         timezone="Europe/Istanbul",
     )
-    return Plant.objects.get(region=region).pk
+    plant = apps.get_model("plants", "Plant")._default_manager.create(
+        region_id=region.pk,
+        name=region.name,
+    )
+    historical(apps, "plants", "PlantSubmission").create(
+        plant_id=plant.pk,
+        submitted_by_id=system.member.pk,
+        dc_capacity_mw=50,
+        export_limit_mw=export,
+    )
+    return plant.pk
 
 
 def test_upgrade_copies_each_dated_list_and_links_existing_issues_and_declarations(
@@ -46,51 +115,71 @@ def test_upgrade_copies_each_dated_list_and_links_existing_issues_and_declaratio
 ) -> None:
     migrate(PREVIOUS)
     try:
-        site = make_capacity_site(monkeypatch, [FIRST, SECOND])
-        revisions = [site.facts]
-        for number, periods in enumerate(
-            ([FIRST, SECOND, FUTURE], [FIRST, SECOND | {"dc_capacity_mw": 130.5}]), start=2
-        ):
-            revisions.append(
-                record_facts(
-                    site.system,
-                    site.plant,
-                    periods,
-                    revision=number,
-                    recorded_at=site.facts.recorded_at + timedelta(hours=number),
-                )
+        apps = old_models()
+        system, plant = configured_plant(apps)
+        revisions = [
+            facts_revision(apps, system, plant.pk, number, periods)
+            for number, periods in enumerate(
+                (
+                    [FIRST, SECOND],
+                    [FIRST, SECOND, FUTURE],
+                    [FIRST, SECOND | {"dc_capacity_mw": 130.5}],
+                ),
+                start=1,
             )
+        ]
         latest = revisions[-1]
-        PlantConfiguration.objects.filter(pk=site.plant.current_configuration_id).update(
-            dc_capacity_mw=130.5
+        historical(apps, "plants", "PlantConfiguration").filter(
+            pk=plant.current_configuration_id
+        ).update(dc_capacity_mw=130.5)
+        slot = MORNING - timedelta(days=15)
+        issue = apps.get_model("plants", "MethodIssue")._default_manager.create(
+            plant_id=plant.pk,
+            configuration_id=plant.current_configuration_id,
+            facts_id=revisions[1].pk,
+            version="open-blend-v2",
+            slot_at=slot,
+            reference_at=slot,
+            target_date=date(2026, 11, 26),
+            cutoff_at=slot + timedelta(days=1),
+            issued_at=slot,
+            mode="paid",
+            status="issued",
+            payloads={},
+            outage_scenarios={},
+            steps=[],
         )
-        issue = held_issue(revisions[1])
-        request = RetrospectiveRequest.objects.create(
-            plant=site.plant,
-            facts=latest,
-            actor=site.system.admin,
+        request = apps.get_model(
+            "method_forecasts", "RetrospectiveRequest"
+        )._default_manager.create(
+            plant_id=plant.pk,
+            facts_id=latest.pk,
+            actor_id=system.admin.pk,
             first_day=date(2026, 11, 24),
             last_day=date(2026, 11, 24),
             times=["08:40"],
             created_at=MORNING,
         )
-        incident = save_incident(
-            site.system.member,
-            site.system.tenant.pk,
-            site.system.region.pk,
-            site.plant.pk,
+        incident = apps.get_model("incidents", "PlantIncident")._default_manager.create(
+            plant_id=plant.pk,
+            declared_configuration_id=plant.current_configuration_id,
             kind="panels",
             title="Unavailable panels",
             notes="",
             starts_at=MORNING - timedelta(days=2),
-            ends_at=None,
             available_dc_mw=60,
-            available_inverter_mw=None,
-            available_export_mw=None,
+            created_by_id=system.member.pk,
+            updated_by_id=system.member.pk,
+        )
+        apps.get_model("incidents", "IncidentRevision")._default_manager.create(
+            incident_id=incident.pk,
+            revision=1,
+            actor_id=system.member.pk,
+            snapshot={"declared_configuration_id": plant.current_configuration_id},
         )
         declared_at = datetime(2026, 12, 9, 22, tzinfo=UTC)
         monkeypatch.setattr(timezone, "now", lambda: declared_at)
-        pending_id = declare_pending(site, export=40)
+        pending_id = declare_pending(apps, system, export=40)
         migrate(TARGET)
 
         with connection.cursor() as cursor:
@@ -103,7 +192,7 @@ def test_upgrade_copies_each_dated_list_and_links_existing_issues_and_declaratio
                  WHERE capacity.plant_id = %s
                  ORDER BY capacity.revision, row.first_day
                 """,
-                [site.plant.pk],
+                [plant.pk],
             )
             assert cursor.fetchall() == [
                 (
@@ -134,14 +223,16 @@ def test_upgrade_copies_each_dated_list_and_links_existing_issues_and_declaratio
             assert cursor.fetchone() == (2, 3)
             cursor.execute(
                 """
-                SELECT incident.declared_dc_mw, revision.snapshot->'declared_dc_mw'
+                SELECT incident.declared_dc_mw,
+                       (revision.snapshot->>'declared_dc_mw')::double precision,
+                       jsonb_typeof(revision.snapshot->'declared_dc_mw')
                   FROM incidents_plantincident incident
                   JOIN incidents_incidentrevision revision ON revision.incident_id = incident.id
                  WHERE incident.id = %s
                 """,
                 [incident.pk],
             )
-            assert cursor.fetchone() == (130.5, 130.5)
+            assert cursor.fetchone() == (130.5, 130.5, "number")
             cursor.execute(
                 """
                 SELECT capacity.revision, capacity.recorded_at, capacity.origin, row.entry,
@@ -154,7 +245,7 @@ def test_upgrade_copies_each_dated_list_and_links_existing_issues_and_declaratio
             )
             assert cursor.fetchall() == [(1, declared_at, "system", 1, date(2026, 12, 10), 40, 50)]
     finally:
-        forward()
+        reset_to_leaf()
 
 
 @pytest.mark.parametrize("violation", ["no facts", "different pair", "no limit", "equal rows"])
@@ -163,24 +254,27 @@ def test_upgrade_refuses_inconsistent_plant_data_without_changing_schema(
 ) -> None:
     migrate(PREVIOUS)
     try:
-        if violation == "no facts":
-            _, plant = neutral_plant(monkeypatch)
-            plant_id = plant.pk
-        else:
-            same = FIRST | {
-                "dc_capacity_mw": SECOND["dc_capacity_mw"],
-                "export_limit_mw": SECOND["export_limit_mw"],
-            }
-            site = make_capacity_site(
-                monkeypatch, [same if violation == "equal rows" else FIRST, SECOND]
+        apps = old_models()
+        system, plant = configured_plant(apps)
+        plant_id = plant.pk
+        monkeypatch.setattr(timezone, "now", lambda: MORNING)
+        if violation != "no facts":
+            first = (
+                FIRST
+                | {
+                    "dc_capacity_mw": SECOND["dc_capacity_mw"],
+                    "export_limit_mw": SECOND["export_limit_mw"],
+                }
+                if violation == "equal rows"
+                else FIRST
             )
-            plant_id = site.plant.pk
-            if violation == "no limit":
-                plant_id = declare_pending(site, export=None)
-            if violation == "different pair":
-                PlantConfiguration.objects.filter(pk=site.plant.current_configuration_id).update(
-                    export_limit_mw=98
-                )
+            facts_revision(apps, system, plant.pk, 1, [first, SECOND])
+        if violation == "no limit":
+            plant_id = declare_pending(apps, system, export=None)
+        if violation == "different pair":
+            historical(apps, "plants", "PlantConfiguration").filter(
+                pk=plant.current_configuration_id
+            ).update(export_limit_mw=98)
         with pytest.raises(RuntimeError, match=rf"(?is)plant\s+{plant_id}\b"):
             migrate(CAPACITY)
         with connection.cursor() as cursor:
@@ -192,4 +286,4 @@ def test_upgrade_refuses_inconsistent_plant_data_without_changing_schema(
                 )
             } >= {"export_limit_mw", "dc_capacity_mw"}
     finally:
-        forward()
+        reset_to_leaf()

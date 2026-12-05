@@ -55,6 +55,7 @@ API_ROUTES = sorted(
         (REGION + "restore/", ("POST",)),
         (REGION + "resubmit/", ("POST",)),
         (PLANT, ("PUT",)),
+        (PLANT + "capacity/", ("POST",)),
         (PLANT + "change-requests/incidents/", ("POST",)),
         (PLANT + "change-requests/production/", ("POST",)),
         (PLANT + "days/", ("GET",)),

@@ -5,6 +5,7 @@ from django.utils import timezone
 from pyracast.forecasts.models import ForecastSnapshot
 from pyracast.notifications.models import ReminderSchedule
 from pyracast.plants import operations
+from pyracast.plants.capacity import Row, Values
 from pyracast.plants.forecast_archive import forecast_cutoff
 from pyracast.plants.forecasting import forecast_payload, power_intervals
 from pyracast.plants.models import (
@@ -26,6 +27,7 @@ from tests.support.browser import (
     seed_forecast_days,
     seed_other_workspace,
 )
+from tests.support.method_issues import capacity_of, enrol_capacity
 from tests.support.notifications import schedule_addresses
 
 pytestmark = pytest.mark.django_db(transaction=True, databases=["default", "auth_cache"])
@@ -36,12 +38,13 @@ def issue_forecast_days(plant: Plant, days: ForecastDays, actor: User) -> None:
     assert configuration is not None
     now = timezone.now()
     series = ForecastSeries.OPEN_BLEND_V2
+    rows = (Row(1, days.history, 100, 130),)
+    capacity = enrol_capacity(plant, actor, now, rows)
     facts = PlantMethodFacts.objects.create(
         plant=plant,
         revision=1,
         altitude_m=100,
         history_from=days.history,
-        facts=[{"first_day": days.history.isoformat(), "dc_mw": 130, "export_limit_mw": 100}],
         recorded_at=now,
         actor=actor,
         reason="Use the declared plant capacity",
@@ -53,13 +56,14 @@ def issue_forecast_days(plant: Plant, days: ForecastDays, actor: User) -> None:
         )
         payloads = {
             str(resolution): forecast_payload(
-                configuration, snapshot, None, day, resolution, model_version=model
+                configuration, snapshot, None, day, resolution, model_version=model, rows=rows
             )
             for resolution in (30, 60)
         }
-        steps = power_intervals(snapshot, configuration, model_version=model)
+        steps = power_intervals(snapshot, configuration, model_version=model, rows=rows)
         MethodIssue.objects.create(
             plant=plant,
+            capacity=capacity,
             facts=facts,
             configuration=configuration,
             version=series,
@@ -93,9 +97,9 @@ def test_a_member_configures_plants_production_and_forecast_mail(
     create_plant = operations.create_plant
 
     def create_with_issues(
-        actor: User, tenant_id: int, region_id: int, parameters: PlantParameters
+        actor: User, tenant_id: int, region_id: int, parameters: PlantParameters, capacity: Values
     ) -> Plant:
-        plant = create_plant(actor, tenant_id, region_id, parameters)
+        plant = create_plant(actor, tenant_id, region_id, parameters, capacity)
         issue_forecast_days(plant, days, system.admin)
         return plant
 
@@ -119,9 +123,9 @@ def test_a_member_configures_plants_production_and_forecast_mail(
     )
     configuration = plant.current_configuration
     assert configuration is not None
-    assert configuration.dc_capacity_mw == 130
+    assert capacity_of(plant).rows.get().dc_capacity_mw == 130
     assert configuration.inverter_capacity_mw == 100
-    assert configuration.export_limit_mw is None
+    assert capacity_of(plant).rows.get().export_limit_mw == 100
     assert configuration.revision == 2
     assert configuration.mounting_type == "fixed"
     assert configuration.surface_tilt_degrees == 33

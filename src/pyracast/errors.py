@@ -95,6 +95,7 @@ class ErrorCode(models.TextChoices):
     CALIBRATION_NOT_ACTIVATABLE = "calibration_not_activatable"
     REVIEW_REASON_REQUIRED = "review_reason_required"
     PLANT_PARAMETERS_CHANGED = "plant_parameters_changed"
+    CAPACITY_ENTRY_CHANGED = "capacity_entry_changed"
     PLANT_EDIT_BLOCKED = "plant_edit_blocked"
 
 
@@ -113,6 +114,9 @@ ENTER_A_VALUE = _("Enter a value.")
 
 # No default for the two limit refusals: their raise sites must pass the text with the limit.
 MESSAGES: Mapping[ErrorCode, StrPromise] = {
+    ErrorCode.CAPACITY_ENTRY_CHANGED: _(
+        "This change was edited while you were editing. Check it and save again."
+    ),
     ErrorCode.INVALID_REQUEST: _("Check the highlighted values and try again."),
     ErrorCode.BAD_REQUEST: UNEXPECTED,
     ErrorCode.SESSION_ENDED: SIGN_IN_AGAIN,

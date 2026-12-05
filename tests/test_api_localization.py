@@ -3,6 +3,7 @@ from django.test import Client
 from django.utils import translation
 
 from pyracast.notifications.models import NotificationSettings
+from pyracast.plants.capacity import Values
 from pyracast.plants.operations import create_plant
 from pyracast.plants.parameters import PlantParameters
 from pyracast.regions.operations import request_location_change
@@ -112,7 +113,8 @@ def test_turkish_forecast_date_validation_preserves_its_code() -> None:
         system.member,
         system.tenant.pk,
         system.region.pk,
-        PlantParameters(name="PV", dc_capacity_mw=1),
+        PlantParameters(name="PV"),
+        Values(1, 1),
     )
     client = Client()
     client.force_login(system.member)

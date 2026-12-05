@@ -17,6 +17,7 @@ from pyracast.incidents.operations import finish_incident, save_incident
 from pyracast.notifications.models import ReminderSchedule
 from pyracast.notifications.operations import configure_reminders
 from pyracast.plants import operations
+from pyracast.plants.capacity import Values
 from pyracast.plants.models import Plant, PlantEvent
 from pyracast.plants.parameters import PlantParameters
 from pyracast.plants.production_changes import ObservationInput, import_observations
@@ -53,7 +54,8 @@ def test_viewer_cannot_mutate_any_workspace_endpoint(method: str, suffix: str) -
         system.member,
         system.tenant.pk,
         system.region.pk,
-        PlantParameters(name="PV", dc_capacity_mw=1),
+        PlantParameters(name="PV"),
+        Values(1, 1),
     )
     viewer = User.objects.create_user(username="viewer")
     Membership.objects.create(user=viewer, tenant=system.tenant)
@@ -89,16 +91,17 @@ def mutation_calls(system: System, actor: User, plant: Plant) -> list[Callable[[
         lambda: submit_site(
             actor,
             tenant_id,
-            PlantParameters(name="New", dc_capacity_mw=1),
+            PlantParameters(name="New"),
+            Values(1, 1),
             latitude=41,
             longitude=30,
             timezone="UTC",
         ),
         lambda: operations.create_plant(
-            actor, tenant_id, region_id, PlantParameters(name="New", dc_capacity_mw=1)
+            actor, tenant_id, region_id, PlantParameters(name="New"), Values(1, 1)
         ),
         lambda: operations.revise_plant(
-            actor, tenant_id, region_id, plant_id, PlantParameters(name="Changed", dc_capacity_mw=2)
+            actor, tenant_id, region_id, plant_id, PlantParameters(name="Changed")
         ),
         lambda: import_observations(
             actor,
@@ -135,7 +138,8 @@ def test_application_mutations_require_current_workspace_administrator(identity:
         system.member,
         system.tenant.pk,
         system.region.pk,
-        PlantParameters(name="PV", dc_capacity_mw=1),
+        PlantParameters(name="PV"),
+        Values(1, 1),
     )
     if identity in {"demoted", "inactive"}:
         actor = system.member

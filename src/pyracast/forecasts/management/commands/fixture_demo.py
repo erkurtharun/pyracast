@@ -16,6 +16,7 @@ from pyracast.forecasts.jobs.collect import collect
 from pyracast.forecasts.quota import QuotaExceededError
 from pyracast.forecasts.validation import validate_binding
 from pyracast.plants.approval import approve_region
+from pyracast.plants.capacity import Values
 from pyracast.plants.models import Plant
 from pyracast.plants.operations import create_plant
 from pyracast.plants.parameters import PlantParameters
@@ -46,7 +47,8 @@ def _plant(actor: User, region: Region) -> Plant:
         actor,
         region.tenant_id,
         region.pk,
-        PlantParameters(name="Synthetic plant", dc_capacity_mw=1),
+        PlantParameters(name="Synthetic plant"),
+        Values(1, 1),
     )
 
 

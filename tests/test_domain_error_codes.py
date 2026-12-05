@@ -11,6 +11,7 @@ from pyracast.accounts.models import Membership, Tenant, WorkspaceRole
 from pyracast.errors import DomainError
 from pyracast.incidents.operations import finish_incident, save_incident
 from pyracast.irradiance import local_day_bounds
+from pyracast.plants.capacity import Values
 from pyracast.plants.operations import create_plant
 from pyracast.plants.parameters import PlantParameters
 from tests.support.domain import make_system
@@ -39,7 +40,8 @@ def test_outage_rules_answer_their_own_codes_and_fields() -> None:
         system.member,
         system.tenant.pk,
         system.region.pk,
-        PlantParameters(name="PV", dc_capacity_mw=1),
+        PlantParameters(name="PV"),
+        Values(1, 1),
     )
     client = signed_in(system.member)
     path = f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}/plants/{plant.pk}/outages/"
@@ -254,7 +256,8 @@ def test_outage_operations_key_each_invalid_value_by_field() -> None:
         system.member,
         system.tenant.pk,
         system.region.pk,
-        PlantParameters(name="PV", dc_capacity_mw=1),
+        PlantParameters(name="PV"),
+        Values(1, 1),
     )
     scope = (system.member, system.tenant.pk, system.region.pk, plant.pk)
     start = timezone.now() - timedelta(hours=2)

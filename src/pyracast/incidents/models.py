@@ -28,6 +28,7 @@ CREATE_KEY_FIELDS = ("plant", "created_by", "idempotency_key")
 
 
 class PlantIncident(models.Model):
+    declared_dc_mw = models.FloatField()
     plant = models.ForeignKey("plants.Plant", on_delete=models.PROTECT)
     declared_configuration = models.ForeignKey(
         "plants.PlantConfiguration", on_delete=models.PROTECT

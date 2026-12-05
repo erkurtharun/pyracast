@@ -108,7 +108,9 @@ def test_frozen_report_survives_later_input_changes_and_retry(
     original = delivery.prepared_message["report_context"]
     Plant.objects.filter(pk=plant.pk).update(name="Later name")
     assert plant.current_configuration_id is not None
-    PlantConfiguration.objects.filter(pk=plant.current_configuration_id).update(dc_capacity_mw=260)
+    PlantConfiguration.objects.filter(pk=plant.current_configuration_id).update(
+        inverter_capacity_mw=260
+    )
     issue(facts, TOMORROW, SLOT, 75)
     prepared = delivery.prepared_message
     assert prepare_delivery(delivery, SLOT + timedelta(minutes=3))

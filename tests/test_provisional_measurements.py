@@ -283,7 +283,6 @@ def test_acquisitions_cannot_cross_configuration_boundaries(
         longitude=configuration.longitude,
         timezone=configuration.timezone,
         revision=2,
-        dc_capacity_mw=130,
         measurement_basis="net_export",
         created_by=configuration.created_by,
     )

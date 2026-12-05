@@ -62,8 +62,7 @@ def test_outage_keeps_zero_power_after_rename_and_tilt_edit(
         *scope,
         PlantParameters(
             name="Renamed",
-            dc_capacity_mw=130,
-            export_limit_mw=100,
+            inverter_capacity_mw=130,
             mounting_type="fixed",
             surface_tilt_degrees=25,
             surface_azimuth_degrees=180,
@@ -97,7 +96,7 @@ def test_unknown_or_changed_configuration_never_invents_affected_power(
             system.tenant.pk,
             system.region.pk,
             plant.pk,
-            PlantParameters(name="Rebuilt", dc_capacity_mw=100, export_limit_mw=80),
+            PlantParameters(name="Rebuilt", inverter_capacity_mw=100),
         )
 
     scenario = _prepared_outage(system, date(2026, 11, 10))
@@ -121,9 +120,7 @@ def test_export_constraint_does_not_reduce_ac_generation(
         plant.pk,
         PlantParameters(
             name=plant.name,
-            dc_capacity_mw=130,
             inverter_capacity_mw=90,
-            export_limit_mw=100,
             measurement_basis="ac_generation",
         ),
     )
@@ -151,9 +148,7 @@ def test_reopening_a_resolved_outage_declares_and_validates_the_current_configur
     start = NOW - timedelta(hours=3)
     outage = incident(system, plant, start, start + timedelta(hours=1), available_dc_mw=100)
     resolved_under = outage.declared_configuration_id
-    rebuilt = revise_plant(
-        *scope, PlantParameters(name="Plant", dc_capacity_mw=80, export_limit_mw=70)
-    )
+    rebuilt = revise_plant(*scope, PlantParameters(name="Plant", inverter_capacity_mw=80))
     client = admin(system)
     detail = f"{outages_url(system, plant)}{outage.pk}/"
     payload = {

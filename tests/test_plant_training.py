@@ -255,7 +255,7 @@ def test_revision_or_approval_change_during_fit_cannot_publish(
                 system.tenant.pk,
                 system.region.pk,
                 plant.pk,
-                PlantParameters(name="Changed", dc_capacity_mw=140),
+                PlantParameters(name="Changed", inverter_capacity_mw=140),
             )
         else:
             Region.objects.filter(pk=system.region.pk).update(status="suspended")

@@ -24,9 +24,7 @@ CAPACITY_REFUSED = _("Enter a number greater than zero.")
 TILT_REFUSED = _("Enter a panel tilt from 0 to 90°.")
 AZIMUTH_REFUSED = _("Enter a panel azimuth of at least 0° and less than 360°.")
 NUMBERS = (
-    "dc_capacity_mw",
     "inverter_capacity_mw",
-    "export_limit_mw",
     "surface_tilt_degrees",
     "surface_azimuth_degrees",
 )
@@ -50,13 +48,11 @@ def _finite(value: object) -> TypeIs[float]:
 
 @dataclass(frozen=True)
 class PlantParameters:
-    """What a customer declares for a plant: capacities in MW, surface angles in degrees with
+    """What a customer declares for a plant: inverter capacity in MW, surface angles in degrees with
     the azimuth clockwise from north. An instance holds only accepted values."""
 
     name: str
-    dc_capacity_mw: float
     inverter_capacity_mw: float | None = None
-    export_limit_mw: float | None = None
     measurement_basis: str = MeasurementBasis.NET_EXPORT
     mounting_type: str = MountingType.UNKNOWN
     surface_tilt_degrees: float | None = None
@@ -64,14 +60,9 @@ class PlantParameters:
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "name", require_name(self.name))
-        for field, optional in (
-            ("dc_capacity_mw", False),
-            ("inverter_capacity_mw", True),
-            ("export_limit_mw", True),
-        ):
-            value = getattr(self, field)
-            if not (optional and value is None) and not (_finite(value) and value > 0):
-                _refuse(field, CAPACITY_REFUSED)
+        inverter = self.inverter_capacity_mw
+        if inverter is not None and not (_finite(inverter) and inverter > 0):
+            _refuse("inverter_capacity_mw", CAPACITY_REFUSED)
         if self.measurement_basis not in MeasurementBasis.values:
             _refuse("measurement_basis", _("Choose a meter point."))
         if self.mounting_type not in MountingType.values:

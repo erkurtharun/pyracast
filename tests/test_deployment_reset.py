@@ -828,7 +828,6 @@ def test_solcast_export_copies_each_solcast_snapshot_with_its_job_binding_and_pl
             longitude=binding.longitude,
             timezone=binding.timezone,
             revision=1,
-            dc_capacity_mw=1.2,
             created_by=creator,
         )
         for endpoint in ("forecasts", "scaled_forecasts"):

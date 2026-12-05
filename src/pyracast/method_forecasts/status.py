@@ -6,11 +6,13 @@ from datetime import date, datetime
 from django.core.management.base import CommandError
 from django.db.models import OuterRef, QuerySet, Subquery
 
+from pyracast.plants.capacity import latest_capacity
 from pyracast.plants.models import (
     MethodIssue,
     MethodIssueOrigin,
     MethodIssueStatus,
     Plant,
+    PlantCapacity,
     PlantMethodFacts,
 )
 
@@ -76,6 +78,7 @@ def _issue(row: MethodIssue) -> dict[str, object]:
 
 
 def status(plant: Plant, limit: int) -> dict[str, object]:
+    capacity = latest_capacity(plant.pk)
     latest = PlantMethodFacts.objects.filter(plant=plant).order_by("-revision").first()
     jobs = list(
         MethodSlotJob.objects.filter(plant=plant)
@@ -108,6 +111,7 @@ def status(plant: Plant, limit: int) -> dict[str, object]:
             {key: value for key, value in check.items() if key != "job_id"}
         )
     return {
+        "capacity_revision": capacity.revision if capacity is not None else None,
         "facts_revision": latest.revision if latest is not None else None,
         "slots": [
             {
@@ -127,7 +131,8 @@ def export_inputs(
         MethodIssue.objects.filter(
             plant=plant, slot_at=slot, origin=origin, inputs__has_key="as_of"
         )
-        .select_related("facts")
+        .select_related("facts", "capacity")
+        .prefetch_related("capacity__rows")
         .order_by("target_date", "version")
     )
     groups: dict[tuple[str, ...], list[MethodIssue]] = {}
@@ -173,7 +178,8 @@ def _stored_lines(plant: Plant, slots: Sequence[Slot]) -> Iterator[dict[str, obj
         Slot(row.target_date, row.slot_at): row
         for row in issue_keys(plant)
         .filter(origin=MethodIssueOrigin.RETROSPECTIVE, slot_at__in=updates)
-        .select_related("facts")
+        .select_related("facts", "capacity")
+        .prefetch_related("capacity__rows")
     }
     reasons: dict[Slot, str | None] = {}
     for day, update, reason in (
@@ -203,16 +209,19 @@ def retrospective_lines(
     facts = latest_facts(plant)
     if facts is None:
         raise CommandError("The plant has no method facts.", returncode=2)
+    capacity = latest_capacity(plant.pk, as_of=now)
+    if capacity is None:
+        raise CommandError("The plant has no capacity list.", returncode=2)
     for slot in slots:
-        yield _trial_line(plant, facts, slot, now)
+        yield _trial_line(plant, facts, capacity, slot, now)
 
 
 def _trial_line(
-    plant: Plant, facts: PlantMethodFacts, slot: Slot, now: datetime
+    plant: Plant, facts: PlantMethodFacts, capacity: PlantCapacity, slot: Slot, now: datetime
 ) -> dict[str, object]:
     started = time.monotonic()
     result = compute_retrospective(
-        plant, facts, slot.slot_at, now, lambda: time.monotonic() - started
+        plant, facts, capacity, slot.slot_at, now, lambda: time.monotonic() - started
     )
     row = next(iter(result.rows), None)
     inputs = asdict(result.inputs) if result.inputs is not None else None

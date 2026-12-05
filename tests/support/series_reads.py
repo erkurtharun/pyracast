@@ -23,6 +23,7 @@ from pyracast.metering.models import (
     OfficialScheduleUnit,
 )
 from pyracast.method_forecasts.gate import gate_run
+from pyracast.plants.capacity import capacity_rows, in_force
 from pyracast.plants.forecasting import configuration_payload
 from pyracast.plants.models import (
     ForecastSeries,
@@ -41,7 +42,7 @@ from pyracast.plants.numerics import PowerInterval, forecast
 from pyracast.solar import daylight_window
 from tests.support.domain import NOW, System
 from tests.support.invariants import stored_again
-from tests.support.method_issues import enroll, neutral_plant
+from tests.support.method_issues import capacity_of, enroll, neutral_plant
 from tests.support.performance_history import activated_calibration, estimated_actuals
 from tests.support.plant_operations import publish_snapshot, snapshot_for
 from tests.support.retrospective import held_run
@@ -287,6 +288,7 @@ class SeriesReads:
         return MethodIssue.objects.create(
             pk=pk,
             plant=self.plant,
+            capacity=capacity_of(self.plant),
             facts=self.facts,
             configuration=configuration,
             version=METHOD,
@@ -334,6 +336,7 @@ class SeriesReads:
             edit_hourly_result(payloads["60"])
         return MethodIssue.objects.create(
             plant=self.plant,
+            capacity=capacity_of(self.plant),
             facts=self.facts,
             configuration=configuration,
             version=METHOD,
@@ -373,8 +376,10 @@ class SeriesReads:
             PowerInterval(start + hour * HOUR, start + (hour + 1) * HOUR, power_mw)
             for hour in range((end - start) // HOUR)
         )
+        capacity = in_force(capacity_rows(capacity_of(self.plant)), day)
+        assert capacity is not None
         common = {
-            "configuration": configuration_payload(configuration),
+            "configuration": configuration_payload(configuration, capacity),
             "model_version": METHOD.value,
             "provenance": {
                 "series": METHOD.value,

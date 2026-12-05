@@ -9,6 +9,7 @@ from django.db.models import F
 from pyracast.forecasts.models import ForecastSnapshot
 from pyracast.forecasts.sources import snapshot_rows
 from pyracast.irradiance import local_day_bounds
+from pyracast.plants.capacity import capacity_rows, in_force, latest_capacity
 from pyracast.plants.forecasting import (
     calibration_at,
     forecast_payload,
@@ -88,6 +89,10 @@ def _prepare_for_configuration(
         for row in snapshot_rows(snapshot)
     ):
         return ()
+    capacity = latest_capacity(configuration.plant_id, as_of=snapshot.collected_at)
+    if capacity is None:
+        return ()
+    rows = capacity_rows(capacity)
     calibration = calibration_at(configuration, snapshot.collected_at)
     if calibration is not None and not production_identity_at(calibration, snapshot.collected_at):
         calibration = None
@@ -96,11 +101,13 @@ def _prepare_for_configuration(
     )
     factor = float(calibration.factor) if calibration and calibration.factor is not None else 1.0
     model = transfer_model(configuration, calibration)
-    native = power_intervals(snapshot, configuration, model_version=model)
+    native = power_intervals(snapshot, configuration, model_version=model, rows=rows)
     first = snapshot.collected_at.astimezone(ZoneInfo(configuration.timezone)).date()
     prepared = []
     for offset in range(3):
         day = first + timedelta(days=offset)
+        if in_force(rows, day) is None:
+            continue
         start, end = local_day_bounds(day, configuration.timezone)
         if not any(row.start < end and row.end > start for row in native):
             continue
@@ -112,7 +119,13 @@ def _prepare_for_configuration(
         payloads = {
             str(resolution): with_calibration_evidence(
                 forecast_payload(
-                    configuration, snapshot, calibration, day, resolution, model_version=model
+                    configuration,
+                    snapshot,
+                    calibration,
+                    day,
+                    resolution,
+                    model_version=model,
+                    rows=rows,
                 ),
                 evidence_changed,
             )

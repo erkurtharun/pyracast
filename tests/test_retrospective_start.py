@@ -29,7 +29,7 @@ from tests.support.concurrency import (
     committed_elsewhere,
     row_locked_elsewhere,
 )
-from tests.support.method_issues import enroll, neutral_plant, pending_slot
+from tests.support.method_issues import capacity_of, enroll, neutral_plant, pending_slot
 from tests.support.retrospective import DAY, NOW, SLOT, TIMES, held_issue, retrospective_plant
 from tests.support.trash_operations import sibling_plant
 
@@ -73,7 +73,6 @@ def test_the_period_ends_before_live_work_and_starts_after_weather_and_meter_his
             revision=2,
             altitude_m=1000,
             history_from=date(2026, 5, 1),
-            facts=[{"first_day": "2026-05-01", "dc_mw": 92, "export_limit_mw": 70}],
             recorded_at=NOW,
             actor=system.admin,
             reason="Revised history start",
@@ -157,7 +156,14 @@ def test_only_platform_administrators_can_start_a_calculation(
             Membership.objects.create(tenant=system.tenant, user=actor, role=WorkspaceRole.VIEWER)
     with pytest.raises(ForbiddenError) as error:
         start_retrospective(
-            actor, system.region.pk, DAY, DAY, TIMES, expected_facts=facts.pk, now=NOW
+            actor,
+            system.region.pk,
+            DAY,
+            DAY,
+            TIMES,
+            expected_facts=facts.pk,
+            expected_capacity=capacity_of(facts.plant).pk,
+            now=NOW,
         )
     assert error.value.code == ErrorCode.PLATFORM_ADMIN_REQUIRED
     assert not RetrospectiveRequest.objects.exists()
@@ -221,6 +227,7 @@ def test_invalid_calculations_store_neither_a_request_nor_units(
             last,
             times,
             expected_facts=facts.pk + int(case == "stale"),
+            expected_capacity=capacity_of(facts.plant).pk,
             now=now,
         )
     assert (error.value.code, error.value.field) == (code, field)
@@ -239,7 +246,14 @@ def test_a_plant_locked_elsewhere_refuses_start_without_waiting(
     system, plant, facts = retrospective_plant(monkeypatch)
     with row_locked_elsewhere(Plant, plant.pk), pytest.raises(OperationalError) as error:
         start_retrospective(
-            system.admin, system.region.pk, DAY, DAY, TIMES, expected_facts=facts.pk, now=NOW
+            system.admin,
+            system.region.pk,
+            DAY,
+            DAY,
+            TIMES,
+            expected_facts=facts.pk,
+            expected_capacity=capacity_of(facts.plant).pk,
+            now=NOW,
         )
     assert retryable_database_code(error.value) == ErrorCode.BUSY
     assert not RetrospectiveRequest.objects.exists()
@@ -259,7 +273,14 @@ def test_start_pins_its_own_facts_and_marks_held_updates_done(
     if all_held:
         held_issue(facts)
     request = start_retrospective(
-        system.admin, system.region.pk, DAY, DAY, TIMES, expected_facts=facts.pk, now=NOW
+        system.admin,
+        system.region.pk,
+        DAY,
+        DAY,
+        TIMES,
+        expected_facts=facts.pk,
+        expected_capacity=capacity_of(facts.plant).pk,
+        now=NOW,
     )
     assert (request.facts_id, request.actor_id, request.created_at) == (
         facts.pk,
@@ -291,6 +312,7 @@ def test_two_connections_can_start_only_one_open_request(monkeypatch: pytest.Mon
             DAY,
             TIMES,
             expected_facts=facts.pk,
+            expected_capacity=capacity_of(facts.plant).pk,
             now=NOW,
         )
 
@@ -326,7 +348,14 @@ def test_postgresql_refuses_an_invalid_request(
     system, plant, facts = retrospective_plant(monkeypatch)
     if not change:
         start_retrospective(
-            system.admin, system.region.pk, DAY, DAY, TIMES, expected_facts=facts.pk, now=NOW
+            system.admin,
+            system.region.pk,
+            DAY,
+            DAY,
+            TIMES,
+            expected_facts=facts.pk,
+            expected_capacity=capacity_of(facts.plant).pk,
+            now=NOW,
         )
     values: dict[str, SqlValue] = {
         "plant_id": plant.pk,
@@ -375,7 +404,14 @@ def test_postgresql_refuses_an_invalid_unit(
 
     system, _, facts = retrospective_plant(monkeypatch)
     request = start_retrospective(
-        system.admin, system.region.pk, DAY, DAY, TIMES, expected_facts=facts.pk, now=NOW
+        system.admin,
+        system.region.pk,
+        DAY,
+        DAY,
+        TIMES,
+        expected_facts=facts.pk,
+        expected_capacity=capacity_of(facts.plant).pk,
+        now=NOW,
     )
     values: dict[str, SqlValue] = {
         "request_id": request.pk,
@@ -421,6 +457,7 @@ def test_page_shows_progress_and_reasons_for_recent_requests_without_forecast_va
         stamp = NOW - timedelta(days=days)
         RetrospectiveRequest.objects.create(
             plant=plant,
+            capacity=capacity_of(plant),
             facts=facts,
             actor=system.admin,
             first_day=DAY,
@@ -438,7 +475,14 @@ def test_page_shows_progress_and_reasons_for_recent_requests_without_forecast_va
     assert before.default_days == (first, last)
     assert before.expected_facts == facts.pk
     request = start_retrospective(
-        system.admin, system.region.pk, DAY, DAY, TIMES, expected_facts=facts.pk, now=NOW
+        system.admin,
+        system.region.pk,
+        DAY,
+        DAY,
+        TIMES,
+        expected_facts=facts.pk,
+        expected_capacity=capacity_of(facts.plant).pk,
+        now=NOW,
     )
     request.units.filter(status="pending").update(
         status="done",
@@ -501,7 +545,14 @@ def test_a_region_without_enrolled_work_has_no_calculable_period(
     assert page.other_calculations == ()
     with pytest.raises(DomainError) as error:
         start_retrospective(
-            system.admin, system.region.pk, DAY, DAY, TIMES, expected_facts=1, now=NOW
+            system.admin,
+            system.region.pk,
+            DAY,
+            DAY,
+            TIMES,
+            expected_facts=1,
+            expected_capacity=1,
+            now=NOW,
         )
     assert (error.value.code, error.value.field) == (ErrorCode.DATE_OUT_OF_RANGE, "first_day")
     facts = enroll(system, plant, monkeypatch, at=NOW)
@@ -530,7 +581,14 @@ def test_start_rechecks_an_active_plant_after_resolving_its_identity(
     monkeypatch.setattr(retrospective, "lock_plant", lock)
     with pytest.raises(DomainError) as error:
         retrospective.start_retrospective(
-            system.admin, system.region.pk, DAY, DAY, TIMES, expected_facts=facts.pk, now=NOW
+            system.admin,
+            system.region.pk,
+            DAY,
+            DAY,
+            TIMES,
+            expected_facts=facts.pk,
+            expected_capacity=capacity_of(facts.plant).pk,
+            now=NOW,
         )
     assert (error.value.code, error.value.status) == (ErrorCode.NOT_FOUND, 404)
 
@@ -542,12 +600,26 @@ def test_an_open_request_blocks_start_even_when_all_requested_keys_are_held(
 
     system, _, facts = retrospective_plant(monkeypatch)
     request = start_retrospective(
-        system.admin, system.region.pk, DAY, DAY, TIMES, expected_facts=facts.pk, now=NOW
+        system.admin,
+        system.region.pk,
+        DAY,
+        DAY,
+        TIMES,
+        expected_facts=facts.pk,
+        expected_capacity=capacity_of(facts.plant).pk,
+        now=NOW,
     )
     held_issue(facts)
     with pytest.raises(ConflictError) as error:
         start_retrospective(
-            system.admin, system.region.pk, DAY, DAY, TIMES, expected_facts=facts.pk, now=NOW
+            system.admin,
+            system.region.pk,
+            DAY,
+            DAY,
+            TIMES,
+            expected_facts=facts.pk,
+            expected_capacity=capacity_of(facts.plant).pk,
+            now=NOW,
         )
     assert error.value.code == ErrorCode.PENDING_REQUEST_LIMIT
     assert type(request).objects.get().pk == request.pk
@@ -571,6 +643,7 @@ def test_a_request_cannot_attach_facts_from_another_workspace(
     with pytest.raises(IntegrityError) as error, transaction.atomic():
         RetrospectiveRequest.objects.create(
             plant=plant,
+            capacity=capacity_of(plant),
             facts=facts,
             actor=system.admin,
             first_day=DAY,
@@ -593,7 +666,14 @@ def test_start_does_not_report_other_constraint_failures_as_open_requests(
     User.objects.filter(pk=former_admin.pk).delete()
     with pytest.raises(IntegrityError) as error:
         start_retrospective(
-            former_admin, system.region.pk, DAY, DAY, TIMES, expected_facts=facts.pk, now=NOW
+            former_admin,
+            system.region.pk,
+            DAY,
+            DAY,
+            TIMES,
+            expected_facts=facts.pk,
+            expected_capacity=capacity_of(facts.plant).pk,
+            now=NOW,
         )
     constraint = violated_constraint(error.value)
     assert constraint is not None

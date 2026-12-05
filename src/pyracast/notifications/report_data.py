@@ -5,6 +5,7 @@ from typing import Any, TypedDict, cast
 from zoneinfo import ZoneInfo
 
 from pyracast.notifications.models import NotificationDelivery
+from pyracast.plants.capacity import capacity_rows, in_force
 from pyracast.plants.incident_forecasts import MethodDayPower, incident_scenario
 from pyracast.plants.issued_forecasts import Issued
 from pyracast.plants.models import Plant
@@ -51,6 +52,10 @@ def _issued_day(day: date, issued: Issued | None, known_at: datetime) -> ReportD
         return row
     normal = deepcopy(cast(dict[str, dict[str, Any]], issue.payloads)["60"])
     daylight = normal["daylight"]
+    capacity = in_force(capacity_rows(issue.capacity), day)
+    row["normal"] = normal
+    if capacity is None:
+        return row
     method_day = MethodDayPower(
         tuple(
             PowerInterval(
@@ -71,8 +76,8 @@ def _issued_day(day: date, issued: Issued | None, known_at: datetime) -> ReportD
             datetime.fromisoformat(daylight["sunset"]) if daylight["sunset"] is not None else None,
             daylight["status"],
         ),
+        capacity,
     )
-    row["normal"] = normal
     scenario = incident_scenario(
         {
             "plant_id": issue.plant_id,

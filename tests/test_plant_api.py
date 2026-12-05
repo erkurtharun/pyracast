@@ -37,8 +37,6 @@ def test_mounting_geometry_is_validated_and_versioned_in_api() -> None:
     assert configuration["surface_azimuth_degrees"] is None
     values = {
         "name": "Fixed PV",
-        "dc_capacity_mw": 130,
-        "export_limit_mw": 100,
         "mounting_type": "fixed",
         "surface_tilt_degrees": 30,
         "surface_azimuth_degrees": 180,
@@ -52,7 +50,7 @@ def test_mounting_geometry_is_validated_and_versioned_in_api() -> None:
     assert fixed["mounting_type"] == "fixed"
     assert fixed["surface_tilt_degrees"] == 30
     assert fixed["surface_azimuth_degrees"] == 180
-    assert fixed["export_limit_mw"] == 100
+    assert response.json()["capacity"] == plant["capacity"]
     assert fixed["inverter_capacity_mw"] is None
     for invalid in (
         {"mounting_type": "tracking"},
@@ -98,7 +96,7 @@ def test_new_plant_forecast_reports_unavailable_history_without_rejecting_capaci
             "name": "New plant",
             "dc_capacity_mw": 130,
             "inverter_capacity_mw": 100,
-            "export_limit_mw": None,
+            "export_limit_mw": 100,
             "measurement_basis": "net_export",
         },
         content_type="application/json",
@@ -106,9 +104,9 @@ def test_new_plant_forecast_reports_unavailable_history_without_rejecting_capaci
     assert created.status_code == 201
     plant = created.json()
     configuration = plant["current_configuration"]
-    assert configuration["dc_capacity_mw"] == 130
+    assert plant["capacity"]["rows"][0]["dc_capacity_mw"] == 130
     assert configuration["inverter_capacity_mw"] == 100
-    assert configuration["export_limit_mw"] is None
+    assert plant["capacity"]["rows"][0]["export_limit_mw"] == 100
     detail = f"{base}{plant['id']}/forecast/"
     today = client.get(detail, {"date": "2026-11-10", "resolution_minutes": "30"})
     assert today.status_code == 200, today.content
@@ -171,7 +169,6 @@ def test_tenant_scope_and_production_input_validation() -> None:
         longitude=other_binding.longitude,
         timezone=other_binding.timezone,
         revision=1,
-        dc_capacity_mw=1,
         created_by=configuration.created_by,
     )
     assert (
@@ -199,7 +196,7 @@ def test_tenant_scope_and_production_input_validation() -> None:
     assert (
         client.put(
             detail,
-            {"name": "PV", "dc_capacity_mw": 1, "expected_revision": 1, "tenant_id": 1},
+            {"name": "PV", "inverter_capacity_mw": 1, "expected_revision": 1, "tenant_id": 1},
             content_type="application/json",
         ).status_code
         == 400
@@ -231,7 +228,7 @@ def test_forecast_query_validation_and_plant_edit_csrf() -> None:
     assert (
         client.put(
             detail,
-            {"name": "PV", "dc_capacity_mw": True, "expected_revision": 1},
+            {"name": "PV", "inverter_capacity_mw": True, "expected_revision": 1},
             content_type="application/json",
         ).status_code
         == 400
@@ -241,7 +238,7 @@ def test_forecast_query_validation_and_plant_edit_csrf() -> None:
     assert (
         guarded.put(
             detail,
-            {"name": "PV", "dc_capacity_mw": 1, "expected_revision": 1},
+            {"name": "PV", "inverter_capacity_mw": 1, "expected_revision": 1},
             content_type="application/json",
         ).status_code
         == 403
@@ -251,13 +248,16 @@ def test_forecast_query_validation_and_plant_edit_csrf() -> None:
 def test_provider_archive_keeps_the_clipped_figures_at_each_resolution() -> None:
     client, base, plant = setup_plant()
     detail = f"{base}{plant['id']}/"
-    response = client.put(
-        detail,
+    row = plant["capacity"]["rows"][0]
+    response = client.post(
+        detail + "capacity/",
         {
-            "name": "PV",
+            "operation": "correct",
+            "entry": row["entry"],
+            "revision": plant["capacity"]["revision"],
+            "first_day": row["first_day"],
             "dc_capacity_mw": 1,
             "export_limit_mw": 0.5,
-            "expected_revision": plant["parameters_revision"],
         },
         content_type="application/json",
     )

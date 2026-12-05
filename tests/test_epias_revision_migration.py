@@ -13,7 +13,6 @@ from pyracast.plants.measurements import production_identity_at
 from pyracast.plants.models import CalibrationRun, Plant, PlantEvent
 from pyracast.regions.models import Region
 from tests.support.domain import NOW
-from tests.support.migrations import forward, migrate
 from tests.support.plant_operations import make_plant
 from tests.support.provisional_measurements import acquisition
 from tests.support.trash_operations import sibling_plant
@@ -100,9 +99,8 @@ def test_the_revision_table_replays_every_connection_event_once(
     monkeypatch.setattr(timezone, "now", lambda: NOW)
     snapshot = acquisition((configuration, first))
 
-    migrate(("metering", "0004_schema_naming_convention"))
-    capsys.readouterr()
-    forward()
+    backfill: Any = importlib.import_module(MIGRATION).copy_connection_events
+    backfill(apps, SimpleNamespace(connection=connection))
 
     expected = [
         (first.pk, 1, 2, "EIC", moments[0]),
@@ -118,7 +116,6 @@ def test_the_revision_table_replays_every_connection_event_once(
     assert production_identity_at(run, NOW + timedelta(hours=1))
     assert not production_identity_at(run, NOW + timedelta(hours=3))
 
-    backfill: Any = importlib.import_module(MIGRATION).copy_connection_events
     backfill(apps, SimpleNamespace(connection=connection))
     assert stored() == expected
     assert "EPIAS connection revisions: 0 written, 8 skipped." in capsys.readouterr().out

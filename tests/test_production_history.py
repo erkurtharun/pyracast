@@ -156,7 +156,7 @@ def test_mixed_resolution_preserves_observations_after_revision_and_reference_lo
         system.tenant.pk,
         system.region.pk,
         plant.pk,
-        PlantParameters(name="New", dc_capacity_mw=140),
+        PlantParameters(name="New", inverter_capacity_mw=140),
     )
     plant.refresh_from_db()
     saved = ProductionObservation.objects.get().pk

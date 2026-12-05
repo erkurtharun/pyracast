@@ -153,7 +153,7 @@ def test_historical_issuance_survives_revision_at_both_resolutions(
         system.tenant.pk,
         system.region.pk,
         plant.pk,
-        PlantParameters(name="New", dc_capacity_mw=140),
+        PlantParameters(name="New"),
     )
     stored.refresh_from_db()
     assert stored.configuration_id == configuration_id
@@ -167,11 +167,11 @@ def test_measurement_basis_determines_limits(monkeypatch: pytest.MonkeyPatch) ->
     assert plant.current_configuration_id is not None
     configuration = PlantConfiguration.objects.get(pk=plant.current_configuration_id)
     configuration.inverter_capacity_mw = 110
-    assert power_limit(configuration) == 100
+    assert power_limit(configuration, 100) == 100
     configuration.measurement_basis = "ac_generation"
-    assert power_limit(configuration) == 110
+    assert power_limit(configuration, 100) == 110
     configuration.inverter_capacity_mw = None
-    assert power_limit(configuration) is None
+    assert power_limit(configuration, 100) is None
     configuration.save()
     snapshot = publish_snapshot(snapshot_for(system, DAY))
     stored = ForecastIssuance.objects.get(plant=plant, snapshot=snapshot)
@@ -237,7 +237,7 @@ def test_an_extreme_configuration_cannot_compute_a_new_reference_figure(
         system.tenant.pk,
         system.region.pk,
         plant.pk,
-        PlantParameters(name="Large finite capacity", dc_capacity_mw=1e308),
+        PlantParameters(name="Large finite capacity"),
     )
     configuration = revised.current_configuration
     assert configuration is not None

@@ -89,7 +89,7 @@ def _revision(system: System, plant: Plant) -> None:
         system.tenant.pk,
         system.region.pk,
         plant.pk,
-        PlantParameters(name="Revised", dc_capacity_mw=260),
+        PlantParameters(name="Revised", inverter_capacity_mw=260),
     )
 
 

@@ -21,7 +21,7 @@ from tests.support.admin_setup import admin_system, form_fields, setup_input, su
 from tests.support.api import verified_admin
 from tests.support.domain import NOW, FakeAdapter, System, provider_key
 from tests.support.method_email import issue
-from tests.support.method_issues import FACTS, HISTORY_FROM
+from tests.support.method_issues import HISTORY_FROM, enrol_capacity
 from tests.support.ob4 import (
     APPROVED_AT,
     MORNING,
@@ -241,12 +241,12 @@ def test_approved_plant_without_a_site_shows_its_first_issue(
     assert html.index(f"<dt>{latest}</dt>") < html.index(empty) < html.index(missing)
 
     site_free.plant.refresh_from_db()
+    enrol_capacity(site_free.plant, site_free.operator, APPROVED_AT + timedelta(hours=2))
     facts = PlantMethodFacts.objects.create(
         plant=site_free.plant,
         revision=1,
         altitude_m=1000,
         history_from=HISTORY_FROM,
-        facts=FACTS,
         recorded_at=APPROVED_AT + timedelta(hours=2),
         actor=site_free.operator,
         reason="Use the dated capacity declaration",

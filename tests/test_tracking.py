@@ -123,7 +123,6 @@ def _golden_configuration(name: str) -> PlantConfiguration:
         latitude=LATITUDE,
         longitude=LONGITUDE,
         timezone="Europe/Istanbul",
-        dc_capacity_mw=130.0,
         mounting_type=mounting,
     )
 
@@ -135,6 +134,7 @@ def _golden_power(row: list[Any], model: str) -> float:
         datetime.fromisoformat(row[2]),
         row[3],
         model_version=model,
+        dc_capacity_mw=130.0,
     )
 
 
@@ -282,7 +282,6 @@ def _configuration(**binding: object) -> PlantConfiguration:
         latitude=LATITUDE,
         longitude=LONGITUDE,
         timezone="Europe/Istanbul",
-        dc_capacity_mw=130.0,
         mounting_type="tracking",
     )
 
@@ -304,7 +303,12 @@ def test_geometry_requires_known_dc_capacity_and_bounded_losses(
     assert transfer_model(configuration, None) == MODEL_VERSION
     for model in (MODEL_V1, MODEL_V2):
         assert reference_power_mw(
-            configuration, start, start + timedelta(minutes=30), 473.8, model_version=model
+            configuration,
+            start,
+            start + timedelta(minutes=30),
+            473.8,
+            model_version=model,
+            dc_capacity_mw=130.0,
         ) == pytest.approx(0.4738 * 130)
 
 
@@ -314,7 +318,12 @@ def test_non_tracking_configurations_keep_the_direct_reference_transfer() -> Non
     start = datetime(2026, 6, 21, 5, 0, tzinfo=UTC)
     assert transfer_model(configuration, None) == MODEL_VERSION
     assert reference_power_mw(
-        configuration, start, start + timedelta(minutes=30), 473.8, model_version=MODEL_VERSION
+        configuration,
+        start,
+        start + timedelta(minutes=30),
+        473.8,
+        model_version=MODEL_VERSION,
+        dc_capacity_mw=130.0,
     ) == pytest.approx(0.4738 * 130)
 
 
@@ -330,6 +339,7 @@ def test_an_unknown_recorded_transfer_model_is_refused(mounting: str) -> None:
             start + timedelta(minutes=30),
             473.8,
             model_version="tracking-geometry-transfer-v3",
+            dc_capacity_mw=130.0,
         )
 
 
@@ -340,7 +350,12 @@ def test_a_configuration_without_a_provider_site_has_no_reference_power(model: s
     start = datetime(2026, 6, 21, 5, 0, tzinfo=UTC)
     with pytest.raises(ValueError, match="Missing reference site"):
         reference_power_mw(
-            configuration, start, start + timedelta(minutes=30), 473.8, model_version=model
+            configuration,
+            start,
+            start + timedelta(minutes=30),
+            473.8,
+            model_version=model,
+            dc_capacity_mw=130.0,
         )
 
 
@@ -355,17 +370,19 @@ def test_tracking_transfer_applies_the_default_gain_to_loss_free_reference_power
     assert tracking_modeled(configuration)
     model = transfer_model(configuration, None)
     assert model == default
-    power = reference_power_mw(configuration, start, end, 473.8, model_version=model)
+    power = reference_power_mw(
+        configuration, start, end, 473.8, model_version=model, dc_capacity_mw=130.0
+    )
     assert power == pytest.approx(0.4738 * 130 * 1.7547, rel=0.01)
     assert power == 0.4738 * 130 * interval_gain(
         start, end, 0.4738, LATITUDE, LONGITUDE, model=default
     )
     lossy = _configuration(losses_percent=10.0)
-    assert reference_power_mw(lossy, start, end, 473.8 * 0.9, model_version=model) == pytest.approx(
-        power * 0.9
-    )
     assert reference_power_mw(
-        configuration, start, end, 473.8, model_version=MODEL_VERSION
+        lossy, start, end, 473.8 * 0.9, model_version=model, dc_capacity_mw=130.0
+    ) == pytest.approx(power * 0.9)
+    assert reference_power_mw(
+        configuration, start, end, 473.8, model_version=MODEL_VERSION, dc_capacity_mw=130.0
     ) == pytest.approx(0.4738 * 130)
 
 

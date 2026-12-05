@@ -20,7 +20,7 @@ no model and is not shown.
 
 ## Overview
 
-82 tables and 155 single-column foreign keys.
+84 tables and 161 single-column foreign keys.
 
 ```mermaid
 erDiagram
@@ -48,6 +48,8 @@ erDiagram
     plants_forecastissuance
     plants_methodissue
     plants_plant
+    plants_plantcapacity
+    plants_plantcapacityrow
     plants_plantconfiguration
     plants_plantevent
     plants_plantmethodfacts
@@ -153,6 +155,7 @@ erDiagram
     auth_user ||--o{ plants_calibrationrun : "requested_by_id"
     plants_plant ||--o{ plants_calibrationrun : "plant_id"
     plants_plantconfiguration ||--o{ plants_calibrationrun : "configuration_id"
+    plants_plantcapacity |o--o{ plants_calibrationrun : "capacity_id"
     plants_calibrationrun |o--o{ plants_forecastissuance : "calibration_id"
     forecasts_forecastsnapshot ||--o{ plants_forecastissuance : "snapshot_id"
     plants_plant ||--o{ plants_forecastissuance : "plant_id"
@@ -160,9 +163,13 @@ erDiagram
     plants_plantconfiguration |o--o{ plants_methodissue : "configuration_id"
     plants_plant ||--o{ plants_methodissue : "plant_id"
     plants_plantmethodfacts ||--o{ plants_methodissue : "facts_id"
+    plants_plantcapacity ||--o{ plants_methodissue : "capacity_id"
     auth_user |o--o{ plants_plant : "automatic_calibration_enabled_by_id"
     regions_region ||--o{ plants_plant : "region_id"
     plants_plantconfiguration |o--o{ plants_plant : "current_configuration_id"
+    auth_user ||--o{ plants_plantcapacity : "actor_id"
+    plants_plant ||--o{ plants_plantcapacity : "plant_id"
+    plants_plantcapacity ||--o{ plants_plantcapacityrow : "capacity_id"
     connections_sitebinding |o--o{ plants_plantconfiguration : "binding_id"
     auth_user ||--o{ plants_plantconfiguration : "created_by_id"
     plants_plant ||--o{ plants_plantconfiguration : "plant_id"
@@ -234,6 +241,7 @@ erDiagram
     auth_user ||--o{ method_forecasts_retrospectiverequest : "actor_id"
     plants_plantmethodfacts ||--o{ method_forecasts_retrospectiverequest : "facts_id"
     plants_plant ||--o{ method_forecasts_retrospectiverequest : "plant_id"
+    plants_plantcapacity ||--o{ method_forecasts_retrospectiverequest : "capacity_id"
     method_forecasts_retrospectiverequest ||--o{ method_forecasts_retrospectiveunit : "request_id"
     plants_plantconfiguration ||--o{ change_requests_changerequest : "configuration_id"
     plants_plant ||--o{ change_requests_changerequest : "plant_id"
@@ -729,6 +737,7 @@ erDiagram
         bigint configuration_id FK "references plants_plantconfiguration.id"
         varchar_64 input_sha256
         timestamp_with_time_zone available_at "nullable"
+        bigint capacity_id FK "nullable; references plants_plantcapacity.id"
     }
     plants_forecastissuance {
         bigint id PK
@@ -763,6 +772,7 @@ erDiagram
         bigint facts_id FK "references plants_plantmethodfacts.id"
         varchar_13 origin
         timestamp_with_time_zone reference_at
+        bigint capacity_id FK "references plants_plantcapacity.id"
     }
     plants_plant {
         bigint id PK
@@ -776,12 +786,26 @@ erDiagram
         timestamp_with_time_zone calibration_preparation_due_at "nullable"
         integer parameters_revision
     }
+    plants_plantcapacity {
+        bigint id PK
+        integer revision
+        timestamp_with_time_zone recorded_at
+        varchar_9 origin
+        integer actor_id FK "references auth_user.id"
+        bigint plant_id FK "references plants_plant.id"
+    }
+    plants_plantcapacityrow {
+        bigint id PK
+        integer entry
+        date first_day
+        double_precision export_limit_mw
+        double_precision dc_capacity_mw
+        bigint capacity_id FK "references plants_plantcapacity.id"
+    }
     plants_plantconfiguration {
         bigint id PK
         integer revision
-        double_precision dc_capacity_mw
         double_precision inverter_capacity_mw "nullable"
-        double_precision export_limit_mw "nullable"
         varchar_10 mounting_type
         varchar_20 measurement_basis
         timestamp_with_time_zone created_at
@@ -809,7 +833,6 @@ erDiagram
         integer revision
         double_precision altitude_m
         date history_from
-        jsonb facts
         timestamp_with_time_zone recorded_at
         text reason
         integer actor_id FK "references auth_user.id"
@@ -839,9 +862,7 @@ erDiagram
     }
     plants_plantsubmission {
         bigint id PK
-        double_precision dc_capacity_mw
         double_precision inverter_capacity_mw "nullable"
-        double_precision export_limit_mw "nullable"
         varchar_20 measurement_basis
         varchar_10 mounting_type
         timestamp_with_time_zone created_at
@@ -885,6 +906,7 @@ erDiagram
     auth_user ||--o{ plants_calibrationrun : "requested_by_id"
     plants_plant ||--o{ plants_calibrationrun : "plant_id"
     plants_plantconfiguration ||--o{ plants_calibrationrun : "configuration_id"
+    plants_plantcapacity |o--o{ plants_calibrationrun : "capacity_id"
     plants_calibrationrun |o--o{ plants_forecastissuance : "calibration_id"
     forecasts_forecastsnapshot ||--o{ plants_forecastissuance : "snapshot_id"
     plants_plant ||--o{ plants_forecastissuance : "plant_id"
@@ -892,9 +914,13 @@ erDiagram
     plants_plantconfiguration |o--o{ plants_methodissue : "configuration_id"
     plants_plant ||--o{ plants_methodissue : "plant_id"
     plants_plantmethodfacts ||--o{ plants_methodissue : "facts_id"
+    plants_plantcapacity ||--o{ plants_methodissue : "capacity_id"
     auth_user |o--o{ plants_plant : "automatic_calibration_enabled_by_id"
     regions_region ||--o{ plants_plant : "region_id"
     plants_plantconfiguration |o--o{ plants_plant : "current_configuration_id"
+    auth_user ||--o{ plants_plantcapacity : "actor_id"
+    plants_plant ||--o{ plants_plantcapacity : "plant_id"
+    plants_plantcapacity ||--o{ plants_plantcapacityrow : "capacity_id"
     connections_sitebinding |o--o{ plants_plantconfiguration : "binding_id"
     auth_user ||--o{ plants_plantconfiguration : "created_by_id"
     plants_plant ||--o{ plants_plantconfiguration : "plant_id"
@@ -956,6 +982,7 @@ erDiagram
 
 #### `plants_methodissue`
 
+- `methodissue_capacity_plant_fk`: `FOREIGN KEY (capacity_id, plant_id) REFERENCES plants_plantcapacity (id, plant_id) DEFERRABLE INITIALLY DEFERRED`
 - `methodissue_configuration_plant_fk`: `FOREIGN KEY (configuration_id, plant_id) REFERENCES plants_plantconfiguration (id, plant_id) DEFERRABLE INITIALLY DEFERRED`
 - `methodissue_facts_plant_fk`: `FOREIGN KEY (facts_id, plant_id) REFERENCES plants_plantmethodfacts (id, plant_id) DEFERRABLE INITIALLY DEFERRED`
 - `methodissue_immutable`: `TRIGGER BEFORE UPDATE FOR EACH ROW EXECUTE FUNCTION refuse_methodissue_update()`
@@ -978,12 +1005,29 @@ erDiagram
 - `plant_region_uniq`: `UNIQUE ("region_id")`
 - column check (name generated by PostgreSQL): `CHECK ("parameters_revision" >= 0)`
 
+#### `plants_plantcapacity`
+
+- `plantcapacity_id_plant_uniq`: `UNIQUE ("id", "plant_id")`
+- `plantcapacity_immutable`: `TRIGGER BEFORE UPDATE FOR EACH ROW EXECUTE FUNCTION refuse_plantcapacity_update()`
+- `plantcapacity_origin_chk`: `CHECK ("origin" IN ('workspace', 'platform', 'system'))`
+- `plantcapacity_revision_chk`: `CHECK ("revision" > 0)`
+- `plantcapacity_revision_uniq`: `UNIQUE ("plant_id", "revision")`
+- column check (name generated by PostgreSQL): `CHECK ("revision" >= 0)`
+
+#### `plants_plantcapacityrow`
+
+- `plantcapacityrow_day_uniq`: `UNIQUE ("capacity_id", "first_day")`
+- `plantcapacityrow_dc_capacity_mw_chk`: `CHECK (("dc_capacity_mw" > 0.0 AND "dc_capacity_mw" < 'Infinity'::float8))`
+- `plantcapacityrow_entry_chk`: `CHECK ("entry" > 0)`
+- `plantcapacityrow_entry_uniq`: `UNIQUE ("capacity_id", "entry")`
+- `plantcapacityrow_export_limit_mw_chk`: `CHECK (("export_limit_mw" > 0.0 AND "export_limit_mw" < 'Infinity'::float8))`
+- `plantcapacityrow_immutable`: `TRIGGER BEFORE UPDATE FOR EACH ROW EXECUTE FUNCTION refuse_plantcapacityrow_update()`
+- column check (name generated by PostgreSQL): `CHECK ("entry" >= 0)`
+
 #### `plants_plantconfiguration`
 
 - `plantconfiguration_angles_chk`: `CHECK (("mounting_type" = 'fixed' OR ("surface_azimuth_degrees" IS NULL AND "surface_tilt_degrees" IS NULL)))`
 - `plantconfiguration_binding_region_fk`: `FOREIGN KEY (binding_id, region_id) REFERENCES connections_sitebinding (id, region_id) DEFERRABLE INITIALLY DEFERRED`
-- `plantconfiguration_dc_capacity_mw_chk`: `CHECK (("dc_capacity_mw" > 0.0 AND "dc_capacity_mw" < 'Infinity'::float8))`
-- `plantconfiguration_export_limit_mw_chk`: `CHECK (("export_limit_mw" IS NULL OR ("export_limit_mw" > 0.0 AND "export_limit_mw" < 'Infinity'::float8)))`
 - `plantconfiguration_id_binding_uniq`: `UNIQUE ("id", "binding_id")`
 - `plantconfiguration_id_plant_uniq`: `UNIQUE ("id", "plant_id")`
 - `plantconfiguration_inverter_capacity_mw_chk`: `CHECK (("inverter_capacity_mw" IS NULL OR ("inverter_capacity_mw" > 0.0 AND "inverter_capacity_mw" < 'Infinity'::float8)))`
@@ -1001,7 +1045,7 @@ erDiagram
 
 #### `plants_plantevent`
 
-- `plantevent_action_chk`: `CHECK ("action" IN ('submission_saved', 'configuration_created', 'plant_renamed', 'observations_imported', 'production_changed', 'epias_connected', 'epias_disconnected', 'calibration_requested', 'calibration_scheduled', 'calibration_completed', 'calibration_activated', 'calibration_automatically_activated', 'calibration_reset', 'calibration_automation_enabled', 'calibration_automation_disabled', 'calibration_automatic_skipped'))`
+- `plantevent_action_chk`: `CHECK ("action" IN ('capacity_changed', 'submission_saved', 'configuration_created', 'plant_renamed', 'observations_imported', 'production_changed', 'epias_connected', 'epias_disconnected', 'calibration_requested', 'calibration_scheduled', 'calibration_completed', 'calibration_activated', 'calibration_automatically_activated', 'calibration_reset', 'calibration_automation_enabled', 'calibration_automation_disabled', 'calibration_automatic_skipped'))`
 
 #### `plants_plantmethodfacts`
 
@@ -1026,8 +1070,6 @@ erDiagram
 
 - `plantsubmission_angles_chk`: `CHECK (("mounting_type" = 'fixed' OR ("surface_azimuth_degrees" IS NULL AND "surface_tilt_degrees" IS NULL)))`
 - `plantsubmission_base_configuration_plant_fk`: `FOREIGN KEY (base_configuration_id, plant_id) REFERENCES plants_plantconfiguration (id, plant_id) DEFERRABLE INITIALLY DEFERRED`
-- `plantsubmission_dc_capacity_mw_chk`: `CHECK (("dc_capacity_mw" > 0.0 AND "dc_capacity_mw" < 'Infinity'::float8))`
-- `plantsubmission_export_limit_mw_chk`: `CHECK (("export_limit_mw" IS NULL OR ("export_limit_mw" > 0.0 AND "export_limit_mw" < 'Infinity'::float8)))`
 - `plantsubmission_inverter_capacity_mw_chk`: `CHECK (("inverter_capacity_mw" IS NULL OR ("inverter_capacity_mw" > 0.0 AND "inverter_capacity_mw" < 'Infinity'::float8)))`
 - `plantsubmission_measurement_basis_chk`: `CHECK ("measurement_basis" IN ('net_export', 'ac_generation'))`
 - `plantsubmission_mounting_type_chk`: `CHECK ("mounting_type" IN ('unknown', 'fixed', 'tracking'))`
@@ -1136,6 +1178,7 @@ erDiagram
         bigint plant_id FK "references plants_plant.id"
         integer updated_by_id FK "references auth_user.id"
         uuid idempotency_key "nullable"
+        double_precision declared_dc_mw
     }
     auth_user ||--o{ incidents_incidentrevision : "actor_id"
     incidents_plantincident ||--o{ incidents_incidentrevision : "incident_id"
@@ -1738,6 +1781,7 @@ erDiagram
         integer actor_id FK "references auth_user.id"
         bigint facts_id FK "references plants_plantmethodfacts.id"
         bigint plant_id FK "references plants_plant.id"
+        bigint capacity_id FK "references plants_plantcapacity.id"
     }
     method_forecasts_retrospectiveunit {
         bigint id PK
@@ -1760,6 +1804,7 @@ erDiagram
     auth_user ||--o{ method_forecasts_retrospectiverequest : "actor_id"
     plants_plantmethodfacts ||--o{ method_forecasts_retrospectiverequest : "facts_id"
     plants_plant ||--o{ method_forecasts_retrospectiverequest : "plant_id"
+    plants_plantcapacity ||--o{ method_forecasts_retrospectiverequest : "capacity_id"
     method_forecasts_retrospectiverequest ||--o{ method_forecasts_retrospectiveunit : "request_id"
 ```
 
@@ -1792,6 +1837,7 @@ erDiagram
 
 #### `method_forecasts_retrospectiverequest`
 
+- `retrospectiverequest_capacity_plant_fk`: `FOREIGN KEY (capacity_id, plant_id) REFERENCES plants_plantcapacity (id, plant_id) DEFERRABLE INITIALLY DEFERRED`
 - `retrospectiverequest_days_chk`: `CHECK ("first_day" <= ("last_day"))`
 - `retrospectiverequest_facts_plant_fk`: `FOREIGN KEY (facts_id, plant_id) REFERENCES plants_plantmethodfacts (id, plant_id) DEFERRABLE INITIALLY DEFERRED`
 - `retrospectiverequest_finished_chk`: `CHECK ((("finished_at" IS NULL AND "status" = 'open') OR ("finished_at" IS NOT NULL AND "status" = 'finished')))`

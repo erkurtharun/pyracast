@@ -16,7 +16,8 @@ from pyracast.connections.secrets import decrypt_api_key, encrypt_secret
 from pyracast.connections.setup import SetupOutcome, save_provider_setup
 from pyracast.errors import ConflictError, ErrorCode
 from pyracast.forecasts.models import CollectionJob, RequestAttempt
-from pyracast.plants.models import Plant, PlantConfiguration
+from pyracast.plants.capacity import Values
+from pyracast.plants.models import Plant, PlantCapacityRow, PlantConfiguration
 from pyracast.plants.parameters import PlantParameters
 from pyracast.platform_admin.forms import BindingActionForm, ProviderSetupForm
 from pyracast.provider_retry import retryable_status
@@ -128,7 +129,7 @@ def test_admin_can_review_configure_validate_and_approve_without_exposing_key(
     plant.refresh_from_db()
     assert system.region.status == "approved"
     assert plant.current_configuration is not None
-    assert plant.current_configuration.dc_capacity_mw == 4.2
+    assert PlantCapacityRow.objects.get(capacity__plant=plant).dc_capacity_mw == 4.2
     assert CollectionJob.objects.filter(binding=system.binding, endpoint="forecasts").count() == 1
     assert AuditEvent.objects.filter(region=system.region, action="region_approved").count() == 1
 
@@ -567,7 +568,8 @@ def approved_admin_system() -> tuple[System, list[int]]:
         system.member,
         system.tenant.pk,
         system.region.pk,
-        PlantParameters(name="Plant", dc_capacity_mw=1),
+        PlantParameters(name="Plant"),
+        Values(1, 1),
     )
     Plant.objects.update(
         automatic_calibration_enabled=True,

@@ -9,7 +9,7 @@ from pyracast.method_forecasts.gate import gate_run
 from pyracast.method_forecasts.inputs import WeatherSite
 from pyracast.method_forecasts.models import SlotPhase
 from pyracast.openmeteo.access import Mode
-from pyracast.plants.models import MethodIssue, PlantMethodFacts
+from pyracast.plants.models import MethodIssue, PlantCapacity, PlantMethodFacts
 
 
 def test_the_final_window_check_reports_late_weather_after_the_clock_steps_back() -> None:
@@ -20,6 +20,7 @@ def test_the_final_window_check_reports_late_weather_after_the_clock_steps_back(
     site = WeatherSite(
         PlantFacts(Site(40, 29, 0), "Europe/Istanbul", ()),
         PlantMethodFacts(),
+        PlantCapacity(),
         reference,
         Mode.PAID,
     )
@@ -44,7 +45,11 @@ def test_the_previous_cycle_cannot_replace_the_gate_in_the_check_record(
     evening = datetime(2026, 12, 2, 18, tzinfo=UTC)
     member = Member.ICON_GLOBAL
     site = WeatherSite(
-        PlantFacts(Site(40, 29, 0), "Europe/Istanbul", ()), PlantMethodFacts(), reference, Mode.PAID
+        PlantFacts(Site(40, 29, 0), "Europe/Istanbul", ()),
+        PlantMethodFacts(),
+        PlantCapacity(),
+        reference,
+        Mode.PAID,
     )
     gate = RunCheck(member, gate_run(member, reference), day, RunOutcome.EMPTY, None, True)
     extra = RunCheck(member, evening, day, substitute, 1, True)
