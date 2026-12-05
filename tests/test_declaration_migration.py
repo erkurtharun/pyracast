@@ -244,7 +244,7 @@ def test_declaration_upgrade_stamps_a_plant_whose_approved_time_zone_corrections
     recorded_facts(apps, system, plant, 1, start + timedelta(hours=1))
     move(apps, system, point, start + timedelta(hours=2), zone="UTC")
     move(apps, system, point, start + timedelta(hours=3))
-    configured_at(apps, system, plant, 2, start + timedelta(hours=3), monkeypatch)
+    configured_at(apps, system, plant, 2, start + timedelta(hours=3), monkeypatch, bound=False)
 
     migrated = migrate_schema(TARGET)
 
