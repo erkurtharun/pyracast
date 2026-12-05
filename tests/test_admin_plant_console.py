@@ -494,6 +494,7 @@ def test_adding_a_plant_waits_for_a_demotion_and_is_refused() -> None:
     tenant = Tenant.objects.create(name="Console customer")
     client, operator = verified_admin()
     url = f"/admin/workspaces/{tenant.pk}/plants/new/"
+    audit_records = AuditEvent.objects.count()
 
     def demote() -> None:
         User.objects.filter(pk=operator.pk).update(is_superuser=False)
@@ -503,6 +504,7 @@ def test_adding_a_plant_waits_for_a_demotion_and_is_refused() -> None:
     assert response.status_code == 403, response.content
     assert not Region.objects.filter(tenant=tenant).exists()
     assert not Plant.objects.filter(region__tenant=tenant).exists()
+    assert AuditEvent.objects.count() == audit_records
 
 
 def test_adding_a_plant_to_a_workspace_removed_meanwhile_answers_not_found(
