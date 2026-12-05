@@ -373,6 +373,87 @@ test("a visit that ended on focus stays ended when the same visit returns", asyn
     expect(session.requests.slice(tenantReads)).toEqual([]);
 });
 
+const portfolioPath = "/api/tenants/7/sites/";
+
+function portfolioQueries(page: Page) {
+    const queries: string[] = [];
+    page.on("request", (request) => {
+        const url = new URL(request.url());
+        if (url.pathname === portfolioPath) queries.push(url.search);
+    });
+    return queries;
+}
+
+async function endOnFocus(
+    page: Page,
+    session: Awaited<ReturnType<typeof visitPage>>,
+) {
+    session.withdraw();
+    await focusWindow(page);
+    await expect(
+        page.getByText(enWorkspace.Support.ended, { exact: true }),
+    ).toBeVisible();
+}
+
+test("a portfolio page answered after the visit ended does not lead to the next page", async ({
+    page,
+}) => {
+    const session = await visitPage(page);
+    await trackReads(page, portfolioPath);
+    const queries = portfolioQueries(page);
+    let arrive = () => {};
+    const arrived = new Promise<void>((resolve) => {
+        arrive = resolve;
+    });
+    let release = () => {};
+    const released = new Promise<void>((resolve) => {
+        release = resolve;
+    });
+    await page.route(`**${portfolioPath}**`, async (route) => {
+        if (new URL(route.request().url()).search) {
+            await route.fulfill({ json: paged([]) });
+            return;
+        }
+        arrive();
+        await released;
+        await route.fulfill({
+            json: {
+                ...paged([{ ...region, plant, reminder: null }]),
+                count: 2,
+                next: `${portfolioPath}?page=2`,
+            },
+        });
+    });
+    await page.goto(workspace);
+    await arrived;
+    await endOnFocus(page, session);
+    release();
+    await readsApplied(page, portfolioPath);
+    expect(queries).toEqual([""]);
+});
+
+test("a retry pending after a busy answer is not sent once the visit ended", async ({
+    page,
+}) => {
+    const session = await visitPage(page);
+    await trackReads(page, portfolioPath);
+    const queries = portfolioQueries(page);
+    await page.route(`**${portfolioPath}`, (route) =>
+        route.fulfill({
+            status: 429,
+            json: errorBody("session_busy", "Busy.", { retry_after: 2 }),
+        }),
+    );
+    const busy = page.waitForResponse(`**${portfolioPath}`);
+    await page.goto(workspace);
+    await busy;
+    await readsApplied(page, portfolioPath);
+    await endOnFocus(page, session);
+    await page.clock.fastForward(2_000);
+    await readsApplied(page, portfolioPath);
+    expect(queries).toEqual([""]);
+});
+
 test("a visit keeps no workspace data on the device and belongs to its own tab", async ({
     page,
 }) => {
