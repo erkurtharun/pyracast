@@ -40,6 +40,7 @@ HISTORY_PER_MAPPING = 3
 RECHECK_WAIT = timedelta(hours=1)
 MISSED_STATUSES = (EpiasJobStatus.FAILED, EpiasJobStatus.AWAITING_PUBLICATION)
 PUBLICATION_GAPS = (EpiasJobError.UNPUBLISHED_DATA, EpiasJobError.PARTIAL_DATA)
+_RETURNING_JOBS = Q(automatic_returns__gt=0, recheck_requested_at__isnull=True)
 
 
 def schedule_plants() -> QuerySet[Plant]:
@@ -79,6 +80,12 @@ def mapping_change_holds() -> QuerySet[ScheduleDiscoveryJob]:
     )
 
 
+def jobs_blocked_by_mapping_change(daily_jobs: Q) -> Q:
+    return (daily_jobs | _RETURNING_JOBS) & Q(
+        mapping__connection_revision_id__in=mapping_change_holds().values("connection_revision_id")
+    )
+
+
 def _unarchived_without_mapping_change() -> Q:
     archived = OfficialScheduleSnapshot.objects.filter(
         mapping_id=OuterRef("mapping_id"), target_date=OuterRef("target_date")
@@ -109,7 +116,6 @@ def automatic_return_at(job: OfficialScheduleJob, now: datetime, reason: str) ->
     if (
         job.automatic_returns >= len(RETURN_PAUSES)
         or job.recheck_requested_at is not None
-        or not automatic_return_window_open(job, now, reason)
         or not OfficialScheduleJob.objects.filter(
             _unarchived_without_mapping_change(), pk=job.pk
         ).exists()
@@ -117,7 +123,7 @@ def automatic_return_at(job: OfficialScheduleJob, now: datetime, reason: str) ->
         return None
     pause_until = max(job.provider_pause_until or now, shared_provider_pause_until(now))
     retry_at = job_retry_at(now, 0, pause_until, minimum=RETURN_PAUSES[job.automatic_returns])
-    return retry_at if _before_publication_deadline(job.target_date, retry_at, reason) else None
+    return retry_at if automatic_return_window_open(job, retry_at, reason) else None
 
 
 def _resumable_jobs(jobs: QuerySet[OfficialScheduleJob]) -> QuerySet[OfficialScheduleJob]:
@@ -333,19 +339,14 @@ def resume_shadowed_schedule_jobs(
         mapping__starts_on__lte=F("target_date"),
         target_date__gte=starts_on,
         status=EpiasJobStatus.SUPERSEDED,
-    ).exclude(
-        retry_until__gt=now,
-        mapping__connection_revision__official_schedule_discovery__last_error=(
-            OfficialScheduleDiscoveryError.MAPPING_CHANGED
-        ),
-    )
+    ).exclude(jobs_blocked_by_mapping_change(Q(retry_until__gt=now)))
     if ends_before is not None:
         jobs = jobs.filter(target_date__lt=ends_before)
-    keep_schedule = Q(last_error=EpiasJobError.PROVIDER_FAILURE) | Q(automatic_returns__gt=0)
+    keep_schedule = Q(last_error=EpiasJobError.PROVIDER_FAILURE) | _RETURNING_JOBS
     jobs.update(
         status=EpiasJobStatus.PENDING,
         attempts=Case(When(keep_schedule, then=F("attempts")), default=Value(0)),
-        last_error=Case(When(automatic_returns__gt=0, then=F("last_error")), default=Value("")),
+        last_error=Case(When(_RETURNING_JOBS, then=F("last_error")), default=Value("")),
         dispatched_at=None,
         retry_until=Case(
             When(~keep_schedule & Q(retry_until__lte=now), then=Value(None)),

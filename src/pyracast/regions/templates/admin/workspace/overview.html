@@ -25,9 +25,11 @@
         <div class="panel-head"><h2 id="plant-schedule-title">{% translate "Plant schedule (KGÜP)" %}</h2></div>
         <ul class="rows">
           {% for plant in schedule_rows %}
-            <li class="row row--block">
-              <a class="row-title" href="{{ plant.url }}">{{ plant.name }}</a>
-              <p class="row-meta">{{ plant.company }}{% if plant.location != plant.name %} · {{ plant.location }}{% endif %}</p>
+            <li class="row">
+              <div class="row-main">
+                <a class="row-title" href="{{ plant.url }}">{{ plant.name }}</a>
+                <p class="row-meta">{{ plant.company }}{% if plant.location != plant.name %} · {{ plant.location }}{% endif %}</p>
+              </div>
               <div class="form-actions">
                 {% if plant.steps.review %}<a class="btn btn--quiet" href="{{ plant.url }}?advanced=1#catalog-title">{% translate "Review mapping" %}<span class="visually-hidden"> {{ plant.name }}</span></a>{% endif %}
                 {% if plant.steps.basis %}<a class="btn btn--quiet" href="{{ plant.url }}#basis-title">{% translate "Confirm basis" %}<span class="visually-hidden"> {{ plant.name }}</span></a>{% endif %}

@@ -5,7 +5,7 @@ from functools import partial
 from uuid import UUID
 
 from django.db import transaction
-from django.db.models import Case, F, When
+from django.db.models import Case, F, Q, When
 from django.utils import timezone
 from dramatiq import Actor
 
@@ -38,6 +38,7 @@ from pyracast.metering.official_schedule_scheduler import (
     automatic_return_window_open,
     eligible_collection_mappings,
     enqueue_official_schedule_jobs,
+    jobs_blocked_by_mapping_change,
 )
 from pyracast.metering.official_schedules import collect_official_schedule
 
@@ -53,17 +54,17 @@ class JobLease:
     token: UUID
 
 
+def _is_returning(job: OfficialScheduleJob) -> bool:
+    return job.automatic_returns > 0 and job.recheck_requested_at is None
+
+
 def _available(job: OfficialScheduleJob) -> bool:
-    mapping = preferred_schedule_mappings(eligible_collection_mappings(), job.target_date).filter(
-        pk=job.mapping_id
+    mappings = preferred_schedule_mappings(eligible_collection_mappings(), job.target_date)
+    return (
+        OfficialScheduleJob.objects.filter(pk=job.pk, mapping__in=mappings)
+        .exclude(jobs_blocked_by_mapping_change(Q(retry_until__isnull=False)))
+        .exists()
     )
-    if job.retry_until is not None or job.automatic_returns:
-        mapping = mapping.exclude(
-            connection_revision__official_schedule_discovery__last_error=(
-                OfficialScheduleDiscoveryError.MAPPING_CHANGED
-            )
-        )
-    return mapping.exists()
 
 
 def _stored(job: OfficialScheduleJob) -> bool:
@@ -105,7 +106,7 @@ def _settle_or_return(job: OfficialScheduleJob, now: datetime, reason: str) -> N
 
 
 def _daily_retry_until(job: OfficialScheduleJob) -> datetime | None:
-    return None if job.automatic_returns else job.retry_until
+    return None if _is_returning(job) else job.retry_until
 
 
 @transaction.atomic
@@ -125,27 +126,24 @@ def claim_official_schedule(job_id: int, now: datetime) -> JobLease | None:
     ):
         return None
     if not _available(job):
-        _save_outcome(
-            job, EpiasJobStatus.SUPERSEDED, job.last_error if job.automatic_returns else ""
-        )
+        _save_outcome(job, EpiasJobStatus.SUPERSEDED, job.last_error if _is_returning(job) else "")
         return None
     if _stored(job):
         _save_outcome(job, EpiasJobStatus.SUCCEEDED, "")
         return None
     if job.retry_until is not None and job.retry_until <= now:
         job.retry_until = None
-        if not job.automatic_returns:
+        if not _is_returning(job):
             job.attempts = 0
     if (
-        job.automatic_returns
+        _is_returning(job)
         and job.last_error
-        and job.recheck_requested_at is None
         and not automatic_return_window_open(job, now, job.last_error)
     ):
         _save_outcome(job, _ending_status(job.last_error), job.last_error)
         return None
     if _daily_retry_until(job) is None and PROVIDER_JOB.exhausted(job.attempts):
-        reason = job.last_error if job.automatic_returns else ""
+        reason = job.last_error if _is_returning(job) else ""
         _settle_or_return(job, now, reason or EpiasJobError.ATTEMPTS_EXHAUSTED)
         return None
     token = take(job, EpiasJobStatus.RUNNING, now, ACTORS[ACTOR].lease)
@@ -185,6 +183,15 @@ def _collection_retry_at(
     return next_at
 
 
+def _pending_reason(job: OfficialScheduleJob, now: datetime, reason: EpiasJobError) -> str:
+    if _is_returning(job) and (
+        job.last_error in PUBLICATION_GAPS
+        or (reason in PUBLICATION_GAPS and not automatic_return_window_open(job, now, reason))
+    ):
+        return job.last_error
+    return reason
+
+
 @transaction.atomic
 def _finish(lease: JobLease, now: datetime, error: Exception | None, *, collected: bool) -> bool:
     job = _lease_row(lease, now)
@@ -195,14 +202,16 @@ def _finish(lease: JobLease, now: datetime, error: Exception | None, *, collecte
     if not _available(job) or (
         isinstance(error, EpiasError) and str(error) == "epias_schedule_mapping_unavailable"
     ):
-        reason = ""
+        superseded_reason = ""
         if rate_limited:
             job.available_at = job_retry_at(
                 now, job.attempts, job.provider_pause_until, minimum=PUBLICATION_RETRY
             )
-            reason = EpiasJobError.PROVIDER_FAILURE
+            superseded_reason = EpiasJobError.PROVIDER_FAILURE
         _save_outcome(
-            job, EpiasJobStatus.SUPERSEDED, job.last_error if job.automatic_returns else reason
+            job,
+            EpiasJobStatus.SUPERSEDED,
+            job.last_error if _is_returning(job) else superseded_reason,
         )
         return False
     if collected or _stored(job):
@@ -251,11 +260,7 @@ def _finish(lease: JobLease, now: datetime, error: Exception | None, *, collecte
     if retry_at is not None:
         job.available_at = retry_at
         job.dispatched_at = None
-        # A return's ending controls its deadline, while a manual retry clears that ending.
-        saved_reason = (
-            job.last_error if job.automatic_returns and job.recheck_requested_at is None else reason
-        )
-        _save_outcome(job, EpiasJobStatus.PENDING, saved_reason)
+        _save_outcome(job, EpiasJobStatus.PENDING, _pending_reason(job, now, reason))
     else:
         _settle_or_return(job, now, reason)
     return False

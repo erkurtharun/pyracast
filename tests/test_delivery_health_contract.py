@@ -156,6 +156,8 @@ def test_a_final_plan_job_does_not_change_delivery_health(
         available_at=NOW,
         status=EpiasJobStatus.FAILED,
         last_error=EpiasJobError.PROVIDER_FAILURE,
+        attempts=3,
+        automatic_returns=3,
     )
     after = delivery_health(NOW)
     assert after.healthy

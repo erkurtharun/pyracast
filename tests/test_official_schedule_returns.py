@@ -11,7 +11,13 @@ from django.utils import timezone
 from django.utils.dateformat import format as format_date
 
 from pyracast.accounts.models import OutboundMail
-from pyracast.epias import CREDENTIALS_MISSING, TIMEZONE, EpiasCredentialsError, EpiasError
+from pyracast.epias import (
+    CREDENTIALS_MISSING,
+    CREDENTIALS_REJECTED,
+    TIMEZONE,
+    EpiasCredentialsError,
+    EpiasError,
+)
 from pyracast.metering.models import (
     EpiasJobError,
     EpiasJobStatus,
@@ -28,7 +34,11 @@ from pyracast.metering.official_schedule_runtime import (
     reserve_official_schedule_jobs,
     run_official_schedule_job,
 )
-from pyracast.metering.official_schedule_scheduler import DAY, enqueue_official_schedule_jobs
+from pyracast.metering.official_schedule_scheduler import (
+    DAY,
+    enqueue_official_schedule_jobs,
+    request_official_schedule_recheck,
+)
 from pyracast.metering.official_schedules import (
     configure_official_schedule,
     revoke_official_schedule,
@@ -117,7 +127,7 @@ def test_plan_collection_handles_each_ending(
     assert provider.requests == [day] * (0 if ending == "lost_leases" else attempts)
     if ending == "old_unpublished":
         assert job.status == EpiasJobStatus.AWAITING_PUBLICATION
-        assert getattr(job, "automatic_returns", 0) == 0
+        assert job.automatic_returns == 0
     else:
         _returns_at(job, 1, last_attempt + HOUR)
 
@@ -142,6 +152,29 @@ def test_publication_returns_stop_when_the_next_pause_would_cross_the_deadline(
         EpiasJobError.UNPUBLISHED_DATA,
     )
     assert provider.requests == [day] * 3
+
+
+def test_a_refusal_ends_immediately_when_the_return_would_cross_the_history_horizon(
+    setup: tuple[System, Plant, JobProvider],
+) -> None:
+    system, plant, provider = setup
+    day = TODAY - 365 * DAY
+    mapping = configure_official_schedule(
+        plant.pk, actor=system.admin, starts_on=day, ends_before=day + DAY, units=(UNIT,)
+    )
+    job = _job(mapping, day)
+    now = datetime.combine(TODAY, time(23, 30), TIMEZONE)
+    provider.error = REFUSAL
+
+    assert not _run(job, now)
+    assert (job.status, job.automatic_returns, job.last_error) == (
+        EpiasJobStatus.FAILED,
+        0,
+        EpiasJobError.PROVIDER_FAILURE,
+    )
+    assert reserve_official_schedule_jobs(now + 2 * HOUR) == []
+    assert not _run(job, now + 2 * HOUR)
+    assert provider.requests == [day]
 
 
 @pytest.mark.parametrize("window_closed", [False, True])
@@ -229,6 +262,37 @@ def test_revoking_an_override_resumes_the_same_publication_return(
     assert provider.requests == [day]
 
 
+def test_revoking_an_override_keeps_a_held_return_superseded(
+    setup: tuple[System, Plant, JobProvider], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    system, plant, provider = setup
+    day = TODAY - 2 * DAY
+    mapping = automatic_mapping(system, plant, day, NOW, provider_plant_id=22, unit=UNIT)
+    job = _job(mapping, day, attempts=2)
+    provider.available_hours = 0
+    assert not _run(job)
+    _returns_at(job, 1, NOW + HOUR)
+    due = job.available_at
+    override = manual_mapping(system, plant)
+    assert not _run(job, due)
+    assert job.status == EpiasJobStatus.SUPERSEDED
+    revision_id = mapping.connection_revision_id
+    assert revision_id is not None
+    ScheduleDiscoveryJob.objects.create(
+        connection_revision_id=revision_id,
+        available_at=due,
+        status=EpiasJobStatus.FAILED,
+        last_error=OfficialScheduleDiscoveryError.MAPPING_CHANGED,
+    )
+
+    monkeypatch.setattr(timezone, "now", lambda: due)
+    assert revoke_official_schedule(override.pk, actor=system.admin)
+    job.refresh_from_db()
+    assert job.status == EpiasJobStatus.SUPERSEDED
+    assert reserve_official_schedule_jobs(due) == []
+    assert provider.requests == [day]
+
+
 @pytest.mark.parametrize("expired", ["publication", "history", "rate_limited", "credentials"])
 def test_a_due_return_observes_its_cutoff_at_claim(
     setup: tuple[System, Plant, JobProvider], expired: str
@@ -301,7 +365,7 @@ def test_collection_respects_revocation_credentials_rechecks_and_archives(
         provider.before_reply = archive_during_request
 
     assert _run(job) is (change == "stored")
-    assert getattr(job, "automatic_returns", 0) == 0
+    assert job.automatic_returns == 0
     if change == "revoked":
         assert job.status == EpiasJobStatus.SUPERSEDED
         assert provider.requests == []
@@ -341,6 +405,114 @@ def _spend_returns(job: OfficialScheduleJob) -> None:
         _returns_at(job, count, current + pause)
     assert not _run(job)
     assert (job.status, job.automatic_returns, job.attempts) == (EpiasJobStatus.FAILED, 3, 3)
+
+
+@pytest.mark.parametrize("returned", [False, True], ids=["first_try", "first_return"])
+@pytest.mark.parametrize(
+    "identity_matches", [True, False], ids=["identity_matches", "identity_changed"]
+)
+def test_rechecking_a_saved_day_verifies_its_identity_under_a_mapping_hold(
+    setup: tuple[System, Plant, JobProvider], returned: bool, identity_matches: bool
+) -> None:
+    system, plant, provider = setup
+    day = TODAY - DAY
+    mapping = automatic_mapping(system, plant, day, NOW, provider_plant_id=22, unit=UNIT)
+    job = _job(mapping, day)
+    if returned:
+        provider.error = REFUSAL
+        assert not _run(job)
+        _returns_at(job, 1, NOW + HOUR)
+        provider.error = None
+        provider.retrieved_at = job.available_at
+    assert _run(job)
+    assert job.automatic_returns == int(returned)
+    now = job.available_at + HOUR
+    revision_id = mapping.connection_revision_id
+    assert revision_id is not None
+    ScheduleDiscoveryJob.objects.create(
+        connection_revision_id=revision_id,
+        available_at=now,
+        status=EpiasJobStatus.FAILED,
+        last_error=OfficialScheduleDiscoveryError.MAPPING_CHANGED,
+    )
+    provider.retrieved_at = now
+    provider.result = Decimal("1")
+    if not identity_matches:
+        provider.changed_days.add(day)
+
+    assert request_official_schedule_recheck(system.admin, plant.pk, day, now=now)
+    assert _run(job, now) is identity_matches
+    assert (job.status, job.attempts, job.automatic_returns, job.last_error) == (
+        EpiasJobStatus.SUCCEEDED if identity_matches else EpiasJobStatus.FAILED,
+        1,
+        int(returned),
+        "" if identity_matches else EpiasJobError.PROVIDER_FAILURE,
+    )
+    assert provider.discovery_days == [day] * (2 + int(returned))
+    snapshots = OfficialScheduleSnapshot.objects.filter(mapping=mapping, target_date=day)
+    assert snapshots.filter(retrieved_at=now).exists() is identity_matches
+
+
+@pytest.mark.parametrize(
+    "unpublished", [False, True], ids=["all_leases_lost", "after_publication_gap"]
+)
+def test_rechecking_a_returned_plan_fails_when_its_attempt_budget_is_exhausted(
+    setup: tuple[System, Plant, JobProvider], unpublished: bool
+) -> None:
+    system, plant, provider = setup
+    day = TODAY - DAY
+    job = _job(manual_mapping(system, plant), day)
+    provider.error = REFUSAL
+    assert not _run(job)
+    _returns_at(job, 1, NOW + HOUR)
+    provider.error = None
+    provider.retrieved_at = job.available_at
+    assert _run(job)
+    now = job.available_at + HOUR
+
+    assert request_official_schedule_recheck(system.admin, plant.pk, day, now=now)
+    if unpublished:
+        provider.available_hours = 0
+        assert not _run(job, now)
+        assert (job.status, job.attempts, job.last_error) == (
+            EpiasJobStatus.PENDING,
+            1,
+            EpiasJobError.UNPUBLISHED_DATA,
+        )
+        now = job.available_at
+    for _ in range(3 - int(unpublished)):
+        lease = claim_official_schedule(job.pk, now)
+        assert lease is not None
+        assert lease.job.lease_expires_at is not None
+        now = lease.job.lease_expires_at
+
+    assert not _run(job, now)
+    assert (job.status, job.attempts, job.automatic_returns, job.last_error) == (
+        EpiasJobStatus.FAILED,
+        3,
+        1,
+        EpiasJobError.ATTEMPTS_EXHAUSTED,
+    )
+    assert provider.requests == [day] * (2 + int(unpublished))
+
+
+def test_a_return_after_a_refusal_records_rejected_credentials(
+    setup: tuple[System, Plant, JobProvider],
+) -> None:
+    system, plant, provider = setup
+    job = _job(manual_mapping(system, plant), TODAY - DAY)
+    provider.error = REFUSAL
+    assert not _run(job)
+    _returns_at(job, 1, NOW + HOUR)
+    assert job.last_error == EpiasJobError.PROVIDER_FAILURE
+    provider.error = EpiasCredentialsError(CREDENTIALS_REJECTED)
+
+    assert not _run(job)
+    assert (job.status, job.attempts, job.last_error) == (
+        EpiasJobStatus.PENDING,
+        2,
+        EpiasJobError.CREDENTIALS_REJECTED,
+    )
 
 
 def test_repeated_refusals_stop_after_four_requests_and_do_not_send_a_notice(
@@ -569,11 +741,47 @@ def test_try_again_keeps_the_spent_returns_and_allows_three_ordinary_attempts(
     assert provider.requests == [day] * 7
 
 
+@pytest.mark.parametrize("reason", [EpiasJobError.CREDENTIALS_MISSING, EpiasJobError.PARTIAL_DATA])
+def test_try_again_records_the_new_pending_reason(
+    setup: tuple[System, Plant, JobProvider], monkeypatch: pytest.MonkeyPatch, reason: EpiasJobError
+) -> None:
+    system, plant, provider = setup
+    job = OfficialScheduleJob.objects.create(
+        mapping=manual_mapping(system, plant),
+        target_date=TODAY - DAY,
+        available_at=NOW,
+        status=EpiasJobStatus.FAILED,
+        last_error=EpiasJobError.PROVIDER_FAILURE,
+        attempts=3,
+        automatic_returns=3,
+    )
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    client, _ = verified_admin()
+    url = reverse("admin:workspace_official_schedules", args=(plant.region_id,))
+    assert (
+        b"1 day will be tried again." in client.post(url, {"action": "retry"}, follow=True).content
+    )
+    job.refresh_from_db()
+    if reason == EpiasJobError.CREDENTIALS_MISSING:
+        provider.error = EpiasCredentialsError(CREDENTIALS_MISSING)
+    else:
+        provider.available_hours = 12
+
+    assert not _run(job)
+    assert (job.status, job.automatic_returns, job.last_error) == (
+        EpiasJobStatus.PENDING,
+        3,
+        reason,
+    )
+
+
 def test_restored_rows_drain_due_returns_without_reopening_final_days(
     setup: tuple[System, Plant, JobProvider],
 ) -> None:
     system, plant, provider = setup
-    mapping = manual_mapping(system, plant)
+    mapping = configure_official_schedule(
+        plant.pk, actor=system.admin, starts_on=TODAY - 5 * DAY, ends_before=TODAY, units=(UNIT,)
+    )
     returning = {}
     for count in (1, 2, 3):
         day = TODAY - count * DAY
@@ -598,8 +806,8 @@ def test_restored_rows_drain_due_returns_without_reopening_final_days(
     original = list(final_rows.values())
     provider.error = REFUSAL
     current = NOW + 10 * DAY
-    enqueue_official_schedule_jobs(current)
     while current < NOW + 40 * DAY:
+        enqueue_official_schedule_jobs(current)
         reserved = reserve_official_schedule_jobs(current)
         assert len(reserved) <= 1
         if reserved:
