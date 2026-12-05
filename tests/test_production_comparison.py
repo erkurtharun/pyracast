@@ -269,14 +269,11 @@ def test_comparison_includes_zero_measured_production(series_reads: SeriesReads)
     assert day["status"] == "matched"
     assert day["measured_energy_mwh"] == 0
     assert day["error_mwh"] == day["predicted_energy_mwh"]
-    assert answer["relative_error"] is None
-    assert answer["daily_energy_difference_ratio"] == 1
+    assert answer["daily_mae_mwh"] == day["predicted_energy_mwh"]
 
 
-@pytest.mark.parametrize(("measured", "expected"), [(0, None), (20, 1)])
-def test_comparison_includes_zero_forecast(
-    series_reads: SeriesReads, measured: float, expected: float | None
-) -> None:
+@pytest.mark.parametrize("measured", [0, 20])
+def test_comparison_includes_zero_forecast(series_reads: SeriesReads, measured: float) -> None:
     read = series_reads
     read.issue(-1, power_mw=0)
     read.meter(-1, energy_mwh=0, by_hour={12: measured})
@@ -285,10 +282,12 @@ def test_comparison_includes_zero_forecast(
 
     assert answer["matched_days"] == 1
     assert answer["days"][0]["predicted_energy_mwh"] == 0
-    assert answer["daily_energy_difference_ratio"] == expected
+    assert answer["daily_mae_mwh"] == measured
 
 
-def test_comparison_percentage_is_zero_for_equal_positive_energy(series_reads: SeriesReads) -> None:
+def test_comparison_daily_error_is_zero_for_equal_positive_energy(
+    series_reads: SeriesReads,
+) -> None:
     read = series_reads
     issue = read.issue(-1, power_mw=4)
     assert issue.payloads is not None
@@ -299,7 +298,7 @@ def test_comparison_percentage_is_zero_for_equal_positive_energy(series_reads: S
     answer = read.read("performance")
 
     assert answer["matched_days"] == 1
-    assert answer["daily_energy_difference_ratio"] == 0
+    assert answer["daily_mae_mwh"] == answer["days"][0]["error_mwh"] == 0
 
 
 def test_comparison_skips_a_negative_stored_forecast_total(series_reads: SeriesReads) -> None:
@@ -316,7 +315,7 @@ def test_comparison_skips_a_negative_stored_forecast_total(series_reads: SeriesR
     assert answer["matched_days"] == 0
     assert answer["days"][0]["reason"] == "invalid_forecast_data"
     assert answer["days"][0]["predicted_energy_mwh"] is None
-    assert answer["daily_energy_difference_ratio"] is None
+    assert answer["daily_mae_mwh"] is None
 
 
 def test_daily_accuracy_uses_only_matched_days_with_signed_errors(
@@ -341,15 +340,6 @@ def test_daily_accuracy_uses_only_matched_days_with_signed_errors(
     assert first["measured_energy_mwh"] < last["measured_energy_mwh"]
     assert answer["matched_days"] == 2
     assert answer["daily_mae_mwh"] == pytest.approx((first["error_mwh"] - last["error_mwh"]) / 2)
-    assert answer["daily_bias_mwh"] == pytest.approx((first["error_mwh"] + last["error_mwh"]) / 2)
-    assert answer["relative_error"] == pytest.approx(
-        (first["error_mwh"] - last["error_mwh"])
-        / (first["measured_energy_mwh"] + last["measured_energy_mwh"])
-    )
-    assert answer["daily_energy_difference_ratio"] == pytest.approx(
-        (first["error_mwh"] - last["error_mwh"])
-        / (first["predicted_energy_mwh"] + last["measured_energy_mwh"])
-    )
 
 
 def test_daily_accuracy_stays_finite_for_two_large_measured_days(series_reads: SeriesReads) -> None:
@@ -368,17 +358,11 @@ def test_daily_accuracy_stays_finite_for_two_large_measured_days(series_reads: S
     answer = response.json()
     assert answer["matched_days"] == 2
     assert [day["measured_energy_mwh"] for day in answer["days"]] == [1e308, 1e308]
-    for key, expected in (
-        ("daily_mae_mwh", 1e308),
-        ("daily_bias_mwh", -1e308),
-        ("relative_error", 1),
-        ("daily_energy_difference_ratio", 1),
-    ):
-        assert isfinite(answer[key])
-        assert answer[key] == pytest.approx(expected)
+    assert isfinite(answer["daily_mae_mwh"])
+    assert answer["daily_mae_mwh"] == 1e308
 
 
-def test_comparison_percentage_survives_unrepresentable_legacy_error(
+def test_comparison_keeps_a_measured_total_that_rounds_to_zero(
     series_reads: SeriesReads,
 ) -> None:
     read = series_reads
@@ -391,5 +375,6 @@ def test_comparison_percentage_survives_unrepresentable_legacy_error(
     assert response.status_code == 200, response.content[:200]
     answer = response.json()
     assert answer["matched_days"] == 1
-    assert answer["relative_error"] is None
-    assert answer["daily_energy_difference_ratio"] == 1
+    [day] = answer["days"]
+    assert day["measured_energy_mwh"] == 0
+    assert answer["daily_mae_mwh"] == day["predicted_energy_mwh"]

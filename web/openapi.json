@@ -8505,7 +8505,15 @@
                         "nullable": true
                     },
                     "provisional_production": {
-                        "type": "boolean"
+                        "$ref": "#/components/schemas/ProvisionalProductionEnum"
+                    },
+                    "matched_hours": {
+                        "type": "integer"
+                    },
+                    "hourly_mae_mwh": {
+                        "type": "number",
+                        "format": "double",
+                        "nullable": true
                     },
                     "hours": {
                         "type": "array",
@@ -8526,7 +8534,9 @@
                     "date",
                     "error_mwh",
                     "forecast_slot_at",
+                    "hourly_mae_mwh",
                     "hours",
+                    "matched_hours",
                     "measured_energy_mwh",
                     "plan_comparison",
                     "predicted_energy_mwh",
@@ -8540,10 +8550,11 @@
                     "forecast_not_available",
                     "no_forecast_at_time",
                     "invalid_forecast_data",
-                    "incomplete_or_invalid_day"
+                    "incomplete_or_invalid_day",
+                    "production_not_in_yet"
                 ],
                 "type": "string",
-                "description": "* `forecast_not_available` - Forecast Not Available\n* `no_forecast_at_time` - No Forecast At Time\n* `invalid_forecast_data` - Invalid Forecast Data\n* `incomplete_or_invalid_day` - Incomplete Or Invalid Day"
+                "description": "* `forecast_not_available` - Forecast Not Available\n* `no_forecast_at_time` - No Forecast At Time\n* `invalid_forecast_data` - Invalid Forecast Data\n* `incomplete_or_invalid_day` - Incomplete Or Invalid Day\n* `production_not_in_yet` - Production Not In Yet"
             },
             "PerformanceDayStatusEnum": {
                 "enum": ["matched", "missing"],
@@ -8632,26 +8643,7 @@
                     "matched_days": {
                         "type": "integer"
                     },
-                    "relative_error": {
-                        "type": "number",
-                        "format": "double",
-                        "nullable": true,
-                        "description": "Sum of absolute daily errors over actual production."
-                    },
-                    "daily_energy_difference_ratio": {
-                        "type": "number",
-                        "format": "double",
-                        "maximum": 1,
-                        "minimum": 0,
-                        "nullable": true,
-                        "description": "Sum of absolute daily errors divided by the sum of the larger actual or forecast energy for each matched day. Null when the denominator is zero."
-                    },
                     "daily_mae_mwh": {
-                        "type": "number",
-                        "format": "double",
-                        "nullable": true
-                    },
-                    "daily_bias_mwh": {
                         "type": "number",
                         "format": "double",
                         "nullable": true
@@ -8677,8 +8669,6 @@
                 },
                 "required": [
                     "configuration_id",
-                    "daily_bias_mwh",
-                    "daily_energy_difference_ratio",
                     "daily_mae_mwh",
                     "days",
                     "end_date",
@@ -8690,7 +8680,6 @@
                     "matched_hours",
                     "plan_comparison",
                     "plant_id",
-                    "relative_error",
                     "requested_days",
                     "start_date",
                     "timezone"
@@ -8763,17 +8752,17 @@
                         "format": "double",
                         "nullable": true
                     },
-                    "matched_actual_energy_mwh": {
+                    "plan_error_mwh": {
                         "type": "number",
                         "format": "double",
                         "nullable": true
                     },
-                    "matched_planned_energy_mwh": {
+                    "plan_hourly_mae_mwh": {
                         "type": "number",
                         "format": "double",
                         "nullable": true
                     },
-                    "matched_forecast_energy_mwh": {
+                    "forecast_hourly_mae_mwh": {
                         "type": "number",
                         "format": "double",
                         "nullable": true
@@ -8790,15 +8779,15 @@
                     "decision_at",
                     "forecast_calculated_at",
                     "forecast_configuration_assumed",
+                    "forecast_hourly_mae_mwh",
                     "forecast_issued_at",
                     "forecast_slot_at",
                     "hours",
-                    "matched_actual_energy_mwh",
-                    "matched_forecast_energy_mwh",
                     "matched_hours",
-                    "matched_planned_energy_mwh",
                     "measurement_basis",
                     "measurement_basis_matches",
+                    "plan_error_mwh",
+                    "plan_hourly_mae_mwh",
                     "planned_energy_mwh",
                     "planned_hours",
                     "retrieved_at",
@@ -8897,17 +8886,27 @@
                     "provisional_hours": {
                         "type": "integer"
                     },
-                    "plan_absolute_error_mwh": {
+                    "compared_hour_days": {
+                        "type": "integer"
+                    },
+                    "forecast_closer_days": {
+                        "type": "integer"
+                    },
+                    "plan_closer_days": {
+                        "type": "integer"
+                    },
+                    "equal_days": {
+                        "type": "integer"
+                    },
+                    "compared_plan_days": {
+                        "type": "integer"
+                    },
+                    "plan_daily_mae_mwh": {
                         "type": "number",
                         "format": "double",
                         "nullable": true
                     },
-                    "forecast_absolute_error_mwh": {
-                        "type": "number",
-                        "format": "double",
-                        "nullable": true
-                    },
-                    "absolute_error_reduction_mwh": {
+                    "forecast_daily_mae_mwh": {
                         "type": "number",
                         "format": "double",
                         "nullable": true
@@ -8932,10 +8931,13 @@
                     }
                 },
                 "required": [
-                    "absolute_error_reduction_mwh",
                     "availability",
+                    "compared_hour_days",
+                    "compared_plan_days",
+                    "equal_days",
                     "financial_scenario",
-                    "forecast_absolute_error_mwh",
+                    "forecast_closer_days",
+                    "forecast_daily_mae_mwh",
                     "forecast_hourly_mae_mwh",
                     "historical_assumed_days",
                     "historical_forecast_days",
@@ -8943,7 +8945,8 @@
                     "live_forecast_days",
                     "matched_hours",
                     "mode",
-                    "plan_absolute_error_mwh",
+                    "plan_closer_days",
+                    "plan_daily_mae_mwh",
                     "plan_hourly_mae_mwh",
                     "planned_hours",
                     "provisional_hours",
@@ -10360,6 +10363,11 @@
                     "source_kind",
                     "starts_at"
                 ]
+            },
+            "ProvisionalProductionEnum": {
+                "enum": ["none", "some", "all"],
+                "type": "string",
+                "description": "* `none` - none\n* `some` - some\n* `all` - all"
             },
             "RecipientRoleEnum": {
                 "enum": ["to", "cc", "bcc"],

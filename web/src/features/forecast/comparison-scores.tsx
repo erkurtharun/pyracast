@@ -1,0 +1,287 @@
+import { useTranslations } from "next-intl";
+import type { ReactNode } from "react";
+import { MISSING, type SummaryUnit } from "@/lib/format/number";
+import { useFormat } from "@/lib/format/use-format";
+import { ScrollRegion } from "@/ui/scroll-region";
+import {
+    closer,
+    headToHead,
+    hourlyScores,
+    type Closer,
+    type ComparisonDayData,
+    type Performance,
+} from "./comparison-figures";
+
+export function CloserValue({
+    marked,
+    children,
+}: {
+    marked: boolean;
+    children: ReactNode;
+}) {
+    const t = useTranslations("ForecastPerformance");
+    return marked ? (
+        <strong>
+            {children}
+            <span className="sr-only"> {t("closer")}</span>
+        </strong>
+    ) : (
+        children
+    );
+}
+
+function Verdict({
+    result,
+    measure,
+    share,
+}: {
+    result: Closer | null;
+    measure: "hourly" | "daily" | "total";
+    share?: number;
+}) {
+    const t = useTranslations("ForecastPerformance");
+    const format = useFormat();
+    if (!result) return null;
+    const unit = measure === "hourly" ? "MW" : "MWh";
+    const values = {
+        closer: result.kind,
+        margin:
+            result.kind === "equal" ? "" : format.rounded(result.margin, unit),
+    };
+    if (share !== undefined && share >= 0.005) {
+        return (
+            <p>
+                {t("hourly_verdict_share", {
+                    ...values,
+                    share: format.percent(share, 0),
+                })}
+            </p>
+        );
+    }
+    const key =
+        measure === "hourly"
+            ? "hourly_verdict"
+            : measure === "daily"
+              ? "daily_error_verdict"
+              : "day_total_verdict";
+    return <p>{t(key, values)}</p>;
+}
+
+function ScoreBlock({
+    measure,
+    forecast,
+    plan,
+    coverage,
+    counts,
+    showShare = false,
+    heading: Heading,
+}: {
+    measure: "hourly" | "daily";
+    forecast: number | null;
+    plan: number | null;
+    coverage: string;
+    counts?: string;
+    showShare?: boolean;
+    heading: "h3" | "h4";
+}) {
+    const t = useTranslations("ForecastPerformance");
+    const format = useFormat();
+    if (forecast == null) return null;
+    const unit: SummaryUnit = measure === "hourly" ? "MW" : "MWh";
+    const outcome = closer(forecast, plan);
+    const share =
+        showShare && plan != null && outcome && outcome.kind !== "equal"
+            ? outcome.margin / Math.max(plan, forecast)
+            : undefined;
+    return (
+        <section className="comparison-score">
+            <Heading>
+                {t(
+                    measure === "hourly"
+                        ? "hourly_error"
+                        : "daylight_energy_error",
+                )}
+            </Heading>
+            <dl className="comparison-score-values">
+                <dt>{t("daily_forecast")}</dt>
+                <dd>
+                    <CloserValue marked={outcome?.kind === "forecast"}>
+                        {format.rounded(forecast, unit)}
+                        {"\u00a0"}
+                        {unit}
+                    </CloserValue>
+                </dd>
+                {plan != null && (
+                    <>
+                        <dt>{t("plant_plan")}</dt>
+                        <dd>
+                            <CloserValue marked={outcome?.kind === "plan"}>
+                                {format.rounded(plan, unit)}
+                                {"\u00a0"}
+                                {unit}
+                            </CloserValue>
+                        </dd>
+                    </>
+                )}
+            </dl>
+            <Verdict result={outcome} measure={measure} share={share} />
+            {counts && <p className="fine">{counts}</p>}
+            <p className="fine">{coverage}</p>
+        </section>
+    );
+}
+
+export function RangeScores({ data }: { data: Performance }) {
+    const t = useTranslations("ForecastPerformance");
+    const plan = data.plan_comparison;
+    const paired = (plan?.compared_hour_days ?? 0) > 0;
+    const hours = paired ? plan.matched_hours : data.matched_hours;
+    const days = paired
+        ? plan.compared_hour_days
+        : data.days.filter((day) => day.matched_hours > 0).length;
+    const hasCounts =
+        paired &&
+        plan.forecast_closer_days + plan.plan_closer_days + plan.equal_days > 0;
+    return (
+        <div className="comparison-score-grid">
+            <ScoreBlock
+                heading="h3"
+                measure="hourly"
+                forecast={
+                    paired ? plan.forecast_hourly_mae_mwh : data.hourly_mae_mwh
+                }
+                plan={paired ? plan.plan_hourly_mae_mwh : null}
+                coverage={t("compared_hours_days", { hours, days })}
+                counts={
+                    hasCounts
+                        ? t("closer_days", {
+                              forecast: plan.forecast_closer_days,
+                              plan: plan.plan_closer_days,
+                              equal: plan.equal_days,
+                          })
+                        : undefined
+                }
+                showShare
+            />
+            <ScoreBlock
+                heading="h3"
+                measure="daily"
+                forecast={
+                    paired ? plan.forecast_daily_mae_mwh : data.daily_mae_mwh
+                }
+                plan={paired ? plan.plan_daily_mae_mwh : null}
+                coverage={t("compared_days", {
+                    count: paired ? plan.compared_plan_days : data.matched_days,
+                })}
+            />
+        </div>
+    );
+}
+
+function DayTotals({
+    day,
+    hasPlan,
+}: {
+    day: ComparisonDayData;
+    hasPlan: boolean;
+}) {
+    const t = useTranslations("ForecastPerformance");
+    const format = useFormat();
+    const plan = day.plan_comparison;
+    if (
+        day.measured_energy_mwh == null &&
+        day.predicted_energy_mwh == null &&
+        plan?.planned_energy_mwh == null
+    )
+        return null;
+    const difference = plan?.plan_error_mwh ?? null;
+    const outcome = headToHead(day) ? closer(day.error_mwh, difference) : null;
+    const title = t("day_total");
+
+    return (
+        <section className="comparison-score">
+            <h4>{title}</h4>
+            <ScrollRegion label={title}>
+                <table className="comparison-values comparison-totals">
+                    <caption className="sr-only">{title}</caption>
+                    <thead>
+                        <tr>
+                            <td />
+                            <th scope="col">{t("total")}</th>
+                            <th scope="col">{t("from_actual")}</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <tr>
+                            <th scope="row">{t("daily_actual")}</th>
+                            <td>
+                                {format.rounded(day.measured_energy_mwh, "MWh")}
+                            </td>
+                            <td />
+                        </tr>
+                        <tr>
+                            <th scope="row">{t("daily_forecast")}</th>
+                            <td>
+                                {format.rounded(
+                                    day.predicted_energy_mwh,
+                                    "MWh",
+                                )}
+                            </td>
+                            <td>
+                                <CloserValue
+                                    marked={outcome?.kind === "forecast"}
+                                >
+                                    {format.signed(day.error_mwh, 2)}
+                                </CloserValue>
+                            </td>
+                        </tr>
+                        {hasPlan && plan && (
+                            <tr>
+                                <th scope="row">{t("plant_plan")}</th>
+                                <td>
+                                    {format.rounded(
+                                        plan.planned_energy_mwh,
+                                        "MWh",
+                                    )}
+                                </td>
+                                <td>
+                                    <CloserValue
+                                        marked={outcome?.kind === "plan"}
+                                    >
+                                        {difference == null
+                                            ? MISSING
+                                            : format.signed(difference, 2)}
+                                    </CloserValue>
+                                </td>
+                            </tr>
+                        )}
+                    </tbody>
+                </table>
+            </ScrollRegion>
+            <Verdict result={outcome} measure="total" />
+        </section>
+    );
+}
+
+export function DayScores({
+    day,
+    hasPlan,
+}: {
+    day: ComparisonDayData;
+    hasPlan: boolean;
+}) {
+    const t = useTranslations("ForecastPerformance");
+    const scores = hourlyScores(day);
+    return (
+        <div className="comparison-score-grid">
+            <ScoreBlock
+                heading="h4"
+                measure="hourly"
+                forecast={scores.forecast}
+                plan={scores.plan}
+                coverage={t("compared_hours", { count: scores.hours })}
+            />
+            <DayTotals day={day} hasPlan={hasPlan} />
+        </div>
+    );
+}

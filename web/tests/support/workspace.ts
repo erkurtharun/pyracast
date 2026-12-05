@@ -31,7 +31,9 @@ export function missingPerformanceDay(date: string): Schemas["PerformanceDay"] {
         measured_energy_mwh: null,
         predicted_energy_mwh: null,
         error_mwh: null,
-        provisional_production: false,
+        provisional_production: "none",
+        matched_hours: 0,
+        hourly_mae_mwh: null,
         hours: [],
     };
 }

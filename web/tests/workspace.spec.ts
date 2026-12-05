@@ -1080,9 +1080,9 @@ test("comparison hides the Excel download while a selected range is loading", as
                 matched_hours: 0,
                 hourly_mae_mwh: null,
                 requested_days: 2,
-                relative_error: null,
+
                 daily_mae_mwh: null,
-                daily_bias_mwh: null,
+
                 days: dates.map((date) => ({
                     ...missingPerformanceDay(date),
                     measured_energy_mwh: 10,
@@ -1143,7 +1143,7 @@ test("the forecast comparison shows its metrics, days not compared and the selec
                 hourly_mae_mwh: null,
                 requested_days: 2,
                 daily_mae_mwh: 1.5,
-                daily_bias_mwh: -1.5,
+
                 days: [
                     {
                         date: "2026-11-01",
@@ -1152,7 +1152,7 @@ test("the forecast comparison shows its metrics, days not compared and the selec
                         measured_energy_mwh: 10,
                         predicted_energy_mwh: 8.5,
                         error_mwh: -1.5,
-                        provisional_production: false,
+                        provisional_production: "none",
                         hours: [],
                     },
                     {
@@ -1162,7 +1162,7 @@ test("the forecast comparison shows its metrics, days not compared and the selec
                         measured_energy_mwh: null,
                         predicted_energy_mwh: null,
                         error_mwh: null,
-                        provisional_production: false,
+                        provisional_production: "none",
                         hours: [],
                     },
                 ],
@@ -1184,10 +1184,10 @@ test("the forecast comparison shows its metrics, days not compared and the selec
         page.getByText("No forecast to compare: 2 Nov 2026"),
     ).toBeVisible();
     await expect(
-        page.locator(".stat").filter({
+        page.locator(".comparison-score").filter({
             hasText: "Average daily error",
         }),
-    ).toHaveText("Average daily error1.50 MWh");
+    ).toContainText(/Average daily error.*1.50\s*MWh/s);
     await expect(
         page
             .locator("section")
@@ -1211,10 +1211,14 @@ test("the forecast comparison shows its metrics, days not compared and the selec
         .poll(() => lastQuery)
         .toContain("start_date=2026-11-01&end_date=2026-11-02");
 
-    await expect(page.getByRole("cell", { name: "8.5" })).toBeVisible();
     await expect(
-        page.getByRole("img", {
-            name: "Absolute error by day",
+        page
+            .locator(".comparison-totals")
+            .getByRole("cell", { name: "8.50", exact: true }),
+    ).toBeVisible();
+    await expect(
+        page.getByRole("heading", {
+            name: "Daily comparison",
             exact: true,
         }),
     ).toBeVisible();

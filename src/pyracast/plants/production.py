@@ -2,7 +2,7 @@ from collections import defaultdict
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from math import fsum
-from typing import Any, cast
+from typing import Any, Literal, cast
 from zoneinfo import ZoneInfo
 
 from django.contrib.auth.models import User
@@ -134,6 +134,20 @@ class NativeSlot:
     effective: dict[str, Any] | None
 
 
+type ProvisionalProduction = Literal["none", "some", "all"]
+
+
+def _provisional_production(rows: list[Measurement]) -> ProvisionalProduction:
+    valid = [row for row in rows if row.quality != "invalid"]
+    provisional = sum(
+        row.snapshot is not None and row.snapshot.source_kind == "realtime_generation"
+        for row in valid
+    )
+    if provisional == 0:
+        return "none"
+    return "all" if provisional == len(valid) else "some"
+
+
 @dataclass(frozen=True)
 class NativeProductionDay:
     date: date
@@ -141,6 +155,7 @@ class NativeProductionDay:
     total_mwh: float | None
     complete: bool
     slots: tuple[NativeSlot, ...]
+    provisional_production: ProvisionalProduction = "none"
 
 
 @dataclass(frozen=True)
@@ -204,6 +219,7 @@ def native_production_days(
                 daylight_windows=daylight.windows,
                 total_mwh=_total(rows, daylight.windows or ((start, end),)),
                 complete=_coverage(rows, start, end),
+                provisional_production=_provisional_production(rows),
                 slots=tuple(
                     NativeSlot(begin, finish, slot_value(rows, begin, finish))
                     for begin, finish in _slots(rows, start, end, 60, native_intervals=True)

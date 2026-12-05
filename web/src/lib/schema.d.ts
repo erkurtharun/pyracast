@@ -2214,7 +2214,10 @@ export interface components {
             predicted_energy_mwh: number | null;
             /** Format: double */
             error_mwh: number | null;
-            provisional_production: boolean;
+            provisional_production: components["schemas"]["ProvisionalProductionEnum"];
+            matched_hours: number;
+            /** Format: double */
+            hourly_mae_mwh: number | null;
             hours: components["schemas"]["PerformanceHour"][];
             plan_comparison:
                 components["schemas"]["PlanComparisonDayOutput"] | null;
@@ -2224,13 +2227,15 @@ export interface components {
          *     * `no_forecast_at_time` - No Forecast At Time
          *     * `invalid_forecast_data` - Invalid Forecast Data
          *     * `incomplete_or_invalid_day` - Incomplete Or Invalid Day
+         *     * `production_not_in_yet` - Production Not In Yet
          * @enum {string}
          */
         PerformanceDayReasonEnum:
             | "forecast_not_available"
             | "no_forecast_at_time"
             | "invalid_forecast_data"
-            | "incomplete_or_invalid_day";
+            | "incomplete_or_invalid_day"
+            | "production_not_in_yet";
         /**
          * @description * `matched` - matched
          *     * `missing` - missing
@@ -2264,20 +2269,8 @@ export interface components {
             forecast_time: string | null;
             requested_days: number;
             matched_days: number;
-            /**
-             * Format: double
-             * @description Sum of absolute daily errors over actual production.
-             */
-            relative_error: number | null;
-            /**
-             * Format: double
-             * @description Sum of absolute daily errors divided by the sum of the larger actual or forecast energy for each matched day. Null when the denominator is zero.
-             */
-            daily_energy_difference_ratio: number | null;
             /** Format: double */
             daily_mae_mwh: number | null;
-            /** Format: double */
-            daily_bias_mwh: number | null;
             matched_hours: number;
             /**
              * Format: double
@@ -2315,11 +2308,11 @@ export interface components {
             /** Format: double */
             planned_energy_mwh: number | null;
             /** Format: double */
-            matched_actual_energy_mwh: number | null;
+            plan_error_mwh: number | null;
             /** Format: double */
-            matched_planned_energy_mwh: number | null;
+            plan_hourly_mae_mwh: number | null;
             /** Format: double */
-            matched_forecast_energy_mwh: number | null;
+            forecast_hourly_mae_mwh: number | null;
             hours: components["schemas"]["PlanComparisonHourOutput"][];
         };
         PlanComparisonHourOutput: {
@@ -2350,12 +2343,15 @@ export interface components {
             matched_hours: number;
             planned_hours: number;
             provisional_hours: number;
+            compared_hour_days: number;
+            forecast_closer_days: number;
+            plan_closer_days: number;
+            equal_days: number;
+            compared_plan_days: number;
             /** Format: double */
-            plan_absolute_error_mwh: number | null;
+            plan_daily_mae_mwh: number | null;
             /** Format: double */
-            forecast_absolute_error_mwh: number | null;
-            /** Format: double */
-            absolute_error_reduction_mwh: number | null;
+            forecast_daily_mae_mwh: number | null;
             /** Format: double */
             plan_hourly_mae_mwh: number | null;
             /** Format: double */
@@ -2853,6 +2849,13 @@ export interface components {
             quality: string;
             source_kind: string;
         };
+        /**
+         * @description * `none` - none
+         *     * `some` - some
+         *     * `all` - all
+         * @enum {string}
+         */
+        ProvisionalProductionEnum: "none" | "some" | "all";
         /**
          * @description * `to` - To
          *     * `cc` - Cc

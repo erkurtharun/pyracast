@@ -47,8 +47,8 @@ msgstr "Bitiş"
 msgid "Forecast time"
 msgstr "Tahmin saati"
 
-msgid "Forecast − actual (MWh)"
-msgstr "Tahmin − gerçekleşen (MWh)"
+msgid "Pyracast − actual (MWh)"
+msgstr "Pyracast − gerçekleşen (MWh)"
 
 msgid "Hourly comparison"
 msgstr "Saatlik karşılaştırma"
@@ -70,9 +70,6 @@ msgstr "İlk KGÜP simülasyonu"
 
 msgid "First KGÜP (MWh)"
 msgstr "İlk KGÜP (MWh)"
-
-msgid "Plan comparison"
-msgstr "Plan karşılaştırması"
 
 msgid "Plant plan (KGÜP), MWh"
 msgstr "Santral planı (KGÜP), MWh"
@@ -124,3 +121,21 @@ msgstr "Tahmini maliyet azalması"
 
 msgid "Currency"
 msgstr "Para birimi"
+
+msgid "Plan − actual (MWh)"
+msgstr "Plan − gerçekleşen (MWh)"
+
+msgid "Pyracast average hourly error (MW)"
+msgstr "Pyracast ortalama saatlik hata (MW)"
+
+msgid "Plant plan average hourly error (MW)"
+msgstr "Santral planı ortalama saatlik hata (MW)"
+
+msgid "Hours compared"
+msgstr "Karşılaştırılan saat"
+
+msgid "Provisional"
+msgstr "Geçici"
+
+msgid "Yes"
+msgstr "Evet"

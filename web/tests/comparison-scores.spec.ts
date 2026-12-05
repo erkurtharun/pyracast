@@ -1,4 +1,4 @@
-﻿import {
+import {
     hourlyComparison,
     methodDate,
     mockHourlyComparison,
@@ -91,7 +91,10 @@ for (const language of ["en", "tr"] as const) {
                         ),
                     ).toBe(0);
                 }
-                if (style) await style.evaluate((element) => element.remove());
+                if (style)
+                    await style.evaluate((element) =>
+                        element.parentNode?.removeChild(element),
+                    );
             }
         }
     });
@@ -114,7 +117,10 @@ for (const language of ["en", "tr"] as const) {
                     {
                         ...current,
                         status: "missing",
-                        reason: "production_not_in_yet" as never,
+                        matched_hours: 0,
+                        hourly_mae_mwh: null,
+                        provisional_production: "none",
+                        reason: "production_not_in_yet",
                         measured_energy_mwh: null,
                         error_mwh: null,
                         hours: [],
@@ -128,6 +134,74 @@ for (const language of ["en", "tr"] as const) {
         );
         await expect(
             page.getByRole("heading", { name: copy.day, exact: true }),
+        ).toHaveCount(0);
+    });
+    test(`pending production rows keep their reason when opened in ${language}`, async ({
+        page,
+    }) => {
+        const start = "2026-11-09";
+        let allWaiting = false;
+        await mockHourlyComparison(page, language, "viewer", () => {
+            const data = hourlyComparison();
+            return {
+                ...data,
+                matched_days: allWaiting ? 0 : 1,
+                days: data.days.map((day, index) =>
+                    index === 1 && !allWaiting
+                        ? day
+                        : {
+                              ...day,
+                              status: "missing",
+                              matched_hours: 0,
+                              hourly_mae_mwh: null,
+                              provisional_production: "none",
+                              measured_energy_mwh: null,
+                              error_mwh: null,
+                              hours: [],
+                              reason:
+                                  index === 2 || allWaiting
+                                      ? "production_not_in_yet"
+                                      : "incomplete_or_invalid_day",
+                          },
+                ),
+            };
+        });
+        await page.setViewportSize({ width: 320, height: 844 });
+        await page.goto(`${comparison}&start=${start}&end=${methodDate}`);
+        const waiting = page.locator(".comparison-list-table tbody tr").first();
+        await expect(waiting.locator("td")).toHaveText(copy.waiting);
+        await expect(waiting.locator("td")).toHaveAttribute("colspan", "2");
+        await waiting.getByRole("button").click();
+        await expect(page.locator(".comparison-day")).toContainText(
+            copy.waiting,
+        );
+        await expect(
+            page.locator(".comparison-day .comparison-score"),
+        ).toHaveCount(0);
+        await page
+            .getByText(
+                language === "tr"
+                    ? /^Karşılaştırılamayan günler/
+                    : /^Days not compared/,
+            )
+            .click();
+        await expect(
+            page.getByText(
+                language === "tr"
+                    ? /^Üretim değerleri eksik veya kullanılamıyor:/
+                    : /^Production values are missing or not usable:/,
+            ),
+        ).toBeVisible();
+        expect(
+            await page.evaluate(() => document.documentElement.scrollWidth),
+        ).toBe(320);
+        allWaiting = true;
+        await page.reload();
+        await expect(page.getByText(copy.waiting, { exact: true })).toHaveCount(
+            1,
+        );
+        await expect(
+            page.locator(".comparison-list-table,.comparison-day"),
         ).toHaveCount(0);
     });
 }

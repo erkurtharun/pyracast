@@ -5,19 +5,22 @@ from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
 from math import fsum, isfinite
 from typing import TYPE_CHECKING, Literal, TypedDict, get_args
-from zoneinfo import ZoneInfo
 
 from pyracast.epias import TIMEZONE as _MARKET_ZONE
 from pyracast.forecasts.faults import CALCULATION_FAULTS, log_fault
-from pyracast.forecasts.selection import ForecastOption, update_time
 from pyracast.irradiance import local_day_bounds
-from pyracast.plants.compared_hours import compared_hours, finite_mean
+from pyracast.plants.compared_hours import (
+    compared_hours,
+    energy_difference,
+    rounded_mean,
+    rounded_mwh,
+)
+from pyracast.plants.comparison_figure import comparison_figure
 from pyracast.plants.issued_forecasts import (
     comparison_issues_by_id,
     official_plan_issue_ids,
     plans_with_issue_ids,
 )
-from pyracast.plants.method_outlook import past_method_issue, retrospective_value
 from pyracast.plants.models import (
     MeasurementBasis,
     MethodIssue,
@@ -48,24 +51,17 @@ HOUR = timedelta(hours=1)
 
 @dataclass(frozen=True, slots=True)
 class AutomaticPlanForecasts:
-    options: Mapping[date, tuple[ForecastOption, ...]]
-    at: time | None
-    zone: ZoneInfo
-    pick_forecast: Callable[[date, tuple[ForecastOption, ...]], int | None]
+    picks: Mapping[date, int]
 
     def select(
         self, day: date, live: Sequence[int], historical: Sequence[int]
     ) -> tuple[int | None, Sequence[int]]:
-        options = tuple(
-            option
-            for option in self.options.get(day, ())
-            if self.at is None or update_time(option, self.zone) == self.at
-        )
-        live_ids, historical_ids = set(live), set(historical)
-        live_options = tuple(option for option in options if option.forecast_id in live_ids)
-        return self.pick_forecast(day, live_options), [
-            option.forecast_id for option in options if option.forecast_id in historical_ids
-        ]
+        pick = self.picks.get(day)
+        if pick is None:
+            return None, ()
+        if pick in live:
+            return pick, ()
+        return None, (pick,) if pick in historical else ()
 
 
 class PlanComparisonHour(TypedDict):
@@ -96,21 +92,18 @@ class PlanComparisonDay(TypedDict):
     planned_hours: int
     matched_hours: int
     planned_energy_mwh: float | None
-    matched_actual_energy_mwh: float | None
-    matched_planned_energy_mwh: float | None
-    matched_forecast_energy_mwh: float | None
+    plan_error_mwh: float | None
+    plan_hourly_mae_mwh: float | None
+    forecast_hourly_mae_mwh: float | None
     hours: tuple[PlanComparisonHour, ...]
 
 
 class _PlanErrors(TypedDict):
-    plan_absolute_error_mwh: float | None
-    forecast_absolute_error_mwh: float | None
-    absolute_error_reduction_mwh: float | None
     plan_hourly_mae_mwh: float | None
     forecast_hourly_mae_mwh: float | None
 
 
-class PlanComparisonSummary(_PlanErrors):
+class _PlanSummary(_PlanErrors):
     mode: PlanMode
     source: PlanSource
     availability: PlanAvailability
@@ -122,6 +115,20 @@ class PlanComparisonSummary(_PlanErrors):
     planned_hours: int
     provisional_hours: int
     financial_scenario: PlanFinancialScenario | None
+
+
+class _HeadToHeadSummary(TypedDict):
+    compared_hour_days: int
+    forecast_closer_days: int
+    plan_closer_days: int
+    equal_days: int
+    compared_plan_days: int
+    plan_daily_mae_mwh: float | None
+    forecast_daily_mae_mwh: float | None
+
+
+class PlanComparisonSummary(_PlanSummary, _HeadToHeadSummary):
+    pass
 
 
 @dataclass(frozen=True, slots=True)
@@ -183,9 +190,9 @@ class _PlanHour:
         return {
             "start": self.start,
             "end": self.end,
-            "planned_energy_mwh": float(self.planned),
-            "forecast_energy_mwh": self.forecast,
-            "actual_energy_mwh": self.actual,
+            "planned_energy_mwh": rounded_mwh(float(self.planned)),
+            "forecast_energy_mwh": rounded_mwh(self.forecast),
+            "actual_energy_mwh": rounded_mwh(self.actual),
             "provisional_production": self.provisional,
             "plan_cost": plan_cost,
             "pyracast_cost": pyracast_cost,
@@ -198,13 +205,10 @@ def _forecast_by_interval(issue: MethodIssue | None) -> dict[tuple[datetime, dat
     if issue is None:
         return {}
     try:
-        if issue.origin == MethodIssueOrigin.RETROSPECTIVE:
-            result = retrospective_value(issue, 60)
-        else:
-            result, _, _ = past_method_issue(issue, 60)
+        figure = comparison_figure(issue, context="plan_comparison")
         figures = {}
         seen = set()
-        for interval in result["intervals"]:
+        for interval in figure.intervals:
             key = (
                 datetime.fromisoformat(interval["start"]).astimezone(UTC),
                 datetime.fromisoformat(interval["end"]).astimezone(UTC),
@@ -257,17 +261,23 @@ def _sum(values: Iterable[float]) -> float | None:
 def _day_report(
     plan: _Plan,
     issue: MethodIssue | None,
-    hours: tuple[_PlanHour, ...],
-    matched: list[PlanScenarioHour],
+    hours: tuple[PlanComparisonHour, ...],
+    matched: list[PlanComparisonHour],
+    production: NativeProductionDay,
     timezone: str,
     *,
     configuration_assumed: bool | None,
-    include_costs: bool,
 ) -> PlanComparisonDay:
     start, end = local_day_bounds(plan.target_date, timezone)
     plan_starts = sorted(amount.starts_at.astimezone(UTC) for amount in plan.amounts)
     complete = len(plan_starts) * HOUR == end - start and all(
         moment == start + index * HOUR for index, moment in enumerate(plan_starts)
+    )
+    total = (
+        rounded_mwh(_sum(float(amount.energy_mwh) for amount in plan.amounts)) if complete else None
+    )
+    actual = (
+        rounded_mwh(production.total_mwh) if production.complete and plan.basis_matches else None
     )
     live = issue is not None and issue.origin == MethodIssueOrigin.LIVE
     return {
@@ -284,40 +294,60 @@ def _day_report(
         "forecast_configuration_assumed": configuration_assumed,
         "planned_hours": len(hours),
         "matched_hours": len(matched),
-        "planned_energy_mwh": _sum(float(amount.energy_mwh) for amount in plan.amounts)
-        if complete
-        else None,
-        "matched_actual_energy_mwh": _sum(float(hour.actual_mwh) for hour in matched)
-        if matched
-        else None,
-        "matched_planned_energy_mwh": _sum(float(hour.plan_mwh) for hour in matched)
-        if matched
-        else None,
-        "matched_forecast_energy_mwh": _sum(float(hour.forecast_mwh) for hour in matched)
-        if matched
-        else None,
-        "hours": tuple(
-            hour.report(priced_basis=plan.supports_cost and include_costs) for hour in hours
-        ),
+        "planned_energy_mwh": total,
+        "plan_error_mwh": energy_difference(total, actual),
+        **_errors(matched),
+        "hours": hours,
     }
 
 
-def _errors(hours: Iterable[PlanScenarioHour]) -> _PlanErrors:
-    paired = [
-        (
-            abs(float(hour.plan_mwh) - float(hour.actual_mwh)),
-            abs(float(hour.forecast_mwh) - float(hour.actual_mwh)),
-        )
-        for hour in hours
-    ]
+def _errors(hours: Iterable[PlanComparisonHour]) -> _PlanErrors:
+    plan_errors: list[float] = []
+    forecast_errors: list[float] = []
+    for hour in hours:
+        planned = energy_difference(hour["planned_energy_mwh"], hour["actual_energy_mwh"])
+        forecast = energy_difference(hour["forecast_energy_mwh"], hour["actual_energy_mwh"])
+        if planned is not None and forecast is not None:
+            plan_errors.append(abs(planned))
+            forecast_errors.append(abs(forecast))
     return {
-        "plan_absolute_error_mwh": _sum(plan for plan, _ in paired) if paired else None,
-        "forecast_absolute_error_mwh": _sum(forecast for _, forecast in paired) if paired else None,
-        "absolute_error_reduction_mwh": _sum(plan - forecast for plan, forecast in paired)
-        if paired
-        else None,
-        "plan_hourly_mae_mwh": finite_mean([plan for plan, _ in paired]),
-        "forecast_hourly_mae_mwh": finite_mean([forecast for _, forecast in paired]),
+        "plan_hourly_mae_mwh": rounded_mean(plan_errors),
+        "forecast_hourly_mae_mwh": rounded_mean(forecast_errors),
+    }
+
+
+def head_to_head_summary(
+    days: Iterable[tuple[float | None, PlanComparisonDay | None]],
+) -> _HeadToHeadSummary:
+    compared_hour_days = forecast_closer_days = plan_closer_days = equal_days = 0
+    forecast_errors: list[float] = []
+    plan_errors: list[float] = []
+    for error, plan in days:
+        if plan is None or plan["matched_hours"] == 0:
+            continue
+        compared_hour_days += 1
+        forecast_mae = plan["forecast_hourly_mae_mwh"]
+        plan_mae = plan["plan_hourly_mae_mwh"]
+        if (
+            forecast_mae is not None
+            and plan_mae is not None
+            and plan["planned_energy_mwh"] is not None
+            and plan["matched_hours"] == plan["planned_hours"]
+        ):
+            forecast_closer_days += forecast_mae < plan_mae
+            plan_closer_days += plan_mae < forecast_mae
+            equal_days += forecast_mae == plan_mae
+        if error is not None and plan["plan_error_mwh"] is not None:
+            forecast_errors.append(abs(error))
+            plan_errors.append(abs(plan["plan_error_mwh"]))
+    return {
+        "compared_hour_days": compared_hour_days,
+        "forecast_closer_days": forecast_closer_days,
+        "plan_closer_days": plan_closer_days,
+        "equal_days": equal_days,
+        "compared_plan_days": len(plan_errors),
+        "plan_daily_mae_mwh": rounded_mean(plan_errors),
+        "forecast_daily_mae_mwh": rounded_mean(forecast_errors),
     }
 
 
@@ -441,7 +471,7 @@ def plan_comparison(
     include_costs: bool,
     official_read: OfficialPlanRead | None,
     automatic_forecasts: AutomaticPlanForecasts | None,
-) -> tuple[PlanComparisonSummary, dict[date, PlanComparisonDay]]:
+) -> tuple[_PlanSummary, dict[date, PlanComparisonDay]]:
     if mode == "automatic":
         source = "epias_first_kgup"
     source, availability, plans = _selected_plans(
@@ -466,7 +496,8 @@ def plan_comparison(
     issues = comparison_issues_by_id(plant.pk, set(selected_ids.values()))
     production_by_day = {day.date: day for day in production.days}
     reports = {}
-    all_matched = []
+    all_matched: list[PlanComparisonHour] = []
+    scenario_hours: list[PlanScenarioHour] = []
     provisional_hours = 0
     priced_basis = True
     for plan in plans:
@@ -480,25 +511,33 @@ def plan_comparison(
             include_actual=plan.basis_matches or source == "epias_first_kgup",
             daylight_only=mode == "automatic",
         )
-        paired = (
-            [(hour, match) for hour in hours if (match := hour.scenario_hour()) is not None]
-            if plan.basis_matches
-            else []
+        reported_hours = tuple(
+            hour.report(priced_basis=plan.supports_cost and include_costs) for hour in hours
         )
-        matched = [match for _, match in paired]
+        matched = [
+            hour
+            for hour in reported_hours
+            if plan.basis_matches
+            and hour["actual_energy_mwh"] is not None
+            and hour["forecast_energy_mwh"] is not None
+        ]
         all_matched.extend(matched)
         if matched:
             priced_basis &= plan.basis == MeasurementBasis.NET_EXPORT
-        provisional_hours += sum(hour.provisional for hour, _ in paired)
+        if include_costs and plan.basis_matches:
+            scenario_hours.extend(
+                match for hour in hours if (match := hour.scenario_hour()) is not None
+            )
+        provisional_hours += sum(hour["provisional_production"] for hour in matched)
         assumed = verified.get(issue_id, False) if issue_id is not None else None
         reports[day.date] = _day_report(
             plan,
             issue,
-            hours,
+            reported_hours,
             matched,
+            day,
             _MARKET_ZONE.key if source == "epias_first_kgup" else production.timezone,
             configuration_assumed=assumed,
-            include_costs=include_costs,
         )
     return (
         {
@@ -515,7 +554,9 @@ def plan_comparison(
             "planned_hours": sum(report["planned_hours"] for report in reports.values()),
             "provisional_hours": provisional_hours,
             **_errors(all_matched),
-            "financial_scenario": plan_financial_scenario(all_matched, supported_basis=priced_basis)
+            "financial_scenario": plan_financial_scenario(
+                scenario_hours, supported_basis=priced_basis
+            )
             if include_costs
             else None,
         },

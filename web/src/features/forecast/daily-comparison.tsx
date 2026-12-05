@@ -1,10 +1,19 @@
 import { useTranslations } from "next-intl";
-import { useId, useState } from "react";
+import { useId, useLayoutEffect, useRef, useState } from "react";
+import { MISSING } from "@/lib/format/number";
 import { useFormat } from "@/lib/format/use-format";
-import type { components } from "@/lib/schema";
 import { ScrollRegion } from "@/ui/scroll-region";
-import { ComparisonDate, ComparisonForecastTime } from "./comparison-date";
-import { DailyAccuracyChart } from "./daily-accuracy-chart";
+import { ComparisonDate } from "./comparison-date";
+import { ComparisonDay, useComparisonReason } from "./comparison-day";
+import {
+    closer,
+    hasComparisonValues,
+    headToHead,
+    hourlyScores,
+    type ComparisonDayData,
+    type Closer,
+    type Performance,
+} from "./comparison-figures";
 
 const PAGE_SIZE = 30;
 
@@ -12,41 +21,120 @@ export function DailyComparison({
     data,
     hasPlan,
     caption,
+    mixedProvisional,
+    selectedDay,
+    onChooseDay,
 }: {
-    data: components["schemas"]["PerformanceOutput"];
+    data: Performance;
     hasPlan: boolean;
     caption: string;
+    mixedProvisional: boolean;
+    selectedDay?: string;
+    onChooseDay: (day: string) => void;
 }) {
     const t = useTranslations("ForecastPerformance");
-    const interval = useTranslations("ForecastIntervals");
-    const source = useTranslations("DataSource");
     const format = useFormat();
+    const reason = useComparisonReason();
     const tableId = useId();
-    const [page, setPage] = useState(0);
-    const days = data.days.filter(
-        (day) =>
-            day.status === "matched" ||
-            day.measured_energy_mwh != null ||
-            day.predicted_energy_mwh != null ||
-            (hasPlan && day.plan_comparison?.planned_energy_mwh != null),
-    );
-    const firstDay = days[0];
-    if (!firstDay) return null;
-    const firstYear = firstDay.date.slice(0, 4);
-    const includeYear = days.some(({ date }) => date.slice(0, 4) !== firstYear);
-    const lastPage = Math.ceil(days.length / PAGE_SIZE) - 1;
-    const currentPage = Math.min(page, lastPage);
-    const offset = currentPage * PAGE_SIZE;
+    const heading = useRef<HTMLHeadingElement>(null);
+    const rowButton = useRef<HTMLButtonElement>(null);
+    const [override, setOverride] = useState<{ day: string; page: number }>();
+    const [rowFocus, setRowFocus] = useState(false);
+    const days = data.days.filter(hasComparisonValues).toReversed();
+    const selected =
+        days.find((day) => day.date === selectedDay) ??
+        days.find((day) => day.status === "matched") ??
+        days.find((day) => day.matched_hours > 0) ??
+        days[0];
+    const selectedIndex = selected ? days.indexOf(selected) : 0;
+    const selectedPage = Math.floor(selectedIndex / PAGE_SIZE);
+    const page =
+        override && selected?.date === override.day
+            ? override.page
+            : selectedPage;
+    const offset = page * PAGE_SIZE;
     const end = Math.min(offset + PAGE_SIZE, days.length);
+    const pageCount = Math.ceil(days.length / PAGE_SIZE);
+    useLayoutEffect(() => {
+        if (rowFocus && rowButton.current) {
+            rowButton.current.focus();
+        }
+    }, [rowFocus, page]);
+    if (!selected) return null;
+
+    const includeYear = days.some(
+        ({ date }) => date.slice(0, 4) !== selected.date.slice(0, 4),
+    );
     const label = t("daily_values");
+    const result = (outcome: Closer | null, unit: "MW" | "MWh") =>
+        outcome
+            ? t("closer_value", {
+                  closer: outcome.kind,
+                  margin:
+                      outcome.kind === "equal"
+                          ? ""
+                          : format.rounded(outcome.margin, unit),
+              })
+            : MISSING;
+    function choose(day: string, focusHeading = true) {
+        setOverride(undefined);
+        setRowFocus(false);
+        onChooseDay(day);
+        if (focusHeading) heading.current?.focus();
+    }
+    function showPage(page: number) {
+        if (!selected || page < 0 || page >= pageCount) return;
+        setRowFocus(false);
+        setOverride({ day: selected.date, page });
+    }
+    function step(direction: -1 | 1) {
+        const index = selectedIndex + direction;
+        const day = days[index];
+        if (day)
+            choose(
+                day.date,
+                index + direction < 0 || index + direction >= days.length,
+            );
+    }
+    function backToDays() {
+        if (page === selectedPage) rowButton.current?.focus();
+        else {
+            setOverride(undefined);
+            setRowFocus(true);
+        }
+    }
+    function values(day: ComparisonDayData) {
+        const score = hourlyScores(day);
+        const hourly = hasPlan
+            ? result(closer(score.forecast, score.plan), "MW")
+            : format.rounded(score.forecast, "MW");
+        const daily = hasPlan
+            ? result(
+                  headToHead(day)
+                      ? closer(
+                            day.error_mwh,
+                            day.plan_comparison?.plan_error_mwh ?? null,
+                        )
+                      : null,
+                  "MWh",
+              )
+            : format.signed(day.error_mwh, 2);
+        const waiting =
+            day.reason === "production_not_in_yet" ? reason(day.reason) : null;
+        if (waiting && hourly === MISSING && daily === MISSING)
+            return <td colSpan={2}>{waiting}</td>;
+        return (
+            <>
+                <td>{hourly === MISSING && waiting ? waiting : hourly}</td>
+                <td>{daily === MISSING && waiting ? waiting : daily}</td>
+            </>
+        );
+    }
     return (
-        <details open>
-            <summary>{label}</summary>
-            <div className="comparison-daily-layout">
-                {data.matched_days > 0 && data.requested_days > 1 && (
-                    <DailyAccuracyChart days={data.days} />
-                )}
-                {lastPage > 0 && (
+        <div className="comparison-daily-layout">
+            <section className="comparison-list">
+                <h3>{label}</h3>
+                {pageCount > 1 && (
                     <div className="comparison-pages">
                         <p className="fine" role="status">
                             {t("daily_page", {
@@ -64,11 +152,8 @@ export function DailyComparison({
                                 type="button"
                                 className="button secondary"
                                 aria-controls={tableId}
-                                aria-disabled={currentPage === 0}
-                                onClick={() => {
-                                    if (currentPage > 0)
-                                        setPage(currentPage - 1);
-                                }}
+                                aria-disabled={page === 0}
+                                onClick={() => showPage(page - 1)}
                             >
                                 {t("previous_page")}
                             </button>
@@ -76,11 +161,8 @@ export function DailyComparison({
                                 type="button"
                                 className="button secondary"
                                 aria-controls={tableId}
-                                aria-disabled={currentPage === lastPage}
-                                onClick={() => {
-                                    if (currentPage < lastPage)
-                                        setPage(currentPage + 1);
-                                }}
+                                aria-disabled={page === pageCount - 1}
+                                onClick={() => showPage(page + 1)}
                             >
                                 {t("next_page")}
                             </button>
@@ -88,97 +170,85 @@ export function DailyComparison({
                     </div>
                 )}
                 <ScrollRegion label={label}>
-                    <table className="comparison-values" id={tableId}>
+                    <table
+                        className="comparison-values comparison-list-table"
+                        id={tableId}
+                    >
                         <caption className="sr-only">{caption}</caption>
                         <thead>
                             <tr>
                                 <th scope="col">{t("date")}</th>
-                                <th scope="col">{t("measured_mwh")}</th>
-                                <th scope="col">{t("shown_mwh")}</th>
-                                {hasPlan && (
-                                    <th scope="col">{t("plant_plan_mwh")}</th>
-                                )}
-                                <th scope="col">{t("error_mwh")}</th>
-                                <th scope="col">{source("forecast_time")}</th>
+                                <th scope="col">
+                                    {t(
+                                        hasPlan
+                                            ? "closer_hour_column"
+                                            : "hourly_error_mw",
+                                    )}
+                                </th>
+                                <th scope="col">
+                                    {t(
+                                        hasPlan
+                                            ? "closer_day_column"
+                                            : "forecast_difference_mwh",
+                                    )}
+                                </th>
                             </tr>
                         </thead>
                         <tbody>
-                            {days.slice(offset, end).map((day) => (
-                                <tr key={day.date}>
-                                    <th scope="row">
-                                        <ComparisonDate
-                                            date={day.date}
-                                            includeYear={includeYear}
-                                            provisional={
-                                                day.provisional_production
-                                            }
-                                        />
-                                    </th>
-                                    <td
-                                        aria-label={
-                                            day.measured_energy_mwh == null
-                                                ? interval("data_unavailable")
-                                                : undefined
-                                        }
-                                    >
-                                        {format.rounded(
-                                            day.measured_energy_mwh,
-                                            "MWh",
-                                        )}
-                                    </td>
-                                    <td
-                                        aria-label={
-                                            day.predicted_energy_mwh == null
-                                                ? interval("data_unavailable")
-                                                : undefined
-                                        }
-                                    >
-                                        {format.rounded(
-                                            day.predicted_energy_mwh,
-                                            "MWh",
-                                        )}
-                                    </td>
-                                    {hasPlan && (
-                                        <td
-                                            aria-label={
-                                                day.plan_comparison
-                                                    ?.planned_energy_mwh == null
-                                                    ? interval(
-                                                          "data_unavailable",
-                                                      )
-                                                    : undefined
-                                            }
-                                        >
-                                            {format.rounded(
-                                                day.plan_comparison
-                                                    ?.planned_energy_mwh,
-                                                "MWh",
-                                            )}
-                                        </td>
-                                    )}
-                                    <td
-                                        aria-label={
-                                            day.error_mwh == null
-                                                ? interval("data_unavailable")
-                                                : undefined
-                                        }
-                                    >
-                                        {format.signed(day.error_mwh, 2)}
-                                    </td>
-                                    <ComparisonForecastTime
-                                        date={day.date}
-                                        slot={
-                                            day.forecast_slot_at ??
-                                            day.issue?.slot_at
-                                        }
-                                        timezone={data.timezone}
-                                    />
-                                </tr>
-                            ))}
+                            {days.slice(offset, end).map((day) => {
+                                const active = day.date === selected.date;
+                                return (
+                                    <tr key={day.date}>
+                                        <th scope="row">
+                                            <button
+                                                type="button"
+                                                className="comparison-date-button"
+                                                ref={
+                                                    active
+                                                        ? rowButton
+                                                        : undefined
+                                                }
+                                                aria-current={
+                                                    active ? "true" : undefined
+                                                }
+                                                onClick={() => choose(day.date)}
+                                            >
+                                                <ComparisonDate
+                                                    date={day.date}
+                                                    includeYear={includeYear}
+                                                    provisional={
+                                                        mixedProvisional &&
+                                                        day.provisional_production !==
+                                                            "none"
+                                                    }
+                                                />
+                                            </button>
+                                        </th>
+                                        {values(day)}
+                                    </tr>
+                                );
+                            })}
                         </tbody>
                     </table>
                 </ScrollRegion>
-            </div>
-        </details>
+            </section>
+            <ComparisonDay
+                day={selected}
+                hasPlan={hasPlan}
+                timezone={data.timezone}
+                provisional={
+                    mixedProvisional &&
+                    selected.provisional_production !== "none"
+                }
+                heading={heading}
+                navigation={{
+                    previous: selectedIndex < days.length - 1,
+                    next: selectedIndex > 0,
+                    step,
+                    back: backToDays,
+                }}
+                showReason
+            />
+        </div>
     );
 }

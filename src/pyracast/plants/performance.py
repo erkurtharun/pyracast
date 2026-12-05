@@ -1,7 +1,6 @@
 from collections.abc import Callable
-from dataclasses import dataclass, replace
+from dataclasses import replace
 from datetime import date, datetime, time, timedelta
-from math import fsum, isfinite
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -15,13 +14,16 @@ from pyracast.accounts.models import WorkspaceRole
 from pyracast.db import read_snapshot
 from pyracast.errors import UNKNOWN_FORECAST_TIME
 from pyracast.forecasts.faults import CALCULATION_FAULTS, log_fault, stored_data
-from pyracast.forecasts.selection import ForecastOption, day_total, update_times
+from pyracast.forecasts.selection import ForecastOption, update_times
 from pyracast.plants.compared_hours import (
     ComparedHour,
     compared_hours,
-    finite_mean,
+    energy_difference,
     hourly_accuracy,
+    rounded_mean,
+    rounded_mwh,
 )
+from pyracast.plants.comparison_figure import Figure, comparison_figure
 from pyracast.plants.day_reason import DayReason
 from pyracast.plants.issue_choice import choose
 from pyracast.plants.issued_forecasts import (
@@ -29,13 +31,14 @@ from pyracast.plants.issued_forecasts import (
     issue_options,
     retrospective_options,
 )
-from pyracast.plants.method_outlook import Issue, past_method_issue, retrospective_value
-from pyracast.plants.models import MethodIssue, MethodIssueOrigin, Plant, PlantConfiguration
+from pyracast.plants.models import Plant, PlantConfiguration
 from pyracast.plants.plan_comparison import (
     AutomaticPlanForecasts,
+    PlanComparisonSummary,
     PlanMode,
     PlanReplayVerifier,
     PlanSource,
+    head_to_head_summary,
     plan_comparison,
 )
 from pyracast.plants.plan_source import OfficialPlanRead
@@ -46,19 +49,8 @@ from pyracast.plants.production import (
 )
 from pyracast.regions.models import Region
 
-# Days are compared at the forecast screen's default resolution, so they compare its figures.
-RESOLUTION_MINUTES = 60
 # Meter data usually arrives two days late.
 DEFAULT_WINDOW_DAYS = 7
-
-
-@dataclass(frozen=True)
-class Figure:
-    energy_mwh: float | None
-    reason: DayReason | None = None
-    issue: Issue | None = None
-    forecast_slot_at: datetime | None = None
-    intervals: tuple[dict[str, Any], ...] = ()
 
 
 def plant_production_comparison(
@@ -111,8 +103,14 @@ def production_comparison(
     now = timezone.now()
     today = plant_today(plant, now)
     first, last = _validated_range(start_date, end_date, today)
+    yesterday = today - timedelta(days=1)
+    read_last = yesterday if last >= today - timedelta(days=DEFAULT_WINDOW_DAYS) else last
     with stored_data("plant", plant.pk, first, "production"):
-        production = native_production_days(plant, first, last, now, configuration=configuration)
+        production = native_production_days(
+            plant, first, read_last, now, configuration=configuration
+        )
+    waiting = _waiting_days(production.days, yesterday)
+    production = replace(production, days=tuple(row for row in production.days if row.date <= last))
     production_totals = {row.date: row.total_mwh for row in production.days}
     zone = ZoneInfo(plant.region.timezone)
 
@@ -135,7 +133,7 @@ def production_comparison(
             (
                 day
                 for day in reversed(production.days)
-                if _daily_error(day, figures[day.date]) is not None
+                if day.total_mwh is not None and figures[day.date].energy_mwh is not None
             ),
             production.days[-1],
         )
@@ -158,15 +156,24 @@ def production_comparison(
         include_costs=include_costs,
         official_read=official_plan_read,
         automatic_forecasts=AutomaticPlanForecasts(
-            forecast_options, forecast_time, zone, pick_forecast
+            {
+                day: figure.forecast_id
+                for day, figure in figures.items()
+                if figure.forecast_id is not None
+            }
         )
         if plan_mode == "automatic"
         else None,
     )
     days = [
-        _day(plant.pk, row, figures[row.date]) | {"plan_comparison": plan_days.get(row.date)}
+        _day(plant.pk, row, figures[row.date], waiting)
+        | {"plan_comparison": plan_days.get(row.date)}
         for row in production.days
     ]
+    summary: PlanComparisonSummary = {
+        **plan_summary,
+        **head_to_head_summary((day["error_mwh"], day["plan_comparison"]) for day in days),
+    }
     return {
         "plant_id": plant.pk,
         "plant_name": plant.name,
@@ -181,7 +188,7 @@ def production_comparison(
         "forecast_times": [clock.isoformat(timespec="minutes") for clock in times],
         "requested_days": len(days),
         **_accuracy(days),
-        "plan_comparison": plan_summary,
+        "plan_comparison": summary,
         "days": days,
     }
 
@@ -222,30 +229,11 @@ def _forecast_figures(
     )
     return (
         dict.fromkeys(dates, Figure(None, missing))
-        | {day: _method_figure(issues[pk]) for day, pk in selected.items()},
+        | {
+            day: comparison_figure(issues[pk], context="performance")
+            for day, pk in selected.items()
+        },
         available,
-    )
-
-
-def _method_figure(issue: MethodIssue) -> Figure:
-    try:
-        public_issue: Issue | None = None
-        if issue.origin == MethodIssueOrigin.RETROSPECTIVE:
-            result = retrospective_value(issue, RESOLUTION_MINUTES)
-        else:
-            result, public_issue, _ = past_method_issue(issue, RESOLUTION_MINUTES)
-        total = day_total(result)
-        if total is not None and total < 0:
-            raise ValueError("Stored forecast energy must be nonnegative.")
-    except CALCULATION_FAULTS as error:
-        log_fault("plant", issue.plant_id, issue.target_date, "performance", error)
-        return Figure(None, DayReason.INVALID_FORECAST_DATA)
-    return Figure(
-        total,
-        DayReason.INVALID_FORECAST_DATA if total is None else None,
-        public_issue,
-        forecast_slot_at=issue.slot_at,
-        intervals=tuple(result["intervals"]),
     )
 
 
@@ -257,67 +245,64 @@ def _forecast_hours(
     except CALCULATION_FAULTS as error:
         log_fault("plant", plant_id, production.date, "performance", error)
         return ()
-    return hours if any(hour.predicted_energy_mwh is not None for hour in hours) else ()
+    if not any(hour.predicted_energy_mwh is not None for hour in hours):
+        return ()
+    return tuple(
+        replace(
+            hour,
+            measured_energy_mwh=rounded_mwh(hour.measured_energy_mwh),
+            predicted_energy_mwh=rounded_mwh(hour.predicted_energy_mwh),
+        )
+        for hour in hours
+    )
 
 
-def _daily_error(production: NativeProductionDay, figure: Figure) -> float | None:
-    measured, predicted = production.total_mwh, figure.energy_mwh
-    return predicted - measured if measured is not None and predicted is not None else None
+def _waiting_days(days: tuple[NativeProductionDay, ...], yesterday: date) -> set[date]:
+    first_recent = yesterday - timedelta(days=DEFAULT_WINDOW_DAYS - 1)
+    complete = next(
+        (row.date for row in reversed(days) if row.total_mwh is not None),
+        None,
+    )
+    return {
+        row.date
+        for row in days
+        if first_recent <= row.date <= yesterday and (complete is None or row.date > complete)
+    }
 
 
-def _day(plant_id: int, production: NativeProductionDay, figure: Figure) -> dict[str, Any]:
-    measured, predicted = production.total_mwh, figure.energy_mwh
-    error = _daily_error(production, figure)
+def _day(
+    plant_id: int, production: NativeProductionDay, figure: Figure, waiting: set[date]
+) -> dict[str, Any]:
+    measured = rounded_mwh(production.total_mwh)
+    predicted = rounded_mwh(figure.energy_mwh)
+    error = energy_difference(predicted, measured)
+    reason = figure.reason
+    if measured is None:
+        reason = (
+            DayReason.PRODUCTION_NOT_IN_YET
+            if production.date in waiting
+            else DayReason.INCOMPLETE_OR_INVALID_DAY
+        )
+    hours = _forecast_hours(plant_id, production, figure.intervals) if figure.intervals else ()
     return {
         "date": production.date,
         "status": "missing" if error is None else "matched",
-        "reason": DayReason.INCOMPLETE_OR_INVALID_DAY if measured is None else figure.reason,
+        "reason": reason,
         "issue": figure.issue,
         "forecast_slot_at": figure.forecast_slot_at,
         "measured_energy_mwh": measured,
         "predicted_energy_mwh": predicted,
         "error_mwh": error,
-        "provisional_production": any(
-            slot.effective is not None and slot.effective["provisional"]
-            for slot in production.slots
-        ),
-        "hours": _forecast_hours(plant_id, production, figure.intervals)
-        if figure.intervals
-        else (),
+        "provisional_production": production.provisional_production,
+        "hours": hours,
+        **hourly_accuracy(hours),
     }
 
 
-def _energy_difference_ratio(
-    absolute_errors: list[float], daily_maxima: list[float]
-) -> float | None:
-    try:
-        total = fsum(daily_maxima)
-    except OverflowError:
-        # Scaling both sums by a power of two above the term count prevents overflow.
-        scale = 1 << len(daily_maxima).bit_length()
-        return fsum(error / scale for error in absolute_errors) / fsum(
-            energy / scale for energy in daily_maxima
-        )
-    return fsum(absolute_errors) / total if total else None
-
-
 def _accuracy(days: list[dict[str, Any]]) -> dict[str, Any]:
-    matched = [day for day in days if day["status"] == "matched"]
-    errors: list[float] = [day["error_mwh"] for day in matched]
-    absolute_errors = [abs(error) for error in errors]
-    daily_maxima: list[float] = [
-        max(day["measured_energy_mwh"], day["predicted_energy_mwh"]) for day in matched
-    ]
-    measured = finite_mean([day["measured_energy_mwh"] for day in matched])
-    mae = finite_mean(absolute_errors)
-    relative_error = mae / measured if mae is not None and measured else None
-    if relative_error is not None and not isfinite(relative_error):
-        relative_error = None
+    errors = [abs(day["error_mwh"]) for day in days if day["error_mwh"] is not None]
     return {
-        "matched_days": len(matched),
-        "relative_error": relative_error,
-        "daily_energy_difference_ratio": _energy_difference_ratio(absolute_errors, daily_maxima),
-        "daily_mae_mwh": mae,
-        "daily_bias_mwh": finite_mean(errors),
+        "matched_days": len(errors),
+        "daily_mae_mwh": rounded_mean(errors),
         **hourly_accuracy(hour for day in days for hour in day["hours"]),
     }
