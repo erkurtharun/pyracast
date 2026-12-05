@@ -408,7 +408,7 @@ def configure_reminders(
         stored_typed = typed_choices(schedule)
         stored_roles = [choice for _, choice, _ in stored_typed]
         roles = _typed_choices(planned, choices(stored_typed, {}), address_roles or ())
-        mode = schedule.hide_recipients != hide_recipients or schedule.hidden_by_departure
+        mode = schedule.hide_recipients != hide_recipients
         schedule.hide_recipients = hide_recipients
         if not preview and not hide_recipients:
             _check_disclosure(schedule, members, planned, addresses, roles, decided, disclosure)
@@ -419,7 +419,6 @@ def configure_reminders(
             list(submitted.times),
             language,
         )
-        schedule.hidden_by_departure = False
         configured = created or submitted != stored or mode or roles != stored_roles or chosen
         if configured:
             schedule.configured_by = actor

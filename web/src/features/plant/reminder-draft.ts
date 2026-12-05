@@ -23,7 +23,7 @@ export type Draft = {
     language?: Language;
     hide?: boolean;
     include?: boolean;
-    rows?: Row[];
+    rows?: { saved: Row[]; edited: Row[] };
     decisions: ReadonlyMap<string, Decision>;
     base?: number;
 };

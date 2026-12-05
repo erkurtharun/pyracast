@@ -1,5 +1,5 @@
 from collections import Counter
-from collections.abc import Callable, Collection, Iterator, Sequence
+from collections.abc import Collection, Iterator, Sequence
 from dataclasses import dataclass
 from functools import reduce
 from operator import or_
@@ -14,7 +14,7 @@ from django.contrib.auth.models import User
 from django.contrib.sessions.backends.db import SessionStore
 from django.contrib.sessions.models import Session
 from django.db import OperationalError, connection, models, transaction
-from django.db.models import Exists, F, Func, OuterRef, Q
+from django.db.models import Exists, OuterRef, Q
 from django.db.models.expressions import RawSQL
 from django.db.models.fields.json import KT
 from django.db.models.functions import Collate, Lower
@@ -39,10 +39,8 @@ from pyracast.accounts.processes import PROCESSES, PROVIDER_SIGNUP_SESSION_KEY, 
 from pyracast.notifications.models import (
     DeliveryRecipient,
     ReminderRecipient,
-    ReminderRecipientTie,
-    ReminderSchedule,
 )
-from pyracast.notifications.recipients import hide_visible_schedules, recipient_key
+from pyracast.notifications.recipients import plan_departure, recipient_key
 from pyracast.regions.models import Region
 
 # Mail that names an address the account changed away from or removed, beside its current one.
@@ -143,11 +141,6 @@ def _folded(expression: Any) -> Lower:
     return Lower(Collate(expression, CASE_MAPPING))
 
 
-def _keyed(expression: Any) -> Func:
-    # `recipient_key` of a stored account address, which carries no surrounding space.
-    return Func(Collate(expression, CASE_MAPPING), function="casefold")
-
-
 def _normalized(values: Collection[object]) -> set[str]:
     # The same rule as `_folded`, on the Python side.
     return {value.strip().lower() for value in values if isinstance(value, str) and value.strip()}
@@ -161,10 +154,10 @@ def _holders(account_id: int) -> models.QuerySet[EmailAddress]:
     return EmailAddress.objects.filter(verified=True).exclude(user_id=account_id)
 
 
-def _unheld(account_id: int, folded: str, fold: Callable[[Any], Func] = _folded) -> Q:
+def _unheld(account_id: int, folded: str) -> Q:
     # Evaluated by the statement that locks or deletes the row: an address another account
     # verified while erasure waited for a lock counts as held there.
-    held = _holders(account_id).annotate(address=fold("email")).filter(address=OuterRef(folded))
+    held = _holders(account_id).annotate(address=_folded("email")).filter(address=OuterRef(folded))
     return Q(~Exists(held))
 
 
@@ -189,40 +182,6 @@ def _mail() -> models.QuerySet[OutboundMail]:
     return OutboundMail.objects.alias(
         named_recipient=_folded("recipient"),
         **{f"named_{key}": _folded(KT(f"context__{key}")) for key in MAIL_ADDRESS_KEYS},
-    )
-
-
-def _memberships(account_id: int) -> models.QuerySet[Membership, Any]:
-    return Membership.objects.filter(user_id=account_id).values("pk")
-
-
-def _ties(account_id: int) -> models.QuerySet[ReminderRecipientTie]:
-    return ReminderRecipientTie.objects.filter(membership_id__in=_memberships(account_id))
-
-
-def _entries(account_id: int, addresses: Collection[str]) -> models.QuerySet[ReminderRecipient]:
-    """Reminder entries of the addresses no other account holds verified, and the entries tied
-    only to the account's memberships, whatever address they hold. An entry keeps the address
-    as an administrator typed it, so it is matched and checked for a holder by its key: it stays
-    while another account holds verified any address with that key, also one spelled
-    differently."""
-    ties = ReminderRecipientTie.objects.filter(recipient=OuterRef("pk"))
-    ours = _memberships(account_id)
-    return ReminderRecipient.objects.filter(
-        Q(key__in={recipient_key(address) for address in addresses})
-        & _unheld(account_id, "key", _keyed)
-        | Q(Exists(ties.filter(membership_id__in=ours)))
-        & ~Exists(ties.exclude(membership_id__in=ours))
-    )
-
-
-def _delivered(account_id: int, addresses: Collection[str]) -> models.QuerySet[DeliveryRecipient]:
-    """Delivery recipient rows of the addresses, matched by key like reminder entries: a row
-    stays while another account holds verified any address with that key, also one spelled
-    differently."""
-    return DeliveryRecipient.objects.filter(
-        Q(key__in={recipient_key(address) for address in addresses})
-        & _unheld(account_id, "key", _keyed)
     )
 
 
@@ -269,33 +228,19 @@ def _refuse_administrator(account_id: int) -> None:
 
 def _forget_recipients(
     account_id: int,
-    addresses: Collection[str],
+    keys: set[str],
     regions: Collection[int],
-    workspaces: Collection[int],
+    leaving: frozenset[int],
     changes: Counter[str],
 ) -> None:
-    # Only rows of the locked regions, each deleted by the id it was locked under: a row another
-    # client commits later is left, and no schedule changes without its revision.
-    entries = _locked(
-        _entries(account_id, addresses).filter(schedule__region__in=regions), "schedule_id"
-    )
-    ties = _locked(
-        _ties(account_id)
-        .filter(recipient__schedule__region__in=regions)
-        .exclude(recipient__in=list(entries)),
-        "recipient__schedule_id",
-    )
-    deleted_from = {*entries.values(), *ties.values()}
-    hidden = hide_visible_schedules(workspaces, deleted_from)
-    _count(changes, ReminderRecipient.objects.filter(pk__in=entries).delete())
-    _count(changes, ReminderRecipientTie.objects.filter(pk__in=ties).delete())
-    revised = ReminderSchedule.objects.filter(pk__in=deleted_from - hidden).update(
-        revision=F("revision") + 1
-    )
-    if changed := len(hidden) + revised:
-        changes["notifications.ReminderSchedule"] += changed
+    edits = plan_departure(account_id, leaving, regions, keys)
+    _locked(edits.changed_recipients())
+    _locked(edits.changed_ties())
+    changes.update(edits.apply())
     delivered = _locked(
-        _delivered(account_id, addresses).filter(delivery__schedule__region__in=regions)
+        DeliveryRecipient.objects.filter(
+            key__in=edits.unheld_keys, delivery__schedule__region_id__in=regions
+        )
     )
     _count(changes, DeliveryRecipient.objects.filter(pk__in=delivered).delete())
 
@@ -431,18 +376,16 @@ def _erase(account_id: int) -> Erasure:
     ):
         raise LastPlatformAdministratorError(account_id)
     addresses, left_out = _addresses(account)
-    memberships = list(
-        Membership.objects.filter(user_id=account_id).values_list("tenant_id", flat=True)
+    keys = {recipient_key(address) for address in addresses}
+    memberships = dict(Membership.objects.filter(user_id=account_id).values_list("pk", "tenant_id"))
+    entries = ReminderRecipient.objects.filter(
+        Q(key__in=keys) | Q(ties__membership_id__in=memberships)
+    ).values("schedule__region_id")
+    delivered = DeliveryRecipient.objects.filter(key__in=keys).values(
+        "delivery__schedule__region_id"
     )
     regions = Region.objects.filter(
-        Q(tenant_id__in=memberships)
-        | Q(reminderschedule__recipient_rows__in=_entries(account_id, addresses))
-        | Q(reminderschedule__recipient_rows__ties__in=_ties(account_id))
-        | Q(
-            reminderschedule__notificationdelivery__recipient_rows__in=_delivered(
-                account_id, addresses
-            )
-        )
+        Q(tenant_id__in=memberships.values()) | Q(pk__in=entries) | Q(pk__in=delivered)
     ).values("pk")
     # Workspaces before their regions, the order of administrator changes, member removals
     # and reminder writers: an administrator assignment that commits first is seen below. A
@@ -460,7 +403,7 @@ def _erase(account_id: int) -> Erasure:
         Region.objects.filter(pk__in=regions, tenant_id__in=list(workspaces)), no_key=True
     )
     changes: Counter[str] = Counter()
-    _forget_recipients(account_id, addresses, list(locked_regions), memberships, changes)
+    _forget_recipients(account_id, keys, list(locked_regions), frozenset(memberships), changes)
     _forget_mail(account_id, addresses, changes)
     _forget_sessions(account, addresses, changes)
     _forget_identity(account_id, changes)

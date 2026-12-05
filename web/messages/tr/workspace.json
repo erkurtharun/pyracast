@@ -180,7 +180,6 @@
         "allHiddenWarning": "Tüm alıcılar gizli: e-postada alıcı adresi görünmez.",
         "setUnderOtherAddresses": "Diğer adresler bölümünde ayarlanır",
         "addsNoRecipient": "{address} alıcı eklemiyor.",
-        "hiddenByDeparture": "Bir üye ayrıldığı veya bir hesap silindiği için tüm alıcılar yeniden gizlendi. Diğer seçimler korunuyor.",
         "nobodyReceives": "Bu e-postayı henüz kimse almıyor.",
         "copyGroup": "Bilgi",
         "outsideMark": "Üye adresi değil",

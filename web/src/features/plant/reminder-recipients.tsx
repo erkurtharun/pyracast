@@ -20,6 +20,7 @@ import {
     controlsOf,
     formOf,
     identity,
+    rebaseDraft,
     typedIdentity,
     type Control,
     type Form,
@@ -170,15 +171,7 @@ function SavedView({
                 </Notice>
             )}
             {answer.hide_recipients && (
-                <p>
-                    {t(
-                        answer.hidden_by_departure
-                            ? "hiddenByDeparture"
-                            : manage
-                              ? "hiddenToday"
-                              : "allHiddenWarning",
-                    )}
-                </p>
+                <p>{t(manage ? "hiddenToday" : "allHiddenWarning")}</p>
             )}
             {visible && (
                 <>
@@ -360,7 +353,13 @@ function RecipientSection({
     const choose = (control: Control) => (role: Choice) =>
         update((now) => decided(now, control, role));
     const setRows = (change: (rows: Row[]) => Row[]) =>
-        update((now) => ({ ...now, rows: change(now.rows ?? form.rows) }));
+        update((now) => ({
+            ...now,
+            rows: {
+                saved: now.rows?.saved ?? form.rows,
+                edited: change(now.rows?.edited ?? form.rows),
+            },
+        }));
 
     const shownMembers = visible && form.include;
     const shown = [...controls.values()].filter((control) =>
@@ -578,7 +577,11 @@ function RecipientSection({
                 type="button"
                 onClick={() => {
                     const id =
-                        Math.max(-1, ...form.rows.map((row) => row.id)) + 1;
+                        Math.max(
+                            -1,
+                            ...form.rows.map((row) => row.id),
+                            ...(draft.rows?.saved ?? []).map((row) => row.id),
+                        ) + 1;
                     focusRow(id);
                     setRows((rows) => [...rows, { id, text: "" }]);
                 }}
@@ -638,7 +641,7 @@ export function ReminderEditor({
                 ...now,
                 outcome: started ? now.outcome : "none",
                 draft: {
-                    ...change(now.draft),
+                    ...change(rebaseDraft(answer, now.draft)),
                     base: started
                         ? (now.draft.base ?? answer.revision)
                         : answer.revision,
@@ -646,11 +649,10 @@ export function ReminderEditor({
             };
         });
     const rebase = useEffectEvent(() =>
-        desk.change((now) =>
-            now.draft.base === undefined && edited(now.draft)
-                ? { ...now, draft: { ...now.draft, base: answer.revision } }
-                : now,
-        ),
+        desk.change((now) => {
+            const draft = rebaseDraft(answer, now.draft);
+            return draft === now.draft ? now : { ...now, draft };
+        }),
     );
     useEffect(() => {
         rebase();

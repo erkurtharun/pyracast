@@ -18,14 +18,50 @@ const keyOf = ({ kind, address, memberships }: Target) =>
 const entered = (rows: Row[]) =>
     rows.map((row) => row.text.trim()).filter(Boolean);
 
+export function rebaseDraft(answer: Answer, draft: Draft): Draft {
+    if (draft.base !== undefined || !edited(draft)) return draft;
+    if (!draft.rows) return { ...draft, base: answer.revision };
+
+    const { saved, edited: local } = draft.rows;
+    const original = new Map(saved.map((row) => [row.id, row.text]));
+    const previousIds = new Map(
+        saved.map((row) => [typedIdentity(row.text), row.id]),
+    );
+    const localRows = new Map(local.map((row) => [row.id, row]));
+    const changed = local.filter(
+        (row) => row.text.trim() !== original.get(row.id),
+    );
+    const changedIds = new Set(changed.map((row) => row.id));
+    const changedKeys = new Set(changed.map((row) => typedIdentity(row.text)));
+    let nextId = Math.max(-1, ...localRows.keys(), ...original.keys()) + 1;
+    const fresh = (answer.addresses?.recipients ?? []).map((text) => ({
+        id: previousIds.get(identity(text)) ?? nextId++,
+        text,
+    }));
+    const freshIds = new Set(fresh.map((row) => row.id));
+    const rows = fresh.flatMap((row) => {
+        if (!original.has(row.id))
+            return changedKeys.has(identity(row.text)) ? [] : [row];
+        const edit = localRows.get(row.id);
+        return edit ? [changedIds.has(row.id) ? edit : row] : [];
+    });
+    rows.push(...changed.filter((row) => !freshIds.has(row.id)));
+    return {
+        ...draft,
+        base: answer.revision,
+        rows: { saved: fresh, edited: rows.length ? rows : rowsOf([]) },
+    };
+}
+
 export function formOf(answer: Answer, draft: Draft) {
+    const { rows } = rebaseDraft(answer, draft);
     return {
         enabled: draft.enabled ?? answer.enabled,
         times: draft.times ?? rowsOf(answer.times),
         language: draft.language ?? answer.language,
         hide: draft.hide ?? answer.hide_recipients,
         include: draft.include ?? answer.include_workspace_members,
-        rows: draft.rows ?? rowsOf(answer.addresses?.recipients ?? []),
+        rows: rows?.edited ?? rowsOf(answer.addresses?.recipients ?? []),
     };
 }
 export type Form = ReturnType<typeof formOf>;

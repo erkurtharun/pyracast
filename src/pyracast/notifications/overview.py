@@ -110,7 +110,6 @@ class ReminderOverview:
     revision: int
     include_workspace_members: bool
     hide_recipients: bool
-    hidden_by_departure: bool | None
     language: str
     times: list[str]
     morning_update: str | None
@@ -308,7 +307,6 @@ def reminder_overview(
         revision=schedule.revision,
         include_workspace_members=schedule.include_workspace_members,
         hide_recipients=schedule.hide_recipients and schedule.pk is not None,
-        hidden_by_departure=schedule.hidden_by_departure if administrator else None,
         language=schedule.language,
         times=list(schedule.times),
         morning_update=_morning_update(schedule.region, now),

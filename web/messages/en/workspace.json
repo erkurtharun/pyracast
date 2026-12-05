@@ -180,7 +180,6 @@
         "allHiddenWarning": "All recipients are hidden: the email shows no recipient address.",
         "setUnderOtherAddresses": "Set under Other addresses",
         "addsNoRecipient": "{address} adds no recipient.",
-        "hiddenByDeparture": "All recipients were hidden again because a member left or an account was deleted. The other choices are kept.",
         "nobodyReceives": "Nobody receives this email yet.",
         "copyGroup": "Cc",
         "outsideMark": "Not a member address",

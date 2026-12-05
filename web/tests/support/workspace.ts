@@ -403,7 +403,6 @@ type ReminderStore = {
     language: Schemas["LanguageEnum"];
     include: boolean;
     hide: boolean;
-    departed: boolean;
     choices: Map<number, Role>;
     revision: number;
 };
@@ -422,7 +421,6 @@ export type ReminderOptions = {
     includeMembers?: boolean;
     viewer?: (method: string) => boolean;
     hidden?: boolean;
-    hiddenByDeparture?: boolean;
     typed?: Record<string, Role | (TypedChoice & { ties?: number[] })>;
     state?: Schemas["ReminderStateEnum"];
 };
@@ -720,7 +718,6 @@ function reminderAnswer(
         language: store.saved ? store.language : requested,
         include_workspace_members: store.include,
         hide_recipients: store.hide && store.saved,
-        hidden_by_departure: administrator ? store.departed : null,
         addresses: administrator
             ? {
                   recipients: store.rows.map((row) => row.address),
@@ -780,7 +777,6 @@ function storeOf(
             language: "en",
             include: false,
             hide: false,
-            departed: false,
             choices: new Map(),
             revision: 0,
         };
@@ -808,8 +804,7 @@ function storeOf(
         times: options.times ?? ["08:00"],
         language: "en",
         include: options.includeMembers ?? false,
-        hide: options.hidden ?? options.hiddenByDeparture ?? true,
-        departed: options.hiddenByDeparture ?? false,
+        hide: options.hidden ?? true,
         choices: new Map(
             persons.flatMap((person) =>
                 person.choice ? [[person.membership, person.choice]] : [],
@@ -1121,7 +1116,6 @@ function stored(
         language: payload.language,
         include: payload.include_workspace_members,
         hide: payload.hide_recipients ?? true,
-        departed: false,
         choices,
         revision: before.revision,
     };
@@ -1136,7 +1130,6 @@ const signature = (store: ReminderStore) =>
         store.language,
         store.include,
         store.hide,
-        store.departed,
         [...store.choices].sort(([a], [b]) => a - b),
     ]);
 
@@ -1281,10 +1274,12 @@ export async function reminderApi(page: Page, options: ReminderOptions = {}) {
         },
         failNext,
         depart: (membership: number) => {
-            const person = persons.find(
+            const index = persons.findIndex(
                 (found) => found.membership === membership,
-            )!;
-            person.active = false;
+            );
+            const person = persons[index];
+            if (!person) return;
+            persons.splice(index, 1);
             if (!store.saved) return;
             const keys = new Set(
                 [person.primary, ...verifiedOf(person)].map(identity),
@@ -1292,19 +1287,24 @@ export async function reminderApi(page: Page, options: ReminderOptions = {}) {
             for (const row of store.rows)
                 if (row.ties.includes(membership))
                     keys.add(identity(row.address));
-            const rows = store.rows.filter(
-                (row) =>
-                    !row.ties.includes(membership) &&
-                    !(!row.ties.length && keys.has(identity(row.address))),
-            );
-            if (!store.hide || rows.length !== store.rows.length)
-                store = {
-                    ...store,
-                    rows,
-                    hide: true,
-                    departed: store.departed || !store.hide,
-                    revision: store.revision + 1,
-                };
+            const held = new Set(persons.flatMap(verifiedOf).map(identity));
+            const remaining = read(persons);
+            const rows = store.rows.flatMap((row) => {
+                const key = identity(row.address);
+                if (keys.has(key) && !held.has(key)) return [];
+                if (!row.ties.includes(membership)) return [row];
+                const ties = row.ties.filter((id) => id !== membership);
+                if (ties.length) return [{ ...row, ties }];
+                return held.has(key)
+                    ? [{ ...row, ties: remaining.holders(row.address) }]
+                    : [];
+            });
+            store.choices.delete(membership);
+            if (
+                rows.length !== store.rows.length ||
+                rows.some((row, index) => row !== store.rows[index])
+            )
+                store = { ...store, rows, revision: store.revision + 1 };
         },
     };
 }

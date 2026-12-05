@@ -159,7 +159,7 @@ def schedule_snapshot(schedule: ReminderSchedule) -> tuple[Any, ...]:
             "SELECT *, xmin::text FROM notifications_reminderschedule WHERE id = %s",
             [schedule.pk],
         )
-        row = cursor.fetchone()
+        row: tuple[Any, ...] | None = cursor.fetchone()
     assert row is not None
     return row
 
@@ -228,7 +228,7 @@ def test_a_departure_keeps_the_saved_settings_and_all_other_recipients(
     logged = events(system)
     if hidden:
         assert_send(system, ([], [], [EXT, ADMIN, ALICE, BOB, CAROL]), 0)
-        expected = ([], [], [EXT, ADMIN, BOB, CAROL])
+        expected: recipient_rows.Headers = ([], [], [EXT, ADMIN, BOB, CAROL])
     else:
         assert_send(system, ([ADMIN], [EXT, ALICE, CAROL], [BOB]), 0)
         expected = ([ADMIN], [EXT, CAROL], [BOB])
@@ -276,7 +276,9 @@ def test_the_only_to_leaves_and_copy_choices_stay(departure: Departure, bob_copy
     with CaptureQueriesContext(connection) as captured:
         assert departure(system, alice)
 
-    expected = ([], [ADMIN, BOB, CAROL], []) if bob_copy else ([BOB], [ADMIN, CAROL], [])
+    expected: recipient_rows.Headers = (
+        ([], [ADMIN, BOB, CAROL], []) if bob_copy else ([BOB], [ADMIN, CAROL], [])
+    )
     assert_send(system, expected, 1, queued)
     assert_send(system, expected, 2)
     assert schedule_writes(captured) == []
@@ -330,7 +332,7 @@ def test_departure_distinguishes_another_verified_holder_from_the_leaving_addres
         assert delivery_rows.get().revoked is (not keep)
     else:
         assert not delivery_rows.exists()
-    expected = ([address] if keep else [], [EXT], [])
+    expected: recipient_rows.Headers = ([address] if keep else [], [EXT], [])
     assert_send(system, expected, 1, queued)
     assert_send(system, expected, 2)
 
@@ -440,7 +442,7 @@ def test_a_successor_keeps_the_hidden_row_only_if_verified_at_the_read(
         assert not ReminderRecipient.objects.filter(pk=row_id).exists()
     else:
         assert departure(system, alice)
-        expected = ([] if case == "members off" else [ADMIN], [], [first])
+        expected: recipient_rows.Headers = ([] if case == "members off" else [ADMIN], [], [first])
         assert_send(system, expected, 1, queued)
         assert_send(system, expected, 2)
         row = ReminderRecipient.objects.get(pk=row_id)
@@ -551,7 +553,7 @@ def test_erasure_keeps_a_workspace_member_hidden_when_an_outsiders_row_goes(case
 
     after = schedule_of(system)
     if hidden:
-        expected = ([], [], [ADMIN, ALICE, BOB_NEW])
+        expected: recipient_rows.Headers = ([], [], [ADMIN, ALICE, BOB_NEW])
     else:
         expected = ([ADMIN], [ALICE], [BOB_COPY if racing else BOB_NEW])
     assert_send(system, expected, 1, queued)
@@ -575,7 +577,7 @@ def test_a_schedule_with_nothing_of_the_departing_person_is_untouched(
     separate = other_schedule(system)
     schedules = (schedule_of(system), separate)
     snapshot = [schedule_snapshot(schedule) for schedule in schedules]
-    expected = ([], [], [EXT])
+    expected: recipient_rows.Headers = ([], [], [EXT])
     assert_send(system, expected, 0)
     queued = queued_on(system, 1)
 
@@ -608,10 +610,9 @@ def test_the_administrator_can_hide_then_show_the_same_recipients_after_a_depart
     visible = ([ADMIN], [EXT, CAROL], [BOB])
     assert_send(system, visible, 1, queued)
     assert_send(system, visible, 2)
-    options = {"recipients": [EXT]}
-    assert save(system, hide_recipients=True, **options)["hide_recipients"] is True
+    assert save(system, hide_recipients=True, recipients=[EXT])["hide_recipients"] is True
     assert_send(system, ([], [], [EXT, ADMIN, BOB, CAROL]), 3)
-    assert save(system, **options)["hide_recipients"] is False
+    assert save(system, recipients=[EXT])["hide_recipients"] is False
     assert_send(system, visible, 4)
 
 
