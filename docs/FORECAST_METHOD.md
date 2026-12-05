@@ -103,7 +103,7 @@ numerically equal to MWh for the hour. An unavailable checkpoint is `None`.
 | `blend_mw` | The levelled hard blend with the cap applied to each member. |
 | `pooled_mw` | The pooled levelled sub-steps clipped to zero and the export limit before the hourly mean. |
 | `uncapped_mw` | The hourly mean of the pooled levelled sub-steps before clipping. |
-| `corrected_mw` | The hourly mean after applying the analog P50 correction, or the pooled low-sun baseline plus the median residual when at least 100 residuals are available. |
+| `corrected_mw` | The hourly mean after the analog P50 correction or, on low-sun hours, `pooled_mw` plus the median residual when at least 100 residuals are available and `pooled_mw` otherwise, with `None` when no correction applies or the value is nonfinite. |
 | `floored_mw` | The corrected hourly mean with the zero floor applied per analog sub-step or per low-sun hour. |
 
 Subtract unity from blend for the levels adjustment. On analog and low-sun hours, subtract blend

@@ -33,13 +33,12 @@ from pyracast.incidents.detection_state import OutageReferenceSource
 from pyracast.incidents.models import OutageCandidate
 from pyracast.irradiance import local_day_bounds
 from pyracast.notifications.jobs import process_notification
-from pyracast.notifications.models import NotificationDelivery
+from pyracast.notifications.models import NotificationDelivery, ReminderSchedule
 from pyracast.openmeteo.series import Model
 from pyracast.plants.models import (
     CalibrationRun,
     ForecastSeries,
     MeasurementBasis,
-    MethodIssue,
     Plant,
     PlantMethodFacts,
 )
@@ -53,7 +52,7 @@ from tests.support.change_request_boundaries import (
 from tests.support.domain import NOW, System, make_system
 from tests.support.method_email import TODAY, TOMORROW, issue
 from tests.support.method_email import method_email as method_email
-from tests.support.notifications import LOCAL_MAIL, SLOT, attached_sheet
+from tests.support.notifications import LOCAL_MAIL, SLOT, attached_workbook
 from tests.support.provisional_measurements import DAY
 from tests.support.series_reads import (
     HOUR,
@@ -767,9 +766,7 @@ def _confidentiality_hits(
     )
 
 
-def _private_stages() -> dict[str, object] | None:
-    if "stages" not in {field.name for field in MethodIssue._meta.concrete_fields}:
-        return None
+def _private_stages() -> dict[str, object]:
     return {
         "daylight": [True] * 24,
         "unity_mw": [987654.321] * 24,
@@ -790,10 +787,27 @@ def test_customer_surfaces_never_name_a_weather_source(series_reads: SeriesReads
     request = production_request(RequestCase(system, read.plant, proposer))
     _store_provider_records(read)
     read.seed_readings()
-    read.issue(-1, issued_at=plan_day_start(read, -1) - 13 * HOUR)
-    read.issue(1, stages=_private_stages())
-    retrospective_plan_issue(read, -1, time(8))
-    retrospective_plan_issue(read, -2, time(8))
+    stages = _private_stages()
+    read.issue(-1, issued_at=plan_day_start(read, -1) - 13 * HOUR, stages=stages)
+    today = read.issue(0, stages=stages)
+    tomorrow = read.issue(1, stages=stages)
+    retrospective_plan_issue(read, -1, time(8), stages=stages)
+    retrospective_plan_issue(read, -2, time(8), stages=stages)
+    schedule = ReminderSchedule.objects.create(region=system.region, effective_from=NOW - HOUR)
+    delivery = NotificationDelivery.objects.create(
+        schedule=schedule,
+        region_revision=system.region.revision,
+        scheduled_for=NOW,
+        available_at=NOW,
+        preparation_deadline=NOW + timedelta(minutes=15),
+        prepared_at=NOW,
+        forecast_kind="saved_complete",
+        forecast_complete=True,
+        sent_at=NOW,
+        status="sent",
+        method_issue=tomorrow,
+        today_issue=today,
+    )
     mapping = official_mapping(read, MeasurementBasis.NET_EXPORT)
     for offset in (-1, -2):
         official_day(read, mapping, offset)
@@ -838,6 +852,13 @@ def test_customer_surfaces_never_name_a_weather_source(series_reads: SeriesReads
                         assert day["status"] == "matched"
                         assert day["plan_comparison"]["hours"]
                         assert data["plan_comparison"]["matched_hours"] > 0
+                    elif route.endswith("/reminders/"):
+                        [sent] = data["deliveries"]
+                        assert sent["id"] == delivery.pk
+                        assert sent["status"] == "sent"
+                    elif route.endswith("/sites/"):
+                        [site] = [row for row in data["results"] if row["id"] == system.region.pk]
+                        assert site["reminder"]["last_delivery"]["status"] == "sent"
                     content = response.content.decode()
                     keys = set(_keys(data))
                     strings = set(_json_strings(data))
@@ -870,21 +891,26 @@ def test_calculation_stages_and_issue_links_are_private_in_forecast_mail(
     delivery.language = language
     delivery.save(update_fields=("language",))
     today = issue(facts, TODAY, SLOT - timedelta(days=1), 40, stages=_private_stages())
-    tomorrow = issue(facts, TOMORROW, SLOT - timedelta(hours=1), 50)
+    tomorrow = issue(facts, TOMORROW, SLOT - timedelta(hours=1), 50, stages=_private_stages())
 
     assert process_notification(delivery.pk, SLOT)
     delivery.refresh_from_db()
     assert delivery.status == "sent"
     assert delivery.method_issue_id == tomorrow.pk
-    if _private_stages() is not None:
-        assert delivery.today_issue_id == today.pk
+    assert delivery.today_issue_id == today.pk
     (message,) = mail.outbox
     assert isinstance(message, EmailMultiAlternatives)
     ((html, mimetype),) = message.alternatives
     assert mimetype == "text/html"
     assert isinstance(html, str)
     surfaces = [str(message.subject), str(message.body), html]
-    surfaces.extend(str(cell) for row in attached_sheet(message).values for cell in row)
+    workbook = attached_workbook(message)
+    try:
+        for sheet in workbook.worksheets:
+            surfaces.append(sheet.title)
+            surfaces.extend(str(cell) for row in sheet.values for cell in row)
+    finally:
+        workbook.close()
     assert all(
         marker not in value
         for marker in ("987654.321", "today_issue", "stages")

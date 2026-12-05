@@ -116,7 +116,7 @@ def _low_sun(
         & (world.day_index <= world.day_index[target].max(initial=-1))
     ):
         missing = np.full(np.count_nonzero(target), np.nan)
-        return missing, missing
+        return missing, missing.copy()
 
     low_sun = world.daylight & ~usable & np.isfinite(baseline)
     residual = (meter - baseline)[low_sun & np.isfinite(meter)]

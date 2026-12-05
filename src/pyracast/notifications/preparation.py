@@ -77,7 +77,6 @@ def _freeze(
     prepared_at: datetime,
 ) -> None:
     delivery.snapshot, delivery.method_issue = None, prepared.issue
-    delivery.today_issue = prepared.today_issue
     context = prepared.context
     tomorrow = cast(list[dict[str, object]], context["days"])[1]
     normal = cast(dict[str, object] | None, tomorrow["normal"])
@@ -87,6 +86,7 @@ def _freeze(
         prepared_at=prepared_at,
         stale=prepared.kind == PreparedMessageKind.SAVED_COMPLETE,
     )
+    delivery.today_issue = prepared.today_issue if message.attachments else None
     payload: dict[str, object] = dict(message_payload(message))
     payload["report_context"] = context
     delivery.prepared_message = payload

@@ -15,7 +15,7 @@ from django.contrib.auth.models import User
 from django.core.mail import EmailMessage
 from django.db import connection, transaction
 from django.test import Client, override_settings
-from openpyxl import load_workbook
+from openpyxl import Workbook, load_workbook
 from openpyxl.worksheet.worksheet import Worksheet
 
 from pyracast.accounts.models import Membership
@@ -118,14 +118,18 @@ def freeze(delivery: NotificationDelivery, stored: list[str]) -> None:
     )
 
 
-def attached_sheet(message: EmailMessage) -> Worksheet:
+def attached_workbook(message: EmailMessage) -> Workbook:
     assert len(message.attachments) == 1
     filename, content, mimetype = message.attachments[0]
     assert isinstance(filename, str)
     assert filename.endswith(".xlsx")
     assert mimetype == "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
     assert isinstance(content, bytes)
-    sheet = load_workbook(BytesIO(content), data_only=True).active
+    return load_workbook(BytesIO(content), data_only=True)
+
+
+def attached_sheet(message: EmailMessage) -> Worksheet:
+    sheet = attached_workbook(message).active
     assert isinstance(sheet, Worksheet)
     return sheet
 

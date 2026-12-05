@@ -247,3 +247,40 @@ def test_email_without_either_day_has_no_figures_or_workbook(
     assert "This email contains no figures." in message.body
     assert not message.attachments
     assert delivery.forecast_kind == "unavailable"
+
+
+def test_email_without_figures_does_not_link_the_same_day_issue(
+    method_email: tuple[System, Plant, NotificationDelivery, PlantMethodFacts],
+) -> None:
+    _, _, delivery, facts = method_email
+    today = issue(facts, TODAY, SLOT - timedelta(days=1), 0, polar_night=True)
+
+    assert process_notification(delivery.pk, SLOT)
+    delivery.refresh_from_db()
+    assert delivery.status == "sent"
+    assert delivery.method_issue_id is None
+    assert delivery.forecast_kind == "unavailable"
+    assert delivery.prepared_message is not None
+    assert delivery.prepared_message["report_context"]["days"][0]["issue_id"] == today.pk
+    (message,) = mail.outbox
+    assert "This email contains no figures." in message.body
+    assert not message.attachments
+    assert delivery.today_issue_id is None
+
+
+def test_email_with_day_ahead_figures_keeps_the_same_day_issue_link(
+    method_email: tuple[System, Plant, NotificationDelivery, PlantMethodFacts],
+) -> None:
+    _, _, delivery, facts = method_email
+    today = issue(facts, TODAY, SLOT - timedelta(days=1), 0, polar_night=True)
+    tomorrow = issue(facts, TOMORROW, MORNING, 75)
+
+    assert process_notification(delivery.pk, SLOT)
+    delivery.refresh_from_db()
+    assert delivery.status == "sent"
+    assert delivery.method_issue_id == tomorrow.pk
+    assert delivery.today_issue_id == today.pk
+    assert delivery.forecast_kind == "current"
+    (message,) = mail.outbox
+    assert "No forecast data for this day." in message.body
+    assert attached_sheet(message)["C11"].value == 150

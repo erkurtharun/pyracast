@@ -52,6 +52,7 @@ def test_the_upgrade_preserves_existing_issued_and_failed_rows_as_live(
         assert "origin" in after
         assert after.pop("origin") == "live"
         assert after.pop("reference_at") == original["slot_at"]
+        assert after.pop("stages") is None
         assert after == original
     assert {"methodissue_origin_chk", "methodissue_retrospective_chk"} <= checks(
         "plants_methodissue"

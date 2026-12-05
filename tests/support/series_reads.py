@@ -317,6 +317,7 @@ class SeriesReads:
         power_mw: float = 120,
         damage: bool = False,
         edit_hourly_result: Callable[[dict[str, Any]], None] | None = None,
+        stages: dict[str, object] | None = None,
     ) -> MethodIssue:
         day = local_day(offset)
         configuration = self.plant.current_configuration
@@ -352,6 +353,7 @@ class SeriesReads:
             payloads=payloads,
             outage_scenarios=scenarios,
             steps=steps,
+            stages=stages,
             inputs={"test_internal": "private"},
             diagnostics={"members": MEMBERS, "test_internal": "private"},
         )
@@ -450,9 +452,15 @@ def series_reads_fixture(monkeypatch: pytest.MonkeyPatch) -> SeriesReads:
 
 
 def retrospective_plan_issue(
-    read: SeriesReads, offset: int, clock: time, *, power_mw: float = 120, assumed: bool = True
+    read: SeriesReads,
+    offset: int,
+    clock: time,
+    *,
+    power_mw: float = 120,
+    assumed: bool = True,
+    stages: dict[str, object] | None = None,
 ) -> MethodIssue:
-    issue = read.retrospective(offset, clock, power_mw=power_mw)
+    issue = read.retrospective(offset, clock, power_mw=power_mw, stages=stages)
     site = (float(read.system.region.latitude), float(read.system.region.longitude))
     point = (coordinate_decimal(site[0]), coordinate_decimal(site[1]))
     runs = {}

@@ -1,8 +1,7 @@
 import json
-from datetime import date, datetime
+from datetime import datetime
 from pathlib import Path
-from typing import Any, cast
-from unittest.mock import Mock
+from typing import Any
 
 import pytest
 from django.core import mail
@@ -11,13 +10,6 @@ from django.core.serializers.json import DjangoJSONEncoder
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
 
-from pyracast.forecast_method.contract import (
-    DayDiagnostics,
-    DayForecast,
-    DayStatus,
-    HourForecast,
-    Member,
-)
 from pyracast.hosted_weather.models import HostedRun
 from pyracast.method_forecasts.runtime import deliver_method_issue
 from pyracast.notifications.jobs import process_notification
@@ -31,28 +23,6 @@ from tests.support.notifications import attached_sheet
 pytestmark = pytest.mark.django_db(transaction=True)
 
 GOLDEN = Path(__file__).parent / "fixtures" / "method_issues" / "morning_issue_and_email.json"
-
-
-def _day(
-    day: date,
-    status: DayStatus,
-    members: tuple[Member, ...],
-    hours: tuple[HourForecast, ...],
-    diagnostics: DayDiagnostics,
-) -> DayForecast:
-    return cast(
-        DayForecast,
-        Mock(
-            spec=DayForecast,
-            day=day,
-            status=status,
-            members_used=members,
-            hours=hours,
-            diagnostics=diagnostics,
-            stages=None,
-            stages_error=None,
-        ),
-    )
 
 
 def issue_figures(row: MethodIssue, weather_ranks: dict[int, int]) -> dict[str, Any]:
@@ -111,7 +81,7 @@ def sent_message(when: datetime, region_id: int) -> dict[str, Any]:
 
 def test_morning_issues_and_both_emails_match_the_record(morning: Morning) -> None:
     morning.hold_previous()
-    fake_version(morning.monkeypatch, make_day=_day)
+    fake_version(morning.monkeypatch)
     morning.cycle(REFERENCE + TICK, deliver=False)
     job_id = morning.job().pk
     with CaptureQueriesContext(connection) as queries:
@@ -119,6 +89,7 @@ def test_morning_issues_and_both_emails_match_the_record(morning: Morning) -> No
     rows = list(morning.rows())
     assert len(rows) == 3
     assert all(row.status == "issued" for row in rows)
+    assert all(row.stages is not None for row in rows)
     weather_ranks = {
         pk: rank
         for rank, pk in enumerate(HostedRun.objects.order_by("pk").values_list("pk", flat=True), 1)

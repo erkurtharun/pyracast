@@ -9,6 +9,7 @@ import pytest
 
 from pyracast.forecast_method import open_blend
 from pyracast.forecast_method.contract import (
+    SUB_STEPS,
     ChainMatrices,
     DayForecast,
     FloatArray,
@@ -27,6 +28,7 @@ from tests.support.open_blend import (
     case_inputs,
     fixed_weather_inputs,
     read_parity,
+    synthetic_day_inputs,
 )
 
 
@@ -144,6 +146,36 @@ def test_unity_reference_matches_a_blend_with_unity_levels(
         stages = issue_day(world, chains, day).stages
         assert stages is not None
         assert stages.unity_mw == stages.blend_mw
+
+
+def test_hourly_stages_distinguish_levels_pooling_and_clipping(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    meter = np.full((20, 24), 8.0)
+    inputs = synthetic_day_inputs(len(meter), meter)
+    hours = len(open_blend.world_hours(inputs))
+    world = build_world(inputs, np.ones(hours, dtype=bool), np.full(hours, 30.0))
+    world = replace(world, cap_mw=np.full(hours, 10.0))
+    first_power = np.tile([16.0, 32.0], (hours, SUB_STEPS // 2))
+    second_power = np.full_like(first_power, 6.0)
+    clear = np.full_like(first_power, 32.0)
+    chains = {
+        Member.ICON_GLOBAL: ChainMatrices(first_power, clear),
+        Member.IFS025: ChainMatrices(second_power, clear),
+    }
+
+    def levels(world: World, power: FloatArray, meter: FloatArray) -> FloatArray:
+        return np.full(len(world.days), 0.75 if power is first_power else 0.5)
+
+    monkeypatch.setattr(open_blend, "fit_levels", levels)
+    result = issue_day(world, chains, inputs.target_days[0])
+    assert result.status == "issued"
+    stages = result.stages
+    assert stages is not None
+    assert stages.unity_mw[0] == 8.0
+    assert stages.blend_mw[0] == 6.5
+    assert stages.pooled_mw[0] == 8.75
+    assert stages.uncapped_mw[0] == 10.5
 
 
 @pytest.mark.parametrize(("day", "hours"), [(date(2026, 3, 29), 23), (date(2026, 10, 25), 25)])
