@@ -1,3 +1,4 @@
+from dataclasses import replace
 from datetime import UTC, date, datetime
 from importlib import import_module
 from typing import Any
@@ -9,14 +10,18 @@ from django.test import Client
 from django.utils import timezone
 
 from pyracast.accounts.models import Membership, WorkspaceRole
-from pyracast.plants.capacity import Values
+from pyracast.errors import DomainError, ErrorCode
+from pyracast.method_forecasts.capacity_save import save_capacity
+from pyracast.plants.capacity import Correct, Values, capacity_rows
 from pyracast.plants.models import Plant, PlantSubmission
 from pyracast.plants.operations import create_plant
 from pyracast.plants.parameters import PlantParameters
 from pyracast.plants.serializers import PlantParametersInput
 from pyracast.regions.models import AuditEvent, Region
+from tests.support.admin_setup import plant_without_declaration
 from tests.support.concurrency import behind_open_transaction
 from tests.support.domain import System, make_system
+from tests.support.method_issues import capacity_of
 from tests.support.ob4 import SiteFree, approve_without_site, site_free_approval
 from tests.support.ob4 import site_free as site_free
 
@@ -333,3 +338,24 @@ def test_approval_refuses_a_change_to_the_production_start_or_eic(
     assert response.status_code == 400, response.content
     site_free.plant.refresh_from_db()
     assert site_free.plant.current_configuration_id is None
+
+
+def test_a_capacity_save_of_a_plant_without_a_declaration_is_refused(
+    workspace: tuple[System, Client, str],
+) -> None:
+    system, _, _ = workspace
+    plant = plant_without_declaration(system, system.region, "Damaged plant")
+    (row,) = capacity_rows(capacity_of(plant))
+
+    with pytest.raises(DomainError) as refused:
+        save_capacity(
+            system.member,
+            system.tenant.pk,
+            system.region.pk,
+            plant.pk,
+            1,
+            Correct(replace(row, export_limit_mw=41)),
+        )
+
+    assert refused.value.code == ErrorCode.CONFIGURATION_UNAVAILABLE
+    assert [row.export_limit_mw for row in capacity_rows(capacity_of(plant))] == [40]

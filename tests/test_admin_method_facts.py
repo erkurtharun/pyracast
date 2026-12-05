@@ -7,7 +7,7 @@ from django.core.management import CommandError, call_command
 from django.test import Client
 from django.utils import timezone
 
-from pyracast.errors import ErrorCode, ForbiddenError
+from pyracast.errors import DomainError, ErrorCode, ForbiddenError
 from pyracast.hosted_weather.models import HostedRun
 from pyracast.plants.approval import approve_region
 from pyracast.plants.capacity import Values
@@ -15,7 +15,7 @@ from pyracast.plants.models import Plant, PlantMethodFacts
 from pyracast.plants.operations import create_plant, revise_plant
 from pyracast.plants.parameters import PlantParameters
 from pyracast.regions.operations import approve_location_change, request_location_change
-from tests.support.admin_setup import form_fields
+from tests.support.admin_setup import form_fields, plant_without_declaration
 from tests.support.api import verified_admin
 from tests.support.concurrency import behind_open_transaction
 from tests.support.domain import System, make_system
@@ -392,3 +392,27 @@ def test_the_forecast_history_input_shows_the_plant_local_date_bounds(
     date_input = page.context["facts_form"]["history_from"].as_widget()
     assert f'min="{START.isoformat()}"' in date_input
     assert 'max="2026-12-11"' in date_input
+
+
+def test_forecast_details_are_refused_for_a_location_without_a_plant() -> None:
+    system = make_system(approved=True)
+    client, _ = verified_admin()
+
+    refused = client.post(
+        f"/admin/plants/{system.region.pk}/",
+        save_values(**{"facts-expected_revision": "0", "facts-region_revision": "1"}),
+    )
+
+    assert refused.status_code == 400, refused.content
+    assert not PlantMethodFacts.objects.exists()
+
+
+def test_a_plant_without_a_declaration_has_no_proposed_forecast_details() -> None:
+    system = make_system()
+    plant = plant_without_declaration(system, system.region, "Damaged plant")
+    operator = import_module("pyracast.method_forecasts.operator")
+
+    with pytest.raises(DomainError) as refused:
+        operator.proposed_facts(plant, NOW.date())
+
+    assert refused.value.code == ErrorCode.CONFIGURATION_UNAVAILABLE

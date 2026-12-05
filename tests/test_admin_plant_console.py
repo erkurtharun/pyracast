@@ -10,6 +10,7 @@ import pytest
 from django.apps import apps
 from django.contrib.auth.models import User
 from django.db.models import QuerySet
+from django.http import Http404
 from django.test import Client
 from django.utils import timezone
 
@@ -979,5 +980,26 @@ def test_a_details_page_opened_before_an_approval_cannot_save_onto_the_console_p
     refused = client.post(f"/admin/plants/{system.region.pk}/details/", opened)
 
     assert refused.status_code == 404
+    configuration = PlantConfiguration.objects.get(plant=plant)
+    assert (configuration.revision, configuration.inverter_capacity_mw) == (1, None)
+
+
+def test_a_details_save_that_finds_the_plant_approved_under_its_lock_answers_not_found() -> None:
+    system = make_system()
+    plant = create_plant(
+        system.member,
+        system.tenant.pk,
+        system.region.pk,
+        PlantParameters(production_start=plant_today(), mounting_type="fixed", name="Plant"),
+        Values(100, 130),
+    )
+    client, operator = verified_admin()
+    form = PlantDetailsForm(details(client, system.region, inverter_capacity_mw="140"))
+    validate_binding(system.admin, system.binding.pk, FakeAdapter(), NOW)
+    approve_region(system.admin, system.region.pk, system.binding.pk, NOW)
+
+    with pytest.raises(Http404):
+        save_plant_details(operator, system.region.pk, form)
+
     configuration = PlantConfiguration.objects.get(plant=plant)
     assert (configuration.revision, configuration.inverter_capacity_mw) == (1, None)
