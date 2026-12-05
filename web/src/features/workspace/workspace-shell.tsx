@@ -65,10 +65,8 @@ export function useOptionalWorkspace() {
     return useWorkspaceContext().tenant;
 }
 
-export function useMemberWorkspace() {
-    const { member, user } = useWorkspaceContext();
-    if (!member) throw new Error("A member screen needs a membership.");
-    return { tenant: member, user };
+export function useWorkspaceMembership() {
+    return useWorkspaceContext().member;
 }
 
 export function useNavigating() {

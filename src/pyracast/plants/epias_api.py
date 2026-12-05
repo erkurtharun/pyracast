@@ -1,11 +1,11 @@
-from typing import Any, cast
+from typing import Any
 
-from django.contrib.auth.models import User
 from drf_spectacular.utils import extend_schema
 from rest_framework import serializers
 from rest_framework.request import Request
 from rest_framework.response import Response
 
+from pyracast.accounts.authorization import access_of
 from pyracast.metering import operations
 from pyracast.metering.models import EpiasConnection, EpiasHealth, EpiasJobError, EpiasState
 from pyracast.plants.api import ScopedView
@@ -35,5 +35,5 @@ class EpiasConnectionView(ScopedView[EpiasConnection]):
 
     @extend_schema(responses=EpiasConnectionOutput)
     def get(self, request: Request, **_kwargs: Any) -> Response:
-        result = operations.get_epias_status(self.plant().pk, actor=cast(User, request.user))
+        result = operations.get_epias_status(self.plant().pk, access=access_of(request._request))
         return Response(EpiasConnectionOutput(result).data)

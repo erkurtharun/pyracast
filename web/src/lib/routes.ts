@@ -1,13 +1,13 @@
 import { isLanguage, type Language } from "@/i18n/language";
 
-const plantSections = [
+export const plantSections = [
     "forecast",
     "production",
     "outages",
     "settings",
 ] as const;
 export type PlantSection = (typeof plantSections)[number];
-const plantViews = {
+export const plantViews = {
     production: ["actuals", "comparison"],
     settings: ["configuration", "location", "reminders"],
 } as const;
@@ -89,6 +89,15 @@ export function screenOf(pathname: string): Screen {
     return section === "members" || section === "inbox" || section === "trash"
         ? section
         : "other";
+}
+
+export function isWorkspaceScreen(tenant: number, pathname: string) {
+    const prefix = workspace(tenant);
+    if (!pathname.startsWith(prefix)) return false;
+    const relative = pathname.slice(prefix.length);
+    if (["", "members/", "inbox/", "trash/"].includes(relative)) return true;
+    const plant = relative.match(/^plants\/[1-9]\d*\/([a-z]+)\/$/);
+    return isPlantSection(plant?.[1]);
 }
 
 export function routeId(value: string | undefined) {

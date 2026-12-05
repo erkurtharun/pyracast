@@ -4,14 +4,13 @@ import dynamic from "next/dynamic";
 import { useState } from "react";
 import type { PlantScope } from "@/lib/api";
 import { sectionUnavailable } from "@/lib/on-demand";
-import type { PlantAddress, PlantView } from "@/lib/routes";
+import { plantViews, type PlantAddress, type PlantView } from "@/lib/routes";
 import {
     ProductionHistory,
     type ShownDay,
 } from "@/features/production/production-history";
 import { ViewNav } from "@/ui/action";
 import { Notice } from "@/ui/ui";
-import { useWorkspaceCapabilities } from "@/ui/workspace-access";
 
 const ForecastPerformance = dynamic(() =>
     import("@/features/forecast/forecast-performance").then(
@@ -48,7 +47,6 @@ export function ProductionSection({
     onSaved: () => Promise<unknown>;
 }) {
     const t = useTranslations("PlantWorkspace");
-    const { production } = useWorkspaceCapabilities();
     const day = address.date;
     const [history, setHistory] = useState<ShownDay | null>(null);
     const [shown, setShown] = useState({ configurationId, view, day });
@@ -67,14 +65,12 @@ export function ProductionSection({
     }
     return (
         <>
-            {production.length > 1 && (
-                <ViewNav
-                    label={t("productionViews")}
-                    views={production.map((name) => [name, t(name)])}
-                    current={view}
-                    onSelect={(next) => show({ view: next })}
-                />
-            )}
+            <ViewNav
+                label={t("productionViews")}
+                views={plantViews.production.map((name) => [name, t(name)])}
+                current={view}
+                onSelect={(next) => show({ view: next })}
+            />
             {discarded !== null && discarded === history?.date && (
                 <Notice>{t("configurationChanged")}</Notice>
             )}

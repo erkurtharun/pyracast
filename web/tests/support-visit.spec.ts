@@ -6,6 +6,7 @@ import trCore from "../messages/tr/core.json";
 import trForecast from "../messages/tr/forecast.json";
 import trShell from "../messages/tr/shell.json";
 import trWorkspace from "../messages/tr/workspace.json";
+import workspaceAnswers from "../../tests/support/workspace_answers.json";
 import { cadence } from "../src/lib/api/query";
 import { hourlyComparison, publishedForecast } from "./support/forecast-series";
 import { accessibilityViolations } from "./support/accessibility";
@@ -18,7 +19,7 @@ import {
     tagObserver,
     trackReads,
 } from "./support/session";
-import type { Route } from "@playwright/test";
+import type { Locator, Route } from "@playwright/test";
 import { expect, test, type Page } from "./support/test";
 import {
     accountWith,
@@ -63,7 +64,11 @@ async function visitPage(
             },
         }),
     );
-    const requests: { path: string; headers: Record<string, string> }[] = [];
+    const requests: {
+        path: string;
+        method: string;
+        headers: Record<string, string>;
+    }[] = [];
     page.on("request", (request) => {
         const path = new URL(request.url()).pathname;
         if (
@@ -71,7 +76,11 @@ async function visitPage(
             path === "/api/tenants/" ||
             path === "/api/session/support/end/"
         ) {
-            requests.push({ path, headers: request.headers() });
+            requests.push({
+                path,
+                method: request.method(),
+                headers: request.headers(),
+            });
         }
     });
     await page.route("**/api/tenants/7/sites/", (route) =>
@@ -144,6 +153,19 @@ for (const [language, landmark, leave, stripText] of [
             await expect(leaveButton).toBeFocused();
             await expect(leaveButton).toHaveCSS("outline-style", "solid");
             await expect(leaveButton).toHaveCSS("border-top-width", "0px");
+            const { Dashboard, InstallApp } =
+                language === "tr" ? trCore : enCore;
+            const navigation = page.getByRole("navigation", {
+                name: Dashboard.navigation,
+            });
+            await expect(navigation.getByRole("button")).toHaveText([
+                Dashboard.overview,
+                Dashboard.members,
+                Dashboard.inbox,
+            ]);
+            await expect(
+                navigation.getByRole("button").first(),
+            ).toHaveAttribute("aria-current", "page");
             await withFont(page, "Verdana", async () => {
                 const bounds = await leaveButton.boundingBox();
                 expect(bounds?.width).toBeGreaterThanOrEqual(44);
@@ -157,12 +179,21 @@ for (const [language, landmark, leave, stripText] of [
                 expect(screen.line).toBeLessThanOrEqual(
                     (bounds?.height ?? 0) + 12,
                 );
+                const targets = await navigation.getByRole("button").all();
+                const boxes = await Promise.all(
+                    targets.map((target) => target.boundingBox()),
+                );
+                for (const box of boxes) {
+                    expect(box?.width).toBeGreaterThanOrEqual(44);
+                    expect(box?.height).toBeGreaterThanOrEqual(44);
+                    expect(box?.y).toBe(boxes[0]?.y);
+                }
             });
             expect(await accessibilityViolations(page)).toEqual([]);
             await banner.evaluate(() => {
                 const largerText = new CSSStyleSheet();
                 largerText.replaceSync(
-                    ".support-strip { font-size: 200%; } .support-strip > button { font-size: inherit; }",
+                    "html { font-size: 200%; } .support-strip > button, nav button { font-size: inherit; }",
                 );
                 document.adoptedStyleSheets = [
                     ...document.adoptedStyleSheets,
@@ -175,6 +206,11 @@ for (const [language, landmark, leave, stripText] of [
                     (element) => element.scrollWidth <= element.clientWidth,
                 ),
             ).toBe(true);
+            expect(
+                await navigation.evaluate(
+                    () => document.documentElement.scrollWidth,
+                ),
+            ).toBe(width);
             expect(session.requests).not.toContainEqual(
                 expect.objectContaining({ path: "/api/tenants/" }),
             );
@@ -186,15 +222,10 @@ for (const [language, landmark, leave, stripText] of [
                 expect(request.headers["x-session-tag"]).toBe(session.headers);
             }
             await expect(page.locator(".tenant-select")).toHaveCount(0);
-            const { Dashboard, InstallApp } =
-                language === "tr" ? trCore : enCore;
             for (const label of [
-                Dashboard.members,
-                Dashboard.inbox,
                 Dashboard.accountSettings,
                 InstallApp.install,
                 Dashboard.addPlant,
-                Dashboard.recycleBin,
                 Dashboard.administration,
             ]) {
                 await expect(
@@ -204,41 +235,450 @@ for (const [language, landmark, leave, stripText] of [
                     page.getByRole("link", { name: label, exact: true }),
                 ).toHaveCount(0);
             }
+            await expect(
+                page.getByText(Dashboard.recycleBin, { exact: true }),
+            ).toBeVisible();
         });
     }
 }
 
-test("closed workspace and plant addresses open a screen allowed during the visit", async ({
+const longAddress =
+    "support-parity-forecast-operations-overnight-distribution@example.test";
+const viewerAddress = "support-parity-viewer@example.test";
+const defaultAddress = "support-parity-default@example.test";
+const outageTitle = "West inverter isolation at breaker 781";
+const locationNote = "Keep the coordinates on the approved connection record";
+const secondSite = `${workspace}plants/12/`;
+
+async function serveWorkspaceScreens(page: Page) {
+    const snapshot = workspaceAnswers.admin;
+    const [first, second] = snapshot.sites.results;
+    if (!first || !second) throw new Error("The workspace needs two plants.");
+    const email = {
+        ...snapshot.email,
+        addresses: {
+            ...snapshot.email.addresses,
+            members: [
+                ...snapshot.email.addresses.members,
+                {
+                    address: defaultAddress,
+                    kind: "member",
+                    memberships: [19],
+                    placement: "cc",
+                    role: null,
+                },
+            ],
+            workspace_recipients: [
+                ...snapshot.email.addresses.workspace_recipients,
+                defaultAddress,
+            ],
+        },
+        recipient_count: snapshot.email.recipient_count + 1,
+    };
+    await page.route("**/api/tenants/7/**", async (route) => {
+        const url = new URL(route.request().url());
+        const rows = url.pathname.split("/").filter(Boolean);
+        const last = rows.at(-1);
+        const json =
+            last === "sites"
+                ? paged([
+                      {
+                          ...region,
+                          name: plantName,
+                          plant: { ...plant, name: plantName },
+                          reminder: first.reminder,
+                      },
+                      {
+                          ...region,
+                          id: 12,
+                          name: "Second plant",
+                          plant: {
+                              ...plant,
+                              id: 22,
+                              region_id: 12,
+                              name: "Second plant",
+                          },
+                          reminder: second.reminder,
+                      },
+                  ])
+                : last === "reminders" && rows[4] === "12"
+                  ? snapshot.hidden_email
+                  : last === "reminders"
+                    ? email
+                    : last === "members"
+                      ? snapshot.members
+                      : last === "invitations"
+                        ? snapshot.invitations
+                        : last === "regions" && rows.at(-2) === "trash"
+                          ? snapshot.trash
+                          : last === "production"
+                            ? snapshot.production
+                            : last === "production-source"
+                              ? snapshot.source
+                              : last === "outages"
+                                ? {
+                                      ...snapshot.outages,
+                                      proposal_unavailable_reason:
+                                          "pending_request_limit",
+                                  }
+                                : last === "outage-candidates"
+                                  ? snapshot.candidates
+                                  : last === "location-change-requests"
+                                    ? snapshot.location
+                                    : last === "change-requests"
+                                      ? url.searchParams.get("scope") ===
+                                        "history"
+                                          ? snapshot.history
+                                          : snapshot.pending
+                                      : rows.at(-2) === "change-requests"
+                                        ? {
+                                              ...(last ===
+                                              String(snapshot.decided.id)
+                                                  ? snapshot.decided
+                                                  : snapshot.proposal),
+                                              unread: true,
+                                          }
+                                        : undefined;
+        if (json === undefined || route.request().method() !== "GET")
+            await route.fallback();
+        else await route.fulfill({ json });
+    });
+}
+
+test("an invitation read can fail while the member list remains visible in a visit", async ({
+    page,
+}) => {
+    await visitPage(page);
+    await serveWorkspaceScreens(page);
+    await page.route("**/api/tenants/7/invitations/", (route) =>
+        route.fulfill({
+            status: 503,
+            json: errorBody("busy", "Invitations are temporarily unavailable."),
+        }),
+    );
+    await page.goto(`${workspace}members/`);
+    await expect(page).toHaveURL(`${workspace}members/`);
+    await expect(page.getByText(viewerAddress, { exact: true })).toBeVisible();
+    await expect(
+        page.getByText("Invitations are temporarily unavailable.", {
+            exact: true,
+        }),
+    ).toBeVisible();
+});
+
+async function expectAccessibleScreen(page: Page, screen: string) {
+    const violations = await accessibilityViolations(page);
+    expect
+        .soft(
+            violations.map(({ id, nodes }) => ({
+                id,
+                targets: nodes.map(({ target }) => target),
+            })),
+            screen,
+        )
+        .toEqual([]);
+}
+
+async function checkboxAppearance(checkbox: Locator) {
+    return checkbox.evaluate((element) => {
+        const card = element.closest("section.panel");
+        if (!card) throw new Error("Expected the forecast email card.");
+        const style = getComputedStyle(element);
+        const luminance = (color: string) => {
+            const [red = 0, green = 0, blue = 0] = color
+                .match(/\d+(?:\.\d+)?/g)!
+                .map((value) => {
+                    const channel = Number(value) / 255;
+                    return channel <= 0.04045
+                        ? channel / 12.92
+                        : ((channel + 0.055) / 1.055) ** 2.4;
+                });
+            return 0.2126 * red + 0.7152 * green + 0.0722 * blue;
+        };
+        const border = luminance(style.borderTopColor);
+        const background = luminance(getComputedStyle(card).backgroundColor);
+        return {
+            contrast: parseFloat(style.borderTopWidth)
+                ? (Math.max(border, background) + 0.05) /
+                  (Math.min(border, background) + 0.05)
+                : 1,
+            fill: style.backgroundColor,
+            opacity: style.opacity,
+        };
+    });
+}
+
+for (const language of ["en", "tr"] as const) {
+    test(`a visit opens workspace screens and shows their data without controls in ${language}`, ({
+        page,
+    }) => checkPopulatedVisit(page, language));
+}
+
+async function checkPopulatedVisit(page: Page, language: "en" | "tr") {
+    const session = await visitPage(page, language);
+    await serveWorkspaceScreens(page);
+    await page.setViewportSize({ width: 390, height: 844 });
+    const { Dashboard } = language === "en" ? enCore : trCore;
+    const {
+        ChangeRequests,
+        Outages,
+        OutageCandidates,
+        PlantWorkspace,
+        RecycleBin,
+        RegionSettings,
+        Reminders,
+        WorkspaceMembers,
+    } = language === "en" ? enWorkspace : trWorkspace;
+
+    await page.goto(`${site}outages/`);
+    await expect(page).toHaveURL(`${site}outages/`);
+    await expect(page.getByText(outageTitle, { exact: true })).toBeVisible();
+    await expect(
+        page.getByRole("heading", {
+            name: OutageCandidates.kinds.short_stop,
+        }),
+    ).toBeVisible();
+    for (const name of [Outages.reportOutage, OutageCandidates.review])
+        await expect(
+            page.getByRole("button", { name, exact: true }),
+        ).toHaveCount(0);
+    await expect(
+        page.getByText(Outages.proposalUnavailable, { exact: true }),
+    ).toHaveCount(0);
+    expect
+        .soft(
+            await page
+                .getByText(OutageCandidates.comparisonHelp, { exact: true })
+                .count(),
+            "Outage comparison help is hidden",
+        )
+        .toBe(0);
+    await expectAccessibleScreen(page, "Outages");
+
+    await page.goto(`${site}production/?date=2026-11-09`);
+    await expect(page).toHaveURL(/\/production\//);
+    await expect(
+        page.getByText(language === "tr" ? /7,25/ : /7\.25/).first(),
+    ).toBeVisible();
+
+    await page.goto(`${site}settings/?view=location`);
+    await expect(page.getByText(locationNote)).toBeVisible();
+    await expect(
+        page.getByText(RegionSettings.requestLocationChange, {
+            exact: true,
+        }),
+    ).toHaveCount(0);
+
+    await page
+        .getByRole("button", { name: PlantWorkspace.emailReminders })
+        .click();
+    const address = page
+        .locator(".reminder-recipients")
+        .getByText(longAddress, { exact: true });
+    await expect(address).toBeVisible();
+    expect(
+        await address.evaluate(
+            (element) => element.scrollWidth <= element.clientWidth,
+        ),
+    ).toBe(true);
+    for (const [email, label] of [
+        [defaultAddress, `${Reminders.defaultRole} · ${Reminders.roles.cc}`],
+        [viewerAddress, Reminders.roles.bcc],
+        [longAddress, Reminders.roles.cc],
+    ] as const) {
+        const recipients = page.locator(".reminder-recipients");
+        const row = recipients.getByRole("listitem").filter({ hasText: email });
+        await expect(row.getByText(email, { exact: true })).toBeVisible();
+        expect
+            .soft(
+                await row.getByText(label, { exact: true }).isVisible(),
+                `${email} shows ${label}`,
+            )
+            .toBe(true);
+    }
+    const hideRecipients = page.getByRole("checkbox", {
+        name: Reminders.hideRecipients,
+    });
+    await expect(hideRecipients).toBeDisabled();
+    await expect(hideRecipients).not.toBeChecked();
+    const unchecked = await checkboxAppearance(hideRecipients);
+    expect.soft(unchecked.contrast).toBeGreaterThanOrEqual(3);
+    expect.soft(unchecked.opacity).toBe("1");
+    await page
+        .locator("summary")
+        .filter({ hasText: Reminders.recentDeliveries })
+        .click();
+    const history = page.getByRole("region", {
+        name: Reminders.recentForecastEmailDeliveries,
+    });
+    const cell = history.getByRole("cell").filter({ hasText: longAddress });
+    await expect(cell.getByText(longAddress, { exact: true })).toBeVisible();
+    await expect(
+        cell.getByText(Reminders.roles.to, { exact: true }),
+    ).toBeVisible();
+    const cellWidths = await cell.evaluate((element) => ({
+        content: element.scrollWidth,
+        cell: element.clientWidth,
+    }));
+    expect.soft(cellWidths.content).toBeLessThanOrEqual(cellWidths.cell);
+    expect
+        .soft(cellWidths.cell)
+        .toBeLessThanOrEqual(
+            await history.evaluate((element) => element.clientWidth),
+        );
+    await expect(
+        page.getByRole("button", {
+            name: Reminders.saveReminders,
+            exact: true,
+        }),
+    ).toHaveCount(0);
+    await expectAccessibleScreen(page, "Forecast email with delivery history");
+    await page.goto(`${secondSite}settings/?view=reminders`);
+    await expect(hideRecipients).toBeDisabled();
+    await expect(hideRecipients).toBeChecked();
+    const checked = await checkboxAppearance(hideRecipients);
+    expect.soft(checked.contrast).toBeGreaterThanOrEqual(3);
+    expect.soft(checked.opacity).toBe("1");
+    expect.soft(checked.fill).not.toBe(unchecked.fill);
+    expect
+        .soft(
+            await page
+                .getByText(Reminders.hiddenToday, { exact: true })
+                .count(),
+            "Recipient editing guidance is hidden",
+        )
+        .toBe(0);
+    expect
+        .soft(
+            await page
+                .getByText(Reminders.allHiddenWarning, { exact: true })
+                .isVisible(),
+            "The hidden recipients notice is visible",
+        )
+        .toBe(true);
+    await expect(
+        page.getByText(Reminders.roles.cc, { exact: true }),
+    ).toHaveCount(0);
+
+    const navigation = page.getByRole("navigation", {
+        name: Dashboard.navigation,
+    });
+    await navigation.getByRole("button", { name: Dashboard.members }).click();
+    await expect(page).toHaveURL(`${workspace}members/`);
+    await expect(page.getByText(viewerAddress, { exact: true })).toBeVisible();
+    await expect(
+        page.getByText("invited-maintainer@example.test", { exact: true }),
+    ).toBeVisible();
+    for (const name of [
+        WorkspaceMembers.invite,
+        WorkspaceMembers.remove,
+        WorkspaceMembers.resend,
+    ])
+        await expect(page.getByRole("button", { name })).toHaveCount(0);
+    await expectAccessibleScreen(page, "Members");
+    await navigation.getByRole("button", { name: Dashboard.inbox }).click();
+    await expect(page).toHaveURL(`${workspace}inbox/`);
+    await expect(
+        page.getByRole("button", { name: ChangeRequests.pending }),
+    ).toBeVisible();
+    await expect(
+        page.getByRole("button", { name: ChangeRequests.history }),
+    ).toBeVisible();
+    await expect(
+        page.getByRole("button", {
+            name: ChangeRequests.details,
+            exact: true,
+        }),
+    ).toBeVisible();
+    await expectAccessibleScreen(page, "Inbox");
+    await page.goto(`${workspace}inbox/?request=1`);
+    await expect(
+        page.getByText("Verified meter reading", { exact: true }).first(),
+    ).toBeVisible();
+    await expectAccessibleScreen(page, "Request details");
+    for (const name of [
+        ChangeRequests.approve,
+        ChangeRequests.reject,
+        ChangeRequests.withdraw,
+        ChangeRequests.markSeen,
+        ChangeRequests.markAllRead,
+        ChangeRequests.mine,
+    ])
+        await expect(
+            page.getByRole("button", { name, exact: true }),
+        ).toHaveCount(0);
+    await page.goto(
+        `${workspace}inbox/?request=${workspaceAnswers.admin.decided.id}`,
+    );
+    await expect(
+        page
+            .getByRole("region", { name: ChangeRequests.linkedRequest })
+            .getByText(/Scheduled work/),
+    ).toBeVisible();
+
+    await page.goto(`${workspace}trash/`);
+    await expect(page.getByText("Retired site", { exact: true })).toBeVisible();
+    await expect(
+        page.getByRole("button", {
+            name: RecycleBin.restore.replace("{name}", "Retired site"),
+        }),
+    ).toHaveCount(0);
+    await expectAccessibleScreen(page, "Recycle bin");
+    expect(session.requests.length).toBeGreaterThan(0);
+    for (const request of session.requests) {
+        expect(request.method).toBe("GET");
+        expect(request.path).not.toMatch(
+            /\/api\/tenants\/$|\/days\/$|\/performance\/export\/$/,
+        );
+        expect(request.headers["x-support-visit"]).toBe(
+            String(support.visit_id),
+        );
+        expect(request.headers["x-session-tag"]).toBe(session.headers);
+    }
+    const storage = await page.evaluate(async () => ({
+        web: JSON.stringify({ ...localStorage, ...sessionStorage }),
+        cache: await caches.keys(),
+        databases: (await indexedDB.databases()).map(({ name }) => name),
+    }));
+    expect(storage.cache).toEqual([]);
+    expect(storage.databases).not.toContain("pyracast-saved");
+    for (const value of [
+        longAddress,
+        viewerAddress,
+        outageTitle,
+        locationNote,
+        '"pyracast.workspace":"7"',
+    ])
+        expect(storage.web).not.toContain(value);
+}
+
+test("disallowed addresses return a bound visit to Plants before loading a screen", async ({
     page,
 }) => {
     const session = await visitPage(page);
-    for (const [from, to] of [
-        [`${workspace}members/`, workspace],
-        [`${workspace}inbox/`, workspace],
-        [`${site}production/`, `${site}production/?view=comparison`],
-        [`${site}outages/`, `${site}forecast/`],
-        [`${site}settings/?view=reminders`, `${site}settings/`],
-    ] as const) {
-        await page.goto(from);
-        await expect(page).toHaveURL(to);
+    await serveWorkspaceScreens(page);
+    for (const path of [`${site}unknown/`, `${workspace}unknown/`]) {
+        await page.goto(path);
+        await expect(page).toHaveURL(workspace);
     }
-    await page.goto(`${site}settings/?view=location`);
-    await expect(
-        page.getByRole("region", { name: "Support visit" }),
-    ).toBeVisible();
-    await expect(
-        page.getByRole("button", { name: /report|request|save/i }),
-    ).toHaveCount(0);
-    await expect(page.getByRole("button", { name: /csv|excel/i })).toHaveCount(
-        0,
-    );
+    const dashboard = enCore.Dashboard;
+    const nav = page.getByRole("navigation", { name: dashboard.navigation });
+    for (const path of ["/app/account/", "/app/w/3/", `${workspace}unknown/`]) {
+        await nav.getByRole("button", { name: dashboard.members }).click();
+        await expect(page).toHaveURL(`${workspace}members/`);
+        await page.evaluate(
+            (address) => history.pushState(null, "", address),
+            path,
+        );
+        await expect(page).toHaveURL(workspace);
+        await page.goBack();
+        await expect(page).toHaveURL(`${workspace}members/`);
+    }
     expect(
-        session.requests.filter(({ path }) =>
-            /\/(days|change-requests|location-change-requests|reminders|production)\/$/.test(
-                path,
-            ),
+        session.requests.every(({ path }) =>
+            path.startsWith("/api/tenants/7/"),
         ),
-    ).toEqual([]);
+    ).toBe(true);
 });
 
 test("leave hides figures before the response and returns to the workspace console", async ({
@@ -965,10 +1405,8 @@ for (const language of ["en", "tr"] as const) {
         Support,
     } = translations;
     const forbidden = [
-        tabs.outages,
         tabs.downloadPlantCSV,
         tabs.saveConfiguration,
-        tabs.emailReminders,
         Forecast.download_csv,
         ForecastPerformance.download_excel,
         Outages.reportOutage,
@@ -985,15 +1423,13 @@ for (const language of ["en", "tr"] as const) {
         });
         await expect(sections.getByRole("button")).toHaveText([
             tabs.forecast,
-            tabs.comparison,
+            tabs.production,
+            tabs.outages,
             tabs.settings,
         ]);
         await expect(
             sections.getByRole("button", { name: active, exact: true }),
         ).toHaveAttribute("aria-current", "page");
-        await expect(
-            page.getByRole("navigation", { name: tabs.productionViews }),
-        ).toHaveCount(0);
         for (const label of forbidden) {
             await expect(
                 page.getByRole("button", { name: label, exact: true }),
@@ -1065,6 +1501,16 @@ for (const language of ["en", "tr"] as const) {
         await readOnlyTabs(page, tabs.forecast);
 
         await page
+            .getByRole("button", { name: tabs.production, exact: true })
+            .click();
+        const production = page.getByRole("navigation", {
+            name: tabs.productionViews,
+        });
+        await expect(production.getByRole("button")).toHaveText([
+            tabs.actuals,
+            tabs.comparison,
+        ]);
+        await production
             .getByRole("button", { name: tabs.comparison, exact: true })
             .click();
         await expect(
@@ -1074,9 +1520,9 @@ for (const language of ["en", "tr"] as const) {
             }),
         ).toBeVisible();
         await expect(page).toHaveTitle(
-            `${tabs.comparison} · ${plantName} | Pyracast`,
+            `${tabs.production} · ${plantName} | Pyracast`,
         );
-        await readOnlyTabs(page, tabs.comparison);
+        await readOnlyTabs(page, tabs.production);
 
         await page
             .getByRole("button", { name: tabs.settings, exact: true })
@@ -1087,6 +1533,7 @@ for (const language of ["en", "tr"] as const) {
         await expect(settings.getByRole("button")).toHaveText([
             tabs.technicalDetails,
             tabs.location,
+            tabs.emailReminders,
         ]);
         await expect(
             page.getByText(translations.PlantConfiguration.dcCapacityLabel, {
@@ -1098,6 +1545,7 @@ for (const language of ["en", "tr"] as const) {
         await expect(settings.getByRole("button")).toHaveText([
             tabs.technicalDetails,
             tabs.location,
+            tabs.emailReminders,
         ]);
         await readOnlyTabs(page, tabs.settings);
     });

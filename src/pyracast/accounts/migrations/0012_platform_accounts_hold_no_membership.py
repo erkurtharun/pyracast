@@ -28,9 +28,9 @@ def refuse_platform_memberships(apps: Apps, schema_editor: BaseDatabaseSchemaEdi
 
 
 class Migration(migrations.Migration):
-    dependencies: ClassVar = [("accounts", "0010_support_visits")]
+    dependencies: ClassVar = [("accounts", "0011_support_screens")]
     operations: ClassVar[list[Operation]] = [
-        *operations("accounts", "0011_platform_accounts_hold_no_membership"),
+        *operations("accounts", "0012_platform_accounts_hold_no_membership"),
         migrations.RunPython(refuse_platform_memberships, migrations.RunPython.noop),
         migrations.AlterField(
             model_name="supportvisit",

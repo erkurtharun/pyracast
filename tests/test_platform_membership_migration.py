@@ -10,8 +10,8 @@ from tests.support.migrations import migrate, reset_to_leaf, triggers
 
 pytestmark = pytest.mark.django_db(transaction=True, databases=["default", "auth_cache"])
 
-PREVIOUS = ("accounts", "0010_support_visits")
-RULE = ("accounts", "0011_platform_accounts_hold_no_membership")
+PREVIOUS = ("accounts", "0011_support_screens")
+RULE = ("accounts", "0012_platform_accounts_hold_no_membership")
 TRIGGERS = {"membership_platform_account_guard", "user_platform_flags_guard"}
 
 

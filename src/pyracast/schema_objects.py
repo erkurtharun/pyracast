@@ -673,7 +673,7 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
                 RETURN NEW;
             END;
             """,
-        ("accounts", "0011_platform_accounts_hold_no_membership"),
+        ("accounts", "0012_platform_accounts_hold_no_membership"),
     ),
     RowTrigger(
         "user_platform_flags_guard",
@@ -691,7 +691,7 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
                 RETURN NEW;
             END;
             """,
-        ("accounts", "0011_platform_accounts_hold_no_membership"),
+        ("accounts", "0012_platform_accounts_hold_no_membership"),
     ),
     CompositeForeignKey(
         "plantsubmission_base_configuration_plant_fk",

@@ -5,6 +5,7 @@ from datetime import UTC, datetime, timedelta
 from django.contrib.auth.models import User
 from django.db import connection
 
+from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import Membership, Tenant, WorkspaceRole
 from pyracast.connections.contracts import ProviderData
 from pyracast.connections.models import ProviderAccount, SiteBinding
@@ -16,6 +17,10 @@ from pyracast.regions.models import AuditAction, Region
 from pyracast.regions.operations import submit_region
 
 NOW = datetime(2026, 11, 9, 13, tzinfo=UTC)
+
+
+def member_access(user: User, tenant_id: int) -> Member:
+    return Member(Membership.objects.get(user=user, tenant_id=tenant_id))
 
 
 def provider_key(name: str = "TEST_KEY") -> str:

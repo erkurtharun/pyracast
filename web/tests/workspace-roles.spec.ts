@@ -163,6 +163,11 @@ test("viewer reads shared settings without write controls or requests", async ({
         page.getByRole("button", { name: "Delete plant", exact: true }),
     ).toHaveCount(0);
     await expect(page.locator(".readonly-form input").first()).toBeDisabled();
+    await page.getByRole("button", { name: "Location", exact: true }).click();
+    await page.getByText("Change location", { exact: true }).click();
+    await expect(
+        page.getByRole("textbox", { name: "Latitude (°)", exact: true }),
+    ).toBeDisabled();
     await page
         .getByRole("button", { name: "Forecast email", exact: true })
         .click();

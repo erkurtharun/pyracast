@@ -11,7 +11,12 @@ from django.utils import translation
 from django.utils.translation import gettext
 
 from pyracast.accounts.addresses import plain_address
-from pyracast.accounts.authorization import require_platform_admin, tenant_membership
+from pyracast.accounts.authorization import (
+    WorkspaceAccess,
+    confirm_access,
+    require_platform_admin,
+    tenant_membership,
+)
 from pyracast.accounts.models import Language, WorkspaceRole
 from pyracast.errors import ConflictError, DomainError, ErrorCode
 from pyracast.local_time import CLOCK_PATTERN
@@ -199,10 +204,9 @@ DEFAULT_SEND_TIME = "09:00"
 
 
 def get_reminder_schedule(
-    actor: User, tenant_id: int, region_id: int, now: datetime
+    access: WorkspaceAccess, tenant_id: int, region_id: int, now: datetime
 ) -> tuple[ReminderSchedule, bool]:
-    """The plant's schedule, or an unsaved default, and whether the actor administers it."""
-    membership = tenant_membership(actor, tenant_id)
+    reader = confirm_access(access, tenant_id)
     region = Region.objects.active().get(pk=region_id, tenant_id=tenant_id)
     schedule = ReminderSchedule.objects.filter(region=region).first() or ReminderSchedule(
         region=region,
@@ -212,7 +216,7 @@ def get_reminder_schedule(
         times=[DEFAULT_SEND_TIME],
     )
     schedule.region = region
-    return schedule, membership.role == WorkspaceRole.ADMIN
+    return schedule, reader.administrator
 
 
 def _check_recipients(submitted: ReminderSettings) -> None:

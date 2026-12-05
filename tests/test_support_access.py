@@ -123,7 +123,7 @@ def test_support_reads_require_both_headers_and_the_session_and_workspace_of_ent
     assert visit.closed_at is None
     for url in (sites, forecast, child + "performance/"):
         assert outcome(client.get(url, headers=headers)) == (200, None)
-    assert outcome(client.get(base + "members/", headers=headers)) == (403, "permission_denied")
+    assert outcome(client.get(base + "members/", headers=headers)) == (200, None)
     assert outcome(client.get(sites, headers=headers)) == (200, None)
     assert reads().objects.filter(visit=visit, screen="portfolio").count() == 1
 

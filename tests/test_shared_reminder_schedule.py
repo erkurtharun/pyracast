@@ -15,7 +15,7 @@ from pyracast.notifications.models import NotificationDelivery, ReminderSchedule
 from pyracast.notifications.operations import configure_reminders, get_reminder_schedule
 from pyracast.notifications.scheduler import enqueue_due
 from pyracast.regions.models import Region
-from tests.support.domain import NOW, make_system
+from tests.support.domain import NOW, make_system, member_access
 from tests.support.notifications import candidates, schedule_addresses
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -142,7 +142,9 @@ def test_schedule_survives_configurer_departure_and_other_workspaces_are_isolate
         now=NOW,
     )
     with pytest.raises(PermissionDenied):
-        get_reminder_schedule(actor, system.tenant.pk, system.region.pk, NOW)
+        get_reminder_schedule(
+            member_access(actor, other.pk), system.tenant.pk, system.region.pk, NOW
+        )
     with pytest.raises(PermissionDenied):
         configure_reminders(
             actor,

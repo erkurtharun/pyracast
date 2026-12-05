@@ -21,7 +21,11 @@ import {
 import { usePageTitle } from "@/ui/page-title";
 import { Notice, ReadFailed, RefreshFailed } from "@/ui/ui";
 import { StatusTag, useLabel } from "@/ui/vocabulary";
-import { useCanManageWorkspace } from "@/ui/workspace-access";
+import { useWorkspaceMembership } from "@/features/workspace/workspace-shell";
+import {
+    useCanManageWorkspace,
+    useWorkspaceCapabilities,
+} from "@/ui/workspace-access";
 
 type ChangeRequest = components["schemas"]["ChangeRequestOutput"];
 type IncidentKind = components["schemas"]["IncidentKindEnum"];
@@ -30,6 +34,7 @@ type Scope = "pending" | "history" | "mine";
 type Reading = components["schemas"]["ProductionValueOutput"];
 type Decision = "approve" | "reject" | "withdraw" | "seen";
 type DecisionBody = { review_fingerprint: string } | { reason: string } | null;
+type ProposalHeading = "h3" | "h4";
 
 export function OwnPendingRequests({
     tenantId,
@@ -66,7 +71,7 @@ export function OperationalInbox({
     tenant,
     linked,
 }: {
-    tenant: Tenant;
+    tenant: Pick<Tenant, "id" | "name">;
     linked?: number;
 }) {
     const t = useTranslations("ChangeRequests");
@@ -80,8 +85,9 @@ export function OperationalInbox({
     }>({ revision: 0, outcome: null, reuse: false });
     const feedback = useRef<HTMLDivElement>(null);
     const [page, setPage] = useState(1);
-    const admin = useCanManageWorkspace();
-    const effectiveScope = admin ? scope : "mine";
+    const { adminView } = useWorkspaceCapabilities();
+    const member = useWorkspaceMembership();
+    const effectiveScope = adminView ? scope : "mine";
     const changed = (outcome: Decision | null = null) => {
         const reset =
             outcome !== null &&
@@ -109,7 +115,7 @@ export function OperationalInbox({
             <div className="page-heading">
                 <h1>{t("inbox")}</h1>
                 <div className="button-group">
-                    {tenant.unread_outcome_count > 0 && (
+                    {(member?.unread_outcome_count ?? 0) > 0 && (
                         <AsyncButton
                             permitted
                             variant="secondary"
@@ -157,29 +163,32 @@ export function OperationalInbox({
                         key={linked}
                         id={linked}
                         tenantId={tenant.id}
+                        heading="h2"
                         onChanged={changed}
                     />
                 </section>
             )}
-            {admin && (
+            {adminView && (
                 <div
                     className="button-group inbox-filters"
                     role="group"
                     aria-label={t("inbox")}
                 >
-                    {(["pending", "history", "mine"] as const).map((value) => (
-                        <button
-                            key={value}
-                            className={`button ${effectiveScope === value ? "" : "secondary"}`}
-                            aria-pressed={effectiveScope === value}
-                            onClick={() => {
-                                setScope(value);
-                                setPage(1);
-                            }}
-                        >
-                            {t(value)}
-                        </button>
-                    ))}
+                    {(["pending", "history", "mine"] as const)
+                        .filter((value) => value !== "mine" || member)
+                        .map((value) => (
+                            <button
+                                key={value}
+                                className={`button ${effectiveScope === value ? "" : "secondary"}`}
+                                aria-pressed={effectiveScope === value}
+                                onClick={() => {
+                                    setScope(value);
+                                    setPage(1);
+                                }}
+                            >
+                                {t(value)}
+                            </button>
+                        ))}
                 </div>
             )}
             <InboxPage
@@ -209,6 +218,7 @@ function InboxPage({
 }) {
     const t = useTranslations("ChangeRequests");
     const label = useLabel();
+    const member = useWorkspaceMembership();
     const path = { tenant_id: tenantId };
     const base = buildUrl("/api/tenants/{tenant_id}/change-requests/", {
         path,
@@ -253,7 +263,7 @@ function InboxPage({
                                 value={item.status}
                             />
                         </div>
-                        {item.unread && (
+                        {member && item.unread && (
                             <p className="inbox-unread">{t("unread")}</p>
                         )}
                         <p>
@@ -279,6 +289,7 @@ function InboxPage({
                                 key={item.id}
                                 id={item.id}
                                 tenantId={tenantId}
+                                heading="h3"
                                 onChanged={onChanged}
                             />
                         )}
@@ -354,13 +365,18 @@ function SubmissionTime({ value }: { value: string }) {
 function RequestDetail({
     id,
     tenantId,
+    heading: Heading,
     onChanged,
 }: {
     id: number;
     tenantId: number;
+    heading: "h2" | "h3";
     onChanged: (action: Decision | null) => void;
 }) {
     const t = useTranslations("ChangeRequests");
+    const member = useWorkspaceMembership();
+    const manage = useCanManageWorkspace();
+    const proposalHeading = Heading === "h2" ? "h3" : "h4";
     const path = { tenant_id: tenantId, request_id: id };
     const resource = useApiQuery(
         "/api/tenants/{tenant_id}/change-requests/{request_id}/",
@@ -386,7 +402,12 @@ function RequestDetail({
         heading.current?.focus();
     }, []);
     useEffect(() => {
-        if (!item?.unread || item.status === "pending" || receipt.current)
+        if (
+            !member ||
+            !item?.unread ||
+            item.status === "pending" ||
+            receipt.current
+        )
             return;
         // Opening one's own decision is the read receipt; a failed post leaves the manual button.
         receipt.current = true;
@@ -399,7 +420,7 @@ function RequestDetail({
             () => onChanged(null),
             () => {},
         );
-    }, [item, tenantId, id, onChanged]);
+    }, [item, tenantId, id, member, onChanged]);
     async function act(
         action: Decision,
         body: DecisionBody,
@@ -431,15 +452,15 @@ function RequestDetail({
     const approval = item?.review_fingerprint
         ? { review_fingerprint: item.review_fingerprint }
         : null;
+    const rejectable =
+        manage && !!item?.can_review && item.status === "pending";
     const approvable =
         !!approval &&
-        !!item?.can_review &&
-        item.status === "pending" &&
+        rejectable &&
         !pending &&
         !item?.conflict &&
         !reviewBlocked &&
         !resource.error;
-    const rejectable = !!item?.can_review && item.status === "pending";
     const lost = attempt.outstanding;
     // The rejection form tells its own outcome while it is shown; the detail tells every other one.
     const told = (action: Decision) => action !== "reject" || !rejectable;
@@ -454,9 +475,9 @@ function RequestDetail({
             className="inbox-detail"
             aria-busy={pending}
         >
-            <h3 ref={heading} tabIndex={-1}>
+            <Heading className="inbox-detail-title" ref={heading} tabIndex={-1}>
                 {t("details")}
-            </h3>
+            </Heading>
             {resource.loading && <p role="status">{t("loading")}</p>}
             {resource.error && <Notice error>{resource.error}</Notice>}
             {state.status === "error" &&
@@ -496,6 +517,7 @@ function RequestDetail({
                     {item.production_items.map((row) => (
                         <ProductionProposal
                             key={row.id}
+                            heading={proposalHeading}
                             row={row}
                             timezone={item.timezone}
                             closed={
@@ -506,6 +528,7 @@ function RequestDetail({
                     ))}
                     {item.incident && (
                         <IncidentProposal
+                            heading={proposalHeading}
                             incident={item.incident}
                             pending={item.status === "pending"}
                             timezone={item.timezone}
@@ -582,7 +605,7 @@ function RequestDetail({
                             </ActionForm>
                         </div>
                     )}
-                    {item.can_withdraw && (
+                    {member && item.can_withdraw && (
                         <button
                             className="button secondary"
                             disabled={pending}
@@ -598,7 +621,7 @@ function RequestDetail({
                             {t("withdraw")}
                         </button>
                     )}
-                    {item.unread && item.status !== "pending" && (
+                    {member && item.unread && item.status !== "pending" && (
                         <button
                             className="button secondary"
                             disabled={pending}
@@ -621,23 +644,26 @@ function RequestDetail({
 }
 
 function ProductionProposal({
+    heading: Heading,
     row,
     timezone,
     closed,
 }: {
+    heading: ProposalHeading;
     row: ChangeRequest["production_items"][number];
     timezone: string;
     closed: boolean;
 }) {
     const t = useTranslations("ChangeRequests");
     const format = useFormat();
+    const ValueHeading = Heading === "h3" ? "h4" : "h5";
     const evidenceTime = (value: string) => format.zonedTime(value, timezone);
     return (
         <section className="proposal-comparison">
-            <h4>
+            <Heading>
                 {evidenceTime(row.starts_at)} –{" "}
                 {format.zonedClock(row.ends_at, timezone)}
-            </h4>
+            </Heading>
             {row.action === "revert" &&
                 (row.proposed ? (
                     <p>
@@ -656,11 +682,13 @@ function ProductionProposal({
                 ))}
             <div className="proposal-values">
                 <div>
-                    <h5>{t(closed ? "atDecision" : "current")}</h5>
+                    <ValueHeading>
+                        {t(closed ? "atDecision" : "current")}
+                    </ValueHeading>
                     <ReadingValue value={row.current} />
                 </div>
                 <div>
-                    <h5>{t("proposed")}</h5>
+                    <ValueHeading>{t("proposed")}</ValueHeading>
                     <ReadingValue value={row.proposed} />
                 </div>
             </div>
@@ -726,10 +754,12 @@ function ReadingValue({ value }: { value: Reading | null }) {
 }
 
 function IncidentProposal({
+    heading: Heading,
     incident,
     pending,
     timezone,
 }: {
+    heading: ProposalHeading;
     incident: NonNullable<ChangeRequest["incident"]>;
     pending: boolean;
     timezone: string;
@@ -767,7 +797,7 @@ function IncidentProposal({
     };
     return (
         <section className="proposal-comparison">
-            <h4>{t(incident.action)}</h4>
+            <Heading>{t(incident.action)}</Heading>
             {pending &&
                 (incident.action === "create" ||
                     incident.action === "update") &&

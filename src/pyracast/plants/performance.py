@@ -66,7 +66,7 @@ def plant_production_comparison(
     plan_source: PlanSource | None = None,
 ) -> dict[str, Any]:
     with read_snapshot():
-        include_costs = confirm_access(access, tenant_id)
+        include_costs = confirm_access(access, tenant_id).administrator
         region = Region.objects.active().get(pk=region_id, tenant_id=tenant_id)
         plants = Plant.objects.select_related("current_configuration")
         plant = plants.get(pk=plant_id, region=region)

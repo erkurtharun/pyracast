@@ -80,6 +80,28 @@ textarea:focus-visible,
     display: flex;
     min-height: 44px;
 }
+.support-navigation {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-1);
+    padding-inline: var(--space-2);
+    border-bottom: 1px solid var(--line);
+}
+.support-navigation > button {
+    min-width: 44px;
+    min-height: 44px;
+    max-width: 100%;
+    padding-inline: var(--space-2);
+    border: 0;
+    background: transparent;
+    color: inherit;
+    overflow-wrap: anywhere;
+}
+.support-navigation > button[aria-current="page"] {
+    font-weight: 700;
+    text-decoration: underline;
+    text-underline-offset: 0.25em;
+}
 .support-strip {
     display: flex;
     flex-wrap: wrap;
@@ -829,8 +851,7 @@ details + .toolbar {
     padding-left: var(--space-5);
     font-size: 13px;
 }
-.reminder-members li,
-.delivery-recipients {
+.reminder-members li {
     overflow-wrap: anywhere;
 }
 .recipient-label {
@@ -1344,6 +1365,14 @@ td {
     padding: var(--space-3-25) var(--space-4);
     border-bottom: 1px solid var(--line);
     white-space: nowrap;
+}
+td.delivery-recipients,
+.delivery-recipients > div {
+    max-inline-size: min(16rem, 60vw);
+}
+td.delivery-recipients {
+    white-space: normal;
+    overflow-wrap: anywhere;
 }
 thead th {
     background: var(--surface);
@@ -2450,6 +2479,40 @@ details details {
 .readonly-form button {
     display: none;
 }
+.readonly-form input:is([type="checkbox"], [type="radio"]):disabled {
+    appearance: none;
+    display: inline-grid;
+    place-content: center;
+    flex: none;
+    width: 18px;
+    height: 18px;
+    vertical-align: middle;
+    border: 1px solid var(--teal-753);
+    background: var(--white);
+    opacity: 1;
+}
+.readonly-form input[type="checkbox"]:disabled {
+    border-radius: 4px;
+}
+.readonly-form input[type="radio"]:disabled {
+    border-radius: 50%;
+}
+.readonly-form input:is([type="checkbox"], [type="radio"]):disabled:checked {
+    background: var(--teal-753);
+}
+.readonly-form input[type="checkbox"]:disabled:checked::before {
+    content: "";
+    width: 8px;
+    height: 4px;
+    border: solid var(--white);
+    border-width: 0 0 2px 2px;
+    transform: translateY(-1px) rotate(-45deg);
+}
+.readonly-form input[type="radio"]:disabled:checked::before {
+    content: "";
+    border: 3px solid var(--white);
+    border-radius: 50%;
+}
 .member-list {
     list-style: none;
     padding: 0;
@@ -2770,18 +2833,28 @@ details details {
     margin-top: var(--space-5);
     padding-top: var(--space-5);
 }
+.inbox-detail-title {
+    font-size: 16px;
+}
 .proposal-comparison {
     margin: var(--space-5) 0;
     padding: var(--space-4);
     border: 1px solid var(--line);
     border-radius: 10px;
 }
+.proposal-comparison > :is(h3, h4) {
+    margin-block: var(--space-5);
+    font-size: 1em;
+    font-weight: bold;
+    line-height: inherit;
+    letter-spacing: inherit;
+}
 .proposal-values {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: var(--space-4);
 }
-.proposal-values h5 {
+.proposal-values :is(h4, h5) {
     margin: var(--space-3) 0 0;
     font-size: 14px;
 }

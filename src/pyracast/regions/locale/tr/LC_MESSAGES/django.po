@@ -3922,6 +3922,18 @@ msgstr "Erişilen veriler"
 msgid "Plants and settings"
 msgstr "Santraller ve ayarlar"
 
+msgid "Production"
+msgstr "Üretim"
+
+msgid "Outages"
+msgstr "Kesintiler"
+
+msgid "Inbox"
+msgstr "Gelen kutusu"
+
+msgid "Recycle bin"
+msgstr "Geri dönüşüm kutusu"
+
 msgid "Comparison"
 msgstr "Karşılaştırma"
 
