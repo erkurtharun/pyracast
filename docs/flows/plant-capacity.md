@@ -14,7 +14,9 @@ declaration requires both values and defaults the first capacity day to the decl
   both capacities.
 - The console's plant review at /admin/plants/{region}/ shows the list. Add plant at
   /admin/workspaces/{tenant}/plants/new/ declares the first row. Edit plant at
-  /admin/plants/{region}/details/ can correct that row before first approval and lists later rows.
+  /admin/plants/{region}/details/ can correct that row before first approval and lists later rows;
+  `capacity_save.revise_pending_declaration` saves the declaration and that row together with the
+  same follow-ups.
 - `src/pyracast/plants/management/commands/configure_plant.py` accepts capacity options at
   creation. Those options are refused with `--plant-id`.
 
@@ -101,7 +103,8 @@ sequenceDiagram
 - A save is checked in one order (`capacity.apply`): the targeted entry (unknown, already as
   requested, changed since); a delete's neighbors as shown; for a move, the rows it leaves
   being equal now, a conflict only when the move was valid on the shown list; then on the
-  latest list a row in force today, positive values, a duplicate day, equal neighbors. A request
+  latest list a row in force today, no row before the production start, positive values, a
+  duplicate day, equal neighbors. A request
   invalid on the shown list therefore keeps a field error, and a move onto a taken day names
   the entry there even after another writer made other rows equal.
 - Approval checks the capacity values shown during review. A live issue pins the newest list
