@@ -574,9 +574,5 @@ def test_support_visit_routes_are_read_only_and_bound_to_their_document(
     assert call(client, support_headers(client, current)) == ended
 
     if method != "HEAD":
-        viewer = User.objects.create_user(username="visit-matrix-viewer")
-        Membership.objects.create(user=viewer, tenant=system.tenant, role=WorkspaceRole.VIEWER)
-        viewer_client = Client()
-        viewer_client.force_login(viewer)
         access = POLICIES[route][method][0]
-        assert call(viewer_client, {}) == REFUSALS[access].get("viewer", ANSWERS[route][method])
+        assert call(client, {}) == REFUSALS[access]["platform_admin"]

@@ -96,6 +96,7 @@ observations.
 A gap in usable observations leaves the end unconfirmed. A sustained candidate's measured and
 expected totals cover the latest seven supported low days, which may be separated by gaps.
 The displayed comparison dates and matched hours identify which observations the totals use.
+The comparison guidance appears for workspace readers who can record or propose outages.
 Reviewers can use inverter telemetry, work orders, snow observations and grid restrictions to
 establish the cause and dates.
 

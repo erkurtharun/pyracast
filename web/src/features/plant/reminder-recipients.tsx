@@ -152,6 +152,7 @@ function SavedView({
     addresses: Addresses;
 }) {
     const t = useTranslations("Reminders");
+    const manage = useCanManageWorkspace();
     const count = answer.recipient_count;
     const visible = !answer.hide_recipients && count > 0;
     const shown = groupsOf(answer);
@@ -173,7 +174,9 @@ function SavedView({
                     {t(
                         answer.hidden_by_departure
                             ? "hiddenByDeparture"
-                            : "hiddenToday",
+                            : manage
+                              ? "hiddenToday"
+                              : "allHiddenWarning",
                     )}
                 </p>
             )}
@@ -337,6 +340,12 @@ function RecipientSection({
     const t = useTranslations("Reminders");
     const manage = useCanManageWorkspace();
     const visible = !form.hide;
+    const placementLabel = (role: Choice, placement: Role) => {
+        const effective = t(`roles.${placement}`);
+        if (role === placement) return effective;
+        const stored = role ? t(`roles.${role}`) : t("defaultRole");
+        return `${stored} · ${effective}`;
+    };
     const { prefix, focusRow } = useRowFocus(form.rows);
     const added = new Map(
         addresses.added.map((item) => [identity(item.address), item]),
@@ -399,7 +408,10 @@ function RecipientSection({
                                         </span>
                                         {!manage ? (
                                             <span className={styles.state}>
-                                                {t(`roles.${member.placement}`)}
+                                                {placementLabel(
+                                                    member.role,
+                                                    member.placement,
+                                                )}
                                             </span>
                                         ) : control?.target.kind ===
                                           "member" ? (
@@ -459,7 +471,7 @@ function RecipientSection({
                             </span>
                             {visible && item.eligible && (
                                 <span className={styles.state}>
-                                    {t(`roles.${item.placement}`)}
+                                    {placementLabel(item.role, item.placement)}
                                 </span>
                             )}
                         </li>

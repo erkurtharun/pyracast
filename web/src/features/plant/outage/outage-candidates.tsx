@@ -161,6 +161,7 @@ export function OutageCandidates({
     scope,
     timezone,
     direct,
+    propose,
     locked,
     outages,
     ceilings,
@@ -171,6 +172,7 @@ export function OutageCandidates({
     scope: PlantScope;
     timezone: string;
     direct: boolean;
+    propose: boolean;
     locked: boolean;
     outages?: readonly OutageRow[];
     ceilings?: Ceilings;
@@ -281,7 +283,7 @@ export function OutageCandidates({
                                 )}
                             </p>
                         )}
-                        {!!visible?.length && (
+                        {(direct || propose) && !!visible?.length && (
                             <p className="fine">{t("comparisonHelp")}</p>
                         )}
                         {visible?.map((candidate) => (

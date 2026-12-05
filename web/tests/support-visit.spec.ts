@@ -19,7 +19,7 @@ import {
     tagObserver,
     trackReads,
 } from "./support/session";
-import type { Route } from "@playwright/test";
+import type { Locator, Route } from "@playwright/test";
 import { expect, test, type Page } from "./support/test";
 import {
     accountWith,
@@ -256,6 +256,7 @@ for (const [language, landmark, leave, stripText] of [
 const longAddress =
     "support-parity-forecast-operations-overnight-distribution@example.test";
 const viewerAddress = "support-parity-viewer@example.test";
+const defaultAddress = "support-parity-default@example.test";
 const outageTitle = "West inverter isolation at breaker 781";
 const locationNote = "Keep the coordinates on the approved connection record";
 const secondSite = `${workspace}plants/12/`;
@@ -264,6 +265,27 @@ async function serveWorkspaceScreens(page: Page) {
     const snapshot = workspaceAnswers.admin;
     const [first, second] = snapshot.sites.results;
     if (!first || !second) throw new Error("The workspace needs two plants.");
+    const email = {
+        ...snapshot.email,
+        addresses: {
+            ...snapshot.email.addresses,
+            members: [
+                ...snapshot.email.addresses.members,
+                {
+                    address: defaultAddress,
+                    kind: "member",
+                    memberships: [19],
+                    placement: "cc",
+                    role: null,
+                },
+            ],
+            workspace_recipients: [
+                ...snapshot.email.addresses.workspace_recipients,
+                defaultAddress,
+            ],
+        },
+        recipient_count: snapshot.email.recipient_count + 1,
+    };
     await page.route("**/api/tenants/7/**", async (route) => {
         const url = new URL(route.request().url());
         const rows = url.pathname.split("/").filter(Boolean);
@@ -293,7 +315,7 @@ async function serveWorkspaceScreens(page: Page) {
                 : last === "reminders" && rows[4] === "12"
                   ? snapshot.hidden_email
                   : last === "reminders"
-                    ? snapshot.email
+                    ? email
                     : last === "members"
                       ? snapshot.members
                       : last === "invitations"
@@ -355,28 +377,77 @@ test("an invitation read can fail while the member list remains visible in a vis
     ).toBeVisible();
 });
 
-test("a visit opens workspace screens and shows their data without controls", async ({
-    page,
-}) => {
-    const session = await visitPage(page);
+async function expectAccessibleScreen(page: Page, screen: string) {
+    const violations = await accessibilityViolations(page);
+    expect
+        .soft(
+            violations.map(({ id, nodes }) => ({
+                id,
+                targets: nodes.map(({ target }) => target),
+            })),
+            screen,
+        )
+        .toEqual([]);
+}
+
+async function checkboxAppearance(checkbox: Locator) {
+    return checkbox.evaluate((element) => {
+        const card = element.closest("section.panel");
+        if (!card) throw new Error("Expected the forecast email card.");
+        const style = getComputedStyle(element);
+        const luminance = (color: string) => {
+            const [red = 0, green = 0, blue = 0] = color
+                .match(/\d+(?:\.\d+)?/g)!
+                .map((value) => {
+                    const channel = Number(value) / 255;
+                    return channel <= 0.04045
+                        ? channel / 12.92
+                        : ((channel + 0.055) / 1.055) ** 2.4;
+                });
+            return 0.2126 * red + 0.7152 * green + 0.0722 * blue;
+        };
+        const border = luminance(style.borderTopColor);
+        const background = luminance(getComputedStyle(card).backgroundColor);
+        return {
+            contrast: parseFloat(style.borderTopWidth)
+                ? (Math.max(border, background) + 0.05) /
+                  (Math.min(border, background) + 0.05)
+                : 1,
+            fill: style.backgroundColor,
+            opacity: style.opacity,
+        };
+    });
+}
+
+for (const language of ["en", "tr"] as const) {
+    test(`a visit opens workspace screens and shows their data without controls in ${language}`, ({
+        page,
+    }) => checkPopulatedVisit(page, language));
+}
+
+async function checkPopulatedVisit(page: Page, language: "en" | "tr") {
+    const session = await visitPage(page, language);
     await serveWorkspaceScreens(page);
     await page.setViewportSize({ width: 390, height: 844 });
-    const { Dashboard } = enCore;
+    const { Dashboard } = language === "en" ? enCore : trCore;
     const {
         ChangeRequests,
         Outages,
         OutageCandidates,
         PlantWorkspace,
+        RecycleBin,
         RegionSettings,
         Reminders,
         WorkspaceMembers,
-    } = enWorkspace;
+    } = language === "en" ? enWorkspace : trWorkspace;
 
     await page.goto(`${site}outages/`);
     await expect(page).toHaveURL(`${site}outages/`);
     await expect(page.getByText(outageTitle, { exact: true })).toBeVisible();
     await expect(
-        page.getByRole("heading", { name: OutageCandidates.kinds.short_stop }),
+        page.getByRole("heading", {
+            name: OutageCandidates.kinds.short_stop,
+        }),
     ).toBeVisible();
     for (const name of [Outages.reportOutage, OutageCandidates.review])
         await expect(
@@ -385,15 +456,28 @@ test("a visit opens workspace screens and shows their data without controls", as
     await expect(
         page.getByText(Outages.proposalUnavailable, { exact: true }),
     ).toHaveCount(0);
+    expect
+        .soft(
+            await page
+                .getByText(OutageCandidates.comparisonHelp, { exact: true })
+                .count(),
+            "Outage comparison help is hidden",
+        )
+        .toBe(0);
+    await expectAccessibleScreen(page, "Outages");
 
     await page.goto(`${site}production/?date=2026-11-09`);
     await expect(page).toHaveURL(/\/production\//);
-    await expect(page.getByText(/7\.25/).first()).toBeVisible();
+    await expect(
+        page.getByText(language === "tr" ? /7,25/ : /7\.25/).first(),
+    ).toBeVisible();
 
     await page.goto(`${site}settings/?view=location`);
     await expect(page.getByText(locationNote)).toBeVisible();
     await expect(
-        page.getByText(RegionSettings.requestLocationChange, { exact: true }),
+        page.getByText(RegionSettings.requestLocationChange, {
+            exact: true,
+        }),
     ).toHaveCount(0);
 
     await page
@@ -408,28 +492,84 @@ test("a visit opens workspace screens and shows their data without controls", as
             (element) => element.scrollWidth <= element.clientWidth,
         ),
     ).toBe(true);
-    for (const placement of ["Cc", "Bcc"])
-        await expect(
-            page.getByText(placement, { exact: true }).first(),
-        ).toBeVisible();
+    for (const [email, label] of [
+        [defaultAddress, `${Reminders.defaultRole} · ${Reminders.roles.cc}`],
+        [viewerAddress, Reminders.roles.bcc],
+        [longAddress, Reminders.roles.cc],
+    ] as const) {
+        const recipients = page.locator(".reminder-recipients");
+        const row = recipients.getByRole("listitem").filter({ hasText: email });
+        await expect(row.getByText(email, { exact: true })).toBeVisible();
+        expect
+            .soft(
+                await row.getByText(label, { exact: true }).isVisible(),
+                `${email} shows ${label}`,
+            )
+            .toBe(true);
+    }
+    const hideRecipients = page.getByRole("checkbox", {
+        name: Reminders.hideRecipients,
+    });
+    await expect(hideRecipients).toBeDisabled();
+    await expect(hideRecipients).not.toBeChecked();
+    const unchecked = await checkboxAppearance(hideRecipients);
+    expect.soft(unchecked.contrast).toBeGreaterThanOrEqual(3);
+    expect.soft(unchecked.opacity).toBe("1");
     await page
         .locator("summary")
         .filter({ hasText: Reminders.recentDeliveries })
         .click();
+    const history = page.getByRole("region", {
+        name: Reminders.recentForecastEmailDeliveries,
+    });
+    const cell = history.getByRole("cell").filter({ hasText: longAddress });
+    await expect(cell.getByText(longAddress, { exact: true })).toBeVisible();
     await expect(
-        page.getByRole("table").getByText("To", { exact: true }),
+        cell.getByText(Reminders.roles.to, { exact: true }),
     ).toBeVisible();
+    const cellWidths = await cell.evaluate((element) => ({
+        content: element.scrollWidth,
+        cell: element.clientWidth,
+    }));
+    expect.soft(cellWidths.content).toBeLessThanOrEqual(cellWidths.cell);
+    expect
+        .soft(cellWidths.cell)
+        .toBeLessThanOrEqual(
+            await history.evaluate((element) => element.clientWidth),
+        );
     await expect(
         page.getByRole("button", {
             name: Reminders.saveReminders,
             exact: true,
         }),
     ).toHaveCount(0);
+    await expectAccessibleScreen(page, "Forecast email with delivery history");
     await page.goto(`${secondSite}settings/?view=reminders`);
+    await expect(hideRecipients).toBeDisabled();
+    await expect(hideRecipients).toBeChecked();
+    const checked = await checkboxAppearance(hideRecipients);
+    expect.soft(checked.contrast).toBeGreaterThanOrEqual(3);
+    expect.soft(checked.opacity).toBe("1");
+    expect.soft(checked.fill).not.toBe(unchecked.fill);
+    expect
+        .soft(
+            await page
+                .getByText(Reminders.hiddenToday, { exact: true })
+                .count(),
+            "Recipient editing guidance is hidden",
+        )
+        .toBe(0);
+    expect
+        .soft(
+            await page
+                .getByText(Reminders.allHiddenWarning, { exact: true })
+                .isVisible(),
+            "The hidden recipients notice is visible",
+        )
+        .toBe(true);
     await expect(
-        page.getByText(Reminders.hiddenToday, { exact: true }),
-    ).toBeVisible();
-    await expect(page.getByText("Cc", { exact: true })).toHaveCount(0);
+        page.getByText(Reminders.roles.cc, { exact: true }),
+    ).toHaveCount(0);
 
     const navigation = page.getByRole("navigation", {
         name: Dashboard.navigation,
@@ -446,6 +586,7 @@ test("a visit opens workspace screens and shows their data without controls", as
         WorkspaceMembers.resend,
     ])
         await expect(page.getByRole("button", { name })).toHaveCount(0);
+    await expectAccessibleScreen(page, "Members");
     await navigation.getByRole("button", { name: Dashboard.inbox }).click();
     await expect(page).toHaveURL(`${workspace}inbox/`);
     await expect(
@@ -454,10 +595,18 @@ test("a visit opens workspace screens and shows their data without controls", as
     await expect(
         page.getByRole("button", { name: ChangeRequests.history }),
     ).toBeVisible();
+    await expect(
+        page.getByRole("button", {
+            name: ChangeRequests.details,
+            exact: true,
+        }),
+    ).toBeVisible();
+    await expectAccessibleScreen(page, "Inbox");
     await page.goto(`${workspace}inbox/?request=1`);
     await expect(
         page.getByText("Verified meter reading", { exact: true }).first(),
     ).toBeVisible();
+    await expectAccessibleScreen(page, "Request details");
     for (const name of [
         ChangeRequests.approve,
         ChangeRequests.reject,
@@ -481,8 +630,11 @@ test("a visit opens workspace screens and shows their data without controls", as
     await page.goto(`${workspace}trash/`);
     await expect(page.getByText("Retired site", { exact: true })).toBeVisible();
     await expect(
-        page.getByRole("button", { name: "Restore Retired site" }),
+        page.getByRole("button", {
+            name: RecycleBin.restore.replace("{name}", "Retired site"),
+        }),
     ).toHaveCount(0);
+    await expectAccessibleScreen(page, "Recycle bin");
     expect(session.requests.length).toBeGreaterThan(0);
     for (const request of session.requests) {
         expect(request.method).toBe("GET");
@@ -509,7 +661,7 @@ test("a visit opens workspace screens and shows their data without controls", as
         '"pyracast.workspace":"7"',
     ])
         expect(storage.web).not.toContain(value);
-});
+}
 
 test("disallowed addresses return a bound visit to Plants before loading a screen", async ({
     page,

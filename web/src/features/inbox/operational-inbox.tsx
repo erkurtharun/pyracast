@@ -34,6 +34,7 @@ type Scope = "pending" | "history" | "mine";
 type Reading = components["schemas"]["ProductionValueOutput"];
 type Decision = "approve" | "reject" | "withdraw" | "seen";
 type DecisionBody = { review_fingerprint: string } | { reason: string } | null;
+type ProposalHeading = "h3" | "h4";
 
 export function OwnPendingRequests({
     tenantId,
@@ -162,6 +163,7 @@ export function OperationalInbox({
                         key={linked}
                         id={linked}
                         tenantId={tenant.id}
+                        heading="h2"
                         onChanged={changed}
                     />
                 </section>
@@ -287,6 +289,7 @@ function InboxPage({
                                 key={item.id}
                                 id={item.id}
                                 tenantId={tenantId}
+                                heading="h3"
                                 onChanged={onChanged}
                             />
                         )}
@@ -362,15 +365,18 @@ function SubmissionTime({ value }: { value: string }) {
 function RequestDetail({
     id,
     tenantId,
+    heading: Heading,
     onChanged,
 }: {
     id: number;
     tenantId: number;
+    heading: "h2" | "h3";
     onChanged: (action: Decision | null) => void;
 }) {
     const t = useTranslations("ChangeRequests");
     const member = useWorkspaceMembership();
     const manage = useCanManageWorkspace();
+    const proposalHeading = Heading === "h2" ? "h3" : "h4";
     const path = { tenant_id: tenantId, request_id: id };
     const resource = useApiQuery(
         "/api/tenants/{tenant_id}/change-requests/{request_id}/",
@@ -469,9 +475,9 @@ function RequestDetail({
             className="inbox-detail"
             aria-busy={pending}
         >
-            <h3 ref={heading} tabIndex={-1}>
+            <Heading className="inbox-detail-title" ref={heading} tabIndex={-1}>
                 {t("details")}
-            </h3>
+            </Heading>
             {resource.loading && <p role="status">{t("loading")}</p>}
             {resource.error && <Notice error>{resource.error}</Notice>}
             {state.status === "error" &&
@@ -511,6 +517,7 @@ function RequestDetail({
                     {item.production_items.map((row) => (
                         <ProductionProposal
                             key={row.id}
+                            heading={proposalHeading}
                             row={row}
                             timezone={item.timezone}
                             closed={
@@ -521,6 +528,7 @@ function RequestDetail({
                     ))}
                     {item.incident && (
                         <IncidentProposal
+                            heading={proposalHeading}
                             incident={item.incident}
                             pending={item.status === "pending"}
                             timezone={item.timezone}
@@ -636,23 +644,26 @@ function RequestDetail({
 }
 
 function ProductionProposal({
+    heading: Heading,
     row,
     timezone,
     closed,
 }: {
+    heading: ProposalHeading;
     row: ChangeRequest["production_items"][number];
     timezone: string;
     closed: boolean;
 }) {
     const t = useTranslations("ChangeRequests");
     const format = useFormat();
+    const ValueHeading = Heading === "h3" ? "h4" : "h5";
     const evidenceTime = (value: string) => format.zonedTime(value, timezone);
     return (
         <section className="proposal-comparison">
-            <h4>
+            <Heading>
                 {evidenceTime(row.starts_at)} –{" "}
                 {format.zonedClock(row.ends_at, timezone)}
-            </h4>
+            </Heading>
             {row.action === "revert" &&
                 (row.proposed ? (
                     <p>
@@ -671,11 +682,13 @@ function ProductionProposal({
                 ))}
             <div className="proposal-values">
                 <div>
-                    <h5>{t(closed ? "atDecision" : "current")}</h5>
+                    <ValueHeading>
+                        {t(closed ? "atDecision" : "current")}
+                    </ValueHeading>
                     <ReadingValue value={row.current} />
                 </div>
                 <div>
-                    <h5>{t("proposed")}</h5>
+                    <ValueHeading>{t("proposed")}</ValueHeading>
                     <ReadingValue value={row.proposed} />
                 </div>
             </div>
@@ -741,10 +754,12 @@ function ReadingValue({ value }: { value: Reading | null }) {
 }
 
 function IncidentProposal({
+    heading: Heading,
     incident,
     pending,
     timezone,
 }: {
+    heading: ProposalHeading;
     incident: NonNullable<ChangeRequest["incident"]>;
     pending: boolean;
     timezone: string;
@@ -782,7 +797,7 @@ function IncidentProposal({
     };
     return (
         <section className="proposal-comparison">
-            <h4>{t(incident.action)}</h4>
+            <Heading>{t(incident.action)}</Heading>
             {pending &&
                 (incident.action === "create" ||
                     incident.action === "update") &&

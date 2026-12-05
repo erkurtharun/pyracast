@@ -2,7 +2,7 @@
 import { useTranslations } from "next-intl";
 import type { Region, RegionScope } from "@/lib/api";
 import { api } from "@/lib/api/client";
-import { useApiQuery, useRefresh } from "@/lib/api/query";
+import { useApiQuery, useRefresh, type Loaded } from "@/lib/api/query";
 import { useFormat } from "@/lib/format/use-format";
 import type { components } from "@/lib/schema";
 import { ActionForm, AsyncButton, Field, formText } from "@/ui/form";
@@ -14,6 +14,8 @@ import { coordinateValue } from "@/features/portfolio/site-location";
 import { TimezoneField } from "@/features/portfolio/timezone-field";
 
 type LocationRequest = components["schemas"]["LocationChangeOutput"];
+type LocationRequestList =
+    components["schemas"]["PaginatedLocationChangeOutputList"];
 
 export function RegionSettings({
     region,
@@ -27,6 +29,10 @@ export function RegionSettings({
     const t = useTranslations("RegionSettings");
     const format = useFormat();
     const { manage, propose } = useWorkspaceCapabilities();
+    const requests = useApiQuery(
+        "/api/tenants/{tenant_id}/regions/{region_id}/location-change-requests/",
+        { path: scope },
+    );
     return (
         <section className="panel">
             <h2>{t("plantLocation")}</h2>
@@ -40,135 +46,139 @@ export function RegionSettings({
             {manage || propose ? (
                 <details>
                     <summary>{t("requestLocationChange")}</summary>
-                    <LocationRequests
+                    <LocationRequestForm
                         region={region}
                         scope={scope}
                         forecastsStopped={forecastsStopped}
-                        showForm
+                        requests={requests}
                     />
                 </details>
             ) : (
-                <LocationRequests
-                    region={region}
-                    scope={scope}
-                    forecastsStopped={forecastsStopped}
-                    showForm={false}
-                />
+                <Resource resource={requests} loading={t("loadingRequests")}>
+                    {({ results: [latest] }) => (
+                        <LatestLocationRequest
+                            request={latest}
+                            scope={scope}
+                            timezone={region.timezone}
+                            forecastsStopped={forecastsStopped}
+                        />
+                    )}
+                </Resource>
             )}
         </section>
     );
 }
 
-function LocationRequests({
+function LatestLocationRequest({
+    request,
+    scope,
+    timezone,
+    forecastsStopped,
+}: {
+    request: LocationRequest | undefined;
+    scope: RegionScope;
+    timezone: string;
+    forecastsStopped: boolean;
+}) {
+    const t = useTranslations("RegionSettings");
+    const format = useFormat();
+    if (!request) return null;
+    return request.status === "pending" ? (
+        <PendingRequest
+            request={request}
+            scope={scope}
+            location={t("location", {
+                latitude: format.recorded(request.latitude),
+                longitude: format.recorded(request.longitude),
+                timezone: request.timezone,
+            })}
+        />
+    ) : (
+        <Outcome
+            request={request}
+            timezone={timezone}
+            forecastsStopped={forecastsStopped}
+        />
+    );
+}
+
+function LocationRequestForm({
     region,
     scope,
     forecastsStopped,
-    showForm,
+    requests,
 }: {
     region: Region;
     scope: RegionScope;
     forecastsStopped: boolean;
-    showForm: boolean;
+    requests: Loaded<LocationRequestList>;
 }) {
     const t = useTranslations("RegionSettings");
-    const format = useFormat();
     const refresh = useRefresh();
-    const requests = useApiQuery(
-        "/api/tenants/{tenant_id}/regions/{region_id}/location-change-requests/",
-        { path: scope },
-    );
-    const latest = requests.data?.results[0];
-    const place = (row: { latitude: number; longitude: number }) => ({
-        latitude: format.recorded(row.latitude),
-        longitude: format.recorded(row.longitude),
-    });
+
+    async function submitRequest(data: FormData) {
+        await api.post(
+            "/api/tenants/{tenant_id}/regions/{region_id}/location-change-requests/",
+            {
+                path: scope,
+                body: {
+                    latitude: coordinateValue(
+                        "latitude",
+                        formText(data, "latitude"),
+                    ),
+                    longitude: coordinateValue(
+                        "longitude",
+                        formText(data, "longitude"),
+                    ),
+                    timezone: formText(data, "timezone"),
+                    reason: formText(data, "reason"),
+                    expected_revision: region.revision,
+                },
+            },
+        );
+        return () => refresh.workspace(scope.tenant_id);
+    }
+
     return (
         <>
-            {showForm && <p>{t("approvalHelp")}</p>}
+            <p>{t("approvalHelp")}</p>
             <Resource resource={requests} loading={t("loadingRequests")}>
-                {() => (
+                {({ results: [latest] }) => (
                     <>
-                        {latest && latest.status !== "pending" && (
-                            <Outcome
-                                request={latest}
-                                timezone={region.timezone}
-                                forecastsStopped={forecastsStopped}
-                            />
-                        )}
-                        {latest?.status === "pending" ? (
-                            <PendingRequest
-                                request={latest}
-                                scope={scope}
-                                location={t("location", {
-                                    ...place(latest),
-                                    timezone: latest.timezone,
-                                })}
-                            />
-                        ) : (
-                            showForm && (
-                                <ActionForm
-                                    key={region.revision}
-                                    submit={t("submitLocationRequest")}
-                                    onSubmit={async (data) => {
-                                        await api.post(
-                                            "/api/tenants/{tenant_id}/regions/{region_id}/location-change-requests/",
-                                            {
-                                                path: scope,
-                                                body: {
-                                                    latitude: coordinateValue(
-                                                        "latitude",
-                                                        formText(
-                                                            data,
-                                                            "latitude",
-                                                        ),
-                                                    ),
-                                                    longitude: coordinateValue(
-                                                        "longitude",
-                                                        formText(
-                                                            data,
-                                                            "longitude",
-                                                        ),
-                                                    ),
-                                                    timezone: formText(
-                                                        data,
-                                                        "timezone",
-                                                    ),
-                                                    reason: formText(
-                                                        data,
-                                                        "reason",
-                                                    ),
-                                                    expected_revision:
-                                                        region.revision,
-                                                },
-                                            },
-                                        );
-                                        return () =>
-                                            refresh.workspace(scope.tenant_id);
-                                    }}
-                                >
-                                    <div className="form-grid">
-                                        <CoordinateField
-                                            axis="latitude"
-                                            label={t("latitude")}
-                                            defaultValue={region.latitude}
-                                        />
-                                        <CoordinateField
-                                            axis="longitude"
-                                            label={t("longitude")}
-                                            defaultValue={region.longitude}
-                                        />
-                                        <TimezoneField
-                                            label={t("timezone")}
-                                            defaultValue={region.timezone}
-                                        />
-                                        <Field
-                                            label={t("reasonOptional")}
-                                            name="reason"
-                                            maxLength={1000}
-                                        />
-                                    </div>
-                                </ActionForm>
-                            )
+                        <LatestLocationRequest
+                            request={latest}
+                            scope={scope}
+                            timezone={region.timezone}
+                            forecastsStopped={forecastsStopped}
+                        />
+                        {latest?.status !== "pending" && (
+                            <ActionForm
+                                key={region.revision}
+                                submit={t("submitLocationRequest")}
+                                onSubmit={submitRequest}
+                            >
+                                <div className="form-grid">
+                                    <CoordinateField
+                                        axis="latitude"
+                                        label={t("latitude")}
+                                        defaultValue={region.latitude}
+                                    />
+                                    <CoordinateField
+                                        axis="longitude"
+                                        label={t("longitude")}
+                                        defaultValue={region.longitude}
+                                    />
+                                    <TimezoneField
+                                        label={t("timezone")}
+                                        defaultValue={region.timezone}
+                                    />
+                                    <Field
+                                        label={t("reasonOptional")}
+                                        name="reason"
+                                        maxLength={1000}
+                                    />
+                                </div>
+                            </ActionForm>
                         )}
                     </>
                 )}

@@ -22,6 +22,7 @@ from pyracast.accounts.models import (
     WorkspaceInvitation,
     WorkspaceRole,
 )
+from pyracast.api.serializers import LocationChangeInput
 from pyracast.change_requests.models import ChangeRequest
 from pyracast.db import read_snapshot
 from pyracast.incidents.models import OutageCandidate, PlantIncident
@@ -73,6 +74,15 @@ def test_a_visit_refuses_writes_and_closed_reads_without_changing_customer_data(
     start = NOW - timedelta(days=1)
     finish = start + timedelta(hours=1)
     location = {"name": "New site", "latitude": 41, "longitude": 29, "timezone": "Europe/Istanbul"}
+    location_change = {
+        "expected_revision": plant.region.revision,
+        "latitude": 40.8,
+        "longitude": 29.3,
+        "timezone": "Europe/Istanbul",
+        "reason": "Grid pin",
+    }
+    location_input = LocationChangeInput(data=location_change)
+    assert location_input.is_valid(), location_input.errors
     incident = {
         "kind": "inverter",
         "title": "Downtime",
@@ -163,16 +173,7 @@ def test_a_visit_refuses_writes_and_closed_reads_without_changing_customer_data(
             plant_url + "change-requests/incidents/",
             {"action": "create", "values": incident, "idempotency_key": str(uuid4())},
         ),
-        (
-            "POST",
-            region_url + "location-change-requests/",
-            {
-                "latitude": 40.8,
-                "longitude": 29.3,
-                "timezone": "Europe/Istanbul",
-                "reason": "Grid pin",
-            },
-        ),
+        ("POST", region_url + "location-change-requests/", location_change),
         ("POST", region_url + f"location-change-requests/{screens.location.pk}/withdraw/", {}),
         ("DELETE", region_url, {}),
         ("POST", tenant_url + f"regions/{screens.trash.pk}/restore/", {}),

@@ -310,6 +310,7 @@ export function Outages({
                 scope={scope}
                 timezone={timezone}
                 direct={direct}
+                propose={propose}
                 locked={!!workflow || !!lost}
                 outages={resource.data?.results}
                 ceilings={configuration ?? undefined}

@@ -38,8 +38,11 @@ sequenceDiagram
   Location change requests and Forecast email each have a site record. Inbox and request details,
   Members and invitations, and Recycle bin each have a workspace record.
 - Forecast email includes settings, recipient addresses and placements, and recorded delivery
-  history. Placement is shown when recipients are visible. Each historical email shows the
-  placements recorded for that delivery.
+  history. When recipients are visible, each row shows the effective placement and prefixes the
+  stored choice when it is Default or differs. History shows the recorded placements and wraps long
+  addresses in the recipients column.
+- Disabled checkboxes and radio buttons in read-only forms have high-contrast outlines and distinct
+  checked marks.
 - Member actions, personal pending-request markers, unread markers and review fingerprints are
   suppressed. The personal inbox filter is absent and its API answer is empty.
 - PostgreSQL permits one open visit per account and one closing per visit. Both records are retained
@@ -59,6 +62,7 @@ current platform authority and a matching workspace. The route table explicitly 
 read. Writes, downloads, saved-figure days and the standalone region plant list are closed.
 The bound document opens Plants, plant sections, Members, Inbox and Recycle bin. Account,
 foreign workspace paths and unknown paths return to Plants before their screens mount.
+A new document outside the visited workspace opens without the visit, and reopening the workspace's address resumes it.
 
 ## Failure paths
 
