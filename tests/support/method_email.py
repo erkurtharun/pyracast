@@ -82,6 +82,7 @@ def issue(
     continuous_daylight: bool = False,
     cutoff_at: datetime | None = None,
     reference: datetime | None = None,
+    stages: dict[str, object] | None = None,
 ) -> MethodIssue:
     start, end = local_day_bounds(day, "Europe/Istanbul")
     daylight_start = start if continuous_daylight else start + 9 * HOUR
@@ -133,6 +134,7 @@ def issue(
         payloads={"60": normal} if status == "issued" else None,
         outage_scenarios={} if status == "issued" else None,
         steps=steps if status == "issued" else None,
+        **({"stages": stages} if stages is not None else {}),
     )
 
 

@@ -1,12 +1,22 @@
 import hashlib
 import json
-from dataclasses import replace
+from dataclasses import fields, replace
 from datetime import date, datetime
+from math import isfinite
 
 import numpy as np
 import pytest
 
-from pyracast.forecast_method.contract import ChainMatrices, DayForecast, Member, MethodInput
+from pyracast.forecast_method import open_blend
+from pyracast.forecast_method.contract import (
+    ChainMatrices,
+    DayForecast,
+    FloatArray,
+    Member,
+    MethodInput,
+    Site,
+)
+from pyracast.forecast_method.method import open_blend_v2
 from pyracast.forecast_method.open_blend import World, build_world, issue_day
 from tests.support.open_blend import (
     FIXTURES,
@@ -14,6 +24,7 @@ from tests.support.open_blend import (
     ParityFixture,
     case_chains,
     case_inputs,
+    fixed_weather_inputs,
     read_parity,
 )
 
@@ -69,6 +80,81 @@ def test_day_forecast_matches_the_synthetic_reference(parity: ParityFixture, nam
             for run in inputs.runs
             if run.day == day and run.member in actual.members_used
         }
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["full", "icon_missing", "lone_member", "partial_slot_day", "short_analog", "short_meter"],
+)
+def test_each_calculation_stage_matches_its_forecast_hours(
+    parity: ParityFixture, name: str
+) -> None:
+    inputs, world, chains, _ = prepared(parity, name)
+    for day in inputs.target_days:
+        result = issue_day(world, chains, day)
+        stages = result.stages
+        assert stages is not None
+        assert len(fields(stages)) == 7
+        assert all(
+            len(getattr(stages, stage.name)) == len(result.hours) for stage in fields(stages)
+        )
+        if not result.hours:
+            continue
+        target = world.day_index == world.days.index(day)
+        assert stages.daylight == tuple(map(bool, world.daylight[target]))
+        blend = np.asarray(stages.blend_mw, dtype=np.float64)
+        finite_daylight = blend[np.asarray(stages.daylight, dtype=bool) & np.isfinite(blend)]
+        assert result.diagnostics.blend_mwh == (
+            finite_daylight.sum() if len(finite_daylight) else None
+        )
+        for index, hour in enumerate(result.hours):
+            if not stages.daylight[index]:
+                assert (hour.source, hour.power_mw) == ("blend", 0.0)
+            corrected, floored = stages.corrected_mw[index], stages.floored_mw[index]
+            if hour.source == "blend":
+                assert corrected is floored is None
+            else:
+                for power in (
+                    stages.pooled_mw[index],
+                    stages.uncapped_mw[index],
+                    corrected,
+                    floored,
+                ):
+                    assert power is not None
+                    assert isfinite(power)
+                if hour.source == "low_sun":
+                    assert floored is not None
+                    assert hour.power_mw == min(floored, world.cap_mw[target][index])
+        for stage in fields(stages)[1:]:
+            assert all(value is None or isfinite(value) for value in getattr(stages, stage.name))
+
+
+def test_unity_reference_matches_a_blend_with_unity_levels(
+    parity: ParityFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    inputs, world, chains, _ = prepared(parity, "full")
+    fit_levels = open_blend.fit_levels
+
+    def unity(world: World, power: FloatArray, meter: FloatArray) -> FloatArray:
+        levels = fit_levels(world, power, meter)
+        return np.where(np.isfinite(levels), 1.0, levels)
+
+    monkeypatch.setattr(open_blend, "fit_levels", unity)
+    for day in inputs.target_days:
+        stages = issue_day(world, chains, day).stages
+        assert stages is not None
+        assert stages.unity_mw == stages.blend_mw
+
+
+@pytest.mark.parametrize(("day", "hours"), [(date(2026, 3, 29), 23), (date(2026, 10, 25), 25)])
+def test_stage_hours_follow_the_local_clock_change(day: date, hours: int) -> None:
+    inputs = fixed_weather_inputs((day,), 85, Site(46, 14, 300), "Europe/Ljubljana")
+    (result,) = open_blend_v2(inputs).days
+    assert result.status == "issued"
+    stages = result.stages
+    assert stages is not None
+    assert len(result.hours) == hours
+    assert all(len(getattr(stages, stage.name)) == hours for stage in fields(stages))
 
 
 def test_meter_after_the_cutoff_cannot_change_a_day_or_its_daylight_coverage(
@@ -151,6 +237,7 @@ def test_missing_daylight_returns_all_hours_with_the_gap_marked(parity: ParityFi
     assert len(actual.hours) == len(rows)
     assert actual.hours[hour_index].source == "missing"
     assert actual.hours[hour_index].power_mw is None
+    assert actual.stages is None
 
 
 def test_synthetic_fixtures_match_their_manifest_and_size_limit() -> None:

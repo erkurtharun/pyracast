@@ -14,7 +14,7 @@ from pyracast.notifications.models import NotificationDelivery
 from pyracast.notifications.operations import recipient_limit
 from pyracast.notifications.preparation import prepare_delivery
 from pyracast.notifications.scheduler import enqueue_due
-from tests.support.method_email import TOMORROW, enroll_reminder, issue
+from tests.support.method_email import TODAY, TOMORROW, enroll_reminder, issue
 from tests.support.notification_transmission import replying
 from tests.support.notifications import SLOT, configured, ready
 
@@ -32,7 +32,12 @@ def test_unexpected_render_failure_sends_a_frozen_plain_unavailable_notice(
     renderer: str,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    delivery = ready()
+    system, _ = configured()
+    facts = enroll_reminder(system, monkeypatch)
+    issue(facts, TODAY, SLOT - timedelta(days=1), 40)
+    issue(facts, TOMORROW, SLOT - timedelta(hours=1), 50)
+    (delivery_id,) = enqueue_due(SLOT)
+    delivery = NotificationDelivery.objects.get(pk=delivery_id)
 
     def broken(*args: object, **kwargs: object) -> EmailMultiAlternatives:
         raise RuntimeError("The shared renderer cannot be used.")
@@ -62,6 +67,8 @@ def test_unexpected_render_failure_sends_a_frozen_plain_unavailable_notice(
     assert messages[0].body == messages[1].body
     assert "This email contains no figures." in messages[0].body
     assert not messages[0].attachments
+    assert delivery.method_issue_id is None
+    assert delivery.today_issue_id is None
 
 
 def test_a_broken_html_template_still_sends_the_same_frozen_plain_notice_on_retry(
@@ -157,6 +164,34 @@ def test_render_failure_on_retry_keeps_the_prepared_forecast_vintage(
         None,
         delivery.prepared_at,
     )
+
+
+def test_a_plain_retry_drops_the_same_day_link_and_keeps_the_prepared_day_ahead_issue(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, _ = configured()
+    facts = enroll_reminder(system, monkeypatch)
+    today = issue(facts, TODAY, SLOT - timedelta(days=1), 40)
+    tomorrow = issue(facts, TOMORROW, SLOT - timedelta(hours=1), 50)
+    (delivery_id,) = enqueue_due(SLOT)
+    delivery = NotificationDelivery.objects.get(pk=delivery_id)
+    assert prepare_delivery(delivery, SLOT)
+    delivery.refresh_from_db()
+    assert delivery.today_issue_id == today.pk
+    assert delivery.method_issue_id == tomorrow.pk
+
+    def broken(*args: object, **kwargs: object) -> EmailMultiAlternatives:
+        raise RuntimeError("The prepared figures could not be rendered.")
+
+    monkeypatch.setattr(jobs, "build_message", broken)
+    assert jobs.process_notification(delivery.pk, SLOT)
+    delivery.refresh_from_db()
+    assert delivery.status == "sent"
+    assert delivery.forecast_kind == "unavailable"
+    assert delivery.prepared_message is not None
+    assert delivery.prepared_message["format"] == "plain"
+    assert delivery.method_issue_id == tomorrow.pk
+    assert delivery.today_issue_id is None
 
 
 def test_render_failure_of_a_message_without_a_preparation_time_dates_it_at_its_slot(

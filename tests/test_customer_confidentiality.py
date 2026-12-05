@@ -10,6 +10,8 @@ from typing import Any
 
 import pytest
 from django.contrib.auth.models import User
+from django.core import mail
+from django.core.mail import EmailMultiAlternatives
 from django.core.management import call_command
 from django.test import Client
 from django.urls import URLPattern, URLResolver, get_resolver
@@ -30,8 +32,17 @@ from pyracast.incidents.candidates import sync_signals
 from pyracast.incidents.detection_state import OutageReferenceSource
 from pyracast.incidents.models import OutageCandidate
 from pyracast.irradiance import local_day_bounds
+from pyracast.notifications.jobs import process_notification
+from pyracast.notifications.models import NotificationDelivery
 from pyracast.openmeteo.series import Model
-from pyracast.plants.models import CalibrationRun, ForecastSeries, MeasurementBasis
+from pyracast.plants.models import (
+    CalibrationRun,
+    ForecastSeries,
+    MeasurementBasis,
+    MethodIssue,
+    Plant,
+    PlantMethodFacts,
+)
 from pyracast.plants.outage_signals import DERATING_ALGORITHM, STOP_ALGORITHM, OutageSignal
 from pyracast.plants.production_changes import ProductionChange, change_production
 from tests.support.change_request_boundaries import (
@@ -39,7 +50,10 @@ from tests.support.change_request_boundaries import (
     make_request_case,
     production_request,
 )
-from tests.support.domain import NOW, make_system
+from tests.support.domain import NOW, System, make_system
+from tests.support.method_email import TODAY, TOMORROW, issue
+from tests.support.method_email import method_email as method_email
+from tests.support.notifications import LOCAL_MAIL, SLOT, attached_sheet
 from tests.support.provisional_measurements import DAY
 from tests.support.series_reads import (
     HOUR,
@@ -396,6 +410,7 @@ CUSTOMER_FIELDS = {
     "workspace_recipients",
 }
 PRIVATE_VALUES = (
+    "987654.321",
     "private-account-k05",
     "private-site-k05",
     "private-authorization-k05",
@@ -419,6 +434,9 @@ PRIVATE_KEYS = {
     "source_binding_id",
     "source_name",
     "source_reference",
+    "stages",
+    "today_issue",
+    "today_issue_id",
 }
 COMPARISON_EXPORT_ROUTE = (
     "api/tenants/<int:tenant_id>/regions/<int:region_id>/plants/<int:plant_id>/performance/export/"
@@ -731,8 +749,8 @@ def _workbook_strings(content: bytes, disposition: str, automatic: bool) -> set[
             strings.add(sheet.title)
             for row in sheet.iter_rows():
                 for cell in row:
-                    if isinstance(cell.value, str):
-                        strings.add(cell.value)
+                    if cell.value is not None:
+                        strings.add(str(cell.value))
                     if cell.comment is not None:
                         strings.update((cell.comment.text, cell.comment.author))
     finally:
@@ -749,6 +767,20 @@ def _confidentiality_hits(
     )
 
 
+def _private_stages() -> dict[str, object] | None:
+    if "stages" not in {field.name for field in MethodIssue._meta.concrete_fields}:
+        return None
+    return {
+        "daylight": [True] * 24,
+        "unity_mw": [987654.321] * 24,
+        "blend_mw": [1.0] * 24,
+        "pooled_mw": [1.0] * 24,
+        "uncapped_mw": [1.0] * 24,
+        "corrected_mw": [None] * 24,
+        "floored_mw": [None] * 24,
+    }
+
+
 @pytest.mark.django_db(transaction=True)
 def test_customer_surfaces_never_name_a_weather_source(series_reads: SeriesReads) -> None:
     read = series_reads
@@ -759,7 +791,7 @@ def test_customer_surfaces_never_name_a_weather_source(series_reads: SeriesReads
     _store_provider_records(read)
     read.seed_readings()
     read.issue(-1, issued_at=plan_day_start(read, -1) - 13 * HOUR)
-    read.issue(1)
+    read.issue(1, stages=_private_stages())
     retrospective_plan_issue(read, -1, time(8))
     retrospective_plan_issue(read, -2, time(8))
     mapping = official_mapping(read, MeasurementBasis.NET_EXPORT)
@@ -824,6 +856,37 @@ def test_customer_surfaces_never_name_a_weather_source(series_reads: SeriesReads
             ):
                 hits[surface] = disclosures
     assert hits == {}
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("language", ["en", "tr"])
+def test_calculation_stages_and_issue_links_are_private_in_forecast_mail(
+    method_email: tuple[System, Plant, NotificationDelivery, PlantMethodFacts],
+    language: str,
+    settings: Any,
+) -> None:
+    _, _, delivery, facts = method_email
+    settings.MAILERS = LOCAL_MAIL
+    delivery.language = language
+    delivery.save(update_fields=("language",))
+    today = issue(facts, TODAY, SLOT - timedelta(days=1), 40, stages=_private_stages())
+    tomorrow = issue(facts, TOMORROW, SLOT - timedelta(hours=1), 50)
+
+    assert process_notification(delivery.pk, SLOT)
+    delivery.refresh_from_db()
+    assert delivery.status == "sent"
+    assert delivery.method_issue_id == tomorrow.pk
+    if _private_stages() is not None:
+        assert delivery.today_issue_id == today.pk
+    (message,) = mail.outbox
+    assert isinstance(message, EmailMultiAlternatives)
+    surfaces = [message.subject, message.body, *(part.content for part in message.alternatives)]
+    surfaces.extend(str(cell) for row in attached_sheet(message).values for cell in row)
+    assert all(
+        marker not in value
+        for marker in ("987654.321", "today_issue", "stages")
+        for value in surfaces
+    )
 
 
 @pytest.mark.django_db(transaction=True)

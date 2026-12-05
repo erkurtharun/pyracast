@@ -15,7 +15,16 @@ from tests.support.hosted_weather import recorded_history, refuse_socket
 from tests.support.plant_operations import make_plant
 
 if TYPE_CHECKING:
-    from pyracast.forecast_method.contract import DayStatus, MethodInput, MethodOutput
+    from pyracast.forecast_method.contract import (
+        DayDiagnostics,
+        DayForecast,
+        DayStages,
+        DayStatus,
+        HourForecast,
+        Member,
+        MethodInput,
+        MethodOutput,
+    )
     from pyracast.method_forecasts.models import MethodSlotJob
     from pyracast.plants.models import PlantMethodFacts
 
@@ -100,15 +109,40 @@ def weather_transport(
     return received
 
 
+def sample_stages(count: int) -> DayStages:
+    from pyracast.forecast_method.contract import DayStages
+
+    values = (0.1 + 0.2,) * count
+    missing = (None,) * count
+    return DayStages((True,) * count, values, values, values, values, missing, missing)
+
+
+type MakeDay = Callable[
+    [date, DayStatus, tuple[Member, ...], tuple[HourForecast, ...], DayDiagnostics], DayForecast
+]
+
+
+def _sample_day(
+    day: date,
+    status: DayStatus,
+    members: tuple[Member, ...],
+    hours: tuple[HourForecast, ...],
+    diagnostics: DayDiagnostics,
+) -> DayForecast:
+    from pyracast.forecast_method.contract import DayForecast
+
+    return DayForecast(day, status, members, hours, diagnostics, stages=sample_stages(len(hours)))
+
+
 def fake_version(
     monkeypatch: pytest.MonkeyPatch,
     *,
     status: DayStatus = "issued",
     before_return: Callable[[], None] | None = None,
+    make_day: MakeDay = _sample_day,
 ) -> list[MethodInput]:
     from pyracast.forecast_method.contract import (
         DayDiagnostics,
-        DayForecast,
         HourForecast,
         Member,
         MethodOutput,
@@ -139,7 +173,7 @@ def fake_version(
         return MethodOutput(
             version,
             tuple(
-                DayForecast(
+                make_day(
                     day,
                     status,
                     used,

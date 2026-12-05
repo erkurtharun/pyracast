@@ -255,6 +255,7 @@ class SeriesReads:
         missing_hour_energy: int | None = None,
         partial: bool = False,
         frozen: bool = False,
+        stages: dict[str, object] | None = None,
     ) -> MethodIssue:
         day = local_day(offset)
         configuration = self.plant.current_configuration
@@ -304,6 +305,7 @@ class SeriesReads:
             steps=steps,
             inputs={"test_internal": "private"},
             diagnostics={"members": MEMBERS, "test_internal": "private"},
+            **({"stages": stages} if stages is not None else {}),
         )
 
     def retrospective(

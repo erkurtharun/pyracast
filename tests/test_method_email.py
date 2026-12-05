@@ -119,6 +119,7 @@ def test_email_shows_both_days_from_the_latest_update(
     assert process_notification(selected.pk, selected.scheduled_for)
     selected.refresh_from_db()
     assert selected.method_issue_id == tomorrow.pk
+    assert selected.today_issue_id == today.pk
     assert selected.forecast_kind == "current"
     assert selected.prepared_message is not None
     rows = selected.prepared_message["report_context"]["days"]
@@ -231,6 +232,7 @@ def test_email_shows_the_figure_and_names_the_missing_day(
     ]
     assert delivery.forecast_kind == ("unavailable" if missing == TOMORROW else "current")
     assert delivery.method_issue_id == (None if missing == TOMORROW else selected.pk)
+    assert delivery.today_issue_id == (selected.pk if missing == TOMORROW else None)
 
 
 def test_email_without_either_day_has_no_figures_or_workbook(
