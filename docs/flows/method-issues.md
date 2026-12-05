@@ -19,7 +19,9 @@ or uses the available fallbacks at the 05:55 check. A later check can recover mi
 - The declaration migration stamps each existing facts revision with the plant's only point.
   Before changing the schema it refuses a revision recorded before the plant's first approved
   configuration, and every plant with facts that has been at more than one point: its
-  configurations differ from its region's point or its region has an approved location move.
+  configurations differ from its region's point, or an approved location request of its region
+  targets another point or has no configuration at or before its base revision to show where
+  it started. A request that only corrected the time zone at a configured point does not count.
 - The form proposes the existing altitude within the same 0.01-degree cell. For a different
   cell it proposes the earliest stored elevation at that point when available. The proposal
   keeps an existing history start. An initial proposal uses the later of the production start

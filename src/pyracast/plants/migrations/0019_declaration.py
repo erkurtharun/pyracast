@@ -42,7 +42,9 @@ def preflight(apps: Apps, schema_editor: BaseDatabaseSchemaEditor) -> None:
             )
             UNION ALL
             -- Business decision: the cutover does not reconstruct where the facts of a plant that
-            -- has been at more than one point were recorded.
+            -- has been at more than one point were recorded. A region's point changes only by an
+            -- approved request, so one that targets the current point keeps the plant at one point
+            -- when a configuration of an earlier or equal revision shows the point it started from.
             SELECT 'Plant', plant.id,
                    'forecast details of a plant that has been at more than one location'
             FROM plants_plant AS plant
@@ -56,8 +58,17 @@ def preflight(apps: Apps, schema_editor: BaseDatabaseSchemaEditor) -> None:
                             IS DISTINCT FROM (region.latitude, region.longitude)
                   )
                   OR EXISTS (
-                      SELECT 1 FROM regions_regionlocationchangerequest AS move
-                      WHERE move.region_id = plant.region_id AND move.status = 'approved'
+                      SELECT 1 FROM regions_regionlocationchangerequest AS change
+                      WHERE change.region_id = plant.region_id AND change.status = 'approved'
+                        AND (
+                            (change.latitude, change.longitude)
+                                IS DISTINCT FROM (region.latitude, region.longitude)
+                            OR NOT EXISTS (
+                                SELECT 1 FROM plants_plantconfiguration AS configuration
+                                WHERE configuration.plant_id = plant.id
+                                  AND configuration.region_revision <= change.base_revision
+                            )
+                        )
                   )
               )
             UNION ALL
