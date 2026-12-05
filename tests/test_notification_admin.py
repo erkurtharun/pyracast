@@ -75,7 +75,7 @@ def test_the_delivery_list_reads_a_fixed_number_of_queries() -> None:
         offset = timedelta(hours=hours)
         delivery = NotificationDelivery.objects.create(
             schedule=first.schedule,
-            binding=first.binding,
+            region_revision=first.region_revision,
             scheduled_for=first.scheduled_for + offset,
             available_at=first.available_at + offset,
             preparation_deadline=first.preparation_deadline + offset,

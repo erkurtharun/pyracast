@@ -1,9 +1,8 @@
 from dataclasses import dataclass
 from datetime import UTC, datetime, time, timedelta
 
-from django.db.models import OuterRef, QuerySet, Subquery
+from django.db.models import QuerySet
 
-from pyracast.connections.currency import region_is_current
 from pyracast.connections.models import ProviderAccount, SiteBinding
 from pyracast.forecasts.models import (
     CollectionEndpoint,
@@ -11,7 +10,7 @@ from pyracast.forecasts.models import (
     CollectionJobError,
     CollectionJobStatus,
 )
-from pyracast.regions.models import Region
+from pyracast.regions.models import Region, RegionStatus
 from pyracast.update_clock import MORNING_UTC, qualified_zone
 
 HISTORY_REQUESTS_PER_DAY = 1
@@ -43,12 +42,6 @@ def approval_job(binding_id: int) -> tuple[int, datetime] | None:
         .filter(binding_id=binding_id)
         .values_list("pk", "scheduled_for")
         .first()
-    )
-
-
-def approval_job_time(binding: OuterRef) -> Subquery:
-    return Subquery(
-        _forecast_jobs_by_creation().filter(binding_id=binding).values("scheduled_for")[:1]
     )
 
 
@@ -133,12 +126,11 @@ def next_forecast_slot(now: datetime, timing: ForecastTiming) -> datetime | None
 
 
 def update_start(region: Region) -> datetime | None:
-    binding = region.approved_binding
     if (
-        binding is None
-        or not region_is_current(binding, region)
+        region.deleted_at is not None
+        or region.status != RegionStatus.APPROVED
+        or region.approved_revision != region.revision
         or not qualified_zone(region.timezone)
     ):
         return None
-    first = approval_job(binding.pk)
-    return first[1] if first is not None else None
+    return region.approved_at

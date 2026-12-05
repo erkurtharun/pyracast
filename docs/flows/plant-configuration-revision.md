@@ -1,6 +1,6 @@
 # Edit a plant's name and technical configuration
 
-A workspace administrator saves the plant name and electrical or geometry parameters from the Settings tab (or the `configure_plant` command); a platform administrator does the same from the console details page. The values are one typed `PlantParameters` (`plants/parameters.py`), validated before any transaction opens. One server rule (`operations.plant_edit_block`) refuses the edit of a suspended plant or of an approved plant whose approved connection is not current. While the region is pending or rejected the save records the declaration in the plant's `PlantSubmission`, which approval activates; otherwise it is saved against the current approved binding. A save whose values and binding equal the declaration changes nothing; a name-only change renames the plant and its region; any other change appends an immutable `PlantConfiguration` revision, switches the plant to it, preserves the automatic calibration schedule, supersedes unfinished calibration runs and inserts fresh history jobs for a connected EPİAŞ plant. Every change advances `Plant.parameters_revision`, and a save made from an older revision is refused. Viewers see the form read-only.
+A workspace administrator saves the plant name and electrical or geometry parameters from the Settings tab (or the `configure_plant` command). A platform administrator does the same from the console details page. The values are one typed `PlantParameters` (`plants/parameters.py`), validated before any transaction opens. One server rule (`operations.plant_edit_block`) refuses edits while the plant is suspended. While the region is pending or rejected the save records the declaration in the plant's `PlantSubmission` for activation at approval. An approved plant saves its values with the current approved location and optional binding. A save at the same location with the same values writes nothing. A name-only change renames the plant and its region. A change to technical details or the approved location appends an immutable `PlantConfiguration` revision, switches the plant to it, preserves the automatic calibration schedule, supersedes unfinished calibration runs and inserts fresh history jobs for a connected EPİAŞ plant. Every change advances `Plant.parameters_revision`, and a save made from an older revision is refused. Viewers see the form read-only.
 
 ## Entry points
 
@@ -29,12 +29,12 @@ sequenceDiagram
     end
     V->>O: "PlantParameters, expected_revision"
     O->>DB: "BEGIN, lock tenant, region, plant"
-    alt suspended, or approved without a current approved binding
+    alt suspended
         O-->>V: "DomainError plant_edit_blocked"
         V-->>UI: "400 plant_edit_blocked, reason"
     else lock wait over 5 s
         V-->>UI: "503 busy, Retry-After 1"
-    else values and binding equal the declaration
+    else values and location revision equal the declaration
         O-->>V: "Plant, nothing written"
     else changed and expected_revision is not the plant's revision
         O-->>V: StaleParametersError
@@ -43,7 +43,7 @@ sequenceDiagram
         O->>DB: "rename when the name differs; upsert PlantSubmission (base = current configuration), event submission_saved"
     else name only
         O->>DB: "plant_renamed, and region_renamed when the region name differs"
-    else declared values or binding changed
+    else declared values or location revision changed
         O->>DB: "rename, insert revision n+1, repoint plant, supersede runs"
         O->>DB: "event configuration_created, EpiasCollectionJob rows if connected"
     end
@@ -56,11 +56,10 @@ sequenceDiagram
 
 | Table | R/W | What |
 | --- | --- | --- |
-| `accounts_tenant`, `accounts_membership`, `regions_region` | R | Tenant then region locked; membership read by the route policy and `authorize_workspace_admin`; region `status` and `approved_binding` decide the block and the branch |
-| `connections_sitebinding`, `connections_provideraccount` | R | `binding_is_current` (region approved at the binding's revision, account enabled and authorized, credential revision) |
+| `accounts_tenant`, `accounts_membership`, `regions_region` | R | Tenant then region locked; membership read by the route policy and `authorize_workspace_admin`; region status controls suspension and the approved revision controls configuration currency |
 | `plants_plant` | R/W | Locked; `name`, `parameters_revision` and `current_configuration` |
 | `plants_plantsubmission` | W | Upserted while the region is pending or rejected, with `base_configuration` = the configuration current then; it is the declaration while that base is still current (`parameters.declaration`) |
-| `plants_plantconfiguration`, `plants_plantevent`, `plants_calibrationrun` | R/W, W, W | New row per changed save, `revision` = previous + 1; events `submission_saved`, `configuration_created`, `plant_renamed` (old and new name); `pending` and `running` runs become `superseded` (reason `configuration_changed`) with one `calibration_completed` event each |
+| `plants_plantconfiguration`, `plants_plantevent`, `plants_calibrationrun` | R/W, W, W | Each new row stores the approved region revision, latitude, longitude, time zone and optional site. The configuration revision increments by one. events `submission_saved`, `configuration_created`, `plant_renamed` (old and new name); `pending` and `running` runs become `superseded` (reason `configuration_changed`) with one `calibration_completed` event each |
 | `metering_epiasconnection`, `metering_epiascollectionjob` | R, W | Enabled connection: 90 realtime jobs and, with a settlement plant, 12 settlement months for the new configuration; rows only, dispatched later |
 | `regions_region`, `regions_auditevent` | W | A new plant name also renames the region: `region_renamed` |
 
@@ -79,7 +78,7 @@ sequenceDiagram
 | Missing CSRF token | 403 `csrf_failed` |
 | Region or plant absent, trashed or of another tenant | 404 `not_found` (also when trashed between the view check and the lock) |
 | Unknown field, missing `expected_revision` or below 1, missing, blank or over-long name, a name with a NUL character, missing or null capacity, non-numeric or boolean value, capacity 0 or negative, tilt outside 0 to 90, azimuth outside 0 to below 360, angles without fixed mounting | 400 `invalid_request` with `fields` (`message` alone for an unknown field) |
-| Suspended region, or approved region whose approved binding is missing or not current (provider account disabled or credentials changed) | 400 `plant_edit_blocked`, the reason's sentence (`EDIT_BLOCK_MESSAGES`); the console shows an operator sentence (`CONSOLE_MESSAGES`) |
+| Suspended region | 400 `plant_edit_blocked`, the reason's sentence (`EDIT_BLOCK_MESSAGES`); the console shows an operator sentence (`CONSOLE_MESSAGES`) |
 | A change saved from another `parameters_revision` | 409 `plant_parameters_changed`, `current` is the plant (`api.errors.current_on_conflict`); the form keeps every edit, lists the fields changed on the server with earlier and current value, keeps a value both sides changed with the server value beside it and names an angle edit dropped after a mounting change |
 | Lock wait over 5 s (`lock_timeout`) | 503 `busy`, `Retry-After: 1` |
 | Console: the shown details, revision or review status changed | Refused with a reload link; nothing saved |
@@ -90,8 +89,8 @@ sequenceDiagram
 
 - Lock order is tenant, region, plant; `connect_epias` locks region then plant, so the region lock serializes it with a revision. The console details save takes the same locks before its version check, and its version covers the region revision, the review status and the shown values, so a form opened before an approval is refused.
 - `PUT` is a full replace: omitted optional fields fall back to null, `net_export` and `unknown`. Numbers are compared as floats with a negative zero held as zero (`parameters.without_negative_zero`), so equal values in another form are no change.
-- `expected_revision` applies only to a change: an unchanged save from an older revision succeeds and writes nothing. `parameters_revision` advances with every change of the name or a declared value; a rebind alone (approved binding other than the configuration's) makes a revision without advancing it. The command overwrites without `--expected-revision` and prints the parameters revision it started from under the plant lock and the one it saved, or "unchanged".
-- On the configuration branch a revision is made only when a declared value or the binding differs; a name-only save keeps the configuration, calibration, automation and EPİAŞ jobs. A revision starts uncalibrated because activations are per configuration (`forecasting.calibration_at`). A plant rename (`_rename`, on both branches) also renames the region unless it already has that name.
+- `expected_revision` applies only to a change: an unchanged save from an older revision succeeds and writes nothing. `parameters_revision` advances with every change of the name or a declared value; a location revision change alone appends a configuration and keeps the parameters revision. The command overwrites without `--expected-revision` and prints the parameters revision it started from under the plant lock and the one it saved, or "unchanged".
+- On the configuration branch a revision is made only when a declared value or the approved location revision differs; a name-only save keeps the configuration, calibration, automation and EPİAŞ jobs. A revision starts uncalibrated because activations are per configuration (`forecasting.calibration_at`). A plant rename (`_rename`, on both branches) also renames the region unless it already has that name.
 - A plant in review records every technical edit in its submission, also when it was approved before; the submission awaits approval while its `base_configuration` is the plant's current configuration, and `PlantOutput.parameters` shows it, else the current configuration.
 - Only `pending` and `running` runs are superseded; earlier activations stay on their revision. Old EPİAŞ jobs are superseded lazily when claimed (`metering/jobs.py` `_current`).
 - Validation exists in `PlantInput`, `PlantParameters` (the command and the console reach it too), the constraints and the browser; `PlantParameters` is authoritative and names the refused field. No calculation reads the angles; only tracking mounting changes the transfer (`plants/transfer.py`).

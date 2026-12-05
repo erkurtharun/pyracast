@@ -1,7 +1,10 @@
+from datetime import timedelta
+
 import pytest
 from django.db import connection
 from django.db.migrations.executor import MigrationExecutor
 
+from pyracast.forecasts.models import CollectionJob
 from pyracast.plants.models import Plant, PlantSubmission
 from pyracast.plants.parameters import declaration
 from pyracast.regions.models import Region
@@ -23,7 +26,13 @@ def test_an_upgrade_lists_a_started_purge_and_keeps_every_plant_on_its_configura
 ) -> None:
     system, plant = make_plant(monkeypatch)
     PlantSubmission.objects.create(plant=plant, submitted_by=system.member, dc_capacity_mw=1)
-    waiting, _ = sibling(system)
+    waiting, waiting_binding = sibling(system)
+    CollectionJob.objects.create(
+        binding=waiting_binding,
+        target_date=NOW.date() + timedelta(days=1),
+        scheduled_for=NOW,
+        available_at=NOW,
+    )
     migrate(*PREVIOUS)
     try:
         apps = MigrationExecutor(connection).loader.project_state(list(PREVIOUS)).apps

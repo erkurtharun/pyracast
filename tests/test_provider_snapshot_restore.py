@@ -321,7 +321,7 @@ def test_the_scheduler_backfills_no_slot_before_approval_after_a_restore(
     assert CollectionJob.objects.count() == jobs
 
 
-def test_a_reminder_before_approval_does_not_wait_for_a_collection_after_a_restore(
+def test_a_reminder_at_approval_does_not_wait_for_a_collection_after_a_restore(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     system = restore_system(monkeypatch)
@@ -333,13 +333,15 @@ def test_a_reminder_before_approval_does_not_wait_for_a_collection_after_a_resto
         language="en",
         enabled=True,
         recipients=["owner@example.com"],
-        times=["15:50"],
+        times=["16:00"],
         now=NOW - timedelta(days=7),
     )
     notification_scheduler.enqueue_due(NOW + timedelta(seconds=30))
     delivery = NotificationDelivery.objects.get(
-        schedule__region=system.region, scheduled_for=local(date(2026, 11, 9), 15, 50)
+        schedule__region=system.region, scheduled_for=local(date(2026, 11, 9), 16)
     )
+    system.region.refresh_from_db()
+    assert delivery.scheduled_for == system.region.approved_at
     assert delivery.preparation_deadline > NOW + timedelta(minutes=1)
 
     assert prepare_delivery(delivery, NOW + timedelta(minutes=1))

@@ -307,7 +307,7 @@ def _failed_prepared_delivery(monkeypatch: pytest.MonkeyPatch) -> models.Model:
         schedule=ReminderSchedule.objects.create(region=system.region, effective_from=SLOT),
         scheduled_for=SLOT,
         available_at=SLOT,
-        binding=system.binding,
+        region_revision=system.binding.region_revision,
         preparation_deadline=SLOT,
         status="failed",
         last_error="mail_rejected",

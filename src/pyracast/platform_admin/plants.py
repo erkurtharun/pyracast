@@ -252,11 +252,7 @@ def new_plant(request: HttpRequest, tenant_id: int, *, site: PlatformAdminSite) 
         )
         messages.success(
             request,
-            _(
-                "Plant %(name)s created. Next, set up its provider connection, "
-                "then validate and approve it."
-            )
-            % {"name": region.name},
+            _("Plant %(name)s created.") % {"name": region.name},
         )
         return redirect("admin:workspace_plant", region_id=region.pk)
 
@@ -294,13 +290,7 @@ def plant_details_page(
         except (Tenant.DoesNotExist, Region.DoesNotExist, Plant.DoesNotExist) as missing:
             raise Http404 from missing
         if location_changed:
-            messages.success(
-                request,
-                _(
-                    "Plant saved. The plant is back in review with its corrected "
-                    "location. Set up its provider connection again."
-                ),
-            )
+            messages.success(request, _("Location saved. Plant in review."))
         elif parameters_changed:
             messages.success(request, _("Plant saved."))
         else:

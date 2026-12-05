@@ -5,7 +5,7 @@ A developer runs `pyracast fixture_demo --username <administrator>` against a lo
 ## Entry points
 
 - Command `fixture_demo` (`src/pyracast/forecasts/management/commands/fixture_demo.py` `Command.handle` and `run_demo`, started through `pyracast.cli.main`). Option `--username` (required). Actor: a developer with an active staff superuser account, as `bootstrap_admin` creates it. No screen and no endpoint.
-- Documented only in `README.md` section "First administrator and demo", after `bootstrap_admin`; the command itself never checks MFA. Steps in order: `submit_region`, `create_plant`, `create_account`, `configure_binding`, `validate_binding`, `approve_region`, `collect` (`submit_region` and `configure_binding` in `src/pyracast/regions/operations.py`; `create_plant` in `src/pyracast/plants/operations.py`; `create_account` in `src/pyracast/connections/operations.py`; `validate_binding` in `src/pyracast/forecasts/validation.py`; `approve_region` in `src/pyracast/plants/approval.py`; `collect` in `src/pyracast/forecasts/jobs/collect.py` with the plant publication hooks `PUBLICATION` of `src/pyracast/plants/publication.py`), with `FixtureProvider` (`src/pyracast/providers.py`) and `calculate` (`src/pyracast/calculation.py`).
+- Documented only in `README.md` section "First administrator and demo", after `bootstrap_admin`; the command itself never checks MFA. Steps in order: `submit_region`, `create_plant`, `create_account`, a direct `SiteBinding` insert with a `binding_configured` audit event (`_binding`; `configure_binding` refuses a region that never had a site), `validate_binding`, `approve_region`, `collect` (`submit_region` in `src/pyracast/regions/operations.py`; `create_plant` in `src/pyracast/plants/operations.py`; `create_account` in `src/pyracast/connections/operations.py`; `validate_binding` in `src/pyracast/forecasts/validation.py`; `approve_region` in `src/pyracast/plants/approval.py`; `collect` in `src/pyracast/forecasts/jobs/collect.py` with the plant publication hooks `PUBLICATION` of `src/pyracast/plants/publication.py`), with `FixtureProvider` (`src/pyracast/providers.py`) and `calculate` (`src/pyracast/calculation.py`).
 
 ## Sequence
 
@@ -28,7 +28,7 @@ sequenceDiagram
     O->>DB: "lock Tenant, check location free, insert Region, AuditEvent region_created"
     C->>O: "create_plant unless the location has one"
     O->>DB: "lock Region, insert Plant, PlantSubmission, PlantEvent"
-    C->>O: "create_account and configure_binding unless the region has a binding"
+    C->>O: "create_account and a direct SiteBinding insert unless the region has a binding"
     O->>DB: "get_or_create ProviderAccount, insert SiteBinding, AuditEvents"
     C->>O: "validate_binding with FixtureProvider unless validated"
     O->>DB: "RequestAttempt, binding validated, AuditEvent"
@@ -63,7 +63,7 @@ sequenceDiagram
 
 ## Authorization
 
-- Command: the `settings.DEBUG` gate and `is_platform_admin` (active, staff and superuser), both in `Command.handle`; there is no MFA check, the shared CLI posture. Operations: `require_platform_admin` in `create_account`, `configure_binding`, `validate_binding` and `approve_region`; `authorize_workspace_admin` in `submit_region` and `create_plant`, which lock their rows and need the actor's admin membership of the demo workspace.
+- Command: the `settings.DEBUG` gate and `is_platform_admin` (active, staff and superuser), both in `Command.handle`; there is no MFA check, the shared CLI posture. Operations: `require_platform_admin` in `create_account`, `validate_binding` and `approve_region`; `authorize_workspace_admin` in `submit_region` and `create_plant`, which lock their rows and need the actor's admin membership of the demo workspace.
 - Database: `membership_tenant_administrator_uniq` allows one administrator per workspace, so each operator gets an own demo workspace; `provideraccount_encrypted_api_key_chk` lets only a `fixture` account have an empty key. No HTTP route accepts the fixture provider.
 - Fixture provider gate: `settings.PYRACAST_FIXTURE_PROVIDER` is on with `PYRACAST_DEBUG=1` or `PYRACAST_FIXTURE_PROVIDER=1`. Without it `create_account` refuses a fixture account ("Fixture accounts are available only in development.") and `providers.adapter_for` refuses a fixture binding (`ProviderError("fixture_provider_disabled")`). `deploy/compose.yaml` pins it to `"0"` for every application container; only `deploy/compose.smoke.yaml` sets `"1"` on `api` and `worker`, where `deploy/smoke.sh` creates its own fixture account; `deploy/host_secrets.py set` refuses it for the runtime secret. The deployment check `accounts.E006` (`check --deploy`) refuses it outside debug.
 

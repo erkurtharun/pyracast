@@ -17,13 +17,15 @@ from pyracast.regions.operations import submit_region
 from tests.support.budgets import assert_scale_invariant
 from tests.support.domain import System, make_system
 from tests.support.errors import raises_code
+from tests.support.ob4 import SiteFree, approve_without_site
+from tests.support.ob4 import site_free as site_free
 from tests.support.plant_operations import make_plant
 from tests.support.trash_operations import sibling, sibling_plant
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
 
-def _sites(system: System) -> dict[int, dict[str, Any]]:
+def _sites(system: System | SiteFree) -> dict[int, dict[str, Any]]:
     client = Client()
     client.force_login(system.member)
     response = client.get(f"/api/tenants/{system.tenant.pk}/sites/")
@@ -31,7 +33,7 @@ def _sites(system: System) -> dict[int, dict[str, Any]]:
     return {row["id"]: row for row in response.json()["results"]}
 
 
-def _states(system: System, region: Region) -> tuple[str | None, str | None]:
+def _states(system: System | SiteFree, region: Region) -> tuple[str | None, str | None]:
     row = _sites(system)[region.pk]
     return row["attention"], row["edit_blocked_reason"]
 
@@ -54,24 +56,26 @@ def test_an_approved_plant_with_a_current_connection_needs_no_attention(
     assert _states(system, system.region) == (None, None)
 
 
-def test_an_approved_plant_can_be_read_only_without_needing_attention(
+def test_an_approved_plant_without_a_provider_site_has_no_edit_block(site_free: SiteFree) -> None:
+    assert approve_without_site(site_free).status_code == 302
+    assert _states(site_free, site_free.region) == (None, None)
+
+
+def test_an_approved_plant_remains_editable_with_a_disabled_account(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     system, plant = make_plant(monkeypatch)
     system.account.enabled = False
     system.account.save(update_fields=("enabled",))
-    with raises_code("plant_edit_blocked"):
-        revise_plant(
-            system.member,
-            system.tenant.pk,
-            system.region.pk,
-            plant.pk,
-            PlantParameters(name="Plant", dc_capacity_mw=140, export_limit_mw=100),
-        )
-    assert _states(system, system.region) == (
-        None,
-        "connection_unavailable",
+    revised = revise_plant(
+        system.member,
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        PlantParameters(name="Plant", dc_capacity_mw=140, export_limit_mw=100),
     )
+    assert revised.current_configuration_id != plant.current_configuration_id
+    assert _states(system, system.region) == (None, None)
 
 
 def test_a_suspended_plant_is_marked_and_its_technical_details_are_refused_with_the_reason(
@@ -234,8 +238,8 @@ def _region_in(system: System, state: str, *, with_plant: bool) -> Region:
         ("pending", False, ("setup_incomplete", None)),
         ("approved", True, (None, None)),
         ("approved", False, ("setup_incomplete", None)),
-        ("connection_stopped", True, (None, "connection_unavailable")),
-        ("connection_stopped", False, ("setup_incomplete", "connection_unavailable")),
+        ("connection_stopped", True, (None, None)),
+        ("connection_stopped", False, ("setup_incomplete", None)),
         ("suspended", True, ("suspended", "suspended")),
         ("suspended", False, ("suspended", "suspended")),
         ("rejected", True, ("review_rejected", None)),

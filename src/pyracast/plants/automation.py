@@ -32,7 +32,7 @@ from pyracast.plants.models import (
     PlantEventAction,
     PlantQuerySet,
 )
-from pyracast.plants.operations import configuration_is_current, current_configuration
+from pyracast.plants.operations import current_configuration, provider_configuration_is_current
 from pyracast.plants.preparation import prepare_calibration, request_preparation
 from pyracast.regions.models import Region, active_region
 
@@ -168,7 +168,7 @@ def promote_automatic_calibration(plant: Plant, run: CalibrationRun, now: dateti
     if not plant.automatic_calibration_enabled:
         return False
     reason: str | None
-    if not configuration_is_current(run.configuration):
+    if not provider_configuration_is_current(run.configuration):
         reason = "configuration_changed"
     elif run.status != CalibrationStatus.READY:
         reason = f"candidate_{run.status}"

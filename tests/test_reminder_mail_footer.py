@@ -130,7 +130,9 @@ def test_the_edition_uses_configured_clocks_at_a_quota_of_one(
     times: tuple[str, ...],
 ) -> None:
     reminder = delivery("en", times)
-    ProviderAccount.objects.filter(pk=reminder.binding.provider_account_id).update(daily_quota=1)
+    ProviderAccount.objects.filter(sitebinding__region_id=reminder.schedule.region_id).update(
+        daily_quota=1
+    )
 
     message = sent(reminder)
 

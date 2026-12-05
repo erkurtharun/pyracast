@@ -48,7 +48,7 @@ def test_health_report_keeps_a_bounded_query_budget(delivery_count: int) -> None
     for index in range(delivery_count):
         NotificationDelivery.objects.create(
             schedule=schedule,
-            binding=system.binding,
+            region_revision=system.binding.region_revision,
             scheduled_for=NOW - timedelta(minutes=index),
             preparation_deadline=NOW,
             available_at=NOW,
@@ -177,7 +177,7 @@ def test_incomplete_and_interrupted_deliveries_remain_visible_to_monitoring() ->
     )
     delivery = NotificationDelivery.objects.create(
         schedule=schedule,
-        binding=system.binding,
+        region_revision=system.binding.region_revision,
         scheduled_for=NOW,
         preparation_deadline=NOW,
         available_at=NOW,
@@ -237,7 +237,7 @@ def test_long_cooldown_stale_forecasts_and_missed_delivery_are_not_healthy() -> 
     )
     NotificationDelivery.objects.create(
         schedule=schedule,
-        binding=system.binding,
+        region_revision=system.binding.region_revision,
         scheduled_for=NOW,
         preparation_deadline=NOW,
         available_at=NOW,
@@ -259,7 +259,7 @@ def paused_deliveries(system: System, scheduled_for: datetime = NOW) -> None:
     for index, code in enumerate(PAUSE_CODES):
         NotificationDelivery.objects.create(
             schedule=schedule,
-            binding=system.binding,
+            region_revision=system.binding.region_revision,
             scheduled_for=scheduled_for - timedelta(minutes=index),
             preparation_deadline=scheduled_for,
             available_at=NOW,

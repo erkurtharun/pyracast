@@ -34,7 +34,7 @@ def site_cutoff(day: date, plant: PlantFacts) -> datetime:
 
 def _cutoff(day: date, site: WeatherSite, configuration: PlantConfiguration | None) -> datetime:
     if configuration is not None:
-        return forecast_cutoff(day, configuration.binding)
+        return forecast_cutoff(day, configuration)
     return site_cutoff(day, site.plant)
 
 

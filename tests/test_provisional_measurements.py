@@ -29,7 +29,7 @@ def test_hour_precedence_preserves_zero_fallback_and_manual_quality(
     settlement = acquisition(
         source, "settlement_injection", values=["0", None, "-1", "bad", "4", "5"]
     )
-    start, end = local_day_bounds(DAY, configuration.binding.timezone)
+    start, end = local_day_bounds(DAY, configuration.timezone)
     manual = ProductionObservation.objects.create(
         plant=configuration.plant,
         configuration=configuration,
@@ -63,7 +63,7 @@ def test_latest_per_source_never_backfills_an_older_acquisition(
     latest = acquisition(source, minute=1, values=["1", None])
     old_settlement = acquisition(source, "settlement_injection", values=["30"] * 24)
     acquisition(source, "settlement_injection", minute=1, values=[None, "2", "3"])
-    start, end = local_day_bounds(DAY, configuration.binding.timezone)
+    start, end = local_day_bounds(DAY, configuration.timezone)
     rows, ids = select_measurements(configuration, start, end, NOW)
     assert [row.energy_mwh for row in rows] == [1, 2, 3]
     assert old.pk not in ids
@@ -77,7 +77,7 @@ def test_equal_energy_settlement_replaces_provisional_fingerprint(
 ) -> None:
     configuration, _ = source
     acquisition(source)
-    start, end = local_day_bounds(DAY, configuration.binding.timezone)
+    start, end = local_day_bounds(DAY, configuration.timezone)
     provisional, _ = select_measurements(configuration, start, end, NOW)
     assert len(provisional) == 24
     before = selection_fingerprint(configuration, provisional, NOW)[0]
@@ -97,7 +97,7 @@ def test_provider_acquisition_cutoff_rejects_future_vintage(
     old = acquisition(source, values=["1"])
     future: dict[str, Any] = {field: NOW + timedelta(seconds=1)}
     acquisition(source, minute=1, values=["2"], **future)
-    start, end = local_day_bounds(DAY, configuration.binding.timezone)
+    start, end = local_day_bounds(DAY, configuration.timezone)
     rows, ids = select_measurements(configuration, start, end, NOW)
     assert ids == [old.pk]
     assert [row.energy_mwh for row in rows] == [1]
@@ -116,7 +116,7 @@ def test_provisional_rejects_wrong_identity_or_unknown_normalization(
 ) -> None:
     configuration, _ = source
     acquisition(source, **changes)
-    start, end = local_day_bounds(DAY, configuration.binding.timezone)
+    start, end = local_day_bounds(DAY, configuration.timezone)
     assert select_measurements(configuration, start, end, NOW) == ([], [])
 
 
@@ -137,7 +137,7 @@ def test_native_hours_and_missingness_are_preserved(
             {**valid, "period_start": "bad"},
         ],
     )
-    start, end = local_day_bounds(DAY, configuration.binding.timezone)
+    start, end = local_day_bounds(DAY, configuration.timezone)
     rows, ids = select_measurements(configuration, start, end, NOW)
     assert ids == [snapshot.pk]
     assert [(row.starts_at, row.ends_at, row.energy_mwh) for row in rows] == [
@@ -152,7 +152,7 @@ def test_pinned_sources_replay_their_selection(
     configuration, _ = source
     realtime = acquisition(source, values=["1", "2"])
     settlement = acquisition(source, "settlement_injection", values=["5", None])
-    start, end = local_day_bounds(DAY, configuration.binding.timezone)
+    start, end = local_day_bounds(DAY, configuration.timezone)
     original, ids = select_measurements(configuration, start, end, NOW)
     acquisition(source, minute=1, values=["9", "9"])
     acquisition(source, "settlement_injection", minute=1, values=["7", "7"])
@@ -205,7 +205,7 @@ def test_provisional_selection_requires_enabled_net_export_connection(
     snapshot = acquisition(source)
     connection.settlement_plant_id = None
     connection.save(update_fields=("settlement_plant_id",))
-    start, end = local_day_bounds(DAY, configuration.binding.timezone)
+    start, end = local_day_bounds(DAY, configuration.timezone)
     assert select_measurements(configuration, start, end, NOW)[1] == [snapshot.pk]
     configuration.measurement_basis = "ac_generation"
     assert select_measurements(configuration, start, end, NOW) == ([], [])
@@ -222,7 +222,7 @@ def test_invalid_job_source_and_unknown_policy_are_rejected(
     snapshot = acquisition(source)
     snapshot.job.source_kind = "settlement_injection"
     snapshot.job.save(update_fields=("source_kind",))
-    start, end = local_day_bounds(DAY, configuration.binding.timezone)
+    start, end = local_day_bounds(DAY, configuration.timezone)
     assert select_measurements(configuration, start, end, NOW) == ([], [])
     with pytest.raises(ValueError, match="Unknown measurement"):
         select_measurements(configuration, start, end, NOW, policy="unknown")
@@ -233,7 +233,7 @@ def test_latest_day_includes_provisional_but_only_completed_local_dates(
 ) -> None:
     configuration, _ = source
     acquisition(source)
-    start, end = local_day_bounds(DAY, configuration.binding.timezone)
+    start, end = local_day_bounds(DAY, configuration.timezone)
     assert latest_measurement_day(configuration, end, NOW, 0) == DAY
     assert latest_measurement_day(configuration, end - timedelta(minutes=1), NOW, 0) is None
     assert select_measurements(configuration, start + timedelta(minutes=30), end, NOW)[0][
@@ -247,7 +247,7 @@ def test_any_manual_quality_suppresses_provider_hour_with_pinned_watermark(
 ) -> None:
     configuration, connection = source
     snapshot = acquisition(source, values=["9"])
-    start, end = local_day_bounds(DAY, configuration.binding.timezone)
+    start, end = local_day_bounds(DAY, configuration.timezone)
     manual = ProductionObservation.objects.create(
         plant=configuration.plant,
         configuration=configuration,
@@ -278,6 +278,10 @@ def test_acquisitions_cannot_cross_configuration_boundaries(
         region_id=configuration.plant.region_id,
         plant=configuration.plant,
         binding=configuration.binding,
+        region_revision=configuration.region_revision,
+        latitude=configuration.latitude,
+        longitude=configuration.longitude,
+        timezone=configuration.timezone,
         revision=2,
         dc_capacity_mw=130,
         measurement_basis="net_export",
@@ -290,7 +294,7 @@ def test_acquisitions_cannot_cross_configuration_boundaries(
         else:
             snapshot.job.configuration = other
             snapshot.job.save(update_fields=("configuration",))
-        start, end = local_day_bounds(DAY, configuration.binding.timezone)
+        start, end = local_day_bounds(DAY, configuration.timezone)
         assert select_measurements(configuration, start, end, NOW) == ([], [])
         assert select_measurements(
             configuration, start, end, NOW, production_snapshot_ids=[snapshot.pk]

@@ -121,10 +121,12 @@ def first_complete_actuals(
 
 
 def select_archived_actual_source(
-    binding: SiteBinding, target_date: date, cutoff: datetime
+    binding: SiteBinding | None, target_date: date, cutoff: datetime
 ) -> ArchivedActualSource | None:
     from pyracast.forecasts.history import select_actual_snapshot
 
+    if binding is None:
+        return None
     start, end = local_day_bounds(target_date, binding.timezone)
     return _archived_actual_source(
         binding,
@@ -216,9 +218,9 @@ def _compose_native_source(
 
 
 def replay_archived_actual_source(
-    binding: SiteBinding, target_date: date, cutoff: datetime, pin: object
+    binding: SiteBinding | None, target_date: date, cutoff: datetime, pin: object
 ) -> ArchivedActualSource | None:
-    if pin is None:
+    if binding is None or pin is None:
         return None
     if not isinstance(pin, dict):
         snapshot = (

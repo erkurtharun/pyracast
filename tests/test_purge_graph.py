@@ -91,7 +91,6 @@ FOREIGN_KEYS = {
     ("method_forecasts.RetrospectiveRequest", "plant"): ORDERED,
     ("method_forecasts.RetrospectiveUnit", "request"): ORDERED,
     ("notifications.DeliveryRecipient", "delivery"): ORDERED,
-    ("notifications.NotificationDelivery", "binding"): ORDERED,
     ("notifications.NotificationDelivery", "method_issue"): ORDERED,
     ("notifications.NotificationDelivery", "schedule"): ORDERED,
     ("notifications.NotificationDelivery", "snapshot"): ORDERED,

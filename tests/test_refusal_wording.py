@@ -108,24 +108,21 @@ def test_each_panel_angle_refusal_names_the_range_of_its_own_angle(
 
 
 @pytest.mark.parametrize(
-    ("language", "suspended", "connection"),
+    ("language", "suspended"),
     [
         (
             "en",
             "Pyracast suspended this plant, so its technical details cannot be changed.",
-            "The plant's technical details cannot be changed now.",
         ),
         (
             "tr",
             "Pyracast bu santrali ask\u0131ya ald\u0131; bu nedenle teknik bilgileri "
             "değiştirilemez.",
-            "Santralin teknik bilgileri şu anda değiştirilemez.",
         ),
     ],
 )
 def test_a_blocked_technical_details_edit_says_why_it_is_blocked(
-    language: str, suspended: str, connection: str
+    language: str, suspended: str
 ) -> None:
     with translation.override(language):
         assert str(EDIT_BLOCK_MESSAGES[PlantEditBlock.SUSPENDED]) == suspended
-        assert str(EDIT_BLOCK_MESSAGES[PlantEditBlock.CONNECTION_UNAVAILABLE]) == connection

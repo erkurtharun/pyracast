@@ -199,7 +199,7 @@ def morning_sends(
     schedule.times = ["09:00", "10:00"]
     schedule.save(update_fields=("times",))
     early = NotificationDelivery.objects.create(
-        binding=system.binding,
+        region_revision=system.binding.region_revision,
         schedule=schedule,
         language=delivery.language,
         scheduled_for=SENDS[0],

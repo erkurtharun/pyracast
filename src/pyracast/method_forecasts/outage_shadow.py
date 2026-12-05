@@ -224,8 +224,7 @@ def _evaluate_issue(row: ScopedMethodIssue, now: datetime) -> Trial:
     if "as_of" not in row.inputs:
         return report
     configuration = cast(PlantConfiguration, row.configuration)
-    binding = configuration.binding
-    zone = binding.timezone
+    zone = configuration.timezone
     try:
         _, target_end = local_day_bounds(row.target_date, zone)
         if target_end > now:
@@ -248,8 +247,8 @@ def _evaluate_issue(row: ScopedMethodIssue, now: datetime) -> Trial:
         inputs = prepared.inputs
         if (inputs.plant.timezone, inputs.plant.site.latitude, inputs.plant.site.longitude) != (
             zone,
-            binding.latitude,
-            binding.longitude,
+            configuration.latitude,
+            configuration.longitude,
         ):
             return replace(report, status="binding_mismatch")
         masked = _without_supported_hours(inputs.meter, support)
@@ -283,13 +282,13 @@ def _day_ahead(
             issued_at__lt=F("cutoff_at"),
             issued_at__lte=now,
         )
-        .select_related("configuration__binding", "facts", "plant")
+        .select_related("configuration", "facts", "plant")
         .order_by("target_date", "-slot_at", "-issued_at", "-pk")
     )
     selected: dict[date, ScopedMethodIssue] = {}
     for row in rows:
         configuration = cast(PlantConfiguration, row.configuration)
-        if slot_day(row.reference_at, configuration.binding.timezone) + _DAY == row.target_date:
+        if slot_day(row.reference_at, configuration.timezone) + _DAY == row.target_date:
             selected.setdefault(row.target_date, row)
     return selected
 

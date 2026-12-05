@@ -32,7 +32,7 @@ class ReportContext(TypedDict):
 def report_plant(delivery: NotificationDelivery) -> Plant | None:
     return Plant.objects.filter(
         region_id=delivery.schedule.region_id,
-        region__tenant_id=delivery.binding.region.tenant_id,
+        region__tenant_id=delivery.schedule.region.tenant_id,
     ).first()
 
 
@@ -96,7 +96,7 @@ def _issued_day(day: date, issued: Issued | None, known_at: datetime) -> ReportD
 def report_context(
     delivery: NotificationDelivery, days: Mapping[date, Issued], *, plant: Plant | None
 ) -> dict[str, object]:
-    timezone = delivery.binding.timezone
+    timezone = delivery.schedule.region.timezone
     slot = delivery.scheduled_for
     today = slot.astimezone(ZoneInfo(timezone)).date()
     tomorrow = today + timedelta(days=1)

@@ -29,12 +29,8 @@ msgstr "İnverter çıkışındaki üretim"
 msgid "Accepted"
 msgstr "Kabul edildi"
 
-msgid ""
-"Accepting the new location removes approval. Set up, validate and approve a "
-"replacement connection before collection resumes."
-msgstr ""
-"Yeni konumu kabul etmek onayı kaldırır. Veri toplamaya devam etmeden önce "
-"yeni bağlantıyı kurun, doğrulayın ve onaylayın."
+msgid "The plant will need approval again at its new location."
+msgstr "Santralin yeni konumunda yeniden onaylanması gerekir."
 
 msgid "Account"
 msgstr "Hesap"
@@ -62,9 +58,6 @@ msgstr "Pyracast'in incelediği bir konum değişikliği talebi zaten var."
 
 msgid "Any status"
 msgstr "Tüm durumlar"
-
-msgid "Approve"
-msgstr "Onayla"
 
 msgid "Approve location change"
 msgstr "Konum değişikliğini onayla"
@@ -320,8 +313,8 @@ msgstr "Başarısız üretim verisi toplama işleri"
 msgid "Filter plants"
 msgstr "Santralleri filtrele"
 
-msgid "Find a plant, then open it to review, connect or approve."
-msgstr "Bir santral bulun; incelemek, bağlamak veya onaylamak için açın."
+msgid "Find a plant and open it."
+msgstr "Bir santral bulun ve açın."
 
 msgid "Fixed"
 msgstr "Sabit"
@@ -394,6 +387,12 @@ msgstr "Son hata"
 
 msgid "Last provider forecast"
 msgstr "Son sağlayıcı tahmini"
+
+msgid "Latest forecast"
+msgstr "Son tahmin"
+
+msgid "Forecast details missing."
+msgstr "Tahmin bilgileri eksik."
 
 msgid "Last success"
 msgstr "Son başarı"
@@ -539,6 +538,9 @@ msgstr "Kayıtlı teknik bilgi veya müşteri başvurusu yok."
 msgid "None"
 msgstr "Yok"
 
+msgid "No forecast yet."
+msgstr "Henüz tahmin yok."
+
 msgid "None saved yet"
 msgstr "Henüz kaydedilmedi"
 
@@ -627,8 +629,8 @@ msgstr "Santral"
 msgid "Plant approved"
 msgstr "Santral onaylandı"
 
-msgid "Plant approved. The first saved forecast is being prepared."
-msgstr "Santral onaylandı. İlk kayıtlı tahmin hazırlanıyor."
+msgid "Plant approved."
+msgstr "Santral onaylandı."
 
 msgid "This plant has no current technical details."
 msgstr "Bu santralin geçerli teknik bilgileri yok."
@@ -833,11 +835,8 @@ msgstr "Bu santrali reddet"
 msgid "Rejected"
 msgstr "Reddedildi"
 
-msgid ""
-"Rejecting closes this review without approval. The saved connection is not "
-"changed."
-msgstr ""
-"Reddetmek bu incelemeyi onay vermeden kapatır. Kayıtlı bağlantı değişmez."
+msgid "Rejecting closes this review without approval."
+msgstr "Reddetmek bu incelemeyi onay vermeden kapatır."
 
 msgid "Reminder times must use HH:MM."
 msgstr "Hatırlatıcı saatleri SS:DD biçiminde olmalıdır."
@@ -914,8 +913,8 @@ msgstr "Santralin veri toplama geçmişini ve onaylı bağlantısını inceleyin
 msgid "Review the recipient limit"
 msgstr "Alıcı sınırını inceleyin"
 
-msgid "Review the validation or approval message."
-msgstr "Doğrulama veya onay mesajını inceleyin."
+msgid "Reload plant"
+msgstr "Santrali yeniden yükle"
 
 msgid "Revision"
 msgstr "Revizyon"
@@ -931,9 +930,6 @@ msgstr "Sınırı kaydet"
 
 msgid "Save private setup"
 msgstr "Özel kurulumu kaydet"
-
-msgid "Save the private connection to continue."
-msgstr "Devam etmek için özel bağlantıyı kaydedin."
 
 msgid "Saved"
 msgstr "Kaydedildi"
@@ -1022,17 +1018,14 @@ msgstr "Bu santrali askıya al"
 msgid "Suspended"
 msgstr "Askıya alındı"
 
-msgid "Suspending withdraws approval. The saved connection is not changed."
-msgstr "Askıya almak onayı kaldırır. Kayıtlı bağlantı değişmez."
+msgid "Suspending withdraws approval."
+msgstr "Askıya almak onayı kaldırır."
 
 msgid "The 30-day restore period has ended."
 msgstr "30 günlük geri yükleme süresi doldu."
 
 msgid "The EPİAŞ plant ID and EIC did not match. Check both identifiers."
 msgstr "EPİAŞ santral kimliği ile EIC eşleşmedi. Her iki kimliği denetleyin."
-
-msgid "The account changed. Reload this page before saving."
-msgstr "Hesap değişti. Kaydetmeden önce bu sayfayı yeniden yükleyin."
 
 msgid ""
 "The calibration in use changed after this one was calculated. Calculate a "
@@ -1058,9 +1051,6 @@ msgid ""
 msgstr ""
 "Bu kalibrasyon hesaplandıktan sonra dönemindeki kesinti kayıtları değişti. "
 "Yeni kalibrasyon hesaplayın."
-
-msgid "The plant changed. Reload this page before saving."
-msgstr "Santral değişti. Kaydetmeden önce bu sayfayı yeniden yükleyin."
 
 msgid "The plant's technical details changed. Reload the page and try again."
 msgstr "Santralin teknik bilgileri değişti. Sayfayı yenileyip tekrar deneyin."
@@ -1123,10 +1113,6 @@ msgstr ""
 "Sağlayıcı API anahtarını reddetti. Bu hesabın güncel anahtarını girip "
 "yeniden doğrulayın."
 
-msgid "The provider setup changed. Reload this page before saving."
-msgstr ""
-"Sağlayıcı kurulumu değişti. Kaydetmeden önce bu sayfayı yeniden yükleyin."
-
 msgid "The provider's answer could not be read. Try validating again later."
 msgstr ""
 "Sağlayıcının yanıtı okunamadı. Doğrulamayı daha sonra tekrar deneyin."
@@ -1157,9 +1143,6 @@ msgstr ""
 
 msgid "The settings changed. Reload this page before saving."
 msgstr "Ayarlar değişti. Kaydetmeden önce bu sayfayı yeniden yükleyin."
-
-msgid "The setup changed. Reload this page before continuing."
-msgstr "Kurulum değişti. Devam etmeden önce bu sayfayı yeniden yükleyin."
 
 msgid ""
 "The setup could not be applied. Check the values or reload if the plant or "
@@ -1267,12 +1250,6 @@ msgstr "konum değişikliği"
 
 msgid "of"
 msgstr "/"
-
-msgid ""
-"queues the first forecast. Customers see data only after it has been saved."
-msgstr ""
-"ilk tahmini sıraya alır. Müşteriler verileri ancak kaydedildikten sonra "
-"görür."
 
 msgid ""
 "sends a real Solcast request and uses the selected account's daily quota."
@@ -1944,12 +1921,8 @@ msgstr "Teknik bilgiler"
 msgid "Fixed mounting"
 msgstr "Sabit montaj"
 
-msgid ""
-"The plant starts in review. After saving, set up its provider connection, "
-"then validate and approve it."
-msgstr ""
-"Santral önce incelemeye alınır. Kaydettikten sonra sağlayıcı bağlantısını "
-"kurun, ardından doğrulayıp onaylayın."
+msgid "The plant starts in review."
+msgstr "Santral incelemede başlar."
 
 msgid "Add plant"
 msgstr "Santral ekle"
@@ -1958,11 +1931,10 @@ msgid "Before saving"
 msgstr "Kaydetmeden önce"
 
 msgid ""
-"Saving a changed location starts a new review. The plant awaits approval "
-"again and its provider connection must be set up, validated and approved."
+"Saving a changed location starts a new review: the plant needs approval again."
 msgstr ""
-"Değişen bir konumu kaydetmek yeni bir inceleme başlatır. Santral yeniden "
-"onay bekler; sağlayıcı bağlantısı kurulmalı, doğrulanmalı ve onaylanmalıdır."
+"Değişen konumu kaydetmek yeni bir inceleme başlatır: santralin yeniden "
+"onaylanması gerekir."
 
 msgid ""
 "Changed technical details of an approved plant are saved as a new revision."
@@ -2080,14 +2052,8 @@ msgstr "Santrali düzenle"
 msgid "This workspace already has a plant at this location."
 msgstr "Bu çalışma alanında bu konumda zaten bir santral var."
 
-msgid ""
-"Technical details cannot change while the plant is suspended or its data "
-"connection is not current. Approve the plant again or validate its "
-"connection first."
-msgstr ""
-"Santral askıya alınmışken veya veri bağlantısı güncel değilken teknik "
-"bilgiler değiştirilemez. Önce santrali yeniden onaylayın veya bağlantısını "
-"doğrulayın."
+msgid "Approve the suspended plant again before changing its technical details."
+msgstr "Teknik bilgilerini değiştirmeden önce askıya alınan santrali yeniden onaylayın."
 
 msgid "Sent"
 msgstr "Gönderildi"
@@ -2179,19 +2145,11 @@ msgstr ""
 "Bu sayfayı açtıktan sonra santral değişti. Güncel bilgileri görmek için "
 "sayfayı yeniden yükleyin."
 
-msgid ""
-"Plant %(name)s created. Next, set up its provider connection, then validate "
-"and approve it."
-msgstr ""
-"%(name)s santrali oluşturuldu. Şimdi sağlayıcı bağlantısını kurun, ardından "
-"doğrulayıp onaylayın."
+msgid "Plant %(name)s created."
+msgstr "%(name)s santrali oluşturuldu."
 
-msgid ""
-"Plant saved. The plant is back in review with its corrected location. Set up "
-"its provider connection again."
-msgstr ""
-"Santral kaydedildi. Santral düzeltilen konumuyla yeniden incelemede. "
-"Sağlayıcı bağlantısını yeniden kurun."
+msgid "Location saved. Plant in review."
+msgstr "Konum kaydedildi. Santral incelemede."
 
 msgid "Plant saved."
 msgstr "Santral kaydedildi."
@@ -2445,9 +2403,6 @@ msgid "The provider delay changed. Reload before confirming recovery."
 msgstr ""
 "Sağlayıcı beklemesi değişti. Kurtarmayı onaylamadan önce sayfayı yeniden "
 "yükleyin."
-
-msgid "This provider binding is no longer current."
-msgstr "Bu sağlayıcı bağlantısı artık güncel değil. Sayfayı yeniden yükleyin."
 
 msgid ""
 "This connection is being validated now. Reload the page in a minute to see "
@@ -2896,11 +2851,8 @@ msgstr "Sağlayıcı güncel anahtarı reddetti."
 msgid "Provider delay until"
 msgstr "Sağlayıcı beklemesinin sonu:"
 
-msgid "No forecast saved yet"
-msgstr "Henüz kaydedilmiş tahmin yok"
-
-msgid "Last forecast"
-msgstr "Son tahmin"
+msgid "No provider forecast yet."
+msgstr "Henüz sağlayıcı tahmini yok."
 
 msgid "Checked at"
 msgstr "Kontrol zamanı"

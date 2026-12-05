@@ -14,6 +14,7 @@ from django.test.utils import CaptureQueriesContext
 from pyracast.accounts.models import Membership, Tenant, WorkspaceRole
 from pyracast.connections.models import SiteBinding
 from pyracast.connections.operations import create_account
+from pyracast.errors import ConflictError
 from pyracast.forecasts.validation import validate_binding
 from pyracast.plants.approval import approve_region
 from pyracast.regions.models import AuditEvent, Region, RegionLocationChangeRequest
@@ -23,6 +24,7 @@ from pyracast.regions.operations import (
     reject_location_change,
     request_location_change,
 )
+from pyracast.regions.review import SETUP_CHANGED
 from pyracast.trash import purge_expired, trash_region
 from tests.support.domain import NOW, FakeAdapter, System, make_system
 from tests.support.errors import raises_code
@@ -130,8 +132,9 @@ def test_location_review_requires_new_binding_and_follows_binding_revisions() ->
         29,
         1,
     )
-    with pytest.raises(SiteBinding.DoesNotExist):
+    with pytest.raises(ConflictError) as refusal:
         approve_region(system.admin, system.region.pk, system.binding.pk, NOW)
+    assert refusal.value.message == SETUP_CHANGED
     assert AuditEvent.objects.filter(action="location_change_approved").count() == 1
     second = request_location_change(
         system.member,
@@ -199,6 +202,7 @@ def test_approved_location_requires_validated_replacement_before_collection_resu
         approve_region(system.admin, system.region.pk, replacement.pk, NOW)
     validate_binding(system.admin, replacement.pk, FakeAdapter(), NOW)
     job = approve_region(system.admin, system.region.pk, replacement.pk, NOW).job
+    assert job is not None
     system.region.refresh_from_db()
     assert (system.region.status, system.region.approved_binding_id) == ("approved", replacement.pk)
     assert job.binding_id == replacement.pk

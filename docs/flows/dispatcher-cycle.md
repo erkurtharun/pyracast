@@ -86,7 +86,7 @@ flowchart TD
 ## Authorization
 
 - No user or HTTP boundary: the process runs with the application database role (`pyracast_app` in production) and touches all tenants. It trusts only database state.
-- Collection checks for a current validated binding under the region lock. The method worker rechecks current approval, enrollment and the update clock under its claim locks. Reminders check `binding_can_notify` and recipient limits, calibration checks `_authorized`, and metering checks `configuration_is_current` and `enabled`.
+- Collection checks for a current validated binding under the region lock. The method worker rechecks current approval, enrollment and the update clock under its claim locks. Reminders check `revision_can_notify` and recipient limits, calibration checks `_authorized`, and metering checks `configuration_is_current` and `enabled`.
 - A plant has no trash of its own; its region (location) is the boundary. Regions in the trash are excluded from the collection, notification and calibration pending-id queries and from scheduling. `pending_epias_ids` has no trash filter: the worker's claim decides whether a published job is still current.
 - Viewing `DispatcherStatus` requires the platform admin site (active staff superuser with MFA evidence: `DispatcherStatusAdmin`, Overview, Operations); the admin is read-only and no write path exists outside the command.
 

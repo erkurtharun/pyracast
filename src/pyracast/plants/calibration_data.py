@@ -49,12 +49,11 @@ class CalibrationDataset:
 def _daylight_windows(
     run: CalibrationRun, configuration: PlantConfiguration
 ) -> dict[date, tuple[tuple[datetime, datetime], ...]]:
-    binding = configuration.binding
     day = run.window_start
     windows = {}
     while day <= run.window_end:
         windows[day] = daylight_window(
-            day, binding.timezone, binding.latitude, binding.longitude
+            day, configuration.timezone, configuration.latitude, configuration.longitude
         ).windows
         day += timedelta(days=1)
     return windows
@@ -267,7 +266,7 @@ def _select_reference_cohort(
 ) -> tuple[set[int], RequiredWindows, dict[str, object]]:
     products = ("rooftop_pv_power", "historical_rooftop_pv", "unknown")
     groups: dict[str, list[int]] = {product: [] for product in products}
-    zone = ZoneInfo(configuration.binding.timezone)
+    zone = ZoneInfo(configuration.timezone)
     for index, sample in enumerate(samples):
         source = sources[sample.start.astimezone(zone).date().isoformat()]
         product = cast(str, source["source_product"]) if source is not None else "unknown"
@@ -330,7 +329,7 @@ def build_calibration_dataset(
     incumbent_factor = comparison.factor if comparison is not None else 1.0
     if incumbent_factor is None:
         raise ValueError("The comparison calibration has no factor.")
-    zone = ZoneInfo(configuration.binding.timezone)
+    zone = ZoneInfo(configuration.timezone)
     start, _ = local_day_bounds(run.window_start, str(zone))
     _, end = local_day_bounds(run.window_end, str(zone))
     candidates = ProductionObservation.objects.filter(
@@ -358,19 +357,20 @@ def build_calibration_dataset(
     sources: dict[str, dict[str, object] | None] = {}
     native_by_day: dict[str, tuple[PowerInterval, ...]] = {}
     unmatched = 0
+    binding = run.binding
     for observation in observations:
         day = observation.starts_at.astimezone(zone).date()
         key = day.isoformat()
         if key not in sources:
             if run.reference_snapshot_ids is not None:
                 reference = replay_archived_actual_source(
-                    configuration.binding,
+                    binding,
                     day,
                     run.cutoff_at,
                     run.reference_snapshot_ids.get(key),
                 )
             else:
-                snapshot = select_actual_snapshot(configuration.binding, day, run.cutoff_at)
+                snapshot = select_actual_snapshot(binding, day, run.cutoff_at)
                 reference = (
                     ArchivedActualSource(snapshot, [snapshot], None, run.cutoff_at)
                     if snapshot is not None

@@ -222,8 +222,12 @@ class PlantSubmission(models.Model):
 class PlantConfiguration(models.Model):
     plant = models.ForeignKey(Plant, on_delete=models.PROTECT, related_name="configurations")
     region = models.ForeignKey("regions.Region", on_delete=models.PROTECT)
-    binding = models.ForeignKey("connections.SiteBinding", on_delete=models.PROTECT)
+    binding = models.ForeignKey("connections.SiteBinding", on_delete=models.PROTECT, null=True)
     revision = models.PositiveIntegerField(gettext_lazy("Technical details revision"))
+    region_revision = models.PositiveIntegerField(gettext_lazy("Location revision"))
+    latitude = models.FloatField(gettext_lazy("Latitude"))
+    longitude = models.FloatField(gettext_lazy("Longitude"))
+    timezone = models.CharField(gettext_lazy("Time zone"), max_length=100)
     dc_capacity_mw = models.FloatField(gettext_lazy("Panel capacity (MWp)"))
     inverter_capacity_mw = models.FloatField(gettext_lazy("Inverter capacity (MW AC)"), null=True)
     export_limit_mw = models.FloatField(gettext_lazy("Grid export limit (MW)"), null=True)
@@ -254,6 +258,12 @@ class PlantConfiguration(models.Model):
             models.UniqueConstraint(fields=("id", "plant"), name="%(class)s_id_plant_uniq"),
             models.UniqueConstraint(fields=("id", "binding"), name="%(class)s_id_binding_uniq"),
             models.CheckConstraint(condition=Q(revision__gte=1), name="%(class)s_revision_chk"),
+            models.CheckConstraint(
+                condition=Q(latitude__gte=-90, latitude__lte=90), name="%(class)s_latitude_chk"
+            ),
+            models.CheckConstraint(
+                condition=Q(longitude__gte=-180, longitude__lte=180), name="%(class)s_longitude_chk"
+            ),
             choices_check("measurement_basis", MeasurementBasis),
             models.CheckConstraint(
                 condition=Q(dc_capacity_mw__gt=0, dc_capacity_mw__lt=float("inf")),

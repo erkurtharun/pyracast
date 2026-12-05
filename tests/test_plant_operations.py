@@ -13,7 +13,6 @@ from django.test import Client
 from django.utils import timezone
 
 from pyracast.accounts.models import Membership, Tenant, WorkspaceRole
-from pyracast.connections.models import SiteBinding
 from pyracast.errors import DomainError
 from pyracast.forecasts.history import HISTORY_SELECTION_POLICY
 from pyracast.plants.activation import activate_calibration, reset_calibration
@@ -687,13 +686,11 @@ def test_plant_put_unchanged_returns_same_configuration(monkeypatch: pytest.Monk
     assert PlantConfiguration.objects.count() == 1
 
 
-def _rebind_to_stale_binding(system: System, plant: Plant) -> dict[str, Any]:
-    stale = SiteBinding.objects.get(pk=system.binding.pk)
-    stale.pk = None
-    stale.region_revision += 1
-    stale.save()
+def _set_stale_location_revision(system: System, plant: Plant) -> dict[str, Any]:
     assert plant.current_configuration_id is not None
-    PlantConfiguration.objects.filter(pk=plant.current_configuration_id).update(binding=stale)
+    PlantConfiguration.objects.filter(pk=plant.current_configuration_id).update(
+        region_revision=system.region.revision + 1
+    )
     return {}
 
 
@@ -701,12 +698,16 @@ CONFIGURATION_FIELDS_OUTSIDE_SAVE = {
     "id",
     "plant",
     "region",
+    "latitude",
+    "longitude",
+    "timezone",
+    "binding",
     "revision",
     "created_by",
     "created_at",
 }
 CONFIGURATION_FIELD_CHANGES: dict[str, Callable[[System, Plant], dict[str, Any]]] = {
-    "binding": _rebind_to_stale_binding,
+    "region_revision": _set_stale_location_revision,
     "dc_capacity_mw": lambda system, plant: {"dc_capacity_mw": 131},
     "inverter_capacity_mw": lambda system, plant: {"inverter_capacity_mw": 120},
     "export_limit_mw": lambda system, plant: {"export_limit_mw": None},

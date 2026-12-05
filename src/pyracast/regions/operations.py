@@ -410,7 +410,9 @@ def _save_reopened(region: Region, *fields: str) -> None:
     # (FOR KEY SHARE) and deadlocks with a writer that locked the tenant before the region.
     if region.status == RegionStatus.PENDING:
         region.approved_binding = None
-        region.save(update_fields=("approved_binding", *fields))
+        region.approved_revision = None
+        region.approved_at = None
+        region.save(update_fields=("approved_binding", "approved_revision", "approved_at", *fields))
     else:
         set_review_status(region, RegionStatus.PENDING, fields=fields)
 
@@ -465,6 +467,9 @@ def configure_binding(
         raise ValidationError(gettext("Losses must be between 0 and 100 percent."))
     with transaction.atomic():
         region = Region.objects.active().select_for_update().get(pk=region_id)
+        current = SiteBinding.objects.filter(region=region, region_revision=region.revision).first()
+        if current is None and not SiteBinding.objects.filter(region=region).exists():
+            raise ConflictError(ErrorCode.CONFLICT, SETUP_CHANGED)
         account = ProviderAccount.objects.get(pk=provider_account_id, enabled=True)
         reference = settings_verification_reference.strip()
         if len(reference) > 500 or (
@@ -488,10 +493,9 @@ def configure_binding(
             "longitude": region.longitude,
             "timezone": region.timezone,
         }
-        current = SiteBinding.objects.filter(region=region, region_revision=region.revision).first()
-        if current is not None:
-            if SiteBinding.objects.filter(pk=current.pk, **values).exists():
-                return current
+        if current is not None and SiteBinding.objects.filter(pk=current.pk, **values).exists():
+            return current
+        if current is not None or region.approved_revision == region.revision:
             _start_revision(actor, region)
         binding = SiteBinding.objects.create(
             region=region, region_revision=region.revision, **values

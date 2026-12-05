@@ -98,7 +98,7 @@ def test_the_operations_tables_label_statuses_and_errors_in_turkish(
     schedule = ReminderSchedule.objects.create(region=system.region, effective_from=NOW)
     delivery = NotificationDelivery.objects.create(
         schedule=schedule,
-        binding=system.binding,
+        region_revision=system.binding.region_revision,
         scheduled_for=NOW + timedelta(minutes=1),
         preparation_deadline=NOW + PREPARATION_GRACE,
         available_at=NOW,

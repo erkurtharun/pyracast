@@ -62,6 +62,8 @@ sequenceDiagram
 
 Forecasts migration `0010_remove_collection_schedule` drops the table that stored plant update times. Existing forecast jobs and audit events remain.
 
+Three migrations run in order to store approval independently of provider sites. Regions migration `0012_independent_approval` copies each approved binding's location revision and first forecast job slot, including for suspended and trashed locations. It refuses a bound region without a forecast job and reports the region. Plants migration `0016_configuration_location` copies each configuration's historical location and revision from its binding. Notifications migration `0016_delivery_region_revision` keeps each delivery's location revision and removes its binding. It refuses a delivery whose schedule and binding belong to different regions and reports the delivery and regions.
+
 ## Authorization
 
 - Role separation is the only authorization: `pyracast_owner` owns schema `public` and is the sole DDL identity and the only writer of the ledger; `pyracast_app` has `CONNECT`, schema `USAGE` and default DML and sequence privileges on objects the owner creates (`deploy/bootstrap.sql`). Both are `NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION`; `PUBLIC` loses database and schema access, and neither role has database `CREATE`.

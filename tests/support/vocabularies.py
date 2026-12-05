@@ -983,6 +983,7 @@ FREE_TEXT = frozenset(
         ("metering.OfficialScheduleUnit", "uevcb_eic"),
         ("metering.OfficialScheduleUnit", "name"),
         ("plants.Plant", "name"),
+        ("plants.PlantConfiguration", "timezone"),
         ("plants.PlantProductionPlan", "source_version"),
         ("plants.PlantProductionPlanHour", "currency"),
         ("plants.ProductionObservation", "source"),

@@ -15,7 +15,7 @@ def settlement(
     source_kind: str = "settlement_injection",
     identity: dict[str, object] | None = None,
 ) -> EpiasSnapshot:
-    start, end = local_day_bounds(day, configuration.binding.timezone)
+    start, end = local_day_bounds(day, configuration.timezone)
     stamp = end + timedelta(hours=2, minutes=minute)
     identity = identity if identity is not None else {"id": 77, "eic": "EIC", "name": "Plant"}
     job = EpiasCollectionJob.objects.create(

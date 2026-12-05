@@ -345,6 +345,8 @@ def _purge_region(region: Region, plants: list[Plant], budget: _Budget) -> None:
         budget,
         status=RegionStatus.PENDING,
         approved_binding=None,
+        approved_revision=None,
+        approved_at=None,
     )
     _delete(SiteBinding.objects.filter(region=region), budget)
     _delete(AuditEvent.objects.filter(region=region), budget)

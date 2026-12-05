@@ -10,6 +10,7 @@ from django.test.utils import CaptureQueriesContext
 from pyracast.notifications.models import NotificationDelivery
 from pyracast.notifications.operations import configure_reminders
 from pyracast.notifications.scheduler import enqueue_due
+from pyracast.regions.models import Region
 from tests.support.method_email import prepared_message
 from tests.support.method_email import stable_workbook as stable_workbook
 from tests.support.series_reads import SeriesReads, local_day
@@ -48,6 +49,7 @@ def test_estimates_during_live_history_preserve_comparison_saved_days_and_both_e
     read.outage()
 
     schedule_start = datetime.combine(local_day(-1), time(0), zone)
+    Region.objects.filter(pk=system.region.pk).update(approved_at=schedule_start)
     schedule = configure_reminders(
         system.member,
         system.tenant.pk,

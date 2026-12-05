@@ -61,7 +61,7 @@ from pyracast.plants.outage_signals import (
     short_stops,
 )
 from pyracast.plants.transfer import transfer_model
-from pyracast.regions.models import Region, RegionStatus
+from pyracast.regions.models import Region, approved_at_current_revision
 
 logger = logging.getLogger(__name__)
 DAY = timedelta(days=1)
@@ -111,8 +111,8 @@ class ScanResult:
 
 def _eligible_plants() -> QuerySet[Plant]:
     return Plant.objects.active().filter(
-        region__status=RegionStatus.APPROVED,
-        current_configuration__binding_id=F("region__approved_binding_id"),
+        approved_at_current_revision("region__"),
+        current_configuration__region_revision=F("region__approved_revision"),
     )
 
 
@@ -139,8 +139,8 @@ def dispatch_outage_detection(actor: Actor[[int], None], *, now: datetime) -> in
     )
     due = OutageDetectionScan.objects.filter(
         active_plant("plant__"),
-        plant__region__status=RegionStatus.APPROVED,
-        plant__current_configuration__binding_id=F("plant__region__approved_binding_id"),
+        approved_at_current_revision("plant__region__"),
+        plant__current_configuration__region_revision=F("plant__region__approved_revision"),
         next_scan_at__lte=now,
     ).filter(Q(claimed_until__isnull=True) | Q(claimed_until__lte=now))
     with transaction.atomic():
@@ -175,9 +175,10 @@ def _historical_limit(
     configuration: PlantConfiguration, today: date, meter_starts_at: datetime | None = None
 ) -> date:
     first = today - MAX_HISTORY
-    if configuration.binding.installation_date is not None:
-        first = max(first, configuration.binding.installation_date)
-    zone = ZoneInfo(configuration.binding.timezone)
+    binding = configuration.binding
+    if binding is not None and binding.installation_date is not None:
+        first = max(first, binding.installation_date)
+    zone = ZoneInfo(configuration.timezone)
     if configuration.revision > 1:
         first = max(first, configuration.created_at.astimezone(zone).date())
     if meter_starts_at is not None:
@@ -219,7 +220,7 @@ def record_outage_reference(
             "The outage benchmark report belongs to a different measurement scope."
         )
     if meter_starts_at is not None:
-        zone = ZoneInfo(configuration.binding.timezone)
+        zone = ZoneInfo(configuration.timezone)
         first_day = _first_full_meter_day(meter_starts_at, zone)
         first_hour, _ = local_day_bounds(first_day, zone.key)
         if benchmark.holdout_start < first_hour:
@@ -257,7 +258,7 @@ def record_outage_reference(
         or state["reference_source"] != source
         or (current is None and meter_starts_at is not None)
     ):
-        zone_name = configuration.binding.timezone
+        zone_name = configuration.timezone
         zone = ZoneInfo(zone_name)
         today = now.astimezone(zone).date()
         rewind = _historical_limit(configuration, today, meter_starts_at)
@@ -289,7 +290,7 @@ def request_outage_rescan(actor: User, plant_id: int, *, from_day: date, now: da
     require_platform_admin(actor)
     plant = _eligible_plants().select_for_update(of=("self",)).get(pk=plant_id)
     configuration = cast(PlantConfiguration, plant.current_configuration)
-    zone = ZoneInfo(configuration.binding.timezone)
+    zone = ZoneInfo(configuration.timezone)
     today = now.astimezone(zone).date()
     identity, meter_starts_at = _meter_identity(configuration)
     earliest = _historical_limit(configuration, today, meter_starts_at)
@@ -322,7 +323,7 @@ def request_outage_rescan(actor: User, plant_id: int, *, from_day: date, now: da
     flag_signals_for_rescan(
         plant_id,
         configuration_id=configuration.pk,
-        from_at=local_day_bounds(rewind, configuration.binding.timezone)[0],
+        from_at=local_day_bounds(rewind, configuration.timezone)[0],
         requested_at=now,
     )
     scan.configuration = configuration
@@ -353,10 +354,7 @@ def _claim(scan_id: int, now: datetime) -> ScanClaim | None:
         _eligible_plants()
         .select_for_update(of=("self",))
         .filter(pk=plant_id)
-        .select_related(
-            "current_configuration__binding__provider_account",
-            "current_configuration__binding__region",
-        )
+        .select_related("current_configuration")
         .first()
     )
     if plant is None or (configuration := plant.current_configuration) is None:
@@ -366,7 +364,7 @@ def _claim(scan_id: int, now: datetime) -> ScanClaim | None:
         scan.claimed_until is not None and scan.claimed_until > now
     ) or scan.next_scan_at > now + DISPATCH_RESERVATION:
         return None
-    zone = ZoneInfo(configuration.binding.timezone)
+    zone = ZoneInfo(configuration.timezone)
     today = now.astimezone(zone).date()
     identity, meter_starts_at = _meter_identity(configuration)
     checkpoint = cast(StoredCheckpoint, scan.checkpoint)
@@ -547,7 +545,7 @@ def evaluate_claim(claim: ScanClaim, now: datetime) -> ScanResult:
     authoritative: dict[str, list[list[str]]] = {}
     awaiting_recovery = _open_short_stops(claim)
     if claim.start_day <= claim.end_day:
-        zone = configuration.binding.timezone
+        zone = configuration.timezone
         start = local_day_bounds(claim.start_day, zone)[0]
         end = local_day_bounds(claim.end_day, zone)[1]
         measured = measured_hours(select_measurements(configuration, start, end, now)[0])

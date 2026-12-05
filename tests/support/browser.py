@@ -36,8 +36,8 @@ from pyracast.plants.parameters import PlantParameters
 from pyracast.plants.sites import submit_site
 from pyracast.providers import FixtureProvider
 from pyracast.regions.models import Region, RegionLocationChangeRequest
-from pyracast.regions.operations import configure_binding, request_location_change, submit_region
-from tests.support.domain import FakeAdapter, System, make_system
+from pyracast.regions.operations import request_location_change, submit_region
+from tests.support.domain import FakeAdapter, System, make_system, seed_binding
 from tests.support.gateway_routes import SITE, backend_route
 from tests.support.jobs import collect
 from tests.support.notifications import freeze, store
@@ -269,6 +269,7 @@ def seed_forecast_days(system: System) -> ForecastDays:
     now = timezone.now()
     validate_binding(system.admin, system.binding.pk, FakeAdapter(), now)
     job = approve_region(system.admin, system.region.pk, system.binding.pk, now).job
+    assert job is not None
     assert collect(job.pk, FixtureProvider(), calculate, timezone.now())
     today = job.target_date - timedelta(days=1)
     publish_snapshot(snapshot_for(system, today))
@@ -328,7 +329,7 @@ def seed_review(accounts: Accounts, other: OtherWorkspace) -> Review:
         longitude=28.5,
         timezone="Europe/Istanbul",
     )
-    binding = configure_binding(
+    binding = seed_binding(
         system.admin,
         region.pk,
         provider_account_id=system.account.pk,
@@ -356,7 +357,7 @@ def seed_review(accounts: Accounts, other: OtherWorkspace) -> Review:
     store(reminder, ["operations-recipient@example.test"])
     uncertain = NotificationDelivery.objects.create(
         schedule=reminder,
-        binding=binding,
+        region_revision=binding.region_revision,
         status="uncertain",
         scheduled_for=now - timedelta(minutes=5),
         preparation_deadline=now + timedelta(minutes=10),

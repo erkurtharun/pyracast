@@ -152,15 +152,24 @@ def test_tenant_scope_and_production_input_validation() -> None:
         longitude=30,
         timezone="UTC",
     )
-    other_binding = SiteBinding.objects.get(pk=configuration.binding_id)
+    binding_id = configuration.binding_id
+    assert binding_id is not None
+    other_binding = SiteBinding.objects.get(pk=binding_id)
     other_binding.pk = None
     other_binding.region = other_region
+    other_binding.latitude = other_region.latitude
+    other_binding.longitude = other_region.longitude
+    other_binding.timezone = other_region.timezone
     other_binding.save()
     other_plant = Plant.objects.create(region=other_region, name="Other PV")
     foreign_configuration = PlantConfiguration.objects.create(
         plant=other_plant,
         region=other_region,
         binding=other_binding,
+        region_revision=other_binding.region_revision,
+        latitude=other_binding.latitude,
+        longitude=other_binding.longitude,
+        timezone=other_binding.timezone,
         revision=1,
         dc_capacity_mw=1,
         created_by=configuration.created_by,
@@ -255,15 +264,17 @@ def test_provider_archive_keeps_the_clipped_figures_at_each_resolution() -> None
     assert response.status_code == 200
     configuration = Plant.objects.get(pk=plant["id"]).current_configuration
     assert configuration is not None
+    binding = configuration.binding
+    assert binding is not None
     now = timezone.now()
     target = now.astimezone(ZoneInfo("Europe/Istanbul")).date() + timedelta(days=1)
     start = datetime.combine(target, time.min, ZoneInfo("Europe/Istanbul"))
     job = CollectionJob.objects.create(
-        binding=configuration.binding, target_date=target, scheduled_for=now, available_at=now
+        binding=binding, target_date=target, scheduled_for=now, available_at=now
     )
     snapshot = ForecastSnapshot.objects.create(
         job=job,
-        binding=configuration.binding,
+        binding=binding,
         source_kind="forecast",
         collected_at=now,
         raw_payload={},

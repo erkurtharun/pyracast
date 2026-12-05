@@ -8,8 +8,8 @@ from pyracast.forecasts.validation import validate_binding
 from pyracast.notifications.models import ReminderSchedule
 from pyracast.notifications.operations import configure_reminders
 from pyracast.plants.approval import approve_region
-from pyracast.regions.operations import configure_binding, submit_region
-from tests.support.domain import NOW, FakeAdapter, System
+from pyracast.regions.operations import submit_region
+from tests.support.domain import NOW, FakeAdapter, System, seed_binding
 
 
 def member(system: System, email: str, *, verified: bool = True, active: bool = True) -> User:
@@ -41,7 +41,7 @@ def second_workspace(system: System, name: str = "Second") -> System:
     region = submit_region(
         administrator, tenant.pk, name=name, latitude=41, longitude=30, timezone="Europe/Istanbul"
     )
-    binding = configure_binding(
+    binding = seed_binding(
         system.admin,
         region.pk,
         provider_account_id=system.account.pk,

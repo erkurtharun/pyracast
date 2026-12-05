@@ -99,7 +99,7 @@ def approved_at_current_revision(path: str = "") -> models.Q:
     return models.Q(
         **{
             f"{path}status": RegionStatus.APPROVED,
-            f"{path}revision": models.F(f"{path}approved_binding__region_revision"),
+            f"{path}revision": models.F(f"{path}approved_revision"),
         }
     )
 
@@ -120,6 +120,8 @@ class Region(models.Model):
     timezone = models.CharField(max_length=100)
     revision = models.PositiveIntegerField(default=1)
     status = models.CharField(max_length=20, choices=RegionStatus, default=RegionStatus.PENDING)
+    approved_revision = models.PositiveIntegerField(null=True)
+    approved_at = models.DateTimeField(null=True)
     approved_binding = models.ForeignKey(
         "connections.SiteBinding", on_delete=models.PROTECT, null=True, related_name="approvals"
     )
@@ -157,8 +159,8 @@ class Region(models.Model):
             choices_check("status", RegionStatus),
             models.CheckConstraint(
                 condition=~models.Q(status=RegionStatus.APPROVED)
-                | models.Q(approved_binding__isnull=False),
-                name="%(class)s_status_approved_binding_chk",
+                | models.Q(approved_revision__isnull=False, approved_at__isnull=False),
+                name="%(class)s_status_approved_revision_chk",
             ),
             models.CheckConstraint(
                 condition=models.Q(

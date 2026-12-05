@@ -80,9 +80,7 @@ def compute_retrospective(
     known_by: datetime,
     elapsed: Callable[[], float],
 ) -> RetrospectiveResult:
-    configurations = PlantConfiguration.objects.filter(
-        plant=plant, created_at__lte=known_by
-    ).select_related("binding")
+    configurations = PlantConfiguration.objects.filter(plant=plant, created_at__lte=known_by)
     configuration = configurations.filter(created_at__lte=slot_at).order_by("-revision").first()
     assumed = configuration is None
     if assumed:

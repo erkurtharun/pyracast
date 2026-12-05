@@ -320,12 +320,14 @@ def test_scheduler_ignores_unvalidated_bindings_and_future_first_slots() -> None
     system = make_system()
     Region.objects.filter(pk=system.region.pk).update(approved_binding=system.binding)
     assert enqueue_due(NOW) == []
-    Region.objects.filter(pk=system.region.pk).update(status="approved")
+    first_slot = NOW + timedelta(days=1)
+    Region.objects.filter(pk=system.region.pk).update(
+        status="approved", approved_revision=system.region.revision, approved_at=first_slot
+    )
     assert enqueue_due(NOW) == []
     SiteBinding.objects.filter(pk=system.binding.pk).update(
         validated_at=NOW + timedelta(seconds=1), validated_credential_revision=1
     )
-    first_slot = NOW + timedelta(days=1)
     first = CollectionJob.objects.create(
         binding=system.binding,
         target_date=first_slot.date() + timedelta(days=1),
@@ -367,7 +369,9 @@ def test_concurrent_quota_reservations_share_one_account_budget() -> None:
 def test_concurrent_approvals_share_atomic_first_job() -> None:
     system = make_system(approved=True)
     CollectionJob.objects.all().delete()
-    Region.objects.filter(pk=system.region.pk).update(status="pending", approved_binding=None)
+    Region.objects.filter(pk=system.region.pk).update(
+        status="pending", approved_binding=None, approved_revision=None, approved_at=None
+    )
     AuditEvent.objects.filter(action="region_approved").delete()
     barrier = Barrier(2)
 
@@ -375,7 +379,9 @@ def test_concurrent_approvals_share_atomic_first_job() -> None:
         close_old_connections()
         try:
             barrier.wait(timeout=10)
-            return approve_region(system.admin, system.region.pk, system.binding.pk, NOW).job.pk
+            job = approve_region(system.admin, system.region.pk, system.binding.pk, NOW).job
+            assert job is not None
+            return job.pk
         finally:
             connection.close()
 

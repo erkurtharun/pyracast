@@ -22,7 +22,7 @@ from pyracast.regions.models import AuditEvent
 from pyracast.regions.operations import configure_binding, submit_region
 from tests.support.admin_setup import setup_input, setup_url
 from tests.support.api import verified_admin
-from tests.support.domain import FakeAdapter, System, make_system, provider_key
+from tests.support.domain import FakeAdapter, System, make_system, provider_key, seed_binding
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -315,7 +315,7 @@ def plant_on(system: System, name: str, latitude: float) -> SiteBinding:
         longitude=30,
         timezone="Europe/Istanbul",
     )
-    return configure_binding(
+    return seed_binding(
         system.admin,
         region.pk,
         provider_account_id=system.account.pk,

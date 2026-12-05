@@ -74,7 +74,7 @@ def test_workbook_matches_the_published_issue_before_the_next_update_completes(
     )
     second = NotificationDelivery.objects.create(
         schedule=delivery.schedule,
-        binding=delivery.binding,
+        region_revision=delivery.region_revision,
         scheduled_for=second_slot,
         available_at=second_slot,
         preparation_deadline=second_slot + timedelta(minutes=15),
