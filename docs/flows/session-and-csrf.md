@@ -1,5 +1,9 @@
 # Session lifetime, request serialisation, CSRF and session revocation
 
+In the entering session, `GET /api/session/` carries the ID, workspace and deadline of its current
+[support visit](support-visit.md). Visit requests use `X-Support-Visit` alongside `X-Session-Tag`.
+Leave posts to `/api/session/support/end/` with both headers and CSRF proof.
+
 Every browser request that carries a session cookie passes the same cross-cutting middleware. It serialises requests per session, applies the 90-day absolute and 30-day idle limits, and demands a CSRF token on allauth, `/admin/` and authenticated DRF mutations. The token comes from `GET /api/session/`. Credential changes end the user's other sessions. The dispatcher purges expired rows.
 
 ## Entry points

@@ -9,6 +9,8 @@ from django.urls import reverse
 from django.utils.translation import gettext as _
 from django.views.decorators.http import require_GET, require_http_methods, require_POST
 
+from pyracast.accounts import support
+from pyracast.accounts.authorization import active_membership
 from pyracast.accounts.invitations import (
     has_workspace_admin,
     reissue_workspace_invitation,
@@ -16,13 +18,22 @@ from pyracast.accounts.invitations import (
 )
 from pyracast.accounts.models import (
     Membership,
+    SupportVisit,
     Tenant,
     WorkspaceInvitation,
     WorkspaceMemberRemoval,
     WorkspaceRole,
 )
 from pyracast.accounts.operations import remove_workspace_member
-from pyracast.platform_admin.forms import form_data, form_page, submitted
+from pyracast.accounts.processes import confirmation
+from pyracast.accounts.security import CONFIRMATION, CONSOLE_PROOF, has_mfa_evidence
+from pyracast.platform_admin.forms import (
+    ConfirmationForm,
+    SupportEntryForm,
+    form_data,
+    form_page,
+    submitted,
+)
 from pyracast.platform_admin.tenants import (
     InvitationForm,
     WorkspaceAdministratorForm,
@@ -77,7 +88,66 @@ def new_workspace(request: HttpRequest, *, site: PlatformAdminSite) -> HttpRespo
 @require_GET
 def workspace(request: HttpRequest, tenant_id: int, *, site: PlatformAdminSite) -> HttpResponse:
     tenant = get_object_or_404(Tenant, pk=tenant_id)
-    return site.workspace_response(request, "tenant", tenant.name, workspace_context(tenant))
+    proof = (
+        None
+        if has_mfa_evidence(request, within=CONFIRMATION)
+        else ConfirmationForm(user=request.user)
+    )
+    return _workspace_page(request, site, tenant, SupportEntryForm(), proof)
+
+
+def _workspace_page(
+    request: HttpRequest,
+    site: PlatformAdminSite,
+    tenant: Tenant,
+    entry: SupportEntryForm,
+    proof: ConfirmationForm | None,
+    *,
+    status: int = 200,
+) -> HttpResponse:
+    member = active_membership(_actor(request).pk, tenant.pk)
+    visit = None if member else support.current_visit(request)
+    context = workspace_context(tenant) | {
+        "confirmation_next": reverse("admin:workspace_tenant", args=(tenant.pk,)),
+        "support_member": member is not None,
+        "support_return": visit is not None and visit.tenant_id == tenant.pk,
+        "support_entry": entry,
+        "support_proof": proof,
+        "support_count": SupportVisit.objects.filter(tenant_id=tenant.pk).count(),
+        "support_workspace_url": f"/app/w/{tenant.pk}/",
+    }
+    return site.workspace_response(request, "tenant", tenant.name, context, status=status)
+
+
+@require_POST
+def workspace_support_open(
+    request: HttpRequest, tenant_id: int, *, site: PlatformAdminSite
+) -> HttpResponse:
+    destination = reverse("admin:workspace_tenant", args=(tenant_id,))
+    if not has_mfa_evidence(request, within=CONSOLE_PROOF):
+        return site.confirmation(
+            request, ConfirmationForm(user=request.user), destination, status=403, refused=True
+        )
+    tenant = get_object_or_404(Tenant, pk=tenant_id)
+    entry = SupportEntryForm(request.POST)
+    proof = (
+        None
+        if has_mfa_evidence(request, within=CONFIRMATION)
+        else ConfirmationForm(request.POST, user=request.user)
+    )
+    if not entry.is_valid():
+        empty_proof = ConfirmationForm(user=request.user) if proof is not None else None
+        return _workspace_page(request, site, tenant, entry, empty_proof, status=400)
+    if proof is not None:
+        with confirmation(request):
+            valid = proof.is_valid()
+            if valid:
+                proof.save()
+        if not valid:
+            return _workspace_page(request, site, tenant, entry, proof, status=400)
+    visit = support.open_visit(request, tenant_id, entry.cleaned_data["reason"])
+    location = destination if visit is None else f"/app/w/{tenant_id}/"
+    return HttpResponse(status=303, headers={"Location": location})
 
 
 @require_http_methods(["GET", "POST"])

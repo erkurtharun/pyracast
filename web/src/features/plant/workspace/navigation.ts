@@ -2,6 +2,7 @@
 import { useOptimistic, useTransition } from "react";
 import type { PlantScope } from "@/lib/api";
 import { replaceAddress, useNavigate } from "@/lib/leave-guard";
+import { useWorkspaceCapabilities } from "@/ui/workspace-access";
 import {
     plantView,
     routes,
@@ -17,9 +18,17 @@ export function usePlantNavigation(
     address: PlantAddress,
 ) {
     const go = useNavigate();
+    const { production } = useWorkspaceCapabilities();
     const [navigationPending, startTransition] = useTransition();
     const href = (section: PlantSection, next: PlantAddress) =>
-        routes.plant(scope.tenant_id, scope.region_id, section, next);
+        routes.plant(
+            scope.tenant_id,
+            scope.region_id,
+            section,
+            section === "production" && production.length === 1
+                ? { ...next, view: production[0] }
+                : next,
+        );
     // Lives as long as the router transition: a committed, superseded, restored or failed
     // navigation returns it to the displayed address.
     const [pending, setPending] = useOptimistic({ section: tab, address });

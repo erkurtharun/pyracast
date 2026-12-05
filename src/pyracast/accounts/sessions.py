@@ -22,8 +22,10 @@ from django.dispatch import Signal
 from django.http import HttpRequest
 
 from pyracast.accounts.audit import SecurityEvent, record_security_event
+from pyracast.accounts.models import SupportClosing
 from pyracast.accounts.processes import record_authority
 from pyracast.accounts.session_tag import issue_tag
+from pyracast.accounts.support import close, session_visit
 
 # Seconds between two writes of a session's activity marker and its device record.
 ACTIVITY_REFRESH_SECONDS = 60
@@ -178,11 +180,19 @@ REVOKING_SIGNALS: dict[Signal, str] = {
 }
 
 
+def _close_support_visit(*, request: HttpRequest, **_kwargs: Any) -> None:
+    if visit := session_visit(request):
+        close(visit, SupportClosing.SIGNED_OUT, request=request)
+
+
 def connect_session_lifecycle() -> None:
     auth_signals.user_logged_in.connect(start_session, dispatch_uid="pyracast.start_session")
     # allauth.usersessions stores the device record from this same signal.
     account_signals.user_logged_in.connect(_note_device, dispatch_uid="pyracast.note_device")
     auth_signals.user_logged_out.connect(_forget_device, dispatch_uid="pyracast.forget_device")
+    auth_signals.user_logged_out.connect(
+        _close_support_visit, dispatch_uid="pyracast.close_support_visit"
+    )
     account_signals.authentication_step_completed.connect(
         _rotate_after_reauthentication, dispatch_uid="pyracast.rotate_after_reauthentication"
     )

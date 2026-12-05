@@ -20,6 +20,7 @@ class ErrorCode(models.TextChoices):
     PERMISSION_DENIED = "permission_denied"
     INVALID_PROXY_HEADERS = "invalid_proxy_headers"
     MEMBERSHIP_REQUIRED = "membership_required"
+    SUPPORT_ENDED = "support_ended"
     WORKSPACE_ADMIN_REQUIRED = "workspace_admin_required"
     ADMIN_EDITS_DIRECTLY = "admin_edits_directly"
     PLATFORM_ADMIN_REQUIRED = "platform_admin_required"
@@ -124,6 +125,7 @@ MESSAGES: Mapping[ErrorCode, StrPromise] = {
     ErrorCode.PERMISSION_DENIED: _("You do not have permission for this action."),
     ErrorCode.INVALID_PROXY_HEADERS: UNEXPECTED,
     ErrorCode.MEMBERSHIP_REQUIRED: _("You are not a member of this workspace."),
+    ErrorCode.SUPPORT_ENDED: _("Support visit ended."),
     ErrorCode.WORKSPACE_ADMIN_REQUIRED: _("Only the workspace administrator can do this."),
     ErrorCode.ADMIN_EDITS_DIRECTLY: _("As the workspace administrator, make this change directly."),
     ErrorCode.PLATFORM_ADMIN_REQUIRED: _("Only Pyracast can do this."),

@@ -10,6 +10,7 @@ import { useErrorMessage } from "@/ui/form";
 import { Resource } from "@/ui/resource";
 import { Notice } from "@/ui/ui";
 import { useLabel } from "@/ui/vocabulary";
+import { useCanManageWorkspace } from "@/ui/workspace-access";
 
 type Member = components["schemas"]["WorkspaceMemberOutput"];
 
@@ -27,6 +28,7 @@ export function MemberList({
     userId: number;
 }) {
     const t = useTranslations("WorkspaceMembers");
+    const canManage = useCanManageWorkspace();
     const refresh = useRefresh();
     const label = useLabel();
     const errorMessage = useErrorMessage();
@@ -78,7 +80,7 @@ export function MemberList({
                                         {label("WorkspaceRole", member.role)}
                                     </small>
                                 </span>
-                                {tenant.role === "admin" &&
+                                {canManage &&
                                     member.role === "viewer" &&
                                     member.id !== userId && (
                                         <button

@@ -147,6 +147,7 @@ KEPT = {
     "accounts.WorkspaceAdminChange.actor": HISTORY,
     "accounts.WorkspaceAdminChange.administrator": HISTORY,
     "accounts.WorkspaceAdminChange.previous_administrator": HISTORY,
+    "accounts.SupportVisit.user": HISTORY,
     "accounts.WorkspaceMemberRemoval.actor": HISTORY,
     "accounts.WorkspaceMemberRemoval.user": HISTORY,
     "regions.RegionLocationChangeRequest.requested_by": HISTORY,

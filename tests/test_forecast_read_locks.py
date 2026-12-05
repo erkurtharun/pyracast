@@ -12,6 +12,7 @@ from django.test import Client
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
+from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import Membership
 from pyracast.connections.models import ProviderAccount
 from pyracast.incidents.operations import save_incident
@@ -118,7 +119,7 @@ def _paused_read(system: System, plant: Plant, reached: Event, resume: Event) ->
     try:
         with connection.execute_wrapper(pause_at_incidents):
             return plant_outlook(
-                system.member,
+                Member(Membership.objects.get(user=system.member, tenant=system.tenant)),
                 system.tenant.pk,
                 system.region.pk,
                 plant.pk,
@@ -134,7 +135,12 @@ def test_open_forecast_read_lets_writers_commit_and_keeps_its_snapshot(
     monkeypatch: pytest.MonkeyPatch, series_reads: SeriesReads, writer: str
 ) -> None:
     system, plant = series_reads.system, series_reads.plant
-    scope = (system.member, system.tenant.pk, system.region.pk, plant.pk)
+    scope = (
+        Member(Membership.objects.get(user=system.member, tenant=system.tenant)),
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+    )
     original = series_reads.issue(1)
     original_configuration = plant.current_configuration_id
     reached, resume = Event(), Event()

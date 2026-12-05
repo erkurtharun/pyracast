@@ -28,6 +28,7 @@
         "unconfirmedRepeatable": "It is not known whether it was saved. Your entry is still here, and you can send it again.",
         "sessionChanged": "You signed in or out in another tab.",
         "notSentSigningOut": "Not sent because you are signing out.",
+        "supportEnded": "Support visit ended.",
         "unexpected": "Something went wrong. Try again."
     }
 }

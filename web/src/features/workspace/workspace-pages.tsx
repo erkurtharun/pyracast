@@ -6,13 +6,18 @@ import { useNavigate } from "@/lib/leave-guard";
 import { routeId, routes } from "@/lib/routes";
 import { OperationalInbox } from "@/features/inbox/operational-inbox";
 import { RecycleBin } from "@/features/trash/recycle-bin";
+import { useWorkspaceCapabilities } from "@/ui/workspace-access";
 import { Replace } from "./redirect";
 import { WorkspaceMembers } from "./workspace-members";
-import { useOptionalWorkspace, useWorkspace } from "./workspace-shell";
+import {
+    useMemberWorkspace,
+    useOptionalWorkspace,
+    useWorkspace,
+} from "./workspace-shell";
 
 function AdminOnly({ children }: { children: ReactNode }) {
     const { tenant } = useWorkspace();
-    return tenant.role === "admin" ? (
+    return useWorkspaceCapabilities().members ? (
         children
     ) : (
         <Replace href={routes.portfolio(tenant.id)} />
@@ -25,7 +30,7 @@ export function WorkspaceIndex() {
 }
 
 export function MembersPage() {
-    const { tenant, user } = useWorkspace();
+    const { tenant, user } = useMemberWorkspace();
     return (
         <AdminOnly>
             <WorkspaceMembers
@@ -38,11 +43,13 @@ export function MembersPage() {
 }
 
 export function InboxPage() {
-    const { tenant } = useWorkspace();
+    const { tenant } = useMemberWorkspace();
+    const { manage, inbox } = useWorkspaceCapabilities();
     const linked = routeId(useSearchParams().get("request") ?? undefined);
+    if (!inbox) return <Replace href={routes.portfolio(tenant.id)} />;
     return (
         <OperationalInbox
-            key={`${tenant.id}:${tenant.role}`}
+            key={`${tenant.id}:${manage}`}
             tenant={tenant}
             linked={linked}
         />

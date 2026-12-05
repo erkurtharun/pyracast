@@ -8,6 +8,7 @@ from pyracast.accounts.adapters import AccountAdapter
 from pyracast.accounts.models import (
     OutboundMail,
     OutboundMailKind,
+    SupportVisit,
     WorkspaceAdminChange,
     WorkspaceInvitation,
     WorkspaceMemberRemoval,
@@ -138,6 +139,15 @@ def console_records(monkeypatch: pytest.MonkeyPatch) -> ConsoleRecords:
     )
     WorkspaceMemberRemoval.objects.create(
         tenant=system.tenant, actor=system.member, user=system.admin
+    )
+    SupportVisit.objects.create(
+        user=system.admin,
+        tenant_id=system.tenant.pk,
+        workspace=system.tenant.name,
+        reason="Review a forecast",
+        session_digest="a" * 64,
+        started_at=NOW,
+        ends_at=NOW + timedelta(minutes=30),
     )
     RegionLocationChangeRequest.objects.create(
         region=system.region,
