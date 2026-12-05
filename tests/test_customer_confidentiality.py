@@ -54,7 +54,6 @@ from tests.support.series_reads import (
 from tests.support.series_reads import series_reads_fixture as series_reads_fixture
 
 CUSTOMER_FIELDS = {
-    "absolute_error_reduction_mwh",
     "actual_energy_mwh",
     "actual_mwh",
     "action",
@@ -119,8 +118,6 @@ CUSTOMER_FIELDS = {
     "current_configuration",
     "current_energy_mwh",
     "currency",
-    "daily_bias_mwh",
-    "daily_energy_difference_ratio",
     "daily_mae_mwh",
     "daily_reminder_limit",
     "data_status",
@@ -172,7 +169,6 @@ CUSTOMER_FIELDS = {
     "financial_scenario",
     "first_settlement_date",
     "forecast",
-    "forecast_absolute_error_mwh",
     "forecast_calculated_at",
     "forecast_complete",
     "forecast_configuration_assumed",
@@ -231,11 +227,8 @@ CUSTOMER_FIELDS = {
     "live_forecast_days",
     "longitude",
     "marked",
-    "matched_actual_energy_mwh",
     "matched_days",
-    "matched_forecast_energy_mwh",
     "matched_hours",
-    "matched_planned_energy_mwh",
     "mean_power_mw",
     "measured_energy_mwh",
     "measurement_basis",
@@ -273,7 +266,6 @@ CUSTOMER_FIELDS = {
     "period_end",
     "period_start",
     "placement",
-    "plan_absolute_error_mwh",
     "plan_comparison",
     "comparison_cutoff_at",
     "plan_cost",
@@ -307,6 +299,14 @@ CUSTOMER_FIELDS = {
     "provider_plant_id",
     "provisional",
     "provisional_hours",
+    "compared_hour_days",
+    "compared_plan_days",
+    "equal_days",
+    "forecast_closer_days",
+    "forecast_daily_mae_mwh",
+    "plan_closer_days",
+    "plan_daily_mae_mwh",
+    "plan_error_mwh",
     "provisional_production",
     "purge_after",
     "pyracast_cost",
@@ -322,7 +322,6 @@ CUSTOMER_FIELDS = {
     "recorded_by_id",
     "recorded_count",
     "region_id",
-    "relative_error",
     "reminder",
     "request_id",
     "requested_days",
@@ -715,10 +714,19 @@ def _workbook_strings(content: bytes, disposition: str, automatic: bool) -> set[
     strings = {filename}
     workbook = load_workbook(BytesIO(content))
     try:
-        _, _, plan = workbook.worksheets
-        assert plan.max_row > 1
+        daily, hourly, *plan = workbook.worksheets
+        assert daily.max_row > 1
+        assert hourly.max_row > 1
+        assert len(plan) == (0 if automatic else 1)
         if automatic:
-            assert all(cell.comment is None for row in plan.iter_rows() for cell in row)
+            assert all(
+                cell.comment is None
+                for sheet in workbook.worksheets
+                for row in sheet.iter_rows()
+                for cell in row
+            )
+        else:
+            assert plan[0].max_row > 1
         for sheet in workbook.worksheets:
             strings.add(sheet.title)
             for row in sheet.iter_rows():

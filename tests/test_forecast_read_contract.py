@@ -106,5 +106,9 @@ def test_the_performance_read_sends_exactly_its_documented_envelope(
 
     assert answer.keys() == output["properties"].keys() == set(output["required"])
     assert answer["matched_days"] == len(answer["days"]) == 2
+    retired = {"relative_error", "daily_energy_difference_ratio", "daily_bias_mwh"}
+    assert retired.isdisjoint(answer)
+    assert retired.isdisjoint(output["properties"])
+    assert {"hourly_mae_mwh", "matched_hours"} <= day_output["properties"].keys()
     for day in answer["days"]:
         assert set(day_output["required"]) <= day.keys() <= day_output["properties"].keys()

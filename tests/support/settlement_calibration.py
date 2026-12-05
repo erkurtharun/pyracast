@@ -14,6 +14,7 @@ def settlement(
     minute: int = 0,
     source_kind: str = "settlement_injection",
     identity: dict[str, object] | None = None,
+    hours: range = range(24),
 ) -> EpiasSnapshot:
     start, end = local_day_bounds(day, configuration.timezone)
     stamp = end + timedelta(hours=2, minutes=minute)
@@ -36,7 +37,7 @@ def settlement(
             "period_end": (start + timedelta(hours=h + 1)).isoformat(),
             "total_mwh": str(value),
         }
-        for h in range(24)
+        for h in hours
     ]
     return EpiasSnapshot.objects.create(
         job=job,
@@ -51,5 +52,5 @@ def settlement(
         raw_payload={},
         readings=readings,
         content_sha256=str(value) * 32,
-        complete=True,
+        complete=hours == range(24),
     )
