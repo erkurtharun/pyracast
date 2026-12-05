@@ -72,6 +72,8 @@ from tests.support.plant_operations import (
     snapshot_for,
 )
 from tests.support.plant_training import history
+from tests.support.series_reads import SeriesReads, local_day
+from tests.support.series_reads import series_reads_fixture as series_reads_fixture
 from tests.support.trash_operations import sibling_plant
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -175,6 +177,36 @@ def test_outage_scenarios_scale_panels_and_recognize_technical_changes(
     assert cast(dict[str, Any], scenario["result"])["intervals"][12][
         "mean_power_mw"
     ] == pytest.approx(expected)
+
+
+def test_resaving_an_outage_declared_under_another_panel_value_rescales_its_issued_day(
+    series_reads: SeriesReads,
+) -> None:
+    read = series_reads
+    read.issue(0)
+    system = read.system
+    start, _ = local_day_bounds(local_day(0), system.region.timezone)
+    values = incident_values(40) | {"starts_at": start + 9 * HOUR}
+    scope = (system.member, system.tenant.pk, system.region.pk, read.plant.pk)
+    incident = save_incident(*scope, **values)
+    # As the cutover leaves an outage declared under a configuration of 115 MWp; the list has 92.
+    PlantIncident.objects.filter(pk=incident.pk).update(declared_dc_mw=115)
+    revision = incident.revisions.get()
+    stored_again(revision, snapshot={**revision.snapshot, "declared_dc_mw": 115})
+
+    def outage_hour() -> float:
+        scenario = read.forecast(0)["outage_scenario"]
+        return cast(float, scenario["result"]["intervals"][10]["mean_power_mw"])
+
+    assert outage_hour() == pytest.approx(120 * 40 / 115)
+    save_incident(
+        *scope,
+        incident_id=incident.pk,
+        expected_revision=incident.revision,
+        **(values | {"notes": "Panels inspected"}),
+    )
+    assert PlantIncident.objects.get(pk=incident.pk).declared_dc_mw == 92
+    assert outage_hour() == pytest.approx(120 * 40 / 92)
 
 
 @pytest.mark.parametrize("value", [0.0, -1.0, float("inf"), float("nan")])
