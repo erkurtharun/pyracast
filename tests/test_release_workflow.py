@@ -1225,6 +1225,7 @@ SONAR_CONDITION = (
 )
 PROVE = 'python3 deploy/release_authorization.py prove "$RUNNER_TEMP/merge-proof.json"'
 COLLECT_PROOF = "Collect the pull request run that tested the tree of this commit"
+PROOF_COLLECTOR = ".github/scripts/merge_proof_facts.cjs"
 PROOF_READS = {"contents": "read", "actions": "read", "pull-requests": "read"}
 
 
@@ -1359,6 +1360,22 @@ def test_the_release_collects_the_proof_with_the_step_of_the_first_job_of_a_push
     assert collected["continue-on-error"] is True
     assert collected["env"] == {"SONAR_ENABLED": "${{ vars.SONAR_ENABLED }}"}
     assert authorize["steps"].index(collected) < step_index(authorize, "authorize")
+    assert (
+        f"require('./{PROOF_COLLECTOR}')" in script,
+        GITHUB_CALL.findall(script),
+    ) == (True, [])
+    assert script.endswith(
+        "require('fs').writeFileSync(`${process.env.RUNNER_TEMP}/merge-proof.json`, "
+        "JSON.stringify(proof));"
+    )
+    assert release_authorization.PROOF_FILE == "merge-proof.json"
+
+
+def test_the_merge_proof_collector_reads_every_run_with_its_own_attempt() -> None:
+    source = (ROOT / PROOF_COLLECTOR).read_text(encoding="utf-8")
+    script = " ".join(source.split())
+
+    assert "module.exports = async ({ github, context }) =>" in script
     assert "commit_sha: context.sha" in script
     assert "sha: context.sha," in script
     assert "merged_at: pull.merged_at," in script
@@ -1368,11 +1385,35 @@ def test_the_release_collects_the_proof_with_the_step_of_the_first_job_of_a_push
         "workflow_id: workflow.id, event: 'pull_request', head_sha: merged[0].head.sha, "
         "per_page: 100, });"
     ) in script
-    assert "} catch (error) { proof = { error: error.message }; }" in script
-    assert script.endswith(
-        "fs.writeFileSync(`${process.env.RUNNER_TEMP}/merge-proof.json`, JSON.stringify(proof));"
-    )
-    assert release_authorization.PROOF_FILE == "merge-proof.json"
+    assert (
+        "run: { id: run.id, run_attempt: run.run_attempt, workflow_id: run.workflow_id, "
+        "path: run.path, repository: run.repository.full_name, "
+        "head_repository: run.head_repository?.full_name ?? null, event: run.event, "
+        "head_branch: run.head_branch, head_sha: run.head_sha, status: run.status, "
+        "conclusion: run.conclusion, created_at: run.created_at, "
+        "run_started_at: run.run_started_at, },"
+    ) in script
+    assert (
+        "github.paginate(github.rest.actions.listJobsForWorkflowRunAttempt, { "
+        "...repository, run_id: run.id, attempt_number: run.run_attempt, per_page: 100, "
+        "})).map(job => ({ name: job.name, conclusion: job.conclusion, "
+        "started_at: job.started_at, completed_at: job.completed_at, }))"
+    ) in script
+    assert (
+        "github.paginate(github.rest.actions.listWorkflowRunArtifacts, { "
+        "...repository, run_id: run.id, per_page: 100, })).map(artifact => ({ "
+        "id: artifact.id, name: artifact.name, expired: artifact.expired, "
+        "head_sha: artifact.workflow_run?.head_sha ?? null, created_at: artifact.created_at, }))"
+    ) in script
+    assert "runs: []" in script
+    assert "for (const run of runs) {" in script
+    assert "proof.runs.push(" in script
+    assert "return proof;" in script
+    assert "} catch (error) { return { error: error.message }; }" in script
+    assert script.count("filter(") == 1
+    assert "pulls.filter(pull => pull.merged_at && pull.merge_commit_sha === context.sha)" in script
+    for selection in ("reduce(", "sort(", "slice(", ".find(", "created_at <", "Date.parse"):
+        assert selection not in script
 
 
 def test_ci_runs_on_a_push_to_main_a_pull_request_and_a_dispatch() -> None:
@@ -2056,18 +2097,56 @@ def needed_scopes(candidate: dict[str, Any]) -> list[tuple[str, tuple[str, str]]
     return needed
 
 
+def workflow_scope_violations(
+    document: dict[str, Any],
+) -> tuple[int, list[tuple[str, str]]]:
+    calls = 0
+    violations = []
+    for identifier, job in document["jobs"].items():
+        for candidate in job["steps"]:
+            for call, (scope, level) in needed_scopes(candidate):
+                calls += 1
+                granted = permitted(job, document, scope)
+                if LEVELS[granted] < LEVELS[level]:
+                    violations.append((identifier, call))
+    return calls, violations
+
+
 def test_every_github_call_of_a_workflow_step_is_within_the_permissions_of_its_job() -> None:
     calls = 0
     for path in sorted(WORKFLOWS.glob("*.yml")):
-        document = workflow(path.name)
-        for identifier, job in document["jobs"].items():
-            for candidate in job["steps"]:
-                for call, (scope, level) in needed_scopes(candidate):
-                    calls += 1
-                    granted = permitted(job, document, scope)
-                    assert LEVELS[granted] >= LEVELS[level], (path.name, identifier, call)
+        count, violations = workflow_scope_violations(workflow(path.name))
+        calls += count
+        assert violations == [], path.name
 
     assert calls > len(API_SCOPES)
+
+
+def test_the_merge_proof_collector_uses_the_permissions_of_its_job() -> None:
+    document = workflow("ci.yml")
+    job = document["jobs"][PROOF_JOB]
+
+    assert needed_scopes(step(job, COLLECT_PROOF)) == [
+        ("actions.getWorkflow", ("actions", "read")),
+        ("repos.listPullRequestsAssociatedWithCommit", ("pull-requests", "read")),
+        ("actions.listWorkflowRuns", ("actions", "read")),
+        ("actions.listJobsForWorkflowRunAttempt", ("actions", "read")),
+        ("actions.listWorkflowRunArtifacts", ("actions", "read")),
+    ]
+    del job["permissions"]["pull-requests"]
+    _, violations = workflow_scope_violations(document)
+
+    assert violations == [(PROOF_JOB, "repos.listPullRequestsAssociatedWithCommit")]
+
+
+def test_a_workflow_step_cannot_load_a_missing_script() -> None:
+    candidate = {
+        "uses": "actions/github-script@pinned",
+        "with": {"script": "require('./.github/scripts/missing.cjs')"},
+    }
+
+    with pytest.raises(FileNotFoundError, match=r"missing\.cjs"):
+        needed_scopes(candidate)
 
 
 def test_every_release_job_that_lists_deployments_may_read_them() -> None:

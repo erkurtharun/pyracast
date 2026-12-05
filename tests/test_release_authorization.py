@@ -492,6 +492,8 @@ PULL_REQUEST_JOBS = [
     RECORD,
 ]
 PROVEN = Proof(82, 6001)
+NEWER_RUN_FAILED = "CI run 6002 of pull request #82 did not pass every job"
+NEWER_RUN_NOT_RECORDED = "CI run 6002 recorded no single tested tree for attempt 1"
 
 
 def pull_request_job(name: str, conclusion: str | None, **changes: Any) -> dict[str, Any]:
@@ -521,12 +523,69 @@ def evidence_artifact(
     }
 
 
+def candidate_run(
+    tested: dict[str, Any] | None = None,
+    jobs: list[dict[str, Any]] | None = None,
+    artifacts: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    return {
+        "run": {
+            "id": 6001,
+            "run_attempt": 1,
+            "workflow_id": WORKFLOW,
+            "path": ".github/workflows/ci.yml",
+            "repository": REPOSITORY,
+            "head_repository": REPOSITORY,
+            "event": "pull_request",
+            "head_branch": "feature",
+            "head_sha": HEAD,
+            "status": "completed",
+            "conclusion": "success",
+            "created_at": PULL_RUN_CREATED,
+            "run_started_at": PULL_RUN_CREATED,
+            **(tested or {}),
+        },
+        "jobs": jobs if jobs is not None else jobs_with(RECORD, "success"),
+        "artifacts": (
+            artifacts
+            if artifacts is not None
+            else [
+                {"id": 51, "name": "pytest-results-1", "expired": False, "head_sha": HEAD},
+                evidence_artifact(),
+            ]
+        ),
+    }
+
+
+def pull_request_run(
+    run_id: int,
+    number: int,
+    *,
+    conclusion: str | None = "success",
+    status: str = "completed",
+    created: str = PULL_RUN_CREATED,
+    attempt: int = 1,
+    recorded: bool = True,
+) -> dict[str, Any]:
+    return candidate_run(
+        {
+            "id": run_id,
+            "status": status,
+            "conclusion": conclusion,
+            "created_at": created,
+            "run_attempt": attempt,
+        },
+        artifacts=[evidence_artifact(number=number, attempt=attempt)] if recorded else [],
+    )
+
+
 def proof_facts(
     *,
     pull: dict[str, Any] | None = None,
     tested: dict[str, Any] | None = None,
     tested_jobs: list[dict[str, Any]] | None = None,
     evidence: list[dict[str, Any]] | None = None,
+    runs: list[dict[str, Any]] | None = None,
     **changes: Any,
 ) -> dict[str, Any]:
     value: dict[str, Any] = {
@@ -546,35 +605,7 @@ def proof_facts(
                 **(pull or {}),
             }
         ],
-        "run": {
-            "id": 6001,
-            "run_attempt": 1,
-            "workflow_id": WORKFLOW,
-            "path": ".github/workflows/ci.yml",
-            "repository": REPOSITORY,
-            "head_repository": REPOSITORY,
-            "event": "pull_request",
-            "head_branch": "feature",
-            "head_sha": HEAD,
-            "status": "completed",
-            "conclusion": "success",
-            "created_at": PULL_RUN_CREATED,
-            "run_started_at": PULL_RUN_CREATED,
-            **(tested or {}),
-        },
-        "jobs": (
-            tested_jobs
-            if tested_jobs is not None
-            else [pull_request_job(name, "success") for name in PULL_REQUEST_JOBS]
-        ),
-        "artifacts": (
-            evidence
-            if evidence is not None
-            else [
-                {"id": 51, "name": "pytest-results-1", "expired": False, "head_sha": HEAD},
-                evidence_artifact(),
-            ]
-        ),
+        "runs": runs if runs is not None else [candidate_run(tested, tested_jobs, evidence)],
     }
     value.update(changes)
     return value
@@ -773,7 +804,7 @@ def test_a_record_made_at_the_first_or_last_second_of_the_record_job_is_evidence
         ),
         (proof_facts(tested={"repository": FORK}), {}, "tested its final head"),
         (proof_facts(tested={"head_repository": FORK}), {}, "tested its final head"),
-        (proof_facts(run=None), {}, "tested its final head"),
+        (proof_facts(runs=[]), {}, "tested its final head"),
         (proof_facts(pull_requests=[]), {}, "exactly one"),
         (proof_facts(pull={"head_repository": FORK}), {}, "a branch of this repository"),
         (proof_facts(pull={"head_repository": None}), {}, "a branch of this repository"),
@@ -1013,7 +1044,7 @@ def test_a_merge_that_is_not_the_squash_of_one_pull_request_is_never_proven(
         (proof_facts(pull_requests="unreadable"), "malformed"),
         (proof_facts(pull_requests=[{"merge_commit_sha": MAIN}]), "malformed"),
         (proof_facts(tested={"run_attempt": "first"}), "malformed"),
-        (proof_facts(jobs=[{"conclusion": "success"}]), "malformed"),
+        (proof_facts(tested_jobs=[{"conclusion": "success"}]), "malformed"),
         (without(proof_facts(), "sha"), "malformed"),
     ],
 )
@@ -1040,6 +1071,182 @@ def proven_run(proof: object = None, commit: object = None, **changes: Any) -> d
     value["proof"] = proof_facts() if proof is None else proof
     value["commit"] = commit_of_main() if commit is None else commit
     return value
+
+
+@pytest.fixture(params=[False, True], ids=["main", "release"])
+def release_proof(request: pytest.FixtureRequest) -> bool:
+    return request.param is True
+
+
+def assert_merged_run_proves(proof: dict[str, Any], release: bool) -> None:
+    if release:
+        assert decide(proven_run(proof=proof)) == authorized(proof=PROVEN)
+    else:
+        assert merge_proof(proof, commit_of_main(), MAIN) == PROVEN
+
+
+def assert_merged_run_does_not_prove(
+    proof: dict[str, Any], release: bool, reason: str, *, exact: bool = True
+) -> None:
+    if release:
+        with pytest.raises(RefusedError) as refused:
+            decide(proven_run(proof=proof))
+        expected = f"CI run 7001 skipped jobs that no pull request run proved: {reason}"
+    else:
+        with pytest.raises(UnprovenError) as refused:
+            merge_proof(proof, commit_of_main(), MAIN)
+        expected = reason
+    if exact:
+        assert str(refused.value) == expected
+    else:
+        assert str(refused.value).startswith(expected)
+
+
+def test_a_merge_is_proven_behind_six_newer_runs_of_another_pull_request(
+    release_proof: bool,
+) -> None:
+    runs = [pull_request_run(run_id, 83) for run_id in range(6002, 6008)]
+    assert_merged_run_proves(proof_facts(runs=[*runs, candidate_run()]), release_proof)
+
+
+@pytest.mark.parametrize("attempt", [1, 2])
+def test_only_the_current_attempts_record_can_identify_another_pull_request(
+    release_proof: bool, attempt: int
+) -> None:
+    newer = pull_request_run(6002, 83, attempt=attempt)
+    newer["artifacts"] = [evidence_artifact(number=83)]
+    proof = proof_facts(runs=[candidate_run(), newer])
+
+    if attempt == 1:
+        assert_merged_run_proves(proof, release_proof)
+    else:
+        assert_merged_run_does_not_prove(
+            proof, release_proof, "CI run 6002 recorded no single tested tree for attempt 2"
+        )
+
+
+@pytest.mark.parametrize("recorded", [False, True])
+def test_a_newer_failure_of_the_merged_pull_request_prevents_proof(
+    release_proof: bool, recorded: bool
+) -> None:
+    newer = pull_request_run(6002, 82, conclusion="failure", recorded=recorded)
+
+    assert_merged_run_does_not_prove(
+        proof_facts(runs=[candidate_run(), newer]),
+        release_proof,
+        NEWER_RUN_FAILED,
+    )
+
+
+@pytest.mark.parametrize(
+    ("status", "conclusion", "artifacts", "reason"),
+    [
+        pytest.param("completed", "failure", [], NEWER_RUN_FAILED, id="failed"),
+        pytest.param("completed", "cancelled", [], NEWER_RUN_FAILED, id="cancelled"),
+        pytest.param("in_progress", None, [], NEWER_RUN_FAILED, id="running"),
+        pytest.param("completed", "success", [], NEWER_RUN_NOT_RECORDED, id="without a record"),
+        pytest.param(
+            "completed",
+            "success",
+            [evidence_artifact(number=83), evidence_artifact(number=84)],
+            NEWER_RUN_NOT_RECORDED,
+            id="two records",
+        ),
+        pytest.param(
+            "completed",
+            "success",
+            [evidence_artifact(tree=OTHER)],
+            f"CI run 6002 tested tree {OTHER}, but the main commit has tree {TREE}",
+            id="later tree",
+        ),
+    ],
+)
+def test_a_newer_run_without_evidence_of_another_pull_request_prevents_proof(
+    release_proof: bool,
+    status: str,
+    conclusion: str | None,
+    artifacts: list[dict[str, Any]],
+    reason: str,
+) -> None:
+    newer = pull_request_run(6002, 83, status=status, conclusion=conclusion, recorded=False)
+    newer["artifacts"] = artifacts
+    assert_merged_run_does_not_prove(
+        proof_facts(runs=[newer, candidate_run()]), release_proof, reason
+    )
+
+
+@pytest.mark.parametrize(
+    ("created", "reason"),
+    [
+        ("2026-11-21T04:52:01Z", None),
+        (MERGED, NEWER_RUN_FAILED),
+        ("unreadable", "Pull request #82 was not merged within 24 hours of CI run 6002"),
+    ],
+    ids=["after the merge", "at the merge", "unreadable creation time"],
+)
+def test_only_a_run_created_after_the_merge_is_ignored(
+    release_proof: bool, created: str, reason: str | None
+) -> None:
+    newer = (
+        pull_request_run(6002, 83, created=created)
+        if created == "unreadable"
+        else pull_request_run(6002, 83, conclusion="failure", created=created, recorded=False)
+    )
+    proof = proof_facts(runs=[newer, candidate_run()])
+
+    if reason is None:
+        assert_merged_run_proves(proof, release_proof)
+    else:
+        assert_merged_run_does_not_prove(proof, release_proof, reason)
+
+
+@pytest.mark.parametrize(
+    ("status", "conclusion"),
+    [("in_progress", None), ("completed", "success")],
+    ids=["running", "passed"],
+)
+def test_release_requires_proof_from_a_runs_current_attempt(
+    status: str, conclusion: str | None
+) -> None:
+    rerun = pull_request_run(
+        6001, 82, status=status, conclusion=conclusion, attempt=2, recorded=False
+    )
+    rerun["run"]["run_started_at"] = "2026-11-21T04:48:00Z"
+    rerun["artifacts"] = [evidence_artifact()]
+    if status == "completed":
+        rerun["artifacts"].append(evidence_artifact(attempt=2))
+    proof = proof_facts(runs=[rerun])
+
+    if status == "completed":
+        assert_merged_run_proves(proof, release=True)
+    else:
+        assert_merged_run_does_not_prove(
+            proof, release=True, reason="CI run 6001 of pull request #82 did not pass every job"
+        )
+
+
+@pytest.mark.parametrize("foreign_run", [False, True], ids=["empty", "only another pull request"])
+def test_without_a_candidate_the_merge_has_no_proof(release_proof: bool, foreign_run: bool) -> None:
+    runs = [pull_request_run(6002, 83)] if foreign_run else []
+
+    assert_merged_run_does_not_prove(
+        proof_facts(runs=runs),
+        release_proof,
+        f"No CI run of pull request #82 in this repository tested its final head {HEAD}",
+    )
+
+
+@pytest.mark.parametrize(
+    "proof",
+    [without(proof_facts(), "runs"), proof_facts(tested={"id": "first"})],
+    ids=["missing candidates", "unreadable run id"],
+)
+def test_malformed_candidates_cannot_prove_a_merge(
+    release_proof: bool, proof: dict[str, Any]
+) -> None:
+    assert_merged_run_does_not_prove(
+        proof, release_proof, "The pull request facts are malformed (", exact=False
+    )
 
 
 def test_a_run_of_main_that_skipped_the_suites_a_pull_request_run_proved_is_released() -> None:
@@ -1355,7 +1562,7 @@ def test_main_refuses_a_run_whose_skipped_suites_nothing_proves(
     tmp_path: Path, repository: Path
 ) -> None:
     value = released_from(repository)
-    value["proof"]["artifacts"] = []
+    value["proof"]["runs"][0]["artifacts"] = []
 
     status, outputs, summary = run_main(tmp_path, value, repository)
 
@@ -1386,7 +1593,9 @@ def test_the_first_job_of_a_push_proves_a_commit_git_reads(
     ("change", "reason"),
     [
         (
-            lambda proof, path: write_proof(path.parent, {**proof, "artifacts": []}),
+            lambda proof, path: write_proof(
+                path.parent, {**proof, "runs": [{**proof["runs"][0], "artifacts": []}]}
+            ),
             "CI run 6001 recorded no single tested",
         ),
         (

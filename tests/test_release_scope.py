@@ -415,6 +415,7 @@ def test_the_allowlist_holds_only_plain_paths_outside_build_inputs() -> None:
     "entry",
     [
         ".github/workflows/x.yml",
+        ".github/scripts/**",
         ".github/**",
         "infra/terraform/.terraform.lock.hcl",
         "web/package-lock.json",
