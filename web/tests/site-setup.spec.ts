@@ -13,6 +13,7 @@ import {
     tenantRow,
 } from "./support/workspace";
 import { coordinatePastes } from "./support/coordinate-pastes";
+import { accessibilityViolations } from "./support/accessibility";
 
 const site = { ...region, plant, reminder: null };
 const location = {
@@ -407,31 +408,30 @@ test("a suspended location without a plant says why its setup cannot be complete
     expect(writes).toEqual([]);
 });
 
-test("a server time-zone refusal reopens the location step with focus on the zone", async ({
+test("a location check outside the supported area focuses latitude", async ({
     page,
 }) => {
     await mockApi(page, { empty: true });
-    await page.route("**/api/tenants/1/sites/", (route) =>
-        route.request().method() === "POST"
-            ? route.fulfill({
-                  status: 400,
-                  json: errorBody(
-                      "invalid_request",
-                      "Check the highlighted values and try again.",
-                      { fields: { timezone: "Choose a time zone." } },
-                  ),
-              })
-            : route.fallback(),
+    const message =
+        "Forecasts are not yet available for plants at this location.";
+    await page.route("**/sites/location-check/", (route) =>
+        route.fulfill({
+            status: 400,
+            json: errorBody(
+                "invalid_request",
+                "Check the highlighted values and try again.",
+                {
+                    fields: { latitude: message },
+                },
+            ),
+        }),
     );
     await openWizard(page);
     await page.getByRole("button", { name: "Continue", exact: true }).click();
-    await page.getByLabel("Panel capacity (MWp)").fill("5");
-    await page.getByRole("button", { name: "Continue", exact: true }).click();
-    await page.getByRole("button", { name: "Send for approval" }).click();
-    const zone = page.getByLabel("Time zone");
-    await expect(zone).toBeFocused();
-    await expect(zone).toHaveAttribute("aria-invalid", "true");
-    await expect(page.getByText("Choose a time zone.")).toBeVisible();
+    const latitude = page.getByLabel(/^Latitude/);
+    await expect(latitude).toBeFocused();
+    await expect(latitude).toHaveAttribute("aria-invalid", "true");
+    await expect(page.getByText(message)).toBeVisible();
     await expect(
         page
             .getByRole("list", { name: "Steps of adding a plant" })
@@ -441,6 +441,187 @@ test("a server time-zone refusal reopens the location step with focus on the zon
     await expect(page.getByLabel("Plant name", { exact: true })).toHaveValue(
         "West plant",
     );
+});
+
+test("new plants show only the location and plant steps", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await mockApi(page, { empty: true });
+    await openWizard(page);
+    const wizard = page.locator(".onboarding");
+    await expect(wizard.getByRole("listitem")).toHaveText([
+        "Location",
+        "Plant",
+    ]);
+    await expect(wizard.getByRole("textbox")).toHaveCount(3);
+    await expect(
+        wizard.getByLabel("Plant name", { exact: true }),
+    ).not.toHaveAttribute("placeholder");
+    await expect(wizard.getByLabel("Time zone")).toHaveCount(0);
+    expect(await accessibilityViolations(page, ".onboarding")).toEqual([]);
+    for (const width of [320, 1440]) {
+        await page.setViewportSize({ width, height: 844 });
+        expect(
+            await page.evaluate(() => document.documentElement.scrollWidth),
+        ).toBe(width);
+    }
+});
+
+for (const status of ["pending", "rejected", "approved"] as const) {
+    test(`a stored ${status} location asks for the plant details in one step`, async ({
+        page,
+    }) => {
+        await mockApi(page);
+        await sites(page, [{ ...location, status }]);
+        await page.goto("/app/w/1/plants/13/forecast/");
+        const wizard = page.locator(".onboarding");
+        await expect(wizard).toBeVisible();
+        await expect(
+            wizard.getByRole("list", { name: "Steps of adding a plant" }),
+        ).toHaveCount(0);
+        await expect(
+            wizard.getByLabel("Plant name", { exact: true }),
+        ).toHaveValue("North location");
+        await expect(
+            wizard.getByRole("button", { name: "Back", exact: true }),
+        ).toHaveCount(0);
+        await expect(
+            wizard.getByRole("button", {
+                name:
+                    status === "pending"
+                        ? "Send for approval"
+                        : "Save technical details",
+                exact: true,
+            }),
+        ).toBeVisible();
+    });
+}
+
+test("Continue checks an available point once before any save", async ({
+    page,
+}) => {
+    await mockApi(page, { empty: true });
+    const checked: unknown[] = [];
+    await page.route("**/sites/location-check/", (route) => {
+        checked.push(route.request().postDataJSON());
+        return route.fulfill({ status: 204 });
+    });
+    await openWizard(page);
+    await page.getByRole("button", { name: "Continue", exact: true }).click();
+    await expect(page.getByLabel("Panel capacity (MWp)")).toBeVisible();
+    expect(checked).toEqual([{ latitude: 37, longitude: 31 }]);
+});
+
+test("a duplicate location check offers the existing plant until a coordinate changes", async ({
+    page,
+}) => {
+    await mockApi(page, { empty: true });
+    await page.route("**/sites/location-check/", (route) =>
+        route.fulfill({
+            status: 400,
+            json: {
+                ...errorBody(
+                    "location_already_exists",
+                    "A plant already exists here.",
+                ),
+                region_id: 11,
+            },
+        }),
+    );
+    await openWizard(page);
+    await page.getByRole("button", { name: "Continue", exact: true }).click();
+    const existing = page.getByRole("button", { name: "Open existing plant" });
+    await expect(existing).toBeFocused();
+    await page.getByLabel(/^Latitude/).fill("38");
+    await expect(existing).toHaveCount(0);
+});
+
+test("network and throttle refusals during the location check can be tried again", async ({
+    page,
+}) => {
+    await mockApi(page, { empty: true });
+    let checks = 0;
+    await page.route("**/sites/location-check/", (route) => {
+        checks++;
+        if (checks === 1) return route.abort("failed");
+        if (checks === 2)
+            return route.fulfill({
+                status: 429,
+                json: errorBody("throttled", "Wait."),
+            });
+        return route.fulfill({ status: 204 });
+    });
+    await openWizard(page);
+    const next = page.getByRole("button", { name: "Continue", exact: true });
+    const failure = page.getByText("The location could not be checked.");
+    await next.click();
+    await expect(failure).toBeVisible();
+    await next.click();
+    await expect(failure).toBeVisible();
+    await next.click();
+    await expect(page.getByLabel("Panel capacity (MWp)")).toBeVisible();
+    expect(checks).toBe(3);
+});
+
+test("Continue waits for the recycle bin and checks only after declining restore", async ({
+    page,
+}) => {
+    await mockApi(page, { empty: true });
+    const trash = Promise.withResolvers<void>();
+    let checks = 0;
+    await page.route("**/trash/regions/", async (route) => {
+        await trash.promise;
+        await route.fulfill({
+            json: paged([binned(15, "Old plant", "2026-11-10T12:00:00Z")]),
+        });
+    });
+    await page.route("**/sites/location-check/", (route) => {
+        checks++;
+        return route.fulfill({ status: 204 });
+    });
+    await openWizard(page);
+    try {
+        await page
+            .getByRole("button", { name: "Continue", exact: true })
+            .click();
+        await expect(
+            page.getByRole("button", { name: "Checking location…" }),
+        ).toBeDisabled();
+    } finally {
+        trash.resolve();
+    }
+    const offer = page.getByRole("button", { name: "Add a new plant here" });
+    await expect(offer).toBeVisible();
+    expect(checks).toBe(0);
+    await offer.click();
+    await expect(page.getByLabel("Panel capacity (MWp)")).toBeVisible();
+    expect(checks).toBe(1);
+});
+
+test("an answer for coordinates that changed cannot advance the wizard", async ({
+    page,
+}) => {
+    await mockApi(page, { empty: true });
+    const check = Promise.withResolvers<void>();
+    await page.route("**/sites/location-check/", async (route) => {
+        await check.promise;
+        await route.fulfill({ status: 204 });
+    });
+    await openWizard(page);
+    const latitude = page.getByLabel(/^Latitude/);
+    await page.getByRole("button", { name: "Continue", exact: true }).click();
+    try {
+        await expect(
+            page.getByRole("button", { name: "Checking location…" }),
+        ).toBeDisabled();
+        await latitude.fill("38");
+    } finally {
+        check.resolve();
+    }
+    await expect(
+        page.getByRole("button", { name: "Continue", exact: true }),
+    ).toBeEnabled();
+    await expect(latitude).toHaveValue("38");
+    await expect(page.getByLabel("Panel capacity (MWp)")).toBeHidden();
 });
 
 test("an open wizard keeps its input while a site refresh fails", async ({
@@ -591,6 +772,9 @@ test("a refused duplicate location offers to open the plant that holds it", asyn
     page,
 }) => {
     await mockApi(page, { empty: true });
+    await page.route("**/sites/location-check/", (route) =>
+        route.fulfill({ status: 204 }),
+    );
     await page.route("**/api/tenants/1/sites/", (route) =>
         route.request().method() === "POST"
             ? route.fulfill({
@@ -607,10 +791,17 @@ test("a refused duplicate location offers to open the plant that holds it", asyn
     );
     await openWizard(page);
     await page.getByRole("button", { name: "Continue", exact: true }).click();
+    const mounting = page.getByRole("radio", { name: "Single-axis tracking" });
+    await expect(mounting).toBeVisible();
+    await mounting.check();
     await page.getByLabel("Panel capacity (MWp)").fill("5");
-    await page.getByRole("button", { name: "Continue", exact: true }).click();
+    await page.getByLabel("Grid export limit (MW)", { exact: true }).fill("4");
+    await page.getByLabel("Production start date").fill("2025-10-01");
     await page.getByRole("button", { name: "Send for approval" }).click();
-    await page.getByRole("button", { name: "Open existing plant" }).click();
+    const existing = page.getByRole("button", { name: "Open existing plant" });
+    await expect(existing).toBeFocused();
+    await expect(page.getByLabel("Latitude (°)")).toBeVisible();
+    await existing.click();
     await expect(page).toHaveURL("/app/w/1/plants/11/forecast/");
 });
 
