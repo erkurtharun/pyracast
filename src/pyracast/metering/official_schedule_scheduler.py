@@ -137,6 +137,10 @@ def _resumable_jobs(jobs: QuerySet[OfficialScheduleJob]) -> QuerySet[OfficialSch
     )
 
 
+def _daily_retry_until(day: date) -> datetime:
+    return datetime.combine(day, time.min, TIMEZONE) + DAILY_RETRY
+
+
 def _history_jobs(
     mapping: OfficialScheduleMapping,
     first: date,
@@ -173,6 +177,7 @@ def _history_jobs(
             mapping=mapping, target_date__range=(first_covered, last_covered)
         ).values_list("target_date", flat=True)
     )
+    today = now.astimezone(TIMEZONE).date()
     rows = []
     for offset in range((last_covered - first_covered).days + 1):
         day = last_covered - offset * DAY
@@ -181,7 +186,14 @@ def _history_jobs(
         if day in suspended:
             rows.append(suspended[day])
         elif day not in available_jobs:
-            rows.append(OfficialScheduleJob(mapping=mapping, target_date=day, available_at=now))
+            rows.append(
+                OfficialScheduleJob(
+                    mapping=mapping,
+                    target_date=day,
+                    available_at=now,
+                    retry_until=_daily_retry_until(day) if day == today else None,
+                )
+            )
         if len(rows) == limit:
             break
     return rows
@@ -189,7 +201,7 @@ def _history_jobs(
 
 def enqueue_official_schedule_jobs(now: datetime) -> None:
     today = now.astimezone(TIMEZONE).date()
-    expires_at = datetime.combine(today, time.min, TIMEZONE) + DAILY_RETRY
+    expires_at = _daily_retry_until(today)
     mappings = preferred_schedule_mappings(eligible_collection_mappings(), today).exclude(
         connection_revision__official_schedule_discovery__last_error=(
             OfficialScheduleDiscoveryError.MAPPING_CHANGED

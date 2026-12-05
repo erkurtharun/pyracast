@@ -15,7 +15,11 @@ from pyracast.metering.official_schedule_runtime import (
     reserve_official_schedule_jobs,
     run_official_schedule_job,
 )
-from pyracast.metering.official_schedule_scheduler import DAY, enqueue_official_schedule_jobs
+from pyracast.metering.official_schedule_scheduler import (
+    DAY,
+    enqueue_official_schedule_jobs,
+    queue_official_schedule_backfill,
+)
 from pyracast.plants.models import Plant
 from tests.support.domain import NOW, System
 from tests.support.official_schedule import automatic_mapping, stored_snapshot
@@ -114,8 +118,11 @@ def test_midnight_creates_each_plants_job_and_reserves_one_per_cycle(
         OfficialScheduleJob.objects.filter(target_date=DELIVERY_DAY).values_list("mapping_id", "pk")
     )
     assert set(jobs) == {first.pk, second.pk}
-    assert reserve_official_schedule_jobs(MIDNIGHT) == [jobs[first.pk]]
-    assert reserve_official_schedule_jobs(MIDNIGHT) == [jobs[second.pk]]
+    first_reservation = reserve_official_schedule_jobs(MIDNIGHT)
+    second_reservation = reserve_official_schedule_jobs(MIDNIGHT)
+    assert len(first_reservation) == len(second_reservation) == 1
+    assert first_reservation[0] != second_reservation[0]
+    assert {first_reservation[0], second_reservation[0]} == {jobs[first.pk], jobs[second.pk]}
 
 
 @pytest.mark.parametrize(
@@ -249,3 +256,30 @@ def test_empty_midnight_replies_use_the_publication_ladder(
     assert OfficialScheduleSnapshot.objects.filter(
         mapping=mapping, target_date=DELIVERY_DAY
     ).exists()
+
+
+def test_backfill_at_midnight_gives_the_delivery_day_its_publication_ladder(
+    setup: tuple[System, Plant, JobProvider], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    system, plant, provider = setup
+    mapping = automatic_mapping(system, plant, TODAY, NOW, unit=UNIT)
+    now = MIDNIGHT.astimezone(UTC)
+    queue_official_schedule_backfill(system.admin, plant.pk, TODAY, DELIVERY_DAY, now=now)
+    enqueue_official_schedule_jobs(now)
+
+    jobs = OfficialScheduleJob.objects.filter(mapping=mapping)
+    job = jobs.get(target_date=DELIVERY_DAY)
+    assert job.retry_until == DAILY_DEADLINE
+    assert jobs.get(target_date=TODAY).retry_until is None
+
+    provider.available_hours = 0
+    for attempts in (1, 2, 3):
+        assert not _run_for_day(monkeypatch, provider, job, now)
+        assert (job.status, job.last_error, job.automatic_returns, job.attempts) == (
+            EpiasJobStatus.PENDING,
+            EpiasJobError.UNPUBLISHED_DATA,
+            0,
+            attempts,
+        )
+        assert now + timedelta(minutes=30) <= job.available_at <= now + timedelta(minutes=32.5)
+        now = job.available_at

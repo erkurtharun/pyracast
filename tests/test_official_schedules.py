@@ -470,6 +470,7 @@ def test_collection_refuses_a_future_delivery_day_before_making_a_request(
     tomorrow = NOW.date() + timedelta(days=1)
     with pytest.raises(EpiasError, match="invalid_epias_schedule_period"):
         collect_official_schedule(mapping.pk, tomorrow, client=provider)
+    assert provider.catalogs == []
     assert provider.requests == []
     assert not OfficialScheduleSnapshot.objects.filter(
         mapping=mapping, target_date=tomorrow

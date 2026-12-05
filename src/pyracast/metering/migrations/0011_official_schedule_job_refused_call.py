@@ -60,7 +60,7 @@ class Migration(migrations.Migration):
                 condition=models.Q(
                     (
                         "last_call_status__regex",
-                        "^([1-5][0-9]{2}|timeout|network|too_large|slow_body)?$",
+                        "^([1-9][0-9]{2}|timeout|network|too_large|slow_body)?$",
                     )
                 ),
                 name="officialschedulejob_last_call_status_chk",

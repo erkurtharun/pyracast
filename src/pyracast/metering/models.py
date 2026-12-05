@@ -241,7 +241,7 @@ class OfficialScheduleJob(models.Model):
             choices_check("last_call", OfficialScheduleCall, blank=True),
             models.CheckConstraint(
                 condition=Q(
-                    last_call_status__regex=r"^([1-5][0-9]{2}|timeout|network|too_large|slow_body)?$"
+                    last_call_status__regex=r"^([1-9][0-9]{2}|timeout|network|too_large|slow_body)?$"
                 ),
                 name="%(class)s_last_call_status_chk",
             ),

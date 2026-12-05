@@ -82,6 +82,42 @@ def test_refused_lookup_or_plan_records_only_the_call_and_status(
         assert value not in details
 
 
+def test_a_plan_response_with_status_600_ends_the_attempt_and_schedules_a_return(
+    setup: tuple[System, Plant, JobProvider], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    system, plant, _ = setup
+    mapping = manual_mapping(system, plant)
+    enqueue_official_schedule_jobs(NOW)
+    job = OfficialScheduleJob.objects.get(mapping=mapping, target_date=TODAY)
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        if str(request.url) == epias.AUTH_URL:
+            return httpx.Response(201, text=TICKET)
+        if request.url.path.endswith("/uevcb-list"):
+            return httpx.Response(
+                200, json={"items": [{"id": UNIT.uevcb_id, "eic": UNIT.uevcb_eic}]}
+            )
+        assert request.url.path.endswith("/dpp-first-version")
+        return httpx.Response(600)
+
+    with httpx.Client(transport=httpx.MockTransport(handle)) as http:
+        client = EpiasClient(http, username=USERNAME, password=PASSWORD)
+        monkeypatch.setattr(official_schedules, "get_epias_client", lambda: client)
+        assert not run_official_schedule_job(job.pk, now=NOW)
+
+    job.refresh_from_db()
+    assert (job.status, job.last_call, job.last_call_status, job.last_error) == (
+        EpiasJobStatus.PENDING,
+        "plan",
+        "600",
+        EpiasJobError.PROVIDER_FAILURE,
+    )
+    assert job.lease_token is None
+    assert job.automatic_returns == 1
+    earliest = NOW + timedelta(hours=1)
+    assert earliest <= job.available_at <= earliest + timedelta(seconds=31)
+
+
 def test_a_plan_timeout_is_recorded_until_a_successful_attempt(
     setup: tuple[System, Plant, JobProvider], caplog: pytest.LogCaptureFixture
 ) -> None:
