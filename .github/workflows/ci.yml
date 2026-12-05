@@ -16,7 +16,7 @@ concurrency:
 
 jobs:
   merge_proof:
-    name: Find the pull request run that passed on this tree
+    name: Proof from PR run
     if: github.event_name == 'push'
     runs-on: ubuntu-slim
     timeout-minutes: 5
@@ -33,7 +33,7 @@ jobs:
           persist-credentials: false
           sparse-checkout-cone-mode: false
           # The output of: python3 deploy/release_scope.py sparse-patterns
-          sparse-checkout: |
+          sparse-checkout: &shipped-paths |
             /*
             !/docs/
             !/tests/
@@ -155,7 +155,7 @@ jobs:
         run: python3 scripts/same_tree.py "$RUNNER_TEMP/same-tree.json"
 
   deployment:
-    name: Deployment configuration and containers
+    name: Deployment checks
     if: &not-a-draft ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
     timeout-minutes: 35
@@ -167,27 +167,7 @@ jobs:
         with:
           persist-credentials: false
           sparse-checkout-cone-mode: false
-          # The output of: python3 deploy/release_scope.py sparse-patterns
-          sparse-checkout: |
-            /*
-            !/docs/
-            !/tests/
-            !/scripts/
-            !/web/tests/
-            !/web/integration/
-            !/web/production-tests/
-            !/.agents/
-            !/AGENTS.md
-            !/CLAUDE.md
-            !/.claude/settings.json
-            !/.codex/hooks.json
-            !/.github/dependabot.yml
-            !/qodana.yaml
-            !/qodana-js.yaml
-            !/sonar-project.properties
-            !/.gitignore
-            !/web/.gitignore
-            !/web/.prettierignore
+          sparse-checkout: *shipped-paths
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           version: 0.13.10
@@ -334,6 +314,77 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+  web_production:
+    name: Web production build
+    if: *not-a-draft
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      NEXT_TELEMETRY_DISABLED: '1'
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - &cached-node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 26.13.1
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci --ignore-scripts
+      - run: npx --no-install playwright install --with-deps chromium
+      - run: npm run build
+      - name: Build the same source a second time for the release scenarios
+        run: npm run build
+        env:
+          NEXT_DIST_DIR: .next-second
+      - name: Run the worker scenarios against the production web build
+        run: npm run test:production
+      - name: Run the mocked browser suite against the production web build
+        if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+        run: npm test
+        env:
+          PLAYWRIGHT_ACCEPT_PASS_ON_RETRY: '1'
+      - name: Upload Playwright failure traces
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: playwright-production-results-${{ github.run_attempt }}
+          path: |
+            web/production-results/**/trace.zip
+            web/production-results/**/error-context.md
+            web/test-results/**/trace.zip
+            web/test-results/**/error-context.md
+          if-no-files-found: ignore
+          retention-days: 3
+
+  audit:
+    name: Dependency audit
+    if: *not-a-draft
+    runs-on: ubuntu-slim
+    timeout-minutes: 10
+    steps:
+      - *checkout
+      - &cached-uv
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: 0.13.10
+          enable-cache: true
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 26.13.1
+      - id: sync
+        run: uv sync --locked --no-build
+      - run: uv export --locked --all-groups --all-extras --no-emit-project --no-hashes --output-file audit-requirements.txt
+      - run: uv run --locked --no-sync --no-build pip-audit --strict --no-deps --disable-pip --requirement audit-requirements.txt
+      - name: Audit web dependencies against dated exceptions
+        if: ${{ !cancelled() && steps.sync.outcome == 'success' }}
+        run: uv run --locked --no-sync --no-build python scripts/npm_audit.py web
+
   python_part:
     name: Python tests (part ${{ matrix.part }})
     needs: merge_proof
@@ -352,13 +403,8 @@ jobs:
       PYRACAST_SECRET_KEY: ci-only-key-not-for-deployment
       NEXT_TELEMETRY_DISABLED: '1'
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
-        with:
-          version: 0.13.10
-          enable-cache: true
+      - *checkout
+      - *cached-uv
       - run: uv sync --locked --no-build
       - run: uv run --locked --no-sync --no-build python -m scripts.start_postgres --ephemeral --non-durable
       - name: Start RabbitMQ
@@ -431,58 +477,6 @@ jobs:
           overwrite: true
           retention-days: 1
 
-  python_coverage:
-    name: Python coverage
-    needs: python_part
-    if: ${{ !cancelled() && needs.python_part.result == 'success' }}
-    runs-on: ubuntu-slim
-    timeout-minutes: 10
-    permissions: &read-artifacts
-      contents: read
-      actions: read
-    outputs:
-      coverage: ${{ steps.coverage.outputs.artifact-id }}
-    env: *test-database
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
-        with:
-          version: 0.13.10
-          enable-cache: true
-      - run: uv sync --locked --no-build
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          pattern: python-part-*
-          path: ${{ runner.temp }}/python-parts
-          github-token: ${{ github.token }}
-          run-id: ${{ github.run_id }}
-          digest-mismatch: error
-      - run: uv run --locked --no-sync --no-build python scripts/check.py --combine-shards "$RUNNER_TEMP/python-parts"
-      - id: coverage
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: coverage
-          path: coverage.xml
-          overwrite: true
-          if-no-files-found: error
-          retention-days: 7
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: test-results
-          path: test-results.json
-          if-no-files-found: error
-          overwrite: true
-          retention-days: 7
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: test-durations
-          path: test-durations.json
-          if-no-files-found: error
-          overwrite: true
-          retention-days: 7
-
   web_part:
     name: Web tests (part ${{ matrix.part }})
     needs: merge_proof
@@ -495,18 +489,9 @@ jobs:
         part: [1, 2]
     env: *test-database
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
-        with:
-          version: 0.13.10
-          enable-cache: true
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: 26.13.1
-          cache: npm
-          cache-dependency-path: web/package-lock.json
+      - *checkout
+      - *cached-uv
+      - *cached-node
       - run: uv sync --locked --no-build
       - run: uv run --locked --no-sync --no-build python -m scripts.start_postgres --ephemeral --non-durable
       - run: uv run --locked --no-sync --no-build python scripts/translations.py
@@ -549,6 +534,74 @@ jobs:
           overwrite: true
           retention-days: 1
 
+  scientific:
+    name: Scientific libraries
+    needs: merge_proof
+    if: *unproven
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - *checkout
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: 0.13.10
+          enable-cache: true
+          cache-suffix: scientific
+      - name: Check scientific dependencies
+        shell: python
+        run: |
+          import subprocess
+          subprocess.run(['uv', 'python', 'install', '3.15.2'], check=True)
+          python = subprocess.check_output(['uv', 'python', 'find', '3.15.2'], text=True).strip()
+          subprocess.run([python, 'scripts/check_scientific.py'], check=True)
+
+  python_coverage:
+    name: Python coverage
+    needs: python_part
+    if: ${{ !cancelled() && needs.python_part.result == 'success' }}
+    runs-on: ubuntu-slim
+    timeout-minutes: 10
+    permissions: &read-artifacts
+      contents: read
+      actions: read
+    outputs:
+      coverage: ${{ steps.coverage.outputs.artifact-id }}
+    env: *test-database
+    steps:
+      - *checkout
+      - *cached-uv
+      - run: uv sync --locked --no-build
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: python-part-*
+          path: ${{ runner.temp }}/python-parts
+          github-token: ${{ github.token }}
+          run-id: ${{ github.run_id }}
+          digest-mismatch: error
+      - run: uv run --locked --no-sync --no-build python scripts/check.py --combine-shards "$RUNNER_TEMP/python-parts"
+      - id: coverage
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage
+          path: coverage.xml
+          overwrite: true
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-results
+          path: test-results.json
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-durations
+          path: test-durations.json
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7
+
   web_coverage:
     name: Web coverage
     needs: web_part
@@ -559,14 +612,8 @@ jobs:
     outputs:
       web-coverage: ${{ steps.web-coverage.outputs.artifact-id }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: 26.13.1
-          cache: npm
-          cache-dependency-path: web/package-lock.json
+      - *checkout
+      - *cached-node
       - run: npm ci --ignore-scripts
         working-directory: web
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -586,99 +633,6 @@ jobs:
           overwrite: true
           if-no-files-found: error
           retention-days: 7
-
-  web_production:
-    name: Web production build (ubuntu-latest)
-    if: *not-a-draft
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
-    env:
-      NEXT_TELEMETRY_DISABLED: '1'
-    defaults:
-      run:
-        working-directory: web
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: 26.13.1
-          cache: npm
-          cache-dependency-path: web/package-lock.json
-      - run: npm ci --ignore-scripts
-      - run: npx --no-install playwright install --with-deps chromium
-      - run: npm run build
-      - name: Build the same source a second time for the release scenarios
-        run: npm run build
-        env:
-          NEXT_DIST_DIR: .next-second
-      - name: Run the worker scenarios against the production web build
-        run: npm run test:production
-      - name: Run the mocked browser suite against the production web build
-        if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
-        run: npm test
-        env:
-          PLAYWRIGHT_ACCEPT_PASS_ON_RETRY: '1'
-      - name: Upload Playwright failure traces
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: playwright-production-results-${{ github.run_attempt }}
-          path: |
-            web/production-results/**/trace.zip
-            web/production-results/**/error-context.md
-            web/test-results/**/trace.zip
-            web/test-results/**/error-context.md
-          if-no-files-found: ignore
-          retention-days: 3
-
-  scientific:
-    name: Scientific (ubuntu-latest)
-    needs: merge_proof
-    if: *unproven
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
-        with:
-          version: 0.13.10
-          enable-cache: true
-          cache-suffix: scientific
-      - name: Check scientific dependencies
-        shell: python
-        run: |
-          import subprocess
-          subprocess.run(['uv', 'python', 'install', '3.15.2'], check=True)
-          python = subprocess.check_output(['uv', 'python', 'find', '3.15.2'], text=True).strip()
-          subprocess.run([python, 'scripts/check_scientific.py'], check=True)
-
-  audit:
-    name: Dependency audit
-    if: *not-a-draft
-    runs-on: ubuntu-slim
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
-        with:
-          version: 0.13.10
-          enable-cache: true
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: 26.13.1
-      - id: sync
-        run: uv sync --locked --no-build
-      - run: uv export --locked --all-groups --all-extras --no-emit-project --no-hashes --output-file audit-requirements.txt
-      - run: uv run --locked --no-sync --no-build pip-audit --strict --no-deps --disable-pip --requirement audit-requirements.txt
-      - name: Audit web dependencies against dated exceptions
-        if: ${{ !cancelled() && steps.sync.outcome == 'success' }}
-        run: uv run --locked --no-sync --no-build python scripts/npm_audit.py web
 
   sonar:
     name: Sonar quality gate
@@ -749,9 +703,7 @@ jobs:
     runs-on: ubuntu-slim
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
+      - *checkout
       - name: Require every CI job
         env:
           NEEDS: ${{ toJSON(needs) }}
@@ -762,15 +714,13 @@ jobs:
   # record of the tested base and tree with its own commit. Without it that push runs every job.
   pr_tested:
     name: Record the tested tree
-    needs: [merge_proof, deployment, same_tree, python_part, python_coverage, web_part, web_coverage, web_production, scientific, audit, sonar, ci_result]
+    needs: ci_result
     if: ${{ !cancelled() && github.event_name == 'pull_request' && !github.event.pull_request.draft && needs.ci_result.result == 'success' }}
     runs-on: ubuntu-slim
     timeout-minutes: 5
     continue-on-error: true
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
+      - *checkout
       - *read-tested-tree
       - name: Record the tested tree for the push of its squash merge
         if: steps.tested.outputs.tree != ''
@@ -782,9 +732,9 @@ jobs:
           retention-days: 7
 
   # A job waits for every job it needs, so each stop job needs exactly one.
-  stop_after_deployment:
-    name: &stop-name Stop the pull request run
-    needs: deployment
+  stop_after_same_tree:
+    name: Stop on tree check
+    needs: same_tree
     if: &stop-condition ${{ !cancelled() && contains(needs.*.result, 'failure') && github.event_name == 'pull_request' && !github.event.pull_request.draft }}
     runs-on: ubuntu-slim
     timeout-minutes: 5
@@ -796,45 +746,9 @@ jobs:
         with:
           script: 'await github.rest.actions.cancelWorkflowRun({ ...context.repo, run_id: context.runId });'
 
-  stop_after_same_tree:
-    name: *stop-name
-    needs: same_tree
-    if: *stop-condition
-    runs-on: ubuntu-slim
-    timeout-minutes: 5
-    permissions: *stop-permissions
-    steps: *stop-steps
-
-  stop_after_python_part:
-    name: *stop-name
-    needs: python_part
-    if: *stop-condition
-    runs-on: ubuntu-slim
-    timeout-minutes: 5
-    permissions: *stop-permissions
-    steps: *stop-steps
-
-  stop_after_python_coverage:
-    name: *stop-name
-    needs: python_coverage
-    if: *stop-condition
-    runs-on: ubuntu-slim
-    timeout-minutes: 5
-    permissions: *stop-permissions
-    steps: *stop-steps
-
-  stop_after_web_part:
-    name: *stop-name
-    needs: web_part
-    if: *stop-condition
-    runs-on: ubuntu-slim
-    timeout-minutes: 5
-    permissions: *stop-permissions
-    steps: *stop-steps
-
-  stop_after_web_coverage:
-    name: *stop-name
-    needs: web_coverage
+  stop_after_deployment:
+    name: Stop on deployment
+    needs: deployment
     if: *stop-condition
     runs-on: ubuntu-slim
     timeout-minutes: 5
@@ -842,7 +756,7 @@ jobs:
     steps: *stop-steps
 
   stop_after_web_production:
-    name: *stop-name
+    name: Stop on web build
     needs: web_production
     if: *stop-condition
     runs-on: ubuntu-slim
@@ -850,8 +764,35 @@ jobs:
     permissions: *stop-permissions
     steps: *stop-steps
 
+  stop_after_audit:
+    name: Stop on audit
+    needs: audit
+    if: *stop-condition
+    runs-on: ubuntu-slim
+    timeout-minutes: 5
+    permissions: *stop-permissions
+    steps: *stop-steps
+
+  stop_after_python_part:
+    name: Stop on Python tests
+    needs: python_part
+    if: *stop-condition
+    runs-on: ubuntu-slim
+    timeout-minutes: 5
+    permissions: *stop-permissions
+    steps: *stop-steps
+
+  stop_after_web_part:
+    name: Stop on web tests
+    needs: web_part
+    if: *stop-condition
+    runs-on: ubuntu-slim
+    timeout-minutes: 5
+    permissions: *stop-permissions
+    steps: *stop-steps
+
   stop_after_scientific:
-    name: *stop-name
+    name: Stop on scientific
     needs: scientific
     if: *stop-condition
     runs-on: ubuntu-slim
@@ -859,9 +800,18 @@ jobs:
     permissions: *stop-permissions
     steps: *stop-steps
 
-  stop_after_audit:
-    name: *stop-name
-    needs: audit
+  stop_after_python_coverage:
+    name: Stop on Python coverage
+    needs: python_coverage
+    if: *stop-condition
+    runs-on: ubuntu-slim
+    timeout-minutes: 5
+    permissions: *stop-permissions
+    steps: *stop-steps
+
+  stop_after_web_coverage:
+    name: Stop on web coverage
+    needs: web_coverage
     if: *stop-condition
     runs-on: ubuntu-slim
     timeout-minutes: 5
