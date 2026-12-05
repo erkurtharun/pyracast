@@ -611,6 +611,45 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
             """,
         ("hosted_weather", "0001_initial"),
     ),
+    RowTrigger(
+        "supportvisit_close_once",
+        "accounts_supportvisit",
+        "BEFORE DELETE OR UPDATE",
+        "guard_supportvisit_change",
+        """
+            BEGIN
+                IF TG_OP = 'DELETE' THEN
+                    IF OLD.started_at <= statement_timestamp() - INTERVAL '365 days' THEN
+                        RETURN OLD;
+                    END IF;
+                ELSIF OLD.closed_at IS NULL AND NEW.closed_at IS NOT NULL
+                    AND to_jsonb(NEW) - 'closed_at' - 'closing' =
+                        to_jsonb(OLD) - 'closed_at' - 'closing' THEN
+                    RETURN NEW;
+                END IF;
+                RAISE EXCEPTION 'Support visits can only close once and are retained for 365 days'
+                    USING ERRCODE = '23514';
+            END;
+            """,
+        ("accounts", "0010_support_visits"),
+    ),
+    RowTrigger(
+        "supportread_insert_only",
+        "accounts_supportread",
+        "BEFORE DELETE OR UPDATE",
+        "guard_supportread_change",
+        """
+            BEGIN
+                IF TG_OP = 'DELETE'
+                    AND OLD.read_at <= statement_timestamp() - INTERVAL '365 days' THEN
+                    RETURN OLD;
+                END IF;
+                RAISE EXCEPTION 'Support reads are immutable and retained for 365 days'
+                    USING ERRCODE = '23514';
+            END;
+            """,
+        ("accounts", "0010_support_visits"),
+    ),
     CompositeForeignKey(
         "plantsubmission_base_configuration_plant_fk",
         "plants_plantsubmission",

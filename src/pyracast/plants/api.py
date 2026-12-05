@@ -14,6 +14,7 @@ from rest_framework.negotiation import DefaultContentNegotiation
 from rest_framework.request import Request
 from rest_framework.response import Response
 
+from pyracast.accounts.authorization import WorkspaceAccess, access_of
 from pyracast.api.errors import current_on_conflict
 from pyracast.change_requests.queries import with_own_pending_requests
 from pyracast.metering.official_schedules import (
@@ -87,6 +88,10 @@ class ScopedView[ModelT: Model](GenericAPIView[ModelT]):
             self.kwargs["region_id"],
             plant.pk,
         )
+
+    def access_scope(self) -> tuple[WorkspaceAccess, int, int, int]:
+        _, tenant_id, region_id, plant_id = self.scope()
+        return access_of(self.request._request), tenant_id, region_id, plant_id
 
 
 class PlantsView(ScopedView[Plant]):
@@ -187,7 +192,7 @@ class ProductionPreviewView(ScopedView[Plant]):
 class PerformanceView(ScopedView[Plant]):
     @extend_schema(parameters=[PerformanceQuery], responses=PerformanceOutput)
     def get(self, request: Request, **_kwargs: Any) -> Response:
-        scope = self.scope()
+        scope = self.access_scope()
         data = PerformanceQuery(data=request.query_params)
         data.is_valid(raise_exception=True)
         result = plant_production_comparison(
@@ -213,7 +218,7 @@ class PerformanceExportView(ScopedView[Plant]):
 
     @extend_schema(parameters=[PerformanceQuery], responses={(200, XLSX_MIME): OpenApiTypes.BINARY})
     def get(self, request: Request, **_kwargs: Any) -> HttpResponse:
-        scope = self.scope()
+        scope = self.access_scope()
         query = PerformanceQuery(data=request.query_params)
         query.is_valid(raise_exception=True)
         result = cast(
@@ -240,7 +245,7 @@ class PerformanceExportView(ScopedView[Plant]):
 class PlantForecastView(ScopedView[Plant]):
     @extend_schema(parameters=[PlantForecastQuery], responses=PlantForecastOutput)
     def get(self, request: Request, **_kwargs: Any) -> Response:
-        scope = self.scope()
+        scope = self.access_scope()
         data = PlantForecastQuery(data=request.query_params)
         data.is_valid(raise_exception=True)
         values = data.validated_data

@@ -6,6 +6,7 @@ import {
     mutationEpoch,
     send,
     setCsrfToken,
+    setSupportVisit,
     type LaneRequest,
     type Tag,
 } from "./api/lane";
@@ -18,13 +19,19 @@ import type { CopyState } from "./saved/store";
 
 export type Session = components["schemas"]["SessionOutput"];
 export type SessionUser = components["schemas"]["SessionUserOutput"];
+export type SupportVisit = NonNullable<Session["support"]>;
 export type SignOutState =
     | { status: "idle" }
     | { status: "pending"; keepInvitation: boolean }
     | { status: "failed"; keepInvitation: boolean; error: unknown };
 type Retirement = "signedOutHere" | "otherOwner";
+type SupportEnd = "leaving" | "ended";
 type SessionState = {
     session?: Session;
+    supportVisit?: SupportVisit;
+    // Final for the document: from Leave or the visit's end on, it shows no figure of the visit and
+    // sends no workspace request; only an end turns "leaving" into "ended".
+    supportEnd?: SupportEnd;
     ended: boolean;
     changed: boolean;
     retired?: Retirement;
@@ -77,6 +84,7 @@ let adopted: { mark: Mark; session: Session } | undefined;
 let confirming: Promise<Tag> | undefined;
 let signingOut = false;
 let clearTabInvitation = () => {};
+let forgetSupportData = () => {};
 let savedStore: Promise<SavedStore> | undefined;
 let savedWork: Promise<unknown> = Promise.resolve();
 const pendingAnswers = new Set<Promise<unknown>>();
@@ -106,6 +114,31 @@ function notify() {
 
 export function useSessionState() {
     return useSyncExternalStore(subscribeSession, sessionState, sessionState);
+}
+
+// Every way a visit ends for the document, Leave included, passes here, whether or not its screens
+// are mounted.
+function stopSupportVisit(end: SupportEnd) {
+    if (state.supportEnd === "ended" || state.supportEnd === end) return;
+    state = { ...state, supportEnd: end };
+    forgetSupportData();
+}
+
+function endSupportVisit() {
+    stopSupportVisit("ended");
+    notify();
+}
+
+export function leaveSupportVisit() {
+    stopSupportVisit("leaving");
+    notify();
+}
+
+export function forgetSupportDataWith(forget: () => void) {
+    forgetSupportData = forget;
+    return () => {
+        if (forgetSupportData === forget) forgetSupportData = () => {};
+    };
 }
 
 export function useSessionUnconfirmed() {
@@ -592,19 +625,45 @@ async function adoptHandedOver(
     return "handed";
 }
 
+function showsWorkspace(visit: SupportVisit, pathname: string) {
+    const workspace = `/app/w/${visit.tenant_id}`;
+    return pathname === workspace || pathname.startsWith(`${workspace}/`);
+}
+
+// A request asked after the deadline ends the visit even before the timer runs.
+function bindSupportVisit(visit: SupportVisit) {
+    const endsAt = Date.parse(visit.ends_at);
+    window.setTimeout(endSupportVisit, Math.max(0, endsAt - Date.now()));
+    return {
+        id: visit.visit_id,
+        stopped: () => {
+            if (Date.now() >= endsAt) endSupportVisit();
+            return state.supportEnd !== undefined;
+        },
+        end: endSupportVisit,
+    };
+}
+
 function applySession(session: Session, sentAt?: number) {
     const owner = sessionOwner(session) ?? null;
     if (documentOwner === undefined) {
         documentOwner = owner;
         const ended = previousEnd(owner);
+        const visit = session.support;
+        const supportVisit =
+            visit && showsWorkspace(visit, window.location.pathname)
+                ? visit
+                : undefined;
+        setSupportVisit(supportVisit && bindSupportVisit(supportVisit));
         if (ended?.clearInvitation) clearTabInvitation();
         state = {
             ...state,
             session,
+            supportVisit,
             ended: ended?.notice === "ended",
             changed: ended?.notice === "changed",
         };
-    } else
+    } else {
         state = {
             ...state,
             session,
@@ -612,6 +671,12 @@ function applySession(session: Session, sentAt?: number) {
                 state.retired ??
                 (owner === documentOwner ? undefined : "otherOwner"),
         };
+        if (
+            state.supportVisit !== undefined &&
+            session.support?.visit_id !== state.supportVisit.visit_id
+        )
+            stopSupportVisit("ended");
+    }
     if (sentAt !== undefined) confirm(sentAt);
     setCsrfToken(session.csrf_token);
     observe(session.session_tag ?? "");

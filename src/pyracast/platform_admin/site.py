@@ -217,6 +217,14 @@ class PlatformAdminSite(admin.AdminSite):
                 self.admin_view(partial(access.confirm, site=self), needs_confirmation=False),
                 name="workspace_confirm",
             ),
+            path(
+                f"{WORKSPACE}open/",
+                self.admin_view(
+                    partial(tenant_views.workspace_support_open, site=self),
+                    needs_confirmation=False,
+                ),
+                name="workspace_support_open",
+            ),
             *[path(route, self.admin_view(view), name=name) for route, view, name in console],
             *[
                 url

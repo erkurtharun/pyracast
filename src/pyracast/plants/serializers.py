@@ -391,7 +391,6 @@ class PlanComparisonHourOutput(serializers.Serializer[PlanComparisonHour]):
 
 class PlanComparisonDayOutput(serializers.Serializer[PlanComparisonDay]):
     source = serializers.ChoiceField(choices=PLAN_SOURCES)  # type: ignore[assignment]
-    source_version = serializers.CharField(allow_blank=True)
     measurement_basis = serializers.ChoiceField(choices=MeasurementBasis.choices, allow_null=True)
     measurement_basis_matches = serializers.BooleanField()
     decision_at = serializers.DateTimeField(allow_null=True)
@@ -711,8 +710,6 @@ SCENARIO_KEYS: Allowlist = {
             "revision",
             "recorded_at",
             "kind",
-            "title",
-            "notes",
             "starts_at",
             "ends_at",
             "available_dc_mw",

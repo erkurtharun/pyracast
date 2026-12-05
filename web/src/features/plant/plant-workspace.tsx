@@ -21,7 +21,7 @@ import { ViewNav } from "@/ui/action";
 import { ExportPlant } from "@/ui/export-plant";
 import { usePageTitle } from "@/ui/page-title";
 import { StatusTag } from "@/ui/vocabulary";
-import { useCanManageWorkspace } from "@/ui/workspace-access";
+import { useWorkspaceCapabilities } from "@/ui/workspace-access";
 import { ReviewNotice } from "./review-notice";
 import { ShownDays } from "./shown-days";
 import { ForecastSection } from "./workspace/forecast-section";
@@ -83,7 +83,7 @@ export function PlantWorkspace({
 }) {
     const t = useTranslations("PlantWorkspace");
     const format = useFormat();
-    const canManage = useCanManageWorkspace();
+    const { propose, sections, production } = useWorkspaceCapabilities();
     const { tenant } = useWorkspace();
     const navigate = useNavigate();
     const refresh = useRefresh();
@@ -109,7 +109,13 @@ export function PlantWorkspace({
               : productionView === "comparison"
                 ? comparisonDays
                 : [productionDay, productionDay];
-    usePageTitle(`${t(tab)} · ${currentPlant.name}`);
+    const tabLabel = (section: PlantSection) =>
+        t(
+            section === "production" && production.length === 1
+                ? "comparison"
+                : section,
+        );
+    usePageTitle(`${tabLabel(tab)} · ${currentPlant.name}`);
     useShownPlant({
         tenant: scope.tenant_id,
         site: scope.region_id,
@@ -124,7 +130,7 @@ export function PlantWorkspace({
             <button className="back-button" onClick={() => navigate(portfolio)}>
                 {t("allPlants")}
             </button>
-            {!canManage && (tab === "production" || tab === "outages") && (
+            {propose && (tab === "production" || tab === "outages") && (
                 <OwnPendingRequests
                     tenantId={scope.tenant_id}
                     plantId={plant.id}
@@ -148,12 +154,7 @@ export function PlantWorkspace({
                 tabs
                 label={t("plantSections")}
                 busy={navigation.navigating}
-                views={[
-                    ["forecast", t("forecast")],
-                    ["production", t("production")],
-                    ["outages", t("outages")],
-                    ["settings", t("settings")],
-                ]}
+                views={sections.map((section) => [section, tabLabel(section)])}
                 current={tab}
                 onSelect={navigation.selectTab}
             />

@@ -73,6 +73,39 @@ textarea:focus-visible,
 .shell {
     min-height: 100dvh;
 }
+.support-shell {
+    min-height: 100dvh;
+}
+.support-shell > .topbar {
+    display: flex;
+    min-height: 44px;
+}
+.support-strip {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    column-gap: var(--space-2);
+    padding-inline: var(--space-2);
+    background: var(--forest);
+    color: var(--cream);
+}
+.support-strip > button {
+    min-height: 44px;
+    min-width: 44px;
+    padding: 0 var(--space-2);
+    border: 0;
+    background: transparent;
+    color: inherit;
+    text-decoration: underline;
+}
+.support-strip > button:focus-visible {
+    outline-color: var(--amber);
+    outline-offset: -3px;
+}
+.support-shell .text-button {
+    min-width: 44px;
+}
 .sidebar {
     width: 248px;
     position: fixed;

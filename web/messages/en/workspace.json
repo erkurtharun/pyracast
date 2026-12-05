@@ -524,5 +524,13 @@
         "latitude": "Enter a latitude from -90 to 90, such as 41.0082 or 41,0082.",
         "longitude": "Enter a longitude from -180 to 180, such as 28.9784 or 28,9784.",
         "pasteHint": "Paste a pair such as 41.0082, 28.9784 into Latitude to fill both."
+    },
+    "Support": {
+        "label": "Support visit",
+        "viewOnly": "View only",
+        "ends": "Ends {time}",
+        "leave": "Leave",
+        "ended": "Support visit ended.",
+        "console": "Back to console"
     }
 }

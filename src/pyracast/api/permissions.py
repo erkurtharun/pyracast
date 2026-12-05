@@ -5,13 +5,13 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import TYPE_CHECKING, cast
 
-from django.contrib.auth.models import User
 from rest_framework.exceptions import MethodNotAllowed
 from rest_framework.permissions import BasePermission
 from rest_framework.request import Request
 
-from pyracast.accounts.authorization import active_membership
-from pyracast.accounts.models import WorkspaceRole
+from pyracast.accounts.authorization import Member, Support, WorkspaceRequest, workspace_access
+from pyracast.accounts.models import SupportScreen, WorkspaceRole
+from pyracast.accounts.support import ReadTarget, VisitRequest
 from pyracast.errors import ErrorCode, ForbiddenError
 
 if TYPE_CHECKING:
@@ -37,6 +37,7 @@ class Throttle(StrEnum):
 class Policy:
     access: Access
     throttle: Throttle | None = None
+    support: SupportScreen | None = None
 
 
 TENANT = "api/tenants/<int:tenant_id>/"
@@ -52,6 +53,7 @@ ROUTE_POLICIES: Mapping[str, Mapping[str, Policy]] = {
     "api/csp-reports/": {"POST": PUBLIC},
     "api/session/": {"GET": PUBLIC},
     "api/session/language/": {"POST": PUBLIC},
+    "api/session/support/end/": {"POST": ACCOUNT},
     "api/tenants/": {"GET": ACCOUNT},
     "api/invitations/accept/": {"POST": Policy(Access.ACCOUNT, Throttle.SUBMISSION)},
     "api/invitations/preview/": {"POST": Policy(Access.PUBLIC, Throttle.INVITATION)},
@@ -67,7 +69,10 @@ ROUTE_POLICIES: Mapping[str, Mapping[str, Policy]] = {
     TENANT + "invitations/<int:invitation_id>/resend/": {"POST": ADMIN},
     TENANT + "members/": {"GET": ADMIN},
     TENANT + "members/<int:user_id>/": {"DELETE": ADMIN},
-    TENANT + "sites/": {"GET": MEMBER, "POST": Policy(Access.ADMIN, Throttle.SUBMISSION)},
+    TENANT + "sites/": {
+        "GET": Policy(Access.MEMBER, support=SupportScreen.PORTFOLIO),
+        "POST": Policy(Access.ADMIN, Throttle.SUBMISSION),
+    },
     TENANT + "trash/regions/": {"GET": MEMBER},
     REGION: {"DELETE": ADMIN},
     REGION + "location-change-requests/": {
@@ -86,7 +91,9 @@ ROUTE_POLICIES: Mapping[str, Mapping[str, Policy]] = {
         "POST": Policy(Access.MEMBER, Throttle.PRODUCTION_IMPORT)
     },
     PLANT + "days/": {"GET": Policy(Access.MEMBER, Throttle.DAYS)},
-    PLANT + "forecast/": {"GET": Policy(Access.MEMBER, Throttle.FORECAST)},
+    PLANT + "forecast/": {
+        "GET": Policy(Access.MEMBER, Throttle.FORECAST, SupportScreen.FORECAST),
+    },
     PLANT + "outage-candidates/": {"GET": MEMBER},
     PLANT + "outage-candidates/<int:candidate_id>/confirm/": {"POST": ADMIN},
     PLANT + "outage-candidates/<int:candidate_id>/link/": {"POST": ADMIN},
@@ -95,7 +102,9 @@ ROUTE_POLICIES: Mapping[str, Mapping[str, Policy]] = {
     PLANT + "outages/<int:incident_id>/": {"PUT": ADMIN},
     PLANT + "outages/<int:incident_id>/cancel/": {"POST": ADMIN},
     PLANT + "outages/<int:incident_id>/resolve/": {"POST": ADMIN},
-    PLANT + "performance/": {"GET": Policy(Access.MEMBER, Throttle.FORECAST)},
+    PLANT + "performance/": {
+        "GET": Policy(Access.MEMBER, Throttle.FORECAST, SupportScreen.COMPARISON),
+    },
     PLANT + "performance/export/": {"GET": Policy(Access.MEMBER, Throttle.FORECAST)},
     PLANT + "production-plan/": {"POST": Policy(Access.ADMIN, Throttle.PRODUCTION_IMPORT)},
     PLANT + "production-source/": {"GET": MEMBER},
@@ -125,9 +134,17 @@ class RoutePolicy(BasePermission):
             return False
         if policy.access in {Access.PUBLIC, Access.ACCOUNT}:
             return True
-        membership = active_membership(cast(User, request.user), view.kwargs["tenant_id"])
-        if membership is None:
-            raise ForbiddenError(ErrorCode.MEMBERSHIP_REQUIRED)
-        if policy.access == Access.ADMIN and membership.role != WorkspaceRole.ADMIN:
+        http = cast(WorkspaceRequest, request._request)
+        access = workspace_access(http, view.kwargs["tenant_id"], screen=policy.support)
+        if (
+            isinstance(access, Member)
+            and policy.access == Access.ADMIN
+            and access.membership.role != WorkspaceRole.ADMIN
+        ):
             raise ForbiddenError(ErrorCode.WORKSPACE_ADMIN_REQUIRED)
+        http.workspace_access = access
+        if isinstance(access, Support) and policy.support is not None:
+            cast(VisitRequest, http).support_read = ReadTarget(
+                access.visit, policy.support, view.kwargs.get("region_id")
+            )
         return True

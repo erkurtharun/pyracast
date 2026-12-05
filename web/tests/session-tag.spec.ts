@@ -89,6 +89,7 @@ function session(tag: string, id = 1): Session {
         expires_at: "2026-11-21T00:00:00Z",
         idle_seconds: 30 * 24 * 60 * 60,
         session_tag: tag,
+        support: null,
     };
 }
 
@@ -99,6 +100,7 @@ const signedOut: Session = {
     expires_at: null,
     idle_seconds: null,
     session_tag: null,
+    support: null,
 };
 const changed = () =>
     json(errorBody("session_changed", "The session changed."), 409);
