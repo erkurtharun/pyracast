@@ -590,6 +590,7 @@ STORED_VOCABULARIES = (
     StoredVocabulary(EpiasSnapshot, "source_kind", _epias_snapshot),
     StoredVocabulary(OfficialScheduleJob, "status", _official_schedule_job),
     StoredVocabulary(OfficialScheduleJob, "last_error", _official_schedule_job),
+    StoredVocabulary(OfficialScheduleJob, "last_call", _official_schedule_job, published=False),
     StoredVocabulary(ScheduleDiscoveryJob, "status", _official_schedule_discovery_job),
     StoredVocabulary(
         ScheduleDiscoveryJob,
@@ -1004,6 +1005,7 @@ FREE_TEXT = frozenset(
         ("metering.EpiasSnapshot", "endpoint"),
         ("metering.EpiasSnapshot", "normalization_policy"),
         ("metering.EpiasSnapshot", "content_sha256"),
+        ("metering.OfficialScheduleJob", "last_call_status"),
         ("metering.OfficialScheduleMapping", "plant_eic"),
         ("metering.OfficialScheduleSnapshot", "content_sha256"),
         ("metering.OfficialScheduleUnit", "uevcb_eic"),

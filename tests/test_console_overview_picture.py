@@ -181,7 +181,6 @@ def test_the_overview_omits_the_plant_schedule_panel_when_no_step_waits(
     if case == "confirmed":
         mapping = automatic_mapping(system, plant, TODAY, NOW, unit=UNIT)
         stored_snapshot(mapping, TODAY, NOW)
-        stored_snapshot(mapping, TODAY + DAY, NOW)
         OfficialScheduleBasis.objects.create(
             mapping=mapping,
             starts_on=TODAY,

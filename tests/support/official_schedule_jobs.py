@@ -1,9 +1,11 @@
 from collections.abc import Callable, Sequence
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
+from typing import TYPE_CHECKING, cast
 
 import pytest
 
+from pyracast import provider_retry
 from pyracast.epias import (
     TIMEZONE,
     EpiasClient,
@@ -23,13 +25,29 @@ from pyracast.plants.models import Plant
 from tests.support.domain import NOW, System
 from tests.support.plant_operations import make_plant
 
+if TYPE_CHECKING:
+    from pyracast.epias import EpiasCall
+
 TODAY = NOW.astimezone(TIMEZONE).date()
+EVENING = datetime.combine(TODAY, datetime.max.time().replace(microsecond=0), TIMEZONE)
+MIDNIGHT = datetime.combine(TODAY + DAY, datetime.min.time(), TIMEZONE)
 UNIT = OfficialScheduleUnitInput(31, 841, "40W000000000841Z")
 MOVED_UNIT = OfficialScheduleUnitInput(31, 999, "40W000000000999Z")
 
 
+def refused(call: str, status: int) -> EpiasError:
+    return EpiasError(
+        "epias_request_failed",
+        retryable=provider_retry.retryable_status(status) or status == 401,
+        http_status=status,
+        call=cast("EpiasCall", call),
+    )
+
+
 class JobProvider(EpiasClient):
     def __init__(self) -> None:
+        self.calls: list[tuple[str, date]] = []
+        self.refusals: dict[str, EpiasError] = {}
         self.requests: list[date] = []
         self.retrieved_at = NOW
         self.result = Decimal("0")
@@ -46,6 +64,10 @@ class JobProvider(EpiasClient):
     def schedule_units(
         self, organization_id: int, target_date: date, *, deadline: float | None = None
     ) -> tuple[EpiasScheduleUnit, ...]:
+        self._record_call("units_by_org", target_date)
+        return self._catalog(organization_id)
+
+    def _catalog(self, organization_id: int) -> tuple[EpiasScheduleUnit, ...]:
         if self.catalog_error is not None:
             raise self.catalog_error
         assert organization_id == UNIT.organization_id
@@ -57,6 +79,7 @@ class JobProvider(EpiasClient):
     def pms_plant_id(
         self, plant_eic: str, target_date: date, *, deadline: float | None = None
     ) -> int:
+        self._record_call("plant_list", target_date)
         self.discovery_days.append(target_date)
         self.before_discovery()
         if self.catalog_error is not None:
@@ -66,6 +89,7 @@ class JobProvider(EpiasClient):
     def pms_schedule_units(
         self, pms_plant_id: int, target_date: date, *, deadline: float | None = None
     ) -> tuple[EpiasScheduleUnit, ...]:
+        self._record_call("units_by_plant", target_date)
         assert pms_plant_id == 22
         unit = MOVED_UNIT if target_date in self.changed_days else UNIT
         return (EpiasScheduleUnit(unit.uevcb_id, unit.uevcb_eic, "Verified solar block"),)
@@ -73,16 +97,18 @@ class JobProvider(EpiasClient):
     def schedule_organizations(
         self, target_date: date, *, deadline: float | None = None
     ) -> tuple[int, ...]:
+        self._record_call("organization_list", target_date)
         self.organization_lookups += 1
         return (UNIT.organization_id,)
 
     def bulk_schedule_units(
         self, organization_ids: Sequence[int], target_date: date, *, deadline: float | None = None
     ) -> tuple[tuple[int, EpiasScheduleUnit], ...]:
+        self._record_call("unit_check", target_date)
         return tuple(
             (identifier, unit)
             for identifier in organization_ids
-            for unit in self.schedule_units(identifier, target_date)
+            for unit in self._catalog(identifier)
         )
 
     def first_kgup(
@@ -93,6 +119,7 @@ class JobProvider(EpiasClient):
         *,
         deadline: float | None = None,
     ) -> OfficialKgupDay:
+        self._record_call("plan", target_date)
         self.requests.append(target_date)
         self.before_reply()
         if self.error is not None:
@@ -108,6 +135,11 @@ class JobProvider(EpiasClient):
                 for hour in range(self.available_hours)
             ),
         )
+
+    def _record_call(self, call: str, target_date: date) -> None:
+        self.calls.append((call, target_date))
+        if call in self.refusals:
+            raise self.refusals[call]
 
 
 @pytest.fixture

@@ -36,6 +36,7 @@ from pyracast.metering.official_schedule_scheduler import (
     PUBLICATION_GAPS,
     automatic_return_at,
     automatic_return_window_open,
+    days_begun,
     eligible_collection_mappings,
     enqueue_official_schedule_jobs,
     jobs_blocked_by_mapping_change,
@@ -116,7 +117,7 @@ def claim_official_schedule(job_id: int, now: datetime) -> JobLease | None:
     job = (
         OfficialScheduleJob.objects.select_for_update(of=("self",))
         .select_related("mapping")
-        .filter(pk=job_id)
+        .filter(days_begun(now), pk=job_id)
         .first()
     )
     if (
@@ -192,11 +193,18 @@ def _pending_reason(job: OfficialScheduleJob, now: datetime, reason: EpiasJobErr
     return reason
 
 
+def _failed_call(error: Exception | None) -> tuple[str, str]:
+    if isinstance(error, EpiasError) and error.call is not None:
+        return error.call, error.transport or str(error.http_status)
+    return "", ""
+
+
 @transaction.atomic
 def _finish(lease: JobLease, now: datetime, error: Exception | None, *, collected: bool) -> bool:
     job = _lease_row(lease, now)
     if job is None:
         return False
+    job.last_call, job.last_call_status = _failed_call(error)
     job.provider_pause_until, rate_limited = provider_cooldown(now, error)
     job.attempts -= int(rate_limited)
     if not _available(job) or (
@@ -215,6 +223,7 @@ def _finish(lease: JobLease, now: datetime, error: Exception | None, *, collecte
         )
         return False
     if collected or _stored(job):
+        job.last_call = job.last_call_status = ""
         _save_outcome(job, EpiasJobStatus.SUCCEEDED, "")
         return True
     retryable = not isinstance(error, EpiasError) or error.retryable
@@ -287,7 +296,15 @@ def run_official_schedule_job(job_id: int, *, now: datetime | None = None) -> bo
         )
     except Exception as failed:
         error = failed
-        log_failure(logger, "official_schedule_fetch_failed", failed, job=job_id)
+        call, status = _failed_call(failed)
+        log_failure(
+            logger,
+            "official_schedule_fetch_failed",
+            failed,
+            job=job_id,
+            call=call or "-",
+            status=status or "-",
+        )
     return _finish(lease, clock.now(), error, collected=collected)
 
 
@@ -300,7 +317,7 @@ def deliver_official_schedule(job_id: int) -> None:
 def reserve_official_schedule_jobs(now: datetime) -> list[int]:
     if not provider_available(now):
         return []
-    candidates = OfficialScheduleJob.objects.filter(due(now))
+    candidates = OfficialScheduleJob.objects.filter(due(now), days_begun(now))
     if ScheduleDiscoveryJob.objects.filter(due(now)).exists():
         candidates = candidates.filter(retry_until__gt=now)
     ids = list(

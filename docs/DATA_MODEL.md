@@ -1510,6 +1510,8 @@ erDiagram
         timestamp_with_time_zone created_at
         bigint mapping_id FK "references metering_officialschedulemapping.id"
         smallint automatic_returns
+        varchar_20 last_call
+        varchar_12 last_call_status
     }
     metering_officialschedulemapping {
         bigint id PK
@@ -1635,6 +1637,9 @@ erDiagram
 #### `metering_officialschedulejob`
 
 - `officialschedulejob_due_idx`: `INDEX ("available_at", "id") WHERE "status" IN ('pending', 'running')`
+- `officialschedulejob_last_call_chk`: `CHECK ("last_call" IN ('', 'sign_in', 'plant_list', 'units_by_plant', 'units_by_org', 'organization_list', 'unit_check', 'plan'))`
+- `officialschedulejob_last_call_pair_chk`: `CHECK ((("last_call" = '' AND "last_call_status" = '') OR (NOT ("last_call" = '') AND NOT ("last_call_status" = ''))))`
+- `officialschedulejob_last_call_status_chk`: `CHECK ("last_call_status"::text ~ '^([1-9][0-9]{2}|timeout|network|too_large|slow_body)?$')`
 - `officialschedulejob_last_error_chk`: `CHECK ("last_error" IN ('', 'retry_window_expired', 'attempts_exhausted', 'epias_provider_failure', 'epias_credentials_missing', 'epias_credentials_rejected', 'unpublished_data', 'partial_data'))`
 - `officialschedulejob_lease_chk`: `CHECK ((("lease_expires_at" IS NOT NULL AND "lease_token" IS NOT NULL AND "status" IN ('running')) OR ("lease_expires_at" IS NULL AND "lease_token" IS NULL AND NOT ("status" IN ('running')))))`
 - `officialschedulejob_mapping_day_uniq`: `UNIQUE ("mapping_id", "target_date")`

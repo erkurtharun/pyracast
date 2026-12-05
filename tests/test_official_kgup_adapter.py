@@ -1,18 +1,129 @@
 import json
 import time
+from collections.abc import Callable
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
+from types import SimpleNamespace
 
 import httpx
 import pytest
 
-from pyracast.epias import AUTH_URL, BASE_URL, EpiasClient, EpiasError, EpiasScheduleUnit
+from pyracast import epias, outbound
+from pyracast.background.deadlines import HTTP_BODY_SECONDS
+from pyracast.epias import (
+    AUTH_URL,
+    BASE_URL,
+    EpiasClient,
+    EpiasCredentialsError,
+    EpiasError,
+    EpiasScheduleUnit,
+)
 from tests.support.epias import PASSWORD, TICKET, USERNAME
 
 DAY = date(2025, 12, 2)
 UNIT = 841
 ORG = 37
 EIC = "40W000000000841Z"
+
+
+@pytest.mark.parametrize(
+    ("call", "path", "request_plan_data"),
+    [
+        ("sign_in", "tickets", lambda client: client.first_kgup(ORG, UNIT, DAY)),
+        ("plant_list", "power-plant-list-by-organization-id", lambda c: c.pms_plant_id(EIC, DAY)),
+        ("units_by_plant", "uevcb-list-by-power-plant-id", lambda c: c.pms_schedule_units(22, DAY)),
+        ("units_by_org", "uevcb-list", lambda client: client.schedule_units(ORG, DAY)),
+        ("organization_list", "organization-list", lambda c: c.schedule_organizations(DAY)),
+        ("unit_check", "uevcb-list-bulk", lambda client: client.bulk_schedule_units((ORG,), DAY)),
+        ("plan", "dpp-first-version", lambda client: client.first_kgup(ORG, UNIT, DAY)),
+        (None, "powerplant-list", lambda client: client.list_plants()),
+    ],
+)
+def test_refused_http_response_identifies_the_request(
+    call: str | None, path: str, request_plan_data: Callable[[EpiasClient], object]
+) -> None:
+    def handle(request: httpx.Request) -> httpx.Response:
+        if str(request.url) == AUTH_URL and path != "tickets":
+            return httpx.Response(201, text=TICKET)
+        assert request.url.path.rsplit("/", 1)[-1] == path
+        return httpx.Response(400)
+
+    with (
+        httpx.Client(transport=httpx.MockTransport(handle)) as http,
+        pytest.raises(EpiasError, match="epias_request_failed") as error,
+    ):
+        request_plan_data(EpiasClient(http, username=USERNAME, password=PASSWORD))
+    assert error.value.http_status == 400
+    assert error.value.call == call
+    assert error.value.transport is None
+
+
+def test_refused_sign_in_identifies_the_request() -> None:
+    def handle(request: httpx.Request) -> httpx.Response:
+        assert str(request.url) == AUTH_URL
+        return httpx.Response(401)
+
+    with (
+        httpx.Client(transport=httpx.MockTransport(handle)) as http,
+        pytest.raises(EpiasCredentialsError, match="epias_credentials_rejected") as error,
+    ):
+        EpiasClient(http, username=USERNAME, password=PASSWORD).first_kgup(ORG, UNIT, DAY)
+    assert error.value.call == "sign_in"
+    assert error.value.http_status == 401
+
+
+@pytest.mark.parametrize("status", ["timeout", "network", "too_large", "slow_body"])
+def test_failed_plan_transport_identifies_the_request(
+    monkeypatch: pytest.MonkeyPatch, status: str
+) -> None:
+    def handle(request: httpx.Request) -> httpx.Response:
+        if str(request.url) == AUTH_URL:
+            return httpx.Response(201, text=TICKET)
+        assert request.url.path.endswith("/dpp-first-version")
+        if status == "timeout":
+            raise httpx.ReadTimeout("synthetic timeout", request=request)
+        if status == "network":
+            raise httpx.ConnectError("synthetic network failure", request=request)
+        if status == "too_large":
+            monkeypatch.setattr(epias, "MAX_RESPONSE_BYTES", 32)
+            return httpx.Response(200, content=b"x" * 33)
+        monkeypatch.setattr(
+            outbound,
+            "time",
+            SimpleNamespace(monotonic=lambda: time.monotonic() + HTTP_BODY_SECONDS + 1),
+        )
+        return httpx.Response(200, content=b"x")
+
+    code = "epias_response_too_large" if status == "too_large" else "epias_request_failed"
+    with (
+        httpx.Client(transport=httpx.MockTransport(handle)) as http,
+        pytest.raises(EpiasError, match=code) as error,
+    ):
+        EpiasClient(http, username=USERNAME, password=PASSWORD).first_kgup(ORG, UNIT, DAY)
+    assert error.value.call == "plan"
+    assert error.value.transport == status
+    assert error.value.http_status is None
+
+
+def test_invalid_plan_answer_has_no_refused_request() -> None:
+    def handle(request: httpx.Request) -> httpx.Response:
+        if str(request.url) == AUTH_URL:
+            return httpx.Response(201, text=TICKET)
+        return httpx.Response(200, json=[])
+
+    with (
+        httpx.Client(transport=httpx.MockTransport(handle)) as http,
+        pytest.raises(EpiasError, match="invalid_epias_schema") as error,
+    ):
+        EpiasClient(http, username=USERNAME, password=PASSWORD).first_kgup(ORG, UNIT, DAY)
+    assert error.value.call is None
+    assert error.value.http_status is None
+
+
+def test_plan_http_calls_match_the_job_vocabulary() -> None:
+    from pyracast.metering.models import OfficialScheduleCall
+
+    assert set(epias.EpiasCall) == set(OfficialScheduleCall.values)
 
 
 def kgup_row(hour: int = 0, **changes: object) -> dict[str, object]:

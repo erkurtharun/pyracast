@@ -34,12 +34,12 @@ from pyracast.metering.official_schedule_status import (
     UnconfirmedPlanDays,
     basis_periods,
     confirmed_plan_days,
+    latest_schedule_archive,
     needs_mapping_review,
     schedule_collection,
     schedule_collection_facts,
     schedule_progress,
     schedule_recheck,
-    schedule_status,
     unconfirmed_plan_days,
 )
 from pyracast.metering.official_schedules import (
@@ -503,7 +503,7 @@ def official_schedules(
             "admin/workspace/official_schedule_advanced.html",
             {
                 **context,
-                "schedules": schedule_status(plant, now),
+                "latest_archive": latest_schedule_archive(plant),
                 "backfill_form": backfill_form,
                 "hide_backfill_field_links": not collection.history_available,
                 "progress": progress,

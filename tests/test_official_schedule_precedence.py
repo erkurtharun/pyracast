@@ -36,7 +36,6 @@ from pyracast.metering.official_schedule_scheduler import (
 from pyracast.metering.official_schedule_status import (
     schedule_progress,
     schedule_recheck,
-    schedule_status,
 )
 from pyracast.metering.official_schedules import (
     OfficialScheduleUnitInput,
@@ -46,6 +45,7 @@ from pyracast.metering.official_schedules import (
 )
 from pyracast.plants.models import Plant
 from tests.support.domain import NOW, System
+from tests.support.official_schedule_jobs import MIDNIGHT
 from tests.support.plant_operations import make_plant
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -254,11 +254,13 @@ def test_daily_history_and_explicit_recheck_use_the_same_mapping_for_each_date(
         (selected.pk, during),
         (selected.pk, TODAY),
     }
-    enqueue_official_schedule_jobs(NOW)
-    tomorrow = OfficialScheduleJob.objects.get(target_date=after)
-    assert tomorrow.mapping_id == original.pk
-    assert tomorrow.retry_until is not None
-    assert schedule_status(plant, NOW).next_job == tomorrow
+    enqueue_official_schedule_jobs(MIDNIGHT)
+    daily = OfficialScheduleJob.objects.get(target_date=after)
+    assert daily.mapping_id == original.pk
+    assert (daily.available_at, daily.retry_until) == (
+        MIDNIGHT,
+        MIDNIGHT + DAY + timedelta(hours=9),
+    )
 
     old = archive(original, during, 8)
     archive(selected, during, 20)

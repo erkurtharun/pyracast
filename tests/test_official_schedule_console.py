@@ -375,7 +375,7 @@ def test_basis_item_query_count_stays_constant_as_stored_days_accumulate(
     url = reverse("admin:workspace_official_schedules", args=(system.region.pk,))
     client.get(url)
     counts = []
-    for offset, count in ((0, 3), (3, 30)):
+    for offset, count in ((0, 3), (3, 29)):
         _store_plans(mapping, *_days(mapping.starts_on + offset * DAY, count - offset))
         with captured_statements() as statements:
             html = _page(client.get(url))
@@ -439,6 +439,60 @@ def test_schedule_actions_and_collection_use_turkish(
     assert "Plan al\u0131namad\u0131" in html
     assert "2 günü yeniden dene" in html
     assert "günün 6 günü al\u0131nd\u0131" in html
+
+
+@pytest.mark.parametrize(
+    ("language", "heading", "plan_date", "saved_at", "former_heading", "tomorrow", "former_time"),
+    [
+        (
+            "en",
+            "Latest saved plan",
+            "Plan date",
+            "Saved at",
+            "Publication and collection",
+            "Tomorrow's plan",
+            "16:00 Türkiye time",
+        ),
+        (
+            "tr",
+            "Son kaydedilen plan",
+            "Plan tarihi",
+            "Kay\u0131t zaman\u0131",
+            "Yay\u0131n ve veri toplama",
+            "Yar\u0131n\u0131n program\u0131",
+            "Türkiye saatiyle 16.00",
+        ),
+    ],
+)
+def test_advanced_plan_details_show_only_the_latest_saved_plan(
+    console: tuple[Client, str, OfficialScheduleMapping],
+    language: str,
+    heading: str,
+    plan_date: str,
+    saved_at: str,
+    former_heading: str,
+    tomorrow: str,
+    former_time: str,
+) -> None:
+    client, url, mapping = console
+    headers = {"Accept-Language": language}
+    response = client.get(url, {"advanced": 1}, headers=headers)
+    assert response.status_code == 200
+    assert response.headers["Content-Language"] == language
+    assert f">{heading}</h2>" not in _page(response)
+
+    retrieved = NOW - 2 * DAY
+    stored_snapshot(mapping, TODAY, retrieved)
+    stored_snapshot(mapping, TODAY - DAY, NOW)
+    html = _page(client.get(url, {"advanced": 1}, headers=headers))
+    assert f">{heading}</h2>" in html
+    facts = html.split(f">{heading}</h2>", 1)[1].split("</section>", 1)[0]
+    assert f"<dt>{plan_date}</dt>" in facts
+    assert f"<dt>{saved_at}</dt>" in facts
+    assert f'<time datetime="{retrieved.isoformat()}">' in facts
+    assert f"<dd>{TODAY.day} " in facts
+    for removed in (former_heading, tomorrow, former_time):
+        assert removed not in html
 
 
 def test_revoked_mapping_redirects_a_stored_basis_confirmation_with_information(
