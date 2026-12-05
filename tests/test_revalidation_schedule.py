@@ -64,6 +64,7 @@ def test_first_approval_after_cutoff_does_not_backfill_a_preapproval_slot() -> N
     validate_binding(system.admin, system.binding.pk, FakeAdapter(), NOW - timedelta(hours=1))
     approval_time = NOW + timedelta(hours=1)
     initial = approve_region(system.admin, system.region.pk, system.binding.pk, approval_time).job
+    assert initial is not None
 
     assert enqueue_due(approval_time) == []
     assert list(CollectionJob.objects.values_list("pk", flat=True)) == [initial.pk]
@@ -74,6 +75,7 @@ def test_approval_acquisition_runs_outside_the_morning_without_enabling_other_sl
     system = make_system()
     validate_binding(system.admin, system.binding.pk, FakeAdapter(), NOW - timedelta(hours=1))
     initial = approve_region(system.admin, system.region.pk, system.binding.pk, NOW).job
+    assert initial is not None
 
     assert collect(initial.pk, FakeAdapter(), calculate, NOW)
     assert RequestAttempt.objects.filter(job=initial).count() == 1
@@ -93,7 +95,10 @@ def test_scheduler_requires_durable_approval_history() -> None:
     system = make_system()
     validate_binding(system.admin, system.binding.pk, FakeAdapter(), NOW - timedelta(hours=1))
     Region.objects.filter(pk=system.region.pk).update(
-        status="approved", approved_binding=system.binding
+        status="approved",
+        approved_binding=system.binding,
+        approved_revision=system.region.revision,
+        approved_at=NOW,
     )
 
     assert enqueue_due(NOW) == []

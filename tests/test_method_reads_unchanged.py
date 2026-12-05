@@ -146,6 +146,7 @@ def _unexpected_forecast_reads(relative: Path, source: str) -> set[str]:
         "issues_by_id",
         "issued_days",
         "issue_is_stale",
+        "latest_current_issue_at",
         "plan_replay_issues",
         "plans_with_issue_ids",
         "retrospective_days",
@@ -199,6 +200,7 @@ def _unexpected_forecast_reads(relative: Path, source: str) -> set[str]:
             "issued_forecasts",
         },
         "notifications/report_data.py": {"issued_forecasts"},
+        "platform_admin/read_models.py": {"issued_forecasts", "latest_current_issue_at"},
         "schema_objects.py": tables,
     }.get(relative.as_posix(), set())
     reads = set()
@@ -241,6 +243,19 @@ def test_customer_reads_and_forecast_email_use_only_the_shared_forecast_selector
 def test_plan_comparison_modules_cannot_query_method_issues_directly(module: str) -> None:
     direct_read = "from pyracast.plants.models import MethodIssue\nMethodIssue.objects.all()"
     assert _unexpected_forecast_reads(Path(module), direct_read) == {"MethodIssue.objects"}
+
+
+def test_the_console_reads_a_forecast_summary_through_the_shared_selector() -> None:
+    source = (
+        "from pyracast.plants.issued_forecasts import latest_current_issue_at\n"
+        "from pyracast.plants.models import MethodIssue\n"
+        "latest_current_issue_at(region)\n"
+        "MethodIssue.objects.all()"
+    )
+    assert _unexpected_forecast_reads(Path("platform_admin/read_models.py"), source) == {
+        "MethodIssue",
+        "MethodIssue.objects",
+    }
 
 
 @pytest.mark.parametrize(

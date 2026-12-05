@@ -333,6 +333,9 @@ def _generate(archive: Archive, plant: Plant, days: range | tuple[int, ...] = ra
             longitude=LONGITUDE,
             timezone=plant.timezone,
         ),
+        latitude=LATITUDE,
+        longitude=LONGITUDE,
+        timezone=plant.timezone,
         dc_capacity_mw=130.0,
         mounting_type=plant.mounting,
     )
@@ -811,6 +814,9 @@ def test_the_evaluation_transfer_equals_the_application_transfer() -> None:
             longitude=LONGITUDE,
             timezone="Europe/Istanbul",
         ),
+        latitude=LATITUDE,
+        longitude=LONGITUDE,
+        timezone="Europe/Istanbul",
         dc_capacity_mw=130.0,
         mounting_type="tracking",
     )

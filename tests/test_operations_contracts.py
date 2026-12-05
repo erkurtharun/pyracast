@@ -62,7 +62,7 @@ from tests.support.gateway_routes import (
     routes,
 )
 from tests.support.log_filters import filter_of, matches, resources
-from tests.support.workflows import WORKFLOWS, ci_job_names, workflow
+from tests.support.workflows import WORKFLOWS, ci_job_names, job_names, workflow
 
 ROOT = Path(__file__).resolve().parents[1]
 DEPLOY = ROOT / "deploy"
@@ -242,6 +242,35 @@ def test_smoke_sign_in_uses_a_verified_email_identity(tmp_path: Path) -> None:
     membership = Membership.objects.get(user=actor)
     assert membership.role == WorkspaceRole.ADMIN
     assert membership.tenant.name == "Container smoke"
+
+
+@pytest.mark.django_db
+def test_smoke_approves_a_validated_synthetic_site_for_the_worker(tmp_path: Path) -> None:
+    [probe] = [
+        body
+        for body in re.findall(r"<<'PY'\n(.*?)\nPY$", text(DEPLOY / "smoke.sh"), re.M | re.S)
+        if "approve_region(" in body
+    ]
+    imports = re.findall(r"^(?:from \S+ )?import .*$", probe, re.M)
+    setup = re.search(r"^actor = .*?^job = approve_region\(.*?$", probe, re.M | re.S)
+    assert setup
+    fixture = tmp_path / "smoke_approval.py"
+    fixture.write_text("\n".join([*imports, setup[0]]), encoding="utf-8")
+
+    namespace = runpy.run_path(str(fixture))
+
+    region, binding, job = namespace["region"], namespace["binding"], namespace["job"]
+    region.refresh_from_db()
+    binding.refresh_from_db()
+    assert region.approved_revision == region.revision == binding.region_revision
+    assert (binding.latitude, binding.longitude, binding.timezone) == (
+        region.latitude,
+        region.longitude,
+        region.timezone,
+    )
+    assert binding.validated_at is not None
+    assert job is not None
+    assert job.binding_id == binding.pk
 
 
 def test_release_drains_every_application_service_within_its_stop_grace_period() -> None:
@@ -649,6 +678,17 @@ def test_ci_job_names_apply_matrix_include_and_exclude() -> None:
     }
     with pytest.raises(ValueError, match="Unsupported expression"):
         ci_job_names({"job": {"name": "Job ${{ matrix.missing }}"}})
+    assert job_names("scientific", jobs["scientific"]) == [
+        "Scientific (ubuntu-latest)",
+        "Scientific (macos-latest)",
+    ]
+    assert job_names("shards", jobs["shards"]) == ["Shard 1", "Shard 2"]
+
+
+def test_job_names_include_each_matrix_job_with_the_same_display_name() -> None:
+    job = {"name": "Same", "strategy": {"matrix": {"part": [1, 2]}}}
+
+    assert job_names("x", job) == ["Same", "Same"]
 
 
 def test_ci_job_whose_matrix_excludes_every_combination_defines_no_job() -> None:

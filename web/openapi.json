@@ -9079,9 +9079,9 @@
                 ]
             },
             "PlantEditBlockEnum": {
-                "enum": ["suspended", "connection_unavailable"],
+                "enum": ["suspended"],
                 "type": "string",
-                "description": "* `suspended` - Suspended\n* `connection_unavailable` - Connection Unavailable"
+                "description": "* `suspended` - Suspended"
             },
             "PlantEventActionEnum": {
                 "enum": [
@@ -11324,7 +11324,7 @@
                     "edit_blocked_reason": {
                         "readOnly": true,
                         "nullable": true,
-                        "description": "Why the plant's technical details cannot change now; none when they can.\n\n* `suspended` - Suspended\n* `connection_unavailable` - Connection Unavailable",
+                        "description": "Why the plant's technical details cannot change now; none when they can.\n\n* `suspended` - Suspended",
                         "oneOf": [
                             {
                                 "$ref": "#/components/schemas/PlantEditBlockEnum"

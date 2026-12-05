@@ -46,7 +46,7 @@ ADDRESS = "operator@example.com"
         ("schedule", 1),
         ("plant", 1),
         ("trashed", 1),
-        ("binding", 1),
+        ("approval", 1),
         ("future", 2),
         ("naive", 2),
         ("date", 2),
@@ -73,7 +73,7 @@ def test_preview_refuses_invalid_inputs_before_sending(
         ReminderSchedule.objects.filter(region=system.region).delete()
     if reason == "trashed":
         Region.objects.filter(pk=plant.region_id).update(deleted_at=SLOT)
-    if reason == "binding":
+    if reason == "approval":
         Region.objects.filter(pk=plant.region_id).update(
             status=RegionStatus.PENDING, approved_binding=None
         )
@@ -193,7 +193,7 @@ def test_preview_uses_the_past_slots_preparation_time(
     assert stale_notice not in [cell.value for cell in attached_sheet(preview)["A"]]
     delivery = NotificationDelivery(
         schedule=scheduled.schedule,
-        binding=scheduled.binding,
+        region_revision=scheduled.region_revision,
         language=scheduled.language,
         scheduled_for=SLOT,
         available_at=SLOT,

@@ -474,8 +474,7 @@
             "suspended": "Bu santralin tahminleri durduruldu. Pyracast'e yazın: {contact}"
         },
         "PlantEditBlock": {
-            "suspended": "Santral askıya alındığı için teknik bilgileri değiştirilemez. Pyracast'e yazın: {contact}",
-            "connection_unavailable": "Santralin teknik bilgileri şu anda değiştirilemez. Pyracast'e yazın: {contact}"
+            "suspended": "Santral askıya alındığı için teknik bilgileri değiştirilemez. Pyracast'e yazın: {contact}"
         }
     }
 }

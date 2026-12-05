@@ -133,7 +133,10 @@ def test_render_failure_on_retry_keeps_the_prepared_forecast_vintage(
 ) -> None:
     delivery = ready()
     assert prepare_delivery(delivery, SLOT)
-    delivery.snapshot = ForecastSnapshot.objects.get(binding=delivery.binding)
+    delivery.snapshot = ForecastSnapshot.objects.get(
+        binding__region_id=delivery.schedule.region_id,
+        binding__region_revision=delivery.region_revision,
+    )
     delivery.save(update_fields=("snapshot",))
     prepared = delivery.prepared_message
     assert isinstance(prepared, dict)

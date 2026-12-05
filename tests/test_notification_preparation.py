@@ -57,7 +57,7 @@ def test_missing_due_job_waits_only_to_fixed_deadline_then_sends_honest_unavaila
     assert process_notification(delivery_id, deadline)
     delivery.refresh_from_db()
     assert delivery.snapshot_id is None
-    assert delivery.binding_id == system.binding.pk
+    assert delivery.region_revision == system.region.revision
     assert isinstance(delivery.prepared_message, dict)
     assert delivery.forecast_kind == "unavailable"
     assert mail.outbox[0].subject.endswith(": no forecast for Wed 11 Nov")

@@ -1,4 +1,5 @@
-from collections.abc import Callable
+import re
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import fields
 from typing import TYPE_CHECKING, Any, cast
 
@@ -21,11 +22,12 @@ from pyracast.connections.models import (
     SiteBinding,
 )
 from pyracast.connections.setup import BindingSpec, ExistingAccount, NewAccount
-from pyracast.errors import DomainError, ErrorCode
+from pyracast.errors import ConflictError, DomainError, ErrorCode
 from pyracast.notifications.models import MAX_RECIPIENT_LIMIT
 from pyracast.plants.approval import ReviewSnapshot
 from pyracast.regions.models import Region, RegionStatus
 from pyracast.regions.operations import SITE_ID_REFUSED
+from pyracast.regions.review import SETUP_CHANGED
 
 if TYPE_CHECKING:
     from pyracast.platform_admin.site import PlatformAdminSite
@@ -42,8 +44,7 @@ CONSOLE_MESSAGES = {
         "Approve or reject it before correcting the location."
     ),
     ErrorCode.PLANT_EDIT_BLOCKED: gettext_lazy(
-        "Technical details cannot change while the plant is suspended or its data connection "
-        "is not current. Approve the plant again or validate its connection first."
+        "Approve the suspended plant again before changing its technical details."
     ),
 }
 _REJECTED_KEY = gettext_lazy(
@@ -166,6 +167,30 @@ class EpiasConnectionForm(forms.Form):
 BINDING_FIELDS = tuple(field.name for field in fields(BindingSpec))
 
 
+def _provider_account_choices() -> Iterator[tuple[str, str]]:
+    yield "", _("Select an account")
+    accounts = (
+        ProviderAccount.objects.filter(provider=Provider.SOLCAST, enabled=True)
+        .order_by("provider", "external_account_id")
+        .values_list("pk", "provider", "external_account_id", "credential_revision")
+    )
+    for account_id, provider, identity, revision in accounts:
+        yield (
+            f"{account_id}:{revision}",
+            _("%(provider)s · %(identity)s · key revision %(revision)s")
+            % {"provider": provider, "identity": identity, "revision": revision},
+        )
+
+
+class _ProviderAccountChoiceField(forms.ChoiceField):
+    def valid_value(self, value: object) -> bool:
+        account_id, _, revision = str(value).partition(":")
+        choices = cast("Iterable[tuple[str, str]]", self.choices)
+        return re.fullmatch(r"[1-9][0-9]{0,9}", revision) is not None and any(
+            choice.startswith(f"{account_id}:") for choice, _ in choices
+        )
+
+
 class ProviderSetupForm(forms.Form):
     expected_revision = forms.IntegerField(min_value=1, widget=forms.HiddenInput)
     expected_binding_id = forms.IntegerField(min_value=1, required=False, widget=forms.HiddenInput)
@@ -176,8 +201,10 @@ class ProviderSetupForm(forms.Form):
             ("new", gettext_lazy("Add this plant's Solcast account")),
         ),
     )
-    existing_account = forms.ChoiceField(
-        required=False, label=gettext_lazy("Existing Solcast account")
+    existing_account = _ProviderAccountChoiceField(
+        required=False,
+        label=gettext_lazy("Existing Solcast account"),
+        choices=_provider_account_choices,
     )
     external_account_id = forms.CharField(
         required=False, max_length=200, label=gettext_lazy("New Solcast account identity")
@@ -243,27 +270,6 @@ class ProviderSetupForm(forms.Form):
         ),
     )
 
-    def __init__(self, *args: Any, **kwargs: Any) -> None:
-        super().__init__(*args, **kwargs)
-        accounts = ProviderAccount.objects.filter(provider=Provider.SOLCAST, enabled=True).order_by(
-            "provider", "external_account_id"
-        )
-        cast(forms.ChoiceField, self.fields["existing_account"]).choices = [
-            ("", _("Select an account")),
-            *[
-                (
-                    f"{account.pk}:{account.credential_revision}",
-                    _("%(provider)s · %(identity)s · key revision %(revision)s")
-                    % {
-                        "provider": account.provider,
-                        "identity": account.external_account_id,
-                        "revision": account.credential_revision,
-                    },
-                )
-                for account in accounts
-            ],
-        ]
-
     def clean(self) -> dict[str, Any]:
         data = super().clean() or {}
         if data.get("account_mode") == "new":
@@ -295,8 +301,8 @@ class ProviderSetupForm(forms.Form):
 
 class BindingActionForm(forms.Form):
     expected_revision = forms.IntegerField(min_value=1, widget=forms.HiddenInput)
-    binding_id = forms.IntegerField(min_value=1, widget=forms.HiddenInput)
-    credential_revision = forms.IntegerField(min_value=1, widget=forms.HiddenInput)
+    binding_id = forms.IntegerField(min_value=1, required=False, widget=forms.HiddenInput)
+    credential_revision = forms.IntegerField(min_value=1, required=False, widget=forms.HiddenInput)
     expected_validated_at = forms.DateTimeField(required=False, widget=forms.HiddenInput)
     expected_status = forms.ChoiceField(
         choices=RegionStatus.choices, required=False, widget=forms.HiddenInput
@@ -315,16 +321,22 @@ class BindingActionForm(forms.Form):
         else:
             self.initial = {**self.initial, "declaration": fingerprint}
 
-    def current_binding(self, region: Region) -> SiteBinding:
+    def current_binding(self, region: Region) -> SiteBinding | None:
         data = self.cleaned_data
-        binding = SiteBinding.objects.select_related("provider_account").get(
-            pk=data["binding_id"], region=region, region_revision=data["expected_revision"]
+        if region.revision != data["expected_revision"]:
+            raise ConflictError(ErrorCode.CONFLICT, SETUP_CHANGED)
+        if data["binding_id"] is None:
+            return None
+        binding = (
+            SiteBinding.objects.select_related("provider_account")
+            .filter(pk=data["binding_id"], region=region, region_revision=region.revision)
+            .first()
         )
         if (
-            region.revision != data["expected_revision"]
+            binding is None
             or binding.provider_account.credential_revision != data["credential_revision"]
         ):
-            raise ValidationError(_("The setup changed. Reload this page before continuing."))
+            raise ConflictError(ErrorCode.CONFLICT, SETUP_CHANGED)
         return binding
 
 

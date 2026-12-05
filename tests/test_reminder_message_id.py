@@ -19,7 +19,7 @@ def test_message_id_is_unique_per_delivery_and_stable_across_attempts() -> None:
         scheduled_for=delivery.scheduled_for.replace(minute=1),
         available_at=delivery.available_at,
         preparation_deadline=delivery.preparation_deadline,
-        binding=delivery.binding,
+        region_revision=delivery.region_revision,
         snapshot=delivery.snapshot,
     )
 
@@ -40,7 +40,7 @@ def test_every_delivery_holds_its_own_message_token() -> None:
             scheduled_for=first.scheduled_for.replace(minute=offset),
             available_at=first.available_at,
             preparation_deadline=first.preparation_deadline,
-            binding=first.binding,
+            region_revision=first.region_revision,
             snapshot=first.snapshot,
         )
         for offset in (1, 2)

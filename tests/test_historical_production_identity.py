@@ -41,7 +41,7 @@ def historical_source(
     run = CalibrationRun(
         plant=plant, configuration=configuration, production_snapshot_ids=[snapshot.pk]
     )
-    _, end = local_day_bounds(NOW.date(), configuration.binding.timezone)
+    _, end = local_day_bounds(NOW.date(), configuration.timezone)
     return run, connection, snapshot, end - timedelta(microseconds=1)
 
 

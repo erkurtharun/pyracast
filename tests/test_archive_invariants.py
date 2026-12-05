@@ -89,6 +89,7 @@ def _member(configuration: PlantConfiguration) -> User:
 
 def _sibling_configuration(configuration: PlantConfiguration) -> PlantConfiguration:
     source = configuration.binding
+    assert source is not None
     region, binding = sibling(
         System(
             _member(configuration),
@@ -104,11 +105,26 @@ def _sibling_configuration(configuration: PlantConfiguration) -> PlantConfigurat
         **{
             field.name: getattr(configuration, field.name)
             for field in PlantConfiguration._meta.concrete_fields
-            if field.name not in {"id", "plant", "region", "binding", "created_at"}
+            if field.name
+            not in {
+                "id",
+                "plant",
+                "region",
+                "binding",
+                "region_revision",
+                "latitude",
+                "longitude",
+                "timezone",
+                "created_at",
+            }
         },
         plant=plant,
         region=region,
         binding=binding,
+        region_revision=binding.region_revision,
+        latitude=binding.latitude,
+        longitude=binding.longitude,
+        timezone=binding.timezone,
     )
 
 

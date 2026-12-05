@@ -20,7 +20,7 @@ class PreparedForecast:
 
 
 def _days(delivery: NotificationDelivery) -> tuple[date, date]:
-    today = delivery.scheduled_for.astimezone(ZoneInfo(delivery.binding.timezone)).date()
+    today = delivery.scheduled_for.astimezone(ZoneInfo(delivery.schedule.region.timezone)).date()
     return today, today + timedelta(days=1)
 
 
@@ -34,7 +34,6 @@ def compose(
             plant.pk,
             today,
             tomorrow,
-            binding=delivery.binding,
             known_by=min(now, delivery.preparation_deadline),
             slot_until=delivery.scheduled_for,
         )

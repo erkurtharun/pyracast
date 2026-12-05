@@ -47,7 +47,7 @@ def test_overdue_and_interrupted_jobs_are_jobs_their_owners_publish() -> None:
     for index, (status, lease) in enumerate((("pending", None), ("sending", NOW))):
         delivery = NotificationDelivery.objects.create(
             schedule=schedule,
-            binding=system.binding,
+            region_revision=system.binding.region_revision,
             scheduled_for=late - timedelta(minutes=index),
             preparation_deadline=late + PREPARATION_GRACE,
             available_at=late,

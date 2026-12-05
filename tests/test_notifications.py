@@ -300,7 +300,7 @@ def test_worker_checks_resource_policy_independently_of_configurer(change: str) 
         ReminderSchedule.objects.filter(pk=schedule.pk).update(region=region)
     else:
         ReminderSchedule.objects.filter(pk=schedule.pk).update(times=["09:00", "10:00"])
-        ProviderAccount.objects.filter(pk=delivery.binding.provider_account_id).update(
+        ProviderAccount.objects.filter(sitebinding__region_id=schedule.region_id).update(
             daily_quota=1
         )
     delivered = process_notification(delivery.pk, SLOT)
@@ -381,8 +381,8 @@ def test_a_delivery_is_sending_only_with_prepared_content_in_a_known_state() -> 
     assert rows.get().status == "sending"
 
 
-@pytest.mark.parametrize("field", ["binding", "preparation_deadline"])
-def test_a_delivery_always_pins_its_binding_and_preparation_deadline(field: str) -> None:
+@pytest.mark.parametrize("field", ["region_revision", "preparation_deadline"])
+def test_a_delivery_always_pins_its_location_revision_and_preparation_deadline(field: str) -> None:
     rows = NotificationDelivery.objects.filter(pk=ready().pk)
     with (
         pytest.raises(IntegrityError, match="violates not-null constraint"),
@@ -459,11 +459,11 @@ def test_scheduler_checks_binding_independently_of_configurer(change: str) -> No
 def test_scheduler_skips_dst_gap_and_future_slots() -> None:
     system, schedule = configured()
     system.region.timezone = "America/New_York"
-    system.region.save()
+    system.region.save(update_fields=("timezone",))
     schedule.times = ["02:30", "23:00"]
-    schedule.effective_from = datetime(2026, 3, 8, tzinfo=UTC)
+    schedule.effective_from = datetime(2027, 3, 14, 5, tzinfo=UTC)
     schedule.save()
-    assert not enqueue_due(datetime(2026, 3, 8, 15, tzinfo=UTC))
+    assert not enqueue_due(datetime(2027, 3, 14, 15, tzinfo=UTC))
 
 
 def test_missing_snapshot_delivery_response_is_shared_and_read_only() -> None:

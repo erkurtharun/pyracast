@@ -30,7 +30,7 @@ def test_the_plant_list_names_each_plant_reminder_state_and_latest_outcome() -> 
     saved(system)
     NotificationDelivery.objects.create(
         schedule=schedule,
-        binding=system.binding,
+        region_revision=system.binding.region_revision,
         scheduled_for=SLOT - timedelta(days=1),
         preparation_deadline=SLOT - timedelta(days=1),
         available_at=SLOT - timedelta(days=1),
@@ -119,7 +119,7 @@ def test_the_plant_list_reads_reminder_outcomes_in_a_fixed_number_of_statements(
             for day in range(2):
                 NotificationDelivery.objects.create(
                     schedule=configured_schedule,
-                    binding=system.binding,
+                    region_revision=system.binding.region_revision,
                     scheduled_for=SLOT - timedelta(days=day),
                     preparation_deadline=SLOT - timedelta(days=day),
                     available_at=SLOT - timedelta(days=day),

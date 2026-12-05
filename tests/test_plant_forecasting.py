@@ -199,10 +199,12 @@ def test_corrupt_source_metadata_and_changed_timezone(monkeypatch: pytest.Monkey
     configuration = PlantConfiguration.objects.select_related("binding").get(
         pk=plant.current_configuration_id
     )
-    configuration.binding.capacity_kw = float("inf")
+    binding = configuration.binding
+    assert binding is not None
+    binding.capacity_kw = float("inf")
     with pytest.raises(ValueError, match="Invalid reference capacity"):
         power_intervals(source, configuration, model_version=MODEL_VERSION)
-    configuration.binding.capacity_kw = 1
+    binding.capacity_kw = 1
     source.normalized_intervals[0]["start"] = 1
     with pytest.raises(DamagedStoredDataError) as damage:
         power_intervals(source, configuration, model_version=MODEL_VERSION)

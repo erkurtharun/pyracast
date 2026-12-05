@@ -141,7 +141,10 @@ def test_approval_materializes_submission_once_and_preserves_customer_declaratio
     )
     validate_binding(system.admin, system.binding.pk, FakeAdapter(), NOW)
     job = approve_region(system.admin, system.region.pk, system.binding.pk, NOW).job
-    assert approve_region(system.admin, system.region.pk, system.binding.pk, NOW).job.pk == job.pk
+    repeated_job = approve_region(system.admin, system.region.pk, system.binding.pk, NOW).job
+    assert job is not None
+    assert repeated_job is not None
+    assert repeated_job.pk == job.pk
     plant.refresh_from_db()
     assert plant.current_configuration is not None
     assert plant.current_configuration.dc_capacity_mw == 140

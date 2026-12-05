@@ -1,7 +1,9 @@
+from datetime import datetime
 from typing import TYPE_CHECKING
 
 from django.db.models import OuterRef, QuerySet, Subquery
 from django.db.models.fields.json import KT
+from django.utils import timezone
 from django.utils.translation import gettext_lazy
 
 from pyracast.errors import ConflictError, ErrorCode
@@ -61,14 +63,21 @@ def set_review_status(
     *,
     binding: SiteBinding | None = None,
     fields: tuple[str, ...] = (),
+    now: datetime | None = None,
 ) -> None:
-    """The only writer of `Region.status`; the caller holds the region row lock. A suspended
-    plant keeps its approved binding, so its saved forecasts stay readable as stale."""
+    # The caller holds the region lock. Suspension preserves the first approval at this location.
     if (region.status, target) not in TRANSITIONS:
         raise ConflictError(ErrorCode.CONFLICT, DECISION_UNAVAILABLE)
     region.status = target
     if target == RegionStatus.APPROVED:
         region.approved_binding = binding
+        if region.approved_revision != region.revision:
+            region.approved_revision = region.revision
+            region.approved_at = now if now is not None else timezone.now()
     elif target == RegionStatus.PENDING:
         region.approved_binding = None
-    region.save(update_fields=("status", "approved_binding", *fields))
+        region.approved_revision = None
+        region.approved_at = None
+    region.save(
+        update_fields=("status", "approved_binding", "approved_revision", "approved_at", *fields)
+    )

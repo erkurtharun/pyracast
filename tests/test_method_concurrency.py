@@ -148,7 +148,17 @@ def test_a_delivery_without_eligible_work_claims_no_attempt(
         monkeypatch.setattr(issue, "VERSIONS", {})
     deliver_method_issue(job.pk + 1 if cause == "missing" else job.pk)
     job.refresh_from_db()
-    assert (job.status, job.attempts) == ("pending", 0)
+    expected = (
+        ("stale", "region_changed", SLOT, 0)
+        if cause == "unqualified"
+        else (
+            "pending",
+            "",
+            None,
+            0,
+        )
+    )
+    assert (job.status, job.last_error, job.finished_at, job.attempts) == expected
     assert not recorded
     assert not MethodIssue.objects.exists()
 

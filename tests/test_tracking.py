@@ -118,7 +118,14 @@ def _golden_configuration(name: str) -> PlantConfiguration:
         longitude=LONGITUDE,
         timezone="Europe/Istanbul",
     )
-    return PlantConfiguration(binding=binding, dc_capacity_mw=130.0, mounting_type=mounting)
+    return PlantConfiguration(
+        binding=binding,
+        latitude=LATITUDE,
+        longitude=LONGITUDE,
+        timezone="Europe/Istanbul",
+        dc_capacity_mw=130.0,
+        mounting_type=mounting,
+    )
 
 
 def _golden_power(row: list[Any], model: str) -> float:
@@ -271,7 +278,12 @@ def _configuration(**binding: object) -> PlantConfiguration:
         "timezone": "Europe/Istanbul",
     }
     return PlantConfiguration(
-        binding=SiteBinding(**(values | binding)), dc_capacity_mw=130.0, mounting_type="tracking"
+        binding=SiteBinding(**(values | binding)),
+        latitude=LATITUDE,
+        longitude=LONGITUDE,
+        timezone="Europe/Istanbul",
+        dc_capacity_mw=130.0,
+        mounting_type="tracking",
     )
 
 
@@ -318,6 +330,17 @@ def test_an_unknown_recorded_transfer_model_is_refused(mounting: str) -> None:
             start + timedelta(minutes=30),
             473.8,
             model_version="tracking-geometry-transfer-v3",
+        )
+
+
+@pytest.mark.parametrize("model", [MODEL_VERSION, MODEL_V1, MODEL_V2])
+def test_a_configuration_without_a_provider_site_has_no_reference_power(model: str) -> None:
+    configuration = _configuration()
+    configuration.binding = None
+    start = datetime(2026, 6, 21, 5, 0, tzinfo=UTC)
+    with pytest.raises(ValueError, match="Missing reference site"):
+        reference_power_mw(
+            configuration, start, start + timedelta(minutes=30), 473.8, model_version=model
         )
 
 

@@ -183,13 +183,13 @@ def test_last_publication_prepares_once_when_seven_daylight_days_become_matched(
     ]
     assert not CalibrationActivation.objects.exists()
     last_day = FIRST_DAY + timedelta(days=6)
-    start, _ = local_day_bounds(last_day, configuration.binding.timezone)
+    start, _ = local_day_bounds(last_day, configuration.timezone)
     dispatch = NOW - timedelta(seconds=1)
     if last_source == "estimated_actuals":
         reported(connection, configuration, last_day)
         assert prepare_calibration(plant.pk) is None
         job = CollectionJob.objects.create(
-            binding=configuration.binding,
+            binding=system.binding,
             target_date=last_day,
             endpoint="estimated_actuals",
             scheduled_for=dispatch,

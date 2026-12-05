@@ -49,7 +49,7 @@ from pyracast.plants.models import (
 )
 from pyracast.platform_admin.site import site
 from pyracast.regions.models import AuditEvent, Region, RegionLocationChangeRequest
-from pyracast.regions.operations import configure_binding, submit_region
+from pyracast.regions.operations import submit_region
 from tests.support.api import verified_admin
 from tests.support.console_records import (
     CALIBRATION_REASON,
@@ -67,7 +67,7 @@ from tests.support.console_records import (
     ConsoleRecords,
 )
 from tests.support.console_records import console_records as console_records
-from tests.support.domain import NOW
+from tests.support.domain import NOW, seed_binding
 from tests.support.notifications import freeze
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -458,7 +458,7 @@ def test_the_plant_page_links_to_its_forecast_email_records(
     other = submit_region(
         system.member, system.tenant.pk, name="Other", latitude=41, longitude=30, timezone="UTC"
     )
-    other_binding = configure_binding(
+    other_binding = seed_binding(
         system.admin,
         other.pk,
         provider_account_id=system.account.pk,
@@ -470,7 +470,7 @@ def test_the_plant_page_links_to_its_forecast_email_records(
         region=other, configured_by=system.member, effective_from=NOW
     )
     other_delivery = NotificationDelivery.objects.create(
-        binding=other_binding,
+        region_revision=other_binding.region_revision,
         schedule=other_schedule,
         scheduled_for=NOW,
         preparation_deadline=NOW,

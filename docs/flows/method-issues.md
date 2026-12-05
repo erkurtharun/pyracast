@@ -29,8 +29,10 @@ or uses the available fallbacks at the 05:55 check. A later check can recover mi
 
 ## Sequence
 
-1. The dispatcher opens one row per plant and morning. The worker claims the due check and
-   selects facts and configuration at the reference.
+1. The dispatcher opens one row per plant and morning. Before taking a lease for a due check,
+   the worker selects the configuration and facts at the reference. A configuration from another
+   region revision ends the job before a weather request. A missing configuration records
+   `no_configuration`.
 2. The worker requests needed morning runs at most once each. It prepares ready days using
    stored weather and meter evidence at the reference.
 3. After taking the commit locks, the worker checks lease ownership and location. It commits
@@ -71,7 +73,8 @@ or writing an issue.
 
 - `plants.issue_choice.chosen_days` reads paid live options for every requested day through
   `issue_options` in one statement. Issues must be known at read time and, for a past day,
-  issued strictly before its stored cutoff. Options are ordered by newest label first, so an
+  issued strictly before its stored cutoff. Today and later days require the issue's saved
+  configuration location to match the plant's current location. Options are ordered by newest label first, so an
   eligible catch-up replaces the morning row and displays its own update time. The chosen
   issues are loaded together after selection. A day with no eligible method issue carries an
   empty result. The forecast for today and later days is stale when more than one day and
@@ -81,7 +84,7 @@ or writing an issue.
 - Generation, the days response and Comparison use the shared selector. The days response
   supplies the saved offline figures. Generation, its CSV filename and the saved page use
   the issue's update time. Stored `ForecastIssuance` rows have no customer forecast reader.
-- The forecast email uses `issued_days` to select both days.
+- The forecast email uses `issued_days` to select issues for both days at the current location.
   It bounds the update by the send slot and the issue time by the preparation deadline and
   uses the issue's saved 60-minute figures. The email waits only for the morning window and
   judges freshness by the morning reference. If today's update fails, the email uses the
@@ -93,6 +96,7 @@ or writing an issue.
 | Condition | Result |
 | --- | --- |
 | A waiting job has a slot from the old clock | The worker marks the job `stale` with `schedule_changed` before taking an attempt. |
+| Configuration at the slot belongs to an earlier region revision, or an active plant has moved to an unqualified zone | The worker marks the waiting job `stale` with `region_changed` before fetching weather. A suspended plant keeps its waiting job. |
 | No configuration at the slot, unsupported mounting or incomplete facts | All three days record `no_configuration`, `unsupported_mounting` or `facts_incomplete`. |
 | Weather data key refused (401 or 403) | Record the refusal and compute from held weather in the same delivery. The job makes no further requests or catch-ups that morning. |
 | Run refused (400), empty, incomplete, invalid or temporarily unavailable | Record the miss and continue checking until the window closes. Use the newest complete held fallback at 05:55. Empty runs count as late, invalid responses are recorded separately, and a permanent gap settles the member immediately. |
@@ -105,7 +109,8 @@ or writing an issue.
 
 ## Rules and invariants
 
-- A morning starts on or after the first facts revision and current approval slot. Method jobs from
+- A morning starts on or after the first facts revision and the current region revision's approval time.
+  This applies to plants approved without a provider site. Method jobs from
   former update times become stale without requesting weather. Provider forecasts and paired
   actuals due at 05:40 UTC wait while the morning job is active in its window, up to the first
   catch-up check at 06:25 UTC. Provider account state and quota affect only provider collection.

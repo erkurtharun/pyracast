@@ -18,7 +18,7 @@ from pyracast.plants.availability import (
     interval_is_covered,
     reference_intervals,
 )
-from pyracast.plants.models import Plant, ProductionObservation
+from pyracast.plants.models import Plant, PlantConfiguration, ProductionObservation
 from pyracast.plants.numerics import MODEL_VERSION, PowerInterval
 from pyracast.plants.operations import revise_plant
 from pyracast.plants.parameters import PlantParameters
@@ -73,6 +73,7 @@ def pacific_plant(monkeypatch: pytest.MonkeyPatch) -> tuple[System, Plant]:
     location = {"latitude": -20.0, "longitude": -87.5, "timezone": "America/Lima"}
     SiteBinding.objects.filter(pk=system.binding.pk).update(**location)
     Region.objects.filter(pk=system.region.pk).update(**location)
+    PlantConfiguration.objects.filter(plant=plant).update(**location)
     system.binding.refresh_from_db()
     plant.refresh_from_db()
     saved_actuals(system, ASTRAL_MISS_DAY)
@@ -219,6 +220,7 @@ def test_history_preserves_dst_interval_bounds(
     system, plant = make_plant(monkeypatch)
     system.binding.timezone = "Europe/Berlin"
     system.binding.save(update_fields=("timezone",))
+    PlantConfiguration.objects.filter(plant=plant).update(timezone=system.binding.timezone)
     saved_actuals(system, day)
     result = production_history(plant, start_date=day, end_date=day, resolution_minutes=30)
     assert len(result["intervals"]) == count

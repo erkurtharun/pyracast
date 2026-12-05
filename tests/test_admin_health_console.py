@@ -57,8 +57,8 @@ TURKISH = {
     "Not declared": "Tan\u0131mlanmam\u0131\u015f",
     "Checked at": "Kontrol zaman\u0131",
     "Why listed": "Listelenme nedeni",
-    "No forecast saved yet": "Henüz kaydedilmiş tahmin yok",
-    "Last forecast": "Son tahmin",
+    "No provider forecast yet.": "Henüz sağlay\u0131c\u0131 tahmini yok.",
+    "Last provider forecast": "Son sağlay\u0131c\u0131 tahmini",
     "No plants currently match this check.": "Bu kontrole şu anda uyan santral yok.",
     "Showing 1\u20132 of 2": "2 kay\u0131ttan 1\u20132 gösteriliyor",
     "Showing 1\u20135 of 5": "5 kay\u0131ttan 1\u20135 gösteriliyor",
@@ -271,7 +271,7 @@ def test_the_plant_drill_down_says_why_each_plant_is_listed(
     assert [plant.id for plant in stale.context["plants"]] == [system.region.pk]
     content = stale.content.decode()
     assert text(language, "Why listed") in content
-    assert text(language, "No forecast saved yet") in content
+    assert text(language, "No provider forecast yet.") in content
 
     last_forecast = NOW - timedelta(hours=27)
     job = CollectionJob.objects.get(binding=system.binding)
@@ -288,7 +288,7 @@ def test_the_plant_drill_down_says_why_each_plant_is_listed(
     ForecastResult.objects.create(snapshot=snapshot, payload={}, published_at=last_forecast)
     old = client.get("/admin/plants/?issue=regions_without_recent_forecasts")
     assert [plant.issue_time for plant in old.context["plants"]] == [last_forecast]
-    assert text(language, "Last forecast") in old.content.decode()
+    assert text(language, "Last provider forecast") in old.content.decode()
 
     delayed = client.get("/admin/plants/?issue=provider_cooldowns")
     assert [plant.id for plant in delayed.context["plants"]] == [system.region.pk]
@@ -460,7 +460,7 @@ def old_deliveries(system: System, _plant: Plant, old: datetime) -> list[int]:
     return [
         NotificationDelivery.objects.create(
             schedule=schedule,
-            binding=system.binding,
+            region_revision=system.binding.region_revision,
             scheduled_for=old + timedelta(minutes=index),
             preparation_deadline=old + PREPARATION_GRACE,
             available_at=old,

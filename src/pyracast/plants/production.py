@@ -166,9 +166,7 @@ class NativeProduction:
 
 def _current_configuration(plant: Plant) -> PlantConfiguration | None:
     return (
-        PlantConfiguration.objects.select_related("binding__provider_account").get(
-            pk=plant.current_configuration_id
-        )
+        PlantConfiguration.objects.get(pk=plant.current_configuration_id)
         if plant.current_configuration_id is not None
         else None
     )
@@ -182,7 +180,7 @@ def plant_today(plant: Plant, now: datetime) -> date:
 def production_timezone(plant: Plant) -> str:
     """The timezone production days of the plant are counted in."""
     configuration = _current_configuration(plant)
-    return configuration.binding.timezone if configuration else plant.region.timezone
+    return configuration.timezone if configuration else plant.region.timezone
 
 
 def native_production_days(
@@ -194,7 +192,7 @@ def native_production_days(
     configuration: PlantConfiguration | None = None,
 ) -> NativeProduction:
     configuration = configuration or _current_configuration(plant)
-    location = configuration.binding if configuration else plant.region
+    location = configuration or plant.region
     zone = location.timezone
     range_start, _ = local_day_bounds(start_date, zone)
     _, range_end = local_day_bounds(end_date, zone)
@@ -284,7 +282,7 @@ def production_history(
     actor: User | None = None,
 ) -> dict[str, Any]:
     configuration = _current_configuration(plant)
-    zone = configuration.binding.timezone if configuration else plant.region.timezone
+    zone = configuration.timezone if configuration else plant.region.timezone
     now = timezone.now()
     first, last = available_date_bounds(configuration, now) if configuration else (None, None)
     if (start_date is None) != (end_date is None):
@@ -316,7 +314,7 @@ def production_history(
     days, intervals = [], []
     day = start_date
     while day <= end_date:
-        location = configuration.binding if configuration else plant.region
+        location = configuration or plant.region
         daylight = daylight_window(day, zone, location.latitude, location.longitude)
         with stored_data("plant", plant.pk, day, "production"):
             native = reference_intervals(configuration, day, now) if configuration else ()

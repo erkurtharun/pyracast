@@ -51,7 +51,7 @@ sequenceDiagram
 | `metering_epiassnapshot` | R | Counted for `archived_days`, `complete_through` and settlement dates in the status |
 | `plants_plantevent` | W | `epias_connected` and `epias_disconnected` audit rows with provider ID, EIC, revision |
 | `auth_user`, `regions_region`, `plants_plant` | R, `FOR NO KEY UPDATE` (user), `FOR UPDATE` | Actor still an active staff superuser, existence, trash state (connect) |
-| `plants_plantconfiguration`, `connections_sitebinding`, `connections_provideraccount` | R | Configuration still current (`configuration_is_current`), not locked |
+| `plants_plantconfiguration` | R | `configuration_is_current` checks the active plant, its current configuration and the region's approved revision. The solar provider account is independent of metering. |
 | `accounts_membership` | R | Member check for GET |
 
 ## Authorization

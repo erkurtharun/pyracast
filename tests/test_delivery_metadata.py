@@ -32,7 +32,7 @@ def trimmed_history() -> tuple[ReminderSchedule, NotificationDelivery, Notificat
         scheduled_for = NOW - timedelta(hours=hours)
         return NotificationDelivery.objects.create(
             schedule=schedule,
-            binding=system.binding,
+            region_revision=system.binding.region_revision,
             snapshot=snapshot,
             scheduled_for=scheduled_for,
             preparation_deadline=scheduled_for,

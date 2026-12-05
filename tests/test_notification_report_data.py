@@ -114,7 +114,7 @@ def test_frozen_report_survives_later_input_changes_and_retry(
     assert prepare_delivery(delivery, SLOT + timedelta(minutes=3))
     assert delivery.prepared_message == prepared
     assert cast(dict[str, Any], original)["plant_name"] == "Electrical plant"
-    assert system.binding.pk == delivery.binding_id
+    assert system.region.revision == delivery.region_revision
 
 
 def empty(values: list[Any]) -> bool:

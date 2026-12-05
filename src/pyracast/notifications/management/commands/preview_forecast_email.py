@@ -11,6 +11,7 @@ from pyracast.accounts.addresses import is_plain
 from pyracast.accounts.authorization import is_platform_admin
 from pyracast.accounts.models import Language
 from pyracast.mail.send import send
+from pyracast.notifications.eligibility import revision_can_notify
 from pyracast.notifications.mail import render_message
 from pyracast.notifications.models import (
     NotificationDelivery,
@@ -69,18 +70,18 @@ class Command(BaseCommand):
         if plant is None:
             raise CommandError("Plant not found.")
         schedule = (
-            ReminderSchedule.objects.select_related("region__approved_binding")
+            ReminderSchedule.objects.select_related("region")
             .filter(region_id=plant.region_id)
             .first()
         )
         if schedule is None:
             raise CommandError("The plant has no forecast email schedule.")
-        binding = schedule.region.approved_binding
-        if binding is None:
-            raise CommandError("The plant's forecast binding is unavailable.")
+        revision = schedule.region.approved_revision
+        if revision is None or not revision_can_notify(schedule.region_id, revision):
+            raise CommandError("The plant is not approved.")
         delivery = NotificationDelivery(
             schedule=schedule,
-            binding=binding,
+            region_revision=revision,
             language=options["language"] or schedule.language,
             scheduled_for=slot,
             available_at=slot,

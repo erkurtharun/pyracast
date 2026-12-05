@@ -21,8 +21,9 @@ from pyracast.plants.operations import create_plant
 from pyracast.plants.parameters import PlantParameters
 from pyracast.plants.publication import PUBLICATION
 from pyracast.providers import FixtureProvider
-from pyracast.regions.models import Region
-from pyracast.regions.operations import configure_binding, submit_region
+from pyracast.regions.audit import record_audit
+from pyracast.regions.models import AuditAction, Region
+from pyracast.regions.operations import submit_region
 
 REGION = "Synthetic Ankara"
 
@@ -50,22 +51,33 @@ def _plant(actor: User, region: Region) -> Plant:
 
 
 def _binding(actor: User, region: Region) -> SiteBinding:
-    binding = (
-        SiteBinding.objects.filter(region=region, region_revision=region.revision)
-        .order_by("-pk")
-        .first()
-    )
-    if binding is None:
-        account = create_account(actor, provider="fixture", external_account_id="fixture-demo")
-        binding = configure_binding(
-            actor,
-            region.pk,
-            provider_account_id=account.pk,
-            site_id="synthetic",
-            capacity_kw=1000,
-            dc_capacity_kw=1000,
-            capacity_semantics_verified=True,
-        )
+    with transaction.atomic():
+        region = Region.objects.active().select_for_update().get(pk=region.pk)
+        binding = SiteBinding.objects.filter(region=region, region_revision=region.revision).first()
+        if binding is None:
+            if region.approved_revision == region.revision:
+                raise CommandError("The demo plant is already approved without a provider site.")
+            account = create_account(actor, provider="fixture", external_account_id="fixture-demo")
+            binding = SiteBinding.objects.create(
+                region=region,
+                region_revision=region.revision,
+                latitude=region.latitude,
+                longitude=region.longitude,
+                timezone=region.timezone,
+                provider_account=account,
+                site_id="synthetic",
+                capacity_kw=1000,
+                dc_capacity_kw=1000,
+                capacity_semantics_verified=True,
+                settings_verification_reference="fixture-development-only",
+            )
+            record_audit(
+                AuditAction.BINDING_CONFIGURED,
+                actor=actor,
+                region=region,
+                revision=region.revision,
+                details={"binding_id": binding.pk},
+            )
     if binding.validated_at is None:
         binding = validate_binding(actor, binding.pk, FixtureProvider(), timezone.now())
     return binding
@@ -91,6 +103,8 @@ def run_demo(actor: User) -> str:
     binding = _binding(actor, region)
     # A plant issuance needs a configuration older than the snapshot, so each step reads the clock.
     job = approve_region(actor, region.pk, binding.pk, timezone.now()).job
+    if job is None:
+        raise CommandError("The demo plant has no provider forecast job.")
     if job.status != "succeeded" and not collect(
         job.pk, FixtureProvider(), calculate, timezone.now(), hooks=PUBLICATION
     ):

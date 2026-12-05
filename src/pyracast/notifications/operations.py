@@ -203,11 +203,7 @@ def get_reminder_schedule(
 ) -> tuple[ReminderSchedule, bool]:
     """The plant's schedule, or an unsaved default, and whether the actor administers it."""
     membership = tenant_membership(actor, tenant_id)
-    region = (
-        Region.objects.active()
-        .select_related("approved_binding")
-        .get(pk=region_id, tenant_id=tenant_id)
-    )
+    region = Region.objects.active().get(pk=region_id, tenant_id=tenant_id)
     schedule = ReminderSchedule.objects.filter(region=region).first() or ReminderSchedule(
         region=region,
         effective_from=now,
@@ -375,7 +371,6 @@ def configure_reminders(
         limit = recipient_limit(lock=True)
         region = (
             Region.objects.active()
-            .select_related("approved_binding")
             .select_for_update(of=("self",))
             .get(pk=region_id, tenant_id=tenant_id)
         )

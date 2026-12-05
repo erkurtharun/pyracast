@@ -20,9 +20,9 @@ from pyracast.method_forecasts.scheduler import awaiting_method_issue
 from pyracast.plants.approval import ReviewDecision, approve_region, decide_review
 from pyracast.providers import normalize_payload
 from pyracast.regions.models import Region
-from pyracast.regions.operations import configure_binding, submit_region
+from pyracast.regions.operations import submit_region
 from pyracast.trash import RETENTION, purge_expired, trash_region
-from tests.support.domain import NOW, FakeAdapter, make_system
+from tests.support.domain import NOW, FakeAdapter, make_system, seed_binding
 from tests.support.jobs import calculate, collect
 
 
@@ -88,7 +88,7 @@ def test_contended_region_does_not_suppress_another_tenants_due_collection(
         longitude=30,
         timezone="Europe/Istanbul",
     )
-    binding = configure_binding(
+    binding = seed_binding(
         system.admin,
         region.pk,
         provider_account_id=system.account.pk,

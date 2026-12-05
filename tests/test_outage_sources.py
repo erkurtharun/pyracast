@@ -2,7 +2,7 @@ from datetime import UTC, date, datetime, timedelta
 
 import pytest
 
-from pyracast.connections.models import ProviderAccount, SiteBinding
+from pyracast.connections.models import ProviderAccount
 from pyracast.irradiance import local_day_bounds
 from pyracast.method_forecasts.outage_sources import (
     PowerEvidence,
@@ -99,25 +99,26 @@ def test_meter_coverage_requires_contiguous_valid_values_and_keeps_measured_zero
 
 
 def test_satellite_request_respects_local_day_grid_geometry_and_archive_scope() -> None:
-    binding = SiteBinding(latitude=35.7, longitude=51.4, timezone="Asia/Tehran")
     plant = PlantConfiguration(
-        binding=binding,
+        latitude=35.7,
+        longitude=51.4,
+        timezone="Asia/Tehran",
         mounting_type="fixed",
         surface_tilt_degrees=30,
         surface_azimuth_degrees=225,
     )
     day = date(2026, 5, 1)
-    request = satellite_request(plant, *local_day_bounds(day, binding.timezone))
+    request = satellite_request(plant, *local_day_bounds(day, plant.timezone))
     assert request is not None
     assert request.start == datetime(2026, 4, 30, 21, tzinfo=UTC)
     assert request.end == datetime(2026, 5, 1, 20, tzinfo=UTC)
     assert (request.tilt, request.azimuth) == ("30", "45")
 
     plant.mounting_type = "tracking"
-    request = satellite_request(plant, *local_day_bounds(day, binding.timezone))
+    request = satellite_request(plant, *local_day_bounds(day, plant.timezone))
     assert request is not None
     assert (request.tilt, request.azimuth) == ("nan", "0")
-    assert satellite_request(plant, *local_day_bounds(date(2025, 5, 1), binding.timezone)) is None
+    assert satellite_request(plant, *local_day_bounds(date(2025, 5, 1), plant.timezone)) is None
 
-    binding.latitude = 70
-    assert satellite_request(plant, *local_day_bounds(day, binding.timezone)) is None
+    plant.latitude = 70
+    assert satellite_request(plant, *local_day_bounds(day, plant.timezone)) is None

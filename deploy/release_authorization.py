@@ -12,23 +12,35 @@ from pathlib import Path
 from typing import Any
 
 REQUIRED_CI_JOB = "CI result"
-IMAGE_JOB = "Deployment configuration and containers"
-MERGE_PROOF_JOB = "Find the pull request run that passed on this tree"
+IMAGE_JOB = "Deployment checks"
+MERGE_PROOF_JOB = "Proof from PR run"
 TESTED_TREE_JOB = "Record the tested tree"
 SONAR_JOB = "Sonar quality gate"
-STOP_JOB = "Stop the pull request run"
+STOP_JOBS = frozenset(
+    {
+        "Stop on tree check",
+        "Stop on deployment",
+        "Stop on web build",
+        "Stop on audit",
+        "Stop on Python tests",
+        "Stop on web tests",
+        "Stop on scientific",
+        "Stop on Python coverage",
+        "Stop on web coverage",
+    }
+)
 # A run of main skips these jobs when the merged pull request's run passed them on its tree.
 PROVEN_JOBS = frozenset(
     {
         "Python coverage",
         "Web coverage",
-        "Scientific (ubuntu-latest)",
+        "Scientific libraries",
     }
 )
 PR_REQUIRED_JOBS = PROVEN_JOBS | {
     IMAGE_JOB,
     "Check each tree once",
-    "Web production build (ubuntu-latest)",
+    "Web production build",
     "Dependency audit",
     SONAR_JOB,
     REQUIRED_CI_JOB,
@@ -257,9 +269,10 @@ def merge_proof(proof: object, commit: object, main: str) -> Proof:
 
 def _skippable(proof: Mapping[str, Any]) -> frozenset[str]:
     # Sonar skips only while off; the push-only job and an idle stop job always skip.
+    skippable = STOP_JOBS | {MERGE_PROOF_JOB}
     if proof.get("sonar_enabled") is False:
-        return frozenset({MERGE_PROOF_JOB, STOP_JOB, SONAR_JOB})
-    return frozenset({MERGE_PROOF_JOB, STOP_JOB})
+        return skippable | {SONAR_JOB}
+    return skippable
 
 
 def _passed_every_job(jobs: Sequence[Mapping[str, Any]], skippable: Collection[str]) -> bool:

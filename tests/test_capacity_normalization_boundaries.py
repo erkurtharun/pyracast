@@ -254,7 +254,9 @@ def test_normalized_hobby_days_enter_current_calibration_with_original_provenanc
     plant = Plant.objects.get(region=system.region)
     configuration_id = plant.current_configuration_id
     assert configuration_id is not None
-    PlantConfiguration.objects.filter(pk=configuration_id).update(binding=target)
+    PlantConfiguration.objects.filter(pk=configuration_id).update(
+        binding=target, region_revision=target.region_revision
+    )
     for offset in range(7):
         day = date(2026, 10, 25) + timedelta(days=offset)
         actual_snapshot_for(system, day)

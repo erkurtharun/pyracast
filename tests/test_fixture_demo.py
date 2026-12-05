@@ -10,8 +10,10 @@ from pyracast.accounts.models import Membership, Tenant, WorkspaceRole
 from pyracast.connections.models import SiteBinding
 from pyracast.forecasts.management.commands import fixture_demo
 from pyracast.forecasts.models import CollectionJob, ForecastResult
+from pyracast.plants.approval import approve_region
 from pyracast.plants.models import ForecastIssuance, Plant
 from pyracast.regions.models import Region
+from tests.support.domain import NOW
 
 pytestmark = pytest.mark.django_db
 
@@ -64,6 +66,32 @@ def test_fixture_demo_reruns_and_reports_the_existing_demo(demo_user: User) -> N
     assert second == first
     assert Region.objects.count() == Plant.objects.count() == 1
     assert ForecastResult.objects.count() == 1
+
+
+def test_fixture_demo_keeps_approval_without_a_provider_site(demo_user: User) -> None:
+    workspace = fixture_demo._workspace(demo_user)
+    region = fixture_demo._region(demo_user, workspace)
+    fixture_demo._plant(demo_user, region)
+    approve_region(demo_user, region.pk, None, NOW)
+
+    with pytest.raises(CommandError, match="already approved without a provider site"):
+        call_command("fixture_demo", "--username", "demo")
+
+    assert not SiteBinding.objects.exists()
+    assert not CollectionJob.objects.exists()
+
+
+def test_fixture_demo_names_a_missing_provider_forecast_job(
+    demo_user: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with monkeypatch.context() as patch:
+        patch.setattr(fixture_demo, "collect", lambda *args, **kwargs: False)
+        with pytest.raises(CommandError, match="ended as"):
+            call_command("fixture_demo", "--username", "demo")
+    CollectionJob.objects.all().delete()
+
+    with pytest.raises(CommandError, match="no provider forecast job"):
+        call_command("fixture_demo", "--username", "demo")
 
 
 def test_fixture_demo_resumes_the_same_workspace_after_a_username_change(demo_user: User) -> None:

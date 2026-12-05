@@ -53,7 +53,7 @@ MEMBERS = [member.value for member in Member]
 
 
 def plan_day_start(read: SeriesReads, offset: int) -> datetime:
-    return local_day_bounds(local_day(offset), read.system.binding.timezone)[0]
+    return local_day_bounds(local_day(offset), read.system.region.timezone)[0]
 
 
 def company_plan(
@@ -134,7 +134,7 @@ def official_day(
 def add_method_history(read: SeriesReads, offsets: Sequence[int], copies: range) -> None:
     for copy in copies:
         for offset in offsets:
-            start, _ = local_day_bounds(local_day(offset), read.system.binding.timezone)
+            start, _ = local_day_bounds(local_day(offset), read.system.region.timezone)
             latest = min(NOW - HOUR, start - HOUR)
             older = latest - timedelta(minutes=copy + 1)
             read.issue(offset, slot_at=older, issued_at=older)
@@ -221,13 +221,13 @@ class SeriesReads:
     def meter(
         self, offset: int, energy_mwh: float = 20, *, by_hour: Mapping[int, float] | None = None
     ) -> None:
-        start, _ = local_day_bounds(local_day(offset), self.system.binding.timezone)
-        configuration_id = self.plant.current_configuration_id
-        assert configuration_id is not None
+        configuration = self.plant.current_configuration
+        assert configuration is not None
+        start, _ = local_day_bounds(local_day(offset), configuration.timezone)
         ProductionObservation.objects.bulk_create(
             ProductionObservation(
                 plant=self.plant,
-                configuration_id=configuration_id,
+                configuration=configuration,
                 starts_at=start + hour * HOUR,
                 ends_at=start + (hour + 1) * HOUR,
                 energy_mwh=by_hour.get(hour, energy_mwh) if by_hour is not None else energy_mwh,
@@ -259,7 +259,7 @@ class SeriesReads:
         day = local_day(offset)
         configuration = self.plant.current_configuration
         assert configuration is not None
-        start, _ = local_day_bounds(day, configuration.binding.timezone)
+        start, _ = local_day_bounds(day, configuration.timezone)
         declared_at = issued_at or min(NOW - HOUR, start - HOUR)
         scheduled_at = slot_at or declared_at
         payloads, scenarios, steps = (
@@ -319,7 +319,7 @@ class SeriesReads:
         day = local_day(offset)
         configuration = self.plant.current_configuration
         assert configuration is not None
-        zone = configuration.binding.timezone
+        zone = configuration.timezone
         slot = datetime.combine(day - timedelta(days=1), clock, ZoneInfo(zone))
         start, _ = local_day_bounds(day, zone)
         issued_at = calculated_at or NOW
@@ -368,9 +368,10 @@ class SeriesReads:
     ) -> tuple[dict[str, Any], dict[str, Any], list[dict[str, object]]]:
         configuration = self.plant.current_configuration
         assert configuration is not None
-        binding = configuration.binding
-        start, end = local_day_bounds(day, binding.timezone)
-        daylight = daylight_window(day, binding.timezone, binding.latitude, binding.longitude)
+        start, end = local_day_bounds(day, configuration.timezone)
+        daylight = daylight_window(
+            day, configuration.timezone, configuration.latitude, configuration.longitude
+        )
         steps = tuple(
             PowerInterval(
                 start + hour * HOUR,
@@ -450,7 +451,7 @@ def retrospective_plan_issue(
     read: SeriesReads, offset: int, clock: time, *, power_mw: float = 120, assumed: bool = True
 ) -> MethodIssue:
     issue = read.retrospective(offset, clock, power_mw=power_mw)
-    site = (float(read.system.binding.latitude), float(read.system.binding.longitude))
+    site = (float(read.system.region.latitude), float(read.system.region.longitude))
     point = (coordinate_decimal(site[0]), coordinate_decimal(site[1]))
     runs = {}
     for member in (Member.ICON_GLOBAL, Member.GFS):

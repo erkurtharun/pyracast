@@ -44,12 +44,12 @@ RECORD_STARTED = "2026-11-21T04:50:00Z"
 RECORDED = "2026-11-21T04:50:30Z"
 RECORD_ENDED = "2026-11-21T04:51:00Z"
 GIT = shutil.which("git")
-IMAGE_JOB = "Deployment configuration and containers"
+IMAGE_JOB = "Deployment checks"
 FIRST_ATTEMPT_STARTED = "2026-11-21T04:10:00Z"
-UNBOUND_IMAGES = "Deployment configuration and containers job of that attempt"
+UNBOUND_IMAGES = "Deployment checks job of that attempt"
 CLOSING_JOBS = ("Python coverage", "Web coverage")
 TREE_CHECK = "Check each tree once"
-SUITES = (*CLOSING_JOBS, "Scientific (ubuntu-latest)")
+SUITES = (*CLOSING_JOBS, "Scientific libraries")
 IMAGE_BUILDS = {
     1: ("2026-11-21T04:11:00Z", "2026-11-21T04:18:00Z", "2026-11-21T04:19:00Z"),
     2: ("2026-11-21T05:01:00Z", "2026-11-21T05:08:00Z", "2026-11-21T05:09:00Z"),
@@ -478,14 +478,24 @@ def test_the_released_check_needs_a_readable_start_of_the_ci_run() -> None:
 
 SONAR = "Sonar quality gate"
 RECORD = "Record the tested tree"
-MERGE_PROOF = "Find the pull request run that passed on this tree"
-STOP = "Stop the pull request run"
+MERGE_PROOF = "Proof from PR run"
+STOPS = (
+    "Stop on tree check",
+    "Stop on deployment",
+    "Stop on web build",
+    "Stop on audit",
+    "Stop on Python tests",
+    "Stop on web tests",
+    "Stop on scientific",
+    "Stop on Python coverage",
+    "Stop on web coverage",
+)
 MERGED = "2026-11-21T04:52:00Z"
 PULL_REQUEST_JOBS = [
     IMAGE_JOB,
     *SUITES,
     TREE_CHECK,
-    "Web production build (ubuntu-latest)",
+    "Web production build",
     "Dependency audit",
     SONAR,
     "CI result",
@@ -707,19 +717,28 @@ def test_the_run_of_a_draft_pull_request_is_no_proof(result: str, conclusion: st
 
 
 def test_a_pull_request_run_may_skip_its_stop_jobs() -> None:
-    stops = [{"name": STOP, "conclusion": "skipped"} for _ in range(6)]
+    stops = [pull_request_job(name, "skipped") for name in STOPS]
     tested = [*jobs_with(SONAR, "success"), *stops]
 
     assert merge_proof(proof_facts(tested_jobs=tested), commit_of_main(), MAIN) == PROVEN
 
 
 @pytest.mark.parametrize("conclusion", ["failure", "cancelled"])
+@pytest.mark.parametrize("name", STOPS)
 def test_a_pull_request_run_whose_stop_job_ended_without_success_is_no_proof(
+    name: str,
     conclusion: str,
 ) -> None:
-    stopped = [*jobs_with(SONAR, "success"), {"name": STOP, "conclusion": conclusion}]
+    stopped = [*jobs_with(SONAR, "success"), pull_request_job(name, conclusion)]
 
     unproven(proof_facts(tested_jobs=stopped), "did not pass every job")
+
+
+@pytest.mark.parametrize("name", ["Stop the pull request run", "Stop on lint"])
+def test_a_pull_request_run_cannot_skip_a_job_outside_the_stop_allowlist(name: str) -> None:
+    tested = [*jobs_with(SONAR, "success"), pull_request_job(name, "skipped")]
+
+    unproven(proof_facts(tested_jobs=tested), "did not pass every job")
 
 
 @pytest.mark.parametrize("enabled", [True, "false", None, "absent"])
@@ -828,7 +847,7 @@ def test_a_record_made_at_the_first_or_last_second_of_the_record_job_is_evidence
             "did not pass every job",
         ),
         (
-            proof_facts(tested_jobs=jobs_with("Web production build (ubuntu-latest)", "failure")),
+            proof_facts(tested_jobs=jobs_with("Web production build", "failure")),
             {},
             "did not pass every job",
         ),
@@ -1606,7 +1625,7 @@ def test_the_first_job_of_a_push_proves_a_commit_git_reads(
     assert (status, outputs) == (0, {"proven": "true"})
     assert summary == (
         "CI run 6001 of pull request #82 passed every job on this tree; Python coverage, "
-        "Scientific (ubuntu-latest), Web coverage are not run again.\n"
+        "Scientific libraries, Web coverage are not run again.\n"
     )
 
 
