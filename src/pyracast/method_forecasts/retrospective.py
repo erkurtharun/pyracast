@@ -135,8 +135,6 @@ def computable_period(plant: Plant, now: datetime) -> Period | None:
 
 def stored_period(plant: Plant, now: datetime) -> Period | None:
     # Saved days stay readable after a move; only a new calculation needs facts of the cell.
-    if not Plant.objects.active().filter(pk=plant.pk).exists():
-        return None
     inputs = _latest_inputs(plant, now)
     return _period(plant, now, *inputs) if inputs is not None else None
 
