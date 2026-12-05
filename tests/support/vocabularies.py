@@ -783,7 +783,7 @@ def _reserve_request(monkeypatch: pytest.MonkeyPatch) -> Callable[[str], object]
     return lambda purpose: reserve_account_request(account, NOW, purpose=cast(Any, purpose))
 
 
-PLANT_DATA: dict[str, object] = {"name": "Plant", "dc_capacity_mw": 1}
+PLANT_DATA: dict[str, object] = {"name": "Plant", "dc_capacity_mw": 1, "export_limit_mw": 1}
 OBSERVATION_DATA: dict[str, object] = {
     "starts_at": "2026-11-09T12:00:00Z",
     "ends_at": "2026-11-09T13:00:00Z",

@@ -95,6 +95,7 @@ def test_the_plant_form_answers_a_refused_name_or_angle_with_its_own_sentence(
     values: dict[str, object] = {
         "name": "Plant",
         "dc_capacity_mw": 10,
+        "export_limit_mw": 10,
         "mounting_type": "fixed",
         "surface_tilt_degrees": 30,
         "surface_azimuth_degrees": 180,

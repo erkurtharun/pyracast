@@ -145,6 +145,7 @@ def test_site_input_errors_name_the_rejected_field(updates: dict[str, Any], fiel
         "longitude": 30.5,
         "timezone": "Europe/Istanbul",
         "dc_capacity_mw": 120,
+        "export_limit_mw": 100,
         "mounting_type": "fixed",
         "surface_tilt_degrees": 25,
         "surface_azimuth_degrees": 180,

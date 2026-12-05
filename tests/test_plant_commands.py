@@ -218,6 +218,8 @@ def test_operator_workflow_and_permissions(tmp_path: Path, monkeypatch: pytest.M
         region_id=system.region.pk,
         name="Plant",
         dc_capacity_mw=1.0,
+        export_limit_mw=1.0,
+        capacities_from=date(2020, 1, 1),
         stdout=out,
     )
     plant = Plant.objects.get()
@@ -233,7 +235,7 @@ def test_operator_workflow_and_permissions(tmp_path: Path, monkeypatch: pytest.M
         region_id=system.region.pk,
         plant_id=plant.pk,
         name="Revised",
-        dc_capacity_mw=2.0,
+        inverter_capacity_mw=2.0,
         mounting_type="fixed",
         surface_tilt_degrees=25,
         surface_azimuth_degrees=180,
@@ -241,6 +243,7 @@ def test_operator_workflow_and_permissions(tmp_path: Path, monkeypatch: pytest.M
     )
     plant.refresh_from_db()
     assert plant.current_configuration is not None
+    assert plant.current_configuration.inverter_capacity_mw == 2
     assert plant.current_configuration.mounting_type == "fixed"
     assert plant.current_configuration.surface_tilt_degrees == 25
     assert plant.current_configuration.surface_azimuth_degrees == 180
@@ -317,13 +320,14 @@ def test_operator_workflow_and_permissions(tmp_path: Path, monkeypatch: pytest.M
     )
     assert CalibrationActivation.objects.get().calibration_id is None
     User.objects.create_user(username="intruder", is_superuser=True)
-    with pytest.raises(CommandError):
+    with pytest.raises(CommandError, match="unknown or inaccessible record"):
         call_command(
             "configure_plant",
             username="intruder",
             region_id=system.region.pk,
             name="No",
             dc_capacity_mw=1.0,
+            export_limit_mw=1.0,
         )
     with pytest.raises(CommandError):
         call_command("activate_calibration", username="intruder", plant_id=plant.pk, baseline=True)
@@ -337,6 +341,7 @@ def test_csv_path_and_header_guards(tmp_path: Path, monkeypatch: pytest.MonkeyPa
         region_id=system.region.pk,
         name="Plant",
         dc_capacity_mw=1.0,
+        export_limit_mw=1.0,
     )
     plant = Plant.objects.get()
     monkeypatch.chdir(tmp_path)
@@ -383,6 +388,8 @@ def test_production_import_reports_the_specific_refusal(
         region_id=system.region.pk,
         name="Plant",
         dc_capacity_mw=1.0,
+        export_limit_mw=1.0,
+        capacities_from=date(2020, 1, 1),
     )
     plant = Plant.objects.get()
     monkeypatch.chdir(tmp_path)
@@ -417,6 +424,7 @@ def test_production_import_names_the_row_whose_date_or_time_is_not_valid(
         region_id=system.region.pk,
         name="Plant",
         dc_capacity_mw=1.0,
+        export_limit_mw=1.0,
     )
     plant = Plant.objects.get()
     monkeypatch.chdir(tmp_path)

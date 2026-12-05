@@ -26,11 +26,13 @@ from pyracast.plants.approval import (
     decide_review,
     declaration_fingerprint,
 )
+from pyracast.plants.capacity import Correct, Row, save_capacity
 from pyracast.plants.models import PlantConfiguration, PlantSubmission
 from pyracast.regions.models import AuditAction, AuditEvent, Region, RegionStatus
 from pyracast.regions.review import TRANSITIONS, set_review_status
 from tests.support.admin_setup import review_snapshot, submitted_plant
 from tests.support.domain import NOW, FakeAdapter, make_system
+from tests.support.method_issues import capacity_of
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -47,9 +49,7 @@ ALLOWED = {
 }
 KEEP_BINDING = {S.APPROVED, S.SUSPENDED}
 CHANGED_VALUES: dict[str, object] = {
-    "dc_capacity_mw": 4.3,
     "inverter_capacity_mw": 3.9,
-    "export_limit_mw": 3.7,
     "measurement_basis": "ac_generation",
     "mounting_type": "fixed",
     "surface_tilt_degrees": 20.0,
@@ -110,6 +110,31 @@ def test_a_change_of_any_declared_field_changes_the_declaration(field: str) -> N
     PlantSubmission.objects.filter(plant=plant).update(**changes)
 
     assert field in DECLARED_FIELDS
+    assert declaration_fingerprint(system.region.pk) != before
+
+
+@pytest.mark.parametrize(
+    ("export_limit_mw", "dc_capacity_mw"),
+    [pytest.param(3.8, 4.3, id="panel_capacity"), pytest.param(3.7, 4.2, id="export_limit")],
+)
+def test_a_change_of_either_dated_capacity_changes_the_declaration(
+    export_limit_mw: float, dc_capacity_mw: float
+) -> None:
+    system = make_system()
+    plant = submitted_plant(system)
+    capacity = capacity_of(plant)
+    row = capacity.rows.get()
+    before = declaration_fingerprint(system.region.pk)
+
+    save_capacity(
+        system.member,
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        capacity.revision,
+        Correct(Row(row.entry, row.first_day, export_limit_mw, dc_capacity_mw)),
+    )
+
     assert declaration_fingerprint(system.region.pk) != before
 
 

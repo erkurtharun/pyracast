@@ -216,6 +216,7 @@ def test_tenant_api_treats_a_platform_administrator_without_membership_as_an_out
         "longitude": 29,
         "timezone": "UTC",
         "dc_capacity_mw": 1,
+        "export_limit_mw": 1,
     }
     requests = [
         ("get", f"{base}members/", None),
@@ -224,8 +225,16 @@ def test_tenant_api_treats_a_platform_administrator_without_membership_as_an_out
         ("post", f"{base}invitations/", {"email": "other@example.com"}),
         ("delete", f"{base}invitations/{invitation.pk}/", None),
         ("post", f"{base}sites/", site),
-        ("post", f"{region}plants/", {"name": "Second", "dc_capacity_mw": 1}),
-        ("put", f"{region}plants/{plant.pk}/", {"name": "Changed", "dc_capacity_mw": 2}),
+        ("post", f"{region}plants/", {"name": "Second", "dc_capacity_mw": 1, "export_limit_mw": 1}),
+        (
+            "put",
+            f"{region}plants/{plant.pk}/",
+            {
+                "name": "Changed",
+                "inverter_capacity_mw": 2,
+                "expected_revision": plant.parameters_revision,
+            },
+        ),
         (
             "post",
             f"{region}location-change-requests/",

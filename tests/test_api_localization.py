@@ -18,7 +18,13 @@ def test_turkish_api_validation_preserves_field_names_and_error_code() -> None:
     client = Client()
     client.force_login(system.member)
     path = f"/api/tenants/{system.tenant.pk}/sites/"
-    site = {"name": "PV", "latitude": 41, "longitude": 30, "dc_capacity_mw": 1}
+    site = {
+        "name": "PV",
+        "latitude": 41,
+        "longitude": 30,
+        "dc_capacity_mw": 1,
+        "export_limit_mw": 1,
+    }
     response = client.post(
         path,
         {**site, "timezone": "UTC", "extra": True},

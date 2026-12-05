@@ -243,6 +243,7 @@ def site_fields(**changes: object) -> dict[str, object]:
         "longitude": "28.9784",
         "timezone": "Europe/Istanbul",
         "dc_capacity_mw": "1.5",
+        "export_limit_mw": "1.5",
         "measurement_basis": "net_export",
         "mounting_type": "unknown",
         **changes,
