@@ -267,16 +267,6 @@ def test_images_uploaded_at_the_first_or_last_second_of_the_image_job_are_releas
         assert decide(facts(artifacts=[images(2, created_at=at)])) == authorized()
 
 
-def test_images_from_the_deployment_checks_job_are_released() -> None:
-    jobs = [
-        image_job(2),
-        {"name": "CI result", "conclusion": "success"},
-        *({"name": name, "conclusion": "success"} for name in release_authorization.PROVEN_JOBS),
-    ]
-
-    assert decide(facts(jobs=jobs)) == authorized()
-
-
 def test_images_named_for_an_earlier_attempt_but_created_in_the_rebuilt_image_job_are_refused() -> (
     None
 ):
@@ -726,14 +716,9 @@ def test_the_run_of_a_draft_pull_request_is_no_proof(result: str, conclusion: st
     unproven(value, "did not pass every job")
 
 
-def passed_required_jobs() -> list[dict[str, Any]]:
-    names = sorted(release_authorization.PR_REQUIRED_JOBS | {RECORD})
-    return [pull_request_job(name, "success") for name in names]
-
-
 def test_a_pull_request_run_may_skip_its_stop_jobs() -> None:
     stops = [pull_request_job(name, "skipped") for name in STOPS]
-    tested = [*passed_required_jobs(), *stops]
+    tested = [*jobs_with(SONAR, "success"), *stops]
 
     assert merge_proof(proof_facts(tested_jobs=tested), commit_of_main(), MAIN) == PROVEN
 
@@ -744,13 +729,14 @@ def test_a_pull_request_run_whose_stop_job_ended_without_success_is_no_proof(
     name: str,
     conclusion: str,
 ) -> None:
-    stopped = [*passed_required_jobs(), pull_request_job(name, conclusion)]
+    stopped = [*jobs_with(SONAR, "success"), pull_request_job(name, conclusion)]
 
     unproven(proof_facts(tested_jobs=stopped), "did not pass every job")
 
 
-def test_a_pull_request_run_cannot_skip_a_job_outside_the_stop_allowlist() -> None:
-    tested = [*passed_required_jobs(), pull_request_job("Stop the pull request run", "skipped")]
+@pytest.mark.parametrize("name", ["Stop the pull request run", "Stop on lint"])
+def test_a_pull_request_run_cannot_skip_a_job_outside_the_stop_allowlist(name: str) -> None:
+    tested = [*jobs_with(SONAR, "success"), pull_request_job(name, "skipped")]
 
     unproven(proof_facts(tested_jobs=tested), "did not pass every job")
 

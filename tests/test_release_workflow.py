@@ -138,7 +138,7 @@ def display_name_problems(document: dict[str, Any]) -> list[str]:
     if {names.get(job) for job in required} != release_authorization.PR_REQUIRED_JOBS:
         problems.append("Release reads different required job names")
     stops = {name for identifier, name in names.items() if identifier.startswith("stop_after_")}
-    if getattr(release_authorization, "STOP_JOBS", None) != stops:
+    if stops != release_authorization.STOP_JOBS:
         problems.append("Release reads different stop job names")
     return problems
 
@@ -166,6 +166,15 @@ def test_each_job_name_release_reads_belongs_to_one_ci_job() -> None:
                 "web_coverage does not use 'Web coverage'",
             },
             id="coverage names swapped",
+        ),
+        pytest.param(
+            {"scientific": "Science"},
+            {
+                "scientific does not use 'Scientific libraries'",
+                "Release reads different proven job names",
+                "Release reads different required job names",
+            },
+            id="suite renamed",
         ),
         pytest.param(
             {"python_part": "Python coverage"},
