@@ -333,6 +333,17 @@ def test_an_unknown_recorded_transfer_model_is_refused(mounting: str) -> None:
         )
 
 
+@pytest.mark.parametrize("model", [MODEL_VERSION, MODEL_V1, MODEL_V2])
+def test_a_configuration_without_a_provider_site_has_no_reference_power(model: str) -> None:
+    configuration = _configuration()
+    configuration.binding = None
+    start = datetime(2026, 6, 21, 5, 0, tzinfo=UTC)
+    with pytest.raises(ValueError, match="Missing reference site"):
+        reference_power_mw(
+            configuration, start, start + timedelta(minutes=30), 473.8, model_version=model
+        )
+
+
 @pytest.mark.parametrize("default", [MODEL_V1, MODEL_V2])
 def test_tracking_transfer_applies_the_default_gain_to_loss_free_reference_power(
     monkeypatch: pytest.MonkeyPatch, default: str
