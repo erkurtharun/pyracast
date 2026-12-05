@@ -6,8 +6,10 @@ import { ScrollRegion } from "@/ui/scroll-region";
 import {
     closer,
     headToHead,
+    hourlyErrorShare,
     hourlyScores,
-    hundredths,
+    rangeCoverage,
+    rangeTotals,
     type Closer,
     type ComparisonDayData,
     type Performance,
@@ -92,10 +94,7 @@ function ScoreBlock({
     const outcome = closer(forecast, plan);
     const share =
         showShare && plan != null && outcome && outcome.kind !== "equal"
-            ? Math.round(
-                  (hundredths(outcome.margin) * 100) /
-                      hundredths(Math.max(plan, forecast)),
-              )
+            ? hourlyErrorShare(outcome.margin, forecast, plan)
             : undefined;
     return (
         <section className="comparison-score">
@@ -135,11 +134,97 @@ function ScoreBlock({
     );
 }
 
+function RangeHourlyTotals({
+    totals: { forecast, plan, hours, days, requested },
+    counts,
+}: {
+    totals: NonNullable<ReturnType<typeof rangeTotals>>;
+    counts: string | undefined;
+}) {
+    const t = useTranslations("ForecastPerformance");
+    const format = useFormat();
+    const title = t("hourly_error_range");
+    const average = closer(forecast.average, plan.average);
+    const total = closer(forecast.total, plan.total);
+    const coverage = rangeCoverage(hours, days, requested);
+    const rows: (typeof forecast & {
+        side: Exclude<Closer["kind"], "equal">;
+        label: string;
+    })[] = [
+        { side: "forecast", label: t("daily_forecast"), ...forecast },
+        { side: "plan", label: t("plant_plan"), ...plan },
+    ];
+
+    return (
+        <section className="comparison-score">
+            <h3>{title}</h3>
+            <ScrollRegion label={title}>
+                <table className="comparison-values comparison-totals comparison-range-totals">
+                    <caption className="sr-only">{title}</caption>
+                    <thead>
+                        <tr>
+                            <td />
+                            <th scope="col">{t("average_column")}</th>
+                            <th scope="col">{t("total_column")}</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {rows.map((row) => (
+                            <tr key={row.side}>
+                                <th scope="row">{row.label}</th>
+                                <td>
+                                    <CloserValue
+                                        marked={average.kind === row.side}
+                                    >
+                                        {format.rounded(row.average, "MW")}
+                                    </CloserValue>
+                                </td>
+                                <td>{format.rounded(row.total, "MWh")}</td>
+                            </tr>
+                        ))}
+                    </tbody>
+                </table>
+            </ScrollRegion>
+            {average.kind === "equal" ? (
+                <p>
+                    {t("hourly_average_tie", {
+                        value: format.rounded(forecast.average, "MW"),
+                    })}
+                </p>
+            ) : (
+                <Verdict
+                    result={average}
+                    measure="hourly"
+                    share={hourlyErrorShare(
+                        average.margin,
+                        forecast.average,
+                        plan.average,
+                    )}
+                />
+            )}
+            {total.kind !== "equal" && (
+                <p>
+                    {t("hourly_total_verdict", {
+                        ...coverage,
+                        closer: total.kind,
+                        margin: format.rounded(total.margin, "MWh"),
+                    })}
+                </p>
+            )}
+            {counts && <p className="fine">{counts}</p>}
+            {total.kind === "equal" && (
+                <p className="fine">{t("compared_hours_days", coverage)}</p>
+            )}
+        </section>
+    );
+}
+
 export function RangeScores({ data }: { data: Performance }) {
     const t = useTranslations("ForecastPerformance");
     const plan = data.plan_comparison;
     const hourly = plan && plan.compared_hour_days > 0 ? plan : null;
     const daily = plan && plan.compared_plan_days > 0 ? plan : null;
+    const totals = rangeTotals(data);
     const hours = hourly?.matched_hours ?? data.matched_hours;
     const days = hourly
         ? hourly.compared_hour_days
@@ -158,20 +243,27 @@ export function RangeScores({ data }: { data: Performance }) {
             : undefined;
     return (
         <div className="comparison-score-grid">
-            {(hourly || !daily) && (
-                <ScoreBlock
-                    heading="h3"
-                    measure="hourly"
-                    forecast={
-                        hourly
-                            ? hourly.forecast_hourly_mae_mwh
-                            : data.hourly_mae_mwh
-                    }
-                    plan={hourly?.plan_hourly_mae_mwh ?? null}
-                    coverage={t("compared_hours_days", { hours, days })}
-                    counts={counts}
-                    showShare
-                />
+            {totals ? (
+                <RangeHourlyTotals totals={totals} counts={counts} />
+            ) : (
+                (hourly || !daily) && (
+                    <ScoreBlock
+                        heading="h3"
+                        measure="hourly"
+                        forecast={
+                            hourly
+                                ? hourly.forecast_hourly_mae_mwh
+                                : data.hourly_mae_mwh
+                        }
+                        plan={hourly?.plan_hourly_mae_mwh ?? null}
+                        coverage={t(
+                            "compared_hours_days",
+                            rangeCoverage(hours, days, data.days.length),
+                        )}
+                        counts={counts}
+                        showShare
+                    />
+                )
             )}
             {(daily || !hourly) && (
                 <ScoreBlock

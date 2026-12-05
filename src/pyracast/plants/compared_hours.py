@@ -66,6 +66,14 @@ def rounded_mean(values: Sequence[float]) -> float | None:
         return float(mean.quantize(_HUNDREDTH))
 
 
+def rounded_sum(values: Sequence[float]) -> float | None:
+    if not values or any(abs(value) >= 1e15 for value in values):
+        return None
+    total = sum((Decimal(repr(value)) for value in values), Decimal(0))
+    # Comparison subtracts displayed totals in exact hundredths below 1e13.
+    return rounded_mwh(total) if abs(total) < Decimal("1e13") else None
+
+
 def _actual(
     slots: Sequence[NativeSlot], start: datetime, end: datetime
 ) -> tuple[float | None, bool]:

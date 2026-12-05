@@ -627,6 +627,8 @@ def test_first_kgup_displays_but_cannot_score_without_matching_verified_meter(
     assert report["plan_hourly_mae_mwh"] is None
     assert summary["forecast_closer_days"] == summary["plan_closer_days"] == 0
     assert summary["equal_days"] == summary["compared_plan_days"] == 0
+    assert summary["forecast_hourly_error_sum_mwh"] is None
+    assert summary["plan_hourly_error_sum_mwh"] is None
 
 
 def test_first_kgup_distinguishes_unmapped_and_unavailable_and_keeps_company_history(
@@ -795,6 +797,8 @@ def test_a_plan_remains_visible_without_any_eligible_forecast_or_meter_but_is_te
     client = Client()
     client.force_login(outsider)
     assert client.get(read.path("performance"), {"plan_mode": "historical"}).status_code == 403
+    assert summary["forecast_hourly_error_sum_mwh"] is None
+    assert summary["plan_hourly_error_sum_mwh"] is None
 
 
 @pytest.mark.parametrize("duplicate", [False, True])
@@ -834,6 +838,61 @@ def test_two_large_actuals_keep_plan_mae_finite_when_absolute_totals_overflow(
     assert summary["plan_hourly_mae_mwh"] == summary["forecast_hourly_mae_mwh"] == 1e308
     assert summary["financial_scenario"]["reason"] == "out_of_range"
     assert summary["financial_scenario"]["savings"] is None
+    assert summary["forecast_hourly_error_sum_mwh"] is None
+    assert summary["plan_hourly_error_sum_mwh"] is None
+
+
+@pytest.mark.parametrize(
+    ("plan_mwh", "forecast_mw", "plan_mean", "forecast_mean"),
+    [
+        pytest.param(1, 0, 4999999999999.0, 5000000000000.0, id="forecast"),
+        pytest.param(0, 1, 5000000000000.0, 4999999999999.0, id="plan"),
+    ],
+)
+def test_one_out_of_range_hourly_error_sum_hides_both_totals(
+    series_reads: SeriesReads,
+    plan_mwh: int,
+    forecast_mw: float,
+    plan_mean: float,
+    forecast_mean: float,
+) -> None:
+    read = series_reads
+    plan = company_plan(read, -1, {12: plan_mwh, 13: plan_mwh})
+    read.issue(-1, issued_at=plan.decision_at, power_mw=forecast_mw)
+    read.meter(-1, 0, by_hour={12: 5e12, 13: 5e12})
+
+    summary, _ = _comparison(read)
+    assert summary["matched_hours"] == 2
+    assert summary["forecast_hourly_mae_mwh"] == forecast_mean
+    assert summary["plan_hourly_mae_mwh"] == plan_mean
+    assert summary["forecast_hourly_error_sum_mwh"] is None
+    assert summary["plan_hourly_error_sum_mwh"] is None
+
+
+def test_range_hourly_totals_exclude_a_forecast_published_after_noon(
+    series_reads: SeriesReads,
+) -> None:
+    read = series_reads
+    mapping = official_mapping(read, MeasurementBasis.NET_EXPORT)
+    for offset in (-3, -2, -1):
+        official_day(read, mapping, offset)
+        read.meter(offset, 8)
+        published = datetime.combine(
+            local_day(offset - 1), time(13) if offset == -1 else time(9, 50), MARKET_ZONE
+        )
+        read.issue(offset, issued_at=published, power_mw=3)
+
+    query = {"start_date": local_day(-3).isoformat(), "plan_mode": "automatic"}
+    full = read.read("performance", **query, end_date=local_day(-1).isoformat())
+    assert full["days"][-1]["plan_comparison"]["forecast_slot_at"] is None
+    summary = full["plan_comparison"]
+    assert (summary["compared_hour_days"], summary["matched_hours"]) == (2, 22)
+    assert (summary["forecast_hourly_mae_mwh"], summary["plan_hourly_mae_mwh"]) == (5.0, 7.64)
+    assert summary["forecast_hourly_error_sum_mwh"] == 110.0
+    assert summary["plan_hourly_error_sum_mwh"] == 168.0
+    shorter = read.read("performance", **query, end_date=local_day(-2).isoformat())
+    assert shorter["plan_comparison"]["forecast_hourly_error_sum_mwh"] == 110.0
+    assert shorter["plan_comparison"]["plan_hourly_error_sum_mwh"] == 168.0
 
 
 def test_hourly_forecast_beyond_a_float_does_not_hide_the_company_plan(

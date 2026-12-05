@@ -1641,6 +1641,13 @@ details details {
 .comparison-values .comparison-interval {
     white-space: nowrap;
 }
+.comparison-range-totals,
+.comparison-range-totals th {
+    font-size: inherit;
+}
+.comparison-range-totals td {
+    white-space: nowrap;
+}
 @media (width < 600px) {
     .comparison-values :is(th, td) {
         padding-inline: var(--space-1);

@@ -112,6 +112,8 @@ def test_viewer_sees_plan_energy_and_errors_without_modeled_costs(
         dict.fromkeys(COST_FIELDS)
     ] * 3
     assert viewer["plan_comparison"]["financial_scenario"] is None
+    assert viewer["plan_comparison"]["forecast_hourly_error_sum_mwh"] == 4.0
+    assert viewer["plan_comparison"]["plan_hourly_error_sum_mwh"] == 16.0
     for answer in (viewer, administrator):
         del answer["plan_comparison"]["financial_scenario"]
         for hour in answer["days"][0]["plan_comparison"]["hours"]:

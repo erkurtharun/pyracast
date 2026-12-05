@@ -525,6 +525,9 @@ The signed difference between the shown totals gives the direction of a daily mi
 Daily mean absolute error averages the sizes of those misses. Hourly mean absolute error averages
 the sizes of individual one-hour misses. Each one-hour energy difference in MWh has the same
 numeric value as the hour's mean power difference in MW. Both means are rounded to two decimals.
+The plan summary also adds up each side's absolute one-hour differences over the compared hours
+exactly to 0.01 MWh. Comparison shows both totals on a range with at least two compared days and
+states which is smaller when they differ.
 
 One-hour intervals overlapping daylight are shown when the day has hourly forecasts. Valid native
 meter slots must tile an hour for its actual production to be available. Zero is a value.
