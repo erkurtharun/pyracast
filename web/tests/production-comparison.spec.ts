@@ -313,11 +313,58 @@ for (const language of ["en", "tr"] as const) {
             tr ? "Değer yok." : "No value.",
         );
         await expect(rows.last().getByRole("rowheader")).toHaveText(
-            tr ? "11 Kas 2026" : "11 Nov 2026",
+            tr ? "11 Kas" : "11 Nov",
         );
         await expect(rows.last().locator("td time")).toHaveText(
             tr ? "10 Kas, 09:50" : "10 Nov 2026, 09:50",
         );
+    });
+
+    test(`daily dates show years only when the listed days span years in ${language}`, async ({
+        page,
+    }) => {
+        const november = hourlyComparison();
+        const start = "2025-12-02";
+        const end = "2026-01-01";
+        const newYear = {
+            ...november,
+            start_date: start,
+            end_date: end,
+            requested_days: 31,
+            matched_days: 0,
+            matched_hours: 0,
+            days: Array.from({ length: 31 }, (_, index) => ({
+                ...missingPerformanceDay(
+                    new Date(Date.UTC(2025, 11, index + 2))
+                        .toISOString()
+                        .slice(0, 10),
+                ),
+                measured_energy_mwh: 20,
+            })),
+        };
+        await mockHourlyComparison(page, language, "viewer", (query) =>
+            query.get("start_date") === start ? newYear : november,
+        );
+        const address = `${plantPath}/production/?view=comparison`;
+        const rowHeaders = page
+            .locator(".comparison-values")
+            .getByRole("rowheader");
+        const dates = rowHeaders.locator("time");
+        await page.goto(
+            `${address}&start=${november.start_date}&end=${november.end_date}`,
+        );
+        await expect(
+            rowHeaders.locator('time[datetime="2026-11-10"]'),
+        ).toHaveText(tr ? "10 Kas" : "10 Nov");
+
+        await page.goto(`${address}&start=${start}&end=${end}`);
+        await expect(dates.last()).toHaveText(
+            tr ? "31 Ara 2025" : "31 Dec 2025",
+        );
+        await page
+            .getByRole("button", { name: tr ? "Sonraki sayfa" : "Next page" })
+            .click();
+        await expect(dates).toHaveText([tr ? "1 Oca 2026" : "1 Jan 2026"]);
     });
 }
 
@@ -364,9 +411,9 @@ test("comparison keeps the published forecast beside actual production", async (
             exact: true,
         }),
     ).toHaveCount(0);
-    const row = comparison.getByRole("row", { name: /^11 Nov 2026/ });
+    const row = comparison.getByRole("row", { name: /^11 Nov\b/ });
     await expect(row.locator("th, td")).toHaveText([
-        "11 Nov 2026",
+        "11 Nov",
         "10.00",
         "12.00",
         "+2.00",
@@ -928,7 +975,7 @@ test("available forecast days appear without empty grid rows", async ({
     await expect(
         comparison
             .getByRole("rowheader")
-            .filter({ hasText: /2026.*Provisional/s }),
+            .filter({ hasText: /^\d{1,2} (?:Oct|Nov)\s*Provisional$/ }),
     ).toHaveCount(8);
     await expect(
         comparison.getByText("Includes provisional production values.", {
@@ -1334,10 +1381,10 @@ test("a fully compared range hides days not compared and marks only a provisiona
     ).toHaveCount(0);
     await expect(
         comparison
-            .getByRole("row", { name: /^10 Nov 2026/ })
+            .getByRole("row", { name: /^10 Nov\b/ })
             .getByRole("rowheader")
             .first(),
-    ).toHaveText(/10 Nov 2026.*Provisional/s);
+    ).toHaveText(/^10 Nov\s*Provisional$/);
     await expect(
         comparison.getByRole("img", { name: "Absolute error by day" }),
     ).toBeVisible();

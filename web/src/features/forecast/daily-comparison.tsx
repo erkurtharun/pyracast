@@ -30,7 +30,10 @@ export function DailyComparison({
             day.predicted_energy_mwh != null ||
             (hasPlan && day.plan_comparison?.planned_energy_mwh != null),
     );
-    if (days.length === 0) return null;
+    const firstDay = days[0];
+    if (!firstDay) return null;
+    const firstYear = firstDay.date.slice(0, 4);
+    const includeYear = days.some(({ date }) => date.slice(0, 4) !== firstYear);
     const lastPage = Math.ceil(days.length / PAGE_SIZE) - 1;
     const currentPage = Math.min(page, lastPage);
     const offset = currentPage * PAGE_SIZE;
@@ -105,6 +108,7 @@ export function DailyComparison({
                                     <th scope="row">
                                         <ComparisonDate
                                             date={day.date}
+                                            includeYear={includeYear}
                                             provisional={
                                                 day.provisional_production
                                             }

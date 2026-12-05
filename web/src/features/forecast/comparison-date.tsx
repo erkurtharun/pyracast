@@ -21,18 +21,27 @@ function shortTurkishDate(value: string, timeZone: string, year?: "numeric") {
 
 export function ComparisonDate({
     date,
+    includeYear,
     provisional,
 }: {
     date: string;
+    includeYear: boolean;
     provisional: boolean;
 }) {
     const t = useTranslations("ForecastPerformance");
     const locale = useLocale();
     const format = useFormat();
-    const label =
-        locale === "tr"
-            ? shortTurkishDate(date, "UTC", "numeric")
-            : format.day(date);
+    let label;
+    if (locale === "tr") {
+        label = shortTurkishDate(
+            date,
+            "UTC",
+            includeYear ? "numeric" : undefined,
+        );
+    } else {
+        const fullDate = format.day(date);
+        label = includeYear ? fullDate : fullDate.replace(/ \d+$/, "");
+    }
     return (
         <>
             <time dateTime={date}>{label}</time>
