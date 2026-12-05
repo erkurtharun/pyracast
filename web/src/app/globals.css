@@ -1046,10 +1046,6 @@ fieldset {
 .comparison-score :is(h3, h4) {
     margin: 0;
 }
-.comparison-daily-layout > .comparison-day {
-    align-content: start;
-    min-height: 100svh;
-}
 .comparison-day-nav {
     display: flex;
     flex-wrap: wrap;

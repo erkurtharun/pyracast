@@ -223,7 +223,7 @@ for (const language of ["en", "tr"] as const) {
         await expect(back).toBeHidden();
     });
 
-    test(`a row tap and an arrow bring the heading to the top in ${language}`, async ({
+    test(`a row tap and an arrow bring the day into view in ${language}`, async ({
         page,
     }) => {
         await page.setViewportSize({ width: 390, height: 740 });
@@ -234,11 +234,45 @@ for (const language of ["en", "tr"] as const) {
         await rows.nth(1).tap();
         await expect(page).toHaveURL(/day=2026-11-10/);
         await expect(heading).toBeFocused();
-        await expectNearTop(heading);
+        await expectDayInView(heading);
         await page.getByRole("button", { name: copy.previous }).click();
         await expect(page).toHaveURL(/day=2026-11-09/);
         await expect(heading).toBeFocused();
-        await expectNearTop(heading);
+        await expectDayInView(heading);
+    });
+
+    test(`a row tap shows the whole short pending day in ${language}`, async ({
+        page,
+    }) => {
+        await page.setViewportSize({ width: 390, height: 740 });
+        await mockHourlyComparison(page, language, "viewer", () => {
+            const data = hourlyComparison();
+            return {
+                ...data,
+                matched_days: 2,
+                matched_hours: 3,
+                days: [
+                    ...data.days.slice(0, -1),
+                    pendingProductionDay(data.days.at(-1)!),
+                ],
+            };
+        });
+        await page.goto(`${comparison}&start=2026-11-09&end=${methodDate}`);
+        await page.locator(".comparison-list-table tbody button").first().tap();
+        await expect(page).toHaveURL(new RegExp(`day=${methodDate}`));
+        const day = page.locator(".comparison-day");
+        await expect(
+            day.getByText(copy.waiting, { exact: true }),
+        ).toBeVisible();
+        await expectDayInView(day.locator(".comparison-day-heading h3"));
+        const { height, bottom, viewportHeight } = await day.evaluate(
+            (element) => {
+                const { height, bottom } = element.getBoundingClientRect();
+                return { height, bottom, viewportHeight: window.innerHeight };
+            },
+        );
+        expect(height).toBeLessThan(viewportHeight);
+        expect(bottom).toBeLessThanOrEqual(viewportHeight);
     });
 
     test(`shows one notice when production is pending in ${language}`, async ({
@@ -255,19 +289,7 @@ for (const language of ["en", "tr"] as const) {
                 matched_hours: 0,
                 hourly_mae_mwh: null,
                 daily_mae_mwh: null,
-                days: [
-                    {
-                        ...current,
-                        status: "missing",
-                        matched_hours: 0,
-                        hourly_mae_mwh: null,
-                        provisional_production: "none",
-                        reason: "production_not_in_yet",
-                        measured_energy_mwh: null,
-                        error_mwh: null,
-                        hours: [],
-                    },
-                ],
+                days: [pendingProductionDay(current)],
             };
         });
         await page.goto(comparison);
@@ -470,17 +492,42 @@ for (const language of ["en", "tr"] as const) {
     });
 }
 
-async function expectNearTop(heading: Locator) {
+function pendingProductionDay(
+    day: ReturnType<typeof hourlyComparison>["days"][number],
+): ReturnType<typeof hourlyComparison>["days"][number] {
+    return {
+        ...day,
+        status: "missing",
+        matched_hours: 0,
+        hourly_mae_mwh: null,
+        provisional_production: "none",
+        reason: "production_not_in_yet",
+        measured_energy_mwh: null,
+        error_mwh: null,
+        hours: [],
+    };
+}
+
+async function expectDayInView(heading: Locator) {
     await expect
         .poll(() =>
             heading.evaluate((element) => {
-                return element.getBoundingClientRect().top / window.innerHeight;
+                const { innerHeight, scrollY } = window;
+                const { top } = element.getBoundingClientRect();
+                const bottom = element
+                    .closest(".comparison-day")
+                    ?.getBoundingClientRect().bottom;
+                const atPageEnd =
+                    Math.ceil(scrollY + innerHeight) >=
+                    document.documentElement.scrollHeight;
+                return (
+                    top >= 0 &&
+                    (top <= innerHeight * 0.1 ||
+                        (atPageEnd &&
+                            bottom !== undefined &&
+                            bottom <= innerHeight))
+                );
             }),
         )
-        .toBeLessThanOrEqual(0.1);
-    expect(
-        await heading.evaluate(
-            (element) => element.getBoundingClientRect().top,
-        ),
-    ).toBeGreaterThanOrEqual(0);
+        .toBe(true);
 }
