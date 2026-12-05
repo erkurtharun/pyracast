@@ -184,20 +184,22 @@ def apply(
             raise CapacityConflictError(plant)
         result = [row for row in latest if row.entry != entry]
         before, after = neighbours(latest, entry)
-        shown = (before, after) == neighbours(base, entry)
+        shown = neighbours(base, entry)
         if isinstance(operation, Delete):
             # A delete lets the row before run on and may merge the row after away, so it holds
             # only on the neighbours its confirmation showed.
-            if not shown:
+            if (before, after) != shown:
                 raise CapacityConflictError(plant)
             if in_force(result, today) is None:
                 raise DomainError(ErrorCode.INVALID_REQUEST, DELETE_CURRENT, field="entry")
             if before and after and before.values == after.values:
                 result.remove(after)
         else:
-            # A row moved away joins the rows it stood between; when another writer made them
-            # equal, only a reload can resolve it.
-            if not shown and joins_equal_rows(before, after, operation.row):
+            # A row moved away joins the rows it stood between; when only another writer's change
+            # made that join equal, only a reload can resolve it.
+            if joins_equal_rows(before, after, operation.row) and not joins_equal_rows(
+                *shown, operation.row
+            ):
                 raise CapacityConflictError(plant)
             result.append(operation.row)
     check_rows(result, today, entry)
