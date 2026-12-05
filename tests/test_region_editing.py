@@ -38,7 +38,7 @@ def test_location_request_api_tenant_boundary_validation_and_soft_deletion() -> 
     client.force_login(system.member)
     base = f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}/"
     path = f"{base}location-change-requests/"
-    data = {"latitude": 41, "longitude": 30, "timezone": "UTC", "expected_revision": 1}
+    data = {"latitude": 41, "longitude": 30, "expected_revision": 1}
     assert (
         client.post(
             path, {**data, "status": "approved"}, content_type="application/json"
@@ -97,7 +97,6 @@ def test_location_review_requires_new_binding_and_follows_binding_revisions() ->
         expected_revision=1,
         latitude=41,
         longitude=30,
-        timezone="UTC",
         reason="Correct the reference site",
     )
     with pytest.raises(PermissionDenied):
@@ -141,9 +140,8 @@ def test_location_review_requires_new_binding_and_follows_binding_revisions() ->
         system.region.pk,
         system.tenant.pk,
         expected_revision=2,
-        latitude=42,
+        latitude=41.1,
         longitude=31,
-        timezone="UTC",
     )
     configure_binding(
         system.admin,
@@ -186,7 +184,6 @@ def test_approved_location_requires_validated_replacement_before_collection_resu
         expected_revision=1,
         latitude=41,
         longitude=30,
-        timezone="UTC",
     )
     approve_location_change(system.admin, change.pk, expected_revision=change.base_revision)
     replacement = configure_binding(
@@ -219,7 +216,6 @@ def test_request_operation_validation_permissions_and_rejection_keep_active_regi
             reason="x" * 1001,
             latitude=41,
             longitude=30,
-            timezone="UTC",
         )
     with raises_code("region_revision_changed"):
         request_location_change(
@@ -229,7 +225,6 @@ def test_request_operation_validation_permissions_and_rejection_keep_active_regi
             expected_revision=2,
             latitude=41,
             longitude=30,
-            timezone="UTC",
         )
     with raises_code("location_unchanged"):
         request_location_change(
@@ -239,7 +234,6 @@ def test_request_operation_validation_permissions_and_rejection_keep_active_regi
             expected_revision=1,
             latitude=40,
             longitude=29,
-            timezone="Europe/Istanbul",
         )
     other = Tenant.objects.create(name="Other")
     with pytest.raises(PermissionDenied):
@@ -250,7 +244,6 @@ def test_request_operation_validation_permissions_and_rejection_keep_active_regi
             expected_revision=1,
             latitude=41,
             longitude=30,
-            timezone="UTC",
         )
     Membership.objects.create(user=system.member, tenant=other, role=WorkspaceRole.ADMIN)
     with pytest.raises(Region.DoesNotExist):
@@ -261,7 +254,6 @@ def test_request_operation_validation_permissions_and_rejection_keep_active_regi
             expected_revision=1,
             latitude=41,
             longitude=30,
-            timezone="UTC",
         )
     change = request_location_change(
         system.member,
@@ -270,7 +262,6 @@ def test_request_operation_validation_permissions_and_rejection_keep_active_regi
         expected_revision=1,
         latitude=41,
         longitude=30,
-        timezone="UTC",
     )
     reject_location_change(system.admin, change.pk, expected_revision=change.base_revision)
     system.region.refresh_from_db()
@@ -298,7 +289,6 @@ def test_concurrent_requests_preserve_one_pending_request(same_values: bool) -> 
                 expected_revision=1,
                 latitude=latitude,
                 longitude=30,
-                timezone="UTC",
             ).pk
         except ValidationError:
             return "pending_conflict"
@@ -322,7 +312,6 @@ def test_concurrent_reviews_apply_location_at_most_once() -> None:
         expected_revision=1,
         latitude=41,
         longitude=30,
-        timezone="UTC",
     )
     barrier = Barrier(2)
 
@@ -357,7 +346,6 @@ def test_purge_removes_location_requests_without_deleting_review_actors() -> Non
         expected_revision=1,
         latitude=41,
         longitude=30,
-        timezone="UTC",
     )
     reject_location_change(system.admin, change.pk, expected_revision=change.base_revision)
     trash_region(system.member, system.tenant.pk, system.region.pk)
@@ -468,7 +456,6 @@ def _pending_location_request(system: System) -> RegionLocationChangeRequest:
         expected_revision=system.region.revision,
         latitude=41,
         longitude=30,
-        timezone="UTC",
     )
 
 
@@ -502,9 +489,8 @@ def test_binding_replacement_rebases_pending_location_request() -> None:
             system.region.pk,
             system.tenant.pk,
             expected_revision=system.region.revision,
-            latitude=42,
+            latitude=41.1,
             longitude=31,
-            timezone="UTC",
         )
     assert (
         approve_location_change(

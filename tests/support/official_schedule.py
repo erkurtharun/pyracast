@@ -1,6 +1,5 @@
 from datetime import date, datetime
 
-from pyracast.epias import TIMEZONE
 from pyracast.forecasts.validation import validate_binding
 from pyracast.metering.models import (
     EpiasConnection,
@@ -15,7 +14,7 @@ from pyracast.plants.capacity import Values
 from pyracast.plants.models import Plant
 from pyracast.plants.parameters import PlantParameters
 from pyracast.plants.sites import submit_site
-from tests.support.domain import FakeAdapter, System, seed_binding
+from tests.support.domain import FakeAdapter, System, plant_today, seed_binding
 
 _DEFAULT_UNIT = OfficialScheduleUnitInput(31, 843, "40W000000000843U")
 
@@ -84,11 +83,10 @@ def verified_schedule(
     region = submit_site(
         system.member,
         system.tenant.pk,
-        PlantParameters(name=name),
+        PlantParameters(production_start=plant_today(), mounting_type="fixed", name=name),
         Values(10, 15),
         latitude=latitude,
         longitude=29,
-        timezone=TIMEZONE.key,
     )
     binding = seed_binding(
         system.admin,

@@ -41,6 +41,7 @@ def test_an_upgrade_lists_a_started_purge_and_keeps_every_plant_on_its_configura
         configuration = apps.get_model("plants", "PlantConfiguration")._default_manager.create(
             **{
                 "plant_id": plant.pk,
+                "mounting_type": "fixed",
                 "region_id": system.region.pk,
                 "binding_id": system.binding.pk,
                 "created_by_id": system.member.pk,
@@ -54,6 +55,7 @@ def test_an_upgrade_lists_a_started_purge_and_keeps_every_plant_on_its_configura
         apps.get_model("plants", "PlantSubmission")._default_manager.create(
             **{
                 "plant_id": plant.pk,
+                "mounting_type": "fixed",
                 "submitted_by_id": system.member.pk,
                 "dc_capacity_mw": 1,
                 "export_limit_mw": 1,

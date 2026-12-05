@@ -22,7 +22,7 @@ from pyracast.plants.operations import revise_plant
 from pyracast.plants.parameters import PlantParameters
 from pyracast.regions.models import Region
 from tests.support.concurrency import row_locked_elsewhere, short_lock_timeout
-from tests.support.domain import NOW, System
+from tests.support.domain import NOW, System, declared_start
 from tests.support.series_reads import SeriesReads, local_day
 from tests.support.series_reads import series_reads_fixture as series_reads_fixture
 
@@ -89,7 +89,12 @@ def _revision(system: System, plant: Plant) -> None:
         system.tenant.pk,
         system.region.pk,
         plant.pk,
-        PlantParameters(name="Revised", inverter_capacity_mw=260),
+        PlantParameters(
+            production_start=declared_start(plant),
+            mounting_type="fixed",
+            name="Revised",
+            inverter_capacity_mw=260,
+        ),
     )
 
 

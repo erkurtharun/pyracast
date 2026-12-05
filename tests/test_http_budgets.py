@@ -173,7 +173,6 @@ def test_site_list_reads_do_not_grow_with_the_number_of_sites(workspace: Workspa
                 name=f"Site {added}",
                 latitude=41 + added / 10,
                 longitude=30,
-                timezone="Europe/Istanbul",
             )
 
     url = workspace.url("api/tenants/<int:tenant_id>/sites/", "")

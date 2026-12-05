@@ -19,7 +19,7 @@ from pyracast.plants.models import (
 from pyracast.plants.numerics import MODEL_VERSION
 from pyracast.plants.operations import revise_plant
 from pyracast.plants.parameters import PlantParameters
-from tests.support.domain import NOW
+from tests.support.domain import NOW, declared_start
 from tests.support.invariants import stored_again
 from tests.support.plant_operations import make_plant, publish_snapshot, ready_run, snapshot_for
 
@@ -153,7 +153,7 @@ def test_historical_issuance_survives_revision_at_both_resolutions(
         system.tenant.pk,
         system.region.pk,
         plant.pk,
-        PlantParameters(name="New"),
+        PlantParameters(production_start=declared_start(plant), mounting_type="fixed", name="New"),
     )
     stored.refresh_from_db()
     assert stored.configuration_id == configuration_id
@@ -237,7 +237,11 @@ def test_an_extreme_configuration_cannot_compute_a_new_reference_figure(
         system.tenant.pk,
         system.region.pk,
         plant.pk,
-        PlantParameters(name="Large finite capacity"),
+        PlantParameters(
+            production_start=declared_start(plant),
+            mounting_type="fixed",
+            name="Large finite capacity",
+        ),
     )
     configuration = revised.current_configuration
     assert configuration is not None

@@ -24,6 +24,7 @@ from pyracast.plants.models import (
 from pyracast.solar import daylight_window
 from pyracast.trash import trash_region
 from tests.support.concurrency import committed_elsewhere
+from tests.support.domain import plant_today
 from tests.support.method_issues import (
     capacity_of,
     enrol_capacity,
@@ -201,6 +202,7 @@ def test_a_stored_issue_uses_first_daylight_at_the_site_in_force_at_delivery(
     PlantConfiguration.objects.filter(pk=historical.pk).update(**earlier_site)
     historical.refresh_from_db()
     plant.current_configuration = PlantConfiguration.objects.create(
+        production_start=plant_today(),
         plant=plant,
         region=system.region,
         binding=binding,

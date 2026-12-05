@@ -8,7 +8,7 @@ from pyracast.plants.approval import ReviewSnapshot, declaration_fingerprint
 from pyracast.plants.capacity import Values, declare_capacity
 from pyracast.plants.models import Plant, PlantSubmission
 from pyracast.regions.models import Region
-from tests.support.domain import System, make_system
+from tests.support.domain import System, make_system, plant_today
 
 
 def review_snapshot(region_id: int) -> ReviewSnapshot:
@@ -152,6 +152,13 @@ def setup_input(system: System, **changes: object) -> dict[str, object]:
 
 def submitted_plant(system: System) -> Plant:
     plant = Plant.objects.create(region=system.region, name="Customer solar park")
-    PlantSubmission.objects.create(plant=plant, submitted_by=system.member, inverter_capacity_mw=4)
-    declare_capacity(system.member, plant, system.region, Values(3.8, 4.2), platform=False)
+    start = plant_today()
+    PlantSubmission.objects.create(
+        production_start=start,
+        mounting_type="fixed",
+        plant=plant,
+        submitted_by=system.member,
+        inverter_capacity_mw=4,
+    )
+    declare_capacity(system.member, plant, system.region, Values(3.8, 4.2), start, platform=False)
     return plant

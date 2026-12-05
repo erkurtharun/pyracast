@@ -207,13 +207,15 @@ def test_thirty_location_checks_are_allowed_per_hour(workspace: tuple[System, Cl
     assert response.json()["code"] == "throttled"
 
 
-def approved_plant() -> tuple[Client, Plant, str]:
+def approved_plant(production_start: date = FIRST_ROW) -> tuple[Client, Plant, str]:
     system = make_system(approved=True)
     plant = create_plant(
         system.member,
         system.tenant.pk,
         system.region.pk,
-        PlantParameters(name="Approved plant", mounting_type="tracking"),
+        PlantParameters(
+            name="Approved plant", production_start=production_start, mounting_type="tracking"
+        ),
         Values(80, 100, FIRST_ROW),
     )
     client = Client()
@@ -272,7 +274,7 @@ def test_a_capacity_row_cannot_start_before_production() -> None:
 
 
 def test_a_production_start_save_accounts_for_a_concurrent_capacity_add() -> None:
-    writer, plant, path = approved_plant()
+    writer, plant, path = approved_plant(date(2025, 8, 12))
     other = Client()
     other.force_login(plant.region.tenant.membership_set.get(role=WorkspaceRole.ADMIN).user)
 

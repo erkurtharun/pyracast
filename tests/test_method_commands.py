@@ -1,7 +1,7 @@
 import json
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict
-from datetime import UTC, date, datetime, time, timedelta
+from datetime import UTC, datetime, time, timedelta
 from io import StringIO
 from threading import Event
 from typing import Any, cast
@@ -14,6 +14,7 @@ from django.core.management.base import CommandError
 from django.db import OperationalError, connections, transaction
 from django.utils import timezone
 
+from pyracast.errors import DomainError, ErrorCode
 from tests.support.method_issues import (
     HISTORY_FROM,
     enroll,
@@ -28,29 +29,6 @@ from tests.support.method_issues import (
 )
 
 pytestmark = pytest.mark.django_db(transaction=True)
-
-CAPACITY = ("2025-11-01:92:70", "2026-11-30:100:76")
-
-
-def test_setting_method_facts_refuses_capacity_periods(monkeypatch: pytest.MonkeyPatch) -> None:
-    system, plant = neutral_plant(monkeypatch)
-    with pytest.raises(CommandError, match="unrecognized arguments: --facts"):
-        call_command(
-            "set_method_facts",
-            "--username",
-            system.admin.username,
-            "--plant-id",
-            str(plant.pk),
-            "--altitude-m",
-            "1000",
-            "--history-from",
-            HISTORY_FROM.isoformat(),
-            "--reason",
-            "Set the history date",
-            "--facts",
-            CAPACITY[0],
-            stdout=StringIO(),
-        )
 
 
 def test_configuring_existing_technical_details_refuses_capacity_options(
@@ -71,72 +49,14 @@ def test_configuring_existing_technical_details_refuses_capacity_options(
             str(plant.pk),
             "--name",
             "Plant",
+            "--mounting-type",
+            "tracking",
+            "--production-start",
+            HISTORY_FROM.isoformat(),
             "--dc-capacity-mw",
             "5",
             stdout=StringIO(),
         )
-
-
-def test_enrolment_rejects_a_future_history_date(monkeypatch: pytest.MonkeyPatch) -> None:
-    from pyracast.plants.models import PlantMethodFacts
-
-    system, plant = neutral_plant(monkeypatch)
-    monkeypatch.setattr(timezone, "now", lambda: SLOT)
-    with pytest.raises(CommandError, match=r"History cannot start in the future\.") as error:
-        call_command(
-            "set_method_facts",
-            "--username",
-            system.admin.username,
-            "--plant-id",
-            str(plant.pk),
-            "--altitude-m",
-            "1000",
-            "--history-from",
-            date(2026, 11, 29).isoformat(),
-            "--reason",
-            "Dated capacities",
-        )
-    assert error.value.returncode == 2
-    assert not PlantMethodFacts.objects.filter(plant=plant).exists()
-
-
-def test_only_platform_administrators_can_enrol_a_plant(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    from pyracast.plants.models import PlantMethodFacts
-
-    system, plant = neutral_plant(monkeypatch)
-    local_day = date(2026, 11, 29)
-    monkeypatch.setattr(timezone, "now", lambda: SLOT.replace(hour=22))
-    output = StringIO()
-    args = (
-        "--plant-id",
-        str(plant.pk),
-        "--altitude-m",
-        "1000",
-        "--history-from",
-        local_day.isoformat(),
-        "--reason",
-        "Dated capacities",
-    )
-    with pytest.raises(CommandError) as error:
-        call_command("set_method_facts", "--username", system.member.username, *args, stdout=output)
-    assert error.value.returncode == 2
-    assert not PlantMethodFacts.objects.filter(plant=plant).exists()
-
-    call_command("set_method_facts", "--username", system.admin.username, *args, stdout=output)
-    stored = PlantMethodFacts.objects.get(plant=plant)
-    assert stored.altitude_m == 1000
-    assert stored.history_from == local_day
-    assert stored.revision == 1
-    assert stored.actor_id == system.admin.pk
-    assert str(stored.pk) in output.getvalue()
-    call_command("set_method_facts", "--username", system.admin.username, *args, stdout=output)
-    assert list(
-        PlantMethodFacts.objects.filter(plant=plant)
-        .order_by("revision")
-        .values_list("revision", flat=True)
-    ) == [1, 2]
 
 
 def test_status_replays_the_same_inputs_after_another_run_is_stored(
@@ -480,11 +400,27 @@ def test_enrolment_refuses_invalid_facts_and_a_plant_trashed_after_lookup(
         (float("nan"), "Dated capacity", "altitude"),
         (1000.0, " ", "reason"),
     ):
-        with pytest.raises(CommandError, match=message):
-            store_facts(system.admin, plant, altitude, HISTORY_FROM, reason)
+        with pytest.raises(DomainError, match=message):
+            store_facts(
+                system.admin,
+                plant,
+                altitude,
+                HISTORY_FROM,
+                reason,
+                expected_revision=0,
+                region_revision=system.region.revision,
+            )
     trash_region(system.member, system.tenant.pk, system.region.pk)
-    with pytest.raises(CommandError, match="no longer active"):
-        store_facts(system.admin, plant, 1000, HISTORY_FROM, "Dated capacity")
+    with pytest.raises(DomainError, match="no longer active"):
+        store_facts(
+            system.admin,
+            plant,
+            1000,
+            HISTORY_FROM,
+            "Dated capacity",
+            expected_revision=0,
+            region_revision=system.region.revision,
+        )
 
 
 def test_enrolment_refuses_a_busy_plant_and_surfaces_other_database_failures(
@@ -509,9 +445,17 @@ def test_enrolment_refuses_a_busy_plant_and_surfaces_other_database_failures(
         holder = workers.submit(hold_workspace)
         try:
             assert locked.wait(timeout=5)
-            with pytest.raises(CommandError, match="busy") as error:
-                store_facts(system.admin, plant, 1000, HISTORY_FROM, "Dated capacity")
-            assert error.value.returncode == 2
+            with pytest.raises(DomainError) as error:
+                store_facts(
+                    system.admin,
+                    plant,
+                    1000,
+                    HISTORY_FROM,
+                    "Dated capacity",
+                    expected_revision=0,
+                    region_revision=system.region.revision,
+                )
+            assert error.value.code == ErrorCode.BUSY
         finally:
             release.set()
         holder.result(timeout=5)
@@ -521,7 +465,15 @@ def test_enrolment_refuses_a_busy_plant_and_surfaces_other_database_failures(
 
     monkeypatch.setattr(Tenant.objects, "select_for_update", connection_lost)
     with pytest.raises(OperationalError, match="Connection failed"):
-        store_facts(system.admin, plant, 1000, HISTORY_FROM, "Dated capacity")
+        store_facts(
+            system.admin,
+            plant,
+            1000,
+            HISTORY_FROM,
+            "Dated capacity",
+            expected_revision=0,
+            region_revision=system.region.revision,
+        )
 
 
 def test_the_registry_is_the_method_package_and_forecast_delegates_to_it(

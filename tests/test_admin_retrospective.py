@@ -386,6 +386,8 @@ def test_a_refused_selection_saves_no_request(
     else:
         selection = body(DAY, DAY, facts=facts)
         facts = PlantMethodFacts.objects.create(
+            latitude=plant.region.latitude,
+            longitude=plant.region.longitude,
             plant=plant,
             revision=2,
             altitude_m=facts.altitude_m,

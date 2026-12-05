@@ -1,15 +1,14 @@
 import itertools
 import time
 from concurrent.futures import ThreadPoolExecutor
-from math import copysign
+from datetime import date
 from queue import Queue
 
 import pytest
 from allauth.account.models import EmailAddress
 from django.core.exceptions import ValidationError
 from django.db import connection, connections, transaction
-from django.db.models import Field, FloatField, Value
-from django.db.models.functions import Cast
+from django.db.models import Field
 from django.utils import timezone
 
 from pyracast.accounts.models import OutboundMail
@@ -51,9 +50,9 @@ KEEP_BINDING = {S.APPROVED, S.SUSPENDED}
 CHANGED_VALUES: dict[str, object] = {
     "inverter_capacity_mw": 3.9,
     "measurement_basis": "ac_generation",
-    "mounting_type": "fixed",
-    "surface_tilt_degrees": 20.0,
-    "surface_azimuth_degrees": 180.0,
+    "mounting_type": "tracking",
+    "production_start": date(2025, 10, 23),
+    "eic": "48W0000000001234",
 }
 
 
@@ -104,8 +103,6 @@ def test_a_change_of_any_declared_field_changes_the_declaration(field: str) -> N
     plant = submitted_plant(system)
     before = declaration_fingerprint(system.region.pk)
     changes = {field: CHANGED_VALUES[field]}
-    if field.startswith("surface_"):
-        changes["mounting_type"] = "fixed"
 
     PlantSubmission.objects.filter(plant=plant).update(**changes)
 
@@ -136,27 +133,6 @@ def test_a_change_of_either_dated_capacity_changes_the_declaration(
     )
 
     assert declaration_fingerprint(system.region.pk) != before
-
-
-def test_a_stored_negative_zero_angle_approves_as_the_zero_the_page_showed() -> None:
-    system = make_system()
-    plant = submitted_plant(system)
-    zero = {"surface_tilt_degrees": 0.0, "surface_azimuth_degrees": 0.0}
-    submission = PlantSubmission.objects.filter(plant=plant)
-    submission.update(mounting_type="fixed", **zero)
-    validate_binding(system.admin, system.binding.pk, FakeAdapter(), NOW)
-    seen = review_snapshot(system.region.pk)
-
-    # A -0.0 parameter reaches PostgreSQL as a numeric literal and is stored as 0; only a typed
-    # value such as this cast stores a negative zero.
-    submission.update(**{field: Cast(Value("-0"), FloatField()) for field in zero})
-
-    assert all(copysign(1, value) == -1 for value in submission.values_list(*zero).get())
-    assert declaration_fingerprint(system.region.pk) == seen.declaration
-    assert approve_region(system.admin, system.region.pk, system.binding.pk, NOW, seen=seen).changed
-    configuration = PlantConfiguration.objects.get(plant=plant)
-    angles = (configuration.surface_tilt_degrees, configuration.surface_azimuth_degrees)
-    assert all(value is not None and copysign(1, value) == 1 for value in angles)
 
 
 def test_a_decision_to_the_current_status_writes_no_second_audit_row() -> None:

@@ -16,7 +16,7 @@ from pyracast.plants.models import CalibrationRun
 from pyracast.plants.operations import create_plant, request_calibration
 from pyracast.plants.parameters import PlantParameters
 from pyracast.plants.runtime import dispatch_calibrations
-from tests.support.domain import NOW, make_system
+from tests.support.domain import NOW, make_system, plant_today
 
 
 def calibration_request() -> CalibrationRun:
@@ -25,7 +25,7 @@ def calibration_request() -> CalibrationRun:
         system.member,
         system.tenant.pk,
         system.region.pk,
-        PlantParameters(name="Plant"),
+        PlantParameters(production_start=plant_today(), mounting_type="fixed", name="Plant"),
         Values(100, 130),
     )
     assert plant.current_configuration_id is not None

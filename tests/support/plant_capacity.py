@@ -66,6 +66,8 @@ def record_facts(
         recorded_at=recorded_at,
     )
     return PlantMethodFacts.objects.create(
+        latitude=plant.region.latitude,
+        longitude=plant.region.longitude,
         plant=plant,
         revision=revision,
         recorded_at=recorded_at,

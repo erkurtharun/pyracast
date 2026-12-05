@@ -28,6 +28,7 @@ def _plant_facts(apps: Apps) -> tuple[int, int, int]:
     configuration = configurations.create(
         **{
             "plant_id": plant.pk,
+            "mounting_type": "tracking",
             "binding_id": system.binding.pk,
             "region_id": system.region.pk,
             "created_by_id": system.member.pk,

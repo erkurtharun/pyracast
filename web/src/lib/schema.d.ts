@@ -756,6 +756,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/tenants/{tenant_id}/sites/location-check/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["tenants_sites_location_check_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/tenants/{tenant_id}/trash/regions/": {
         parameters: {
             query?: never;
@@ -1112,15 +1128,12 @@ export interface components {
             /** Mounting */
             readonly mounting_type: components["schemas"]["MountingTypeEnum"];
             /**
-             * Panel tilt (°)
-             * Format: double
+             * Production start date
+             * Format: date
              */
-            readonly surface_tilt_degrees: number | null;
-            /**
-             * Panel azimuth (°)
-             * Format: double
-             */
-            readonly surface_azimuth_degrees: number | null;
+            readonly production_start: string;
+            /** EIC code */
+            readonly eic: string;
             /** Format: date-time */
             readonly created_at: string;
         };
@@ -1828,12 +1841,11 @@ export interface components {
             language: components["schemas"]["LanguageEnum"];
         };
         LocationChangeInput: {
-            expected_revision: number;
             /** Format: double */
             latitude: number;
             /** Format: double */
             longitude: number;
-            timezone: string;
+            expected_revision: number;
             /** @default  */
             reason: string;
         };
@@ -1862,6 +1874,12 @@ export interface components {
          */
         LocationChangeStatusEnum:
             "pending" | "approved" | "rejected" | "withdrawn";
+        LocationInput: {
+            /** Format: double */
+            latitude: number;
+            /** Format: double */
+            longitude: number;
+        };
         /** @description A refusal that can name the plant already at the requested location. */
         LocationRefusal: components["schemas"]["Error"] & {
             /** @description With location_already_exists: the workspace's plant that holds the location. */
@@ -1898,12 +1916,11 @@ export interface components {
                 | null;
         };
         /**
-         * @description * `unknown` - Unknown
-         *     * `fixed` - Fixed
-         *     * `tracking` - Tracking
+         * @description * `fixed` - Fixed
+         *     * `tracking` - Single-axis tracking
          * @enum {string}
          */
-        MountingTypeEnum: "unknown" | "fixed" | "tracking";
+        MountingTypeEnum: "fixed" | "tracking";
         /**
          * @description * `missed_schedule` - Missed schedule
          *     * `delivery_deadline_exceeded` - Delivery deadline exceeded
@@ -2570,12 +2587,10 @@ export interface components {
             inverter_capacity_mw?: number | null;
             /** @default net_export */
             measurement_basis: components["schemas"]["MeasurementBasisEnum"];
-            /** @default unknown */
             mounting_type: components["schemas"]["MountingTypeEnum"];
-            /** Format: double */
-            surface_tilt_degrees?: number | null;
-            /** Format: double */
-            surface_azimuth_degrees?: number | null;
+            /** Format: date */
+            production_start: string;
+            eic?: string;
             /** Format: double */
             dc_capacity_mw: number;
             /** Format: double */
@@ -2602,10 +2617,9 @@ export interface components {
             inverter_capacity_mw: number | null;
             measurement_basis: components["schemas"]["MeasurementBasisEnum"];
             mounting_type: components["schemas"]["MountingTypeEnum"];
-            /** Format: double */
-            surface_tilt_degrees: number | null;
-            /** Format: double */
-            surface_azimuth_degrees: number | null;
+            /** Format: date */
+            production_start: string;
+            eic: string;
         };
         PlantResultConfigurationOutput: {
             id: number;
@@ -2624,12 +2638,10 @@ export interface components {
             inverter_capacity_mw?: number | null;
             /** @default net_export */
             measurement_basis: components["schemas"]["MeasurementBasisEnum"];
-            /** @default unknown */
             mounting_type: components["schemas"]["MountingTypeEnum"];
-            /** Format: double */
-            surface_tilt_degrees?: number | null;
-            /** Format: double */
-            surface_azimuth_degrees?: number | null;
+            /** Format: date */
+            production_start: string;
+            eic?: string;
             /** @description The parameters_revision the change was made from. */
             expected_revision: number;
         };
@@ -3182,22 +3194,19 @@ export interface components {
          */
         SiteAttentionEnum: "setup_incomplete" | "review_rejected" | "suspended";
         SiteInput: {
-            name: string;
             /** Format: double */
             latitude: number;
             /** Format: double */
             longitude: number;
-            timezone: string;
+            name: string;
             /** Format: double */
             inverter_capacity_mw?: number | null;
             /** @default net_export */
             measurement_basis: components["schemas"]["MeasurementBasisEnum"];
-            /** @default unknown */
             mounting_type: components["schemas"]["MountingTypeEnum"];
-            /** Format: double */
-            surface_tilt_degrees?: number | null;
-            /** Format: double */
-            surface_azimuth_degrees?: number | null;
+            /** Format: date */
+            production_start: string;
+            eic?: string;
             /** Format: double */
             dc_capacity_mw: number;
             /** Format: double */
@@ -7233,6 +7242,84 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["SiteOutput"];
                 };
+            };
+            /** @description The request input was refused. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LocationRefusal"];
+                };
+            };
+            /** @description Sign-in is required. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Access was refused. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Send the request as JSON. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Too many requests; Retry-After gives the seconds to wait. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description API failure. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    tenants_sites_location_check_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                tenant_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LocationInput"];
+            };
+        };
+        responses: {
+            /** @description No response body */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description The request input was refused. */
             400: {

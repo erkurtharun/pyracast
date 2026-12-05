@@ -7,6 +7,7 @@ from django.core.exceptions import ObjectDoesNotExist, PermissionDenied, Validat
 from django.core.management.base import BaseCommand, CommandError, CommandParser
 
 from pyracast.plants.capacity import CAPACITY_FIELDS, Values
+from pyracast.plants.models import MountingType
 from pyracast.plants.operations import create_plant, revise_plant_outcome
 from pyracast.plants.parameters import PlantParameters
 from pyracast.regions.models import Region
@@ -28,17 +29,9 @@ class Command(BaseCommand):
         parser.add_argument("--capacities-from", type=date.fromisoformat)
         parser.add_argument("--inverter-capacity-mw", type=float)
         parser.add_argument("--export-limit-mw", type=float)
-        parser.add_argument(
-            "--mounting-type", choices=("unknown", "fixed", "tracking"), default="unknown"
-        )
-        parser.add_argument(
-            "--surface-tilt-degrees", type=float, help="Fixed surface tilt in degrees, 0 to 90."
-        )
-        parser.add_argument(
-            "--surface-azimuth-degrees",
-            type=float,
-            help="Fixed surface azimuth in degrees clockwise from north, 0 to below 360.",
-        )
+        parser.add_argument("--mounting-type", choices=MountingType.values, required=True)
+        parser.add_argument("--production-start", type=date.fromisoformat, required=True)
+        parser.add_argument("--eic", default="")
         parser.add_argument(
             "--measurement-basis", choices=("net_export", "ac_generation"), default="net_export"
         )

@@ -22,7 +22,7 @@ from pyracast.plants.models import Plant
 from pyracast.plants.operations import create_plant
 from pyracast.plants.parameters import PlantParameters
 from pyracast.plants.preparation import incidents_changed
-from tests.support.domain import System, make_system
+from tests.support.domain import System, make_system, plant_today
 from tests.support.trash_operations import sibling_plant
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -33,7 +33,7 @@ def outage_plant(system: System) -> Plant:
         system.member,
         system.tenant.pk,
         system.region.pk,
-        PlantParameters(name="PV"),
+        PlantParameters(production_start=plant_today(), mounting_type="fixed", name="PV"),
         Values(10, 10),
     )
 

@@ -1,5 +1,4 @@
 import json
-import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
@@ -15,6 +14,7 @@ from django.utils import timezone
 
 from pyracast.accounts.authorization import require_platform_admin
 from pyracast.accounts.models import Tenant
+from pyracast.eic import is_eic
 from pyracast.epias import (
     SCHEDULE_ORG_BATCH,
     TIMEZONE,
@@ -96,7 +96,7 @@ def _validate_units(units: Sequence[OfficialScheduleUnitInput]) -> None:
             or isinstance(unit.organization_id, bool)
             or not 1 <= unit.uevcb_id < 2**63
             or isinstance(unit.uevcb_id, bool)
-            or not re.fullmatch(r"[A-Z0-9-]{16}", unit.uevcb_eic)
+            or not is_eic(unit.uevcb_eic)
             for unit in units
         )
     ):
@@ -251,9 +251,7 @@ def _pms_identity(
     if not units:
         raise EpiasError("epias_schedule_discovery_unmatched", retryable=False)
     identities = {
-        (unit.id, unit.eic)
-        for unit in units
-        if unit.eic is not None and re.fullmatch(r"[A-Z0-9-]{16}", unit.eic)
+        (unit.id, unit.eic) for unit in units if unit.eic is not None and is_eic(unit.eic)
     }
     if (
         len(units) > MAX_SCHEDULE_UNITS
@@ -314,7 +312,7 @@ def discover_official_schedule_mapping(
     )
     if source is None:
         return None
-    if not re.fullmatch(r"[A-Z0-9-]{16}", source.eic):
+    if not is_eic(source.eic):
         raise EpiasError("epias_schedule_discovery_unmatched", retryable=False)
     plant = source.connection.plant
     current = preferred_schedule_mappings(_mappings().filter(plant=plant), day).first()

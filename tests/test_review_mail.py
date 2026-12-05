@@ -31,7 +31,7 @@ from pyracast.regions.models import AuditAction, AuditEvent, Region
 from pyracast.regions.operations import submit_region
 from tests.support.account_mail import TIME_FORMATS, TURKIYE
 from tests.support.api import verified_admin
-from tests.support.domain import FakeAdapter, System, make_system
+from tests.support.domain import FakeAdapter, System, make_system, plant_today
 from tests.support.notifications import ABSENT_HEADERS, links
 from tests.support.outbox import deliver_mail
 
@@ -74,7 +74,12 @@ def plant_system(*, language: str | None = None, approved: bool = False) -> Syst
     system = make_system()
     addressed(system.member, ADMIN_ADDRESS, language)
     plant = Plant.objects.create(region=system.region, name="Kayseri solar park")
-    PlantSubmission.objects.create(plant=plant, submitted_by=system.member)
+    PlantSubmission.objects.create(
+        production_start=plant_today(),
+        mounting_type="fixed",
+        plant=plant,
+        submitted_by=system.member,
+    )
     validate_binding(system.admin, system.binding.pk, FakeAdapter(), timezone.now())
     if approved:
         approve(system)
@@ -97,7 +102,11 @@ def another_workspace(name: str, address: str, language: str | None = None) -> R
     administrator = addressed(User.objects.create_user(username=address), address, language)
     Membership.objects.create(tenant=tenant, user=administrator, role=WorkspaceRole.ADMIN)
     return submit_region(
-        administrator, tenant.pk, name=name, latitude=41, longitude=30, timezone="UTC"
+        administrator,
+        tenant.pk,
+        name=name,
+        latitude=41,
+        longitude=30,
     )
 
 
@@ -414,7 +423,13 @@ def test_each_plant_reaches_only_its_own_workspace() -> None:
     other_tenant = Tenant.objects.create(name="Other")
     other_admin = addressed(User.objects.create_user(username="other"), "other@example.com")
     Membership.objects.create(tenant=other_tenant, user=other_admin, role=WorkspaceRole.ADMIN)
-    submit_region(other_admin, other_tenant.pk, name="O", latitude=41, longitude=30, timezone="UTC")
+    submit_region(
+        other_admin,
+        other_tenant.pk,
+        name="O",
+        latitude=41,
+        longitude=30,
+    )
 
     decide(first, ReviewDecision.REJECT)
 

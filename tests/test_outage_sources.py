@@ -108,15 +108,13 @@ def test_satellite_request_respects_local_day_grid_geometry_and_archive_scope() 
         longitude=51.4,
         timezone="Asia/Tehran",
         mounting_type="fixed",
-        surface_tilt_degrees=30,
-        surface_azimuth_degrees=225,
     )
     day = date(2026, 5, 1)
     request = satellite_request(plant, *local_day_bounds(day, plant.timezone))
     assert request is not None
     assert request.start == datetime(2026, 4, 30, 21, tzinfo=UTC)
     assert request.end == datetime(2026, 5, 1, 20, tzinfo=UTC)
-    assert (request.tilt, request.azimuth) == ("30", "45")
+    assert (request.tilt, request.azimuth) == ("0", "0")
 
     plant.mounting_type = "tracking"
     request = satellite_request(plant, *local_day_bounds(day, plant.timezone))

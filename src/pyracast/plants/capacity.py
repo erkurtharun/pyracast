@@ -24,10 +24,12 @@ from pyracast.plants.models import (
     PlantEventAction,
     PlantMethodFacts,
 )
+from pyracast.plants.parameters import declaration
 from pyracast.regions.models import Region
 
 POSITIVE_CAPACITY = _("Enter a value above 0.")
 EARLIER_DAY = _("Choose today or an earlier day.")
+BEFORE_PRODUCTION = _("Choose the production start date or a later day.")
 DUPLICATE_DAY = _("There is already a change on this day.")
 EQUAL_BEFORE = _("The values are the same as the period before. Change a value.")
 EQUAL_AFTER = _("The values are the same as the period after. Change a value.")
@@ -110,10 +112,19 @@ def first_difference(before: Sequence[Row], after: Sequence[Row]) -> date | None
     return None
 
 
-def check_rows(rows: Sequence[Row], today: date, changed_entry: int | None = None) -> None:
+def check_rows(
+    rows: Sequence[Row],
+    today: date,
+    production_start: date,
+    changed_entry: int | None = None,
+    *,
+    day_field: str = "first_day",
+) -> None:
     ordered = sorted(rows, key=lambda row: row.first_day)
     if not ordered or ordered[0].first_day > today:
-        raise DomainError(ErrorCode.INVALID_REQUEST, EARLIER_DAY, field="first_day")
+        raise DomainError(ErrorCode.INVALID_REQUEST, EARLIER_DAY, field=day_field)
+    if ordered[0].first_day < production_start:
+        raise DomainError(ErrorCode.INVALID_REQUEST, BEFORE_PRODUCTION, field=day_field)
     for row in ordered:
         for field in ("export_limit_mw", "dc_capacity_mw"):
             value = getattr(row, field)
@@ -139,6 +150,7 @@ def apply(
     latest: Sequence[Row],
     *,
     today: date,
+    production_start: date,
     plant: Plant,
 ) -> list[Row] | None:
     if isinstance(operation, Add):
@@ -171,7 +183,7 @@ def apply(
                 del result[index]
         else:
             result.append(operation.row)
-    check_rows(result, today, entry)
+    check_rows(result, today, production_start, entry)
     return sorted(result, key=lambda row: row.first_day)
 
 
@@ -237,6 +249,16 @@ def capacity_rows(capacity: PlantCapacity) -> tuple[Row, ...]:
     )
 
 
+def first_capacity_day(plant_id: int) -> date | None:
+    latest = PlantCapacity.objects.filter(plant_id=plant_id).order_by("-revision").values("pk")[:1]
+    return (
+        PlantCapacityRow.objects.filter(capacity_id=Subquery(latest))
+        .order_by("first_day")
+        .values_list("first_day", flat=True)
+        .first()
+    )
+
+
 def local_day(at: datetime, zone: str) -> date:
     return at.astimezone(ZoneInfo(zone)).date()
 
@@ -281,14 +303,20 @@ def record_capacity(
 
 
 def declare_capacity(
-    actor: User, plant: Plant, region: Region, values: Values, *, platform: bool
+    actor: User,
+    plant: Plant,
+    region: Region,
+    values: Values,
+    production_start: date,
+    *,
+    platform: bool,
 ) -> None:
     now = timezone.now()
     today = local_day(now, region.timezone)
-    rows = [Row(1, values.first_day or today, values.export_limit_mw, values.dc_capacity_mw)]
-    if rows[0].first_day > today:
-        raise DomainError(ErrorCode.INVALID_REQUEST, EARLIER_DAY, field="capacities_from")
-    check_rows(rows, today)
+    rows = [
+        Row(1, values.first_day or production_start, values.export_limit_mw, values.dc_capacity_mw)
+    ]
+    check_rows(rows, today, production_start, day_field="capacities_from")
     record_capacity(
         plant,
         rows,
@@ -309,8 +337,6 @@ def save_capacity(
     *,
     platform: bool = False,
 ) -> Plant:
-    from pyracast.plants.calibration_runs import SupersedeReason, supersede_open_runs
-    from pyracast.plants.events import record_plant_event
     from pyracast.plants.operations import EDIT_BLOCK_MESSAGES, _locked_plant, plant_edit_block
 
     with transaction.atomic():
@@ -320,6 +346,9 @@ def save_capacity(
         plant.region = region
         if block := plant_edit_block(region):
             raise DomainError(ErrorCode.PLANT_EDIT_BLOCKED, EDIT_BLOCK_MESSAGES[block])
+        record = declaration(plant)
+        if record is None:
+            raise DomainError(ErrorCode.CONFIGURATION_UNAVAILABLE)
         latest = PlantCapacity.objects.filter(plant=plant).latest("revision")
         before = capacity_rows(latest)
         if platform and (
@@ -342,30 +371,65 @@ def save_capacity(
             operation = Add(replace(operation.row, entry=highest + 1))
         now = timezone.now()
         today = local_day(now, region.timezone)
-        after = apply(operation, base, before, today=today, plant=plant)
+        after = apply(
+            operation,
+            base,
+            before,
+            today=today,
+            production_start=record.production_start,
+            plant=plant,
+        )
         if after is not None:
-            stored = record_capacity(
+            record_capacity_change(
+                actor,
                 plant,
+                latest.revision + 1,
+                operation,
+                before,
                 after,
-                actor=actor,
-                revision=latest.revision + 1,
-                recorded_at=now,
-                origin=CapacityOrigin.PLATFORM if platform else CapacityOrigin.WORKSPACE,
+                now,
+                platform=platform,
             )
-            record_plant_event(
-                PlantEventAction.CAPACITY_CHANGED,
-                plant_id=plant.pk,
-                actor=actor,
-                details={
-                    "revision": stored.revision,
-                    "operation": type(operation).__name__.lower(),
-                    "before": [details(row) for row in before],
-                    "after": [details(row) for row in after],
-                },
-            )
-            supersede_open_runs([plant.pk], SupersedeReason.CAPACITY_CHANGED, now)
-            if (changed := first_difference(before, after)) is not None and changed <= today:
-                from pyracast.method_forecasts.outage_runtime import recheck_capacity_history
-
-                recheck_capacity_history(plant, changed, now)
         return plant
+
+
+def record_capacity_change(
+    actor: User,
+    plant: Plant,
+    revision: int,
+    operation: Operation,
+    before: Sequence[Row],
+    after: Sequence[Row],
+    now: datetime,
+    *,
+    platform: bool,
+) -> None:
+    from pyracast.plants.calibration_runs import SupersedeReason, supersede_open_runs
+    from pyracast.plants.events import record_plant_event
+
+    stored = record_capacity(
+        plant,
+        after,
+        actor=actor,
+        revision=revision,
+        recorded_at=now,
+        origin=CapacityOrigin.PLATFORM if platform else CapacityOrigin.WORKSPACE,
+    )
+    record_plant_event(
+        PlantEventAction.CAPACITY_CHANGED,
+        plant_id=plant.pk,
+        actor=actor,
+        details={
+            "revision": stored.revision,
+            "operation": type(operation).__name__.lower(),
+            "before": [details(row) for row in before],
+            "after": [details(row) for row in after],
+        },
+    )
+    supersede_open_runs([plant.pk], SupersedeReason.CAPACITY_CHANGED, now)
+    if (changed := first_difference(before, after)) is not None and changed <= local_day(
+        now, plant.region.timezone
+    ):
+        from pyracast.method_forecasts.outage_runtime import recheck_capacity_history
+
+        recheck_capacity_history(plant, changed, now)

@@ -48,7 +48,7 @@ from tests.support.concurrency import (
     row_locked_elsewhere,
     short_lock_timeout,
 )
-from tests.support.domain import make_system
+from tests.support.domain import make_system, plant_today
 from tests.support.notifications import store
 from tests.support.workspaces import (
     administered_workspace,
@@ -90,7 +90,7 @@ def test_removal_revokes_access_in_existing_session_and_preserves_account_and_re
         system.member,
         system.tenant.pk,
         system.region.pk,
-        PlantParameters(name="PV"),
+        PlantParameters(production_start=plant_today(), mounting_type="fixed", name="PV"),
         Values(1, 1),
     )
     viewer = User.objects.create_user(username="viewer", email="viewer@example.com")

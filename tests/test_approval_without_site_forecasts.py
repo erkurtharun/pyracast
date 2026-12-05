@@ -103,6 +103,8 @@ def _approve_ob4_plant(site_free: SiteFree, monkeypatch: pytest.MonkeyPatch) -> 
 def _forecast_facts(plant: Plant, operator: User) -> PlantMethodFacts:
     enrol_capacity(plant, operator, APPROVED_AT.replace(hour=12))
     return PlantMethodFacts.objects.create(
+        latitude=plant.region.latitude,
+        longitude=plant.region.longitude,
         plant=plant,
         revision=1,
         altitude_m=1000,
@@ -140,7 +142,6 @@ def test_a_morning_job_cannot_claim_the_previous_location_configuration(
         expected_revision=1,
         latitude=40,
         longitude=36,
-        timezone="Europe/Istanbul",
         reason="Correct the plant location.",
     )
     approve_region(site_free.operator, site_free.region.pk, None, approval_time)
@@ -166,7 +167,7 @@ def test_a_morning_job_cannot_claim_the_previous_location_configuration(
     assert not MethodIssue.objects.filter(plant=site_free.plant).exists()
 
 
-def test_dispatch_closes_a_waiting_morning_job_after_a_move_outside_update_zones(
+def test_dispatch_closes_a_waiting_morning_job_after_location_approval_changes(
     site_free: SiteFree, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _approve_ob4_plant(site_free, monkeypatch)
@@ -178,9 +179,8 @@ def test_dispatch_closes_a_waiting_morning_job_after_a_move_outside_update_zones
         site_free.operator,
         site_free.region.pk,
         expected_revision=1,
-        latitude=52,
-        longitude=13,
-        timezone="Europe/Berlin",
+        latitude=40,
+        longitude=36,
         reason="Correct the plant location.",
     )
     site_free.region.refresh_from_db()
@@ -325,7 +325,6 @@ def test_move_excludes_the_old_location_from_upcoming_forecasts(
         expected_revision=1,
         latitude=39.0,
         longitude=35.0,
-        timezone="Europe/Istanbul",
     )
     approve_location_change(system.admin, move.pk, expected_revision=1)
     binding = configure_binding(

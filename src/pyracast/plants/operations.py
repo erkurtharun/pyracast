@@ -7,6 +7,7 @@ from django.core.exceptions import ValidationError
 from django.db import models, transaction
 from django.db.models import Max
 from django.utils import timezone
+from django.utils.formats import date_format
 from django.utils.translation import gettext, gettext_lazy
 
 from pyracast.accounts.authorization import authorize_workspace_admin
@@ -27,12 +28,18 @@ from pyracast.plants.calibration_runs import (
     supersede_open_runs,
 )
 from pyracast.plants.capacity import (
+    EARLIER_DAY,
+    Correct,
+    Row,
     Values,
+    apply,
     capacity_rows,
     declare_capacity,
+    first_capacity_day,
     in_force,
     latest_capacity,
     local_day,
+    record_capacity_change,
 )
 from pyracast.plants.events import record_plant_event
 from pyracast.plants.models import (
@@ -185,8 +192,12 @@ def create_plant(
         if Plant.objects.filter(region=region).exists():
             raise DomainError(ErrorCode.LOCATION_ALREADY_HAS_PLANT)
         plant = Plant.objects.create(region=region, name=parameters.name)
-        _save_plant_parameters(actor, plant, region, parameters, expected_revision=None)
-        declare_capacity(actor, plant, region, capacity, platform=platform)
+        _save_plant_parameters(
+            actor, plant, region, parameters, expected_revision=None, earliest_day=None
+        )
+        declare_capacity(
+            actor, plant, region, capacity, parameters.production_start, platform=platform
+        )
         return plant
 
 
@@ -238,8 +249,49 @@ def revise_plant_outcome(
         region = Region.objects.active().select_for_update().get(pk=region_id, tenant_id=tenant_id)
         plant = _locked_plant(pk=plant_id, region=region)
         before = plant.parameters_revision
-        changed = _save_plant_parameters(actor, plant, region, parameters, expected_revision)
+        changed = _save_plant_parameters(
+            actor,
+            plant,
+            region,
+            parameters,
+            expected_revision,
+            earliest_day=first_capacity_day(plant.pk),
+        )
         return PlantRevision(plant, before, changed)
+
+
+def revise_pending_declaration(
+    actor: User,
+    plant: Plant,
+    region: Region,
+    parameters: PlantParameters,
+    capacity: tuple[int, tuple[Row, ...]],
+    first_row: Row,
+) -> bool:
+    revision, before = capacity
+    operation = Correct(first_row)
+    now = timezone.now()
+    after = apply(
+        operation,
+        before,
+        before,
+        today=local_day(now, region.timezone),
+        production_start=parameters.production_start,
+        plant=plant,
+    )
+    changed = _save_plant_parameters(
+        actor,
+        plant,
+        region,
+        parameters,
+        expected_revision=plant.parameters_revision,
+        earliest_day=(after or before)[0].first_day,
+    )
+    if after is not None:
+        record_capacity_change(
+            actor, plant, revision + 1, operation, before, after, now, platform=True
+        )
+    return changed or after is not None
 
 
 def _save_plant_parameters(
@@ -248,8 +300,9 @@ def _save_plant_parameters(
     region: Region,
     parameters: PlantParameters,
     expected_revision: int | None,
+    *,
+    earliest_day: date | None,
 ) -> bool:
-    """Returns whether the save wrote anything."""
     if block := plant_edit_block(region):
         raise DomainError(ErrorCode.PLANT_EDIT_BLOCKED, EDIT_BLOCK_MESSAGES[block])
     current = declared_parameters(plant)
@@ -264,6 +317,15 @@ def _save_plant_parameters(
         return False
     if current != parameters and expected_revision not in (None, plant.parameters_revision):
         raise StaleParametersError(plant)
+    if parameters.production_start > local_day(timezone.now(), region.timezone):
+        raise DomainError(ErrorCode.INVALID_REQUEST, EARLIER_DAY, field="production_start")
+    if earliest_day is not None and parameters.production_start > earliest_day:
+        raise DomainError(
+            ErrorCode.INVALID_REQUEST,
+            gettext("Choose %(date)s or an earlier day.")
+            % {"date": date_format(earliest_day, "j F Y")},
+            field="production_start",
+        )
     _rename(actor, plant, region, parameters.name)
     if current is None or current.declared() != parameters.declared() or rebound:
         if approved:

@@ -176,20 +176,12 @@ def satellite_request(
     utc_hours = _full_hours(max(start, SATELLITE_START), end)
     if not utc_hours:
         return None
-    tilt, azimuth = "0", "0"
-    if configuration.mounting_type == MountingType.TRACKING:
-        tilt = "nan"
-    elif (
-        configuration.surface_tilt_degrees is not None
-        and configuration.surface_azimuth_degrees is not None
-    ):
-        tilt = str(configuration.surface_tilt_degrees)
-        azimuth = str(configuration.surface_azimuth_degrees - 180)
+    tilt = "nan" if configuration.mounting_type == MountingType.TRACKING else "0"
     return SatelliteRequest(
         configuration.latitude,
         configuration.longitude,
         tilt,
-        azimuth,
+        "0",
         utc_hours[0],
         utc_hours[-1] + HOUR,
     )

@@ -313,7 +313,6 @@ def plant_on(system: System, name: str, latitude: float) -> SiteBinding:
         name=name,
         latitude=latitude,
         longitude=30,
-        timezone="Europe/Istanbul",
     )
     return seed_binding(
         system.admin,

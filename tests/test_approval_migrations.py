@@ -67,7 +67,6 @@ def test_upgrade_keeps_the_live_approval_slot_and_each_historical_location(
         expected_revision=1,
         latitude=39,
         longitude=35,
-        timezone="Europe/Istanbul",
     )
     current = configure_binding(
         system.admin,
@@ -111,6 +110,7 @@ def test_upgrade_keeps_the_live_approval_slot_and_each_historical_location(
         legacy_configuration = configurations.create(
             **{
                 "plant_id": legacy.pk,
+                "mounting_type": "fixed",
                 "region_id": region_id,
                 "binding_id": binding.pk,
                 "created_by_id": system.admin.pk,

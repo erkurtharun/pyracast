@@ -222,7 +222,6 @@ def test_a_location_decision_settles_the_request_and_returns_to_the_plant(
         expected_revision=system.region.revision,
         latitude=39.6,
         longitude=28.6,
-        timezone="Europe/Istanbul",
     )
     system.region.refresh_from_db()
     client, _ = verified_admin()
@@ -241,11 +240,10 @@ def site_fields(**changes: object) -> dict[str, object]:
         "name": "Console plant",
         "latitude": "41.0082",
         "longitude": "28.9784",
-        "timezone": "Europe/Istanbul",
         "dc_capacity_mw": "1.5",
         "export_limit_mw": "1.5",
-        "measurement_basis": "net_export",
-        "mounting_type": "unknown",
+        "mounting_type": "fixed",
+        "production_start": "2025-10-23",
         **changes,
     }
 

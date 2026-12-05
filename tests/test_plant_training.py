@@ -29,7 +29,7 @@ from pyracast.plants.production_changes import ObservationInput, import_observat
 from pyracast.plants.training import LEASE_DURATION, pending_calibration_ids, run_calibration
 from pyracast.regions.models import Region
 from pyracast.solar import DAYLIGHT_POLICY
-from tests.support.domain import NOW
+from tests.support.domain import NOW, declared_start
 from tests.support.invariants import stored_again
 from tests.support.plant_operations import make_plant, ready_run, request_run, snapshot_for
 from tests.support.plant_training import actual_snapshot_for, history
@@ -255,7 +255,12 @@ def test_revision_or_approval_change_during_fit_cannot_publish(
                 system.tenant.pk,
                 system.region.pk,
                 plant.pk,
-                PlantParameters(name="Changed", inverter_capacity_mw=140),
+                PlantParameters(
+                    production_start=declared_start(plant),
+                    mounting_type="fixed",
+                    name="Changed",
+                    inverter_capacity_mw=140,
+                ),
             )
         else:
             Region.objects.filter(pk=system.region.pk).update(status="suspended")

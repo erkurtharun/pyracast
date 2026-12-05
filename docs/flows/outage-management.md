@@ -217,6 +217,8 @@ An outage revision keeps its declared panel capacity. An outage that starts befo
 
 ## Rules and invariants
 
+- Satellite requests for fixed panels use horizontal geometry, with tilt and azimuth both set to zero. The scan starts no earlier than the first capacity row, which is bounded by production start.
+
 - [Shadow issues](method-issues.md) freeze the outage revisions known at the update slot and
   apply them to the method's capped median steps. A record without figures reports unknown
   impact. Power is missing during

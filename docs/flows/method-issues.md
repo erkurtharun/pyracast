@@ -9,10 +9,18 @@ or uses the available fallbacks at the 05:55 check. A later check can recover mi
 
 - The dispatcher runs `method` first, before notifications and provider collection. The shared worker consumes
   `issue_method_forecast` messages from the `method` queue.
-- `pyracast set_method_facts --username USER --plant-id ID --altitude-m METRES --history-from YYYY-MM-DD --reason REASON`
-  records a new revision of altitude and the history start. The history date must be on or before the plant's local date when the facts are recorded. Each slot pins the [capacity list](plant-capacity.md) recorded by the slot time and reads both capacity values from the row in force for each target day. Input history starts at the later of the facts history date and the first capacity day. Each revision requires a
-  qualified time zone (currently Europe/Istanbul). The command checks the saved zone under the
-  region lock and exits with code 2 before storing facts in any other zone.
+- The plant review page offers **Edit forecast details** for an approved single-axis plant
+  with an existing facts revision. A platform administrator saves the altitude, history start
+  and reason. The save checks the shown facts and location revisions under lock, requires a
+  qualified zone, and stores the current coordinates with the new revision. The history start
+  must fall between production start and plant-local today, inclusive.
+- The form proposes the existing altitude within the same 0.01-degree cell. For a different
+  cell it proposes the earliest stored elevation at that point when available. The proposal
+  keeps an existing history start. An initial proposal uses the later of the production start
+  and plant-local today minus 365 days.
+- Every slot pins the [capacity list](plant-capacity.md) recorded by the slot time and reads the
+  row in force for each target day. Input history starts at the later of the facts history date
+  and the first capacity day.
 - `pyracast forecast_method_status --username USER --plant-id ID [--slots N]` prints the latest
   facts and capacity revisions, recent jobs, their phases and completed checks. It groups issues by morning
   reference and lists their labels, origin, status, runs, energy and compute time.
@@ -54,7 +62,7 @@ facts and configuration.
 
 | Table | Use |
 | --- | --- |
-| `plants_plantmethodfacts` | Immutable altitude and history start, with operator and reason |
+| `plants_plantmethodfacts` | Immutable altitude, coordinates and history start, with operator and reason |
 | `plants_plantcapacity`, `plants_plantcapacityrow` | Immutable dated panel capacities and export limits, selected at the live slot or pinned by the retrospective request |
 | `method_forecasts_methodslotjob` | Unique plant and morning reference, phase, lease, attempts, next check, request cooldown, refused-key flag and observations awaiting check completion |
 | `method_forecasts_methodcheck` | One immutable record per completed check with queue timing, per-day run outcomes, commits and fallbacks, late-arrival days and yesterday's meter coverage |
@@ -63,7 +71,7 @@ facts and configuration.
 
 ## Authorization
 
-An active platform administrator is required for both commands. Dispatch and delivery use the
+An active platform administrator is required to inspect method status or save forecast details. Dispatch and delivery use the
 application database role. Scheduling requires current location approval, enrollment and the
 Europe/Istanbul timezone. The worker locks the tenant, region, plant and job before claiming
 or writing an issue.

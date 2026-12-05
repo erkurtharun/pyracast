@@ -15,7 +15,7 @@ from pyracast.plants.parameters import PlantParameters
 from pyracast.plants.preparation import prepare_calibration
 from tests.support.calibration_preparation import add_days
 from tests.support.concurrency import behind_open_transaction
-from tests.support.domain import NOW
+from tests.support.domain import NOW, plant_today
 from tests.support.plant_operations import make_plant, request_run
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -92,7 +92,15 @@ def test_a_configuration_revision_completes_open_runs_as_superseded(
     enabled = set_calibration_automation(system.admin, *scope[1:], enabled=True)
     run = request_run(system, plant)
 
-    revise_plant(*scope, PlantParameters(name="Changed", inverter_capacity_mw=140))
+    revise_plant(
+        *scope,
+        PlantParameters(
+            production_start=plant_today(),
+            mounting_type="fixed",
+            name="Changed",
+            inverter_capacity_mw=140,
+        ),
+    )
 
     run.refresh_from_db()
     assert (run.status, run.completed_at, run.lease_token) == ("superseded", NOW, None)

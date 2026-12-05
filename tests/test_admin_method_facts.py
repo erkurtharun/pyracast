@@ -41,7 +41,9 @@ def approved_plant(
         system.member,
         system.tenant.pk,
         system.region.pk,
-        PlantParameters(name="Approved plant", mounting_type=mounting_type),
+        PlantParameters(
+            production_start=first_day, name="Approved plant", mounting_type=mounting_type
+        ),
         Values(80, 100, first_day),
     )
     return system, plant
@@ -49,6 +51,8 @@ def approved_plant(
 
 def facts(plant: Plant, actor: User, revision: int = 1) -> PlantMethodFacts:
     return PlantMethodFacts.objects.create(
+        latitude=plant.region.latitude,
+        longitude=plant.region.longitude,
         plant=plant,
         revision=revision,
         altitude_m=812,
@@ -59,7 +63,7 @@ def facts(plant: Plant, actor: User, revision: int = 1) -> PlantMethodFacts:
     )
 
 
-def move(system: System) -> None:
+def move(system: System, *, reapprove: bool = True) -> None:
     change = request_location_change(
         system.member,
         system.region.pk,
@@ -67,10 +71,10 @@ def move(system: System) -> None:
         expected_revision=system.region.revision,
         latitude=39.9334,
         longitude=32.8597,
-        timezone="Europe/Istanbul",
     )
     approve_location_change(system.admin, change.pk, expected_revision=system.region.revision)
-    approve_region(system.admin, system.region.pk, None, NOW)
+    if reapprove:
+        approve_region(system.admin, system.region.pk, None, NOW)
     system.region.refresh_from_db()
 
 
@@ -213,6 +217,23 @@ def test_forecast_details_from_an_older_page_cannot_overwrite_a_change(
     assert STALE in refused.content
     assert b'value="812,5"' in refused.content
     assert PlantMethodFacts.objects.filter(plant=plant).count() == (1 if location_changed else 2)
+
+
+def test_a_forecast_details_save_keeps_the_entered_values_when_a_move_awaits_approval() -> None:
+    system, plant = approved_plant()
+    facts(plant, system.admin, revision=2)
+    client, _ = verified_admin()
+    path = f"/admin/plants/{system.region.pk}/"
+    values = shown_fields(client, path) | save_values()
+    move(system, reapprove=False)
+
+    refused = client.post(path, values)
+
+    assert refused.status_code == 400, refused.content
+    assert STALE in refused.content
+    assert b">812,5</dd>" in refused.content
+    assert b"Edit forecast details" not in refused.content
+    assert PlantMethodFacts.objects.filter(plant=plant).count() == 1
 
 
 @pytest.mark.parametrize(("mounting", "has_facts"), [("tracking", False), ("fixed", True)])

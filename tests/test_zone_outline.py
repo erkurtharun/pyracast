@@ -18,6 +18,7 @@ OUTSIDE = [(36.8932, 27.2877), (40.6401, 22.9444), (41.6938, 44.8015), (52.52, 1
         (38.5012, 43.3730, "Europe/Istanbul"),
         (41.6771, 26.5557, "Europe/Istanbul"),
         (39.8333, 26.0500, "Europe/Istanbul"),
+        (36.879819, 38.105474, "Europe/Istanbul"),
         *((latitude, longitude, None) for latitude, longitude in OUTSIDE),
     ],
 )

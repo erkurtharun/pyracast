@@ -27,7 +27,7 @@ from pyracast.plants.operations import create_plant
 from pyracast.plants.parameters import PlantParameters
 from pyracast.plants.production_changes import ObservationInput, import_observations
 from pyracast.regions.models import AuditEvent
-from tests.support.domain import NOW, System
+from tests.support.domain import NOW, System, plant_today
 from tests.support.historical_reference_import import system_for_import
 
 
@@ -446,7 +446,9 @@ def test_hourly_upload_preserves_native_bounds_and_energy_through_calibration(
         system.member,
         system.tenant.pk,
         system.region.pk,
-        PlantParameters(name="Hourly reference"),
+        PlantParameters(
+            production_start=plant_today(), mounting_type="fixed", name="Hourly reference"
+        ),
         Values(1, 1),
     )
     configuration = plant.current_configuration

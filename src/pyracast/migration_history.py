@@ -86,6 +86,7 @@ HISTORY: tuple[tuple[str, str], ...] = (
     ("plants", "0016_configuration_location"),
     ("plants", "0017_plant_capacity"),
     ("plants", "0018_capacity_only_in_list"),
+    ("plants", "0019_declaration"),
     ("regions", "0001_initial"),
     ("regions", "0002_audit_event_details"),
     ("regions", "0003_schema_naming_convention"),

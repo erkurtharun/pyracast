@@ -7,7 +7,7 @@ from pyracast.plants.capacity import Values
 from pyracast.plants.models import Plant
 from pyracast.plants.operations import create_plant
 from pyracast.plants.parameters import PlantParameters
-from tests.support.domain import NOW, System
+from tests.support.domain import NOW, System, plant_today
 from tests.support.notification_preparation import complete_saved
 from tests.support.notifications import SLOT, configured
 
@@ -21,7 +21,9 @@ def report_delivery(
         system.member,
         system.tenant.pk,
         system.region.pk,
-        PlantParameters(name="Electrical plant"),
+        PlantParameters(
+            production_start=plant_today(), mounting_type="fixed", name="Electrical plant"
+        ),
         Values(100, 130),
     )
     if with_snapshot:

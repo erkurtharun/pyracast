@@ -22,7 +22,7 @@ from tests.support.change_request_boundaries import (
     incident_values,
     make_request_case,
 )
-from tests.support.domain import NOW, System
+from tests.support.domain import NOW, System, plant_today
 from tests.support.notification_groups import second_workspace
 from tests.support.trash_operations import sibling_plant
 
@@ -88,7 +88,7 @@ def _other_workspace_plant(case: RequestCase) -> tuple[System, Plant]:
         other.member,
         other.tenant.pk,
         other.region.pk,
-        PlantParameters(name="Other plant"),
+        PlantParameters(production_start=plant_today(), mounting_type="fixed", name="Other plant"),
         Values(100, 130),
     )
     assert plant.current_configuration_id is not None

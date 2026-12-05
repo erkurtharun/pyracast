@@ -431,7 +431,7 @@ EmailAddress.objects.create(user=actor, email=actor.email, primary=True, verifie
 tenant = Tenant.objects.create(name='Container smoke')
 Membership.objects.create(user=actor, tenant=tenant, role=WorkspaceRole.ADMIN)
 region = submit_region(actor, tenant.pk, name='Synthetic Ankara', latitude=39.9,
-                       longitude=32.8, timezone='Europe/Istanbul')
+                       longitude=32.8)
 account = create_account(actor, provider='fixture', external_account_id='container-smoke')
 binding = SiteBinding.objects.create(
     region=region, region_revision=region.revision, latitude=region.latitude,

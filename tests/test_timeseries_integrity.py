@@ -21,7 +21,7 @@ from pyracast.plants.models import (
     ProductionObservation,
 )
 from pyracast.regions.models import Region
-from tests.support.domain import NOW, System, make_system, seed_binding
+from tests.support.domain import NOW, System, make_system, plant_today, seed_binding
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -44,6 +44,8 @@ def owners() -> tuple[System, PlantConfiguration, PlantConfiguration]:
         capacity_semantics_verified=True,
     )
     first = PlantConfiguration.objects.create(
+        production_start=plant_today(),
+        mounting_type="fixed",
         region_id=plant.region_id,
         plant=plant,
         binding=system.binding,
@@ -55,6 +57,8 @@ def owners() -> tuple[System, PlantConfiguration, PlantConfiguration]:
         created_by=system.member,
     )
     second = PlantConfiguration.objects.create(
+        production_start=plant_today(),
+        mounting_type="fixed",
         region_id=other.region_id,
         plant=other,
         binding=other_binding,
@@ -109,6 +113,8 @@ def test_configuration_creation_requires_one_region_owner(
         "longitude": first.longitude,
         "timezone": first.timezone,
         "revision": 2,
+        "production_start": first.production_start,
+        "mounting_type": first.mounting_type,
         "created_by": system.member,
     }
     values[field] = getattr(second, field)
@@ -266,16 +272,19 @@ def test_database_rechecks_parent_configuration_ownership(
         {"inverter_capacity_mw": float("inf")},
         {"measurement_basis": "unknown"},
         {"mounting_type": "dual_axis"},
-        {"mounting_type": "fixed", "surface_tilt_degrees": float("nan")},
-        {"mounting_type": "fixed", "surface_azimuth_degrees": 360},
-        {"mounting_type": "tracking", "surface_tilt_degrees": 30},
+        {"mounting_type": "unknown"},
     ],
 )
 def test_database_rejects_invalid_customer_declaration(
     owners: tuple[System, PlantConfiguration, PlantConfiguration], values: dict[str, Any]
 ) -> None:
     system, first, _ = owners
-    fields = {"plant": first.plant, "submitted_by": system.member} | values
+    fields = {
+        "plant": first.plant,
+        "submitted_by": system.member,
+        "mounting_type": "fixed",
+        "production_start": first.production_start,
+    } | values
     with pytest.raises(IntegrityError), transaction.atomic():
         PlantSubmission.objects.create(**fields)
 

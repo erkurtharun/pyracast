@@ -30,7 +30,7 @@ from pyracast.openmeteo.satellite import (
 from pyracast.plants.capacity import capacity_rows
 from pyracast.plants.models import Plant, ProductionObservation
 from pyracast.plants.outage_signals import DetectionCheckpoint, initial_checkpoint
-from tests.support.domain import NOW, System
+from tests.support.domain import NOW, System, plant_today
 from tests.support.method_issues import capacity_of
 from tests.support.plant_operations import make_plant, snapshot_for
 
@@ -869,6 +869,8 @@ def test_new_technical_revision_supersedes_a_scan_before_publication(
     assert claim is not None
     result = evaluate_claim(claim, NOW)
     replacement = PlantConfiguration.objects.create(
+        production_start=plant_today(),
+        mounting_type="fixed",
         plant=plant,
         region_id=plant.region_id,
         binding=system.binding,

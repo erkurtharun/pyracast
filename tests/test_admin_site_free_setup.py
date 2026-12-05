@@ -243,6 +243,8 @@ def test_approved_plant_without_a_site_shows_its_first_issue(
     site_free.plant.refresh_from_db()
     enrol_capacity(site_free.plant, site_free.operator, APPROVED_AT + timedelta(hours=2))
     facts = PlantMethodFacts.objects.create(
+        latitude=site_free.plant.region.latitude,
+        longitude=site_free.plant.region.longitude,
         plant=site_free.plant,
         revision=1,
         altitude_m=1000,
@@ -368,7 +370,6 @@ def test_moved_provider_plant_keeps_history_without_an_unusable_validation_actio
         expected_revision=1,
         latitude=39,
         longitude=35,
-        timezone="Europe/Istanbul",
     )
     client, _ = verified_admin()
     html = get_html(client, plant_url(system.region))
@@ -430,7 +431,6 @@ def test_site_free_page_refuses_approval_after_the_plant_changes(
             expected_revision=1,
             latitude=40,
             longitude=36,
-            timezone="Europe/Istanbul",
         )
     else:
         decide_review(
@@ -529,7 +529,6 @@ def test_page_opened_without_a_site_refuses_approval_after_a_replacement_is_save
         expected_revision=1,
         latitude=39,
         longitude=35,
-        timezone="Europe/Istanbul",
     )
     region.refresh_from_db()
     client, _ = verified_admin()

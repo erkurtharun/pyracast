@@ -1,14 +1,14 @@
 # Request a site location change and review it
 
-A workspace administrator asks to move a plant's `Region` (coordinates and IANA timezone) from the plant's Location settings and may withdraw the request while it is pending. A platform administrator approves or rejects it in the operator console. Rejection and withdrawal change only the request. Approval rewrites the region, bumps its `revision`, sets it to `pending` and clears `approved_revision`, `approved_at` and `approved_binding`. The plant needs approval again at the new location. A plant that was never approved and has no connection for its location moves at once, without review.
+A workspace administrator asks to move a plant's `Region` (coordinates and their derived time zone) from the plant's Location settings and may withdraw the request while it is pending. A platform administrator approves or rejects it in the operator console. Rejection and withdrawal change only the request. Approval rewrites the region, bumps its `revision`, sets it to `pending` and clears `approved_revision`, `approved_at` and `approved_binding`. The plant needs approval again at the new location. A plant that was never approved and has no connection for its location moves at once, without review.
 
 ## Entry points
 
-- Screen: `RegionSettings` and `LocationRequests` (`web/src/features/plant/region-settings.tsx`), reached from Settings > Location in `PlantWorkspace`; `ActionForm` (`web/src/ui/form.tsx`) is read-only unless `useCanManageWorkspace()` is true. The screen shows the latest outcome with the operator's note and a Withdraw button while a request is pending. The coordinate and zone fields are those of the add-plant wizard (`CoordinateField`, `TimezoneField`, `coordinateValue`), so a decimal comma, a pasted pair and the zone list follow the rules of `site-onboarding`.
+- Screen: `RegionSettings` and `LocationRequests` (`web/src/features/plant/region-settings.tsx`), reached from Settings > Location in `PlantWorkspace`; `ActionForm` (`web/src/ui/form.tsx`) is read-only unless `useCanManageWorkspace()` is true. The screen shows the latest outcome with the operator's note and a Withdraw button while a request is pending. The coordinates accept a decimal comma and a pasted pair as in `site-onboarding`. The server derives the time zone from the rounded location.
 - `GET|POST /api/tenants/{t}/regions/{r}/location-change-requests/` -> `LocationChangeRequestsView` (`src/pyracast/api/views.py`) with `LocationChangeInput` and `LocationChangeOutput`. Actor: workspace administrator (POST, throttled under `submission`), any member (GET). The view calls `request_location_change` (`src/pyracast/regions/operations.py`).
 - `POST .../location-change-requests/{id}/withdraw/` -> `LocationChangeWithdrawView` -> `withdraw_location_change`. Actor: workspace administrator.
-- Review: the plant page's "Location change requests" panel shows the great-circle distance of the move (`read_models.distance_km`) and a consequence block with one paragraph per consequence. It warns when the proposed zone prevents forecast updates after reapproval, states that plant days and email send times follow a changed zone, and explains the loss of approval. The plant page also names a saved zone where forecast updates are unavailable. Approve and Reject post `approve_location` or `reject_location` to `POST /admin/plants/{region}/decision/`, handled by `platform_admin.plant_review.decision`. The overview and plant list link to this panel. The `RegionLocationChangeRequest` changelist is read-only.
-- Console correction: `correct_location` (platform administrator) runs a request and its approval in one transaction from the plant details page (`plant-configuration-revision`); it is refused while a request is pending. Its Latitude and Longitude read a coordinate by the wizard's number rule (`platform_admin.plants.coordinate_number`) and split a pasted pair by its pair rule (`admin-workspace.js`). A save that also changes technical details of a blocked plant is refused whole; a location-only correction of a suspended plant returns it to review.
+- Review: the plant page's "Location change requests" panel shows the great-circle distance of the move (`read_models.distance_km`) and a consequence block with one paragraph per consequence. It explains that the plant needs approval again at its new location. Approve and Reject post `approve_location` or `reject_location` to `POST /admin/plants/{region}/decision/`, handled by `platform_admin.plant_review.decision`. The overview and plant list link to this panel. The `RegionLocationChangeRequest` changelist is read-only.
+- Console correction: `correct_location` (platform administrator) runs a request and its approval in one transaction from the plant details page before first approval (`plant-configuration-revision`). A pending request blocks direct correction. The console uses the shared number rule (`platform_admin.plants.PlantNumberField`) and recognizes pasted pairs (`admin-workspace.js`).
 
 ## Sequence
 
@@ -21,15 +21,15 @@ sequenceDiagram
     participant DB as PostgreSQL
     actor P as Platform admin
     participant D as plant_review.decision
-    W->>UI: submit coordinates, timezone, reason
+    W->>UI: submit coordinates and reason
     UI->>V: "POST with expected_revision and X-CSRFToken"
     alt not tenant administrator, region not live in tenant, or serializer error
         V-->>UI: "401, 403, 404 not_found or 400 invalid_request"
     else input accepted
         V->>O: request_location_change
-        O->>O: "validate_location before BEGIN: range, available zone"
+        O->>O: "validate_location before BEGIN: range and derived zone"
         O->>DB: "BEGIN, lock tenant row, check admin membership, lock region row"
-        alt unknown timezone (before BEGIN), revision differs, other pending request, location unchanged or target taken
+        alt unsupported point (before BEGIN), revision differs, other pending request, location unchanged or target taken
             O-->>V: "invalid_request, region_revision_changed, location_change_already_pending, location_unchanged or location_already_exists"
             V-->>UI: "409 or 400 with code and message"
         else new, or identical to the pending request
@@ -81,8 +81,8 @@ sequenceDiagram
 | Anonymous | 401 `not_authenticated` |
 | Non-member, viewer on POST or withdraw, missing CSRF token | 403 `membership_required`, `workspace_admin_required`, `csrf_failed` |
 | Region of another tenant, trashed or unknown; withdraw of an unknown or foreign request | 404 `not_found` |
-| Unknown or missing field, coordinate out of range, timezone over 100 or reason over 1000 characters, `expected_revision` below 1 | 400 `invalid_request` with `fields` |
-| A zone outside the available IANA zones (`regions.operations.available_zones`) | 400 `invalid_request`, `fields.timezone` |
+| Unknown or missing field, coordinate out of range, reason over 1000 characters, `expected_revision` below 1 | 400 `invalid_request` with `fields` |
+| A point outside the supported outline | 400 `invalid_request`, `fields.latitude` |
 | Stale `expected_revision` / other pending request | 409 `region_revision_changed` / `location_change_already_pending` |
 | Unchanged location / target held by another active location or requested by another pending request | 400 `location_unchanged` / `location_already_exists`, body `LocationRefusal` naming the holding or requesting location in `region_id` |
 | Withdraw of an approved or rejected request | 409 `location_change_already_reviewed` |

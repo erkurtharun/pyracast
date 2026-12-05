@@ -28,7 +28,7 @@ from pyracast.regions.models import (
 )
 from pyracast.regions.operations import request_location_change, submit_region
 from tests.support.api import verified_admin
-from tests.support.domain import System, make_system, seed_binding
+from tests.support.domain import System, make_system, plant_today, seed_binding
 from tests.support.errors import raises_code
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -37,10 +37,9 @@ pytestmark = pytest.mark.django_db(transaction=True)
 class Location(TypedDict):
     latitude: float
     longitude: float
-    timezone: str
 
 
-TARGET: Location = {"latitude": 41.5, "longitude": 30.5, "timezone": "UTC"}
+TARGET: Location = {"latitude": 41.5, "longitude": 33.5}
 SETUP_CHANGED = "The plant changed after this page opened. Reload the plant and review it again."
 SETUP_CHANGED_TR = (
     "Bu sayfa aç\u0131ld\u0131ktan sonra santral değişti. "
@@ -79,13 +78,12 @@ def second_region(system: System, **location: float) -> Region:
         name="Second",
         latitude=location.get("latitude", 38.0),
         longitude=location.get("longitude", 27.0),
-        timezone="Europe/Istanbul",
     )
 
 
 def test_an_occupied_target_is_refused_at_submission_through_the_api() -> None:
     system = make_system(approved=True)
-    second_region(system, **{"latitude": 41.5000004, "longitude": 30.5})
+    second_region(system, **{"latitude": 41.5000004, "longitude": 33.5})
 
     status, body = submit(system)
 
@@ -210,7 +208,7 @@ def test_a_customer_requests_withdraws_and_sees_the_operator_approval_and_its_re
     system.region.refresh_from_db()
     assert (system.region.latitude, system.region.longitude, system.region.status) == (
         41.5,
-        30.5,
+        33.5,
         "pending",
     )
     assert list(
@@ -302,11 +300,10 @@ def test_the_administrator_corrects_a_never_approved_plant_without_a_review() ->
     region = submit_site(
         system.member,
         system.tenant.pk,
-        PlantParameters(name="Typo"),
+        PlantParameters(production_start=plant_today(), mounting_type="fixed", name="Typo"),
         Values(1.0, 1.0),
         latitude=37.0,
-        longitude=27.0,
-        timezone="Europe/Istanbul",
+        longitude=28.0,
     )
 
     status, body = submit(system, region, reason="Typed the wrong latitude")
@@ -317,7 +314,7 @@ def test_the_administrator_corrects_a_never_approved_plant_without_a_review() ->
     region.refresh_from_db()
     assert (region.latitude, region.longitude, region.revision, region.status) == (
         41.5,
-        30.5,
+        33.5,
         2,
         "pending",
     )

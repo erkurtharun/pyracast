@@ -1,7 +1,7 @@
 # Plant capacity over time
 
 A plant has one dated list of panel capacities in MWp and grid export limits in MW. The first
-declaration requires both values and defaults the start to today in the plant's time zone.
+declaration requires both values and defaults the first capacity day to the declared production start.
 
 ## Entry points
 
@@ -88,6 +88,8 @@ sequenceDiagram
 | Cutover preflight fails | Migration raises `RuntimeError` with plant IDs and failed rules before schema changes. |
 
 ## Rules and invariants
+
+- Every row starts on or after production start. Capacity saves and declaration edits take the same workspace, region and plant locks. A pending console correction validates the new production start and capacity list together.
 
 - The row in force is the last start on or before the plant-local day. Before the first row
   there is no capacity. The API returns newest first with current, planned and past states.

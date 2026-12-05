@@ -269,7 +269,6 @@ def test_first_kgup_console_keeps_provider_values_scoped_to_the_selected_plant(
         name="Unrelated region",
         latitude=41,
         longitude=30,
-        timezone="Europe/Istanbul",
     )
     other_plant = Plant.objects.create(region=other_region, name=other_region.name)
     for plant, name, eic in (
@@ -456,7 +455,11 @@ def test_the_plant_page_links_to_its_forecast_email_records(
 ) -> None:
     system = console_records.system
     other = submit_region(
-        system.member, system.tenant.pk, name="Other", latitude=41, longitude=30, timezone="UTC"
+        system.member,
+        system.tenant.pk,
+        name="Other",
+        latitude=41,
+        longitude=30,
     )
     other_binding = seed_binding(
         system.admin,

@@ -20,7 +20,7 @@ from pyracast.plants.parameters import PlantParameters
 from pyracast.plants.transfer import transfer_model
 from pyracast.regions.models import Region
 from tests.support.concurrency import row_locked_elsewhere, short_lock_timeout
-from tests.support.domain import NOW, System
+from tests.support.domain import NOW, System, declared_start, plant_today
 from tests.support.incident_calibration import incident
 from tests.support.plant_operations import make_plant, publish_snapshot, ready_run, snapshot_for
 from tests.support.trash_operations import sibling_plant
@@ -61,11 +61,10 @@ def test_outage_keeps_zero_power_after_rename_and_tilt_edit(
     edited = revise_plant(
         *scope,
         PlantParameters(
+            production_start=plant_today(),
             name="Renamed",
             inverter_capacity_mw=130,
             mounting_type="fixed",
-            surface_tilt_degrees=25,
-            surface_azimuth_degrees=180,
         ),
     )
     assert edited.current_configuration_id != declared
@@ -96,7 +95,12 @@ def test_unknown_or_changed_configuration_never_invents_affected_power(
             system.tenant.pk,
             system.region.pk,
             plant.pk,
-            PlantParameters(name="Rebuilt", inverter_capacity_mw=100),
+            PlantParameters(
+                production_start=declared_start(plant),
+                mounting_type="fixed",
+                name="Rebuilt",
+                inverter_capacity_mw=100,
+            ),
         )
 
     scenario = _prepared_outage(system, date(2026, 11, 10))
@@ -119,6 +123,8 @@ def test_export_constraint_does_not_reduce_ac_generation(
         system.region.pk,
         plant.pk,
         PlantParameters(
+            production_start=declared_start(plant),
+            mounting_type="fixed",
             name=plant.name,
             inverter_capacity_mw=90,
             measurement_basis="ac_generation",
@@ -148,7 +154,15 @@ def test_reopening_a_resolved_outage_declares_and_validates_the_current_configur
     start = NOW - timedelta(hours=3)
     outage = incident(system, plant, start, start + timedelta(hours=1), available_dc_mw=100)
     resolved_under = outage.declared_configuration_id
-    rebuilt = revise_plant(*scope, PlantParameters(name="Plant", inverter_capacity_mw=80))
+    rebuilt = revise_plant(
+        *scope,
+        PlantParameters(
+            production_start=plant_today(),
+            mounting_type="fixed",
+            name="Plant",
+            inverter_capacity_mw=80,
+        ),
+    )
     client = admin(system)
     detail = f"{outages_url(system, plant)}{outage.pk}/"
     payload = {

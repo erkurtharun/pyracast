@@ -27,6 +27,12 @@ from pyracast.forecasts.quota import QuotaExceededError, RequestDeferredError
 from pyracast.forecasts.validation import validate_binding
 from pyracast.metering.models import EpiasConnection
 from pyracast.metering.operations import connect_epias, disconnect_epias
+from pyracast.method_forecasts.operator import (
+    ProposedFacts,
+    proposed_facts,
+    store_facts,
+    tracking_at_approved_location,
+)
 from pyracast.method_forecasts.retrospective import computable_period, has_requests
 from pyracast.plants.approval import (
     BLOCKER_MESSAGES,
@@ -40,16 +46,19 @@ from pyracast.plants.approval import (
     fingerprint_of,
 )
 from pyracast.plants.capacity import in_force, local_day, plant_capacity, row_state
-from pyracast.plants.models import Plant, PlantSubmission
+from pyracast.plants.models import MountingType, Plant, PlantSubmission
 from pyracast.plants.operations import configuration_is_current
+from pyracast.plants.parameters import declaration
 from pyracast.platform_admin.forms import (
     BindingActionForm,
     EpiasConnectionForm,
     ProviderSetupForm,
     ReviewDecisionForm,
+    add_refusal,
     form_data,
     validation_failure_message,
 )
+from pyracast.platform_admin.plants import ForecastDetailsForm
 from pyracast.platform_admin.read_models import review_context
 from pyracast.providers import adapter_for
 from pyracast.regions.models import (
@@ -84,6 +93,8 @@ class PlantPage:
     setup_form: ProviderSetupForm
     action_form: BindingActionForm
     epias_form: EpiasConnectionForm
+    forecast_details: ProposedFacts | None
+    facts_form: ForecastDetailsForm | None
 
 
 def _actor(request: HttpRequest) -> User:
@@ -127,10 +138,36 @@ def _action_initial(region: Region, binding: SiteBinding | None) -> dict[str, An
 def _page(request: HttpRequest, region_id: int, action: str | None) -> PlantPage:
     region = get_object_or_404(Region.objects.active().select_related("tenant"), pk=region_id)
     binding = SiteBinding.objects.filter(region=region, region_revision=region.revision).first()
-    plants = Plant.objects.filter(region=region).select_related("current_configuration")
+    plants = Plant.objects.filter(region=region).select_related(
+        "current_configuration", "submission"
+    )
     plant = plants.first()
     connection = EpiasConnection.objects.filter(plant=plant).first() if plant else None
+    record = declaration(plant) if plant is not None else None
     data = form_data(request)
+    facts = None
+    facts_form = None
+    saves_facts = action == "save_forecast_details"
+    if plant is not None and tracking_at_approved_location(plant, region):
+        plant.region = region
+        proposal = proposed_facts(plant, local_day(timezone.now(), region.timezone))
+        if proposal.revision:
+            facts = proposal
+            facts_form = ForecastDetailsForm(
+                data if saves_facts else None,
+                prefix="facts",
+                initial={
+                    "expected_revision": facts.revision,
+                    "region_revision": region.revision,
+                    "altitude_m": facts.altitude_m,
+                    "history_from": facts.history_from,
+                },
+            )
+    if saves_facts and facts_form is None and plant is not None:
+        facts_form = ForecastDetailsForm(data, prefix="facts")
+    use_review_form = action not in {"configure", "epias_connect", "epias_disconnect"} and not (
+        saves_facts and facts_form is not None
+    )
     return PlantPage(
         region=region,
         binding=binding,
@@ -141,7 +178,7 @@ def _page(request: HttpRequest, region_id: int, action: str | None) -> PlantPage
             data if action == "configure" else None, initial=_setup_initial(region, binding)
         ),
         action_form=BindingActionForm(
-            None if action in {"configure", "epias_connect", "epias_disconnect"} else data,
+            data if use_review_form else None,
             initial=_action_initial(region, binding),
         ),
         epias_form=EpiasConnectionForm(
@@ -149,9 +186,11 @@ def _page(request: HttpRequest, region_id: int, action: str | None) -> PlantPage
             prefix="epias",
             initial={
                 "provider_plant_id": connection.provider_plant_id if connection else None,
-                "expected_eic": connection.eic if connection else "",
+                "expected_eic": connection.eic if connection else record.eic if record else "",
             },
         ),
+        forecast_details=facts,
+        facts_form=facts_form,
     )
 
 
@@ -339,12 +378,28 @@ def epias_disconnect(request: HttpRequest, page: PlantPage) -> Notice | None:
     return _epias(page, disconnect)
 
 
+def save_forecast_details(request: HttpRequest, page: PlantPage) -> Notice | None:
+    form = page.facts_form
+    if form is None or page.plant is None:
+        unknown(request, page)
+        return None
+    if not form.is_valid():
+        return None
+    try:
+        store_facts(_actor(request), page.plant, **form.cleaned_data)
+    except ValidationError as refusal:
+        add_refusal(form, refusal)
+        return None
+    return messages.SUCCESS, _("Forecast details saved.")
+
+
 ACTIONS: dict[str, Action] = {
     "configure": configure,
     "validate": validate,
     "approve": approve,
     "epias_connect": epias_connect,
     "epias_disconnect": epias_disconnect,
+    "save_forecast_details": save_forecast_details,
 }
 
 
@@ -371,6 +426,9 @@ def _render(request: HttpRequest, site: PlatformAdminSite, page: PlantPage) -> T
     stale_review = page.setup_form.has_error(NON_FIELD_ERRORS, RELOAD_PLANT) or (
         page.action_form.has_error(NON_FIELD_ERRORS, RELOAD_PLANT)
     )
+    stale_facts = page.facts_form is not None and page.facts_form.has_error(
+        NON_FIELD_ERRORS, ErrorCode.CONFLICT
+    )
     capacity = next((plant_capacity(shown_plant) for shown_plant, _ in shown), None)
     rows = capacity[1] if capacity is not None else ()
     today = local_day(timezone.now(), page.region.timezone)
@@ -389,6 +447,11 @@ def _render(request: HttpRequest, site: PlatformAdminSite, page: PlantPage) -> T
             "declarations": [
                 (plant, record, isinstance(record, PlantSubmission)) for plant, record in shown
             ],
+            "can_edit_plant": any(plant.current_configuration_id is None for plant, _ in shown),
+            "fixed_panels": any(
+                record is not None and record.mounting_type == MountingType.FIXED
+                for _, record in shown
+            ),
             "binding": binding,
             "imports": HistoricalReferenceImport.objects.filter(binding__region=page.region)
             .select_related("imported_by")
@@ -398,8 +461,10 @@ def _render(request: HttpRequest, site: PlatformAdminSite, page: PlantPage) -> T
             and page.region.timezone == TIMEZONE.key,
             "forecast_details_missing": plant is not None
             and approved
-            and review["update_zone_qualified"]
             and not Plant.objects.forecast_enrollment(page.region.pk),
+            "forecast_details": page.forecast_details,
+            "facts_form": page.facts_form,
+            "stale_facts": stale_facts,
             "retrospective_available": plant is not None
             and (computable_period(plant, timezone.now()) is not None or has_requests(plant)),
             "active_provider_delay": bool(
@@ -411,7 +476,8 @@ def _render(request: HttpRequest, site: PlatformAdminSite, page: PlantPage) -> T
             "action_form": page.action_form,
             "stale_review": stale_review,
             "review_reload": stale_review
-            or page.action_form.has_error(NON_FIELD_ERRORS, DECLARATION_CHANGED_CODE),
+            or page.action_form.has_error(NON_FIELD_ERRORS, DECLARATION_CHANGED_CODE)
+            or stale_facts,
             "epias_form": page.epias_form,
             "epias_connection": page.epias_connection,
             "can_connect_epias": bool(

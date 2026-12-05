@@ -95,6 +95,7 @@ def declare_pending(apps: Apps, system: System, *, export: float | None) -> int:
     )
     historical(apps, "plants", "PlantSubmission").create(
         plant_id=plant.pk,
+        mounting_type="fixed",
         submitted_by_id=system.member.pk,
         dc_capacity_mw=50,
         export_limit_mw=export,
@@ -271,6 +272,7 @@ def test_upgrade_refuses_inconsistent_plant_data_without_changing_schema(
         if violation == "pending pair":
             historical(apps, "plants", "PlantSubmission").create(
                 plant_id=plant_id,
+                mounting_type="fixed",
                 base_configuration_id=plant.current_configuration_id,
                 submitted_by_id=system.member.pk,
                 dc_capacity_mw=131,

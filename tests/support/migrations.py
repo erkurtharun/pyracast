@@ -15,6 +15,7 @@ from django.db.models import Manager, Model, QuerySet
 from pyracast.accounts.models import Membership, Tenant
 from pyracast.connections.models import ProviderAccount, SiteBinding
 from pyracast.metering.models import EpiasCollectionJob, EpiasConnection
+from pyracast.plants.models import PlantConfiguration, PlantSubmission
 from pyracast.regions.models import Region
 from tests.support.domain import NOW, System
 
@@ -29,6 +30,8 @@ def historical_rows[M: Model](apps: Apps, model: type[M]) -> Manager[M]:
 
 
 def historical_create[M: Model](apps: Apps, model: type[M], **values: object) -> M:
+    if model in (PlantConfiguration, PlantSubmission):
+        values.setdefault("mounting_type", "fixed")
     return historical_rows(apps, model).create(**values)
 
 
@@ -84,6 +87,7 @@ def legacy_configuration(apps: Apps, system: System) -> tuple[int, int]:
             "revision": 1,
             "dc_capacity_mw": 130,
             "export_limit_mw": 100,
+            "mounting_type": "fixed",
             **(
                 {
                     "region_revision": system.region.revision,

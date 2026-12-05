@@ -41,6 +41,8 @@ def issue_forecast_days(plant: Plant, days: ForecastDays, actor: User) -> None:
     rows = (Row(1, days.history, 100, 130),)
     capacity = enrol_capacity(plant, actor, now, rows)
     facts = PlantMethodFacts.objects.create(
+        latitude=plant.region.latitude,
+        longitude=plant.region.longitude,
         plant=plant,
         revision=1,
         altitude_m=100,
@@ -128,8 +130,6 @@ def test_a_member_configures_plants_production_and_forecast_mail(
     assert capacity_of(plant).rows.get().export_limit_mw == 100
     assert configuration.revision == 2
     assert configuration.mounting_type == "fixed"
-    assert configuration.surface_tilt_degrees == 33
-    assert configuration.surface_azimuth_degrees == 180
     system.region.refresh_from_db()
     assert system.region.deleted_at is None
     revisions = list(ProductionObservation.objects.filter(plant=plant).order_by("id"))

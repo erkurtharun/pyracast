@@ -87,6 +87,8 @@ def enroll(
         clock.setattr(timezone, "now", lambda: at)
         enrol_capacity(plant, system.admin, at)
         return PlantMethodFacts.objects.create(
+            latitude=plant.region.latitude,
+            longitude=plant.region.longitude,
             plant=plant,
             revision=1,
             altitude_m=1000,

@@ -222,8 +222,7 @@ forecast equivalence.
 The factor is 1 until a calibration is active. The transfer is flagged
 `unvalidated_reference_transfer`; it is not a PVWatts model and does not claim reference AC
 capacity equals plant DC capacity. Plant temperature and individual losses are not inferred from
-the reference site. Mounting (unknown, fixed or tracking) with optional fixed-array tilt and
-azimuth clockwise from true north is declared metadata; only tracking is consumed (below).
+the reference site. Mounting is declared as fixed or single-axis tracking. Fixed panels use horizontal geometry in the satellite outage reference.
 Results without tracking geometry are flagged `geometry_not_modeled`. Plant geometry is never
 inferred from a weather filename, and a grid export limit is not an inverter rating.
 

@@ -169,7 +169,6 @@ def test_location_change_events_name_their_request() -> None:
             expected_revision=system.region.revision,
             latitude=latitude,
             longitude=29,
-            timezone="Europe/Istanbul",
         ).pk
 
     rejected = requested(41)

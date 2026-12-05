@@ -14,7 +14,7 @@ from pyracast.plants.measurements import (
     selection_fingerprint,
 )
 from pyracast.plants.models import CalibrationRun, PlantConfiguration, ProductionObservation
-from tests.support.domain import NOW
+from tests.support.domain import NOW, plant_today
 from tests.support.provisional_measurements import DAY, acquisition, hourly_readings
 from tests.support.provisional_measurements import source as source
 
@@ -275,6 +275,8 @@ def test_acquisitions_cannot_cross_configuration_boundaries(
     configuration, _ = source
     snapshot = acquisition(source)
     other = PlantConfiguration.objects.create(
+        production_start=plant_today(),
+        mounting_type="fixed",
         region_id=configuration.plant.region_id,
         plant=configuration.plant,
         binding=configuration.binding,
