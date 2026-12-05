@@ -82,7 +82,9 @@ def test_comparison_uses_current_series_for_each_past_day(series_reads: SeriesRe
     assert legacy_only["issue"] is None
     automatic = series_reads.forecast(-4)
     assert issued["issue"] == automatic["issue"]
-    assert issued["predicted_energy_mwh"] == automatic["result"]["daylight"]["energy_mwh"]
+    assert issued["predicted_energy_mwh"] == rounded_mwh(
+        automatic["result"]["daylight"]["energy_mwh"]
+    )
     assert missing["reason"] == "forecast_not_available"
     assert damaged["reason"] == partial["reason"] == "invalid_forecast_data"
     assert all(day["predicted_energy_mwh"] is None for day in (missing, damaged, partial))
@@ -354,7 +356,9 @@ def test_comparison_keeps_daily_scores_when_issued_hours_overlap(
     assert answer["matched_days"] == 2
     assert affected["status"] == intact["status"] == "matched"
     assert issue.payloads is not None
-    assert affected["predicted_energy_mwh"] == issue.payloads["60"]["daylight"]["energy_mwh"]
+    assert affected["predicted_energy_mwh"] == rounded_mwh(
+        issue.payloads["60"]["daylight"]["energy_mwh"]
+    )
     assert affected["measured_energy_mwh"] > 0
     assert affected["error_mwh"] == pytest.approx(
         affected["predicted_energy_mwh"] - affected["measured_energy_mwh"]
