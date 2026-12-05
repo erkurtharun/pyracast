@@ -11,7 +11,7 @@ from django.urls import reverse
 from pyracast.accounts.models import OutboundMail
 from pyracast.connections.models import Provider, ProviderAccount, SiteBinding
 from pyracast.connections.secrets import encrypt_secret
-from pyracast.forecasts.models import CollectionJob
+from pyracast.forecasts.models import CollectionJob, RequestAttempt
 from pyracast.forecasts.validation import validate_binding
 from pyracast.plants.approval import approve_region, decide_review
 from pyracast.plants.models import Plant, PlantConfiguration, PlantMethodFacts
@@ -37,6 +37,9 @@ pytestmark = pytest.mark.django_db(transaction=True)
 SETUP_CHANGED = "The plant changed after this page opened. Reload the plant and review it again."
 STATUS_CHANGED = (
     "The review status changed after this page opened. Reload the plant and review it again."
+)
+SETUP_REFUSED = (
+    "The setup could not be applied. Check the values or reload if the plant or account changed."
 )
 PROVIDER_RECORDS = (
     "forecasts_collectionjob",
@@ -437,6 +440,28 @@ def test_site_free_page_refuses_approval_after_the_plant_changes(
     html = assert_stale_approval_refused(site_free.client, region, post, message)
     assert 'value="approve"' not in html
     assert 'value="validate"' not in html
+
+
+def test_validating_a_region_without_a_site_is_refused_and_spends_no_provider_request(
+    site_free: SiteFree,
+) -> None:
+    events = AuditEvent.objects.count()
+
+    response = site_free.client.post(
+        plant_url(site_free.region),
+        {
+            "action": "validate",
+            "binding_id": "",
+            "expected_revision": site_free.region.revision,
+            "expected_status": site_free.region.status,
+        },
+    )
+
+    assert response.status_code == 400
+    assert SETUP_REFUSED in response.content.decode()
+    assert not RequestAttempt.objects.exists()
+    assert not CollectionJob.objects.exists()
+    assert AuditEvent.objects.count() == events
 
 
 @pytest.mark.parametrize("action", ["configure", "validate"])
