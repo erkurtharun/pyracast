@@ -59,6 +59,8 @@ PURGED = frozenset(
         "plants.ForecastIssuance",
         "plants.MethodIssue",
         "plants.Plant",
+        "plants.PlantCapacity",
+        "plants.PlantCapacityRow",
         "plants.PlantConfiguration",
         "plants.PlantEvent",
         "plants.PlantMethodFacts",

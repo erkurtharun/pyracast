@@ -72,6 +72,7 @@ from pyracast.plants.models import (
     MeasurementBasis,
     MethodIssue,
     MethodIssueStatus,
+    PlantCapacity,
     PlantConfiguration,
     PlantEvent,
     PlantProductionPlan,
@@ -412,6 +413,10 @@ def _plant_event(monkeypatch: pytest.MonkeyPatch) -> models.Model:
     return PlantEvent.objects.filter(plant=make_plant(monkeypatch)[1]).earliest("pk")
 
 
+def _plant_capacity(monkeypatch: pytest.MonkeyPatch) -> models.Model:
+    return capacity_of(make_plant(monkeypatch)[1])
+
+
 def _method_issue(monkeypatch: pytest.MonkeyPatch) -> models.Model:
     system, plant = make_plant(monkeypatch)
     return MethodIssue.objects.create(
@@ -595,6 +600,7 @@ STORED_VOCABULARIES = (
     ),
     StoredVocabulary(CalibrationRun, "assessment", _calibration_run, published=False),
     StoredVocabulary(PlantEvent, "action", _plant_event),
+    StoredVocabulary(PlantCapacity, "origin", _plant_capacity, published=False),
     StoredVocabulary(MethodIssue, "version", _method_issue, published=False),
     StoredVocabulary(MethodIssue, "mode", _method_issue, published=False),
     StoredVocabulary(MethodIssue, "origin", _method_issue, published=False),
