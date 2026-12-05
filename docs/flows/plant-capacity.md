@@ -82,7 +82,7 @@ sequenceDiagram
 | Invalid input, unknown revision or entry, nonpositive or nonfinite capacity | `400 invalid_request` |
 | Duplicate day, equal neighboring values, or no row in force today after the change | `400 invalid_request`. A duplicate day identifies the existing entry. |
 | Suspended plant | `400 plant_edit_blocked` |
-| Another save changed or deleted the targeted row; for a delete, changed, deleted or added a row directly before or after it; for a correction that moves its row away, made the two rows it stood between equal | `409 capacity_entry_changed` with the current plant as `current` (the shared plant conflict shape), unless the requested result already holds |
+| Another save changed or deleted the targeted row; for a delete, changed, deleted or added a row directly before or after it; for a correction that moves its row away, made the two rows it stood between equal when they were not on the confirmed list (a move that already joined equal rows there keeps its field error) | `409 capacity_entry_changed` with the current plant as `current` (the shared plant conflict shape), unless the requested result already holds |
 | Database lock timeout, deadlock or canceled query | `503 busy`, `503 database_conflict` or `503 request_timeout`, respectively |
 | Console capacity form invalid, capacity fields submitted after approval, or details form stale | HTTP 400 form page. The latter two use form error codes `invalid_request` and `conflict`, respectively. |
 | Capacity changed since the console approval page opened | HTTP 400 review page with the `conflict` refusal message. |
@@ -106,11 +106,13 @@ sequenceDiagram
   processed outage history queues a recheck within the scan's history limit. The scan can
   rewind further to the start of an active stop or overlapping baseline within that limit.
 - Before schema changes, `src/pyracast/plants/migrations/0017_plant_capacity.py` validates the
-  latest dated list wherever facts exist. A configured plant requires facts and a current
-  configuration matching today's pair, as must any submission awaiting approval for that
-  plant. An unconfigured plant requires a submission with both values. The cutover copies
-  facts revisions, links existing issues and retrospective requests by their original facts
-  revision, and preserves the panel value from each outage's declared configuration.
+  latest dated list wherever facts exist. A configured plant requires facts, and any submission
+  awaiting approval for it must match today's row. A current configuration whose pair differs
+  from today's row is reported in the migration output (plant ID and both pairs) and enters no
+  row: the dated list stays. An unconfigured plant requires a submission with both values. The
+  cutover copies facts revisions, links existing issues and retrospective requests by their
+  original facts revision, and preserves the panel value from each outage's declared
+  configuration, so scenarios of issued days keep their figures.
 
 ## Tests
 
