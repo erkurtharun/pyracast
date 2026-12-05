@@ -8,6 +8,7 @@ import {
     headToHead,
     hourlyErrorShare,
     hourlyScores,
+    rangeCoverage,
     rangeTotals,
     type Closer,
     type ComparisonDayData,
@@ -133,15 +134,6 @@ function ScoreBlock({
     );
 }
 
-function rangeCoverage(hours: number, days: number, requested: number) {
-    return {
-        hours,
-        days,
-        requested,
-        coverage: days < requested ? "partial" : "all",
-    };
-}
-
 function RangeHourlyTotals({
     totals: { forecast, plan, hours, days, requested },
     counts,
@@ -155,7 +147,10 @@ function RangeHourlyTotals({
     const average = closer(forecast.average, plan.average);
     const total = closer(forecast.total, plan.total);
     const coverage = rangeCoverage(hours, days, requested);
-    const rows = [
+    const rows: (typeof forecast & {
+        side: Exclude<Closer["kind"], "equal">;
+        label: string;
+    })[] = [
         { side: "forecast", label: t("daily_forecast"), ...forecast },
         { side: "plan", label: t("plant_plan"), ...plan },
     ];
@@ -164,7 +159,7 @@ function RangeHourlyTotals({
         <section className="comparison-score">
             <h3>{title}</h3>
             <ScrollRegion label={title}>
-                <table className="comparison-values comparison-totals">
+                <table className="comparison-values comparison-totals comparison-range-totals">
                     <caption className="sr-only">{title}</caption>
                     <thead>
                         <tr>

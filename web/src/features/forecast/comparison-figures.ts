@@ -6,6 +6,8 @@ export type ComparisonDayData = Performance["days"][number];
 export type Closer =
     { kind: "equal" } | { kind: "forecast" | "plan"; margin: number };
 
+const exactHundredthsLimit = 1e13;
+
 export function closer(forecast: number, plan: number): Closer;
 export function closer(
     forecast: number | null,
@@ -33,8 +35,12 @@ export function hourlyErrorShare(
     forecast: number,
     plan: number,
 ) {
-    return Math.round(
-        (hundredths(margin) * 100) / hundredths(Math.max(forecast, plan)),
+    const larger = Math.max(forecast, plan);
+    if (larger >= exactHundredthsLimit)
+        return Math.round((margin / larger) * 100);
+    const denominator = BigInt(hundredths(larger));
+    return Number(
+        (BigInt(hundredths(margin)) * 100n + denominator / 2n) / denominator,
     );
 }
 
@@ -64,8 +70,17 @@ export function rangeTotals(data: Performance) {
     };
 }
 
+export function rangeCoverage(hours: number, days: number, requested: number) {
+    return {
+        hours,
+        days,
+        requested,
+        coverage: days < requested ? "partial" : "all",
+    };
+}
+
 function difference(value: number, actual: number) {
-    if (Math.max(Math.abs(value), Math.abs(actual)) >= 1e13)
+    if (Math.max(Math.abs(value), Math.abs(actual)) >= exactHundredthsLimit)
         return value - actual;
     return (hundredths(value) - hundredths(actual)) / 100;
 }

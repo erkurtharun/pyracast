@@ -842,16 +842,29 @@ def test_two_large_actuals_keep_plan_mae_finite_when_absolute_totals_overflow(
     assert summary["plan_hourly_error_sum_mwh"] is None
 
 
-def test_one_out_of_range_hourly_error_sum_hides_both_totals(series_reads: SeriesReads) -> None:
+@pytest.mark.parametrize(
+    ("plan_mwh", "forecast_mw", "plan_mean", "forecast_mean"),
+    [
+        pytest.param(1, 0, 4999999999999.0, 5000000000000.0, id="forecast"),
+        pytest.param(0, 1, 5000000000000.0, 4999999999999.0, id="plan"),
+    ],
+)
+def test_one_out_of_range_hourly_error_sum_hides_both_totals(
+    series_reads: SeriesReads,
+    plan_mwh: int,
+    forecast_mw: float,
+    plan_mean: float,
+    forecast_mean: float,
+) -> None:
     read = series_reads
-    plan = company_plan(read, -1, {12: 1, 13: 1})
-    read.issue(-1, issued_at=plan.decision_at, power_mw=0)
+    plan = company_plan(read, -1, {12: plan_mwh, 13: plan_mwh})
+    read.issue(-1, issued_at=plan.decision_at, power_mw=forecast_mw)
     read.meter(-1, 0, by_hour={12: 5e12, 13: 5e12})
 
     summary, _ = _comparison(read)
     assert summary["matched_hours"] == 2
-    assert summary["forecast_hourly_mae_mwh"] == 5000000000000.0
-    assert summary["plan_hourly_mae_mwh"] == 4999999999999.0
+    assert summary["forecast_hourly_mae_mwh"] == forecast_mean
+    assert summary["plan_hourly_mae_mwh"] == plan_mean
     assert summary["forecast_hourly_error_sum_mwh"] is None
     assert summary["plan_hourly_error_sum_mwh"] is None
 

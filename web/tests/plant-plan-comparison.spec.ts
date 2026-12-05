@@ -12,7 +12,11 @@ import { expect, test } from "./support/test";
 const comparison = `${plantPath}/production/?view=comparison`;
 const date = "2026-12-03";
 const slot = "2026-12-02T06:50:00Z";
-const hourlyValues = [
+const hourlyValues: readonly (readonly [
+    actual: number,
+    forecast: number,
+    plan: number,
+])[] = [
     [0, 0.05, 0.27],
     [0, 2.03, 10.3],
     [6.28, 4.07, 20.3],
@@ -24,7 +28,7 @@ const hourlyValues = [
     [11.01, 3.0, 19.1],
     [2.89, 1.62, 10.3],
     [0, 0.06, 0.22],
-] as const;
+];
 const endpoint = (hour: number) =>
     `${date}T${String(hour).padStart(2, "0")}:00:00+03:00`;
 const hours = hourlyValues.map(([actual, forecast], index) => ({
@@ -111,10 +115,56 @@ const summary = {
 const singleDaySummary = {
     ...summary,
     compared_hour_days: 1,
+    compared_plan_days: 1,
+    forecast_closer_days: 0,
+    plan_closer_days: 1,
+    equal_days: 0,
     matched_hours: 11,
+    forecast_hourly_mae_mwh: 9.69,
+    plan_hourly_mae_mwh: 9.08,
+    forecast_daily_mae_mwh: 102.27,
+    plan_daily_mae_mwh: 10.94,
     forecast_hourly_error_sum_mwh: 106.55,
     plan_hourly_error_sum_mwh: 99.88,
 };
+
+function partialRangeDay(day: string): typeof scoredDay {
+    const forecastSlot = day === date ? slot : "2026-12-01T06:50:00Z";
+    const pairedHours = hours.map((hour, index) => ({
+        ...hour,
+        start: hour.start.replace(date, day),
+        end: hour.end.replace(date, day),
+        measured_energy_mwh: 10,
+        predicted_energy_mwh: index === 5 ? 18.05 : 10,
+        error_mwh: index === 5 ? 8.05 : 0,
+    }));
+    return {
+        ...scoredDay,
+        date: day,
+        forecast_slot_at: forecastSlot,
+        measured_energy_mwh: 110,
+        predicted_energy_mwh: 118.05,
+        error_mwh: 8.05,
+        hourly_mae_mwh: 0.73,
+        hours: pairedHours,
+        plan_comparison: {
+            ...plan,
+            forecast_slot_at: forecastSlot,
+            planned_energy_mwh: 114,
+            plan_error_mwh: 4,
+            forecast_hourly_mae_mwh: 0.73,
+            plan_hourly_mae_mwh: 0.36,
+            hours: pairedHours.map((hour, index) => ({
+                start: hour.start,
+                end: hour.end,
+                actual_energy_mwh: hour.measured_energy_mwh,
+                forecast_energy_mwh: hour.predicted_energy_mwh,
+                planned_energy_mwh: index === 5 ? 14 : 10,
+                provisional_production: true,
+            })),
+        },
+    };
+}
 
 async function checkWidths(page: Page, totals?: Locator) {
     for (const width of [320, 390]) {
@@ -225,6 +275,7 @@ async function openRange(
     language: "en" | "tr",
     requested: number,
     figures: RangeSummary,
+    pairedDay?: (day: string) => typeof scoredDay,
 ) {
     const last = Date.parse(date);
     const dates = Array.from({ length: requested }, (_, index) =>
@@ -240,16 +291,25 @@ async function openRange(
         end_date: date,
         requested_days: requested,
         plan_comparison: planSummary,
-        days: dates.map((day) =>
-            day === date
+        days: dates.map((day, index) => {
+            if (pairedDay) {
+                return index < requested - planSummary.compared_hour_days
+                    ? {
+                          ...dayWithoutForecast,
+                          date: day,
+                          plan_comparison: null,
+                      }
+                    : pairedDay(day);
+            }
+            return day === date
                 ? scoredDay
                 : {
                       ...scoredDay,
                       date: day,
                       hours: [],
                       plan_comparison: { ...plan, hours: [] },
-                  },
-        ),
+                  };
+        }),
     }));
     await page.clock.setFixedTime(new Date("2026-12-04T12:00:00Z"));
     await page.goto(`${comparison}&start=${first}&end=${date}`);
@@ -387,14 +447,25 @@ for (const language of ["en", "tr"] as const) {
     test(`hourly totals name the days covered in a partial range in ${language}`, async ({
         page,
     }) => {
-        await openRange(page, language, 30, {
-            forecast_hourly_mae_mwh: 0.73,
-            plan_hourly_mae_mwh: 0.36,
-            forecast_hourly_error_sum_mwh: 16.1,
-            plan_hourly_error_sum_mwh: 8,
-            matched_hours: 22,
-            compared_hour_days: 2,
-        });
+        await openRange(
+            page,
+            language,
+            30,
+            {
+                forecast_hourly_mae_mwh: 0.73,
+                plan_hourly_mae_mwh: 0.36,
+                forecast_daily_mae_mwh: 8.05,
+                plan_daily_mae_mwh: 4,
+                forecast_hourly_error_sum_mwh: 16.1,
+                plan_hourly_error_sum_mwh: 8,
+                matched_hours: 22,
+                compared_hour_days: 2,
+                compared_plan_days: 2,
+                forecast_closer_days: 0,
+                plan_closer_days: 2,
+            },
+            partialRangeDay,
+        );
         await expect(
             page.getByText(
                 tr
@@ -405,18 +476,21 @@ for (const language of ["en", "tr"] as const) {
         await expect(
             page.getByText(tr ? "(%51 daha az hata)" : "(51% less error)"),
         ).toBeVisible();
+        await expect(
+            page.getByText(
+                tr
+                    ? "Daha yakın olduğu tam gün: Pyracast 0, santral planı 2"
+                    : "Closer on complete days: Pyracast 0 days, plant plan 2 days",
+                { exact: true },
+            ),
+        ).toBeVisible();
         expect(await accessibilityViolations(page)).toEqual([]);
     });
 
     test(`a range with one compared day shows coverage with the averages in ${language}`, async ({
         page,
     }) => {
-        await openRange(page, language, 30, {
-            forecast_hourly_error_sum_mwh: 106.55,
-            plan_hourly_error_sum_mwh: 99.88,
-            compared_hour_days: 1,
-            matched_hours: 11,
-        });
+        await openRange(page, language, 30, singleDaySummary, () => scoredDay);
         await expect(
             page.getByRole("heading", { name: averageTitle, level: 3 }),
         ).toBeVisible();
@@ -431,6 +505,14 @@ for (const language of ["en", "tr"] as const) {
             page.getByRole("columnheader", { name: totalTitle, exact: true }),
         ).toHaveCount(0);
         await expect(page.getByText(totalSentence)).toHaveCount(0);
+        await expect(
+            page.getByText(
+                tr
+                    ? "Daha yakın olduğu tam gün: Pyracast 0, santral planı 1"
+                    : "Closer on complete days: Pyracast 0 days, plant plan 1 day",
+                { exact: true },
+            ),
+        ).toBeVisible();
         expect(await accessibilityViolations(page)).toEqual([]);
     });
 
@@ -577,6 +659,17 @@ for (const language of ["en", "tr"] as const) {
         await expect(
             page.getByText(tr ? "(%19 daha az hata)" : "(19% less error)"),
         ).toBeVisible();
+        const verdict = table.locator("xpath=ancestor::section[1]/p[1]");
+        const bodySize = await verdict.evaluate(
+            (paragraph) => getComputedStyle(paragraph).fontSize,
+        );
+        expect(
+            await table
+                .locator("tbody td:first-of-type, th[scope]")
+                .evaluateAll((cells) =>
+                    cells.map((cell) => getComputedStyle(cell).fontSize),
+                ),
+        ).toEqual([bodySize, bodySize, bodySize, bodySize, bodySize, bodySize]);
         await checkWidths(page, table);
         const time = page.getByRole("combobox", {
             name: tr ? "Tahmin saati" : "Forecast time",
@@ -624,6 +717,51 @@ for (const language of ["en", "tr"] as const) {
             expect(await accessibilityViolations(page)).toEqual([]);
         });
     }
+
+    test(`the range table rounds an error share just below the next percent in ${language}`, async ({
+        page,
+    }) => {
+        await openRange(page, language, 2, {
+            forecast_hourly_mae_mwh: 5_000_000_000,
+            plan_hourly_mae_mwh: 999_999_999_999.99,
+            forecast_hourly_error_sum_mwh: 10_000_000_000,
+            plan_hourly_error_sum_mwh: 1_999_999_999_999.98,
+            matched_hours: 2,
+            compared_hour_days: 2,
+            compared_plan_days: 0,
+            forecast_closer_days: 0,
+            plan_closer_days: 0,
+        });
+        const table = page.getByRole("table", { name: title, exact: true });
+        const verdict = table.locator("xpath=ancestor::section[1]/p[1]");
+        await expect(verdict).toContainText(
+            tr ? "(%99 daha az hata)." : "(99% less error).",
+        );
+        await expect(verdict).not.toContainText(tr ? "%100" : "100%");
+    });
+
+    test(`a range with very large errors shows the error share in ${language}`, async ({
+        page,
+    }) => {
+        await openRange(page, language, 2, {
+            forecast_hourly_mae_mwh: 1,
+            plan_hourly_mae_mwh: 1e308,
+            forecast_hourly_error_sum_mwh: null,
+            plan_hourly_error_sum_mwh: null,
+            compared_hour_days: 1,
+            matched_hours: 1,
+            compared_plan_days: 0,
+            forecast_closer_days: 0,
+            plan_closer_days: 0,
+        });
+        const verdict = page
+            .getByRole("heading", { name: averageTitle, level: 3 })
+            .locator("xpath=following-sibling::p[1]");
+        await expect(verdict).toContainText(
+            tr ? "(%100 daha az hata)" : "(100% less error)",
+        );
+        await expect(verdict).not.toContainText("NaN");
+    });
 }
 
 for (const language of ["en", "tr"] as const) {

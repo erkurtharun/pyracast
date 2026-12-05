@@ -3,7 +3,7 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
-from typing import TYPE_CHECKING, Literal, TypedDict, get_args
+from typing import TYPE_CHECKING, Literal, NamedTuple, TypedDict, get_args
 
 from pyracast.epias import TIMEZONE as _MARKET_ZONE
 from pyracast.forecasts.faults import CALCULATION_FAULTS, log_fault
@@ -216,6 +216,11 @@ class _MatchedHour:
     provisional: bool
 
 
+class _HourlyErrors(NamedTuple):
+    plan: list[float]
+    forecast: list[float]
+
+
 def _forecast_by_interval(issue: MethodIssue | None) -> dict[tuple[datetime, datetime], float]:
     if issue is None:
         return {}
@@ -297,28 +302,28 @@ def _day_report(
         "matched_hours": len(matched),
         "planned_energy_mwh": total,
         "plan_error_mwh": energy_difference(total, actual),
-        **_errors(*_absolute_errors(matched)),
+        **_errors(_absolute_errors(matched)),
         "hours": hours,
     }
 
 
-def _absolute_errors(hours: Sequence[_MatchedHour]) -> tuple[list[float], list[float]]:
-    return (
-        [abs(known_energy_difference(hour.planned, hour.actual)) for hour in hours],
-        [abs(known_energy_difference(hour.forecast, hour.actual)) for hour in hours],
+def _absolute_errors(hours: Sequence[_MatchedHour]) -> _HourlyErrors:
+    return _HourlyErrors(
+        plan=[abs(known_energy_difference(hour.planned, hour.actual)) for hour in hours],
+        forecast=[abs(known_energy_difference(hour.forecast, hour.actual)) for hour in hours],
     )
 
 
-def _errors(plan: Sequence[float], forecast: Sequence[float]) -> _PlanErrors:
+def _errors(errors: _HourlyErrors) -> _PlanErrors:
     return {
-        "plan_hourly_mae_mwh": rounded_mean(plan),
-        "forecast_hourly_mae_mwh": rounded_mean(forecast),
+        "plan_hourly_mae_mwh": rounded_mean(errors.plan),
+        "forecast_hourly_mae_mwh": rounded_mean(errors.forecast),
     }
 
 
-def _error_sums(plan: Sequence[float], forecast: Sequence[float]) -> _PlanErrorSums:
-    plan_total = rounded_sum(plan)
-    forecast_total = rounded_sum(forecast)
+def _error_sums(errors: _HourlyErrors) -> _PlanErrorSums:
+    plan_total = rounded_sum(errors.plan)
+    forecast_total = rounded_sum(errors.forecast)
     if plan_total is None or forecast_total is None:
         plan_total = forecast_total = None
     return {
@@ -571,8 +576,8 @@ def plan_comparison(
             "matched_hours": len(all_matched),
             "planned_hours": sum(report["planned_hours"] for report in reports.values()),
             "provisional_hours": provisional_hours,
-            **_errors(*errors),
-            **_error_sums(*errors),
+            **_errors(errors),
+            **_error_sums(errors),
             "financial_scenario": plan_financial_scenario(
                 scenario_hours, supported_basis=priced_basis
             )
