@@ -59,6 +59,8 @@ sequenceDiagram
 
 ## Authorization
 
+A [support visit](support-visit.md) reads workspace members, their roles and pending invitations. Invitation and removal controls require administrator membership.
+
 - Authentication and CSRF: `SessionAuthentication` plus `RoutePolicy` (`REST_FRAMEWORK` in `settings.py`); CSRF is enforced on an authenticated `POST` and `DELETE`, and the SPA sends `X-CSRFToken` from the session payload.
 - Route: every invitation route is `ADMIN` in `ROUTE_POLICIES` (`pyracast.api.permissions`): an active administrator membership of `tenant_id`, without a lock.
 - Operation: `authorize_workspace_admin` locks the tenant row and re-reads the membership; with `platform=True` a platform administrator replaces the membership check. An `admin` invitation needs platform authority (403 `platform_admin_required` otherwise) and a workspace without administrator (409 `workspace_admin_changed`); the API only ever invites viewers.

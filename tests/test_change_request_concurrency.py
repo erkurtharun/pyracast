@@ -31,7 +31,7 @@ from tests.support.change_request_boundaries import (
     production_request,
     review_fingerprint,
 )
-from tests.support.domain import NOW
+from tests.support.domain import NOW, member_access
 from tests.support.metering import FixtureClient, connect, day_data
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -354,7 +354,11 @@ def test_detail_read_allows_publication_and_binds_fingerprint_to_returned_values
     def read() -> dict[str, Any]:
         connections.close_all()
         try:
-            return queries.request_detail(case.system.member, case.system.tenant.pk, proposal.pk)
+            return queries.request_detail(
+                member_access(case.system.member, case.system.tenant.pk),
+                case.system.tenant.pk,
+                proposal.pk,
+            )
         finally:
             connections.close_all()
 

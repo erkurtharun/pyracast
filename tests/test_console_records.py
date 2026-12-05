@@ -6,6 +6,7 @@ from django.test import Client
 from django.urls import reverse
 from django.utils import timezone
 
+from pyracast.accounts.models import UserLanguagePreference
 from pyracast.connections.models import ProviderAccount, SiteBinding
 from pyracast.forecasts.models import CollectionJob, RequestAttempt
 from pyracast.notifications.models import NotificationDelivery
@@ -24,6 +25,8 @@ from tests.support.api import verified_admin
 from tests.support.domain import NOW
 from tests.support.notifications import SLOT, saved
 from tests.support.plant_operations import make_plant
+from tests.support.support_visits import operator_in_visit, support_headers
+from tests.support.workspace_screens import workspace_screens
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -121,7 +124,6 @@ def test_the_record_browser_keeps_provider_account_events(monkeypatch: pytest.Mo
 
 def test_support_visits_show_their_workspace_and_accessed_data_read_only() -> None:
     from tests.support.domain import make_system
-    from tests.support.support_visits import operator_in_visit, support_headers
 
     tenant = make_system().tenant
     client, visit = operator_in_visit(tenant)
@@ -145,6 +147,55 @@ def test_support_visits_show_their_workspace_and_accessed_data_read_only() -> No
     assert client.post(f"{records}{visit.pk}/change/", {}).status_code == 403
     assert client.get(f"{records}{visit.pk}/delete/").status_code == 404
     assert client.get(f"{records}add/").status_code == 404
+
+
+@pytest.mark.parametrize(
+    ("language", "labels"),
+    [
+        (
+            "en",
+            (
+                "Production",
+                "Outages",
+                "Location change requests",
+                "Forecast email",
+                "Inbox",
+                "Members",
+                "Recycle bin",
+            ),
+        ),
+        (
+            "tr",
+            (
+                "Üretim",
+                "Kesintiler",
+                "Konum değişikliği talepleri",
+                "Tahmin e-postas\u0131",
+                "Gelen kutusu",
+                "Üyeler",
+                "Geri dönüşüm kutusu",
+            ),
+        ),
+    ],
+)
+def test_the_console_names_the_screens_read_during_a_visit(
+    language: str, labels: tuple[str, ...], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    screens = workspace_screens(monkeypatch)
+    client, visit = operator_in_visit(screens.tenant)
+    UserLanguagePreference.objects.update_or_create(
+        user=visit.user, defaults={"language": language}
+    )
+    headers = support_headers(client, visit)
+    paths = screens.paths()
+    for name in ("production", "outages", "location", "email", "pending", "members", "trash"):
+        assert client.get(paths[name], headers=headers).status_code == 200, name
+    detail = client.get(f"/admin/accounts/supportvisit/{visit.pk}/change/")
+    assert detail.status_code == 200
+    html = detail.content.decode()
+    assert f'<html lang="{language}"' in html
+    for label in labels:
+        assert f"{label} · " in html
 
 
 def test_support_visit_filters_and_times_use_the_console_record(

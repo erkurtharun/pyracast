@@ -112,9 +112,9 @@ export function Outages({
     }
     const controls = outageControls(screen, live);
     const derived =
-        reviewId === null && (direct || propose)
-            ? controls
-            : { ...controls, acts: false };
+        direct || propose
+            ? { ...controls, acts: controls.acts && reviewId === null }
+            : { ...controls, acts: false, offered: new Set<number>() };
     const { workflow } = screen;
     const section = useRef<HTMLElement>(null);
     const shown = useRef(workflow);
@@ -210,7 +210,8 @@ export function Outages({
     const hold = derived.hold && holdText(derived.hold);
     const unavailable = direct
         ? !configuration && t("configurationRequired")
-        : offer &&
+        : propose &&
+          offer &&
           !offer.can_propose &&
           reason(
               offer.proposal_unavailable_reason ?? "",
@@ -309,6 +310,7 @@ export function Outages({
                 scope={scope}
                 timezone={timezone}
                 direct={direct}
+                propose={propose}
                 locked={!!workflow || !!lost}
                 outages={resource.data?.results}
                 ceilings={configuration ?? undefined}

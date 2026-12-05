@@ -22,7 +22,7 @@ sequenceDiagram
     C-->>A: 303 to the workspace
     A->>W: Read with session tag and visit ID
     W->>D: Check access and record first successful read
-    W-->>A: Portfolio, Forecast or Comparison
+    W-->>A: Workspace administrator data
     A->>W: Leave
     W->>D: Close the matching visit once
     W-->>A: 204
@@ -32,7 +32,19 @@ sequenceDiagram
 
 - `accounts_supportvisit` stores the administrator, workspace ID and name, reason, session tag
   digest, start, deadline and closing. `accounts_supportread` records the first successful GET
-  for each screen and site. The portfolio read includes current plant settings.
+  for each screen and site. Plants include technical details and forecast email status and the last
+  delivery. Forecast and Comparison retain their administrator visibility. Actual production and
+  source details share the Production record. Outages and candidates share the Outages record.
+  Location change requests and Forecast email each have a site record. Inbox and request details,
+  Members and invitations, and Recycle bin each have a workspace record.
+- Forecast email includes settings, recipient addresses and placements, and recorded delivery
+  history. When recipients are visible, each row shows the effective placement and prefixes the
+  stored choice when it is Default or differs. History shows the recorded placements and wraps long
+  addresses in the recipients column.
+- Disabled checkboxes and radio buttons in read-only forms have high-contrast outlines and distinct
+  checked marks.
+- Member actions, personal pending-request markers, unread markers and review fingerprints are
+  suppressed. The personal inbox filter is absent and its API answer is empty.
 - PostgreSQL permits one open visit per account and one closing per visit. Both records are retained
   for at least 365 days. Workspace and site IDs survive deletion of those objects.
 - Security lines `support_entered`, `support_read` and `support_closed` carry IDs. A closing triggered
@@ -46,7 +58,11 @@ Entry requires the console's one-hour authenticator proof before it looks up a w
 the five-minute confirmation is due, the workspace form checks and saves the code under the account's
 locks. The visit opens in its own transaction. Reopening the same visit returns to its original deadline.
 An active membership uses its own role. A visit requires both headers, the original session,
-current platform authority and a matching workspace. Every route starts closed to a visit.
+current platform authority and a matching workspace. The route table explicitly opens each visit
+read. Writes, downloads, saved-figure days and the standalone region plant list are closed.
+The bound document opens Plants, plant sections, Members, Inbox and Recycle bin. Account,
+foreign workspace paths and unknown paths return to Plants before their screens mount.
+A new document outside the visited workspace opens without the visit, and reopening the workspace's address resumes it.
 
 ## Failure paths
 
@@ -60,8 +76,8 @@ current platform authority and a matching workspace. Every route starts closed t
 
 ## Rules and invariants
 
-Opening and reading send no customer messages and create no membership. The visit document stops
-its visit in one place, the visit binding of the session store, which outlives the screens: on
+Opening and reading send no customer messages, create no membership and mark no outcomes seen.
+The visit document stops its visit in the session store, which outlives the screens: on
 Leave before its post, at the deadline, on a `support_ended` answer and on a session read without
 its visit. Stopping clears the query cache through the client's owner, unmounts the screens and is
 final for the document; a later session read naming the visit changes nothing. From then on, and
@@ -74,7 +90,8 @@ document keeps no workspace data in device storage.
 ## Tests
 
 `tests/test_support_entry.py`, `tests/test_support_access.py`, `tests/test_support_refusals.py`,
-`tests/test_support_figures.py`, `tests/test_support_records.py` and the support cases in
-`tests/test_route_policy.py` cover entry, access, audit, figures and PostgreSQL constraints.
+`tests/test_support_figures.py`, `tests/test_support_records.py`, `tests/test_support_screens.py`,
+`tests/test_workspace_answers_unchanged.py` and the support cases in `tests/test_route_policy.py`
+cover entry, access, audit, figures and PostgreSQL constraints.
 `web/tests/support-visit.spec.ts`, `web/production-tests/saved-pages.spec.ts` and
 `web/integration/support-visit.spec.ts` cover the app, device and console workflow.

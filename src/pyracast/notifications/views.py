@@ -9,6 +9,7 @@ from rest_framework.response import Response
 from rest_framework.utils.serializer_helpers import ReturnDict
 from rest_framework.views import APIView
 
+from pyracast.accounts.authorization import access_of
 from pyracast.db import read_snapshot
 from pyracast.notifications.operations import configure_reminders, get_reminder_schedule
 from pyracast.notifications.overview import reminder_overview
@@ -49,7 +50,7 @@ class RemindersView(APIView):
         now = timezone.now()
         with read_snapshot():
             schedule, administrator = get_reminder_schedule(
-                cast(User, request.user), tenant_id, region_id, now
+                access_of(request._request), tenant_id, region_id, now
             )
             overview = reminder_overview(schedule, now, administrator=administrator)
         return Response(ReminderOutput(overview).data)

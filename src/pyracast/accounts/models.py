@@ -101,6 +101,13 @@ class SupportScreen(models.TextChoices):
     PORTFOLIO = "portfolio", gettext_lazy("Plants and settings")
     FORECAST = "forecast", gettext_lazy("Forecast")
     COMPARISON = "comparison", gettext_lazy("Comparison")
+    PRODUCTION = "production", gettext_lazy("Production")
+    OUTAGES = "outages", gettext_lazy("Outages")
+    LOCATION = "location", gettext_lazy("Location change requests")
+    EMAIL = "email", gettext_lazy("Forecast email")
+    INBOX = "inbox", gettext_lazy("Inbox")
+    MEMBERS = "members", gettext_lazy("Members")
+    TRASH = "trash", gettext_lazy("Recycle bin")
 
 
 class SupportVisit(models.Model):

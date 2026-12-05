@@ -1611,7 +1611,7 @@
   ["accounts_supportread", "accounts_supportread_visit_id_afeaba7e_fk_accounts_", "f", "FOREIGN KEY (visit_id) REFERENCES accounts_supportvisit(id) DEFERRABLE INITIALLY DEFERRED", "true", "true", "true", "true", "true"],
   ["accounts_supportread", "accounts_supportread_visit_id_not_null", "n", "NOT NULL visit_id", "false", "false", "true", "false", "true"],
   ["accounts_supportread", "supportread_once_uniq", "u", "UNIQUE NULLS NOT DISTINCT (visit_id, screen, site_id)", "false", "false", "true", "true", "true"],
-  ["accounts_supportread", "supportread_screen_chk", "c", "CHECK (((screen)::text = ANY ((ARRAY['portfolio'::character varying, 'forecast'::character varying, 'comparison'::character varying])::text[])))", "false", "false", "true", "false", "true"],
+  ["accounts_supportread", "supportread_screen_chk", "c", "CHECK (((screen)::text = ANY ((ARRAY['portfolio'::character varying, 'forecast'::character varying, 'comparison'::character varying, 'production'::character varying, 'outages'::character varying, 'location'::character varying, 'email'::character varying, 'inbox'::character varying, 'members'::character varying, 'trash'::character varying])::text[])))", "false", "false", "true", "false", "true"],
   ["accounts_supportvisit", "accounts_supportvisit_ends_at_not_null", "n", "NOT NULL ends_at", "false", "false", "true", "false", "true"],
   ["accounts_supportvisit", "accounts_supportvisit_id_not_null", "n", "NOT NULL id", "false", "false", "true", "false", "true"],
   ["accounts_supportvisit", "accounts_supportvisit_pkey", "p", "PRIMARY KEY (id)", "false", "false", "true", "true", "true"],

@@ -3,6 +3,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import timedelta
 from typing import Any
+from uuid import uuid4
 
 import pytest
 from django.contrib.auth.models import User
@@ -21,18 +22,18 @@ from pyracast.accounts.models import (
     WorkspaceInvitation,
     WorkspaceRole,
 )
+from pyracast.api.serializers import LocationChangeInput
 from pyracast.change_requests.models import ChangeRequest
 from pyracast.db import read_snapshot
-from pyracast.incidents.models import PlantIncident
+from pyracast.incidents.models import OutageCandidate, PlantIncident
 from pyracast.notifications.models import NotificationDelivery, ReminderRecipient, ReminderSchedule
-from pyracast.plants.models import Plant, ProductionObservation
-from pyracast.plants.operations import create_plant
-from pyracast.plants.parameters import PlantParameters
+from pyracast.plants.models import Plant, PlantProductionPlan, ProductionObservation
+from pyracast.regions.models import Region, RegionLocationChangeRequest
 from pyracast.regions.operations import submit_region
-from tests.support.api import verified_admin
-from tests.support.domain import make_system
+from tests.support.domain import NOW, make_system
 from tests.support.plant_operations import make_plant
-from tests.support.support_visits import open_path, operator_in_visit, reads, support_headers
+from tests.support.support_visits import operator_in_visit, reads, support_headers
+from tests.support.workspace_screens import client_for, workspace_screens
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -44,11 +45,15 @@ def state() -> dict[str, list[dict[str, Any]]]:
         WorkspaceInvitation,
         ChangeRequest,
         PlantIncident,
+        OutageCandidate,
         NotificationDelivery,
         ReminderRecipient,
         ReminderSchedule,
         Plant,
+        PlantProductionPlan,
         ProductionObservation,
+        Region,
+        RegionLocationChangeRequest,
     )
     return {
         model._meta.label: list(model._default_manager.order_by("pk").values()) for model in tables
@@ -59,27 +64,52 @@ def test_a_visit_refuses_writes_and_closed_reads_without_changing_customer_data(
     monkeypatch: pytest.MonkeyPatch,
     pyracast_logs: pytest.LogCaptureFixture,
 ) -> None:
-    system, plant = make_plant(monkeypatch)
-    viewer = User.objects.create(username="workspace-viewer")
-    Membership.objects.create(
-        user=viewer,
-        tenant=system.tenant,
-        role="viewer",
-    )
-    client, _ = verified_admin()
-    client.post(open_path(system.tenant), {"reason": "Guard the workspace"})
-    session = client.get("/api/session/").json()
-    visit = session.get("support") or {}
-    headers = {
-        "X-Session-Tag": session["session_tag"],
-        "X-Support-Visit": str(visit.get("visit_id", 1)),
-    }
-    tenant_url = f"/api/tenants/{system.tenant.pk}/"
-    region_url = f"{tenant_url}regions/{system.region.pk}/"
-    plant_url = f"{region_url}plants/{plant.pk}/"
-    start = timezone.now().replace(minute=0, second=0, microsecond=0) - timedelta(days=1)
+    screens = workspace_screens(monkeypatch)
+    plant = screens.plant
+    client, visit = operator_in_visit(screens.tenant)
+    headers = support_headers(client, visit)
+    tenant_url = screens.base
+    region_url = screens.region_path(plant)
+    plant_url = screens.plant_path
+    start = NOW - timedelta(days=1)
     finish = start + timedelta(hours=1)
     location = {"name": "New site", "latitude": 41, "longitude": 29, "timezone": "Europe/Istanbul"}
+    location_change = {
+        "expected_revision": plant.region.revision,
+        "latitude": 40.8,
+        "longitude": 29.3,
+        "timezone": "Europe/Istanbul",
+        "reason": "Grid pin",
+    }
+    location_input = LocationChangeInput(data=location_change)
+    assert location_input.is_valid(), location_input.errors
+    incident = {
+        "kind": "inverter",
+        "title": "Downtime",
+        "starts_at": start.isoformat(),
+        "ends_at": finish.isoformat(),
+        "available_dc_mw": 0,
+    }
+    observation = {"starts_at": start.isoformat(), "ends_at": finish.isoformat(), "energy": 1}
+    changes = {
+        "configuration_id": plant.current_configuration_id,
+        "unit": "MWh",
+        "changes": [observation | {"expected_revision_id": None, "action": "set"}],
+    }
+    reminders = {
+        "enabled": False,
+        "include_workspace_members": False,
+        "language": "en",
+        "recipients": [],
+        "times": [],
+        "expected_revision": 1,
+    }
+    request = screens.paths()["proposal"]
+    fingerprint = client_for(screens.admin).get(request).json()["review_fingerprint"]
+    assert fingerprint.startswith("v1:")
+    outage = plant_url + f"outages/{screens.outage.pk}/"
+    candidate = plant_url + f"outage-candidates/{screens.candidate.pk}/"
+    invitation = tenant_url + f"invitations/{screens.invitation.pk}/"
     actions: tuple[tuple[str, str, dict[str, Any]], ...] = (
         (
             "PUT",
@@ -90,54 +120,68 @@ def test_a_visit_refuses_writes_and_closed_reads_without_changing_customer_data(
                 "expected_revision": plant.parameters_revision,
             },
         ),
-        (
-            "POST",
-            plant_url + "outages/",
-            {
-                "kind": "inverter",
-                "title": "Downtime",
-                "starts_at": start.isoformat(),
-                "ends_at": finish.isoformat(),
-                "available_dc_mw": 0,
-            },
-        ),
-        (
-            "PUT",
-            region_url + "reminders/",
-            {
-                "enabled": False,
-                "include_workspace_members": False,
-                "language": "en",
-                "recipients": [],
-                "times": [],
-                "expected_revision": 0,
-            },
-        ),
+        ("POST", plant_url + "outages/", incident),
+        ("PUT", outage, incident | {"expected_revision": screens.outage.revision}),
+        ("POST", outage + "resolve/", {"expected_revision": 1, "ends_at": finish.isoformat()}),
+        ("POST", outage + "cancel/", {"expected_revision": 1}),
+        ("POST", candidate + "confirm/", incident | {"expected_revision": 1}),
+        ("POST", candidate + "link/", {"expected_revision": 1, "incident_id": screens.outage.pk}),
+        ("POST", candidate + "reject/", {"expected_revision": 1, "reason": "Meter confirmed"}),
+        ("PUT", region_url + "reminders/", reminders),
+        ("POST", region_url + "reminders/preview/", reminders),
         ("POST", tenant_url + "invitations/", {"email": "invitee@example.test"}),
-        ("DELETE", tenant_url + f"members/{viewer.pk}/", {}),
+        ("DELETE", invitation, {}),
+        ("POST", invitation + "resend/", {}),
+        ("DELETE", tenant_url + f"members/{screens.viewer.pk}/", {}),
+        ("POST", request + "approve/", {"review_fingerprint": fingerprint}),
+        ("POST", request + "reject/", {"reason": "Reading checked"}),
+        ("POST", request + "withdraw/", {}),
+        ("POST", screens.paths()["decided"] + "seen/", {}),
         ("POST", tenant_url + "change-requests/seen/", {}),
+        ("POST", plant_url + "production/changes/", changes),
         (
             "POST",
-            plant_url + "production/changes/",
+            plant_url + "production/preview/",
             {
                 "configuration_id": plant.current_configuration_id,
                 "unit": "MWh",
-                "changes": [
+                "observations": [observation | {"source": "Meter"}],
+            },
+        ),
+        (
+            "POST",
+            plant_url + "production-plan/",
+            {
+                "plans": [
                     {
-                        "starts_at": start.isoformat(),
-                        "ends_at": finish.isoformat(),
-                        "expected_revision_id": None,
-                        "action": "set",
-                        "energy": 1,
+                        "target_date": start.date().isoformat(),
+                        "decision_at": (start - timedelta(days=1)).isoformat(),
+                        "measurement_basis": "net_export",
+                        "source_version": "Operator plan",
+                        "hours": [{"starts_at": start.isoformat(), "energy_mwh": 1}],
                     }
                 ],
             },
         ),
+        (
+            "POST",
+            plant_url + "change-requests/production/",
+            changes | {"reason": "Meter reading", "idempotency_key": str(uuid4())},
+        ),
+        (
+            "POST",
+            plant_url + "change-requests/incidents/",
+            {"action": "create", "values": incident, "idempotency_key": str(uuid4())},
+        ),
+        ("POST", region_url + "location-change-requests/", location_change),
+        ("POST", region_url + f"location-change-requests/{screens.location.pk}/withdraw/", {}),
+        ("DELETE", region_url, {}),
+        ("POST", tenant_url + f"regions/{screens.trash.pk}/restore/", {}),
+        ("POST", region_url + "resubmit/", {"expected_revision": plant.region.revision}),
         ("POST", tenant_url + "sites/", {**location, "dc_capacity_mw": 10}),
         ("GET", plant_url + "performance/export/", {}),
         ("GET", plant_url + "days/", {}),
-        ("GET", region_url + "reminders/", {}),
-        ("GET", region_url + "location-change-requests/", {}),
+        ("GET", region_url + "plants/", {}),
     )
     before = state()
     for method, url, data in actions:
@@ -156,21 +200,17 @@ def test_a_visit_refuses_writes_and_closed_reads_without_changing_customer_data(
         if '"authorization_denied"' in record.message
     ]
     assert all(line["reason"] == "permission_denied" for line in refused)
-    assert len(refused) == len({line["view"] for line in refused}) == len(actions) - 1
+    assert len(refused) == len({line["view"] for line in refused}) == len(actions)
 
 
 def test_looking_records_each_screen_and_plant_once_without_customer_side_effects(
+    monkeypatch: pytest.MonkeyPatch,
     pyracast_logs: pytest.LogCaptureFixture,
 ) -> None:
-    system = make_system()
-    plant = create_plant(
-        system.member,
-        system.tenant.pk,
-        system.region.pk,
-        PlantParameters(name="Plant", dc_capacity_mw=10),
-    )
+    screens = workspace_screens(monkeypatch)
+    plant = screens.plant
     member = Client()
-    member.force_login(system.member)
+    member.force_login(screens.admin)
     other = Tenant.objects.create(name="Foreign workspace")
     foreign_admin = User.objects.create(username="foreign-admin")
     Membership.objects.create(tenant=other, user=foreign_admin, role="admin")
@@ -182,13 +222,13 @@ def test_looking_records_each_screen_and_plant_once_without_customer_side_effect
         longitude=29,
         timezone="Europe/Istanbul",
     )
-    base = f"/api/tenants/{system.tenant.pk}/"
+    base = screens.base
     before_customer = [member.get(path).json() for path in ("/api/tenants/", base + "members/")]
     before = state()
-    client, visit = operator_in_visit(system.tenant)
+    client, visit = operator_in_visit(screens.tenant)
     entered = visit.user.last_login
     headers = support_headers(client, visit)
-    site = f"{base}regions/{system.region.pk}/plants/{plant.pk}/"
+    site = screens.plant_path
     sites = base + "sites/"
     forecast = site + f"forecast/?date={timezone.localdate()}"
     comparison = site + "performance/"
@@ -196,7 +236,7 @@ def test_looking_records_each_screen_and_plant_once_without_customer_side_effect
     assert not reads().objects.exists()
     assert (
         client.get(
-            forecast.replace(f"/regions/{system.region.pk}/", f"/regions/{foreign.pk}/"),
+            forecast.replace(f"/regions/{plant.region_id}/", f"/regions/{foreign.pk}/"),
             headers=headers,
         ).status_code
         == 404
@@ -206,14 +246,16 @@ def test_looking_records_each_screen_and_plant_once_without_customer_side_effect
         with CaptureQueriesContext(connection) as queries:
             response = client.get(sites, headers=headers)
         assert response.status_code == 200
-        assert all(row["reminder"] is None for row in response.json()["results"])
-        assert not any("reminder" in query["sql"] for query in queries.captured_queries)
+        assert any("reminder" in query["sql"] for query in queries.captured_queries)
+        assert [row["reminder"] for row in response.json()["results"]] == [
+            row["reminder"] for row in member.get(sites).json()["results"]
+        ]
         assert client.get(forecast, headers=headers).status_code == 200
         assert client.get(comparison, headers=headers).status_code == 200
     expected = {
         ("portfolio", None),
-        ("forecast", system.region.pk),
-        ("comparison", system.region.pk),
+        ("forecast", plant.region_id),
+        ("comparison", plant.region_id),
     }
     assert set(reads().objects.filter(visit=visit).values_list("screen", "site_id")) == expected
     assert reads().objects.count() == 3
@@ -225,7 +267,7 @@ def test_looking_records_each_screen_and_plant_once_without_customer_side_effect
     assert len(lines) == 3
     assert {(line["view"], line.get("site_id")) for line in lines} == expected
     assert all(
-        line["target_id"] == visit.pk and line["tenant_id"] == system.tenant.pk for line in lines
+        line["target_id"] == visit.pk and line["tenant_id"] == screens.tenant.pk for line in lines
     )
     assert [
         member.get(path).json() for path in ("/api/tenants/", base + "members/")

@@ -9,6 +9,7 @@ import { useFormat } from "@/lib/format/use-format";
 import { useNavigate } from "@/lib/leave-guard";
 import { sectionUnavailable } from "@/lib/on-demand";
 import {
+    plantSections,
     plantView,
     routes,
     type PlantAddress,
@@ -83,7 +84,7 @@ export function PlantWorkspace({
 }) {
     const t = useTranslations("PlantWorkspace");
     const format = useFormat();
-    const { propose, sections, production } = useWorkspaceCapabilities();
+    const { propose } = useWorkspaceCapabilities();
     const { tenant } = useWorkspace();
     const navigate = useNavigate();
     const refresh = useRefresh();
@@ -109,13 +110,7 @@ export function PlantWorkspace({
               : productionView === "comparison"
                 ? comparisonDays
                 : [productionDay, productionDay];
-    const tabLabel = (section: PlantSection) =>
-        t(
-            section === "production" && production.length === 1
-                ? "comparison"
-                : section,
-        );
-    usePageTitle(`${tabLabel(tab)} · ${currentPlant.name}`);
+    usePageTitle(`${t(tab)} · ${currentPlant.name}`);
     useShownPlant({
         tenant: scope.tenant_id,
         site: scope.region_id,
@@ -154,7 +149,7 @@ export function PlantWorkspace({
                 tabs
                 label={t("plantSections")}
                 busy={navigation.navigating}
-                views={sections.map((section) => [section, tabLabel(section)])}
+                views={plantSections.map((section) => [section, t(section)])}
                 current={tab}
                 onSelect={navigation.selectTab}
             />

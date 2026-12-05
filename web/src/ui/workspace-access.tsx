@@ -1,17 +1,12 @@
 "use client";
 import { createContext, useContext } from "react";
-import type { PlantSection, PlantView } from "@/lib/routes";
 
 type Capabilities = {
     manage: boolean;
     propose: boolean;
     keep: boolean;
     download: boolean;
-    inbox: boolean;
-    members: boolean;
-    sections: readonly PlantSection[];
-    production: readonly PlantView<"production">[];
-    settings: readonly PlantView<"settings">[];
+    adminView: boolean;
 };
 
 export function memberCapabilities(manage: boolean): Capabilities {
@@ -20,11 +15,7 @@ export function memberCapabilities(manage: boolean): Capabilities {
         propose: !manage,
         keep: true,
         download: true,
-        inbox: true,
-        members: manage,
-        sections: ["forecast", "production", "outages", "settings"],
-        production: ["actuals", "comparison"],
-        settings: ["configuration", "location", "reminders"],
+        adminView: manage,
     };
 }
 
@@ -33,11 +24,7 @@ export const visitCapabilities: Capabilities = {
     propose: false,
     keep: false,
     download: false,
-    inbox: false,
-    members: false,
-    sections: ["forecast", "production", "settings"],
-    production: ["comparison"],
-    settings: ["configuration", "location"],
+    adminView: true,
 };
 
 export const WorkspaceCapabilities = createContext(memberCapabilities(false));

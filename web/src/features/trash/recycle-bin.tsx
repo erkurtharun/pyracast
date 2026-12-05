@@ -11,6 +11,7 @@ import { useErrorMessage } from "@/ui/form";
 import { usePageTitle } from "@/ui/page-title";
 import { Resource } from "@/ui/resource";
 import { Notice } from "@/ui/ui";
+import { useCanManageWorkspace } from "@/ui/workspace-access";
 import { useForgetDeletion } from "./recent-deletion";
 
 type DeletedRegion = components["schemas"]["TrashedRegionOutput"];
@@ -22,6 +23,7 @@ type Restore =
 
 export function RecycleBin({ tenant }: { tenant: number }) {
     const t = useTranslations("RecycleBin");
+    const manage = useCanManageWorkspace();
     usePageTitle(t("recycleBin"));
     const format = useFormat();
     const errorMessage = useErrorMessage();
@@ -131,33 +133,37 @@ export function RecycleBin({ tenant }: { tenant: number }) {
                                                 </div>
                                             </dl>
                                         </div>
-                                        <div>
-                                            <button
-                                                className="button secondary"
-                                                disabled={
-                                                    restore.kind ===
-                                                        "restoring" ||
-                                                    row.restore_blocker !== null
-                                                }
-                                                onClick={() =>
-                                                    void restoreRow(row)
-                                                }
-                                            >
-                                                {restore.kind === "restoring" &&
-                                                restore.id === row.id
-                                                    ? t("restoring")
-                                                    : t("restore", {
-                                                          name: row.plant_name,
-                                                      })}
-                                            </button>
-                                            {row.restore_blocker && (
-                                                <p className="fine">
-                                                    {t(
-                                                        `blockers.${row.restore_blocker}`,
-                                                    )}
-                                                </p>
-                                            )}
-                                        </div>
+                                        {manage && (
+                                            <div>
+                                                <button
+                                                    className="button secondary"
+                                                    disabled={
+                                                        restore.kind ===
+                                                            "restoring" ||
+                                                        row.restore_blocker !==
+                                                            null
+                                                    }
+                                                    onClick={() =>
+                                                        void restoreRow(row)
+                                                    }
+                                                >
+                                                    {restore.kind ===
+                                                        "restoring" &&
+                                                    restore.id === row.id
+                                                        ? t("restoring")
+                                                        : t("restore", {
+                                                              name: row.plant_name,
+                                                          })}
+                                                </button>
+                                                {row.restore_blocker && (
+                                                    <p className="fine">
+                                                        {t(
+                                                            `blockers.${row.restore_blocker}`,
+                                                        )}
+                                                    </p>
+                                                )}
+                                            </div>
+                                        )}
                                     </li>
                                 ))}
                             </ul>
