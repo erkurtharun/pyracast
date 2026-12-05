@@ -62,7 +62,7 @@ from tests.support.gateway_routes import (
     routes,
 )
 from tests.support.log_filters import filter_of, matches, resources
-from tests.support.workflows import WORKFLOWS, ci_job_names, workflow
+from tests.support.workflows import WORKFLOWS, ci_job_names, job_names, workflow
 
 ROOT = Path(__file__).resolve().parents[1]
 DEPLOY = ROOT / "deploy"
@@ -649,6 +649,17 @@ def test_ci_job_names_apply_matrix_include_and_exclude() -> None:
     }
     with pytest.raises(ValueError, match="Unsupported expression"):
         ci_job_names({"job": {"name": "Job ${{ matrix.missing }}"}})
+    assert job_names("scientific", jobs["scientific"]) == [
+        "Scientific (ubuntu-latest)",
+        "Scientific (macos-latest)",
+    ]
+    assert job_names("shards", jobs["shards"]) == ["Shard 1", "Shard 2"]
+
+
+def test_job_names_include_each_matrix_job_with_the_same_display_name() -> None:
+    job = {"name": "Same", "strategy": {"matrix": {"part": [1, 2]}}}
+
+    assert job_names("x", job) == ["Same", "Same"]
 
 
 def test_ci_job_whose_matrix_excludes_every_combination_defines_no_job() -> None:

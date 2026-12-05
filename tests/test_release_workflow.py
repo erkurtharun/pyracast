@@ -2,7 +2,7 @@ import ast
 import json
 import re
 import tomllib
-from collections import deque
+from collections import Counter, deque
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from pathlib import Path
 from textwrap import dedent
@@ -17,6 +17,7 @@ from tests.support.workflows import (
     ci_job_names,
     ci_jobs,
     commands,
+    job_names,
     release_jobs,
     step,
     step_index,
@@ -39,6 +40,31 @@ STOP_JOBS = {
         "scientific",
         "audit",
     )
+}
+STOP_NAMES = {
+    "stop_after_same_tree": "Stop on tree check",
+    "stop_after_deployment": "Stop on deployment",
+    "stop_after_web_production": "Stop on web build",
+    "stop_after_audit": "Stop on audit",
+    "stop_after_python_part": "Stop on Python tests",
+    "stop_after_web_part": "Stop on web tests",
+    "stop_after_scientific": "Stop on scientific",
+    "stop_after_python_coverage": "Stop on Python coverage",
+    "stop_after_web_coverage": "Stop on web coverage",
+}
+DISPLAY_NAMES = {
+    "merge_proof": "Proof from PR run",
+    "same_tree": "Check each tree once",
+    "deployment": "Deployment checks",
+    "web_production": "Web production build",
+    "audit": "Dependency audit",
+    "scientific": "Scientific libraries",
+    "python_coverage": "Python coverage",
+    "web_coverage": "Web coverage",
+    "sonar": "Sonar quality gate",
+    "ci_result": "CI result",
+    "pr_tested": "Record the tested tree",
+    **STOP_NAMES,
 }
 STOP_CONDITION = (
     "${{ !cancelled() && contains(needs.*.result, 'failure') && "
@@ -79,6 +105,104 @@ def test_the_result_requires_every_job_named_by_the_workflow() -> None:
     assert required == ci_result.REQUIRED_JOBS
     watched = [jobs[identifier]["needs"] for identifier in stops]
     assert sorted(watched) == sorted(STOP_JOBS.values())
+
+
+def display_name_problems(document: dict[str, Any]) -> list[str]:
+    jobs = document["jobs"]
+    names = {identifier: job.get("name") for identifier, job in jobs.items()}
+    counts = Counter(
+        name for identifier, job in jobs.items() for name in job_names(identifier, job)
+    )
+    problems = []
+    for identifier, expected in DISPLAY_NAMES.items():
+        if names.get(identifier) != expected:
+            problems.append(f"{identifier} does not use {expected!r}")
+        if counts[expected] != 1:
+            problems.append(f"{expected!r} occurs {counts[expected]} times")
+
+    readers = {
+        "deployment": release_authorization.IMAGE_JOB,
+        "merge_proof": release_authorization.MERGE_PROOF_JOB,
+        "pr_tested": release_authorization.TESTED_TREE_JOB,
+        "sonar": release_authorization.SONAR_JOB,
+        "ci_result": release_authorization.REQUIRED_CI_JOB,
+    }
+    for identifier, expected in readers.items():
+        if names.get(identifier) != expected:
+            problems.append(f"Release reads a different name for {identifier}")
+
+    proven = {names.get(job) for job in ("python_coverage", "web_coverage", "scientific")}
+    if release_authorization.PROVEN_JOBS != proven:
+        problems.append("Release reads different proven job names")
+    required = DISPLAY_NAMES.keys() - STOP_NAMES.keys() - {"merge_proof", "pr_tested"}
+    if release_authorization.PR_REQUIRED_JOBS != {names.get(job) for job in required}:
+        problems.append("Release reads different required job names")
+    stops = {name for identifier, name in names.items() if identifier.startswith("stop_after_")}
+    if getattr(release_authorization, "STOP_JOBS", None) != stops:
+        problems.append("Release reads different stop job names")
+    return problems
+
+
+def test_each_job_name_release_reads_belongs_to_one_ci_job() -> None:
+    assert display_name_problems(workflow("ci.yml")) == []
+
+
+@pytest.mark.parametrize(
+    ("renamed_jobs", "expected_problems"),
+    [
+        pytest.param(
+            {"deployment": "Web production build", "web_production": "Deployment checks"},
+            {
+                "deployment does not use 'Deployment checks'",
+                "web_production does not use 'Web production build'",
+                "Release reads a different name for deployment",
+            },
+            id="deployment and web build names swapped",
+        ),
+        pytest.param(
+            {"python_coverage": "Web coverage", "web_coverage": "Python coverage"},
+            {
+                "python_coverage does not use 'Python coverage'",
+                "web_coverage does not use 'Web coverage'",
+            },
+            id="coverage names swapped",
+        ),
+        pytest.param(
+            {"python_part": "Python coverage"},
+            {"'Python coverage' occurs 5 times"},
+            id="matrix repeats a required name",
+        ),
+        pytest.param(
+            {
+                "stop_after_same_tree": "Stop on tree check",
+                "stop_after_deployment": "Stop on tree check",
+            },
+            {"'Stop on tree check' occurs 2 times"},
+            id="two stops share one name",
+        ),
+        pytest.param(
+            {"stop_after_audit": "Stop on lint"},
+            {
+                "stop_after_audit does not use 'Stop on audit'",
+                "Release reads different stop job names",
+            },
+            id="stop uses a name Release cannot skip",
+        ),
+        pytest.param(
+            {"stop_after_lint": "Stop on lint"},
+            {"Release reads different stop job names"},
+            id="additional stop job",
+        ),
+    ],
+)
+def test_each_broken_shape_of_the_display_name_rule_is_named(
+    renamed_jobs: dict[str, str], expected_problems: set[str]
+) -> None:
+    document = workflow("ci.yml")
+    for identifier, name in renamed_jobs.items():
+        document["jobs"].setdefault(identifier, {})["name"] = name
+
+    assert expected_problems <= set(display_name_problems(document))
 
 
 def test_test_parts_share_the_matrix_count_and_close_their_own_coverage() -> None:
@@ -1605,7 +1729,7 @@ def test_a_failed_job_of_a_pull_request_run_cancels_the_rest_of_the_run() -> Non
     for identifier, watched in STOP_JOBS.items():
         stop = jobs[identifier]
         (cancel,) = stop["steps"]
-        assert stop["name"] == release_authorization.STOP_JOB, identifier
+        assert stop["name"] == STOP_NAMES[identifier], identifier
         assert stop["needs"] == watched, identifier
         assert stop["if"] == STOP_CONDITION, identifier
         assert "continue-on-error" not in stop, identifier
@@ -1613,6 +1737,7 @@ def test_a_failed_job_of_a_pull_request_run_cancels_the_rest_of_the_run() -> Non
         assert "continue-on-error" not in cancel, identifier
         assert str(cancel["uses"]).startswith("actions/github-script@"), identifier
         assert cancel["with"] == {"script": CANCEL_OWN_RUN}, identifier
+    assert len({jobs[identifier]["name"] for identifier in STOP_JOBS}) == 9
     assert {identifier for identifier, job in jobs.items() if "strategy" in job} == {
         "python_part",
         "web_part",
@@ -1638,7 +1763,7 @@ def test_a_passed_pull_request_run_records_its_tested_tree_in_a_job_without_repo
     match = release_authorization.TESTED_TREE_ARTIFACT.fullmatch(name)
 
     assert record_job["name"] == release_authorization.TESTED_TREE_JOB
-    assert set(record_job["needs"]) == {*jobs["ci_result"]["needs"], "ci_result"}
+    assert record_job["needs"] == "ci_result"
     assert record_job["if"] == RECORD_CONDITION
     assert record_job["continue-on-error"] is True
     assert "permissions" not in record_job
