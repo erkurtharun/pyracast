@@ -479,19 +479,31 @@ def test_a_correction_joining_rows_shown_equal_stays_a_field_error_after_a_neigh
     assert PlantEvent.objects.filter(plant=site.plant, action="capacity_changed").count() == 1
 
 
+@pytest.mark.parametrize("stale", [False, True], ids=["shown", "after-other-writer"])
+@pytest.mark.parametrize("taken", [1, 3], ids=["day-before", "day-after"])
 def test_a_correction_onto_a_day_shown_taken_stays_a_field_error_after_neighbours_became_equal(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, taken: int, stale: bool
 ) -> None:
-    site = make_capacity_site(monkeypatch, [JANUARY, MARCH, JUNE])
-    changed = post_capacity(
-        other_writer(site), site, "correct", entry=3, **(JANUARY | {"first_day": JUNE["first_day"]})
+    rows = [JANUARY, MARCH, JUNE]
+    site = make_capacity_site(monkeypatch, rows)
+    if stale:
+        other = rows[3 - taken]
+        changed = post_capacity(
+            other_writer(site),
+            site,
+            "correct",
+            entry=4 - taken,
+            **(rows[taken - 1] | {"first_day": other["first_day"]}),
+        )
+        assert changed.status_code == 200, changed.content
+    response = site.save(
+        "correct", entry=2, **(MARCH | {"first_day": rows[taken - 1]["first_day"]})
     )
-    assert changed.status_code == 200, changed.content
-    response = site.save("correct", entry=2, **(MARCH | {"first_day": JANUARY["first_day"]}))
     assert response.status_code == 400, response.content
     assert response.json()["fields"] == {"first_day": "There is already a change on this day."}
-    assert response.json()["entry"] == 1
-    assert PlantEvent.objects.filter(plant=site.plant, action="capacity_changed").count() == 1
+    assert response.json()["entry"] == taken
+    events = PlantEvent.objects.filter(plant=site.plant, action="capacity_changed")
+    assert events.count() == int(stale)
 
 
 def test_an_add_beside_a_neighbour_changed_to_its_values_is_refused_not_merged(

@@ -27,6 +27,7 @@ from pyracast.plants.forecast_archive import prepare_forecast_issuances
 from pyracast.plants.forecasting import forecast_payload, power_intervals
 from pyracast.plants.incident_forecasts import MethodDayPower, incident_scenario
 from pyracast.plants.models import (
+    CalibrationActivation,
     CalibrationRun,
     MethodIssueStatus,
     MountingType,
@@ -435,6 +436,21 @@ def test_a_calibration_of_an_older_capacity_list_cannot_be_activated(
     run = request_run(site.system, site.plant)
     assert run.capacity is not None
     assert run.capacity.revision == 2
+
+
+def test_repeating_the_activation_of_a_fit_from_before_the_cutover_keeps_it_active(
+    capacity_site: CapacitySite,
+) -> None:
+    site = capacity_site
+    scope = (site.system.admin, site.system.tenant.pk, site.system.region.pk, site.plant.pk)
+    active_run = ready_run(site.system, site.plant)
+    active = activate_calibration(*scope, active_run.pk)
+    inactive_run = ready_run(site.system, site.plant)
+    CalibrationRun.objects.filter(pk__in=(active_run.pk, inactive_run.pk)).update(capacity_id=None)
+    assert activate_calibration(*scope, active_run.pk) == active
+    with raises_code("configuration_changed"):
+        activate_calibration(*scope, inactive_run.pk)
+    assert CalibrationActivation.objects.filter(plant=site.plant).count() == 1
 
 
 def test_a_run_without_a_capacity_pin_is_superseded_at_claim(capacity_site: CapacitySite) -> None:
