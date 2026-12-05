@@ -394,7 +394,9 @@ def test_upgrade_refuses_inconsistent_plant_data_without_changing_schema(
         if violation == "no limit":
             plant_id = declare_pending(apps, system, export=None)
         if violation == "first approval pair":
-            plant_id = declare_pending(apps, system, export=40)
+            with monkeypatch.context() as declared:
+                declared.setattr(timezone, "now", lambda: MORNING - timedelta(days=5))
+                plant_id = declare_pending(apps, system, export=40)
             facts_revision(apps, system, plant_id, 1, [EARLIER])
         if violation == "pending pair":
             historical(apps, "plants", "PlantSubmission").create(

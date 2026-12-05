@@ -184,7 +184,7 @@ def test_resaving_an_outage_declared_under_another_panel_value_rescales_its_issu
     series_reads: SeriesReads,
 ) -> None:
     read = series_reads
-    read.issue(0)
+    read.issue(0, power_mw=50)
     system = read.system
     start, _ = local_day_bounds(local_day(0), system.region.timezone)
     values = incident_values(40) | {"starts_at": start + 9 * HOUR}
@@ -199,7 +199,7 @@ def test_resaving_an_outage_declared_under_another_panel_value_rescales_its_issu
         scenario = read.forecast(0)["outage_scenario"]
         return cast(float, scenario["result"]["intervals"][10]["mean_power_mw"])
 
-    assert outage_hour() == pytest.approx(120 * 40 / 115)
+    assert outage_hour() == pytest.approx(50 * 40 / 115)
     save_incident(
         *scope,
         incident_id=incident.pk,
@@ -207,7 +207,7 @@ def test_resaving_an_outage_declared_under_another_panel_value_rescales_its_issu
         **(values | {"notes": "Panels inspected"}),
     )
     assert PlantIncident.objects.get(pk=incident.pk).declared_dc_mw == 92
-    assert outage_hour() == pytest.approx(120 * 40 / 92)
+    assert outage_hour() == pytest.approx(50 * 40 / 92)
 
 
 @pytest.mark.parametrize("value", [0.0, -1.0, float("inf"), float("nan")])
