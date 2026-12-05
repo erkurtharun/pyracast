@@ -553,6 +553,55 @@ test("an unanswered capacity change can be sent again with the same body and rev
     ]);
 });
 
+test("an unanswered capacity delete can be sent again with the confirmed entry and revision", async ({
+    page,
+}) => {
+    await page.clock.install({ time: new Date("2026-12-10T12:00:00Z") });
+    let listing = snapshot();
+    await mockCapacity(page, { read: () => listing });
+    const writes: Operation[] = [];
+    const changedPast = { ...past, dc_capacity_mw: 128 };
+    await page.route("**/plants/21/capacity/", (route) => {
+        writes.push(route.request().postDataJSON());
+        return writes.length === 1
+            ? route.abort("failed")
+            : route.fulfill({
+                  status: 200,
+                  json: snapshot([{ ...changedPast, state: "current" }], 5),
+              });
+    });
+    const form = await openCapacity(page);
+    await form.row(/Since 8 March 2026/).click();
+    await form.remove.click();
+    const confirmation = form.capacity.getByRole("region", {
+        name: "Delete this change?",
+    });
+    await confirmation
+        .getByRole("button", { name: "Delete", exact: true })
+        .click();
+    await expect(confirmation.getByText(/Outcome unknown/)).toBeVisible();
+    const sendAgain = confirmation.getByRole("button", {
+        name: "Send again",
+        exact: true,
+    });
+    await expect(sendAgain).toBeVisible();
+    listing = snapshot([current, changedPast], 4);
+    await page.clock.fastForward(120_000);
+    await expect(
+        form.capacity.getByText(
+            "Export limit 93.01 MW · Panel capacity 128 MWp",
+            { exact: true },
+        ),
+    ).toBeVisible();
+    await sendAgain.click();
+    await expect(form.capacity.getByRole("status")).toHaveText("Deleted.");
+    await expect(form.capacity.getByText("Since 8 March 2026")).toHaveCount(0);
+    expect(writes).toEqual([
+        { operation: "delete", revision: 3, entry: 2 },
+        { operation: "delete", revision: 3, entry: 2 },
+    ]);
+});
+
 for (const role of ["viewer", "admin"] as const) {
     test(`capacity and technical details are plain text for a ${role === "viewer" ? "viewer" : "blocked administrator"}`, async ({
         page,

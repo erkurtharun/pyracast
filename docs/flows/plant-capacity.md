@@ -3,20 +3,11 @@
 A plant has one dated list of panel capacities in MWp and grid export limits in MW. The first
 declaration requires both values and defaults the first capacity day to the declared production start.
 
-## Settings
-
-The Capacity panel follows Technical details. The server labels the newest-first rows as planned, current or past. Each past row ends the day before the next row begins. Viewers and blocked administrators read the same dates and figures.
-
-An editing workspace administrator can add a change or tap a row marked with a chevron to correct it. While one inline form is open, the other rows remain readable as text and the Add action is hidden. Cancel returns focus to the selected row if it is still listed, or to Add.
-
-Add starts on the plant-local day. Untouched fields follow the values in force on the chosen day in the displayed list, including after a poll. Date changes and polls preserve typed fields, and polls preserve focus and field errors. Correction starts with the selected row's values. An occupied day links to its correction and transfers only typed fields.
-
-A correction conflict refreshes the list and focuses the notice. If the row was deleted, the form becomes Add and keeps only the typed fields. Delete previews the preceding values or the resulting gap and names any equal neighbour that will be merged. A delete conflict refreshes the rows and asks for confirmation again if deletion is still allowed.
-
-Each operation uses the revision it was opened or confirmed on. An unanswered save repeats the original body and revision. After success, a stale poll cannot replace newer capacity or technical details. The portfolio and technical CSV use the current row. Outage panel and export ceilings use the capacity in force on the plant-local start day, with the earliest row as the fallback before the first change.
-
 ## Entry points
 
+- Settings > Capacity follows Technical details. Viewers and blocked administrators read the rows
+  as text, and workspace administrators who can edit add a change or select a row marked with a
+  chevron to correct it.
 - Workspace reads include capacity in GET /api/tenants/{tenant}/sites/ and GET
   /api/tenants/{tenant}/regions/{region}/plants/. Site and plant creation declare the first row.
 - POST /api/tenants/{tenant}/regions/{region}/plants/{plant}/capacity/ calls
@@ -106,6 +97,20 @@ sequenceDiagram
 
 - The row in force is the last start on or before the plant-local day. Before the first row
   there is no capacity. The API returns newest first with current, planned and past states.
+  A past row ends the day before the next row begins.
+- During inline editing, other rows remain readable as text and Add is hidden. Cancel returns
+  focus to the selected row if it still exists, or to Add.
+- Add defaults to the plant-local day and fills untouched fields from the displayed row in
+  force on the selected day. Correction starts with the selected row's values. Date changes
+  and polls preserve typed values, and polls preserve focus and field errors. An occupied day
+  links to its correction and transfers only typed values.
+- A correction conflict refreshes the list and focuses the notice. If the row was deleted,
+  the form switches to Add with only the typed values. Delete previews the preceding values
+  or resulting gap and names any row merged with its neighbor. A delete conflict refreshes
+  the list and asks for confirmation again if deletion is still allowed.
+- An operation uses the revision from when it was opened or confirmed. Send again repeats the
+  original request body after a lost answer. Capacity and technical details each retain their
+  newest revision across saves and polls. The portfolio and technical CSV use the current row.
 - Each revision is immutable. Both values must be finite and positive. Start days are unique,
   adjacent pairs differ, and one row must be in force today. A stale save can preserve changes
   to other rows. Deleting between equal neighbors keeps the earlier neighbor.
@@ -113,9 +118,9 @@ sequenceDiagram
   recorded by its slot. A retrospective request pins the list seen at request time, and recorded
   replay uses the issue's pin. History starts at the later of the first capacity day and the
   facts history start. Background forecasts use the list held at snapshot collection.
-- An outage records the panel capacity in force at its local start, using the first row for
-  earlier starts. Scenario scaling uses that recorded value as the denominator. Production
-  plausibility uses the capacity in force on the observed day.
+- Outage panel and export ceilings use the row in force at the plant-local start, falling back
+  to the earliest row. The outage records the panel value, which scenario scaling uses as its
+  denominator. Production plausibility uses the capacity in force on the observed day.
 - Every changed save supersedes pending or running calibration runs. An effective change in
   processed outage history queues a recheck within the scan's history limit. The scan can
   rewind further to the start of an active stop or overlapping baseline within that limit.
@@ -128,6 +133,8 @@ sequenceDiagram
 
 ## Tests
 
+- `web/tests/plant-capacity.spec.ts` covers Settings edits and repeats an unanswered delete
+  with the confirmed revision and entry after a newer poll.
 - `tests/test_plant_capacity.py` covers access, validation, concurrent saves and immutable lists.
 - `tests/test_site_onboarding.py` and `tests/test_admin_plant_console.py` cover declaration,
   pre-approval correction and stale approval.
