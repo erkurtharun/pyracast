@@ -159,17 +159,10 @@ def _django_invalid(error: DjangoValidationError) -> ApiError:
 
 def _domain(error: DomainError) -> ApiError:
     message = _joined(error.messages)
-    summary = message
-    if error.code == ErrorCode.INVALID_REQUEST and error.field in (
-        "eic",
-        "mounting_type",
-        "production_start",
-    ):
-        summary = str(MESSAGES[ErrorCode.INVALID_REQUEST])
     return ApiError(
         error.status,
         error.code,
-        summary,
+        message,
         {error.field: message} if error.field else None,
         error.retry_after,
         details=error.details,

@@ -23,12 +23,27 @@ if TYPE_CHECKING:
 CAPACITY_REFUSED = _("Enter a number greater than zero.")
 MOUNTING_REQUIRED = _("Choose the panel mounting.")
 PRODUCTION_START_REQUIRED = _("Choose the production start date.")
+EIC_CODE_LENGTH = 16
 EIC_LENGTH = _("Enter 16 characters.")
 EIC_CHARACTERS = _("Use only letters A-Z, digits or hyphens.")
 
 
 def _refuse(field: str, message: StrOrPromise) -> NoReturn:
     raise DomainError(ErrorCode.INVALID_REQUEST, message, field=field)
+
+
+def normalize_eic(value: str) -> str:
+    eic = value.strip()
+    if not eic:
+        return ""
+    if not eic.isascii():
+        _refuse("eic", EIC_CHARACTERS)
+    if len(eic) != EIC_CODE_LENGTH:
+        _refuse("eic", EIC_LENGTH)
+    eic = eic.upper()
+    if not is_eic(eic):
+        _refuse("eic", EIC_CHARACTERS)
+    return eic
 
 
 def without_negative_zero[T](value: T) -> T | float:
@@ -61,16 +76,7 @@ class PlantParameters:
             _refuse("measurement_basis", _("Choose a meter point."))
         if self.mounting_type not in MountingType.values:
             _refuse("mounting_type", MOUNTING_REQUIRED)
-        eic = self.eic.strip()
-        if eic:
-            if not eic.isascii():
-                _refuse("eic", EIC_CHARACTERS)
-            if len(eic) != 16:
-                _refuse("eic", EIC_LENGTH)
-            eic = eic.upper()
-            if not is_eic(eic):
-                _refuse("eic", EIC_CHARACTERS)
-        object.__setattr__(self, "eic", eic)
+        object.__setattr__(self, "eic", normalize_eic(self.eic))
         object.__setattr__(self, "inverter_capacity_mw", without_negative_zero(inverter))
 
     def declared(self) -> dict[str, object]:

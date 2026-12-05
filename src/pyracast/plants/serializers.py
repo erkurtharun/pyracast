@@ -23,7 +23,7 @@ from pyracast.api.serializers import (
     SingleQueryValue,
 )
 from pyracast.change_requests.models import ProductionChangeAction
-from pyracast.errors import ENTER_A_VALUE, UNEXPECTED, UNKNOWN_FORECAST_TIME, ErrorCode
+from pyracast.errors import ENTER_A_VALUE, UNEXPECTED, UNKNOWN_FORECAST_TIME, DomainError, ErrorCode
 from pyracast.forecasts.selection import REQUESTED_MODES, SELECTION_RULES
 from pyracast.local_time import CLOCK_PATTERN
 from pyracast.plants.capacity import (
@@ -52,11 +52,12 @@ from pyracast.plants.models import (
     ProductionObservation,
 )
 from pyracast.plants.parameters import (
-    EIC_LENGTH,
+    EIC_CODE_LENGTH,
     MOUNTING_REQUIRED,
     PRODUCTION_START_REQUIRED,
     PlantParameters,
     declaration,
+    normalize_eic,
 )
 from pyracast.plants.plan_comparison import (
     PLAN_AVAILABILITIES,
@@ -83,6 +84,15 @@ class AwareDateTime(serializers.DateTimeField):
         return super().to_internal_value(value)
 
 
+@extend_schema_field({"type": "string", "maxLength": EIC_CODE_LENGTH})
+class DeclaredEicField(serializers.CharField):
+    def to_internal_value(self, data: Any) -> str:
+        try:
+            return normalize_eic(super().to_internal_value(data))
+        except DomainError as error:
+            raise serializers.ValidationError(error.messages) from error
+
+
 class PlantParametersInput(InputSerializer):
     name = PlantName()
     inverter_capacity_mw = FiniteFloat(
@@ -98,9 +108,7 @@ class PlantParametersInput(InputSerializer):
     production_start = serializers.DateField(
         error_messages=dict.fromkeys(("required", "null"), PRODUCTION_START_REQUIRED)
     )
-    eic = serializers.CharField(
-        max_length=16, required=False, allow_blank=True, error_messages={"max_length": EIC_LENGTH}
-    )
+    eic = DeclaredEicField(required=False, allow_blank=True)
 
     def parameters(self) -> PlantParameters:
         return PlantParameters(

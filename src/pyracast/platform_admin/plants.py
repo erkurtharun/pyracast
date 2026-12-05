@@ -86,7 +86,7 @@ def _number(
     )
 
 
-def _text(value: object) -> str:
+def format_plain_decimal_value(value: object) -> str:
     if value is None:
         return ""
     text = str(value)
@@ -328,7 +328,7 @@ def plant_details_page(
     form = PlantDetailsForm(
         form_data(request),
         initial={
-            **{name: _text(value) for name, value in details.items()},
+            **{name: format_plain_decimal_value(value) for name, value in details.items()},
             "expected_version": details_version(region, details),
         },
     )

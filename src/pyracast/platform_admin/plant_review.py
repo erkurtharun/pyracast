@@ -58,7 +58,7 @@ from pyracast.platform_admin.forms import (
     form_data,
     validation_failure_message,
 )
-from pyracast.platform_admin.plants import ForecastDetailsForm, _text
+from pyracast.platform_admin.plants import ForecastDetailsForm, format_plain_decimal_value
 from pyracast.platform_admin.read_models import review_context
 from pyracast.providers import adapter_for
 from pyracast.regions.models import (
@@ -165,7 +165,7 @@ def _page(request: HttpRequest, region_id: int, action: str | None) -> PlantPage
                 initial={
                     "expected_revision": facts.revision,
                     "region_revision": region.revision,
-                    "altitude_m": _text(facts.altitude_m) or None,
+                    "altitude_m": format_plain_decimal_value(facts.altitude_m) or None,
                     "history_from": facts.history_from,
                 },
             )
@@ -475,7 +475,7 @@ def _render(request: HttpRequest, site: PlatformAdminSite, page: PlantPage) -> T
             and mounting == MountingType.TRACKING
             and not Plant.objects.forecast_enrollment(page.region.pk),
             "forecast_details": page.forecast_details,
-            "forecast_altitude": _text(page.forecast_details.altitude_m)
+            "forecast_altitude": format_plain_decimal_value(page.forecast_details.altitude_m)
             if page.forecast_details is not None and page.forecast_details.altitude_recorded_here
             else "",
             "facts_form": page.facts_form,
