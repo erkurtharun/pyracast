@@ -47,17 +47,18 @@ def preflight(apps: Apps, schema_editor: BaseDatabaseSchemaEditor) -> None:
             FROM plants_plantmethodfacts AS facts
             JOIN plants_plant AS plant ON plant.id = facts.plant_id
             CROSS JOIN LATERAL (
-                SELECT created_at FROM plants_plantconfiguration AS configuration
+                SELECT region_revision FROM plants_plantconfiguration AS configuration
                 WHERE configuration.plant_id = facts.plant_id
                   AND configuration.created_at <= facts.recorded_at
                 ORDER BY configuration.created_at DESC, configuration.revision DESC
                 LIMIT 1
             ) AS stamped
+            -- A move approved at base revision r takes the region to r + 1, past the stamp.
             WHERE EXISTS (
                 SELECT 1 FROM regions_regionlocationchangerequest AS move
                 WHERE move.region_id = plant.region_id AND move.status = 'approved'
-                  AND (move.reviewed_at IS NULL
-                       OR move.reviewed_at BETWEEN stamped.created_at AND facts.recorded_at)
+                  AND move.base_revision >= stamped.region_revision
+                  AND (move.reviewed_at IS NULL OR move.reviewed_at <= facts.recorded_at)
             )
             UNION ALL
             SELECT 'Plant', plant.id, 'latest capacity revision needs a dated row'
