@@ -170,13 +170,13 @@ def authorize_change(
                 Tenant.objects.select_for_update().get(pk=tenant_id)
                 membership = active_membership(user.pk, tenant_id)
             authority = _member_authority(user, tenant_id, membership)
-        case Platform(user):
-            authority = _platform_authority(user, tenant_id)
-            Tenant.objects.select_for_update().get(pk=tenant_id)
         case Support(visit, act):
             authority = _with_role(_changing_visit_authority(visit, tenant_id), role)
             support.record_change(visit, act)
             return authority
+        case _:
+            authority = _platform_authority(access.user, tenant_id)
+            Tenant.objects.select_for_update().get(pk=tenant_id)
     return _with_role(authority, role)
 
 

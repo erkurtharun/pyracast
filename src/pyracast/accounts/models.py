@@ -166,7 +166,7 @@ class SupportRead(models.Model):
 
 
 class SupportEditing(models.Model):
-    # The newest row is the visit's editing state; a visit without one is not editing.
+    # The last row inserted sets the state, including when the clock has moved backwards.
     visit = models.ForeignKey(SupportVisit, on_delete=models.PROTECT, related_name="editings")
     at = models.DateTimeField()
     editing = models.BooleanField()
