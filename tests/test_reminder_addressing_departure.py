@@ -45,6 +45,7 @@ from tests.support.notifications import (
     pending_address_change,
     store,
 )
+from tests.support.openapi import components
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -1067,6 +1068,61 @@ def test_a_preview_or_save_without_the_member_token_is_refused_and_stores_nothin
         content_type="application/json",
     )
     assert (saved.status_code, saved.json()["code"]) == (409, "reminder_schedule_changed")
+    stored = answer(system, system.member)
+    assert (stored["revision"], stored["addresses"]["recipients"]) == (opened["revision"], [EXT])
+    assert not ReminderRecipient.objects.filter(key=ALICE).exists()
+
+
+def test_the_api_schema_requires_the_member_token_without_a_default() -> None:
+    form = components()["ReminderInput"]
+
+    assert "expected_member_set" in form["required"]
+    assert "default" not in form["properties"]["expected_member_set"]
+
+
+@pytest.mark.parametrize("omitted", [False, True], ids=["none", "omitted"])
+@pytest.mark.parametrize("preview", [True, False], ids=["preview", "save"])
+@pytest.mark.parametrize("hidden", [True, False], ids=["hidden", "visible"])
+def test_configure_reminders_without_the_member_token_stores_no_departed_address(
+    omitted: bool, preview: bool, hidden: bool
+) -> None:
+    system, alice, _ = workspace()
+    save(system, include_workspace_members=False, recipients=[EXT], hide_recipients=hidden)
+    opened = answer(system, system.member)
+    settings: dict[str, Any] = {
+        "enabled": True,
+        "recipients": [EXT, ALICE],
+        "include_workspace_members": False,
+        "times": ["10:00"],
+        "language": "en",
+        "now": NOW,
+        "hide_recipients": hidden,
+        "expected_revision": opened["revision"],
+    }
+    assert remove(system, alice)
+    if not (preview or hidden):
+        current = answer(system, system.member)["member_set"]
+        settings["disclosure"] = disclosed(
+            system.member,
+            system.tenant.pk,
+            system.region.pk,
+            expected_member_set=current,
+            **settings,
+        )
+    supplied = {} if omitted else {"expected_member_set": None}
+
+    with pytest.raises(TypeError if omitted else ConflictError) as refused:
+        configure_reminders(
+            system.member,
+            system.tenant.pk,
+            system.region.pk,
+            preview=preview,
+            **settings,
+            **supplied,
+        )
+
+    if isinstance(refused.value, ConflictError):
+        assert refused.value.code == ErrorCode.REMINDER_SCHEDULE_CHANGED
     stored = answer(system, system.member)
     assert (stored["revision"], stored["addresses"]["recipients"]) == (opened["revision"], [EXT])
     assert not ReminderRecipient.objects.filter(key=ALICE).exists()
