@@ -335,7 +335,7 @@ def test_incident_review_checks_the_capacity_in_force_on_the_start_day(
     )
     reviewer = case.system.member
     tenant_id = case.system.tenant.pk
-    opened = request_detail(reviewer, tenant_id, request.pk)
+    opened = request_detail(member_access(reviewer, tenant_id), tenant_id, request.pk)
     capacity = capacity_of(case.plant)
     original = capacity_rows(capacity)[0]
     operation = (
