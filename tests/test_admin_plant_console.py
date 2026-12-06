@@ -8,23 +8,28 @@ from typing import Any
 
 import pytest
 from django.apps import apps
+from django.conf import LazySettings
 from django.contrib.auth.models import User
+from django.db import DatabaseError, connection
 from django.db.models import QuerySet
 from django.http import Http404
 from django.test import Client
 from django.utils import timezone
 
 from pyracast.accounts.authorization import Member
-from pyracast.accounts.models import Tenant
+from pyracast.accounts.models import Membership, Tenant, WorkspaceRole
+from pyracast.connections.models import SiteBinding
+from pyracast.connections.operations import create_account
 from pyracast.forecasts.validation import validate_binding
 from pyracast.method_forecasts.capacity_save import save_capacity
-from pyracast.plants.approval import approve_region, decide_review
+from pyracast.plants.approval import ReviewDecision, approve_region, decide_review
 from pyracast.plants.capacity import Add, Row, Values
 from pyracast.plants.models import (
     Plant,
     PlantCapacityRow,
     PlantConfiguration,
     PlantSubmission,
+    ProductionObservation,
 )
 from pyracast.plants.operations import create_plant
 from pyracast.plants.parameters import PlantParameters
@@ -38,11 +43,23 @@ from pyracast.regions.models import (
     RegionStatus,
 )
 from pyracast.regions.operations import request_location_change
+from tests.support.admin_setup import form_fields
 from tests.support.api import verified_admin
 from tests.support.concurrency import behind_open_transaction, committed_elsewhere
-from tests.support.domain import NOW, FakeAdapter, System, make_system, plant_today
+from tests.support.domain import NOW, FakeAdapter, System, make_system, plant_today, seed_binding
 from tests.support.ob4 import SiteFree, site_free_approval
 from tests.support.ob4 import site_free as site_free
+from tests.support.weather_loads import (
+    ANNUAL_FLOOR,
+    AS_OF,
+    HOUR,
+    ZONE,
+    WeatherScenario,
+    complete_horizon,
+    history_rows,
+    seed_held,
+)
+from tests.support.weather_loads import weather as weather
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -311,6 +328,227 @@ def test_fixed_panels_show_forecast_availability_before_approval(with_site: bool
     description = re.search(rb'aria-describedby="([^"]+)"', approval[0])
     assert description is not None
     assert callout[1] in description[1].split()
+
+
+def described_by(page: str, action: str) -> set[str]:
+    button = re.search(rf'<button\b[^>]*value="{action}"[^>]*>', page)
+    assert button is not None
+    description = re.search(r'aria-describedby="([^"]+)"', button[0])
+    return set(description[1].split()) if description else set()
+
+
+def assert_approval_describes(page: str, copy: str) -> None:
+    for identifier in described_by(page, "approve"):
+        element = re.search(
+            rf'<(?P<tag>\w+)\b[^>]*id="{re.escape(identifier)}"[^>]*>(?P<text>.*?)</(?P=tag)>',
+            page,
+            re.DOTALL,
+        )
+        if element and copy in " ".join(
+            html.unescape(re.sub(r"<[^>]+>", "", element["text"])).split()
+        ):
+            assert 'value="validate"' not in page or identifier not in described_by(
+                page, "validate"
+            )
+            return
+    pytest.fail(f"Approve plant must describe {copy!r}")
+
+
+def plant_for_history_review(weather: WeatherScenario, *, with_site: bool) -> Plant:
+    plant = weather.plant()
+    weather.connect(plant)
+    member = Membership.objects.get(tenant_id=plant.region.tenant_id, role=WorkspaceRole.ADMIN)
+    start = datetime.combine(ANNUAL_FLOOR, datetime.min.time(), tzinfo=ZONE)
+    ProductionObservation.objects.bulk_create(
+        ProductionObservation(
+            plant=plant,
+            configuration_id=plant.current_configuration_id,
+            starts_at=start + offset * HOUR,
+            ends_at=start + (offset + 1) * HOUR,
+            energy_mwh=10.0,
+            source="Manual",
+            recorded_by=member.user,
+        )
+        for offset in range(24)
+    )
+    decide_review(weather.admin, plant.region_id, ReviewDecision.SUSPEND, reason="Review again")
+    if with_site:
+        account = create_account(
+            weather.admin, provider="fixture", external_account_id="review-site", api_key=""
+        )
+        binding = seed_binding(
+            weather.admin,
+            plant.region_id,
+            provider_account_id=account.pk,
+            site_id="review-site",
+            capacity_kw=100_000,
+        )
+        validate_binding(weather.admin, binding.pk, FakeAdapter(), AS_OF)
+    plant.region.refresh_from_db()
+    return plant
+
+
+@pytest.mark.parametrize(
+    "with_site", [False, True], ids=["without-provider-site", "with-provider-site"]
+)
+def test_both_approval_forms_describe_the_paid_history_and_return_to_its_panel(
+    weather: WeatherScenario, with_site: bool
+) -> None:
+    plant = plant_for_history_review(weather, with_site=with_site)
+    url = f"/admin/plants/{plant.region_id}/"
+    page = weather.client.get(url)
+    assert page.status_code == 200
+    assert_approval_describes(
+        page.content.decode(), "Approving loads weather history: about 1,984 paid calls."
+    )
+    seen = form_fields(page.content, "approve")
+    assert seen["declaration"]
+    assert seen["expected_status"] == RegionStatus.SUSPENDED
+    if with_site:
+        assert form_fields(page.content, "validate")["declaration"] == seen["declaration"]
+    weather.limits(1_000, 10_000)
+
+    response = weather.client.post(url, seen | {"action": "approve"})
+
+    assert response.status_code == 302
+    assert response["Location"] == f"{url}#weather-history"
+    plant.region.refresh_from_db()
+    assert plant.region.status == RegionStatus.APPROVED
+    assert weather.requests == []
+    assert not weather.loads(plant).exists()
+
+
+def test_the_weather_estimate_keeps_the_existing_approval_blocker_description(
+    weather: WeatherScenario,
+) -> None:
+    plant = plant_for_history_review(weather, with_site=True)
+    binding = SiteBinding.objects.get(region=plant.region)
+    SiteBinding.objects.filter(pk=binding.pk).update(
+        validated_at=None, validated_credential_revision=None
+    )
+    page = weather.page(plant)
+    assert "approve-hint" in described_by(page, "approve")
+    assert_approval_describes(page, "Approving loads weather history: about 1,984 paid calls.")
+    assert weather.requests == []
+
+
+@pytest.mark.parametrize(
+    ("language", "load", "month", "used", "warning", "other", "date"),
+    [
+        ("en", 1_000, 10_000, 0, "Loading stops at 1,000 calls.", "limit has been reached", ""),
+        (
+            "en",
+            2_500,
+            10_000,
+            9_600,
+            "400 calls are left this month;",
+            "Loading stops at",
+            "Jan",
+        ),
+        (
+            "en",
+            2_500,
+            10_000,
+            10_000,
+            "This month\u2019s call limit has been reached.",
+            "Loading stops at",
+            "Jan",
+        ),
+        (
+            "tr",
+            1_000,
+            10_000,
+            10_000,
+            "Bu ay\u0131n çağr\u0131 s\u0131n\u0131r\u0131na ulaş\u0131ld\u0131.",
+            "çağr\u0131da durur",
+            "Oca",
+        ),
+        (
+            "tr",
+            1_000,
+            9_999,
+            10_000,
+            "Bu ay\u0131n çağr\u0131 s\u0131n\u0131r\u0131na ulaş\u0131ld\u0131.",
+            "çağr\u0131 kald\u0131",
+            "Oca",
+        ),
+    ],
+    ids=["load-cap", "monthly-remainder", "monthly-exhausted", "both-caps", "cap-reduced"],
+)
+def test_approval_describes_the_applicable_limit_and_suppresses_it_for_held_weather(
+    weather: WeatherScenario,
+    language: str,
+    load: int,
+    month: int,
+    used: int,
+    warning: str,
+    other: str,
+    date: str,
+) -> None:
+    plant = plant_for_history_review(weather, with_site=False)
+    quote = {
+        "en": "Approving loads weather history: about 1,984 paid calls.",
+        "tr": "Onaylay\u0131nca hava geçmişi yüklenir: yaklaş\u0131k 1.984 ücretli çağr\u0131.",
+    }[language]
+    assert_approval_describes(weather.page(plant, language), quote)
+    weather.limits(load, month)
+    history_rows("WeatherHistoryAllowance").update_or_create(
+        month=AS_OF.date().replace(day=1), defaults={"calls": used}
+    )
+
+    page = weather.page(plant, language)
+    assert_approval_describes(page, warning)
+    assert other not in html.unescape(page)
+    if date:
+        assert_approval_describes(page, date)
+        assert_approval_describes(page, "2027")
+
+    seed_held(plant, complete_horizon(ANNUAL_FLOOR), fetched_at=AS_OF - HOUR)
+    held = weather.page(plant, language)
+    spending = {"en": "paid calls", "tr": "ücretli çağr\u0131"}[language]
+    assert spending not in held
+    assert warning not in html.unescape(held)
+    assert weather.requests == []
+
+
+def test_an_eic_alone_does_not_give_a_first_approval_a_weather_estimate(
+    weather: WeatherScenario,
+) -> None:
+    plant = weather.plant(approved=False, eic="40X0000000000001")
+    url = f"/admin/plants/{plant.region_id}/"
+    page = weather.client.get(url)
+    assert "40X0000000000001" in page.content.decode()
+    assert "paid calls" not in page.content.decode()
+    response = weather.client.post(
+        url, form_fields(page.content, "approve") | {"action": "approve"}
+    )
+    assert response.status_code == 302
+    assert response["Location"] == f"{url}#weather-history"
+    assert weather.requests == []
+
+
+def test_a_database_failure_while_building_the_approval_page_returns_an_error(
+    weather: WeatherScenario, monkeypatch: pytest.MonkeyPatch, settings: LazySettings
+) -> None:
+    settings.DEBUG = False
+    plant = plant_for_history_review(weather, with_site=False)
+    url = f"/admin/plants/{plant.region_id}/"
+    page = weather.client.get(url)
+    assert_approval_describes(
+        page.content.decode(), "Approving loads weather history: about 1,984 paid calls."
+    )
+
+    def unreadable(execute: Any, sql: str, params: Any, many: bool, context: Any) -> Any:
+        if "hosted_weather_hostedrun" in sql.lower():
+            raise DatabaseError("synthetic weather query failure")
+        return execute(sql, params, many, context)
+
+    monkeypatch.setattr(weather.client, "raise_request_exception", False)
+    with connection.execute_wrapper(unreadable):
+        response = weather.client.get(url)
+    assert response.status_code == 500
+    assert b"synthetic weather query failure" not in response.content
+    assert weather.requests == []
 
 
 @pytest.mark.parametrize(

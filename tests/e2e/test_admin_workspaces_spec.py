@@ -1,3 +1,4 @@
+import socket
 from datetime import date
 
 import pytest
@@ -11,8 +12,12 @@ from tests.support.browser import (
     seed_forecast_days,
     seed_other_workspace,
 )
+from tests.support.hosted_weather import refuse_socket
+from tests.support.weather_loads import WeatherScenario, history_load
+from tests.support.weather_loads import weather as weather
 
 pytestmark = pytest.mark.django_db(transaction=True, databases=["default", "auth_cache"])
+TCP_CONNECT = socket.socket.connect
 
 
 def test_a_platform_administrator_creates_a_workspace_with_a_plant_and_manages_members(
@@ -56,3 +61,28 @@ def test_a_platform_administrator_creates_a_workspace_with_a_plant_and_manages_m
         tenant=other.tenant, email="browser-viewer@example.test"
     )
     assert invited_viewer.role == WorkspaceRole.VIEWER
+
+
+def test_weather_history_preparation_reflows_in_both_languages(
+    web_gateway: Gateway, weather: WeatherScenario, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    accounts = seed_accounts()
+    plant = weather.plant("Weather history plant")
+    weather.connect(plant)
+    assert 'id="weather-history"' in weather.page(plant)
+    history_load(plant, "stopped", calls=6, failures=6, stop_reason="provider_unavailable")
+
+    def connect_to_gateway(sock: socket.socket, address: tuple[str, int]) -> None:
+        if address[0] != "127.0.0.1":
+            refuse_socket()
+        TCP_CONNECT(sock, address)
+
+    monkeypatch.setattr(socket.socket, "connect", connect_to_gateway)
+    run_spec(
+        "weather-history.spec.ts",
+        web_gateway,
+        BROWSER_CONSOLE_EMAIL=accounts.console.email,
+        BROWSER_ADMIN_PASSWORD=accounts.password,
+        BROWSER_CONSOLE_RECOVERY_CODES=accounts.console_codes,
+        BROWSER_WEATHER_REGION=str(plant.region_id),
+    )

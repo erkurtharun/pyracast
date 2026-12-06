@@ -3,12 +3,15 @@ from dataclasses import replace
 from typing import Any
 
 import pytest
+from allauth.mfa.models import Authenticator
+from django.contrib.admin.models import LogEntry
 from django.contrib.auth.models import User
 from django.core import mail
 from django.core.exceptions import PermissionDenied
+from django.test import Client
 from django.utils import timezone
 
-from pyracast.accounts.authorization import Member, Platform
+from pyracast.accounts.authorization import Member, Platform, Support
 from pyracast.accounts.invitations import (
     invite_workspace_member,
     reissue_workspace_invitation,
@@ -16,11 +19,14 @@ from pyracast.accounts.invitations import (
 )
 from pyracast.accounts.models import (
     Membership,
+    SupportVisit,
+    Tenant,
     WorkspaceInvitation,
     WorkspaceMemberRemoval,
     WorkspaceRole,
 )
 from pyracast.accounts.operations import remove_workspace_member
+from pyracast.accounts.security import CONFIRMATION
 from pyracast.method_forecasts.capacity_save import save_capacity
 from pyracast.plants.capacity import Correct, Values, capacity_rows
 from pyracast.plants.models import Plant, PlantCapacityRow, PlantSubmission
@@ -29,10 +35,15 @@ from pyracast.plants.parameters import PlantParameters
 from pyracast.plants.sites import submit_site
 from pyracast.regions.models import Region, RegionLocationChangeRequest
 from pyracast.regions.operations import request_location_change, submit_region
+from tests.support.admin_setup import form_fields
 from tests.support.api import verified_admin
 from tests.support.domain import System, declared_start, make_system, plant_today
 from tests.support.method_issues import capacity_of
 from tests.support.outbox import deliver_mail
+from tests.support.step_up import with_proof
+from tests.support.support_visits import open_path, support_headers
+from tests.support.weather_loads import AS_OF, WeatherScenario, history_load, history_rows
+from tests.support.weather_loads import weather as weather
 
 pytestmark = pytest.mark.django_db(transaction=True, databases=["default", "auth_cache"])
 
@@ -203,6 +214,166 @@ def test_platform_authority_refuses_everyone_who_is_not_a_platform_administrator
     assert Region.objects.filter(tenant_id=tenant_id).count() == 1
     assert PlantCapacityRow.objects.get(capacity__plant=plant).dc_capacity_mw == 1
     assert not RegionLocationChangeRequest.objects.exists()
+
+
+def test_only_platform_authority_can_retry_history_or_save_its_limits(
+    weather: WeatherScenario,
+) -> None:
+    plant = weather.plant()
+    weather.connect(plant)
+    region = plant.region
+    page = f"/admin/plants/{region.pk}/"
+    assert 'id="weather-history"' in weather.page(plant)
+    history_load(plant, "stopped", calls=2, failures=6, stop_reason="provider_unavailable")
+    original = (
+        weather.loads(plant).values_list("pk", "status", "calls", "failures", "stop_reason").get()
+    )
+    tenant = region.tenant
+    assert (
+        weather.client.post(open_path(tenant), {"reason": "Inspect plant data"}).status_code == 303
+    )
+    visit = SupportVisit.objects.get(tenant=tenant, user=weather.admin)
+    sites_path = f"/api/tenants/{tenant.pk}/sites/"
+    support_read = weather.client.get(sites_path, headers=support_headers(weather.client, visit))
+    assert support_read.status_code == 200
+    assert b"weather_history" not in support_read.content
+    assert b"calls_per_load" not in support_read.content
+
+    from pyracast.method_forecasts.weather_history_operations import (
+        retry_weather_history,
+        set_weather_history_limits,
+    )
+
+    administrator = Membership.objects.get(tenant=tenant, role=WorkspaceRole.ADMIN).user
+    viewer = User.objects.create_user(username="weather-viewer")
+    Membership.objects.create(tenant=tenant, user=viewer, role=WorkspaceRole.VIEWER)
+    staff = User.objects.create_user(username="weather-staff", is_staff=True)
+    limits = history_rows("WeatherHistorySettings").values_list("calls_per_load", "calls_per_month")
+    for access in (Member(administrator), Member(viewer), Support(visit), Platform(staff)):
+        with pytest.raises(PermissionDenied):
+            retry_weather_history(access, tenant.pk, plant.pk, AS_OF)
+        with pytest.raises(PermissionDenied):
+            set_weather_history_limits(access, 100, 200, expected=(2500, 10000))
+    for user in (administrator, viewer, staff):
+        client = Client()
+        client.force_login(user)
+        assert client.post(page, {"action": "retry_weather_history"}).status_code == 302
+        assert (
+            client.post(
+                "/admin/settings/",
+                {"action": "save_weather_history", "calls_per_load": 100, "calls_per_month": 200},
+            ).status_code
+            == 302
+        )
+        assert 'id="weather-history"' not in client.get(page, follow=True).content.decode()
+    assert (
+        weather.loads(plant).values_list("pk", "status", "calls", "failures", "stop_reason").get()
+        == original
+    )
+    assert limits.get() == (2500, 10000)
+    other = Tenant.objects.create(name="Unrelated workspace")
+    with pytest.raises((PermissionDenied, Plant.DoesNotExist)):
+        retry_weather_history(Platform(weather.admin), other.pk, plant.pk, AS_OF)
+    assert weather.loads(plant).get().status == "stopped"
+
+    set_weather_history_limits(Platform(weather.admin), 100, 200, expected=(2500, 10000))
+    assert limits.get() == (100, 200)
+    retry_weather_history(Platform(weather.admin), tenant.pk, plant.pk, AS_OF)
+    assert weather.loads(plant).values_list(
+        "pk", "status", "calls", "failures", "stop_reason"
+    ).get() == (
+        original[0],
+        "queued",
+        2,
+        0,
+        "",
+    )
+    assert not Membership.objects.filter(user=weather.admin).exists()
+
+
+def test_the_console_retries_a_stopped_load_once_and_preserves_both_counters(
+    weather: WeatherScenario,
+) -> None:
+    plant = weather.plant()
+    weather.connect(plant)
+    assert 'id="weather-history"' in weather.page(plant)
+    original = history_load(plant, "stopped", calls=2, failures=6, stop_reason="provider_run_empty")
+    month = AS_OF.date().replace(day=1)
+    calls = history_rows("WeatherHistoryAllowance").filter(month=month)
+    calls.update_or_create(defaults={"calls": 2}, month=month)
+    url = f"/admin/plants/{plant.region_id}/"
+    assert "Durdu: Hava servisi veri döndürmedi" in weather.page(plant, "tr")
+    page = weather.client.get(url)
+    assert "Stopped: The weather service returned no data" in page.content.decode()
+    form = form_fields(page.content, "retry_weather_history") | {"action": "retry_weather_history"}
+    csrf = Client(enforce_csrf_checks=True)
+    csrf.cookies = weather.client.cookies
+    assert csrf.post(url, form).status_code == 403
+    assert weather.loads(plant).get().status == "stopped"
+
+    confirmed = weather.client.post(url, form)
+    assert (confirmed.status_code, confirmed["Location"]) == (302, f"{url}#weather-history")
+    queued = weather.loads(plant).values().get()
+    assert (queued["id"], queued["status"], queued["calls"], queued["failures"]) == (
+        original.pk,
+        "queued",
+        2,
+        0,
+    )
+    assert queued["stop_reason"] == ""
+    assert weather.client.post(url, form).status_code == 302
+    assert weather.loads(plant).values().get() == queued
+    assert calls.get().calls == 2
+    assert weather.requests == []
+
+
+def test_weather_history_writes_require_recent_authenticator_confirmation(
+    weather: WeatherScenario,
+) -> None:
+    plant = weather.plant()
+    weather.connect(plant)
+    assert 'id="weather-history"' in weather.page(plant)
+    load = history_load(plant, "stopped", calls=2, failures=6, stop_reason="provider_unavailable")
+    month = AS_OF.date().replace(day=1)
+    allowance = history_rows("WeatherHistoryAllowance")
+    allowance.create(month=month, calls=2)
+    limits = history_rows("WeatherHistorySettings").values_list("calls_per_load", "calls_per_month")
+    plant_url = f"/admin/plants/{plant.region_id}/"
+    settings_url = "/admin/settings/"
+    retry = "retry_weather_history"
+    save = "save_weather_history"
+    retry_form = form_fields(weather.client.get(plant_url).content, retry)
+    save_form = form_fields(weather.client.get(settings_url).content, save)
+
+    client = Client()
+    client.force_login(weather.admin)
+    factor = Authenticator.objects.get(user=weather.admin)
+    with_proof(
+        client,
+        weather.admin,
+        "mfa",
+        age=CONFIRMATION.seconds(),
+        reauthenticated=True,
+        type=factor.type,
+        id=factor.pk,
+    )
+
+    for url, form in (
+        (plant_url, retry_form | {"action": retry}),
+        (
+            settings_url,
+            save_form | {"action": save, "calls_per_load": "100", "calls_per_month": "200"},
+        ),
+    ):
+        response = client.post(url, form)
+        assert response.status_code == 403
+        assert b"Nothing was saved." in response.content
+
+    load.refresh_from_db()
+    assert (load.status, load.calls, load.failures) == ("stopped", 2, 6)
+    assert allowance.get(month=month).calls == 2
+    assert limits.get() == (2500, 10000)
+    assert not LogEntry.objects.exists()
 
 
 def test_tenant_api_treats_a_platform_administrator_without_membership_as_an_outsider() -> None:

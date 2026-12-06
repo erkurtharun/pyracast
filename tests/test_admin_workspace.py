@@ -1,18 +1,19 @@
 import math
 from dataclasses import asdict
-from datetime import timedelta
-from typing import Any
+from datetime import UTC, date, datetime, timedelta
+from typing import Any, cast
 
 import pytest
+from django.apps import apps
 from django.contrib.admin.models import LogEntry
 from django.contrib.auth.models import User
 from django.core.exceptions import ValidationError
-from django.db import DatabaseError
+from django.db import DatabaseError, IntegrityError, connection, transaction
 from django.test import Client
 from django.urls import reverse
 from django.utils import timezone
 
-from pyracast.accounts.authorization import Member
+from pyracast.accounts.authorization import Member, Platform
 from pyracast.accounts.models import Tenant
 from pyracast.forecasts.models import DispatcherStatus, RequestAttempt
 from pyracast.notifications.models import (
@@ -41,6 +42,7 @@ from pyracast.regions.operations import request_location_change
 from pyracast.regions.review import set_review_status
 from tests.support.admin_setup import (
     admin_system,
+    form_fields,
     plant_without_declaration,
     setup_input,
     submitted_plant,
@@ -289,6 +291,186 @@ def test_settings_audit_failure_rolls_back_value(monkeypatch: pytest.MonkeyPatch
     with pytest.raises(DatabaseError):
         set_recipient_limit(system.admin, 9, expected=5)
     assert NotificationSettings.objects.get().max_recipients == 5
+
+
+WEATHER_DEFAULTS = (2_500, 10_000)
+WEATHER_SAVE = "save_weather_history"
+WRITE_WEATHER_LIMITS = (
+    "UPDATE hosted_weather_weatherhistorysettings SET calls_per_load = %s, calls_per_month = %s"
+)
+
+
+def weather_limits() -> tuple[int, int]:
+    model = apps.get_model("hosted_weather", "WeatherHistorySettings")
+    return cast(
+        "tuple[int, int]", model.objects.values_list("calls_per_load", "calls_per_month").get()
+    )
+
+
+def save_weather_form(
+    previous: dict[str, str], limits: tuple[int | str, int | str]
+) -> dict[str, int | str]:
+    return dict(previous) | {
+        "action": WEATHER_SAVE,
+        "calls_per_load": limits[0],
+        "calls_per_month": limits[1],
+    }
+
+
+@pytest.fixture
+def weather_settings(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(timezone, "now", lambda: datetime(2026, 12, 10, 8, tzinfo=UTC))
+    models = apps.all_models["hosted_weather"]
+    if "weatherhistorysettings" in models:
+        models["weatherhistorysettings"]._default_manager.update_or_create(
+            pk=1,
+            defaults={
+                "calls_per_load": WEATHER_DEFAULTS[0],
+                "calls_per_month": WEATHER_DEFAULTS[1],
+            },
+        )
+        models["weatherhistoryallowance"]._default_manager.create(
+            month=date(2026, 12, 1), calls=9_600
+        )
+
+
+def december_calls() -> int:
+    model = apps.get_model("hosted_weather", "WeatherHistoryAllowance")
+    return cast("int", model.objects.values_list("calls", flat=True).get(month=date(2026, 12, 1)))
+
+
+def test_weather_limits_have_their_own_form_and_stale_guard(weather_settings: None) -> None:
+    client, operator = verified_admin()
+    url = reverse("admin:workspace_settings")
+    page = client.get(url)
+    seen = form_fields(page.content, WEATHER_SAVE)
+    assert (seen["expected_calls_per_load"], seen["expected_calls_per_month"]) == ("2500", "10000")
+    assert weather_limits() == WEATHER_DEFAULTS
+    assert december_calls() == 9_600
+    assert "Used this month: 9,600 of 10,000" in page.content.decode()
+
+    assert client.post(url, save_weather_form(seen, (2_000, 8_000))).status_code == 302
+    assert weather_limits() == (2_000, 8_000)
+    stale = client.post(url, save_weather_form(seen, (3_000, 9_000)))
+    assert stale.status_code == 400
+    assert "Reload this page before saving" in stale.content.decode()
+    assert weather_limits() == (2_000, 8_000)
+    repeated = client.post(url, save_weather_form(seen, (2_000, 8_000)))
+    assert repeated.status_code == 302
+    assert december_calls() == 9_600
+    audit = LogEntry.objects.get()
+    assert audit.user == operator
+    assert audit.content_type.model == "weatherhistorysettings"
+
+
+@pytest.mark.parametrize(
+    ("language", "load_label", "month_label", "maximum"),
+    [
+        (
+            "en",
+            "Call limit per load",
+            "Monthly call limit",
+            "Ensure this value is less than or equal to {bound}.",
+        ),
+        (
+            "tr",
+            "Yükleme baş\u0131na çağr\u0131 s\u0131n\u0131r\u0131",
+            "Ayl\u0131k çağr\u0131 s\u0131n\u0131r\u0131",
+            "Bu değerin {bound} değerinden az veya eşit olduğuna emin olun.",
+        ),
+    ],
+)
+def test_weather_limit_errors_name_the_field_and_its_bound_in_each_language(
+    weather_settings: None, language: str, load_label: str, month_label: str, maximum: str
+) -> None:
+    client, _ = verified_admin()
+    url = reverse("admin:workspace_settings")
+    headers = {"Accept-Language": language}
+    page = client.get(url, headers=headers)
+    assert load_label in page.content.decode()
+    assert month_label in page.content.decode()
+    if language == "tr":
+        assert "Bu ay kullan\u0131lan: 9.600 / 10.000" in page.content.decode()
+    seen = form_fields(page.content, WEATHER_SAVE)
+    for (load, month), field, bound in (
+        ((2_500, 1_000_001), "calls_per_month", 1_000_000),
+        ((10_001, 10_000), "calls_per_load", 10_000),
+        ((2_500, 2_499), "calls_per_load", 2_499),
+    ):
+        response = client.post(url, save_weather_form(seen, (load, month)), headers=headers)
+        assert response.status_code == 400
+        errors = response.context["weather_history_form"].errors
+        assert dict(errors) == {field: [maximum.format(bound=bound)]}
+        assert maximum.format(bound=bound) in response.content.decode()
+        assert weather_limits() == WEATHER_DEFAULTS
+        assert december_calls() == 9_600
+        assert not LogEntry.objects.exists()
+
+
+@pytest.mark.parametrize(("load", "month"), [(1, 1), (10_000, 10_000), (1_000_000, 1_000_000)])
+def test_inclusive_weather_limits_are_accepted_at_every_boundary(
+    weather_settings: None, load: int, month: int
+) -> None:
+    client, operator = verified_admin()
+    url = reverse("admin:workspace_settings")
+    seen = form_fields(client.get(url).content, WEATHER_SAVE)
+    assert client.post(url, save_weather_form(seen, (load, month))).status_code == 302
+    assert weather_limits() == (load, month)
+
+    from pyracast.method_forecasts.weather_history_operations import set_weather_history_limits
+
+    set_weather_history_limits(Platform(operator), *WEATHER_DEFAULTS, expected=(load, month))
+    assert weather_limits() == WEATHER_DEFAULTS
+    set_weather_history_limits(Platform(operator), load, month, expected=WEATHER_DEFAULTS)
+    assert weather_limits() == (load, month)
+    assert december_calls() == 9_600
+    with connection.cursor() as cursor:
+        cursor.execute(WRITE_WEATHER_LIMITS, WEATHER_DEFAULTS)
+        cursor.execute(WRITE_WEATHER_LIMITS, (load, month))
+        assert cursor.rowcount == 1
+    assert weather_limits() == (load, month)
+
+
+@pytest.mark.parametrize(
+    ("load", "month", "field", "error"),
+    [
+        (0, 10_000, "calls_per_load", "min_value"),
+        (2_500, -1, "calls_per_month", "min_value"),
+        (0.5, 10_000, "calls_per_load", "invalid"),
+        (2_500, 10_000.5, "calls_per_month", "invalid"),
+        (2_500, 1_000_001, "calls_per_month", "max_value"),
+        (10_001, 10_000, "calls_per_load", "max_value"),
+        (2_500, 2_499, "calls_per_load", "max_value"),
+    ],
+)
+def test_invalid_weather_limits_do_not_change_saved_settings_or_usage(
+    weather_settings: None, load: int | float, month: int | float, field: str, error: str
+) -> None:
+    client, operator = verified_admin()
+    url = reverse("admin:workspace_settings")
+    seen = form_fields(client.get(url).content, WEATHER_SAVE)
+    response = client.post(url, save_weather_form(seen, (str(load), str(month))))
+    assert response.status_code == 400
+    assert response.context["weather_history_form"].errors.as_data()[field][0].code == error
+    assert weather_limits() == WEATHER_DEFAULTS
+
+    from pyracast.method_forecasts.weather_history_operations import set_weather_history_limits
+
+    with pytest.raises(ValidationError):
+        set_weather_history_limits(
+            Platform(operator), cast("int", load), cast("int", month), expected=WEATHER_DEFAULTS
+        )
+    if isinstance(load, int) and isinstance(month, int):
+        with (
+            pytest.raises(IntegrityError) as rejected,
+            transaction.atomic(),
+            connection.cursor() as cursor,
+        ):
+            cursor.execute(WRITE_WEATHER_LIMITS, (load, month))
+        assert getattr(rejected.value.__cause__, "sqlstate", None) == "23514"
+    assert weather_limits() == WEATHER_DEFAULTS
+    assert december_calls() == 9_600
+    assert not LogEntry.objects.exists()
 
 
 @pytest.mark.parametrize(("action", "status"), [("reject", "rejected"), ("suspend", "suspended")])

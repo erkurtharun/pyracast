@@ -5,6 +5,7 @@ from typing import Any
 import pytest
 from django.contrib.auth.models import User
 from django.core.files.uploadedfile import SimpleUploadedFile
+from django.core.management import CommandError, call_command
 from django.urls import reverse
 from django.utils import timezone
 
@@ -125,7 +126,10 @@ def test_approving_a_plant_records_the_approval_and_returns_to_the_plant() -> No
 
     response = client.post(plant_url(system.region), binding_action(system, "approve"))
 
-    assert (response.status_code, response["Location"]) == (302, plant_url(system.region))
+    assert (response.status_code, response["Location"]) == (
+        302,
+        f"{plant_url(system.region)}#weather-history",
+    )
     system.region.refresh_from_db()
     assert system.region.status == RegionStatus.APPROVED
 
@@ -467,3 +471,8 @@ def test_read_pages_answer_without_storing_anything() -> None:
 
     assert [page.status_code for page in pages] == [200] * len(pages)
     assert not Tenant.objects.exists()
+
+
+def test_weather_history_cannot_be_loaded_by_management_command() -> None:
+    with pytest.raises(CommandError, match=r"""Unknown command: ['"]load_weather_history['"]"""):
+        call_command("load_weather_history")

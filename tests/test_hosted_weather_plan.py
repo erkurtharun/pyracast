@@ -75,6 +75,18 @@ def test_history_does_not_plan_initializations_after_the_cutoff() -> None:
     assert [(item.window.start.hour, item.kind) for item in items] == [(0, "single_run")] * 4
 
 
+def test_annual_history_buys_one_fixed_lead_for_each_model_and_day() -> None:
+    from collections import Counter
+
+    from pyracast.hosted_weather.plan import history_plan
+
+    items = history_plan(
+        date(2025, 12, 10), ZoneInfo("Europe/Istanbul"), datetime(2026, 12, 10, 8, tzinfo=UTC)
+    )
+
+    assert Counter(item.kind for item in items) == {"fixed_24h": 468, "single_run": 1516}
+
+
 @pytest.mark.parametrize(
     "until",
     [

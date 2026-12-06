@@ -1,10 +1,12 @@
 from collections.abc import Callable
+from datetime import timedelta
 from unittest.mock import MagicMock
 
 import pytest
+from dramatiq import Actor
 from dramatiq.brokers.stub import StubBroker
 
-from pyracast.background.deadlines import ACTORS
+from pyracast.background.deadlines import ACTORS, DRAIN, LEASE, STOP_GRACE, TIME_LIMIT, ActorBound
 from pyracast.background.failures import ItemsFailedError, PhaseOutcome
 from pyracast.forecasts.models import DispatcherPhase
 from pyracast.orchestration import dispatcher, kinds
@@ -30,14 +32,26 @@ def test_each_job_kind_has_one_actor_on_its_queue_that_dramatiq_never_retries() 
     assert kinds.OUTAGE_DETECTION.queue == kinds.OUTAGE_SHADOW.queue == "outages"
 
 
-def test_the_dispatcher_publishes_every_job_kind_in_exactly_one_stored_phase(
+def test_weather_history_uses_the_bounded_retrospective_worker() -> None:
+    actors = register_actors(StubBroker())
+
+    assert (timedelta(seconds=600), timedelta(seconds=660)) == (DRAIN, STOP_GRACE)
+    assert "load_weather_history" in actors
+    actor = actors["load_weather_history"]
+    assert actor.queue_name == "retrospective"
+    assert actor.options["max_retries"] == 0
+    assert actor.options["time_limit"] == 210_000
+    assert ACTORS["load_weather_history"] == ActorBound(LEASE, TIME_LIMIT)
+
+
+def test_the_dispatcher_routes_actors_through_their_stored_phases(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    received: dict[str, list[object]] = {}
+    received: dict[str, list[str]] = {}
 
     def publisher(name: str, result: object) -> Callable[..., object]:
         def publish(*actors: object, **_kwargs: object) -> object:
-            received[name] = list(actors)
+            received[name] = [actor.actor_name for actor in actors if isinstance(actor, Actor)]
             return result
 
         return publish
@@ -47,7 +61,6 @@ def test_the_dispatcher_publishes_every_job_kind_in_exactly_one_stored_phase(
         ("dispatch_collections", PhaseOutcome(published=0)),
         ("dispatch_revalidations", 0),
         ("dispatch_method_issues", PhaseOutcome(published=0)),
-        ("dispatch_retrospective", 0),
         ("dispatch_outage_detection", 0),
         ("dispatch_outage_shadow", 0),
         ("dispatch_calibrations", 0),
@@ -56,15 +69,16 @@ def test_the_dispatcher_publishes_every_job_kind_in_exactly_one_stored_phase(
         ("dispatch_official_schedule_discovery", 0),
     ):
         monkeypatch.setattr(dispatcher, name, publisher(name, result))
+    monkeypatch.setattr(dispatcher, "reconcile", publisher("reconcile", None), raising=False)
+    monkeypatch.setattr(
+        dispatcher, "dispatch_background", publisher("dispatch_background", 1), raising=False
+    )
     for step in ("purge_expired", "warn_before_purge"):
         monkeypatch.setattr(dispatcher, step, MagicMock())
     monkeypatch.setattr(dispatcher, "RETENTION", ())
     actors = {kind.actor: kind.make_actor(StubBroker()) for kind in KINDS}
 
     phases = dispatcher.phases(actors, NOW)
-    for _name, operation in phases:
-        operation()
-
     assert [name for name, _operation in phases] == [
         "method",
         "notifications",
@@ -72,20 +86,33 @@ def test_the_dispatcher_publishes_every_job_kind_in_exactly_one_stored_phase(
         "calibration",
         "retention",
         "metering",
-        "retrospective",
+        "reconcile",
+        "background",
         "outage_detection",
     ]
     assert {name for name, _operation in phases} == set(DispatcherPhase.values)
-    assert list(received)[-6:] == [
-        "dispatch_epias",
-        "dispatch_official_schedule",
-        "dispatch_official_schedule_discovery",
-        "dispatch_retrospective",
-        "dispatch_outage_detection",
-        "dispatch_outage_shadow",
-    ]
-    published = [actor for given in received.values() for actor in given]
-    assert sorted(map(id, published)) == sorted(map(id, actors.values()))
+    outcomes = {name: operation() for name, operation in phases}
+    assert outcomes["metering"] == PhaseOutcome(published=0)
+    assert outcomes["reconcile"] == PhaseOutcome()
+    assert outcomes["background"] == PhaseOutcome(published=1)
+    assert received == {
+        "dispatch_method_issues": ["issue_method_forecast"],
+        "dispatch_notifications": ["send_forecast_reminder", "send_outbound_mail"],
+        "dispatch_collections": ["collect_forecast"],
+        "dispatch_revalidations": ["revalidate_provider_account"],
+        "dispatch_calibrations": ["calibrate_plant"],
+        "dispatch_epias": ["collect_epias"],
+        "dispatch_official_schedule": ["collect_first_kgup"],
+        "dispatch_official_schedule_discovery": ["discover_first_kgup"],
+        "reconcile": [],
+        "dispatch_background": [
+            "load_weather_history",
+            "collect_epias",
+            "compute_retrospective_unit",
+        ],
+        "dispatch_outage_detection": ["detect_outages"],
+        "dispatch_outage_shadow": ["evaluate_outage_shadow"],
+    }
 
 
 def test_kgup_dispatch_failure_preserves_production_publications(

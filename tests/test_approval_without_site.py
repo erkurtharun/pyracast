@@ -61,7 +61,7 @@ def test_approval_saves_the_submitted_plant_and_sends_one_notice(site_free: Site
     with CaptureQueriesContext(connection) as queries:
         response = site_free.client.post(url, approval, follow=True)
 
-    assert response.redirect_chain == [(url, 302)], response.context["action_form"].errors
+    assert response.redirect_chain == [(f"{url}#weather-history", 302)]
     assert [str(message) for message in response.context["messages"]] == ["Plant approved."]
     region.refresh_from_db()
     assert (region.status, region.approved_revision, region.approved_at) == (
@@ -91,7 +91,7 @@ def test_approval_saves_the_submitted_plant_and_sends_one_notice(site_free: Site
 
     repeated = site_free.client.post(url, approval, follow=True)
 
-    assert repeated.redirect_chain == [(url, 302)]
+    assert repeated.redirect_chain == [(f"{url}#weather-history", 302)]
     assert [str(message) for message in repeated.context["messages"]] == [
         "This plant is already approved."
     ]
