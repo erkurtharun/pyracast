@@ -11,7 +11,7 @@ from django.urls import reverse
 from pyracast.forecasts.faults import DamagedStoredDataError
 from pyracast.incidents.detection_state import OutageDetectionScan, OutageReferenceSource
 from pyracast.incidents.evidence import select_incidents
-from pyracast.incidents.models import OutageCandidate, PlantIncident
+from pyracast.incidents.models import OutageCandidate, OutageCandidateEvidence, PlantIncident
 from pyracast.incidents.operations import save_incident
 from pyracast.irradiance import local_day_bounds
 from pyracast.method_forecasts import outage_runtime
@@ -687,6 +687,67 @@ def test_the_outage_recheck_keeps_a_pending_recheck_and_skips_history_before_its
     assert response.status_code == 200, response.content
     stale.refresh_from_db()
     assert (stale.processed_through, stale.checkpoint) == (earliest - 2 * DAY, {})
+
+
+def reference_from(*days: date) -> dict[str, Any]:
+    windows = [
+        {"day": day.isoformat(), "ends": datetime.combine(day, time(15), UTC).isoformat()}
+        for day in days
+    ]
+    return {
+        "meter_identity": None,
+        "detector": initial_checkpoint() | {"baseline": {"factor": 1.0, "windows": windows}},
+    }
+
+
+def pending_candidate(site: CapacitySite, start: datetime) -> OutageCandidate:
+    end = start + 2 * HOUR
+    candidate = OutageCandidate.objects.create(
+        plant=site.plant,
+        kind="short_stop",
+        status="recovered",
+        priority="red",
+        starts_at=start,
+        ends_at=end,
+        observed_through=end,
+        actual_mwh=0,
+        expected_mwh=80,
+        severity=1,
+        evidence={"configuration_id": site.plant.current_configuration_id},
+        evidence_start=start,
+        evidence_end=end,
+        evaluated_at=MORNING,
+        algorithm_version="recorded",
+        tracked_from=start,
+        tracked_through=end,
+    )
+    OutageCandidateEvidence.objects.create(candidate=candidate, revision=1, support=[])
+    return candidate
+
+
+@pytest.mark.parametrize("processed_through", [TODAY - DAY, date(2025, 11, 28)])
+def test_a_later_first_capacity_day_drops_the_scan_reference_and_rechecks_earlier_candidates(
+    capacity_site: CapacitySite, processed_through: date
+) -> None:
+    site = capacity_site
+    moved = date(2025, 12, 1)
+    scan = processed_scan(
+        site,
+        processed_through=processed_through,
+        checkpoint=reference_from(date(2025, 11, 20), date(2025, 11, 25)),
+    )
+    candidate = pending_candidate(site, datetime(2025, 11, 22, 9, tzinfo=UTC))
+    response = site.save("correct", entry=1, **(FIRST | {"first_day": moved.isoformat()}))
+    assert response.status_code == 200, response.content
+    scan.refresh_from_db()
+    candidate.refresh_from_db()
+    assert scan.processed_through == moved - DAY
+    assert scan.checkpoint["detector"]["baseline"] is None
+    assert scan.checkpoint["recheck_until"] == processed_through.isoformat()
+    assert (
+        candidate.evidence["recheck_from_at"]
+        == local_day_bounds(EARLIEST, site.plant.region.timezone)[0].isoformat()
+    )
 
 
 def test_stored_outage_evidence_needs_a_positive_declared_panel_capacity(
