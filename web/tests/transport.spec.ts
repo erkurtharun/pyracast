@@ -192,6 +192,7 @@ for (const [name, preview] of [
                         recipients: [],
                         times: ["06:00"],
                         expected_revision: 1,
+                        expected_member_set: "0".repeat(64),
                     },
                 },
             ),

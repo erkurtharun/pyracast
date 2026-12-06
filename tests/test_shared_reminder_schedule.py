@@ -16,7 +16,7 @@ from pyracast.notifications.operations import configure_reminders, get_reminder_
 from pyracast.notifications.scheduler import enqueue_due
 from pyracast.regions.models import Region
 from tests.support.domain import NOW, make_system, member_access
-from tests.support.notifications import candidates, schedule_addresses
+from tests.support.notifications import candidates, member_bound, member_set, schedule_addresses
 
 pytestmark = pytest.mark.django_db(transaction=True)
 SLOT = NOW + timedelta(days=1, hours=-6)
@@ -33,6 +33,7 @@ def test_transfer_preserves_one_shared_schedule_and_its_deliveries(
         system.member,
         system.tenant.pk,
         system.region.pk,
+        expected_member_set=member_set(system.tenant.pk),
         enabled=True,
         recipients=["original@example.com"],
         times=["10:00"],
@@ -48,8 +49,8 @@ def test_transfer_preserves_one_shared_schedule_and_its_deliveries(
     original = old_client.get(url).json()
     assert new_client.get(url).json() == {
         **original,
-        "hidden_by_departure": None,
         "addresses": None,
+        "member_set": None,
     }
     assert original["addresses"]["recipients"] == ["original@example.com"]
     assert original["language"] == "tr"
@@ -77,7 +78,9 @@ def test_transfer_preserves_one_shared_schedule_and_its_deliveries(
     assert process_notification(delivery.pk, SLOT)
     assert len(mail.outbox) == 1
     assert RequestAttempt.objects.count() == before
-    response = new_client.put(url, values, content_type="application/json")
+    response = new_client.put(
+        url, member_bound(new_client, url, values), content_type="application/json"
+    )
     assert response.status_code == 200, response.content
     schedule.refresh_from_db()
     assert ReminderSchedule.objects.filter(region=system.region).count() == 1
@@ -95,8 +98,8 @@ def test_transfer_preserves_one_shared_schedule_and_its_deliveries(
     administrator_view = new_client.get(url).json()
     assert old_client.get(url).json() == {
         **administrator_view,
-        "hidden_by_departure": None,
         "addresses": None,
+        "member_set": None,
         "deliveries": [
             {**delivery, "recipients": None, "recipient_roles": None}
             for delivery in administrator_view["deliveries"]
@@ -113,6 +116,7 @@ def test_schedule_survives_configurer_departure_and_other_workspaces_are_isolate
         system.member,
         system.tenant.pk,
         system.region.pk,
+        expected_member_set=member_set(system.tenant.pk),
         enabled=True,
         recipients=["shared@example.com"],
         times=["10:00"],
@@ -135,6 +139,7 @@ def test_schedule_survives_configurer_departure_and_other_workspaces_are_isolate
         actor,
         other.pk,
         region.pk,
+        expected_member_set=member_set(other.pk),
         enabled=False,
         recipients=["private@example.com"],
         times=[],
@@ -150,6 +155,7 @@ def test_schedule_survives_configurer_departure_and_other_workspaces_are_isolate
             actor,
             system.tenant.pk,
             system.region.pk,
+            expected_member_set=member_set(system.tenant.pk),
             enabled=False,
             recipients=["intruder@example.com"],
             times=[],
@@ -175,6 +181,7 @@ def test_reminder_language_is_explicit_and_a_paused_schedule_may_keep_no_recipie
             system.member,
             system.tenant.pk,
             system.region.pk,
+            expected_member_set=member_set(system.tenant.pk),
             enabled=False,
             recipients=[],
             times=[],
@@ -185,6 +192,7 @@ def test_reminder_language_is_explicit_and_a_paused_schedule_may_keep_no_recipie
         system.member,
         system.tenant.pk,
         system.region.pk,
+        expected_member_set=member_set(system.tenant.pk),
         enabled=False,
         recipients=[],
         times=[],

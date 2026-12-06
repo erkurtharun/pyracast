@@ -12,7 +12,7 @@ from pyracast.notifications.scheduler import enqueue_due
 from pyracast.plants.models import Plant
 from tests.support.domain import NOW, make_system
 from tests.support.notification_transmission import replying
-from tests.support.notifications import ABSENT_HEADERS, SLOT, saved
+from tests.support.notifications import ABSENT_HEADERS, SLOT, member_set, saved
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -40,6 +40,7 @@ def delivery(language: str, times: tuple[str, ...] = ("10:00",)) -> Notification
         system.member,
         system.tenant.pk,
         system.region.pk,
+        expected_member_set=member_set(system.tenant.pk),
         language=language,
         enabled=True,
         recipients=[RECIPIENT],

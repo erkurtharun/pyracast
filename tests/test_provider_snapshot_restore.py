@@ -47,6 +47,7 @@ from pyracast.plants.parameters import PlantParameters
 from pyracast.regions.models import Region
 from tests.support.domain import NOW, System, plant_today
 from tests.support.invariants import archived_rows, rewritten_archive_rows
+from tests.support.notifications import member_set
 from tests.support.provider_snapshot_restore import (
     OTHER_SITE,
     SEPARATOR,
@@ -331,6 +332,7 @@ def test_a_reminder_at_approval_does_not_wait_for_a_collection_after_a_restore(
         system.member,
         system.tenant.pk,
         system.region.pk,
+        expected_member_set=member_set(system.tenant.pk),
         language="en",
         enabled=True,
         recipients=["owner@example.com"],

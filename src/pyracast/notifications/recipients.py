@@ -1,14 +1,15 @@
 import hashlib
 import json
 import string
-from collections import defaultdict
+from collections import Counter, defaultdict
 from collections.abc import Collection, Iterable, Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from email import policy
 from email.parser import BytesParser
 
 from django.core.mail import EmailMessage
-from django.db.models import Case, F, Q, Value, When
+from django.db import connection
+from django.db.models import Case, F, Q, QuerySet, Value, When
 
 from pyracast.accounts.addresses import is_plain
 from pyracast.accounts.models import Membership, WorkspaceRole
@@ -364,10 +365,23 @@ def disclosure_digest(
     addresses: Sequence[str],
     read: Choices | None = None,
 ) -> str:
-    """A digest of the mode and the exact `To` and `Cc` lists the configuration places."""
+    """A digest of the mode, the exact `To` and `Cc` lists the configuration places and the
+    active members it was placed for, so a save previewed before a member left is refused."""
     to, cc, _ = headers(addresses, placements(schedule, members, addresses, read))
-    shown = {"hidden": schedule.hide_recipients, "to": to, "cc": cc}
+    shown = {
+        "hidden": schedule.hide_recipients,
+        "to": to,
+        "cc": cc,
+        "members": sorted(members.active),
+    }
     canonical = json.dumps(shown, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(canonical.encode("ascii")).hexdigest()
+
+
+def member_set_digest(members: Workspace) -> str:
+    """A digest of the active memberships, so a draft opened before one left or joined is
+    refused."""
+    canonical = json.dumps(sorted(members.active), separators=(",", ":"))
     return hashlib.sha256(canonical.encode("ascii")).hexdigest()
 
 
@@ -540,43 +554,93 @@ def delivery_roles(delivery: NotificationDelivery) -> list[tuple[str, RecipientR
     return [(row.address, RecipientRole(row.role)) for row in _envelope(delivery)]
 
 
-def hide_visible_schedules(
-    tenant_ids: Collection[int], schedule_ids: Collection[int] = ()
-) -> set[int]:
-    """Hides every visible schedule of the workspaces and of the ids until an administrator
-    saves again; the schedules it changed."""
-    hidden = set(
-        ReminderSchedule.objects.select_for_update(of=("self",))
-        .filter(Q(region__tenant_id__in=tenant_ids) | Q(pk__in=schedule_ids), hide_recipients=False)
+def _held_keys(account_id: int, keys: Collection[str]) -> set[str]:
+    """The keys another account holds verified. Read after the region locks: a confirmation
+    locks only its own account, so one committed while the departure waited counts here."""
+    if not keys:
+        return set()
+    with connection.cursor() as cursor:
+        cursor.execute(
+            """SELECT email FROM account_emailaddress
+            WHERE verified AND user_id <> %s
+              AND translate(email COLLATE "C", %s, %s) = ANY(%s)""",
+            [account_id, string.ascii_uppercase, string.ascii_lowercase, list(keys)],
+        )
+        return {recipient_key(email) for (email,) in cursor.fetchall()}
+
+
+@dataclass
+class Departure:
+    """What a departure deletes: it never adds a row, a tie or a choice."""
+
+    unheld_keys: set[str]
+    rows: set[int] = field(default_factory=set)
+    ties: set[int] = field(default_factory=set)
+    schedules: set[int] = field(default_factory=set)
+
+    def recipients(self) -> QuerySet[ReminderRecipient]:
+        return ReminderRecipient.objects.filter(pk__in=self.rows)
+
+    def tie_rows(self) -> QuerySet[ReminderRecipientTie]:
+        return ReminderRecipientTie.objects.filter(pk__in=self.ties)
+
+    def apply(self) -> Counter[str]:
+        changes: Counter[str] = Counter()
+        changes.update(self.recipients().delete()[1])
+        changes.update(self.tie_rows().delete()[1])
+        changes[ReminderSchedule._meta.label] += ReminderSchedule.objects.filter(
+            pk__in=self.schedules
+        ).update(revision=F("revision") + 1)
+        return +changes
+
+
+def plan_departure(
+    account_id: int, leaving: frozenset[int], region_ids: Collection[int], keys: set[str]
+) -> Departure:
+    """A row goes when its key is one of the person's addresses no other account holds
+    verified, or when every tie it has is a leaving membership; otherwise only the leaving
+    ties go."""
+    departure = Departure(keys - _held_keys(account_id, keys))
+    rows = (
+        ReminderRecipient.objects.filter(schedule__region_id__in=region_ids)
+        .filter(Q(key__in=departure.unheld_keys) | Q(ties__membership_id__in=leaving))
+        .distinct()
+        .prefetch_related("ties")
         .order_by("pk")
-        .values_list("pk", flat=True)
     )
-    ReminderSchedule.objects.filter(pk__in=hidden).update(
-        hide_recipients=True, hidden_by_departure=True, revision=F("revision") + 1
-    )
-    return hidden
+    for row in rows:
+        ties = {tie.membership_id: tie.pk for tie in row.ties.all()}
+        leaving_ties = {pk for membership, pk in ties.items() if membership in leaving}
+        if row.key in departure.unheld_keys or len(leaving_ties) == len(ties):
+            departure.rows.add(row.pk)
+        else:
+            departure.ties.update(leaving_ties)
+        departure.schedules.add(row.schedule_id)
+    return departure
 
 
-def remove_member_recipients(tenant_id: int, membership_id: int, emails: set[str]) -> None:
-    list(
+def remove_member_recipients(
+    tenant_id: int, membership_id: int, account_id: int, emails: set[str]
+) -> None:
+    regions = list(
         Region.objects.select_for_update()
         .filter(tenant_id=tenant_id)
         .order_by("pk")
         .values_list("pk", flat=True)
     )
-    hidden = hide_visible_schedules([tenant_id])
-    rows = ReminderRecipient.objects.filter(schedule__region__tenant_id=tenant_id)
-    keys = {key for address in emails if (key := recipient_key(address))}
-    keys.update(rows.filter(ties__membership_id=membership_id).values_list("key", flat=True))
-    removed = rows.filter(
-        Q(ties__membership_id=membership_id) | Q(ties__isnull=True, key__in=keys)
-    ).values("pk")
-    changed = set(
-        ReminderRecipient.objects.filter(pk__in=removed).values_list("schedule_id", flat=True)
+    own = {key for address in emails if (key := recipient_key(address))}
+    # A tied row's key may be an address the person gave up: it goes only with its ties, so
+    # another plant's untied row of that address stays.
+    tied = set(
+        ReminderRecipient.objects.filter(
+            schedule__region_id__in=regions, ties__membership_id=membership_id
+        ).values_list("key", flat=True)
     )
-    ReminderRecipient.objects.filter(pk__in=removed).delete()
-    ReminderSchedule.objects.filter(pk__in=changed - hidden).update(revision=F("revision") + 1)
-    _revoke_unauthorized(tenant_id, membership_id, keys)
+    departure = plan_departure(account_id, frozenset({membership_id}), regions, own)
+    list(departure.recipients().select_for_update().order_by("pk").values_list("pk", flat=True))
+    list(departure.tie_rows().select_for_update().order_by("pk").values_list("pk", flat=True))
+    departure.apply()
+    _revoke_unauthorized(tenant_id, membership_id, own | tied)
 
 
 def _revoke_unauthorized(tenant_id: int, leaving: int, keys: set[str]) -> None:

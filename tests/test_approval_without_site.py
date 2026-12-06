@@ -39,7 +39,7 @@ from tests.support.domain import declared_start
 from tests.support.metering import FixtureClient, connect
 from tests.support.method_email import issue
 from tests.support.method_issues import HISTORY_FROM, enrol_capacity
-from tests.support.notifications import LOCAL_MAIL
+from tests.support.notifications import LOCAL_MAIL, member_set
 from tests.support.ob4 import (
     APPROVED_AT,
     MORNING,
@@ -199,6 +199,7 @@ def test_the_only_send_after_a_reapproval_on_its_day_is_not_an_edition(
         site_free.member,
         site_free.tenant.pk,
         region.pk,
+        expected_member_set=member_set(site_free.tenant.pk),
         language="en",
         enabled=True,
         recipients=["forecast@example.com"],
@@ -279,6 +280,7 @@ def test_reapproval_keeps_its_time_until_the_location_changes(
         site_free.member,
         site_free.tenant.pk,
         region.pk,
+        expected_member_set=member_set(site_free.tenant.pk),
         language="en",
         enabled=True,
         recipients=["forecast@example.com"],

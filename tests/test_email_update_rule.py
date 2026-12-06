@@ -23,6 +23,7 @@ from pyracast.regions.operations import configure_binding, correct_location
 from tests.support.domain import FakeAdapter
 from tests.support.method_email import issue
 from tests.support.method_issues import enroll, neutral_plant
+from tests.support.notifications import member_bound
 
 pytestmark = pytest.mark.django_db(transaction=True)
 DAY = date(2026, 12, 3)
@@ -106,16 +107,21 @@ def test_reminder_preview_includes_the_morning_clock(monkeypatch: pytest.MonkeyP
     monkeypatch.setattr(timezone, "now", lambda: at("08:00"))
     client = Client()
     client.force_login(system.member)
+    url = f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}/reminders/"
     response = client.post(
-        f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}/reminders/preview/",
-        {
-            "enabled": True,
-            "include_workspace_members": False,
-            "language": "en",
-            "recipients": ["forecast@example.com"],
-            "times": ["09:00", "10:00"],
-            "expected_revision": 0,
-        },
+        f"{url}preview/",
+        member_bound(
+            client,
+            url,
+            {
+                "enabled": True,
+                "include_workspace_members": False,
+                "language": "en",
+                "recipients": ["forecast@example.com"],
+                "times": ["09:00", "10:00"],
+                "expected_revision": 0,
+            },
+        ),
         content_type="application/json",
     )
     assert response.status_code == 200, response.json()
