@@ -5,7 +5,7 @@ from collections.abc import Callable, Iterator
 from dataclasses import fields
 from pathlib import Path
 from types import ModuleType
-from typing import Any, cast
+from typing import Any, ClassVar, cast
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -535,11 +535,14 @@ def test_a_visit_reads_every_tenant_route_as_the_administrator_and_changes_nothi
 
 
 class FutureProbeView(APIView):
+    posts_entered: ClassVar[list[int]] = []
+
     def get(self, request: Request, tenant_id: int) -> Response:
         authority = authorization.authorize(authorization.access_of(request._request), tenant_id)
         return Response({"administrator": authority.administrator})
 
     def post(self, request: Request, tenant_id: int) -> Response:
+        self.posts_entered.append(tenant_id)
         with transaction.atomic():
             authorization.authorize_change(authorization.access_of(request._request), tenant_id)
             Tenant.objects.create(name=PROBE_MARKER)
@@ -573,6 +576,8 @@ def test_a_route_added_later_is_read_in_a_visit_and_refuses_its_changes(
     url = concrete(future, {"tenant_id": system.tenant.pk})
     unlisted_url = concrete(unlisted, {"tenant_id": system.tenant.pk})
     markers = Tenant.objects.filter(name=PROBE_MARKER)
+    posts_entered: list[int] = []
+    monkeypatch.setattr(FutureProbeView, "posts_entered", posts_entered)
     with override_settings(ROOT_URLCONF=urls):
         assert answered(client.get(url, headers=headers)) == (200, {"administrator": True})
         assert answered(admin.get(url)) == (200, {"administrator": True})
@@ -581,9 +586,11 @@ def test_a_route_added_later_is_read_in_a_visit_and_refuses_its_changes(
         ]
         refused = client.post(url, {}, content_type="application/json", headers=headers)
         assert answered(refused) == DENIED
+        assert posts_entered == []
         assert not markers.exists()
         written = admin.post(url, {}, content_type="application/json")
         assert answered(written) == (200, {"written": True})
+        assert posts_entered == [system.tenant.pk]
         assert markers.count() == 1
         for actor, current in ((admin, {}), (client, headers)):
             assert answered(actor.get(unlisted_url, headers=current)) == DENIED
@@ -611,7 +618,7 @@ def test_a_visit_refuses_what_a_person_does_for_themself_and_changes_nothing(
     for url in personal:
         response = client.post(url, {}, content_type="application/json", headers=headers)
         assert answered(response) == DENIED, url
-    assert list(requests) == before
+    assert list(requests.all()) == before
 
 
 def test_member_of_gives_the_member_and_refuses_a_visit() -> None:

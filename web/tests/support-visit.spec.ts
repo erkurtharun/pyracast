@@ -657,7 +657,11 @@ test("an address the app does not know under the visited workspace shows the not
 }) => {
     await visitPage(page);
     await serveWorkspaceScreens(page);
-    for (const path of [`${workspace}future/`, `${site}unknown/`]) {
+    for (const path of [
+        `${workspace}future/`,
+        `${workspace}future`,
+        `${site}unknown/`,
+    ]) {
         await page.goto(path);
         await expect(
             page.getByRole("heading", { name: "Page not found", exact: true }),

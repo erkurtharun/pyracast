@@ -31,8 +31,12 @@ sequenceDiagram
         V-->>UI: "400 workspace_admin_not_removable, nothing locked"
     end
     opt no membership here at the first read
-        Op->>DB: "lock tenant, check admin again, lock no account"
-        V-->>UI: "204 and nothing written"
+        Op->>DB: "savepoint, lock tenant, check admin again, read the target again, lock no account"
+        alt still no membership
+            V-->>UI: "204 and nothing written"
+        else joined while the tenant lock was awaited
+            Op->>DB: "roll back to the savepoint, releasing the tenant lock"
+        end
     end
     Op->>DB: "lock the member's account rows, lock tenant, check admin again, read target membership"
     alt no membership here any more
@@ -70,7 +74,7 @@ sequenceDiagram
 
 - Authentication: `SessionAuthentication` (`REST_FRAMEWORK` in `src/pyracast/settings.py`); inactive users count as anonymous, DELETE needs the CSRF header.
 - Route: `RoutePolicy` (`pyracast.api.permissions`) requires an active administrator membership of the tenant for both methods, read without a lock; the list takes no tenant lock either.
-- Operation: `authorize` repeats the check without a lock, then `authorize_change` under the tenant lock after the account rows are locked (`Member` from the API, `Platform` from the console); platform superusers and administrators of other tenants are rejected on the API (a platform administrator uses the console route). Target lookup is filtered by `tenant_id`.
+- Operation: `authorize` repeats the check without a lock, then `authorize_change` under the tenant lock after the account rows are locked; a target that was no member at the first read is read again under the tenant lock alone, and one that joined meanwhile is removed through the account-first path (`Member` from the API, `Platform` from the console); platform superusers and administrators of other tenants are rejected on the API (a platform administrator uses the console route). Target lookup is filtered by `tenant_id`.
 - Database: `membership_tenant_administrator_uniq` and `membership_tenant_user_uniq` only; nothing forbids deleting the administrator row. The hidden UI controls are convenience, not enforcement.
 
 ## Failure paths

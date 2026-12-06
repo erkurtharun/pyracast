@@ -46,6 +46,18 @@ def _refuse_administrator(membership: Membership | None) -> None:
         raise DomainError(ErrorCode.WORKSPACE_ADMIN_NOT_REMOVABLE)
 
 
+def _absent_under_workspace_lock(access: WorkspaceAccess, tenant_id: int, user_id: int) -> bool:
+    # Rolling back the savepoint releases the workspace lock, so a member who joined while it was
+    # awaited is removed with the account locked first, as everywhere.
+    savepoint = transaction.savepoint_create()
+    authorize_change(access, tenant_id, role=WorkspaceRole.ADMIN)
+    if not _membership(tenant_id, user_id).exists():
+        transaction.savepoint_commit(savepoint)
+        return True
+    transaction.savepoint_rollback(savepoint)
+    return False
+
+
 @transaction.atomic
 def remove_workspace_member(access: WorkspaceAccess, tenant_id: int, user_id: int) -> bool:
     # A refused caller locks nothing and an account that is no member here no account; a member's
@@ -53,8 +65,7 @@ def remove_workspace_member(access: WorkspaceAccess, tenant_id: int, user_id: in
     authorize(access, tenant_id, role=WorkspaceRole.ADMIN)
     target = _membership(tenant_id, user_id).first()
     _refuse_administrator(target)
-    if target is None:
-        authorize_change(access, tenant_id, role=WorkspaceRole.ADMIN)
+    if target is None and _absent_under_workspace_lock(access, tenant_id, user_id):
         return False
     lock_account(user_id)
     actor = authorize_change(access, tenant_id, role=WorkspaceRole.ADMIN).user

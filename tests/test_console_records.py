@@ -218,6 +218,7 @@ def test_the_console_lists_the_data_viewed_in_a_visit_oldest_first(
     detail = client.get(f"/admin/accounts/supportvisit/{visit.pk}/change/")
     assert detail.status_code == 200
     html = detail.content.decode()
+    assert f'<html lang="{language}"' in html
     assert title in html
     rows = (
         "<p>sites · ",
