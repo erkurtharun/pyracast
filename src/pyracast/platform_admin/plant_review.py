@@ -7,9 +7,10 @@ from django.contrib import messages
 from django.contrib.auth.models import User
 from django.core.exceptions import NON_FIELD_ERRORS, ObjectDoesNotExist, ValidationError
 from django.db.models import QuerySet
-from django.http import Http404, HttpRequest, HttpResponse
+from django.http import Http404, HttpRequest, HttpResponse, HttpResponseBadRequest
 from django.shortcuts import get_object_or_404, redirect
 from django.template.response import TemplateResponse
+from django.urls import reverse
 from django.utils import timezone
 from django.utils.translation import gettext as _
 from django.utils.translation import gettext_lazy
@@ -17,6 +18,7 @@ from django.views.decorators.debug import sensitive_post_parameters, sensitive_v
 from django.views.decorators.http import require_http_methods, require_POST
 from rest_framework.exceptions import ValidationError as APIValidationError
 
+from pyracast.accounts.authorization import Platform
 from pyracast.connections.contracts import ProviderError
 from pyracast.connections.models import SiteBinding
 from pyracast.connections.setup import SetupOutcome, save_provider_setup
@@ -34,6 +36,11 @@ from pyracast.method_forecasts.operator import (
     tracking_at_approved_location,
 )
 from pyracast.method_forecasts.retrospective import computable_period, has_requests
+from pyracast.method_forecasts.weather_history_operations import retry_weather_history
+from pyracast.method_forecasts.weather_history_progress import (
+    ACCESS_REFUSED,
+    weather_history_progress,
+)
 from pyracast.plants.approval import (
     BLOCKER_MESSAGES,
     DECLARATION_CHANGED,
@@ -54,12 +61,19 @@ from pyracast.platform_admin.forms import (
     EpiasConnectionForm,
     ProviderSetupForm,
     ReviewDecisionForm,
+    WeatherHistoryRetryForm,
     add_refusal,
     form_data,
     validation_failure_message,
 )
 from pyracast.platform_admin.plants import ForecastDetailsForm, format_plain_decimal_value
 from pyracast.platform_admin.read_models import review_context
+from pyracast.platform_admin.weather_history import (
+    HISTORY_ANCHOR,
+    approval_estimate,
+    preparation_detail,
+    preparation_label,
+)
 from pyracast.providers import adapter_for
 from pyracast.regions.models import (
     Region,
@@ -419,6 +433,8 @@ def _render(request: HttpRequest, site: PlatformAdminSite, page: PlantPage) -> T
     # One read feeds what the page shows, the plant name its headings carry and the hash its
     # approval sends.
     shown = declarations(page.region.pk)
+    if shown:
+        shown[0][0].region = page.region
     page.action_form.show_declaration(fingerprint_of(shown))
     try:
         review = review_context(page.region.pk, include_current_binding=binding is not None)
@@ -442,8 +458,30 @@ def _render(request: HttpRequest, site: PlatformAdminSite, page: PlantPage) -> T
     )
     capacity = next((plant_capacity(shown_plant) for shown_plant, _ in shown), None)
     rows = capacity[1] if capacity is not None else ()
-    today = local_day(timezone.now(), page.region.timezone)
+    now = timezone.now()
+    today = local_day(now, page.region.timezone)
     current = in_force(rows, today)
+    approvable = (page.region.status, RegionStatus.APPROVED) in TRANSITIONS
+    can_approve = not blockers if binding else any(record is not None for _, record in shown)
+    fixed_panels = any(
+        record is not None and record.mounting_type == MountingType.FIXED for _, record in shown
+    )
+    quote = (
+        approval_estimate(shown, now)
+        if approvable and not stale_review and (binding or can_approve)
+        else None
+    )
+    approval_descriptions = " ".join(
+        identifier
+        for enabled, identifier in (
+            (fixed_panels, "fixed-panel-forecast-hint"),
+            (bool(blockers), "approve-hint"),
+            (quote is not None, "weather-approval-estimate"),
+        )
+        if enabled
+    )
+    progress = weather_history_progress(shown[0][0] if shown else None, now)
+    detail, unavailable = preparation_detail(progress)
     return TemplateResponse(
         request,
         "admin/regions/region/setup.html",
@@ -459,10 +497,14 @@ def _render(request: HttpRequest, site: PlatformAdminSite, page: PlantPage) -> T
                 (plant, record, isinstance(record, PlantSubmission)) for plant, record in shown
             ],
             "can_edit_plant": any(plant.current_configuration_id is None for plant, _ in shown),
-            "fixed_panels": any(
-                record is not None and record.mounting_type == MountingType.FIXED
-                for _, record in shown
-            ),
+            "fixed_panels": fixed_panels,
+            "weather_progress": progress,
+            "weather_progress_label": preparation_label(progress),
+            "weather_progress_detail": detail,
+            "weather_unavailable_detail": unavailable,
+            "weather_retry_reason": "access" if progress.stop_reason == ACCESS_REFUSED else "local",
+            "weather_approval": quote,
+            "approval_descriptions": approval_descriptions,
             "binding": binding,
             "imports": HistoricalReferenceImport.objects.filter(binding__region=page.region)
             .select_related("imported_by")
@@ -481,11 +523,11 @@ def _render(request: HttpRequest, site: PlatformAdminSite, page: PlantPage) -> T
             "facts_form": page.facts_form,
             "show_stale_facts_values": stale_facts and mounting == MountingType.TRACKING,
             "retrospective_available": plant is not None
-            and (computable_period(plant, timezone.now()) is not None or has_requests(plant)),
+            and (computable_period(plant, now) is not None or has_requests(plant)),
             "active_provider_delay": bool(
                 binding
                 and binding.provider_account.request_blocked_until
-                and binding.provider_account.request_blocked_until > timezone.now()
+                and binding.provider_account.request_blocked_until > now
             ),
             "setup_form": page.setup_form,
             "action_form": page.action_form,
@@ -500,10 +542,8 @@ def _render(request: HttpRequest, site: PlatformAdminSite, page: PlantPage) -> T
                 and plant.current_configuration
                 and configuration_is_current(plant.current_configuration)
             ),
-            "can_approve": not blockers
-            if binding
-            else any(record is not None for _, record in shown),
-            "approvable": (page.region.status, RegionStatus.APPROVED) in TRANSITIONS,
+            "can_approve": can_approve,
+            "approvable": approvable,
             "approval_blockers": [BLOCKER_MESSAGES[blocker] for blocker in blockers],
         },
         status=400 if request.method == "POST" else 200,
@@ -515,13 +555,36 @@ def _render(request: HttpRequest, site: PlatformAdminSite, page: PlantPage) -> T
 @require_http_methods(["GET", "POST"])
 def plant(request: HttpRequest, region_id: int, *, site: PlatformAdminSite) -> HttpResponse:
     action = request.POST.get("action") if request.method == "POST" else None
+    if action == "retry_weather_history":
+        return _retry_history(request, region_id)
     page = _page(request, region_id, action)
     if request.method == "POST":
         notice = ACTIONS.get(action or "", unknown)(request, page)
         if notice is not None:
             messages.add_message(request, *notice)
-            return redirect("admin:workspace_plant", region_id=page.region.pk)
+            fragment = HISTORY_ANCHOR if action == "approve" else None
+            return redirect(
+                reverse("admin:workspace_plant", args=(page.region.pk,), fragment=fragment)
+            )
     return _render(request, site, page)
+
+
+def _retry_history(request: HttpRequest, region_id: int) -> HttpResponse:
+    form = WeatherHistoryRetryForm(request.POST)
+    if not form.is_valid():
+        return HttpResponseBadRequest()
+    region = get_object_or_404(Region.objects.active().only("tenant_id"), pk=region_id)
+    plant_id = Plant.objects.filter(region=region).values_list("pk", flat=True).first()
+    if plant_id is not None:
+        retry_weather_history(
+            Platform(_actor(request)),
+            region.tenant_id,
+            plant_id,
+            timezone.now(),
+            expected_access_refused=form.cleaned_data["reason"] == "access",
+            load_id=form.cleaned_data["load_id"],
+        )
+    return redirect(reverse("admin:workspace_plant", args=(region.pk,), fragment=HISTORY_ANCHOR))
 
 
 DECISION_NOTICES = {

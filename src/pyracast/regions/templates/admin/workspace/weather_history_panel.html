@@ -1,0 +1,24 @@
+{% load i18n l10n %}
+<section class="panel" aria-labelledby="preparation-title">
+  <div class="panel-head"><h2 id="preparation-title">{% translate "Preparation" %}</h2></div>
+  <div class="weather-history-row" id="weather-history">
+    <h3 class="weather-history-name">{% translate "Weather history" %}</h3>
+    <p class="weather-history-state">{{ weather_progress_label }}</p>
+    {% if weather_progress_detail or weather_unavailable_detail %}
+      <div class="weather-history-detail row-meta">
+        {% if weather_progress_detail %}<p>{{ weather_progress_detail }}</p>{% endif %}
+        {% if weather_unavailable_detail %}<p>{{ weather_unavailable_detail }}</p>{% endif %}
+      </div>
+    {% endif %}
+    {% if weather_progress.state == "stopped" %}
+      <form method="post" class="weather-history-action">
+        {% csrf_token %}
+        <input type="hidden" name="load_id" value="{{ weather_progress.load_id|unlocalize }}">
+        <input type="hidden" name="reason" value="{{ weather_retry_reason }}">
+        <button type="submit" name="action" value="retry_weather_history" class="btn btn--quiet">{% translate "Retry" context "weather history action" %}</button>
+      </form>
+    {% elif weather_progress.state == "load_limit" or weather_progress.state == "month_limit" %}
+      <a class="btn btn--quiet weather-history-action" href="{% url 'admin:workspace_settings' %}#weather-history">{% translate "View limits" %}</a>
+    {% endif %}
+  </div>
+</section>

@@ -130,6 +130,7 @@ class Plant(models.Model):
     automatic_calibration_enabled_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, null=True, on_delete=models.PROTECT, related_name="+"
     )
+    last_background_served_at = models.DateTimeField(null=True)
     next_calibration_check_at = models.DateTimeField(null=True, db_index=True)
     # A durable request for calibration preparation: due from this time, null when none is open.
     calibration_preparation_due_at = models.DateTimeField(null=True, blank=True)

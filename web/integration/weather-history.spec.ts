@@ -45,7 +45,9 @@ test("weather history controls fit mobile and desktop in both languages", async 
         for (const width of [390, 1440]) {
             await page.setViewportSize({ width, height: 900 });
             await page.goto(plant);
-            const panel = page.getByRole("region", { name: labels.preparation });
+            const panel = page.getByRole("region", {
+                name: labels.preparation,
+            });
             await expect(panel).toHaveCount(1);
             const title = await visibleBox(
                 panel.getByText(labels.history, { exact: true }),
@@ -54,19 +56,26 @@ test("weather history controls fit mobile and desktop in both languages", async 
                 panel.getByText(labels.stopped, { exact: true }),
             );
             const detail = await visibleBox(panel.getByText(labels.detail));
-            const retry = panel.getByRole("button", { name: labels.retry, exact: true });
+            const retry = panel.getByRole("button", {
+                name: labels.retry,
+                exact: true,
+            });
             const action = await visibleBox(retry);
             await retry.focus();
             await expect(retry).toBeFocused();
             if (width === 390) {
                 expect(state.y).toBeGreaterThanOrEqual(title.y + title.height);
                 expect(detail.y).toBeGreaterThanOrEqual(state.y + state.height);
-                expect(action.y).toBeGreaterThanOrEqual(detail.y + detail.height);
+                expect(action.y).toBeGreaterThanOrEqual(
+                    detail.y + detail.height,
+                );
             } else {
                 expect(state.x).toBeGreaterThan(title.x);
                 expect(action.x).toBeGreaterThan(title.x);
                 expect(Math.abs(state.y - title.y)).toBeLessThan(action.height);
-                expect(Math.abs(action.y - title.y)).toBeLessThan(action.height);
+                expect(Math.abs(action.y - title.y)).toBeLessThan(
+                    action.height,
+                );
             }
             expect(
                 await page.evaluate(() => document.documentElement.scrollWidth),

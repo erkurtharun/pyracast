@@ -114,6 +114,8 @@ class OfficialScheduleCall(models.TextChoices):
 
 
 class EpiasCollectionJob(models.Model):
+    background = models.BooleanField(default=False)
+    dispatched_at = models.DateTimeField(null=True)
     connection = models.ForeignKey(EpiasConnection, on_delete=models.PROTECT)
     plant = models.ForeignKey("plants.Plant", on_delete=models.PROTECT)
     configuration = models.ForeignKey("plants.PlantConfiguration", on_delete=models.PROTECT)

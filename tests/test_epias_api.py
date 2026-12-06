@@ -12,13 +12,13 @@ from django.utils import timezone
 from pyracast.accounts.authorization import Member
 from pyracast.epias import AUTH_URL, EpiasClient, EpiasDay, EpiasReading
 from pyracast.metering import operations
-from pyracast.metering.jobs import run_epias_job
 from pyracast.metering.models import EpiasCollectionJob, EpiasSnapshot
 from pyracast.plants.models import Plant, ProductionObservation
 from pyracast.regions.models import Region
 from tests.support.api import verified_admin
 from tests.support.epias import PASSWORD, PLANT, USERNAME
 from tests.support.epias_api import archive_source, connected_source
+from tests.support.metering import run_admitted_epias_job
 from tests.support.plant_api import setup_plant
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -73,7 +73,7 @@ def test_production_source_reports_connection_and_archive_status(
         timezone.now(),
         '{"items":[]}',
     )
-    run_epias_job(job.pk, fetch=lambda *_: data)
+    run_admitted_epias_job(job.pk, fetch=lambda *_: data)
     assert EpiasSnapshot.objects.filter(job=job).exists()
     assert not ProductionObservation.objects.exists()
     assert client.get(source).json()["archived_days"] == 1

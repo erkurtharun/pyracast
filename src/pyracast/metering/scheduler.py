@@ -172,8 +172,18 @@ def enqueue_connection(
                 "period_end_day": slot.end_day,
                 "available_at": now,
                 "retry_until": slot.deadline,
+                "background": initial and slot.deadline is None,
             },
         )
+        if (
+            job.background
+            and slot.deadline is not None
+            and slot.kind == EpiasSourceKind.REALTIME_GENERATION
+            and slot.day == today - timedelta(days=1)
+        ):
+            EpiasCollectionJob.objects.filter(pk=job.pk, background=True).update(
+                background=False, retry_until=slot.deadline, dispatched_at=None
+            )
         jobs.append(job.pk)
     return jobs
 

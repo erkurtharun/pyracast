@@ -1222,7 +1222,8 @@ export interface components {
         /**
          * @description * `collection` - Collection
          *     * `method` - Shadow forecasts
-         *     * `retrospective` - Past-day calculation
+         *     * `reconcile` - Plant preparation
+         *     * `background` - Background work
          *     * `outage_detection` - Outage detection
          *     * `notifications` - Notifications
          *     * `calibration` - Calibration
@@ -1233,7 +1234,8 @@ export interface components {
         DispatcherPhaseEnum:
             | "collection"
             | "method"
-            | "retrospective"
+            | "reconcile"
+            | "background"
             | "outage_detection"
             | "notifications"
             | "calibration"

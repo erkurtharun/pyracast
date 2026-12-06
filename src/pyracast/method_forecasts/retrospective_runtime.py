@@ -9,9 +9,8 @@ from uuid import UUID
 
 from django.db import OperationalError, transaction
 from django.utils import timezone
-from dramatiq import Actor
 
-from pyracast.background.admission import lock_admission, try_admission_lock
+from pyracast.background.admission import lock_admission
 from pyracast.background.claims import claim_unless_contended
 from pyracast.background.deadlines import LEASE
 from pyracast.background.failures import log_failure
@@ -34,35 +33,19 @@ from pyracast.regions.models import RegionStatus
 
 from . import issue
 from .assemble import horizons
-from .background_admission import quiet, unit_in_flight
+from .background_admission import (
+    BackgroundKind,
+    mark_background_served,
+    may_claim_background,
+    unit_in_flight,
+)
 from .inputs import WeatherSite, prepare
 from .models import RequestStatus, RetrospectiveRequest, RetrospectiveUnit, UnitOutcome, UnitStatus
-from .retrospective import due_units, issue_keys
+from .retrospective import issue_keys
 from .retrospective_throttle import in_update_window, live_priority
 from .runtime import lock_plant, plant_facts, refusal
 
 logger = logging.getLogger(__name__)
-
-
-def next_past_day_unit(now: datetime) -> int | None:
-    return due_units(now).select_for_update(of=("self",)).values_list("pk", flat=True).first()
-
-
-def dispatch_retrospective(actor: Actor[[int], None]) -> int:
-    if not RetrospectiveRequest.objects.filter(status=RequestStatus.OPEN).exists():
-        return 0
-    with transaction.atomic():
-        if not try_admission_lock():
-            return 0
-        unit_id = next_past_day_unit(timezone.now())
-        if unit_id is None:
-            return 0
-        now = timezone.now()
-        if not quiet(now):
-            return 0
-        RetrospectiveUnit.objects.filter(pk=unit_id).update(dispatched_at=now)
-        transaction.on_commit(partial(actor.send, unit_id))
-    return 1
 
 
 @dataclass(frozen=True)
@@ -181,17 +164,22 @@ def _claim(scope: UnitScope) -> UnitLease | None:
     with transaction.atomic():
         lock_admission()
         now = timezone.now()
-        if live_priority(now) or unit_in_flight(now, exclude_unit_id=scope.unit_id):
+        if live_priority(now) or unit_in_flight(
+            now, exclude=(BackgroundKind.PAST_DAY, scope.unit_id)
+        ):
             RetrospectiveUnit.objects.filter(pk=scope.unit_id, dispatched_at__isnull=False).update(
                 dispatched_at=None
             )
             return None
         unit = scope.lock()
         now = timezone.now()
-        if unit is None or unit.status == UnitStatus.DONE:
+        if unit is None:
+            RetrospectiveUnit.objects.filter(pk=scope.unit_id).update(dispatched_at=None)
+            return None
+        if unit.status == UnitStatus.DONE:
             return None
         unit.dispatched_at = None
-        if in_update_window(now):
+        if not may_claim_background(now, BackgroundKind.PAST_DAY, unit.pk):
             unit.save(update_fields=("dispatched_at",))
             return None
         if held(unit, UnitStatus.RUNNING, now) or (
@@ -204,7 +192,13 @@ def _claim(scope: UnitScope) -> UnitLease | None:
         if _key_held(unit):
             _done(unit, now, UnitOutcome.ALREADY_THERE)
             return None
+        admitted = may_claim_background(timezone.now(), BackgroundKind.PAST_DAY, unit.pk)
+        now = timezone.now()
+        if not admitted or in_update_window(now):
+            unit.save(update_fields=("dispatched_at",))
+            return None
         token = take(unit, UnitStatus.RUNNING, now, LEASE)
+        mark_background_served(unit.request.plant_id, now)
         unit.save(
             update_fields=("status", "attempts", "lease_token", "lease_expires_at", "dispatched_at")
         )

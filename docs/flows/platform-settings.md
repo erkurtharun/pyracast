@@ -1,6 +1,10 @@
-# Set the global recipients-per-plant limit
+# Platform call and recipient limits
 
-A platform administrator (active staff superuser with authenticator evidence) opens Settings in the server-rendered `/admin/` console and saves one number: the maximum count of distinct reminder recipients per plant. The page lists the plants over the limit, asks for confirmation when a new limit pauses more plants, edits the singleton `NotificationSettings` row behind a stale-value guard and writes a Django admin log entry. Customer reminder saves, the scheduler and the notification worker read the same row, so a lowered limit pauses over-limit plants without deleting their lists.
+A platform administrator (active staff superuser with authenticator evidence) opens Settings in the server-rendered `/admin/` console and can edit the maximum count of distinct reminder recipients per plant. The page lists the plants over the limit, asks for confirmation when a new limit pauses more plants, edits the singleton `NotificationSettings` row behind a stale-value guard and writes a Django admin log entry. Customer reminder saves, the scheduler and the notification worker read the same row, so a lowered limit pauses over-limit plants without deleting their lists.
+
+## Weather history
+
+The independent Weather history form shows the UTC-month usage, monthly call limit and per-load limit. Each limit must be a positive whole number, the load limit cannot exceed the monthly limit and the monthly limit cannot exceed 1,000,000. Both displayed values form one stale-save guard. An invalid or stale edit preserves the saved pair, existing reservations and audit history. The platform administrator must recently confirm their authenticator for a change. The monthly counter is shared across all plants.
 
 ## Entry points
 

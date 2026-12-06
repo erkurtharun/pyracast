@@ -13,6 +13,7 @@ from pyracast.background.lease import holding
 from pyracast.plants.models import MethodIssueStatus
 from pyracast.regions.models import RegionStatus
 
+from .background_candidates import past_day_candidates
 from .gate import DAY
 from .models import RequestStatus, RetrospectiveRequest, RetrospectiveUnit, UnitOutcome, UnitStatus
 from .retrospective import (
@@ -21,7 +22,6 @@ from .retrospective import (
     _clocks,
     _progress,
     _selected_request,
-    due_units,
 )
 from .retrospective_throttle import in_update_window, live_priority, live_work_open, update_windows
 
@@ -187,7 +187,7 @@ def _run_state(
         return RunState.PAUSED, None
     if RetrospectiveUnit.objects.filter(lease).exclude(request_id=request.pk).exists():
         return RunState.QUEUED, None
-    head = due_units(now).values_list("request_id", "target_date", "slot_at").first()
+    head = past_day_candidates(now).values_list("request_id", "target_date", "slot_at").first()
     if head is not None:
         request_id, day, slot = head
         if request_id != request.pk:

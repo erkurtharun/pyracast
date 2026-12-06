@@ -5,6 +5,7 @@ from typing import TYPE_CHECKING, Any, cast
 
 from django import forms
 from django.core.exceptions import ValidationError
+from django.core.validators import MaxValueValidator
 from django.http import HttpRequest, HttpResponse, QueryDict
 from django.template.response import TemplateResponse
 from django.utils.translation import gettext as _
@@ -24,6 +25,7 @@ from pyracast.connections.models import (
 from pyracast.connections.setup import BindingSpec, ExistingAccount, NewAccount
 from pyracast.eic import EIC_PATTERN
 from pyracast.errors import ConflictError, DomainError, ErrorCode
+from pyracast.method_forecasts.weather_history_operations import HISTORY_MAX_MONTHLY_CALLS
 from pyracast.notifications.models import MAX_RECIPIENT_LIMIT
 from pyracast.plants.approval import ReviewSnapshot
 from pyracast.regions.models import Region, RegionStatus
@@ -363,6 +365,30 @@ class WorkspaceSettingsForm(forms.Form):
     confirm_pause = forms.BooleanField(
         required=False, label=gettext_lazy("Pause the forecast email of the plants listed above")
     )
+
+
+class WeatherHistorySettingsForm(forms.Form):
+    calls_per_load = forms.IntegerField(min_value=1, label=gettext_lazy("Call limit per load"))
+    calls_per_month = forms.IntegerField(
+        min_value=1, max_value=HISTORY_MAX_MONTHLY_CALLS, label=gettext_lazy("Monthly call limit")
+    )
+    expected_calls_per_load = forms.IntegerField(min_value=1, widget=forms.HiddenInput)
+    expected_calls_per_month = forms.IntegerField(min_value=1, widget=forms.HiddenInput)
+
+    def clean(self) -> dict[str, Any]:
+        cleaned = super().clean() or {}
+        load, month = cleaned.get("calls_per_load"), cleaned.get("calls_per_month")
+        if load is not None and month is not None:
+            try:
+                MaxValueValidator(month)(load)
+            except ValidationError as error:
+                self.add_error("calls_per_load", error)
+        return cleaned
+
+
+class WeatherHistoryRetryForm(forms.Form):
+    load_id = forms.IntegerField(min_value=1)
+    reason = forms.ChoiceField(choices=(("access", "access"), ("local", "local")))
 
 
 class ReviewDecisionForm(forms.Form):

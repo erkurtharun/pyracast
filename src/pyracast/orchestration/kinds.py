@@ -13,10 +13,12 @@ from pyracast.metering.official_schedule_discovery import (
 )
 from pyracast.metering.official_schedule_runtime import ACTOR, deliver_official_schedule
 from pyracast.metering.runtime import deliver_epias
+from pyracast.method_forecasts.background_admission import admit_production
 from pyracast.method_forecasts.outage_runtime import deliver_outage_detection
 from pyracast.method_forecasts.outage_shadow_runtime import deliver_outage_shadow
 from pyracast.method_forecasts.retrospective_runtime import deliver_retrospective_unit
 from pyracast.method_forecasts.runtime import deliver_method_issue
+from pyracast.method_forecasts.weather_history_delivery import deliver_weather_history
 from pyracast.notifications.runtime import deliver_notification, deliver_outbound_mail
 from pyracast.plants.publication import PUBLICATION
 from pyracast.plants.runtime import deliver_calibration
@@ -38,7 +40,9 @@ COLLECTION = JobKind("collect_forecast", "default", partial(deliver, hooks=PUBLI
 CALIBRATION = JobKind("calibrate_plant", "calibration", deliver_calibration)
 REMINDER = JobKind("send_forecast_reminder", MAIL_QUEUE, deliver_notification)
 OUTBOUND_MAIL = JobKind("send_outbound_mail", MAIL_QUEUE, deliver_outbound_mail)
-METERING = JobKind("collect_epias", "epias", deliver_epias)
+METERING = JobKind(
+    "collect_epias", "epias", partial(deliver_epias, admit_background=admit_production)
+)
 OFFICIAL_SCHEDULE = JobKind(ACTOR, METERING.queue, deliver_official_schedule)
 OFFICIAL_SCHEDULE_DISCOVERY = JobKind(
     DISCOVERY_ACTOR, METERING.queue, deliver_official_schedule_discovery
@@ -47,6 +51,9 @@ REVALIDATION = JobKind("revalidate_provider_account", "default", deliver_revalid
 METHOD_ISSUE = JobKind("issue_method_forecast", "method", deliver_method_issue)
 RETROSPECTIVE_UNIT = JobKind(
     "compute_retrospective_unit", "retrospective", fresh_connections(deliver_retrospective_unit)
+)
+WEATHER_HISTORY = JobKind(
+    "load_weather_history", "retrospective", fresh_connections(deliver_weather_history)
 )
 OUTAGE_DETECTION = JobKind("detect_outages", "outages", fresh_connections(deliver_outage_detection))
 OUTAGE_SHADOW = JobKind(
@@ -63,6 +70,7 @@ KINDS = (
     REVALIDATION,
     METHOD_ISSUE,
     RETROSPECTIVE_UNIT,
+    WEATHER_HISTORY,
     OUTAGE_DETECTION,
     OUTAGE_SHADOW,
 )

@@ -35,11 +35,11 @@ def test_full_history_covers_whole_utc_days_and_only_the_needed_run_cycles() -> 
     until = datetime(2026, 12, 1, 18, tzinfo=UTC)
     items = history_plan(date(2025, 11, 1), ZoneInfo("Europe/Istanbul"), until)
     runs = [item for item in items if item.kind == "single_run"]
-    fixed = [item for item in items if item.kind in {"fixed_24h", "fixed_48h"}]
+    fixed = [item for item in items if item.kind == "fixed_24h"]
 
-    assert len(items) == 2712
+    assert len(items) == 2088
     assert len(runs) == 1464
-    assert len(fixed) == 1248
+    assert len(fixed) == 624
     assert len(set(items)) == len(items)
     assert (
         min(item.window.start for item in runs)

@@ -23,11 +23,12 @@ from pyracast.forecasts.runtime import dispatch_collections
 from pyracast.metering.official_schedule_discovery import dispatch_official_schedule_discovery
 from pyracast.metering.official_schedule_runtime import dispatch_official_schedule
 from pyracast.metering.runtime import dispatch_epias
+from pyracast.method_forecasts.background_admission import BackgroundKind
 from pyracast.method_forecasts.outage_runtime import dispatch_outage_detection
 from pyracast.method_forecasts.outage_shadow_runtime import dispatch_outage_shadow
-from pyracast.method_forecasts.retrospective_runtime import dispatch_retrospective
 from pyracast.method_forecasts.scheduler import awaiting_method_issue, dispatch_method_issues
 from pyracast.notifications.runtime import dispatch_notifications, publish_outbound_mail
+from pyracast.orchestration.background import dispatch_background
 from pyracast.orchestration.kinds import (
     CALIBRATION,
     COLLECTION,
@@ -41,8 +42,10 @@ from pyracast.orchestration.kinds import (
     REMINDER,
     RETROSPECTIVE_UNIT,
     REVALIDATION,
+    WEATHER_HISTORY,
     register_actors,
 )
+from pyracast.orchestration.reconcile import reconcile
 from pyracast.plants.runtime import dispatch_calibrations
 from pyracast.purge_warning import warn_before_purge
 from pyracast.retention import RETENTION
@@ -183,9 +186,19 @@ def phases(actors: Mapping[str, Actor[[int], None]], now: datetime) -> tuple[Pha
                 now,
             ),
         ),
+        ("reconcile", partial(reconcile, now)),
         (
-            "retrospective",
-            _published(partial(dispatch_retrospective, actors[RETROSPECTIVE_UNIT.actor])),
+            "background",
+            _published(
+                partial(
+                    dispatch_background,
+                    {
+                        BackgroundKind.WEATHER: actors[WEATHER_HISTORY.actor],
+                        BackgroundKind.PRODUCTION: actors[METERING.actor],
+                        BackgroundKind.PAST_DAY: actors[RETROSPECTIVE_UNIT.actor],
+                    },
+                )
+            ),
         ),
         (
             "outage_detection",

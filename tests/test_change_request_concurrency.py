@@ -31,7 +31,7 @@ from tests.support.change_request_boundaries import (
     review_fingerprint,
 )
 from tests.support.domain import NOW
-from tests.support.metering import FixtureClient, connect, day_data
+from tests.support.metering import FixtureClient, allow_background_production, connect, day_data
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -264,7 +264,7 @@ def test_provider_publication_winning_plant_lock_invalidates_waiting_review_cont
     linked = connect(case.plant, case.system.admin)
     job = EpiasCollectionJob.objects.filter(connection=linked).order_by("-target_date").first()
     assert job is not None
-    lease = metering_jobs.claim_epias_job(job.pk, NOW)
+    lease = metering_jobs.claim_epias_job(job.pk, NOW, admit_background=allow_background_production)
     assert lease is not None
     monkeypatch.setattr(timezone, "now", lambda: NOW + timedelta(minutes=1))
     data = day_data(FixtureClient().list_plants()[0], job.target_date)
@@ -336,7 +336,7 @@ def test_detail_read_allows_publication_and_binds_fingerprint_to_returned_values
     linked = connect(case.plant, case.system.admin)
     job = EpiasCollectionJob.objects.filter(connection=linked).order_by("-target_date").first()
     assert job is not None
-    lease = metering_jobs.claim_epias_job(job.pk, NOW)
+    lease = metering_jobs.claim_epias_job(job.pk, NOW, admit_background=allow_background_production)
     assert lease is not None
     monkeypatch.setattr(timezone, "now", lambda: NOW + timedelta(minutes=1))
     data = day_data(FixtureClient().list_plants()[0], job.target_date)

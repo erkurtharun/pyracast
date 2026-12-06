@@ -8,8 +8,10 @@ from datetime import date, datetime, timedelta
 
 from django.db import transaction
 from django.db.models import Case, F, Q, QuerySet, Value, When
+from django.db.models.functions import JSONObject
 from django.utils import timezone
 
+from pyracast.background.admission import lock_admission
 from pyracast.background.claims import claim_unless_contended
 from pyracast.background.clock import Clock
 from pyracast.background.deadlines import ACTORS, LAST_REQUEST_START
@@ -27,11 +29,12 @@ from pyracast.metering.models import (
     EpiasSnapshot,
     EpiasSourceKind,
 )
-from pyracast.plants.models import Plant
+from pyracast.plants.models import Plant, active_plant
 from pyracast.plants.operations import configuration_is_current
 from pyracast.provider_retry import next_retry_at
-from pyracast.regions.models import Region
+from pyracast.regions.models import Region, approved_at_current_revision
 
+ProductionAdmission = Callable[[int, datetime], bool]
 Fetcher = Callable[[EpiasPlant, date], EpiasDay]
 LEASE_DURATION = ACTORS["collect_epias"].lease
 # A job awaiting publication waits for EPIAS, not for a worker.
@@ -99,9 +102,13 @@ def _nightly_retry(job: EpiasCollectionJob) -> bool:
     )
 
 
-def claim_epias_job(job_id: int, now: datetime) -> EpiasLease | None:
+def claim_epias_job(
+    job_id: int, now: datetime, *, admit_background: ProductionAdmission | None = None
+) -> EpiasLease | None:
     clock = Clock(now)
     with transaction.atomic():
+        if EpiasCollectionJob.objects.filter(pk=job_id, background=True).exists():
+            lock_admission()
         job = _locked_job(job_id)
         now = clock.now()
         if (
@@ -112,6 +119,11 @@ def claim_epias_job(job_id: int, now: datetime) -> EpiasLease | None:
             return None
         if held(job, EpiasJobStatus.RUNNING, now):
             return None
+        if job.background:
+            if admit_background is None or not admit_background(job.pk, now):
+                EpiasCollectionJob.objects.filter(pk=job.pk).update(dispatched_at=None)
+                return None
+            job.dispatched_at = None
         if not _current(job):
             job.status = EpiasJobStatus.SUPERSEDED
         elif job.retry_until is not None and now >= job.retry_until:
@@ -122,6 +134,8 @@ def claim_epias_job(job_id: int, now: datetime) -> EpiasLease | None:
             job.status = EpiasJobStatus.FAILED
             job.last_error = EpiasJobError.ATTEMPTS_EXHAUSTED
         else:
+            if job.background:
+                Plant.objects.filter(pk=job.plant_id).update(last_background_served_at=now)
             token = take(job, EpiasJobStatus.RUNNING, now, LEASE_DURATION)
             if job.retry_until is not None:
                 job.available_at = now + NIGHT_RETRY_DELAY
@@ -286,12 +300,18 @@ def _publish(lease: EpiasLease, data: EpiasDay, now: datetime) -> bool:
 
 
 def run_epias_job(
-    job_id: int, *, fetch: Fetcher | None = None, now: datetime | None = None
+    job_id: int,
+    *,
+    fetch: Fetcher | None = None,
+    now: datetime | None = None,
+    admit_background: ProductionAdmission | None = None,
 ) -> bool:
     clock = Clock(now or timezone.now())
     deadline = clock.started + LAST_REQUEST_START.total_seconds()
     lease = claim_unless_contended(
-        "collect_epias", job_id, lambda: claim_epias_job(job_id, clock.entered)
+        "collect_epias",
+        job_id,
+        lambda: claim_epias_job(job_id, clock.entered, admit_background=admit_background),
     )
     if lease is None:
         return False
@@ -355,6 +375,32 @@ def due_epias_jobs(now: datetime) -> QuerySet[EpiasCollectionJob]:
     )
 
 
+def due_background_epias_jobs(now: datetime) -> QuerySet[EpiasCollectionJob]:
+    return (
+        due_epias_jobs(now)
+        .filter(
+            active_plant("plant__"),
+            approved_at_current_revision("plant__region__"),
+            background=True,
+            connection__enabled=True,
+            connection_revision=F("connection__revision"),
+            provider_plant__contains=JSONObject(
+                eic=F("connection__eic"),
+                id=Case(
+                    When(
+                        source_kind=EpiasSourceKind.SETTLEMENT_INJECTION,
+                        then=F("connection__settlement_plant_id"),
+                    ),
+                    default=F("connection__provider_plant_id"),
+                ),
+            ),
+            configuration_id=F("plant__current_configuration_id"),
+            configuration__region_revision=F("plant__region__revision"),
+        )
+        .order_by("available_at", "pk")
+    )
+
+
 def pending_epias_ids(now: datetime, *, limit: int = 100) -> list[int]:
     _open_jobs(now).filter(retry_until__lte=now).update(
         status=EpiasJobStatus.FAILED,
@@ -365,5 +411,8 @@ def pending_epias_ids(now: datetime, *, limit: int = 100) -> list[int]:
         **RELEASED,
     )
     return list(
-        due_epias_jobs(now).order_by("available_at", "pk").values_list("pk", flat=True)[:limit]
+        due_epias_jobs(now)
+        .filter(background=False)
+        .order_by("available_at", "pk")
+        .values_list("pk", flat=True)[:limit]
     )

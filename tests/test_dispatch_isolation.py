@@ -12,7 +12,7 @@ from dramatiq.brokers.stub import StubBroker
 from pyracast import trash
 from pyracast.accounts.authorization import Member, Platform
 from pyracast.epias import AUTH_URL, BASE_URL, EpiasClient
-from pyracast.forecasts.models import DispatcherStatus, ForecastSnapshot
+from pyracast.forecasts.models import DispatcherPhase, DispatcherStatus, ForecastSnapshot
 from pyracast.metering import scheduler as metering_scheduler
 from pyracast.metering.models import EpiasCollectionJob, EpiasConnection
 from pyracast.metering.scheduler import enqueue_due_epias_jobs
@@ -94,7 +94,11 @@ def test_one_dispatch_run_publishes_other_plants_and_backs_off_a_failing_plant(
     status = DispatcherStatus.objects.get(phase="calibration")
     assert status.last_error == "items_failed:1"
     assert status.published == 1
-    assert DispatcherStatus.objects.exclude(phase="calibration").filter(last_error="").count() == 7
+    assert set(
+        DispatcherStatus.objects.exclude(phase="calibration")
+        .filter(last_error="")
+        .values_list("phase", flat=True)
+    ) == set(DispatcherPhase.values) - {"calibration"}
     failing.refresh_from_db()
     assert failing.next_calibration_check_at is not None
     assert failing.next_calibration_check_at > datetime.now(UTC)
@@ -200,6 +204,7 @@ def test_a_failing_connection_does_not_stop_other_connections_or_publication(
 ) -> None:
     system, _, failing = connected(monkeypatch)
     healthy = connect(sibling_plant(system), system.admin)
+    EpiasCollectionJob.objects.filter(connection=healthy).update(background=False)
     monkeypatch.setattr("pyracast.metering.runtime.datetime", SimpleNamespace(now=lambda _: moment))
     original = metering_scheduler.enqueue_connection
 
@@ -213,7 +218,7 @@ def test_a_failing_connection_does_not_stop_other_connections_or_publication(
     broker = dispatch_once(monkeypatch)
 
     pending = list(
-        EpiasCollectionJob.objects.filter(connection=healthy, status="pending")
+        EpiasCollectionJob.objects.filter(connection=healthy, status="pending", background=False)
         .order_by("available_at", "pk")
         .values_list("pk", flat=True)
     )

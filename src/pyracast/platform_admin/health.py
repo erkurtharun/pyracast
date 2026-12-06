@@ -81,6 +81,18 @@ PRESENTATION: Mapping[str, Presentation] = {
         "review",
         recent=False,
     ),
+    "weather_history_stopped": Presentation(
+        gettext_lazy("Weather history stopped"),
+        gettext_lazy("Open the plant and choose Retry."),
+        PLANTS,
+        "action",
+    ),
+    "weather_history_load_limit": Presentation(
+        gettext_lazy("Weather history at load limit"),
+        gettext_lazy("Open the plant to review the load limit."),
+        PLANTS,
+        "review",
+    ),
     "weather_grid_cell_changed": Presentation(
         gettext_lazy("Weather grid cell or height changed"),
         gettext_lazy(

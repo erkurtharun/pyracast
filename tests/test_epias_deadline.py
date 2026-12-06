@@ -8,10 +8,10 @@ import pytest
 
 from pyracast.background.deadlines import HTTP_READ_SECONDS
 from pyracast.epias import AUTH_URL, TIMEZONE, EpiasClient, EpiasDay, EpiasError, EpiasPlant
-from pyracast.metering.jobs import run_epias_job
 from pyracast.metering.models import EpiasCollectionJob, EpiasSnapshot
 from tests.support.domain import NOW
 from tests.support.epias import PASSWORD, TICKET, USERNAME
+from tests.support.metering import run_admitted_epias_job
 from tests.support.metering_settlement import SETTLEMENT, SettlementClient, link_settlement
 
 # The ladder lets a request start until 100 s after the job began (time limit 210 s, minus one
@@ -144,7 +144,7 @@ def test_a_job_lets_requests_start_only_inside_its_time_limit(
 
     monkeypatch.setattr("pyracast.metering.jobs.get_epias_client", lambda: Interrupted())
     before = time.monotonic()
-    assert not run_epias_job(job.pk, now=NOW)
+    assert not run_admitted_epias_job(job.pk, now=NOW)
     after = time.monotonic()
 
     [deadline] = deadlines

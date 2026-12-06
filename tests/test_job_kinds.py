@@ -1,4 +1,4 @@
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from datetime import timedelta
 from unittest.mock import MagicMock
 
@@ -9,6 +9,7 @@ from dramatiq.brokers.stub import StubBroker
 from pyracast.background.deadlines import ACTORS, DRAIN, LEASE, STOP_GRACE, TIME_LIMIT, ActorBound
 from pyracast.background.failures import ItemsFailedError, PhaseOutcome
 from pyracast.forecasts.models import DispatcherPhase
+from pyracast.method_forecasts.background_admission import BackgroundKind
 from pyracast.orchestration import dispatcher, kinds
 from pyracast.orchestration.kinds import KINDS, QUEUES, WORKER_QUEUES, register_actors
 from tests.support.domain import NOW
@@ -17,6 +18,7 @@ from tests.support.domain import NOW
 def test_each_job_kind_has_one_actor_on_its_queue_that_dramatiq_never_retries() -> None:
     actors = register_actors(StubBroker())
 
+    assert len(actors) == 13
     assert set(actors) == {kind.actor for kind in KINDS} == set(ACTORS)
     for kind in KINDS:
         assert actors[kind.actor].queue_name == kind.queue
@@ -56,6 +58,11 @@ def test_the_dispatcher_routes_actors_through_their_stored_phases(
 
         return publish
 
+    def publish_background(actors: Mapping[BackgroundKind, Actor[[int], None]]) -> int:
+        assert set(actors) == set(BackgroundKind)
+        received["dispatch_background"] = [actors[kind].actor_name for kind in BackgroundKind]
+        return 1
+
     for name, result in (
         ("dispatch_notifications", 0),
         ("dispatch_collections", PhaseOutcome(published=0)),
@@ -69,14 +76,12 @@ def test_the_dispatcher_routes_actors_through_their_stored_phases(
         ("dispatch_official_schedule_discovery", 0),
     ):
         monkeypatch.setattr(dispatcher, name, publisher(name, result))
-    monkeypatch.setattr(dispatcher, "reconcile", publisher("reconcile", None), raising=False)
-    monkeypatch.setattr(
-        dispatcher, "dispatch_background", publisher("dispatch_background", 1), raising=False
-    )
+    monkeypatch.setattr(dispatcher, "reconcile", publisher("reconcile", PhaseOutcome()))
+    monkeypatch.setattr(dispatcher, "dispatch_background", publish_background)
     for step in ("purge_expired", "warn_before_purge"):
         monkeypatch.setattr(dispatcher, step, MagicMock())
     monkeypatch.setattr(dispatcher, "RETENTION", ())
-    actors = {kind.actor: kind.make_actor(StubBroker()) for kind in KINDS}
+    actors = register_actors(StubBroker())
 
     phases = dispatcher.phases(actors, NOW)
     assert [name for name, _operation in phases] == [

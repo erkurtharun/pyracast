@@ -7,13 +7,16 @@ from typing import cast
 import pytest
 from django.contrib.auth.models import User
 from django.db import connection
+from django.db.models import QuerySet
 from django.utils import timezone
 
-from pyracast.epias import EpiasClient, EpiasDay, EpiasPlant, EpiasReading
-from pyracast.metering.models import EpiasConnection
+from pyracast.epias import TIMEZONE, EpiasClient, EpiasDay, EpiasPlant, EpiasReading
+from pyracast.metering.jobs import Fetcher, run_epias_job
+from pyracast.metering.models import EpiasCollectionJob, EpiasConnection
 from pyracast.metering.operations import (
     connect_epias,
 )
+from pyracast.metering.scheduler import enqueue_connection
 from pyracast.plants.models import Plant
 from tests.support.domain import NOW, System
 from tests.support.plant_operations import make_plant
@@ -80,3 +83,25 @@ def unconnected(monkeypatch: pytest.MonkeyPatch) -> tuple[System, Plant]:
 def connected(monkeypatch: pytest.MonkeyPatch) -> tuple[System, Plant, EpiasConnection]:
     system, plant = unconnected(monkeypatch)
     return system, plant, connect(plant, system.admin)
+
+
+def allow_background_production(_job_id: int, _now: datetime) -> bool:
+    return True
+
+
+def run_admitted_epias_job(
+    job_id: int, *, fetch: Fetcher | None = None, now: datetime | None = None
+) -> bool:
+    return run_epias_job(job_id, fetch=fetch, now=now, admit_background=allow_background_production)
+
+
+def foreground_jobs_ready_at(
+    linked: EpiasConnection, now: datetime
+) -> QuerySet[EpiasCollectionJob]:
+    jobs = EpiasCollectionJob.objects.filter(
+        pk__in=enqueue_connection(linked, NEXT_NIGHT),
+        background=False,
+        target_date__lt=now.astimezone(TIMEZONE).date(),
+    )
+    jobs.update(available_at=now, retry_until=None)
+    return jobs.order_by("pk")

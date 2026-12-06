@@ -20,7 +20,7 @@ from pyracast.metering.scheduler import enqueue_due_epias_jobs
 from pyracast.plants.models import Plant, ProductionObservation
 from pyracast.regions.models import Region
 from tests.support.domain import NOW
-from tests.support.metering import NEXT_NIGHT, connected
+from tests.support.metering import NEXT_NIGHT, connected, run_admitted_epias_job
 from tests.support.metering_settlement import (
     SETTLEMENT,
     SettlementClient,
@@ -54,8 +54,8 @@ def test_month_collection_splits_immutable_daily_sources_without_manual_observat
 
     monkeypatch.setattr("pyracast.plants.preparation.prepare_calibration", prepare)
     monkeypatch.setattr("pyracast.metering.jobs.get_epias_client", lambda: SettlementClient())
-    assert run_epias_job(job.pk, now=NOW)
-    assert not run_epias_job(job.pk, now=NOW)
+    assert run_admitted_epias_job(job.pk, now=NOW)
+    assert not run_admitted_epias_job(job.pk, now=NOW)
     snapshots = EpiasSnapshot.objects.filter(job=job).order_by("target_date")
     assert snapshots.count() == 30
     assert prepared == [linked.plant_id]
@@ -84,7 +84,7 @@ def test_unpublished_and_partial_settlement_remain_missing_and_reconcile_in_next
         source_kind="settlement_injection", target_date=date(2026, 9, 1)
     )
     full = month_data(SETTLEMENT, job.target_date, date(2026, 9, 30))
-    assert run_epias_job(job.pk, fetch=lambda *_: full, now=NOW)
+    assert run_admitted_epias_job(job.pk, fetch=lambda *_: full, now=NOW)
     original = EpiasSnapshot.objects.get(job=job, target_date=date(2026, 9, 1))
     identifiers = enqueue_due_epias_jobs(now=NEXT_NIGHT)
     assert len(identifiers) == 9
@@ -188,7 +188,7 @@ def test_changed_pinned_identity_cannot_publish(
         assert job.period_end_day is not None
         return month_data(plant, day, job.period_end_day)
 
-    assert not run_epias_job(job.pk, fetch=fetch, now=NOW)
+    assert not run_admitted_epias_job(job.pk, fetch=fetch, now=NOW)
     job.refresh_from_db()
     assert job.status == "superseded"
     assert not EpiasSnapshot.objects.exists()
@@ -208,7 +208,7 @@ def test_settlement_publication_persists_while_calibration_preparation_raises(
         raise RuntimeError("Preparation interrupted")
 
     monkeypatch.setattr("pyracast.plants.preparation.prepare_calibration", fail)
-    assert run_epias_job(job.pk, fetch=lambda *_: data, now=NOW)
+    assert run_admitted_epias_job(job.pk, fetch=lambda *_: data, now=NOW)
     assert EpiasSnapshot.objects.filter(job=job).count() == 31
     job.refresh_from_db()
     assert (job.status, job.attempts) == ("succeeded", 1)

@@ -8,7 +8,6 @@ from django.test import Client
 from pyracast.accounts.models import Membership, Tenant
 from pyracast.epias import EpiasClient
 from pyracast.metering import operations
-from pyracast.metering.jobs import run_epias_job
 from pyracast.metering.models import EpiasCollectionJob, EpiasConnection
 from pyracast.plants.models import Plant, PlantEvent
 from tests.support.api import verified_admin
@@ -17,6 +16,7 @@ from tests.support.metering import (
     FixtureClient,
     connect,
     day_data,
+    run_admitted_epias_job,
 )
 from tests.support.plant_api import setup_plant
 from tests.support.plant_operations import make_plant
@@ -77,7 +77,7 @@ def test_admin_without_membership_connects_and_tenants_keep_isolated_status_read
     assert linked.connected_by_id == actor.pk
     assert PlantEvent.objects.get(plant=plant, action="epias_connected").actor_id == actor.pk
     job = EpiasCollectionJob.objects.filter(connection=linked).latest("target_date")
-    assert run_epias_job(job.pk, fetch=day_data)
+    assert run_admitted_epias_job(job.pk, fetch=day_data)
     assert member.get(source).json()["archived_days"] == 1
     outsider = User.objects.create_user("other-member")
     Membership.objects.create(user=outsider, tenant=Tenant.objects.create(name="Other"))

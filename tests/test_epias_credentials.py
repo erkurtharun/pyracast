@@ -6,11 +6,11 @@ from django.conf import LazySettings
 
 from pyracast.epias import AUTH_URL, EpiasClient, EpiasError
 from pyracast.metering import client
-from pyracast.metering.jobs import claim_epias_job, pending_epias_ids, run_epias_job
+from pyracast.metering.jobs import claim_epias_job, pending_epias_ids
 from pyracast.metering.models import EpiasCollectionJob
 from tests.support.domain import NOW
 from tests.support.epias import PASSWORD, PLANT, TICKET, USERNAME
-from tests.support.metering import connected
+from tests.support.metering import allow_background_production, connected, run_admitted_epias_job
 
 CREDENTIAL = "fixture-value"
 
@@ -71,7 +71,7 @@ def test_missing_credentials_keep_the_attempt_and_name_their_cause(
     job = EpiasCollectionJob.objects.order_by("pk").first()
     assert job is not None
 
-    assert not run_epias_job(job.pk, now=NOW)
+    assert not run_admitted_epias_job(job.pk, now=NOW)
 
     job.refresh_from_db()
     assert (job.status, job.attempts, job.last_error) == (
@@ -101,7 +101,7 @@ def test_a_job_tells_rejected_credentials_from_a_provider_outage(
     job = EpiasCollectionJob.objects.order_by("pk").first()
     assert job is not None
 
-    assert not run_epias_job(job.pk, now=NOW)
+    assert not run_admitted_epias_job(job.pk, now=NOW)
 
     job.refresh_from_db()
     assert (job.status, job.attempts, job.last_error) == outcome
@@ -127,7 +127,7 @@ def test_a_night_that_ends_without_usable_credentials_keeps_their_cause(
     if expire == "publication":
         assert job.pk not in pending_epias_ids(NOW)
     else:
-        assert claim_epias_job(job.pk, NOW) is None
+        assert claim_epias_job(job.pk, NOW, admit_background=allow_background_production) is None
 
     job.refresh_from_db()
     assert (job.status, job.attempts, job.last_error) == ("failed", 0, error)

@@ -51,6 +51,7 @@ from pyracast.method_forecasts.models import (
     RetrospectiveRequest,
     RetrospectiveUnit,
 )
+from pyracast.method_forecasts.weather_history_state import cancel_region_weather_loads
 from pyracast.notifications.models import (
     DeliveryRecipient,
     NotificationDelivery,
@@ -156,6 +157,7 @@ def trash_region(access: WorkspaceAccess, tenant_id: int, region_id: int) -> Reg
         ).update(
             status=CollectionJobStatus.STALE, last_error="", lease_token=None, lease_expires_at=None
         )
+        cancel_region_weather_loads(region_id, now)
         _cancel_calibrations([plant.pk for plant in plants], now)
         deliveries = NotificationDelivery.objects.filter(schedule__region=region)
         deliveries.filter(
@@ -273,6 +275,7 @@ def _purge_epias_history(plant: Plant, budget: _Budget) -> None:
 def _purge_plant(plant: Plant, budget: _Budget) -> None:
     from pyracast.change_requests.models import ChangeRequest, IncidentChange, ProductionChangeItem
 
+    _delete(plant.weather_history_loads.all(), budget)
     _delete(ProductionChangeItem.objects.filter(request__plant=plant), budget)
     _delete(IncidentChange.objects.filter(request__plant=plant), budget)
     _delete(ChangeRequest.objects.filter(plant=plant), budget)

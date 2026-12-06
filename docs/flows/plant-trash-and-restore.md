@@ -2,6 +2,8 @@
 
 A workspace administrator uses "Delete plant" in plant settings, which soft-deletes the whole site (the region) with its one plant and stops its collection, calibration and reminders. A plant has no trash of its own: it leaves and returns with its location. The recycle bin lists every trashed region and restores it within 30 days if the location is still free. After the deadline the row stays listed with `restore_blocker` set until the dispatcher starts purging it (`trash-retention-purge`).
 
+Binning a plant cancels its open weather load in the trash transaction. An already admitted transport attempt can finish, but its cancelled lease cannot write the response. Restore allows a new plan for the gaps that remain. Both spending counters retain the reservation.
+
 ## Entry points
 
 - Screen: `web/src/features/plant/workspace/settings-section.tsx` `SettingsSection` shows `MoveToRecycleBin` (`web/src/features/trash/move-to-recycle-bin.tsx`) under Technical details to admins: a confirmation naming the plant, saying that collection and reminders stop and bin days get no forecasts. It calls the region endpoint; the plant workspace exists only for a region with a plant, so a plantless site cannot be deleted from the web. After the delete the workspace reloads, returns to the portfolio and leaves an Undo notice there (`web/src/features/trash/recent-deletion.tsx`, see `plant-portfolio`). The portfolio's "Recycle bin" button opens `/app/w/{t}/trash/` (`TrashPage`) with `RecycleBin` (`web/src/features/trash/recycle-bin.tsx`). Rows are titled with the plant name. An administrator restores with POST `{}` and sees a "<name> restored." notice with "Open plant". The add-plant wizard also restores a binned plant at the entered coordinates (`site-onboarding`).

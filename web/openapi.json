@@ -6633,7 +6633,8 @@
                 "enum": [
                     "collection",
                     "method",
-                    "retrospective",
+                    "reconcile",
+                    "background",
                     "outage_detection",
                     "notifications",
                     "calibration",
@@ -6641,7 +6642,7 @@
                     "metering"
                 ],
                 "type": "string",
-                "description": "* `collection` - Collection\n* `method` - Shadow forecasts\n* `retrospective` - Past-day calculation\n* `outage_detection` - Outage detection\n* `notifications` - Notifications\n* `calibration` - Calibration\n* `retention` - Retention\n* `metering` - Metering"
+                "description": "* `collection` - Collection\n* `method` - Shadow forecasts\n* `reconcile` - Plant preparation\n* `background` - Background work\n* `outage_detection` - Outage detection\n* `notifications` - Notifications\n* `calibration` - Calibration\n* `retention` - Retention\n* `metering` - Metering"
             },
             "EarlierConfigurationObservationOutput": {
                 "type": "object",

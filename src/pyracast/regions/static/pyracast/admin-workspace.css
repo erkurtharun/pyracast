@@ -395,6 +395,35 @@ progress {
     min-height: 44px;
     margin-bottom: 16px;
 }
+.weather-history-row {
+    display: grid;
+    gap: 8px 20px;
+    align-items: start;
+}
+.weather-history-name {
+    margin: 0;
+}
+.weather-history-action {
+    justify-self: start;
+}
+@media (min-width: 761px) {
+    .weather-history-row {
+        grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) auto;
+        align-items: center;
+    }
+    .weather-history-name {
+        grid-area: 1 / 1;
+    }
+    .weather-history-state {
+        grid-area: 1 / 2;
+    }
+    .weather-history-detail {
+        grid-area: 2 / 2;
+    }
+    .weather-history-action {
+        grid-area: 1 / 3;
+    }
+}
 .columns {
     display: grid;
     grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);

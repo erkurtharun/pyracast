@@ -136,10 +136,12 @@ def production_job(
 ) -> EpiasCollectionJob:
     if any(field.name == "background" for field in EpiasCollectionJob._meta.fields):
         state["background"] = background
+    configuration = linked.plant.current_configuration
+    assert configuration is not None
     return EpiasCollectionJob.objects.create(
         connection=linked,
         plant=linked.plant,
-        configuration=linked.plant.current_configuration,
+        configuration=configuration,
         connection_revision=linked.revision,
         provider_plant={
             "id": linked.provider_plant_id,
@@ -171,9 +173,9 @@ def fixed_site(monkeypatch: pytest.MonkeyPatch) -> tuple[System, Plant]:
 
 def other_tracking_plant(system: System) -> Plant:
     plant = sibling_plant(system)
-    PlantConfiguration.objects.filter(pk=plant.current_configuration_id).update(
-        mounting_type="tracking"
-    )
+    configuration_id = plant.current_configuration_id
+    assert configuration_id is not None
+    PlantConfiguration.objects.filter(pk=configuration_id).update(mounting_type="tracking")
     CollectionJob.objects.filter(binding_id=plant.region.approved_binding_id).update(
         status="succeeded"
     )
@@ -233,11 +235,10 @@ def test_nightly_rolling_and_repair_preserve_initial_slot_classification(
 ) -> None:
     system, plant = make_plant(monkeypatch)
     linked = meter(system, plant, settlement=True)
-    assert plant.current_configuration is not None
-    PlantConfiguration.objects.filter(pk=plant.current_configuration_id).update(
-        created_at=NEXT_NIGHT
-    )
-    plant.current_configuration.refresh_from_db()
+    configuration = plant.current_configuration
+    assert configuration is not None
+    PlantConfiguration.objects.filter(pk=configuration.pk).update(created_at=NEXT_NIGHT)
+    configuration.refresh_from_db()
 
     initial = enqueue_connection(linked, NEXT_NIGHT, initial=True)
     rows = EpiasCollectionJob.objects.filter(pk__in=initial)
@@ -252,7 +253,7 @@ def test_nightly_rolling_and_repair_preserve_initial_slot_classification(
 
     rolling_at = NEXT_NIGHT + DAY
     ordinary = enqueue_connection(linked, rolling_at)
-    repairs = repair_connection(linked, plant.current_configuration, rolling_at)
+    repairs = repair_connection(linked, configuration, rolling_at)
     assert ordinary
     assert repairs
     assert set(ordinary + repairs).isdisjoint(initial)
@@ -449,20 +450,24 @@ def test_due_running_and_soon_live_work_blocks_publication_and_delayed_claim(
             lease_expires_at=NOW + LEASE,
         )
     elif work == "forecast-lookahead":
-        blocker = CollectionJob.objects.create(
+        blocker, _ = CollectionJob.objects.update_or_create(
             binding=system.binding,
             endpoint="forecasts",
             scheduled_for=NOW,
-            available_at=NOW + timedelta(seconds=60),
-            target_date=NOW.date(),
-            status="retry",
+            defaults={
+                "available_at": NOW + timedelta(seconds=60),
+                "target_date": NOW.date(),
+                "status": "retry",
+            },
         )
     elif work == "foreground":
         blocker = production_job(linked, NOW, background=False, retry_until=NOW + LEASE)
     else:
+        configuration = plant.current_configuration
+        assert configuration is not None
         blocker = CalibrationRun.objects.create(
             plant=plant,
-            configuration=plant.current_configuration,
+            configuration=configuration,
             binding=system.binding,
             requested_by=system.member,
             window_start=NOW.date() - DAY,
@@ -645,7 +650,10 @@ def test_recent_weather_and_initial_production_alternate_between_equally_ranked_
     assert cycle.messages("epias") == [(PRODUCTION_ACTOR, second.pk)]
     cycle.deliver(PRODUCTION_ACTOR, second.pk)
     served = dict(Plant.objects.values_list("pk", "last_background_served_at"))
-    assert NOW <= served[weather_plant.pk] < served[producer.pk]
+    weather_served, producer_served = served[weather_plant.pk], served[producer.pk]
+    assert weather_served is not None
+    assert producer_served is not None
+    assert NOW <= weather_served < producer_served
 
     cycle.now += 2 * STEP
     assert take_phase(cycle, "background") == PhaseOutcome(published=1)
@@ -653,7 +661,13 @@ def test_recent_weather_and_initial_production_alternate_between_equally_ranked_
     cycle.deliver(*weather)
     assert len(starts) == 2
     served_again = dict(Plant.objects.values_list("pk", "last_background_served_at"))
-    assert served_again[weather_plant.pk] > served_again[producer.pk] == served[producer.pk]
+    weather_served_again, producer_served_again = (
+        served_again[weather_plant.pk],
+        served_again[producer.pk],
+    )
+    assert weather_served_again is not None
+    assert producer_served_again is not None
+    assert weather_served_again > producer_served_again == producer_served
 
     cycle.now += STEP
     assert take_phase(cycle, "background") == PhaseOutcome(published=1)

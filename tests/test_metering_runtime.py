@@ -20,7 +20,7 @@ from pyracast.metering.models import EpiasCollectionJob, EpiasSnapshot
 from pyracast.metering.runtime import dispatch_epias
 from pyracast.orchestration.kinds import METERING
 from tests.support.domain import NOW
-from tests.support.metering import FixtureClient, connected
+from tests.support.metering import FixtureClient, connected, foreground_jobs_ready_at
 
 CREDENTIAL = "fixture-value"
 
@@ -59,8 +59,8 @@ def test_runtime_factory_requires_credentials_and_caches_once(
 
 @pytest.mark.django_db(transaction=True)
 def test_epias_queue_redelivery_archives_once_per_job(monkeypatch: pytest.MonkeyPatch) -> None:
-    connected(monkeypatch)
-    ready_ids = list(EpiasCollectionJob.objects.order_by("pk").values_list("pk", flat=True)[:2])
+    _, _, linked = connected(monkeypatch)
+    ready_ids = list(foreground_jobs_ready_at(linked, NOW).values_list("pk", flat=True)[:2])
     deferred = EpiasCollectionJob.objects.exclude(pk__in=ready_ids)
     deferred.update(available_at=NOW + timedelta(days=1))
     monkeypatch.setattr("pyracast.metering.runtime.datetime", SimpleNamespace(now=lambda _: NOW))
@@ -94,9 +94,9 @@ def test_epias_queue_redelivery_archives_once_per_job(monkeypatch: pytest.Monkey
 def test_rabbitmq_delivers_epias_job_without_live_provider_calls(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    connected(monkeypatch)
+    _, _, linked = connected(monkeypatch)
     monkeypatch.setattr("pyracast.metering.jobs.get_epias_client", lambda: FixtureClient())
-    job = EpiasCollectionJob.objects.order_by("pk").first()
+    job = foreground_jobs_ready_at(linked, NOW).first()
     assert job is not None
     broker = make_broker()
     original = METERING.make_actor(broker)

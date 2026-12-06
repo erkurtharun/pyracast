@@ -357,12 +357,14 @@ def assert_approval_describes(page: str, copy: str) -> None:
 def plant_for_history_review(weather: WeatherScenario, *, with_site: bool) -> Plant:
     plant = weather.plant()
     weather.connect(plant)
+    configuration = plant.current_configuration
+    assert configuration is not None
     member = Membership.objects.get(tenant_id=plant.region.tenant_id, role=WorkspaceRole.ADMIN)
     start = datetime.combine(ANNUAL_FLOOR, datetime.min.time(), tzinfo=ZONE)
     ProductionObservation.objects.bulk_create(
         ProductionObservation(
             plant=plant,
-            configuration_id=plant.current_configuration_id,
+            configuration=configuration,
             starts_at=start + offset * HOUR,
             ends_at=start + (offset + 1) * HOUR,
             energy_mwh=10.0,

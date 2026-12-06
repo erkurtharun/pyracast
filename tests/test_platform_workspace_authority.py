@@ -232,7 +232,7 @@ def test_only_platform_authority_can_retry_history_or_save_its_limits(
     assert (
         weather.client.post(open_path(tenant), {"reason": "Inspect plant data"}).status_code == 303
     )
-    visit = SupportVisit.objects.get(tenant=tenant, user=weather.admin)
+    visit = SupportVisit.objects.get(tenant_id=tenant.pk, user=weather.admin)
     sites_path = f"/api/tenants/{tenant.pk}/sites/"
     support_read = weather.client.get(sites_path, headers=support_headers(weather.client, visit))
     assert support_read.status_code == 200

@@ -13,7 +13,7 @@ to use live issues.
   `/admin/plants/{region_id}/retrospective/preview/` reads the selection size.
 - `start_retrospective` records a request from an active platform administrator and creates its
   units in one transaction. The caller supplies the facts and capacity revisions it reviewed. The request retains both revisions for calculation.
-- `dispatch_retrospective` reserves a due unit during the dispatcher cycle. The
+- Background admission considers past-day calculations after recent weather, initial production and older weather. A running lease or fresh publication reserves the worker. Equal-priority plants rotate by last admitted claim. The
   `compute_retrospective_unit` actor calls `deliver_retrospective_unit` to claim and compute it.
 - `retrospective_page` reads the selection, default dates and other requests.
   `run_snapshot` reads a selected run's state, counts, reference times and failure ranges.

@@ -28,7 +28,7 @@ from pyracast.trash import trash_region
 from tests.support.domain import NOW, FakeAdapter, make_system
 from tests.support.invariants import lease_violations
 from tests.support.jobs import calculate, collect
-from tests.support.metering import connected, day_data
+from tests.support.metering import connected, day_data, foreground_jobs_ready_at
 from tests.support.notification_transmission import replying
 from tests.support.notifications import SLOT, ready
 from tests.support.plant_operations import make_plant, request_run
@@ -216,9 +216,8 @@ def test_the_scheduler_requeues_a_cancelled_current_slot_without_a_lease() -> No
 def test_metering_lease_writers_keep_the_lease_with_the_running_status(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, plant, _ = connected(monkeypatch)
-    EpiasCollectionJob.objects.update(available_at=NOW, retry_until=None)
-    first, second, third, fourth = EpiasCollectionJob.objects.order_by("pk")[:4]
+    system, plant, linked = connected(monkeypatch)
+    first, second, third, fourth = foreground_jobs_ready_at(linked, NOW)[:4]
 
     def fail(provider: EpiasPlant, day: date) -> EpiasDay:
         raise EpiasError("provider down")

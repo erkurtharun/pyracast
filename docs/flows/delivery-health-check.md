@@ -92,7 +92,8 @@ there is no eligible issue. `saved_partial` applies to Solcast snapshots.
 
 ## Rules and invariants
 
-- The `method`, `retrospective` and `outage_detection` phases and their queues are checked with the other dispatcher phases and broker queues. An idle retrospective phase records success with zero jobs published. A failure or stale success is reported against that phase. The platform administrator sees it as “Past-day calculation” in English and “Geriye dönük hesap” in Turkish. The outage phase and shared `outages` queue are reported separately. The phase label is “Outage detection” in English and “Kesinti tespiti” in Turkish.
+- The dispatcher names the new phases **Plant preparation** and **Background work**. An idle background worker records zero publications. The outage and morning weather checks retain independent status.
+- `weather_history_stopped` alarms for active plants with stopped history, including any open load under global access refusal. `weather_history_load_limit` is advisory and includes an open limited load with remaining work when its reservations reach the configured per-load cap. A monthly-only wait does not count. Both filtered lists link to the same plant preparation row.
   [Method status](method-issues.md) shows individual shadow jobs, issue outcomes and the effective
   series for each of the next three local dates starting today.
 

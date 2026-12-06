@@ -20,7 +20,7 @@ from pyracast.forecasts.models import RequestAttempt
 from pyracast.metering.jobs import (
     LEASE_DURATION,
     claim_epias_job,
-    pending_epias_ids,
+    due_background_epias_jobs,
     run_epias_job,
 )
 from pyracast.metering.models import (
@@ -35,6 +35,7 @@ from pyracast.metering.operations import (
     get_epias_status,
 )
 from pyracast.metering.scheduler import enqueue_due_epias_jobs
+from pyracast.method_forecasts.background_admission import admit_production
 from pyracast.plants.models import Plant, PlantEvent
 from pyracast.regions.models import Region
 from pyracast.trash import purge_expired
@@ -44,9 +45,11 @@ from tests.support.metering import (
     NEXT_NIGHT,
     PROVIDER_PLANT,
     FixtureClient,
+    allow_background_production,
     connect,
     connected,
     day_data,
+    run_admitted_epias_job,
 )
 from tests.support.plant_operations import make_plant
 
@@ -131,8 +134,8 @@ def test_daily_reconciliation_preserves_acquisitions_and_history(
     initial = EpiasCollectionJob.objects.order_by("-target_date").first()
     assert initial is not None
     requests = RequestAttempt.objects.count()
-    assert run_epias_job(initial.pk, fetch=day_data, now=NOW)
-    assert not run_epias_job(initial.pk, fetch=day_data, now=NOW)
+    assert run_admitted_epias_job(initial.pk, fetch=day_data, now=NOW)
+    assert not run_admitted_epias_job(initial.pk, fetch=day_data, now=NOW)
     next_day = NEXT_NIGHT
     identifiers = enqueue_due_epias_jobs(now=next_day)
     assert len(identifiers) == 7
@@ -255,7 +258,12 @@ def test_duplicate_workers_only_one_external_acquisition(
     def work() -> bool:
         close_old_connections()
         try:
-            return run_epias_job(job_id.pk, fetch=fetch, now=NEXT_NIGHT if nightly else NOW)
+            return run_epias_job(
+                job_id.pk,
+                fetch=fetch,
+                now=NEXT_NIGHT if nightly else NOW,
+                admit_background=None if nightly else admit_production,
+            )
         finally:
             connections.close_all()
 
@@ -292,7 +300,7 @@ def test_publication_rechecks_revocation_and_deletion(
             linked.delete()
         return day_data(provider, day)
 
-    assert not run_epias_job(job.pk, fetch=fetch, now=NOW)
+    assert not run_admitted_epias_job(job.pk, fetch=fetch, now=NOW)
     assert EpiasSnapshot.objects.count() == 0
     if change != "delete":
         job.refresh_from_db()
@@ -306,22 +314,34 @@ def test_expired_leases_exhaust_budget_and_ignore_old_response(
     job = EpiasCollectionJob.objects.first()
     assert job is not None
     assert claim_epias_job(0, NOW) is None
-    lease = claim_epias_job(job.pk, NOW)
+    lease = claim_epias_job(job.pk, NOW, admit_background=allow_background_production)
     assert lease is not None
     for index in (1, 2):
         assert (
-            claim_epias_job(job.pk, NOW + (LEASE_DURATION + timedelta(seconds=1)) * index)
+            claim_epias_job(
+                job.pk,
+                NOW + (LEASE_DURATION + timedelta(seconds=1)) * index,
+                admit_background=allow_background_production,
+            )
             is not None
         )
-    assert claim_epias_job(job.pk, NOW + (LEASE_DURATION + timedelta(seconds=1)) * 3) is None
+    assert (
+        claim_epias_job(
+            job.pk,
+            NOW + (LEASE_DURATION + timedelta(seconds=1)) * 3,
+            admit_background=allow_background_production,
+        )
+        is None
+    )
     job.refresh_from_db()
     assert job.status == "failed"
     assert job.attempts == 3
     other = EpiasCollectionJob.objects.exclude(pk=job.pk).first()
     assert other is not None
+    assert due_background_epias_jobs(NOW).filter(pk=other.pk).exists()
     EpiasCollectionJob.objects.filter(pk=other.pk).update(available_at=NOW + timedelta(hours=1))
-    assert claim_epias_job(other.pk, NOW) is None
-    assert other.pk not in pending_epias_ids(NOW, limit=100)
+    assert claim_epias_job(other.pk, NOW, admit_background=allow_background_production) is None
+    assert not due_background_epias_jobs(NOW).filter(pk=other.pk).exists()
 
 
 def test_provider_failures_are_redacted_bounded_and_honor_retry_after(
@@ -336,14 +356,14 @@ def test_provider_failures_are_redacted_bounded_and_honor_retry_after(
 
     now = NOW
     for attempt in range(1, 4):
-        assert not run_epias_job(job.pk, fetch=fail, now=now)
+        assert not run_admitted_epias_job(job.pk, fetch=fail, now=now)
         job.refresh_from_db()
         assert job.attempts == attempt
         assert job.last_error == "epias_provider_failure"
         assert job.available_at >= now + timedelta(seconds=300)
         now = job.available_at
     assert job.status == "failed"
-    assert not run_epias_job(job.pk, fetch=fail, now=now)
+    assert not run_admitted_epias_job(job.pk, fetch=fail, now=now)
     assert not EpiasSnapshot.objects.exists()
     assert get_epias_status(linked.plant_id, access=Member(system.member)).last_success_at is None
 
@@ -360,8 +380,8 @@ def test_identity_mismatch_and_unexpected_errors_cannot_publish(
     def failure(plant: EpiasPlant, day: date) -> EpiasDay:
         raise RuntimeError("password must never be stored")
 
-    assert not run_epias_job(jobs[0].pk, fetch=wrong, now=NOW)
-    assert not run_epias_job(jobs[1].pk, fetch=failure, now=NOW)
+    assert not run_admitted_epias_job(jobs[0].pk, fetch=wrong, now=NOW)
+    assert not run_admitted_epias_job(jobs[1].pk, fetch=failure, now=NOW)
     assert set(
         EpiasCollectionJob.objects.filter(attempts=1).values_list("last_error", flat=True)
     ) == {"epias_provider_failure"}
@@ -373,7 +393,7 @@ def test_revoked_pending_work_is_superseded_before_request(monkeypatch: pytest.M
     job = EpiasCollectionJob.objects.first()
     assert job is not None
     Region.objects.filter(pk=system.region.pk).update(status="suspended")
-    assert not run_epias_job(job.pk, fetch=day_data, now=NOW)
+    assert not run_admitted_epias_job(job.pk, fetch=day_data, now=NOW)
     job.refresh_from_db()
     assert job.status == "superseded"
     assert job.attempts == 0
@@ -401,18 +421,18 @@ def test_partial_acquisitions_are_immutable_and_retry_at_most_three_times(
 
     now = NOW
     for attempt in range(1, 4):
-        assert not run_epias_job(job.pk, fetch=partial, now=now)
+        assert not run_admitted_epias_job(job.pk, fetch=partial, now=now)
         job.refresh_from_db()
         assert EpiasSnapshot.objects.filter(job=job).count() == attempt
         assert job.last_error == "partial_data"
         if attempt < 3:
             assert job.status == "pending"
             assert job.available_at >= now + timedelta(minutes=30 * 2 ** (attempt - 1))
-            assert not run_epias_job(job.pk, fetch=partial, now=now)
+            assert not run_admitted_epias_job(job.pk, fetch=partial, now=now)
         now = job.available_at
     assert job.status == "failed"
     assert not EpiasSnapshot.objects.filter(job=job, complete=True).exists()
-    assert not run_epias_job(job.pk, fetch=partial, now=now)
+    assert not run_admitted_epias_job(job.pk, fetch=partial, now=now)
 
 
 def test_partial_acquisition_can_be_completed_without_rewriting_first(
@@ -426,10 +446,10 @@ def test_partial_acquisition_can_be_completed_without_rewriting_first(
         data = day_data(provider, day)
         return EpiasDay(provider, day, data.readings[:1], NOW, '{"items": []}')
 
-    assert not run_epias_job(job.pk, fetch=partial, now=NOW)
+    assert not run_admitted_epias_job(job.pk, fetch=partial, now=NOW)
     first = EpiasSnapshot.objects.get(job=job)
     job.refresh_from_db()
-    assert run_epias_job(job.pk, fetch=day_data, now=job.available_at)
+    assert run_admitted_epias_job(job.pk, fetch=day_data, now=job.available_at)
     first.refresh_from_db()
     assert first.readings == [EpiasSnapshot.objects.get(job=job, attempt=2).readings[0]]
     assert not first.complete
@@ -443,7 +463,7 @@ def test_reconnection_same_clock_starts_new_jobs_and_hides_previous_mapping(
     system, plant, linked = connected(monkeypatch)
     job = EpiasCollectionJob.objects.first()
     assert job is not None
-    assert run_epias_job(job.pk, fetch=day_data, now=NOW)
+    assert run_admitted_epias_job(job.pk, fetch=day_data, now=NOW)
     disconnect_epias(plant.pk, actor=system.admin)
     reconnected = connect(plant, system.admin)
     assert reconnected.revision == linked.revision + 1
@@ -473,7 +493,7 @@ def test_stale_or_revoked_attempts_cannot_finish(
             raise EpiasError("private-error")
         return day_data(plant, day)
 
-    assert not run_epias_job(job.pk, fetch=fetch, now=NOW)
+    assert not run_admitted_epias_job(job.pk, fetch=fetch, now=NOW)
     assert not EpiasSnapshot.objects.exists()
     if outcome == "revoked_failure":
         job.refresh_from_db()
@@ -521,7 +541,7 @@ def test_job_wait_clock_prevents_expired_publication(monkeypatch: pytest.MonkeyP
         elapsed = 301
         return day_data(plant, day)
 
-    assert not run_epias_job(job.pk, fetch=fetch, now=NOW)
+    assert not run_admitted_epias_job(job.pk, fetch=fetch, now=NOW)
     assert not EpiasSnapshot.objects.exists()
     job.refresh_from_db()
     assert job.status == "running"
@@ -565,7 +585,9 @@ def test_collection_tolerates_purge_after_reading_work_identifiers(
 
     with connection.execute_wrapper(execute_with_purge):
         if operation == "claim":
-            assert claim_epias_job(job.pk, NOW) is None
+            assert (
+                claim_epias_job(job.pk, NOW, admit_background=allow_background_production) is None
+            )
         else:
             assert enqueue_due_epias_jobs(now=NOW + timedelta(days=1)) == []
     assert not armed
@@ -582,7 +604,7 @@ def test_unexpected_metering_failure_logs_type_and_origin_not_message(
     def failure(plant: EpiasPlant, day: date) -> EpiasDay:
         raise RuntimeError("password must never be logged")
 
-    assert not run_epias_job(job.pk, fetch=failure, now=NOW)
+    assert not run_admitted_epias_job(job.pk, fetch=failure, now=NOW)
     [message] = [
         record.getMessage()
         for record in pyracast_logs.records

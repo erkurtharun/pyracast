@@ -5,11 +5,24 @@ from types import SimpleNamespace
 import pytest
 
 from pyracast.epias import EpiasDay, EpiasError, EpiasPlant
-from pyracast.metering.jobs import EpiasLease, claim_epias_job, pending_epias_ids, run_epias_job
+from pyracast.metering.jobs import (
+    EpiasLease,
+    ProductionAdmission,
+    claim_epias_job,
+    pending_epias_ids,
+    run_epias_job,
+)
 from pyracast.metering.models import EpiasCollectionJob, EpiasSnapshot
 from pyracast.metering.scheduler import enqueue_due_epias_jobs
 from pyracast.plants.models import CalibrationRun
-from tests.support.metering import NEXT_NIGHT, connect, connected, day_data, unconnected
+from tests.support.metering import (
+    NEXT_NIGHT,
+    connect,
+    connected,
+    day_data,
+    run_admitted_epias_job,
+    unconnected,
+)
 from tests.support.metering_settlement import SettlementClient
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -54,7 +67,7 @@ def test_initial_backfill_outside_the_night_keeps_its_independent_budget(
     assert jobs.count() == 90
     assert not jobs.filter(retry_until__isnull=False).exists()
     latest = jobs.latest("target_date")
-    assert run_epias_job(latest.pk, fetch=day_data, now=now)
+    assert run_admitted_epias_job(latest.pk, fetch=day_data, now=now)
 
 
 def test_initial_yesterday_partial_data_can_recover_after_three_attempts(
@@ -280,9 +293,11 @@ def test_deadline_reached_after_claim_prevents_provider_io(
         "pyracast.background.clock.time", SimpleNamespace(monotonic=lambda: elapsed)
     )
 
-    def claim_then_delay(job_id: int, now: datetime) -> EpiasLease | None:
+    def claim_then_delay(
+        job_id: int, now: datetime, *, admit_background: ProductionAdmission | None = None
+    ) -> EpiasLease | None:
         nonlocal elapsed
-        lease = claim_epias_job(job_id, now)
+        lease = claim_epias_job(job_id, now, admit_background=admit_background)
         elapsed = 2.0
         return lease
 

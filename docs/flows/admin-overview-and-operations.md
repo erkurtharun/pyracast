@@ -2,6 +2,8 @@
 
 A platform administrator (active superuser with live TOTP or recovery-code proof) opens the server-rendered console at `/admin/` to see plant counts by review status, connections needing attention, plants with a schedule step waiting for them, the location-change queue, recent audit activity, and service health. The console also provides a searchable plant list and an Operations view with dispatch, queue and provider-request status and the latest collection, email, EPİAŞ and calibration jobs. The pages write no domain record and make no provider or mail call. Operations reads the message broker's queue state, and shared middleware touches session rows.
 
+Overview counts stopped weather loads and plants at their per-load call limit separately. Both checks open the filtered Plants list and link each affected plant to **Preparation → Weather history**. A stop raises an alarm. A per-load limit calls for review in Settings.
+
 ## Entry points
 
 - `GET /admin/` -> `pyracast.platform_admin.site.PlatformAdminSite.landing` -> `index` -> `pyracast.platform_admin.read_models.overview_context`, template `src/pyracast/regions/templates/admin/workspace/overview.html`. Schedule steps link to their controls on [Plant schedule (KGÜP)](epias-collection.md#first-kgüp-source-and-coverage).

@@ -32,7 +32,7 @@ from pyracast.trash import trash_region
 from tests.support.concurrency import behind_open_transaction
 from tests.support.domain import NOW, System, make_system
 from tests.support.invariants import lease_violations
-from tests.support.metering import connected, day_data
+from tests.support.metering import connected, day_data, foreground_jobs_ready_at
 from tests.support.notification_transmission import OpeningBackend, replying
 from tests.support.notifications import SLOT, candidates, member_set, ready
 from tests.support.outbox import pending_mail_ids
@@ -99,9 +99,8 @@ def test_an_interrupted_collection_job_is_reclaimed_and_its_first_owner_is_ignor
 def epias_jobs(
     monkeypatch: pytest.MonkeyPatch,
 ) -> tuple[System, EpiasCollectionJob, EpiasCollectionJob]:
-    system, _, _ = connected(monkeypatch)
-    EpiasCollectionJob.objects.update(available_at=NOW, retry_until=None)
-    first, second = EpiasCollectionJob.objects.order_by("pk")[:2]
+    system, _, linked = connected(monkeypatch)
+    first, second = foreground_jobs_ready_at(linked, NOW)[:2]
     return system, first, second
 
 

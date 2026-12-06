@@ -23,7 +23,6 @@ from pyracast.forecasts.models import (
     ReferenceCapacityNormalization,
 )
 from pyracast.irradiance import local_day_bounds
-from pyracast.metering.jobs import run_epias_job
 from pyracast.metering.models import EpiasCollectionJob, EpiasConnection, EpiasSnapshot
 from pyracast.plants.models import Plant, PlantConfiguration, ProductionObservation
 from pyracast.plants.production_changes import ObservationInput, import_observations
@@ -39,7 +38,7 @@ from tests.support.invariants import (
     violations,
 )
 from tests.support.jobs import collect
-from tests.support.metering import connected, day_data
+from tests.support.metering import connected, day_data, run_admitted_epias_job
 from tests.support.plant_operations import make_plant, saved_actuals
 from tests.support.plant_training import actual_snapshot_for
 from tests.support.production_changes import edit, provider, write
@@ -378,8 +377,8 @@ def _epias_acquisition(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Calla
     connected(monkeypatch)
     EpiasCollectionJob.objects.update(available_at=NOW, retry_until=None)
     first, second = EpiasCollectionJob.objects.order_by("pk")[:2]
-    assert run_epias_job(first.pk, fetch=day_data, now=NOW)
-    return lambda: run_epias_job(second.pk, fetch=day_data, now=NOW)
+    assert run_admitted_epias_job(first.pk, fetch=day_data, now=NOW)
+    return lambda: run_admitted_epias_job(second.pk, fetch=day_data, now=NOW)
 
 
 def _observation_import(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Callable[[], object]:

@@ -37,6 +37,10 @@ from pyracast.method_forecasts.scheduler import (
     unreadable_weather,
 )
 from pyracast.method_forecasts.status import regions_with_weather_key_refusal
+from pyracast.method_forecasts.weather_history_progress import (
+    limited_history_regions,
+    stopped_history_loads,
+)
 from pyracast.notifications import jobs as reminder_jobs
 from pyracast.notifications import outbox
 from pyracast.notifications.models import (
@@ -172,6 +176,17 @@ CHECKS: tuple[Check, ...] = (
         "weather_unreadable",
         "plants",
         lambda window: Q(pk__in=unreadable_weather(window.now).values("job__plant__region_id")),
+        alarm=False,
+    ),
+    Check(
+        "weather_history_stopped",
+        "plants",
+        lambda _: Q(Exists(stopped_history_loads().filter(plant__region_id=OuterRef("pk")))),
+    ),
+    Check(
+        "weather_history_load_limit",
+        "plants",
+        lambda window: Q(pk__in=limited_history_regions(window.now)),
         alarm=False,
     ),
     Check(

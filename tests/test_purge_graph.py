@@ -94,6 +94,7 @@ FOREIGN_KEYS = {
     ("method_forecasts.RetrospectiveUnit", "request"): ORDERED,
     ("notifications.DeliveryRecipient", "delivery"): ORDERED,
     ("notifications.NotificationDelivery", "method_issue"): ORDERED,
+    ("hosted_weather.WeatherHistoryLoad", "plant"): ORDERED,
     ("notifications.NotificationDelivery", "schedule"): ORDERED,
     ("notifications.NotificationDelivery", "snapshot"): ORDERED,
     ("notifications.ReminderMemberRole", "schedule"): ORDERED,
@@ -188,7 +189,15 @@ def _deleted_by_name() -> set[str]:
             value = node.args[0]
             while isinstance(value, ast.Call | ast.Attribute):
                 value = value.func if isinstance(value, ast.Call) else value.value
-            if isinstance(value, ast.Name):
+            if isinstance(value, ast.Name) and value.id == "plant":
+                for attribute in ast.walk(node.args[0]):
+                    if isinstance(attribute, ast.Attribute) and isinstance(
+                        attribute.value, ast.Name
+                    ):
+                        relation = Plant._meta.get_field(attribute.attr)
+                        assert isinstance(relation, models.ManyToOneRel)
+                        names.add(relation.related_model.__name__)
+            elif isinstance(value, ast.Name):
                 names.add(value.id)
     labels = {model.__name__: model._meta.label for model in apps.get_models()}
     return {labels.get(name, name) for name in names}

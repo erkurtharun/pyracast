@@ -466,9 +466,6 @@ msgstr "Gölge tahminler"
 msgid "Outage detection"
 msgstr "Kesinti tespiti"
 
-msgid "Past-day calculation"
-msgstr "Geriye dönük hesap"
-
 msgid "Missed forecast email send times"
 msgstr "Kaçırılan tahmin e-postası gönderim saatleri"
 
@@ -3944,3 +3941,108 @@ msgid "%(counter)s visit"
 msgid_plural "%(counter)s visits"
 msgstr[0] "%(counter)s ziyaret"
 msgstr[1] "%(counter)s ziyaret"
+
+msgid "Preparation"
+msgstr "Hazırlık"
+
+msgid "Weather history"
+msgstr "Hava geçmişi"
+
+msgid "Loading"
+msgstr "Yükleniyor"
+
+msgid "Waiting for production data"
+msgstr "Üretim verisi bekleniyor"
+
+msgid "Load limit reached"
+msgstr "Yükleme sınırına ulaşıldı"
+
+msgid "Not needed"
+msgstr "Gerekmiyor"
+
+msgid "Monthly limit reached · Resumes %(date)s"
+msgstr "Aylık sınıra ulaşıldı · %(date)s itibarıyla devam eder"
+
+msgid "Next attempt: %(when)s"
+msgstr "Sonraki deneme: %(when)s"
+
+msgid "The weather service refused access"
+msgstr "Hava servisi erişimi reddetti"
+
+msgid "The weather service is not responding"
+msgstr "Hava servisi yanıt vermiyor"
+
+msgid "The weather service refused the requests"
+msgstr "Hava servisi istekleri reddetti"
+
+msgid "The response could not be read"
+msgstr "Yanıt okunamadı"
+
+msgid "The weather service returned no data"
+msgstr "Hava servisi veri döndürmedi"
+
+msgid "Stopped: %(reason)s"
+msgstr "Durdu: %(reason)s"
+
+msgid "Approving loads weather history: about %(calls)s paid calls."
+msgstr "Onaylayınca hava geçmişi yüklenir: yaklaşık %(calls)s ücretli çağrı."
+
+msgid "This month’s call limit has been reached. Loading can start from %(date)s."
+msgstr "Bu ayın çağrı sınırına ulaşıldı. Yükleme %(date)s itibarıyla başlayabilir."
+
+msgid "Loading stops at %(limit)s calls."
+msgstr "Yükleme %(limit)s çağrıda durur."
+
+msgid "%(remaining)s calls are left this month; the rest loads from %(date)s."
+msgstr "Bu ay %(remaining)s çağrı kaldı; kalanı %(date)s itibarıyla yüklenir."
+
+msgid "%(ready)s of %(total)s records ready · %(calls)s calls in this load"
+msgstr "%(total)s kaydın %(ready)s tanesi hazır · Bu yüklemede %(calls)s çağrı"
+
+msgid "%(count)s record unavailable"
+msgid_plural "%(count)s records unavailable"
+msgstr[0] "%(count)s kayıt alınamadı"
+msgstr[1] "%(count)s kayıt alınamadı"
+
+msgctxt "weather history action"
+msgid "Retry"
+msgstr "Yeniden dene"
+
+msgid "View limits"
+msgstr "Sınırları gör"
+
+msgid "Weather history stopped"
+msgstr "Hava geçmişi durdu"
+
+msgid "Open the plant and choose Retry."
+msgstr "Santrali açın ve Yeniden dene'yi seçin."
+
+msgid "Weather history at load limit"
+msgstr "Hava geçmişi yükleme sınırında"
+
+msgid "Open the plant to review the load limit."
+msgstr "Yükleme sınırını incelemek için santrali açın."
+
+msgid "Call limit per load"
+msgstr "Yükleme başına çağrı sınırı"
+
+msgid "Monthly call limit"
+msgstr "Aylık çağrı sınırı"
+
+msgid "Used this month: %(used)s of %(limit)s"
+msgstr "Bu ay kullanılan: %(used)s / %(limit)s"
+
+msgid "Save call limits"
+msgstr "Çağrı sınırlarını kaydet"
+
+msgid "Weather history call limits saved."
+msgstr "Hava geçmişi çağrı sınırları kaydedildi."
+
+msgid "The weather history call limits are already set to these values."
+msgstr "Hava geçmişi çağrı sınırları zaten bu değerlerde."
+
+msgid "Plant preparation"
+msgstr "Santral hazırlığı"
+
+msgid "Background work"
+msgstr "Arka plan işleri"

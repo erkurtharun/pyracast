@@ -11,7 +11,7 @@ from django.core.exceptions import ValidationError
 from django.db import DatabaseError, IntegrityError, connection, transaction
 from django.test import Client
 from django.urls import reverse
-from django.utils import timezone
+from django.utils import timezone, translation
 
 from pyracast.accounts.authorization import Member, Platform
 from pyracast.accounts.models import Tenant
@@ -302,9 +302,7 @@ WRITE_WEATHER_LIMITS = (
 
 def weather_limits() -> tuple[int, int]:
     model = apps.get_model("hosted_weather", "WeatherHistorySettings")
-    return cast(
-        "tuple[int, int]", model.objects.values_list("calls_per_load", "calls_per_month").get()
-    )
+    return model.objects.values_list("calls_per_load", "calls_per_month").get()
 
 
 def save_weather_form(
@@ -336,7 +334,7 @@ def weather_settings(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def december_calls() -> int:
     model = apps.get_model("hosted_weather", "WeatherHistoryAllowance")
-    return cast("int", model.objects.values_list("calls", flat=True).get(month=date(2026, 12, 1)))
+    return model.objects.values_list("calls", flat=True).get(month=date(2026, 12, 1))
 
 
 def test_weather_limits_have_their_own_form_and_stale_guard(weather_settings: None) -> None:
@@ -360,6 +358,7 @@ def test_weather_limits_have_their_own_form_and_stale_guard(weather_settings: No
     assert december_calls() == 9_600
     audit = LogEntry.objects.get()
     assert audit.user == operator
+    assert audit.content_type is not None
     assert audit.content_type.model == "weatherhistorysettings"
 
 
@@ -399,9 +398,10 @@ def test_weather_limit_errors_name_the_field_and_its_bound_in_each_language(
     ):
         response = client.post(url, save_weather_form(seen, (load, month)), headers=headers)
         assert response.status_code == 400
-        errors = response.context["weather_history_form"].errors
-        assert dict(errors) == {field: [maximum.format(bound=bound)]}
         assert maximum.format(bound=bound) in response.content.decode()
+        with translation.override(language):
+            errors = response.context["weather_history_form"].errors
+            assert dict(errors) == {field: [maximum.format(bound=bound)]}
         assert weather_limits() == WEATHER_DEFAULTS
         assert december_calls() == 9_600
         assert not LogEntry.objects.exists()

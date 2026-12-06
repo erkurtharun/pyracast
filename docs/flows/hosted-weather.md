@@ -1,66 +1,63 @@
-# Store hosted weather and load its history
+﻿# Load hosted weather history
 
-Platform operators load Open-Meteo history for an active plant from the application shell.
+Approving an eligible tracking plant lets the dispatcher load missing Open-Meteo history in quiet time.
+The platform console shows an estimate beside Approve and tracks progress under Preparation.
 
-## Entry points
+## Planning
 
-- `pyracast load_weather_history --plant ID --from YYYY-MM-DD --until YYYY-MM-DDTHH:00Z [--dry-run] [--max-calls N]`.
-- `pyracast.hosted_weather.history.load_history` plans, fetches and reports a load.
-  `store_series` validates and writes one fetched series.
-- The [shadow forecast worker](method-issues.md) uses the same store for target runs and recent
-  history refills. It selects rows from its access mode at the rounded plant point.
+The plant must be active, tracking, approved at its current location revision and in a supported
+time zone. Its current capacity list must cover a day on or after its declared production start.
+The planning interval begins at the latest of the local day 365 days ago, the declared start, the
+first day of the latest capacity list and the applicable method facts date.
 
-## Sequence
+Valid effective manual meter hours and current EPİAŞ jobs establish eligible days. A realtime job
+covers its target date. A settlement job contributes every day of its period inside the planning
+interval. Failed or superseded jobs do not qualify. An enabled connection with no covered day
+shows Waiting for production data. The preview and dispatcher use the same paid-mode planner and
+read stored evidence without contacting providers.
 
-```mermaid
-sequenceDiagram
-    actor O as Operator
-    participant C as load_weather_history
-    participant P as History plan
-    participant M as Open-Meteo client
-    participant DB as PostgreSQL
-    O->>C: "Run with plant ID and date range"
-    C->>DB: "Read the active plant and its region"
-    C->>C: "Validate dates and select access mode"
-    C->>P: "Plan keys for the date range and time zone"
-    P-->>C: "Planned items"
-    C->>DB: "Read held versions in the plan's hour range"
-    DB-->>C: "Newest versions for the point and mode"
-    C->>C: "Plan initial versions for missing keys and next versions for eligible partial named runs"
-    alt Dry run
-        C->>C: "Return pending and held counts"
-    else Load
-        C->>C: "Check pending count against the call budget"
-        alt Budget exceeded
-            C->>C: "Record the stop code"
-        else Within budget
-            loop Each pending item until stopped
-                C->>M: "Fetch the series outside a transaction"
-                alt Series returned
-                    M-->>C: "Hourly values"
-                    C->>DB: "Insert the row in one short transaction"
-                else HTTP 400 refusal
-                    M-->>C: "Refusal"
-                    C->>C: "List the refusal and continue"
-                end
-            end
-        end
-    end
-    C-->>O: "Write the JSON report to stdout"
-```
+History includes fixed 24-hour leads through 4 April 2026 and named runs from 2 April 2026 onward.
+It retains the two-day named-run lookback, skips gaps in eligible production coverage and
+deduplicates overlapping keys. When the final covered day is within the two-day named-run lookback of the containing local day, the connected window includes the current ready runs. Older evidence only supplies keys serving its covered days. Named runs become eligible at their expected publication times.
+ICON and GFS publish 5 hours and 5 hours 30 minutes after initialization. AIFS and IFS publish
+6 hours 30 minutes and 8 hours after initialization. History uses all four midnight runs and both
+18:00 UTC ECMWF runs. Fixed 48-hour acquisitions remain available in storage.
 
-1. `--from` is a local date. `--until` is a whole UTC hour from local midnight through the
-   current hour. A runtime key selects paid mode. With `DEBUG` and an empty key, the mode is free.
-2. Fixed 24- and 48-hour leads cover all four models from the UTC day containing local
-   midnight of `--from` through 2026-04-04.
-3. Named runs start two days before `--from`, with a floor of 2026-04-02 UTC. Through `--until`,
-   the plan includes all four models at 00:00 UTC and the two ECMWF models at 18:00 UTC.
-   The dry run and the load plan include missing rows and any named run whose newest version
-   awaits completion across its stored window. Only named runs in the plan that were fetched
-   before the load started and are still unsettled need an hourly coverage check.
-4. The command prints progress to stderr every 100 processed items. The JSON report includes
-   mode, plant ID, pending total and counts by model and kind, held and stored counts, calls,
-   refusals and the stop code or null.
+The dispatcher cancels stale open scopes independently of the creation planner. In quiet time it
+checks one new candidate per cycle in rotating plant order. An unchanged no-work result can be
+reused until the next publication, deferral deadline or local day. The open load keeps its rounded
+point, approval revision, dates and exact planning time. Clock advances do not replace it. Date
+changes that narrow the original scope can remove its pending keys. Later loads take on newly
+eligible keys.
+
+## Delivery
+
+The shared background worker prefers recent history. Each delivery sends at most 20 requests at
+least one second apart, newest first within the recent and older groups. Publication, claim and
+each request honor live-work priority. Each attempt rechecks the lease, plant scope, purchase key
+and held weather before it reserves one call against both the load and UTC-month limit. The reservation
+commits before HTTP. Failed or interrupted attempts keep their reservations.
+
+A named run may receive one partial recovery per load. The newest stored version is checked
+against daylight, excluding the known leading gaps for AIFS and IFS. The scope's planning instant
+stays fixed across retries. If another worker completes the same point and key first, the held
+version avoids another request. The morning worker can use the same complete named runs.
+
+A readable empty response or a reason-bearing 400 before publication age 24 hours defers that key.
+The plant's future loads honor the same deadline. A mature readable empty response stops the load
+and appears in the platform alarm. A settled reason-bearing named-run 400 establishes shared
+absence only when another series was stored in the same delivery. Fixed leads do not establish
+absence. Temporary failures delay the next attempt, and a rate limit can delay all history loads.
+Access refusal stops all history until a platform administrator chooses Retry. The monthly cap,
+per-load cap and access pause are independent of morning forecasts and market-provider work.
+
+## Operator access and retention
+
+The platform administrator can review the quote, preparation status, alarms and limits in the
+console. Platform Settings starts at 2,500 calls per load and 10,000 per UTC month. The positive
+whole-number load limit cannot exceed the month limit, which can be set to at most 1,000,000.
+Retry retains committed spend. Trash fences an open load immediately. Hard purge removes the
+plant's load records and keeps shared acquisitions, absences and monthly usage.
 
 ## Data
 
@@ -70,37 +67,7 @@ hourly arrays, grid-cell and elevation provenance, request metadata without cred
 time and a SHA-256 over the key and weather values. See
 [Open-Meteo inputs](../IRRADIANCE.md#open-meteo-inputs) for units and time labels.
 
-## Authorization
-
-Platform operators with access to the production application shell can run the command. Rows
-belong to the platform and carry no plant or tenant ID. Customer forecasts still use the
-existing collection flow.
-
-## Failure paths
-
-- Missing or malformed production credentials, denied access, invalid arguments and an
-  exceeded call budget exit 2. The release also checks the runtime credential before startup.
-- Open-Meteo HTTP 400 refusals are listed with the model, kind, first hour and safe reason.
-  Processing continues. An unrecognised HTTP 400 stops the load with exit 1.
-- HTTP error status and applicable `Retry-After` survive an unreadable error body. Only a
-  readable refusal body can supply a reason.
-- An initial fetch gets up to three attempts for transient failures, using the shared retry delay
-  and the remaining call budget. A recovery fetch gets one attempt per load. An exhausted
-  transient failure or a schema, size or unsafe response error stops the load with exit 1.
-  An announced run without weather values stops the load with `provider_run_empty` after one
-  request and stores no version for that run.
-- A database failure exits 1 with `storage_failed`. Earlier inserts remain committed.
-- PostgreSQL also enforces array dimensions and lengths, point bounds, request credential
-  exclusion, UTC run cycles and version rules (`hostedrun_version_chk`).
-
-## Load after release
-
-Run the command in the API container with `--from 2025-11-01` and the latest eligible 18:00 UTC
-initialization as `--until`. Confirm the pending count with `--dry-run`, then run the load.
-Repeat the command to confirm the available history and check for pending recovery requests.
-Provider refusals remain eligible for a later attempt.
-
-## Rules and invariants
+## Storage and reuse
 
 - The unique key is point, model, kind, first hour, mode and version. A paid load only uses paid
   rows. A fixed lead has version one.
@@ -117,16 +84,6 @@ Provider refusals remain eligible for a later attempt.
 - The morning forecast uses the newest version complete for each forecast day. Its four
   gate runs can be requested or refetched once per check, up to ten checks that day.
   Earlier runs and history come from storage.
-- Fetches run outside a database transaction. Each row is committed in its own short transaction.
-  A concurrent insert of the same version counts as held. Concurrent loads can spend duplicate requests.
 - PostgreSQL rejects updates and deletes of stored rows.
 - Values the provider did not give are stored as nulls.
 - The load continues when the provider returns a finite value outside a field's physical range.
-- Every wire request counts against `--max-calls`, including retries. The default is 3,000.
-
-## Tests
-
-The hosted-weather tests replay published answers at a neutral point. They exercise paid and
-free access, stored values and provenance, request limits, moves, resumption, secrecy and
-PostgreSQL uniqueness and immutability. The deployment check and runtime secret tests cover
-the release gates.

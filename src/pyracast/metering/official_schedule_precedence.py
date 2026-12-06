@@ -26,11 +26,14 @@ def _manual_mapping(plant: OuterRef, day: date | OuterRef) -> Exists:
 
 
 def preferred_schedule_mappings(
-    candidates: QuerySet[OfficialScheduleMapping], day: date
+    candidates: QuerySet[OfficialScheduleMapping], day: date | OuterRef
 ) -> QuerySet[OfficialScheduleMapping]:
     return candidates.filter(
         _covering(day),
-        Q(source=OfficialScheduleSource.MANUAL) | ~_manual_mapping(OuterRef("plant_id"), day),
+        Q(source=OfficialScheduleSource.MANUAL)
+        | ~_manual_mapping(
+            OuterRef("plant_id"), OuterRef(day) if isinstance(day, OuterRef) else day
+        ),
     )
 
 

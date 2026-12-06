@@ -247,6 +247,17 @@ def due_discoveries(now: datetime) -> QuerySet[ScheduleDiscoveryJob]:
     return ScheduleDiscoveryJob.objects.filter(due(now))
 
 
+def actionable_discovery(now: datetime) -> bool:
+    covered = _current_mappings(now).filter(
+        Q(connection_revision__isnull=True)
+        | Q(connection_revision_id=OuterRef("connection_revision_id")),
+        plant_id=OuterRef("connection_revision__connection__plant_id"),
+    )
+    return (
+        due_discoveries(now).filter(~Exists(covered), connection_revision__in=_revisions()).exists()
+    )
+
+
 @transaction.atomic
 def _reserve(now: datetime) -> list[int]:
     if (

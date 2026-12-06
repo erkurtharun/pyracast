@@ -23,6 +23,8 @@ COUNTERS = (
     "tomorrow_missing",
     "morning_weather_late",
     "weather_unreadable",
+    "weather_history_stopped",
+    "weather_history_load_limit",
     "weather_grid_cell_changed",
     "unvalidated_provider_credentials",
     "regions_without_recent_forecasts",

@@ -10,12 +10,11 @@ from django.db import close_old_connections, connections
 
 from pyracast.collection_window import nightly_window
 from pyracast.epias import TIMEZONE, EpiasDay, EpiasPlant
-from pyracast.metering.jobs import run_epias_job
 from pyracast.metering.models import EpiasCollectionJob, EpiasSnapshot
 from pyracast.metering.scheduler import enqueue_due_epias_jobs
 from pyracast.regions.models import Region
 from tests.support.domain import NOW
-from tests.support.metering import NEXT_NIGHT, connected, day_data
+from tests.support.metering import NEXT_NIGHT, connected, day_data, run_admitted_epias_job
 from tests.support.metering_settlement import SETTLEMENT, link_settlement, month_data
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -90,7 +89,7 @@ def test_repair_stays_inside_the_horizon_and_skips_collected_or_rolling_days(
         complete = day_data(plant, day)
         return replace(complete, readings=complete.readings[:12])
 
-    run_epias_job(partial_job.pk, fetch=partial, now=NEXT_NIGHT - timedelta(hours=10))
+    run_admitted_epias_job(partial_job.pk, fetch=partial, now=NEXT_NIGHT - timedelta(hours=10))
     fail([date(2026, 8, 11), partial_day, date(2026, 11, 5)])
 
     identifiers = enqueue_due_epias_jobs(now=NEXT_NIGHT)
@@ -234,7 +233,7 @@ def test_settlement_months_four_to_twelve_back_without_a_snapshot_are_repaired(
 ) -> None:
     link_settlement(monkeypatch)
     late_days = settlement(date(2026, 4, 1))
-    assert run_epias_job(
+    assert run_admitted_epias_job(
         late_days.pk,
         fetch=lambda *_: month_data(SETTLEMENT, date(2026, 4, 1), date(2026, 4, 30)),
         now=NOW,
@@ -242,7 +241,7 @@ def test_settlement_months_four_to_twelve_back_without_a_snapshot_are_repaired(
     EpiasSnapshot.objects.filter(job=late_days, target_date__lt=date(2026, 4, 15)).delete()
     unpublished = settlement(date(2026, 3, 1))
     empty = month_data(SETTLEMENT, unpublished.target_date, date(2026, 3, 31))
-    assert not run_epias_job(
+    assert not run_admitted_epias_job(
         unpublished.pk,
         fetch=lambda *_: replace(empty, readings=(), raw_payload=json.dumps({"items": []})),
         now=NOW,

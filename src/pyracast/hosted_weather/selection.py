@@ -1,5 +1,6 @@
 from collections.abc import Iterator
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
+from typing import TypedDict
 
 import numpy as np
 
@@ -86,3 +87,18 @@ def pending_items(
         for item in plan
         if (version := held.get((item.model, item.kind, item.window.start), 1)) is not None
     ]
+
+
+class SetAsideEntry(TypedDict, total=False):
+    recovered_at: str
+    deferred_until: str
+    refused: bool
+
+
+def history_item_key(item: HistoryItem) -> str:
+    first_hour = item.window.start.astimezone(UTC)
+    return f"{item.model}/{item.kind}/{first_hour.isoformat()}"
+
+
+def marker_time(value: str | None) -> datetime | None:
+    return None if value is None else datetime.fromisoformat(value)

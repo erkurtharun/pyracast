@@ -44,6 +44,7 @@ from pyracast.method_forecasts.scheduler import (
     missing_tomorrow_reference,
     unreadable_weather,
 )
+from pyracast.method_forecasts.weather_history_progress import stopped_history_reasons
 from pyracast.notifications.models import (
     NotificationDeliveryError,
     NotificationDeliveryStatus,
@@ -70,6 +71,7 @@ from pyracast.platform_admin.forms import ReviewDecisionForm, WorkspaceSettingsF
 from pyracast.platform_admin.health import PRESENTATION, presented, summarize_health
 from pyracast.platform_admin.plant_names import first_plant_name
 from pyracast.platform_admin.records import region_records
+from pyracast.platform_admin.weather_history import HISTORY_ANCHOR, stopped_reason
 from pyracast.regions.models import (
     AuditAction,
     AuditEvent,
@@ -119,6 +121,7 @@ LISTED_BECAUSE = {
     "blocked_provider_credentials": gettext_lazy("The provider rejected the current key."),
     "weather_key_refused": gettext_lazy("The weather data key was refused at the latest update."),
     "provider_cooldowns": gettext_lazy("Provider delay until"),
+    "weather_history_load_limit": gettext_lazy("Load limit reached"),
 }
 
 
@@ -267,7 +270,15 @@ def unreadable_reasons(window: Window) -> dict[int, tuple[str, ...]]:
     return result
 
 
+def stopped_weather_reasons(_: Window) -> dict[int, tuple[str, ...]]:
+    return {
+        region_id: (stopped_reason(reason),)
+        for region_id, reason in stopped_history_reasons().items()
+    }
+
+
 REASONS: Mapping[str, Callable[[Window], dict[int, tuple[str, ...]]]] = {
+    "weather_history_stopped": stopped_weather_reasons,
     "morning_weather_late": late_weather_reasons,
     "weather_unreadable": unreadable_reasons,
     "weather_grid_cell_changed": grid_changes_by_region,
@@ -341,7 +352,13 @@ def summarize_plant(
         timezone=region.timezone,
         connection=connection,
         latest_issue_at=region.workspace_latest_issue_at,
-        review_url=reverse("admin:workspace_plant", args=(region.pk,)),
+        review_url=reverse(
+            "admin:workspace_plant",
+            args=(region.pk,),
+            fragment=HISTORY_ANCHOR
+            if issue in {"weather_history_stopped", "weather_history_load_limit"}
+            else None,
+        ),
         issue_reasons=issue_reasons,
         issue_time=issue_time,
     )

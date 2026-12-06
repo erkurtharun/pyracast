@@ -22,13 +22,12 @@ from pyracast.forecasts.quota import (
 from pyracast.forecasts.scheduler import enqueue_due
 from pyracast.forecasts.timing import ForecastTiming, latest_forecast_slot, next_forecast_slot
 from pyracast.forecasts.validation import validate_binding
-from pyracast.metering.jobs import run_epias_job
 from pyracast.metering.models import EpiasCollectionJob
 from pyracast.provider_retry import retry_delay
 from pyracast.providers import SolcastProvider
 from tests.support.domain import NOW, FakeAdapter, make_system
 from tests.support.jobs import calculate, collect, publish
-from tests.support.metering import connected
+from tests.support.metering import connected, run_admitted_epias_job
 from tests.support.providers import TARGET, binding_for, replace_key
 
 
@@ -223,7 +222,7 @@ def test_epias_permanent_authentication_failure_never_retries(
     def fail(plant: EpiasPlant, day: date) -> EpiasDay:
         raise EpiasError("private", retryable=False)
 
-    assert not run_epias_job(job.pk, fetch=fail, now=NOW)
+    assert not run_admitted_epias_job(job.pk, fetch=fail, now=NOW)
     job.refresh_from_db()
     assert (job.status, job.attempts, job.last_error) == ("failed", 1, "epias_provider_failure")
 

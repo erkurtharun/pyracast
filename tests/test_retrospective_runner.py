@@ -14,7 +14,7 @@ from django.conf import LazySettings
 from django.core.management import CommandError, call_command
 from django.db import IntegrityError, connection, connections, transaction
 from django.utils import timezone
-from dramatiq import Message, Worker
+from dramatiq import Actor, Message, Worker
 from dramatiq.brokers.rabbitmq import RabbitmqBroker
 from dramatiq.brokers.stub import StubBroker
 
@@ -28,6 +28,7 @@ from pyracast.metering.models import (
     ScheduleDiscoveryJob,
 )
 from pyracast.method_forecasts import retrospective_runtime
+from pyracast.method_forecasts.background_candidates import _past_day_candidate
 from pyracast.method_forecasts.models import RetrospectiveUnit
 from pyracast.method_forecasts.retrospective import due_units, start_retrospective
 from pyracast.method_forecasts.retrospective_throttle import live_priority, update_windows
@@ -77,6 +78,19 @@ if TYPE_CHECKING:
 pytestmark = pytest.mark.django_db(transaction=True)
 STEP = timedelta(seconds=30)
 ISTANBUL = ZoneInfo("Europe/Istanbul")
+
+
+def publish_background(actor: Actor[[int], None]) -> int:
+    actors = (
+        {kind.actor: actor.broker.get_actor(kind.actor) for kind in KINDS}
+        if isinstance(actor, Actor)
+        else register_actors(StubBroker())
+    )
+    actors[RETROSPECTIVE_UNIT.actor] = actor
+    outcome = dict(dispatcher.phases(actors, NOW))["background"]()
+    assert not outcome.error
+    assert outcome.published is not None
+    return outcome.published
 
 
 @pytest.fixture
@@ -142,7 +156,6 @@ def test_dispatch_reserves_the_latest_slot_and_resends_it_when_the_reservation_e
     monkeypatch: pytest.MonkeyPatch, site: tuple[System, Plant, PlantMethodFacts]
 ) -> None:
     from pyracast.background.deadlines import DISPATCH_RESERVATION
-    from pyracast.method_forecasts.retrospective_runtime import dispatch_retrospective
 
     system, _, facts = site
     request = request_days(system, facts, first=DAY - timedelta(days=1), times=TIMES)
@@ -154,17 +167,17 @@ def test_dispatch_reserves_the_latest_slot_and_resends_it_when_the_reservation_e
         assert reservation == timezone.now()
 
     actor.send.side_effect = committed_reservation
-    assert dispatch_retrospective(actor) == 1
+    assert publish_background(actor) == 1
     actor.send.assert_called_once_with(unit.pk)
     unit.refresh_from_db()
     assert unit.dispatched_at == NOW
 
     monkeypatch.setattr(timezone, "now", lambda: NOW + STEP)
-    assert dispatch_retrospective(actor) == 0
+    assert publish_background(actor) == 0
     actor.send.assert_called_once_with(unit.pk)
 
     monkeypatch.setattr(timezone, "now", lambda: NOW + DISPATCH_RESERVATION)
-    assert dispatch_retrospective(actor) == 1
+    assert publish_background(actor) == 1
     assert [call.args for call in actor.send.call_args_list] == [(unit.pk,), (unit.pk,)]
 
 
@@ -182,8 +195,6 @@ def test_dispatch_reserves_the_latest_slot_and_resends_it_when_the_reservation_e
 def test_the_phase_yields_to_due_or_running_live_forecasts(
     site: tuple[System, Plant, PlantMethodFacts], status: str, block: bool
 ) -> None:
-    from pyracast.method_forecasts.retrospective_runtime import dispatch_retrospective
-
     system, plant, facts = site
     unit = request_days(system, facts).units.get()
     job_plant = sibling_plant(system) if status == "trashed" else plant
@@ -201,7 +212,7 @@ def test_the_phase_yields_to_due_or_running_live_forecasts(
         trash_region(Member(system.member), system.tenant.pk, job_plant.region_id)
     actor = MagicMock()
 
-    assert dispatch_retrospective(actor) == int(not block)
+    assert publish_background(actor) == int(not block)
     assert [call.args for call in actor.send.call_args_list] == ([] if block else [(unit.pk,)])
 
 
@@ -223,7 +234,7 @@ def test_a_due_method_slot_keeps_priority_while_its_collection_is_waiting(
     )
     actor = MagicMock()
 
-    assert retrospective_runtime.dispatch_retrospective(actor) == 0
+    assert publish_background(actor) == 0
     actor.send.assert_not_called()
 
 
@@ -231,8 +242,6 @@ def test_a_due_method_slot_keeps_priority_while_its_collection_is_waiting(
 def test_only_live_forecast_collection_blocks_past_day_work(
     site: tuple[System, Plant, PlantMethodFacts], endpoint: str, block: bool
 ) -> None:
-    from pyracast.method_forecasts.retrospective_runtime import dispatch_retrospective
-
     system, _, facts = site
     unit = request_days(system, facts).units.get()
     CollectionJob.objects.create(
@@ -244,7 +253,7 @@ def test_only_live_forecast_collection_blocks_past_day_work(
     )
     actor = MagicMock()
 
-    assert dispatch_retrospective(actor) == int(not block)
+    assert publish_background(actor) == int(not block)
     assert [call.args for call in actor.send.call_args_list] == ([] if block else [(unit.pk,)])
 
 
@@ -255,8 +264,6 @@ def test_only_live_forecast_collection_blocks_past_day_work(
 def test_the_phase_yields_to_metering_that_can_be_published_now(
     site: tuple[System, Plant, PlantMethodFacts], state: str, blocks: bool
 ) -> None:
-    from pyracast.method_forecasts.retrospective_runtime import dispatch_retrospective
-
     system, plant, facts = site
     unit = request_days(system, facts).units.get()
     meter = connect(plant, system.admin)
@@ -270,7 +277,7 @@ def test_the_phase_yields_to_metering_that_can_be_published_now(
     )
     actor = MagicMock()
 
-    assert dispatch_retrospective(actor) == int(not blocks)
+    assert publish_background(actor) == int(not blocks)
     assert [call.args for call in actor.send.call_args_list] == ([] if blocks else [(unit.pk,)])
     job.refresh_from_db()
     assert job.status == "pending"
@@ -325,7 +332,7 @@ def test_dispatch_respects_the_live_retry_lookahead(
     make_live_retry(system, plant, kind, NOW + delay)
     actor = MagicMock()
 
-    assert retrospective_runtime.dispatch_retrospective(actor) == int(not blocks)
+    assert publish_background(actor) == int(not blocks)
     assert [call.args for call in actor.send.call_args_list] == ([] if blocks else [(unit.pk,)])
     unit.refresh_from_db()
     assert unit.dispatched_at == (None if blocks else NOW)
@@ -338,7 +345,7 @@ def test_claim_respects_the_live_retry_lookahead(
 ) -> None:
     system, plant, facts = site
     unit = request_days(system, facts).units.get()
-    assert retrospective_runtime.dispatch_retrospective(MagicMock()) == 1
+    assert publish_background(MagicMock()) == 1
     make_live_retry(system, plant, kind, NOW + delay)
 
     lease = retrospective_runtime._claim(unit_scope(system, unit, plant))
@@ -364,8 +371,6 @@ def test_claim_respects_the_live_retry_lookahead(
 def test_the_phase_yields_to_calibration_that_can_use_the_worker(
     site: tuple[System, Plant, PlantMethodFacts], status: str, block: bool
 ) -> None:
-    from pyracast.method_forecasts.retrospective_runtime import dispatch_retrospective
-
     system, plant, facts = site
     unit = request_days(system, facts).units.get()
     configuration = plant.current_configuration
@@ -385,7 +390,7 @@ def test_the_phase_yields_to_calibration_that_can_use_the_worker(
     )
     actor = MagicMock()
 
-    assert dispatch_retrospective(actor) == int(not block)
+    assert publish_background(actor) == int(not block)
     assert [call.args for call in actor.send.call_args_list] == ([] if block else [(unit.pk,)])
 
 
@@ -393,8 +398,6 @@ def test_the_phase_yields_to_calibration_that_can_use_the_worker(
 def test_only_a_held_past_day_lease_prevents_another_unit_from_being_sent(
     site: tuple[System, Plant, PlantMethodFacts], held: bool
 ) -> None:
-    from pyracast.method_forecasts.retrospective_runtime import dispatch_retrospective
-
     system, _, facts = site
     request = request_days(system, facts, first=DAY - timedelta(days=1))
     earlier, later = request.units.order_by("slot_at")
@@ -403,7 +406,7 @@ def test_only_a_held_past_day_lease_prevents_another_unit_from_being_sent(
     )
     actor = MagicMock()
 
-    assert dispatch_retrospective(actor) == int(not held)
+    assert publish_background(actor) == int(not held)
     assert [call.args for call in actor.send.call_args_list] == ([] if held else [(later.pk,)])
 
 
@@ -423,14 +426,12 @@ def test_the_phase_skips_the_inclusive_morning_window(
     clock: str,
     publishes: bool,
 ) -> None:
-    from pyracast.method_forecasts.retrospective_runtime import dispatch_retrospective
-
     system, _, facts = site
     unit = request_days(system, facts).units.get()
     monkeypatch.setattr(timezone, "now", lambda: local_clock(f"2026-12-02T{clock}"))
     actor = MagicMock()
 
-    assert dispatch_retrospective(actor) == int(publishes)
+    assert publish_background(actor) == int(publishes)
     assert [call.args for call in actor.send.call_args_list] == ([(unit.pk,)] if publishes else [])
 
 
@@ -457,7 +458,7 @@ def test_dispatch_uses_the_clock_after_selecting_the_head(
     )
     actor = MagicMock()
 
-    assert retrospective_runtime.dispatch_retrospective(actor) == int(publishes)
+    assert publish_background(actor) == int(publishes)
     assert [call.args for call in actor.send.call_args_list] == ([(unit.pk,)] if publishes else [])
     unit.refresh_from_db()
     assert unit.dispatched_at == (decided_at if publishes else None)
@@ -516,13 +517,11 @@ def test_the_oldest_request_with_eligible_work_goes_first(
     monkeypatch.setattr(timezone, "now", lambda: NOW + 2 * STEP)
     actor = MagicMock()
 
-    from pyracast.method_forecasts.retrospective_runtime import dispatch_retrospective
-
     if first_state == "all_future":
-        assert dispatch_retrospective(actor) == 0
+        assert publish_background(actor) == 0
         actor.send.assert_not_called()
     else:
-        assert dispatch_retrospective(actor) == 1
+        assert publish_background(actor) == 1
         actor.send.assert_called_once_with(
             newer.pk if first_state in {"trashed", "unapproved", "future"} else older.pk
         )
@@ -566,8 +565,9 @@ def test_the_console_and_dispatcher_agree_on_the_first_due_unit(
         trash_region(Member(system.member), system.tenant.pk, system.region.pk)
     if state in {"leased", "retry_later", "unapproved", "closed", "trashed"}:
         expected = newer.pk
-    with transaction.atomic():
-        assert retrospective_runtime.next_past_day_unit(sample) == expected
+    candidate = _past_day_candidate(sample)
+    assert candidate is not None
+    assert candidate.job_id == expected
     with read_snapshot():
         head = due_units(sample).first()
     assert head is not None
@@ -591,8 +591,6 @@ def test_protected_windows_clip_at_inclusive_bounds() -> None:
 def test_overlapping_dispatchers_publish_and_reserve_only_one_unit(
     site: tuple[System, Plant, PlantMethodFacts],
 ) -> None:
-    from pyracast.method_forecasts.retrospective_runtime import dispatch_retrospective
-
     system, _, facts = site
     request = request_days(system, facts, first=DAY - timedelta(days=1))
     broker = StubBroker()
@@ -603,7 +601,7 @@ def test_overlapping_dispatchers_publish_and_reserve_only_one_unit(
         try:
             connection.ensure_connection()
             together.wait()
-            return dispatch_retrospective(actor)
+            return publish_background(actor)
         finally:
             connections.close_all()
 
@@ -631,12 +629,12 @@ def test_stale_delivery_yields_to_a_reserved_unit_from_an_older_request(
     RetrospectiveUnit.objects.filter(pk=older.pk).update(status="retry", available_at=redispatch_at)
     actor = MagicMock()
     monkeypatch.setattr(timezone, "now", lambda: NOW + STEP)
-    assert retrospective_runtime.dispatch_retrospective(actor) == 1
+    assert publish_background(actor) == 1
     actor.send.assert_called_once_with(newer.pk)
 
     redispatch_at += STEP
     monkeypatch.setattr(timezone, "now", lambda: redispatch_at)
-    assert retrospective_runtime.dispatch_retrospective(actor) == 1
+    assert publish_background(actor) == 1
     assert [call.args for call in actor.send.call_args_list] == [(newer.pk,), (older.pk,)]
 
     assert retrospective_runtime._claim(unit_scope(system, newer, newer_facts.plant)) is None
@@ -722,7 +720,7 @@ def test_dispatch_returns_without_reserving_while_a_claim_holds_the_publish_lock
     request = request_days(system, facts, first=DAY - timedelta(days=1))
     earlier, head = request.units.order_by("slot_at")
     first_actor = MagicMock()
-    assert retrospective_runtime.dispatch_retrospective(first_actor) == 1
+    assert publish_background(first_actor) == 1
     first_actor.send.assert_called_once_with(head.pk)
     monkeypatch.setattr(timezone, "now", lambda: NOW + DISPATCH_RESERVATION + STEP)
     scope = retrospective_runtime.UnitScope(
@@ -736,7 +734,7 @@ def test_dispatch_returns_without_reserving_while_a_claim_holds_the_publish_lock
         return live_priority(now)
 
     def dispatch() -> int:
-        published = retrospective_runtime.dispatch_retrospective(actor)
+        published = publish_background(actor)
         dispatch_finished.set()
         return published
 
@@ -792,7 +790,7 @@ def test_a_claim_crossing_into_the_morning_window_releases_its_reservation(
 ) -> None:
     system, plant, facts = site
     request = request_days(system, facts)
-    assert retrospective_runtime.dispatch_retrospective(MagicMock()) == 1
+    assert publish_background(MagicMock()) == 1
     unit = request.units.get()
     assert unit.dispatched_at == NOW
     before = local_clock("2026-12-02T08:29:59")
@@ -810,12 +808,10 @@ def test_a_claim_crossing_into_the_morning_window_releases_its_reservation(
 def test_claim_releases_the_reservation_whether_it_yields_or_takes_a_lease(
     site: tuple[System, Plant, PlantMethodFacts], live_arrives: bool
 ) -> None:
-    from pyracast.method_forecasts.retrospective_runtime import dispatch_retrospective
-
     system, plant, facts = site
     request = request_days(system, facts)
     unit = request.units.get()
-    assert dispatch_retrospective(MagicMock()) == 1
+    assert publish_background(MagicMock()) == 1
     if live_arrives:
         pending_slot(plant, NOW)
     scope = retrospective_runtime.UnitScope(
@@ -850,7 +846,7 @@ def test_claim_clears_the_reservation_when_it_finishes_without_a_lease(
         )
     else:
         held_issue(facts, slot=unit.slot_at, day=unit.target_date)
-    assert retrospective_runtime.dispatch_retrospective(MagicMock()) == 1
+    assert publish_background(MagicMock()) == 1
     assert request.units.get().dispatched_at == NOW
     scope = retrospective_runtime.UnitScope(
         unit.pk, request.pk, plant.pk, system.region.pk, system.tenant.pk
@@ -871,11 +867,9 @@ def test_claim_clears_the_reservation_when_it_finishes_without_a_lease(
 def test_postgresql_refuses_a_reservation_on_a_completed_unit(
     site: tuple[System, Plant, PlantMethodFacts],
 ) -> None:
-    from pyracast.method_forecasts.retrospective_runtime import dispatch_retrospective
-
     system, _, facts = site
     unit = request_days(system, facts).units.get()
-    assert dispatch_retrospective(MagicMock()) == 1
+    assert publish_background(MagicMock()) == 1
 
     with pytest.raises(IntegrityError) as error, connection.cursor() as cursor:
         cursor.execute(
@@ -889,24 +883,20 @@ def test_postgresql_refuses_a_reservation_on_a_completed_unit(
 def test_a_past_day_phase_failure_leaves_the_live_phase_healthy(
     monkeypatch: pytest.MonkeyPatch, site: tuple[System, Plant, PlantMethodFacts]
 ) -> None:
-    from pyracast.method_forecasts.retrospective_runtime import dispatch_retrospective
-
     _, plant, _ = site
     job = pending_slot(plant, NOW)
     broker = StubBroker()
     monkeypatch.setattr(dispatcher, "make_broker", lambda: broker)
-    monkeypatch.setattr(
-        dispatcher, dispatch_retrospective.__name__, MagicMock(side_effect=RuntimeError)
-    )
+    monkeypatch.setattr(dispatcher, "dispatch_background", MagicMock(side_effect=RuntimeError))
 
-    with pytest.raises(CommandError, match=r"Failed dispatch phase\(s\): retrospective$"):
+    with pytest.raises(CommandError, match=r"Failed dispatch phase\(s\): background$"):
         call_command("dispatch")
 
     assert queued(broker, "method") == [job.pk]
     assert list(
         DispatcherStatus.objects.exclude(last_error="").values_list("phase", "last_error")
-    ) == [("retrospective", "RuntimeError")]
-    assert delivery_health(NOW).unhealthy_phases == ["retrospective"]
+    ) == [("background", "RuntimeError")]
+    assert delivery_health(NOW).unhealthy_phases == ["background"]
 
 
 def test_cycle_publishes_newly_due_epias_jobs_before_considering_retrospective_work(
@@ -950,27 +940,30 @@ def test_cycle_publishes_newly_due_epias_jobs_before_considering_retrospective_w
 
     assert heartbeat.is_file()
     sent = [Message.decode(payload) for payload in broker.queues[METERING.queue].queue]
-    production_ids = list(
-        EpiasCollectionJob.objects.filter(connection=meter).values_list("pk", flat=True)
-    )
-    assert production_ids
+    production = EpiasCollectionJob.objects.filter(connection=meter)
+    foreground_ids = list(production.filter(background=False).values_list("pk", flat=True))
+    assert foreground_ids
+    assert production.filter(background=True).exists()
     discovery = ScheduleDiscoveryJob.objects.get(connection_revision__connection=meter)
     assert sorted((message.actor_name, int(message.args[0])) for message in sent[:-1]) == [
-        (METERING.actor, job_id) for job_id in sorted(production_ids)
+        (METERING.actor, job_id) for job_id in sorted(foreground_ids)
     ]
     assert (sent[-1].actor_name, int(sent[-1].args[0])) == (
         OFFICIAL_SCHEDULE_DISCOVERY.actor,
         discovery.pk,
     )
     assert queued(broker, "default") == []
-    assert DispatcherStatus.objects.get(phase="retrospective").published == 0
+    assert DispatcherStatus.objects.get(phase="background").published == 0
     assert queued(broker, "retrospective") == []
     unit.refresh_from_db()
     assert unit.dispatched_at is None
 
-    EpiasCollectionJob.objects.filter(pk__in=production_ids).update(status=EpiasJobStatus.SUCCEEDED)
+    production.update(status=EpiasJobStatus.SUCCEEDED)
+    ScheduleDiscoveryJob.objects.filter(pk=discovery.pk).update(
+        status=EpiasJobStatus.SUCCEEDED, dispatched_at=None
+    )
     actor = broker.get_actor(RETROSPECTIVE_UNIT.actor)
-    assert retrospective_runtime.dispatch_retrospective(actor) == 1
+    assert publish_background(actor) == 1
     assert queued(broker, "retrospective") == [unit.pk]
 
 
@@ -991,8 +984,6 @@ def test_live_forecasts_still_publish_while_a_past_day_unit_is_running(
 def test_past_day_dispatch_does_not_ask_the_broker_for_queue_counts(
     monkeypatch: pytest.MonkeyPatch, site: tuple[System, Plant, PlantMethodFacts]
 ) -> None:
-    from pyracast.method_forecasts.retrospective_runtime import dispatch_retrospective
-
     system, _, facts = site
     unit = request_days(system, facts).units.get()
     rabbitmq = install_fake_rabbitmq(monkeypatch)
@@ -1002,7 +993,7 @@ def test_past_day_dispatch_does_not_ask_the_broker_for_queue_counts(
     monkeypatch.setattr(broker, "get_queue_message_counts", counts)
 
     try:
-        assert dispatch_retrospective(actor) == 1
+        assert publish_background(actor) == 1
         messages = rabbitmq.queues[actor.queue_name]
         assert [Message.decode(payload).args for payload in messages] == [(unit.pk,)]
         counts.assert_not_called()
@@ -1015,8 +1006,6 @@ def test_the_shared_worker_computes_the_reserved_unit_before_the_next_is_sent(
     settings: LazySettings,
     site: tuple[System, Plant, PlantMethodFacts],
 ) -> None:
-    from pyracast.method_forecasts.retrospective_runtime import dispatch_retrospective
-
     system, _, facts = site
     request = request_days(system, facts, first=DAY - timedelta(days=1))
     recorded_access(monkeypatch, settings)
@@ -1027,7 +1016,7 @@ def test_the_shared_worker_computes_the_reserved_unit_before_the_next_is_sent(
     earlier, later = request.units.order_by("slot_at")
     broker = StubBroker()
     actor = register_actors(broker)["compute_retrospective_unit"]
-    assert dispatch_retrospective(actor) == 1
+    assert publish_background(actor) == 1
     assert queued(broker, actor.queue_name) == [later.pk]
 
     worker = Worker(broker, queues=set(WORKER_QUEUES), worker_threads=1)
@@ -1045,16 +1034,14 @@ def test_the_shared_worker_computes_the_reserved_unit_before_the_next_is_sent(
         None,
         1,
     )
-    assert dispatch_retrospective(actor) == 1
+    assert publish_background(actor) == 1
     assert queued(broker, actor.queue_name) == [earlier.pk]
 
 
 def test_the_phase_without_open_requests_uses_at_most_two_queries(
     django_assert_max_num_queries: DjangoAssertNumQueries,
 ) -> None:
-    from pyracast.method_forecasts.retrospective_runtime import dispatch_retrospective
-
     actor = MagicMock()
     with django_assert_max_num_queries(2, info="Publishing without open requests"):
-        assert dispatch_retrospective(actor) == 0
+        assert publish_background(actor) == 0
     actor.send.assert_not_called()

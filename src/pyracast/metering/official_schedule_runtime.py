@@ -5,7 +5,7 @@ from functools import partial
 from uuid import UUID
 
 from django.db import transaction
-from django.db.models import Case, F, Q, QuerySet, When
+from django.db.models import Case, Exists, F, OuterRef, Q, QuerySet, When
 from django.utils import timezone
 from dramatiq import Actor
 
@@ -318,6 +318,23 @@ def due_official_collections(now: datetime) -> QuerySet[OfficialScheduleJob]:
     if ScheduleDiscoveryJob.objects.filter(due(now)).exists():
         candidates = candidates.filter(retry_until__gt=now)
     return candidates
+
+
+def actionable_official_collection(now: datetime) -> bool:
+    mappings = preferred_schedule_mappings(eligible_collection_mappings(), OuterRef("target_date"))
+    archived = OfficialScheduleSnapshot.objects.filter(
+        mapping_id=OuterRef("mapping_id"), target_date=OuterRef("target_date")
+    )
+    due_jobs = (
+        due_official_collections(now)
+        .filter(Exists(mappings.filter(pk=OuterRef("mapping_id"))))
+        .exclude(jobs_blocked_by_mapping_change(Q(retry_until__isnull=False)))
+    )
+    return due_jobs.exclude(
+        Q(recheck_requested_at__isnull=True) & Exists(archived)
+        | Q(recheck_requested_at__isnull=False)
+        & Exists(archived.filter(retrieved_at__gte=OuterRef("recheck_requested_at")))
+    ).exists()
 
 
 @transaction.atomic

@@ -1,6 +1,6 @@
 # Dispatcher scheduling and publishing cycle
 
-A long-running `pyracast dispatch --loop` runs method, notifications, collection, calibration, retention, metering, retrospective and outage detection in that order. The publishing phases read PostgreSQL for due work and send job ids to RabbitMQ. The retrospective phase reserves at most one existing unit per cycle when the shared worker can take it. Each phase records its attempt, success, failure code, duration and published count in `DispatcherStatus` and logs `dispatch_phase_finished`. The health check and operations screens read the phase status.
+A long-running `pyracast dispatch --loop` runs method, notifications, collection, calibration, retention, metering, plant preparation, background work and outage detection in that order. The publishing phases read PostgreSQL for due work and send job ids to RabbitMQ. Preparation reconciles weather scopes. Background work reserves at most one weather load, initial production job or past-day calculation per cycle. Each phase records its attempt, success, failure code, duration and published count in `DispatcherStatus` and logs `dispatch_phase_finished`. The health check and operations screens read the phase status.
 
 ## Entry points
 
@@ -8,7 +8,7 @@ A long-running `pyracast dispatch --loop` runs method, notifications, collection
 - Cycle: `pyracast.orchestration.dispatcher.run` captures a cutoff and builds `dispatcher.phases` from the job kinds of `orchestration.kinds` on every cycle.
 - Production actor: `deploy/compose.yaml` service `dispatcher` runs `pyracast dispatch --loop --poll-seconds 30 --heartbeat-file /tmp/dispatcher-heartbeat` (`restart: on-failure:5`, `stop_grace_period: 660s`, waits for healthy `postgres` and `rabbitmq`). Its healthcheck turns unhealthy when the heartbeat file is older than 300 s (60 s interval, 3 retries). `deploy/install-release.sh` stops it first, before the workers, api and web; `deploy/smoke.sh` runs one-shot `pyracast dispatch` in the api container while the dispatcher service is also running.
 - Development actor: `scripts/dev.py` role `dispatcher` runs `django dispatch --loop` and appends `--stop-file .dev/dispatcher.stop`.
-- Phase operations are `dispatch_method_issues`, `dispatch_notifications`, `dispatcher._collection` (collection and provider revalidation), `dispatch_calibrations`, `dispatcher._retention` (purge, purge warnings and the retention sweeps), `dispatch_epias`, `dispatch_retrospective` and `dispatcher._outages` (detection and paired evaluation).
+- Phase operations are `dispatch_method_issues`, `dispatch_notifications`, `dispatcher._collection` (collection and provider revalidation), `dispatch_calibrations`, `dispatcher._retention` (purge, purge warnings and the retention sweeps), the independent production and first-KGÜP publishers, `reconcile`, `dispatch_background` and `dispatcher._outages` (detection and paired evaluation).
 - Status write: `orchestration.dispatcher.record_dispatch_phase`. Readers (other flows): `orchestration.delivery_health` via `check_delivery_health` (run by `deploy/watchdog.py`) and via the admin Overview and Operations screens (`pyracast.platform_admin.read_models`), read-only `DispatcherStatusAdmin`.
 - Screen: none. No HTTP endpoint triggers or controls the dispatcher.
 
@@ -30,7 +30,8 @@ flowchart TD
     C --> K["calibration: due checks and requested preparations, publish pending run ids"]
     K --> R["retention: purge_expired, warn_before_purge, then each sweep of retention.RETENTION"]
     R --> M["metering: settlement lookup, enqueue_due_epias_jobs, expire, publish pending ids"]
-    M --> T["retrospective: reserve and publish one due past-day unit when quiet"]
+    M --> P["reconcile: cancel invalid loads and consider one new weather scope"]
+    P --> T["background: reserve and publish one eligible unit when quiet"]
     T --> O["outage detection and paired evaluation"]
     O --> Done{"--loop?"}
     Done -->|"no, failures"| Fail["CommandError: Failed dispatch phase(s)"]
@@ -56,7 +57,7 @@ flowchart TD
     S -.->|issue_method_forecast| Q
     K -.->|calibrate_plant| Q
     M -.->|collect_epias| Q
-    T -.->|compute_retrospective_unit| Q
+    T -.->|"load_weather_history, collect_epias, compute_retrospective_unit"| Q
     O -.->|"detect_outages, evaluate_outage_shadow"| Q
     M -.->|"settlement plant list, at most one request per run, while an id is unknown"| E["EPIAS API"]
 ```
@@ -100,9 +101,9 @@ flowchart TD
 | Any phase raises | Log `dispatch_phase_failed phase=<name> error_type=<class> origin=<module>:<line>:<function>`; `last_error=<class>`, `succeeded_at` kept; later phases still run |
 | Items of a phase fail (a region, reminder schedule, calibration plant, connection, purged region, reclaimed sign-up) | The failure is logged as `<event> item=<kind>:<id> error_type origin` and the item backed off (process-local 15 minutes for schedules, connections and regions, a stored later check for calibration plants, none for collection regions); other items and pending-id publication continue; the phase records `items_failed:<n>` with its published count, collection `collection_regions_failed:<n>` |
 | A shadow forecast plant fails to schedule | The dispatcher defers that plant for 15 minutes, publishes ready jobs and records `method_plants_failed:<n>`. |
-| Past-day phase raises | Its own `retrospective` status records the exception class. The `method` status keeps its result. |
+| Background publication raises | Its own `background` status records the exception class. The `method` status keeps its result. |
 | Outage scan or evaluation publishing fails | The phase still attempts the other publication step and records the first error and the completed step's published count. |
-| Past-day publication lock busy, unit in flight, live work open or the 05:30–06:10 UTC quiet window in effect | The retrospective phase succeeds with `published=0`. |
+| Background admission lock busy, a job in flight, live work open or the 05:30–06:10 UTC quiet window in effect | The background phase succeeds with `published=0`. |
 | A retention step or the reminder step raises something other than item failures | The phase ends there (later retention steps, or the mail step, do not run); the failure code is the exception class. Item failures of a retention step never skip the later steps; their counts add up to `items_failed:<n>` |
 | Pending-id read or send fails | Collection logs `collection_publish_failed` and keeps its scheduling error as the recorded error, else the exception class; a failed revalidation publication logs `revalidation_publish_failed` and records the collection error or its own class name, keeping the collection's published count. After a scheduling failure the other phases log `<phase>_publish_failed` and record the scheduling error with a null published count |
 | EPIAS settlement list fails or credentials are missing | Logged as `epias_settlement_lookup_failed code=<code>`; the next lookup is an hour later; the phase succeeds |

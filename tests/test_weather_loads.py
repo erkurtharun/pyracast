@@ -18,18 +18,25 @@ from django.utils.html import strip_tags
 from pyracast.accounts.authorization import Member, Platform
 from pyracast.accounts.models import Membership
 from pyracast.hosted_weather.models import HostedRun
-from pyracast.hosted_weather.plan import HistoryItem
+from pyracast.hosted_weather.plan import HistoryItem, Kind
 from pyracast.metering.models import EpiasCollectionJob, EpiasJobStatus, EpiasSourceKind
 from pyracast.openmeteo.series import HourWindow, Model
 from pyracast.orchestration.delivery_health import delivery_health
 from pyracast.orchestration.kinds import METHOD_ISSUE
 from pyracast.plants.capacity import Row
-from pyracast.plants.models import Plant, PlantConfiguration, PlantMethodFacts
+from pyracast.plants.models import (
+    CalibrationRun,
+    CalibrationStatus,
+    Plant,
+    PlantConfiguration,
+    PlantMethodFacts,
+)
 from pyracast.plants.production_changes import (
     ObservationInput,
     change_production,
     import_observations,
 )
+from pyracast.plants.training import run_calibration
 from pyracast.regions.models import Region, RegionStatus
 from pyracast.trash import RETENTION, purge_expired, restore_region, trash_region
 from tests.support.admin_setup import form_fields
@@ -102,6 +109,11 @@ def _record_day(plant: Plant, day: date, *, quality: str = "valid") -> list[int]
         ],
     )
     assert result["count"] == 24
+    calibration_ids = CalibrationRun.objects.filter(
+        plant=plant, status=CalibrationStatus.PENDING
+    ).values_list("pk", flat=True)
+    for run_id in calibration_ids:
+        assert run_calibration(run_id)
     return result["ids"]
 
 
@@ -549,6 +561,42 @@ def test_weather_reservation_observes_a_concurrently_lowered_limit(
     assert (load.status, load.calls, _allowance(AS_OF), len(weather.requests)) == ("limit", 1, 1, 1)
 
 
+@pytest.mark.parametrize(
+    ("kind", "first_hour", "duration"),
+    [
+        pytest.param("fixed_48h", midnight(date(2026, 4, 3)), DAY, id="retired-fixed-lead"),
+        pytest.param("single_run", GATE_DAY - 6 * HOUR, 3 * DAY, id="unsupported-icon-cycle"),
+        pytest.param("single_run", GATE_DAY, DAY, id="short-named-window"),
+    ],
+)
+def test_weather_reservation_skips_keys_outside_the_purchase_inventory(
+    weather: WeatherScenario, kind: Kind, first_hour: datetime, duration: timedelta
+) -> None:
+    from pyracast.method_forecasts.weather_history_reservations import (
+        ReservationDecision,
+        reserve_weather_call,
+    )
+
+    load = _new_load(weather, _annual_plant(weather))
+    token = uuid4()
+    weather.loads(load.plant).filter(pk=load.pk).update(
+        status="loading", lease_token=token, lease_expires_at=AS_OF + 300 * SECOND
+    )
+    item = HistoryItem(
+        Model.ICON_GLOBAL,
+        kind,
+        first_hour if kind == "single_run" else None,
+        HourWindow(first_hour, first_hour + duration),
+    )
+
+    assert reserve_weather_call(load.pk, token, item, now=lambda: AS_OF) is ReservationDecision.SKIP
+    load.refresh_from_db()
+    assert load.calls == 0
+    assert _allowance(AS_OF) == 0
+    assert not history_rows("WeatherHistoryAllowance").exists()
+    assert weather.requests == []
+
+
 def _race_weather_publications(weather: WeatherScenario) -> None:
     rendezvous = Barrier(2, timeout=10)
 
@@ -643,7 +691,7 @@ def _retry(weather: WeatherScenario, plant: Plant) -> None:
     )
 
 
-@pytest.mark.parametrize("failure", ["stop", "reset"])
+@pytest.mark.parametrize("failure", ["stop", "reset", "reset-at-cap"])
 def test_weather_transient_faults_retry_exactly_once_per_delivery(
     weather: WeatherScenario, failure: str
 ) -> None:
@@ -666,17 +714,25 @@ def test_weather_transient_faults_retry_exactly_once_per_delivery(
         assert (load.status, load.stop_reason, load.calls) == ("stopped", "provider_unavailable", 6)
         assert delivery_health(weather.clock.now).alarms["weather_history_stopped"] == 1
     else:
+        limited = failure == "reset-at-cap"
+        if limited:
+            weather.limits(6, 10000)
         weather.answer = weather_answer
         weather.slice(load.pk)
         load.refresh_from_db()
-        assert (load.status, load.failures, load.calls) == ("queued", 0, 25)
+        assert (load.status, load.failures, load.calls) == (
+            ("limit", 0, 6) if limited else ("queued", 0, 25)
+        )
+        successful_calls = load.calls
+        if limited:
+            weather.limits(2500, 10000)
         weather.answer = lambda _: httpx.Response(503)
         next_start = weather.clock.now
         weather.slice(load.pk)
         load.refresh_from_db()
         assert (load.failures, load.calls, load.next_attempt_at) == (
             1,
-            26,
+            successful_calls + 1,
             next_start + 60 * SECOND,
         )
     assert _allowance(AS_OF) == len(weather.requests) == load.calls
@@ -1019,22 +1075,36 @@ def test_a_settled_weather_400_needs_stored_data_to_establish_shared_absence(
     assert _quote(elsewhere, weather.clock.now).planned > 0
 
 
+@pytest.mark.parametrize("cap_at", [None, 1, 6])
 def test_weather_settled_only_400s_fail_once_per_slice_and_never_establish_absence(
     weather: WeatherScenario,
+    cap_at: int | None,
 ) -> None:
     keys = {WeatherKey(model, midnight(JUNE)) for model in (Model.ICON_GLOBAL, Model.GFS_GLOBAL)}
     load = _new_load(weather, _missing_keys(weather, keys))
     weather.answer = lambda _: httpx.Response(400, json=REFUSED_RUN)
+    if cap_at is not None:
+        weather.limits(cap_at * 2 - 1, 10000)
     for count in range(1, 7):
         weather.slice(load.pk)
         load.refresh_from_db()
-        assert (load.failures, load.calls, len(weather.requests)) == (count, count * 2, count * 2)
+        calls = count * 2 - int(cap_at is not None and cap_at <= count)
+        assert (load.failures, load.calls, len(weather.requests)) == (count, calls, calls)
         assert not load.set_aside
         assert not history_rows("HostedRunAbsence").exists()
+        if cap_at == count == 1:
+            assert load.status == "limit"
+            assert load.next_attempt_at == weather.clock.now + 60 * SECOND
+            weather.limits(2500, 10000)
+            assert weather.publish() == []
         if count < 6:
             assert load.next_attempt_at > weather.clock.now
             weather.clock.now = load.next_attempt_at
-    assert (load.status, load.stop_reason, _allowance(AS_OF)) == ("stopped", "request_refused", 12)
+    assert (load.status, load.stop_reason, _allowance(AS_OF)) == (
+        "stopped",
+        "request_refused",
+        12 - int(cap_at is not None),
+    )
 
 
 @pytest.mark.parametrize(

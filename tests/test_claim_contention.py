@@ -40,7 +40,7 @@ from pyracast.plants.training import pending_calibration_ids
 from pyracast.regions.models import Region
 from tests.support.concurrency import row_locked_elsewhere, short_lock_timeout
 from tests.support.domain import NOW, FakeAdapter, System, make_system, provider_key
-from tests.support.metering import connected
+from tests.support.metering import connected, foreground_jobs_ready_at
 from tests.support.notifications import SLOT, ready
 from tests.support.plant_operations import make_plant, request_run
 
@@ -166,9 +166,8 @@ def test_an_outbound_mail_delivery_behind_a_held_mail_lock_ends_without_claiming
 def test_a_metering_delivery_behind_a_held_region_lock_ends_without_claiming(
     monkeypatch: pytest.MonkeyPatch, pyracast_logs: pytest.LogCaptureFixture
 ) -> None:
-    system, _, _ = connected(monkeypatch)
-    EpiasCollectionJob.objects.update(available_at=NOW, retry_until=None)
-    job = EpiasCollectionJob.objects.order_by("pk").first()
+    system, _, linked = connected(monkeypatch)
+    job = foreground_jobs_ready_at(linked, NOW).first()
     assert job is not None
     before = state(EpiasCollectionJob, job.pk)
 

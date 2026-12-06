@@ -2,6 +2,8 @@
 
 Every dispatcher cycle runs the `retention` phase, whose first step hard-deletes regions whose `deleted_at` is at least 30 days old, together with their plant and everything they own. Nobody calls it from the web or the API. The outcome is that the rows vanish from the recycle bin and can no longer be restored, while provider accounts and their request-attempt quota ledger survive.
 
+The budgeted child-first purge removes the plant’s weather loads before deleting the plant. Point-scoped acquisitions and absences, the shared hold, limits and committed monthly call count survive for other plants.
+
 ## Entry points
 
 - Command: `pyracast dispatch --loop` (`pyracast.orchestration.management.commands.dispatch` `Command.handle`) runs `pyracast.orchestration.dispatcher` `run`; its `_retention` calls `pyracast.trash.purge_expired` first, before the purge warning (`pyracast.purge_warning`) and the bounded sweeps of `pyracast.retention.RETENTION` (sessions, abandoned sign-ups, finished mail, closed invitations, rendered reminder mail; see `dispatcher-cycle`). Retention is the fourth of five phases (notifications, collection, calibration, retention, metering). The loop polls every 30 s. Without `--loop` one cycle runs and a failed phase raises `CommandError` after the other phases.

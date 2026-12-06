@@ -16,6 +16,7 @@ from pyracast.background import broker as broker_module
 from pyracast.background.failures import PhaseOutcome
 from pyracast.forecasts import runtime
 from pyracast.forecasts.models import CollectionJob, ForecastResult, RequestAttempt
+from pyracast.method_forecasts.background_admission import BackgroundKind
 from pyracast.method_forecasts.scheduler import awaiting_method_issue
 from pyracast.orchestration.kinds import COLLECTION
 from pyracast.retention import SWEEP_BATCH, Retention
@@ -27,7 +28,8 @@ from tests.support.kinds import stub_actors
 @pytest.fixture(autouse=True)
 def isolated_dispatch_monitoring(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("pyracast.orchestration.dispatcher.record_dispatch_phase", MagicMock())
-    monkeypatch.setattr("pyracast.orchestration.dispatcher.dispatch_retrospective", lambda _: 0)
+    monkeypatch.setattr("pyracast.orchestration.dispatcher.dispatch_background", lambda _: 0)
+    monkeypatch.setattr("pyracast.orchestration.dispatcher.reconcile", lambda _: PhaseOutcome())
     monkeypatch.setattr(
         "pyracast.orchestration.dispatcher.dispatch_outage_detection", MagicMock(return_value=0)
     )
@@ -137,8 +139,11 @@ def test_dispatch_command_modes(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(command, "dispatch_epias", send_epias)
     method_actor, send_method_issues = MagicMock(), MagicMock(return_value=PhaseOutcome())
     monkeypatch.setattr(command, "dispatch_method_issues", send_method_issues)
-    retrospective_actor, send_retrospective = MagicMock(), MagicMock(return_value=0)
-    monkeypatch.setattr(command, "dispatch_retrospective", send_retrospective)
+    retrospective_actor, weather_actor = MagicMock(), MagicMock()
+    send_background = MagicMock(return_value=0)
+    reconcile = MagicMock(return_value=PhaseOutcome())
+    monkeypatch.setattr(command, "dispatch_background", send_background)
+    monkeypatch.setattr(command, "reconcile", reconcile)
     outage_actor, shadow_actor = MagicMock(), MagicMock()
     publish_outages, publish_shadow = MagicMock(return_value=0), MagicMock(return_value=0)
     monkeypatch.setattr(command, "dispatch_outage_detection", publish_outages)
@@ -153,6 +158,7 @@ def test_dispatch_command_modes(monkeypatch: pytest.MonkeyPatch) -> None:
         revalidate_provider_account=lambda _: revalidation_actor,
         issue_method_forecast=lambda _: method_actor,
         compute_retrospective_unit=lambda _: retrospective_actor,
+        load_weather_history=lambda _: weather_actor,
         detect_outages=lambda _: outage_actor,
         evaluate_outage_shadow=lambda _: shadow_actor,
     )
@@ -165,7 +171,14 @@ def test_dispatch_command_modes(monkeypatch: pytest.MonkeyPatch) -> None:
     send_notifications.assert_called_once_with(notification_actor, mail_actor, now=moment)
     send_epias.assert_called_once_with(epias_actor)
     send_method_issues.assert_called_once_with(method_actor, now=moment)
-    send_retrospective.assert_called_once_with(retrospective_actor)
+    reconcile.assert_called_once_with(moment)
+    send_background.assert_called_once_with(
+        {
+            BackgroundKind.WEATHER: weather_actor,
+            BackgroundKind.PRODUCTION: epias_actor,
+            BackgroundKind.PAST_DAY: retrospective_actor,
+        }
+    )
     publish_outages.assert_called_once_with(outage_actor, now=moment)
     publish_shadow.assert_called_once_with(shadow_actor, now=moment)
 
@@ -180,7 +193,8 @@ def test_dispatch_command_modes(monkeypatch: pytest.MonkeyPatch) -> None:
     assert send_notifications.call_count == 2
     assert send_epias.call_count == 2
     assert send_method_issues.call_count == 2
-    assert send_retrospective.call_count == 2
+    assert reconcile.call_count == 2
+    assert send_background.call_count == 2
     assert publish_outages.call_count == 2
     assert publish_shadow.call_count == 2
     assert broker.close.call_count == 2
@@ -197,7 +211,7 @@ def test_worker_command_stops_on_interrupt(monkeypatch: pytest.MonkeyPatch) -> N
     epias_registration = MagicMock()
     revalidation_registration = MagicMock()
     method_registration = MagicMock()
-    retrospective_registration = MagicMock()
+    retrospective_registration, weather_registration = MagicMock(), MagicMock()
     outages_registration, shadow_registration = MagicMock(), MagicMock()
     stub_actors(
         monkeypatch,
@@ -209,6 +223,7 @@ def test_worker_command_stops_on_interrupt(monkeypatch: pytest.MonkeyPatch) -> N
         revalidate_provider_account=revalidation_registration,
         issue_method_forecast=method_registration,
         compute_retrospective_unit=retrospective_registration,
+        load_weather_history=weather_registration,
         detect_outages=outages_registration,
         evaluate_outage_shadow=shadow_registration,
     )
@@ -228,6 +243,7 @@ def test_worker_command_stops_on_interrupt(monkeypatch: pytest.MonkeyPatch) -> N
     revalidation_registration.assert_called_once_with(broker)
     method_registration.assert_called_once_with(broker)
     retrospective_registration.assert_called_once_with(broker)
+    weather_registration.assert_called_once_with(broker)
     outages_registration.assert_called_once_with(broker)
     shadow_registration.assert_called_once_with(broker)
     worker.start.assert_called_once()
