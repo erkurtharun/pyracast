@@ -671,6 +671,9 @@ test("disallowed addresses return a bound visit to Plants before loading a scree
             path,
         );
         await expect(page).toHaveURL(workspace);
+        await expect(
+            page.getByText(plantName, { exact: true }).first(),
+        ).toBeVisible();
         await page.goBack();
         await expect(page).toHaveURL(`${workspace}members/`);
     }
