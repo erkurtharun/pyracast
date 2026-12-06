@@ -530,12 +530,14 @@
         "deleteContinues": "From {date}: export limit {limit} MW · Panel capacity {panels} MWp.",
         "deleteGap": "No capacity will be recorded for {start} – {end}.",
         "deleteMerged": "The change from {date} is removed too, as it has the same values.",
-        "deleteChanged": "The result of this delete has changed. Check it again.",
+        "deleteChanged": "This change was edited meanwhile. Check the result and delete again.",
+        "deleteNearby": "A nearby change was edited meanwhile. Check the result and delete again.",
         "deleteRefused": "This change cannot be deleted because no current values would remain.",
         "duplicate": "There is already a change on this day.",
         "correctDuplicate": "Correct this day's change",
         "changed": "This change was edited while you were editing. Check it and save again.",
         "changedDeleted": "This change was deleted meanwhile. You can save your values as a new change.",
+        "changedNearby": "A nearby change was edited meanwhile. Check the list and save again.",
         "sendAgain": "Send again"
     }
 }

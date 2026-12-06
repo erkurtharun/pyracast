@@ -142,11 +142,10 @@ async function openCapacity(page: Page) {
     return form;
 }
 
-function stale(entry: number, rows: Row[]) {
+function stale(rows: Row[]) {
     return {
         ...errorBody("capacity_entry_changed", refusal),
         current: snapshot(rows, 4),
-        entry,
     };
 }
 
@@ -338,32 +337,131 @@ test("only one correction can open and deleting shows the preceding values and s
     await expect(form.remove).toHaveCount(0);
 });
 
-test("a delete conflict asks for confirmation again using the new result", async ({
+const nearbyDelete =
+    "A nearby change was edited meanwhile. Check the result and delete again.";
+for (const { scenario, shown, rows, notice, result, listed } of [
+    {
+        scenario: "the row itself changed",
+        shown: [current, past],
+        rows: [{ ...current, dc_capacity_mw: 140 }, past],
+        notice: "This change was edited meanwhile. Check the result and delete again.",
+        result: "From 8 March 2026: export limit 93.01 MW · Panel capacity 121.08 MWp.",
+        listed: "Export limit 93.01 MW · Panel capacity 121.08 MWp",
+    },
+    {
+        scenario: "the row before changed the result",
+        shown: [current, past],
+        rows: [current, { ...past, export_limit_mw: 87 }],
+        notice: nearbyDelete,
+        result: "From 8 March 2026: export limit 87 MW · Panel capacity 121.08 MWp.",
+        listed: "Export limit 87 MW · Panel capacity 121.08 MWp",
+    },
+    {
+        scenario: "the row after changed and the result stayed",
+        shown: [planned, current, past],
+        rows: [{ ...planned, dc_capacity_mw: 141 }, current, past],
+        notice: nearbyDelete,
+        result: "From 8 March 2026: export limit 93.01 MW · Panel capacity 121.08 MWp.",
+        listed: "Export limit 110 MW · Panel capacity 141 MWp",
+    },
+]) {
+    test(`a delete conflict when ${scenario} shows the list again and asks for confirmation`, async ({
+        page,
+    }) => {
+        await mockCapacity(page, { rows: shown });
+        await page.route("**/plants/21/capacity/", (route) =>
+            route.fulfill({ status: 409, json: stale(rows) }),
+        );
+        const form = await openCapacity(page);
+        await form.row(/Since 8 March 2026/).click();
+        await form.remove.click();
+        const confirmation = form.capacity.getByRole("region", {
+            name: "Delete this change?",
+        });
+        await confirmation.getByRole("button", { name: "Delete" }).click();
+        await expect(confirmation).toContainText(notice);
+        await expect(confirmation).toContainText(result);
+        await expect(confirmation).not.toContainText("result of this delete");
+        await expect(
+            confirmation.getByRole("button", { name: "Cancel" }),
+        ).toBeFocused();
+        await expect(
+            form.capacity.getByText(listed, { exact: true }),
+        ).toHaveCount(1);
+    });
+}
+
+test("a moved correction refused for a nearby change keeps the typed day and values", async ({
     page,
 }) => {
-    await mockCapacity(page);
+    await mockCapacity(page, { rows: [planned, current, past] });
+    const writes: Operation[] = [];
+    await page.route("**/plants/21/capacity/", (route) => {
+        writes.push(route.request().postDataJSON());
+        return route.fulfill({
+            status: 409,
+            json: stale([
+                { ...planned, export_limit_mw: 100, dc_capacity_mw: 130.48 },
+                current,
+                past,
+            ]),
+        });
+    });
+    const form = await openCapacity(page);
+    await form.row(/Since 8 March 2026/).click();
+    await form.date.fill("2027-02-01");
+    await form.limit.fill("105");
+    await form.save.click();
+    const notice = form.capacity.getByRole("status").filter({
+        hasText:
+            "A nearby change was edited meanwhile. Check the list and save again.",
+    });
+    await expect(notice).toBeVisible();
+    await expect.soft(notice).toBeFocused();
+    await expect(form.capacity.getByText(conflict)).toHaveCount(0);
+    await expect(form.date).toHaveValue("2027-02-01");
+    await expect(form.limit).toHaveValue("105");
+    await expect(
+        form.capacity.getByText(
+            "Export limit 100 MW · Panel capacity 130.48 MWp",
+            { exact: true },
+        ),
+    ).toHaveCount(1);
+    expect(writes).toEqual([
+        {
+            operation: "correct",
+            revision: 3,
+            entry: 2,
+            first_day: "2027-02-01",
+            export_limit_mw: 105,
+            dc_capacity_mw: 130.48,
+        },
+    ]);
+});
+
+test("a moved correction already invalid as shown keeps its field error", async ({
+    page,
+}) => {
+    await mockCapacity(page, { rows: [planned, current, past] });
+    const message =
+        "The values are the same as the period before. Change a value.";
     await page.route("**/plants/21/capacity/", (route) =>
         route.fulfill({
-            status: 409,
-            json: stale(2, [current, { ...past, export_limit_mw: 87 }]),
+            status: 400,
+            json: errorBody("invalid_request", refusal, {
+                fields: { export_limit_mw: message },
+            }),
         }),
     );
     const form = await openCapacity(page);
     await form.row(/Since 8 March 2026/).click();
-    await form.remove.click();
-    const confirmation = form.capacity.getByRole("region", {
-        name: "Delete this change?",
-    });
-    await confirmation.getByRole("button", { name: "Delete" }).click();
-    await expect(confirmation).toContainText(
-        "The result of this delete has changed. Check it again.",
+    await form.date.fill("2027-02-01");
+    await form.save.click();
+    await expect(form.limit).toHaveAccessibleDescription(
+        new RegExp(message.replace(".", "\\.")),
     );
-    await expect(confirmation).toContainText(
-        "From 8 March 2026: export limit 87 MW · Panel capacity 121.08 MWp.",
-    );
-    await expect(
-        confirmation.getByRole("button", { name: "Cancel" }),
-    ).toBeFocused();
+    await expect(form.capacity.getByText(/A nearby change/)).toHaveCount(0);
+    await expect(form.capacity.getByText(conflict)).toHaveCount(0);
 });
 
 test("a delete that would leave no current capacity is refused and the operation is removed", async ({
@@ -412,7 +510,7 @@ for (const scenario of [
         await page.route("**/plants/21/capacity/", (route) => {
             writes.push(route.request().postDataJSON());
             return writes.length === 1
-                ? route.fulfill({ status: 409, json: stale(2, rows) })
+                ? route.fulfill({ status: 409, json: stale(rows) })
                 : route.fulfill({
                       json: snapshot(
                           [{ ...remaining, export_limit_mw: 95 }],

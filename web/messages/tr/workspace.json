@@ -530,12 +530,14 @@
         "deleteContinues": "{date} tarihinden itibaren veriş sınırı {limit} MW · Panel gücü {panels} MWp geçerli olur.",
         "deleteGap": "{start} – {end} için kurulu güç kaydı kalmaz.",
         "deleteMerged": "{date} tarihli değişiklik de aynı değerleri taşıdığı için silinir.",
-        "deleteChanged": "Silme sonucu değişti. Yeni sonucu kontrol edin.",
+        "deleteChanged": "Bu değişiklik bu arada düzenlendi. Sonucu kontrol edip yeniden silin.",
+        "deleteNearby": "Yakındaki bir değişiklik bu arada düzenlendi. Sonucu kontrol edip yeniden silin.",
         "deleteRefused": "Güncel değerler kalmayacağı için bu değişiklik silinemez.",
         "duplicate": "Bu günde zaten bir değişiklik var.",
         "correctDuplicate": "Bu günün değişikliğini düzelt",
         "changed": "Bu değişiklik siz düzenlerken değişti. Kontrol edip yeniden kaydedin.",
         "changedDeleted": "Bu değişiklik bu arada silindi. Değerlerinizi yeni değişiklik olarak kaydedebilirsiniz.",
+        "changedNearby": "Yakındaki bir değişiklik bu arada düzenlendi. Listeyi kontrol edip yeniden kaydedin.",
         "sendAgain": "Yeniden gönder"
     }
 }

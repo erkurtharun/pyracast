@@ -17,6 +17,14 @@ export function capacityEnd(rows: readonly CapacityRow[], row: CapacityRow) {
     return next && endsBefore(next.first_day);
 }
 
+export function sameCapacity(left: CapacityRow, right: CapacityRow) {
+    return (
+        left.first_day === right.first_day &&
+        left.export_limit_mw === right.export_limit_mw &&
+        left.dc_capacity_mw === right.dc_capacity_mw
+    );
+}
+
 export function canDeleteCapacity(
     rows: readonly CapacityRow[],
     row: CapacityRow,

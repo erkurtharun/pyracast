@@ -33,6 +33,7 @@ import {
     capacityEnd,
     canDeleteCapacity,
     capacityDeleteResult,
+    sameCapacity,
     type Capacity,
     type CapacityRow,
 } from "./capacity-rows";
@@ -242,13 +243,13 @@ type Attempt = {
 type Changed = { previous: CapacityRow; current: CapacityRow };
 type Draft = Target & {
     dayEdited: boolean;
-    conflict?: Changed | "deleted";
+    conflict?: Changed | "deleted" | "nearby";
 };
 type Deletion = {
     base: Capacity;
     row: CapacityRow;
     error?: unknown;
-    changed?: boolean;
+    changed?: "row" | "nearby";
 };
 type DeleteState =
     | { kind: "idle" }
@@ -259,9 +260,8 @@ type DeleteState =
 function capacityConflict(error: unknown, plantId: number): Plant | undefined {
     if (!(error instanceof ApiError) || error.code !== "capacity_entry_changed")
         return;
-    const current = (
-        error.body as Partial<Schemas["CapacityConflictOutput"]> | null
-    )?.current;
+    const current = (error.body as Partial<Schemas["PlantConflict"]> | null)
+        ?.current;
     if (current?.id === plantId && current.capacity) return current;
 }
 
@@ -369,9 +369,11 @@ function CapacityEditor({
                     revision: current.capacity.revision,
                     row: next,
                     day: next && !dayEdited ? next.first_day : day,
-                    conflict: next
-                        ? { previous: row, current: next }
-                        : "deleted",
+                    conflict: !next
+                        ? "deleted"
+                        : sameCapacity(row, next)
+                          ? "nearby"
+                          : { previous: row, current: next },
                 });
                 return;
             }
@@ -412,7 +414,9 @@ function CapacityEditor({
                         kind: "confirm",
                         base: current.capacity,
                         row: next,
-                        changed: true,
+                        changed: sameCapacity(deletion.row, next)
+                            ? "nearby"
+                            : "row",
                     });
                 } else {
                     setDeletion({
@@ -432,7 +436,7 @@ function CapacityEditor({
     }
 
     const changes =
-        conflict && conflict !== "deleted"
+        typeof conflict === "object"
             ? (
                   [
                       ["first_day", t("day")],
@@ -490,7 +494,15 @@ function CapacityEditor({
                     onConfirm={() => void remove()}
                 >
                     <p>{t("deleteQuestion")}</p>
-                    {deletion.changed && <p>{t("deleteChanged")}</p>}
+                    {deletion.changed && (
+                        <p>
+                            {t(
+                                deletion.changed === "row"
+                                    ? "deleteChanged"
+                                    : "deleteNearby",
+                            )}
+                        </p>
+                    )}
                     {deletion.error !== undefined && (
                         <WriteFailure error={deletion.error} />
                     )}
@@ -539,7 +551,9 @@ function CapacityEditor({
                                 {t(
                                     conflict === "deleted"
                                         ? "changedDeleted"
-                                        : "changed",
+                                        : conflict === "nearby"
+                                          ? "changedNearby"
+                                          : "changed",
                                 )}
                             </p>
                             {changes.length > 0 && (
