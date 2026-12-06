@@ -112,9 +112,9 @@ test("the operator adds, confirms with and removes passkeys under the console po
     );
     const start = page.getByRole("button", { name: "Start support visit" });
     await start.click();
-    await expect(
-        page.getByText("No passkey was used. Try again."),
-    ).toBeVisible();
+    await expect(page.locator("[data-passkey-feedback]")).toHaveText(
+        "No passkey was used. Try again.",
+    );
     await expect(start).toBeFocused();
     await expect(page.getByLabel(/^Reason/)).toHaveValue(reason);
     expect(entryRequests).toEqual([]);
