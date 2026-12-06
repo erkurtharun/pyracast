@@ -207,7 +207,11 @@ def _record_signal(
             )
         )
         if newer:
-            retained = _without_covered(previous, authority) if correction else previous
+            # A capacity restart replays the whole history: no earlier support may join its events.
+            if correction and row.evidence.get("recheck_replaces_support"):
+                retained: tuple[Interval, ...] = ()
+            else:
+                retained = _without_covered(previous, authority) if correction else previous
             support = _merge((*retained, *packet))
             if correction:
                 values["starts_at"] = min(signal.starts_at, support[0][0])

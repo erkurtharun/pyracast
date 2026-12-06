@@ -144,6 +144,11 @@ async function openCapacity(page: Page) {
     return form;
 }
 
+// A conflict notice is a status too until the saved correction closes the editor.
+function savedReceipt(form: ReturnType<typeof fields>) {
+    return form.capacity.getByRole("status").filter({ hasText: /^Saved\.$/ });
+}
+
 function stale(rows: Row[]) {
     return {
         ...errorBody("capacity_entry_changed", refusal),
@@ -415,7 +420,14 @@ test("a delete opened after the list refreshed sends the revision the correction
     await page.clock.install({ time: new Date("2026-12-10T12:00:00Z") });
     let listing = snapshot();
     await mockCapacity(page, { read: () => listing });
-    const changed = [{ ...current, dc_capacity_mw: 140 }, past];
+    const older: Row = {
+        entry: 5,
+        first_day: "2025-10-10",
+        export_limit_mw: 90,
+        dc_capacity_mw: 115,
+        state: "past",
+    };
+    const changed = [{ ...current, dc_capacity_mw: 140 }, past, older];
     const writes: Operation[] = [];
     await page.route("**/plants/21/capacity/", (route) => {
         writes.push(route.request().postDataJSON());
@@ -425,6 +437,11 @@ test("a delete opened after the list refreshed sends the revision the correction
     await form.row(/Since 8 March 2026/).click();
     listing = snapshot(changed, 4);
     await page.clock.fastForward(120_000);
+    await expect(
+        form.capacity.getByText("Export limit 90 MW · Panel capacity 115 MWp", {
+            exact: true,
+        }),
+    ).toBeVisible();
     await expect(form.panels).toHaveValue("130.48");
     await form.remove.click();
     const confirmation = form.capacity.getByRole("region", {
@@ -435,6 +452,209 @@ test("a delete opened after the list refreshed sends the revision the correction
         "This change was edited meanwhile. Check the result and delete again.",
     );
     expect(writes).toEqual([{ operation: "delete", revision: 3, entry: 2 }]);
+});
+
+test("a delete confirmation follows a polled neighbour change and confirms against that list", async ({
+    page,
+}) => {
+    await page.clock.install({ time: new Date("2026-12-10T12:00:00Z") });
+    const preceding = (export_limit_mw: number) => [
+        current,
+        { ...past, export_limit_mw },
+    ];
+    let listing = snapshot(preceding(90));
+    await mockCapacity(page, { read: () => listing });
+    const writes: Operation[] = [];
+    await page.route("**/plants/21/capacity/", (route) => {
+        writes.push(route.request().postDataJSON());
+        return writes.length === 1
+            ? route.fulfill({
+                  status: 409,
+                  json: {
+                      ...errorBody("capacity_entry_changed", refusal),
+                      current: snapshot(preceding(90), 5),
+                  },
+              })
+            : route.fulfill({
+                  json: snapshot(
+                      [{ ...past, export_limit_mw: 90, state: "current" }],
+                      6,
+                  ),
+              });
+    });
+    const form = await openCapacity(page);
+    await form.row(/Since 8 March 2026/).click();
+    await form.remove.click();
+    const confirmation = form.capacity.getByRole("region", {
+        name: "Delete this change?",
+    });
+    const continues = (limit: number) =>
+        `From 8 March 2026: export limit ${limit} MW · Panel capacity 121.08 MWp.`;
+    await expect(confirmation).toContainText(continues(90));
+    listing = snapshot(preceding(95), 4);
+    await page.clock.fastForward(120_000);
+    await expect(confirmation).toContainText(continues(95));
+    await expect(confirmation).toContainText(nearbyDelete);
+    listing = snapshot(preceding(90), 5);
+    await confirmation.getByRole("button", { name: "Delete" }).click();
+    await expect(confirmation).toContainText(continues(90));
+    await confirmation.getByRole("button", { name: "Delete" }).click();
+    await expect(form.capacity.getByRole("status")).toHaveText("Deleted.");
+    expect(writes).toEqual([
+        { operation: "delete", revision: 4, entry: 2 },
+        { operation: "delete", revision: 5, entry: 2 },
+    ]);
+});
+
+test("a delete conflict on a changed row clears an unanswered save and saves the server's values", async ({
+    page,
+}) => {
+    await mockCapacity(page);
+    const changed = [{ ...current, export_limit_mw: 98 }, past];
+    const writes: Operation[] = [];
+    await page.route("**/plants/21/capacity/", (route) => {
+        const body: Operation = route.request().postDataJSON();
+        writes.push(body);
+        if (writes.length === 1) return route.abort("failed");
+        return body.operation === "delete"
+            ? route.fulfill({ status: 409, json: stale(changed) })
+            : route.fulfill({
+                  json: snapshot(
+                      [
+                          {
+                              ...current,
+                              export_limit_mw: 98,
+                              dc_capacity_mw: 136,
+                          },
+                          past,
+                      ],
+                      5,
+                  ),
+              });
+    });
+    const form = await openCapacity(page);
+    await form.row(/Since 8 March 2026/).click();
+    await form.panels.fill("135");
+    await form.save.click();
+    await expect(
+        form.capacity.getByText("Outcome unknown", { exact: false }),
+    ).toBeVisible();
+    await form.remove.click();
+    const confirmation = form.capacity.getByRole("region", {
+        name: "Delete this change?",
+    });
+    await confirmation.getByRole("button", { name: "Delete" }).click();
+    await expect(confirmation).toContainText(
+        "This change was edited meanwhile. Check the result and delete again.",
+    );
+    await confirmation.getByRole("button", { name: "Cancel" }).click();
+    await expect(form.limit).toHaveValue("98");
+    await expect(form.panels).toHaveValue("130.48");
+    await form.panels.fill("136");
+    await form.save.click();
+    await expect(savedReceipt(form)).toBeVisible();
+    expect(writes.at(-1)).toEqual({
+        operation: "correct",
+        revision: 4,
+        entry: 2,
+        first_day: "2026-03-08",
+        export_limit_mw: 98,
+        dc_capacity_mw: 136,
+    });
+});
+
+test("a delete conflict compares the server's row with the polled delete target too", async ({
+    page,
+}) => {
+    await page.clock.install({ time: new Date("2026-12-10T12:00:00Z") });
+    let listing = snapshot();
+    await mockCapacity(page, { read: () => listing });
+    const writes: Operation[] = [];
+    await page.route("**/plants/21/capacity/", (route) => {
+        const body: Operation = route.request().postDataJSON();
+        writes.push(body);
+        return body.operation === "delete"
+            ? route.fulfill({
+                  status: 409,
+                  json: {
+                      ...errorBody("capacity_entry_changed", refusal),
+                      current: snapshot([current, past], 5),
+                  },
+              })
+            : route.fulfill({
+                  json: snapshot(
+                      [{ ...current, dc_capacity_mw: 131 }, past],
+                      6,
+                  ),
+              });
+    });
+    const form = await openCapacity(page);
+    await form.row(/Since 8 March 2026/).click();
+    await form.limit.fill("95");
+    await form.remove.click();
+    const confirmation = form.capacity.getByRole("region", {
+        name: "Delete this change?",
+    });
+    const rowChanged =
+        "This change was edited meanwhile. Check the result and delete again.";
+    listing = snapshot([{ ...current, export_limit_mw: 98 }, past], 4);
+    await page.clock.fastForward(120_000);
+    await expect(confirmation).toContainText(rowChanged);
+    listing = snapshot([current, past], 5);
+    await confirmation.getByRole("button", { name: "Delete" }).click();
+    await expect.poll(() => writes.length).toBe(1);
+    await expect(
+        confirmation.getByRole("button", { name: "Delete", exact: true }),
+    ).toBeEnabled();
+    await expect(confirmation).toContainText(rowChanged);
+    await expect(confirmation).not.toContainText(nearbyDelete);
+    await confirmation.getByRole("button", { name: "Cancel" }).click();
+    await expect(form.limit).toHaveValue("100");
+    await form.panels.fill("131");
+    await form.save.click();
+    await expect(savedReceipt(form)).toBeVisible();
+    expect(writes).toEqual([
+        { operation: "delete", revision: 4, entry: 2 },
+        {
+            operation: "correct",
+            revision: 5,
+            entry: 2,
+            first_day: "2026-03-08",
+            export_limit_mw: 100,
+            dc_capacity_mw: 131,
+        },
+    ]);
+});
+
+test("an open delete confirmation gives way to the refusal when a poll leaves no row to continue", async ({
+    page,
+}) => {
+    await page.clock.install({ time: new Date("2026-12-10T12:00:00Z") });
+    let listing = snapshot();
+    await mockCapacity(page, { read: () => listing });
+    const writes: Operation[] = [];
+    await page.route("**/plants/21/capacity/", (route) => {
+        writes.push(route.request().postDataJSON());
+        return route.abort("failed");
+    });
+    const form = await openCapacity(page);
+    await form.row(/Since 8 March 2026/).click();
+    await form.remove.click();
+    const confirmation = form.capacity.getByRole("region", {
+        name: "Delete this change?",
+    });
+    await expect(confirmation).toBeVisible();
+    listing = snapshot([current], 4);
+    await page.clock.fastForward(120_000);
+    await expect(
+        form.capacity.getByText(
+            "This change cannot be deleted because no current values would remain.",
+        ),
+    ).toBeFocused();
+    await expect(confirmation).toHaveCount(0);
+    await expect(form.remove).toHaveCount(0);
+    await expect(form.limit).toHaveValue("100");
+    expect(writes).toEqual([]);
 });
 
 test("a moved correction refused for a nearby change keeps the typed day and values", async ({
@@ -538,25 +758,73 @@ test("a delete that would leave no current capacity is refused and the operation
     await expect(form.row(/23 October 2025/)).toHaveCount(0);
 });
 
+test("a correction refused because the row itself changed takes every value from the server", async ({
+    page,
+}) => {
+    await mockCapacity(page);
+    const writes: Operation[] = [];
+    await page.route("**/plants/21/capacity/", (route) => {
+        writes.push(route.request().postDataJSON());
+        return writes.length === 1
+            ? route.fulfill({
+                  status: 409,
+                  json: stale([{ ...current, dc_capacity_mw: 140 }, past]),
+              })
+            : route.fulfill({
+                  json: snapshot(
+                      [
+                          {
+                              ...current,
+                              export_limit_mw: 96,
+                              dc_capacity_mw: 140,
+                          },
+                          past,
+                      ],
+                      5,
+                  ),
+              });
+    });
+    const form = await openCapacity(page);
+    await form.row(/Since 8 March 2026/).click();
+    await form.date.fill("2026-03-09");
+    await form.limit.fill("95");
+    await form.save.click();
+    const notice = form.capacity
+        .getByRole("status")
+        .filter({ hasText: conflict });
+    await expect(notice).toBeVisible();
+    await expect.soft(notice).toBeFocused();
+    await expect(form.capacity.getByText(/130\.48.*140/)).toBeVisible();
+    await expect(form.date).toHaveValue("2026-03-08");
+    await expect(form.limit).toHaveValue("100");
+    await expect(form.panels).toHaveValue("140");
+    await form.limit.fill("96");
+    await form.save.click();
+    await expect(savedReceipt(form)).toBeVisible();
+    expect(writes[1]).toEqual({
+        operation: "correct",
+        revision: 4,
+        entry: 2,
+        first_day: "2026-03-08",
+        export_limit_mw: 96,
+        dc_capacity_mw: 140,
+    });
+});
+
 for (const scenario of [
-    "changed",
     "deleted then corrected",
     "deleted then cancelled",
 ] as const) {
     test(`a correction keeps typed values when the row was ${scenario}`, async ({
         page,
     }) => {
-        const removed = scenario !== "changed";
         const remaining = { ...past, state: "current" } as const;
-        const rows = removed
-            ? [remaining]
-            : [{ ...current, dc_capacity_mw: 140 }, past];
         await mockCapacity(page);
         const writes: Operation[] = [];
         await page.route("**/plants/21/capacity/", (route) => {
             writes.push(route.request().postDataJSON());
             return writes.length === 1
-                ? route.fulfill({ status: 409, json: stale(rows) })
+                ? route.fulfill({ status: 409, json: stale([remaining]) })
                 : route.fulfill({
                       json: snapshot(
                           [{ ...remaining, export_limit_mw: 95 }],
@@ -569,16 +837,12 @@ for (const scenario of [
         await form.row(/Since 8 March 2026/).click();
         await form.limit.fill("95");
         await form.save.click();
-        const notice = form.capacity.getByRole("status").filter({
-            hasText: removed ? deleted : conflict,
-        });
+        const notice = form.capacity
+            .getByRole("status")
+            .filter({ hasText: deleted });
         await expect(notice).toBeVisible();
         await expect.soft(notice).toBeFocused();
         await expect(form.limit).toHaveValue("95");
-        if (!removed) {
-            await expect(form.capacity.getByText(/130\.48.*140/)).toBeVisible();
-            return;
-        }
         await expect(
             form.capacity.getByRole("heading", { name: "Capacity change" }),
         ).toBeVisible();

@@ -25,6 +25,26 @@ export function sameCapacity(left: CapacityRow, right: CapacityRow) {
     );
 }
 
+function around(rows: readonly CapacityRow[], row: CapacityRow) {
+    const index = rows.indexOf(row);
+    return [rows[index - 1], row, rows[index + 1]];
+}
+
+export function sameDeletion(
+    shownRows: readonly CapacityRow[],
+    shown: CapacityRow,
+    rows: readonly CapacityRow[],
+    row: CapacityRow,
+) {
+    const current = around(rows, row);
+    return around(shownRows, shown).every((before, index) => {
+        const after = current[index];
+        return before && after
+            ? before.entry === after.entry && sameCapacity(before, after)
+            : before === after;
+    });
+}
+
 export function canDeleteCapacity(
     rows: readonly CapacityRow[],
     row: CapacityRow,
