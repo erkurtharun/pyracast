@@ -403,6 +403,10 @@ for (const [language, copy, changed, saved, twoHiddenRecipients] of [
                     name: copy.emailReminders,
                     exact: true,
                 });
+                const otherAddresses = editor.getByRole("group", {
+                    name: copy.otherAddresses,
+                    exact: true,
+                });
                 const row = (index: number) =>
                     editor.getByRole("textbox", {
                         name: copy.emailAddress.replace(
@@ -429,9 +433,22 @@ for (const [language, copy, changed, saved, twoHiddenRecipients] of [
                 );
 
                 await expect(row(1)).toHaveValue(sharedMailbox);
-                await expect
-                    .soft(row(1))
-                    .toHaveAccessibleDescription(sharedAddressHint[language]);
+                await expect(otherAddresses).toHaveAccessibleDescription(
+                    sharedAddressHint[language],
+                );
+                await expect(
+                    otherAddresses.getByText(sharedAddressHint[language], {
+                        exact: true,
+                    }),
+                ).toHaveCount(1);
+                const addressFields = otherAddresses.getByRole("textbox");
+                await expect(addressFields).toHaveCount(2);
+                await expect(addressFields.nth(0)).toHaveAccessibleDescription(
+                    "",
+                );
+                await expect(addressFields.nth(1)).toHaveAccessibleDescription(
+                    "",
+                );
                 expect(await fits(page)).toBe(true);
                 await draftTime.fill("07:30");
                 if (!hidden) {
@@ -492,6 +509,9 @@ for (const [language, copy, changed, saved, twoHiddenRecipients] of [
                     .getByRole("button", { name: copy.addAddress, exact: true })
                     .click();
                 await row(3).fill(sharedMailbox);
+                await expect(row(3)).toHaveAccessibleDescription(
+                    hidden ? "" : copy.roleOnceSaved,
+                );
                 if (hidden)
                     await editor
                         .getByRole("button", {
@@ -1403,14 +1423,13 @@ test("a new typed address offers its role only once it is saved", async ({
     await address(page, 2).fill("new@example.test");
     await expect(group(page, "new@example.test")).toHaveCount(0);
     await expect(line(page, ONCE_SAVED)).toBeVisible();
-    await expect(address(page, 2)).toHaveAccessibleDescription(
-        `${sharedAddressHint.en} ${ONCE_SAVED}`,
-    );
+    await expect(address(page, 2)).toHaveAccessibleDescription(ONCE_SAVED);
     const { body } = await saveVisible(page);
     expect(body.recipients).toEqual([OUTSIDE, "new@example.test"]);
     expect(body).not.toHaveProperty("address_roles");
     await expect(radio(page, "new@example.test", "Default")).toBeChecked();
     await expect(line(page, ONCE_SAVED)).toHaveCount(0);
+    await expect(address(page, 2)).toHaveAccessibleDescription("");
 });
 
 test("a choice for a member who leaves is removed with a line naming the choice and the address, the rest of the draft stays and its save is refused because the members changed", async ({

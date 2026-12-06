@@ -37,6 +37,7 @@ from pyracast.notifications.recipients import Headers
 from pyracast.plants.approval import approve_region
 from pyracast.regions.operations import submit_region
 from tests.support.api import verified_admin
+from tests.support.concurrency import row_locked_elsewhere, short_lock_timeout
 from tests.support.domain import NOW, FakeAdapter, System, make_system, seed_binding
 from tests.support.notification_groups import member, second_workspace
 from tests.support.notification_transmission import assert_wire, replying, transmit_forecast
@@ -469,8 +470,12 @@ def test_departure_checks_open_shared_key_against_local_membership(
     verified_outsider(MAILBOX.upper())
     if local_holder:
         member(system, "Team@example.com")
+    schedule = save_forecast_schedule(system, [OUTSIDE])
+    unrelated = queue_forecast_slot(schedule, 0)
+    unrelated_rows = delivery_envelope(unrelated)
+    assert [row[1] for row in unrelated_rows] == [OUTSIDE]
     schedule = save_forecast_schedule(system, [OUTSIDE], include=True)
-    ended, marked, waiting = (queue_forecast_slot(schedule, day) for day in range(3))
+    ended, marked, waiting = (queue_forecast_slot(schedule, day) for day in range(1, 4))
     before: Headers = ([], [], [OUTSIDE, MAILBOX])
     transmit_forecast(ended, before)
     reject(marked, before)
@@ -483,14 +488,16 @@ def test_departure_checks_open_shared_key_against_local_membership(
     previous_revocation = None
     previous_rows = []
     if via == "erasure" and not local_holder:
-        previous_revocation = queue_forecast_slot(schedule, 3)
+        previous_revocation = queue_forecast_slot(schedule, 4)
         reject(previous_revocation, before)
         assert previous_revocation.recipient_rows.filter(key=MAILBOX).update(revoked=True) == 1
         previous_rows = delivery_envelope(previous_revocation)
 
-    counts = depart(system, leaving, via)
+    with row_locked_elsewhere(NotificationDelivery, unrelated.pk), short_lock_timeout():
+        counts = depart(system, leaving, via)
 
     assert schedule_version(schedule) == version
+    assert delivery_envelope(unrelated) == unrelated_rows
     assert delivery_envelope(ended) == history
     assert delivery_envelope(marked) == (
         marked_rows if local_holder else [marked_rows[0], (*marked_rows[1][:3], True)]
@@ -507,12 +514,13 @@ def test_departure_checks_open_shared_key_against_local_membership(
     if not local_holder:
         save_forecast_schedule(system, [OUTSIDE, MAILBOX], include=True)
     expected: Headers = before if local_holder else ([], [], [OUTSIDE])
+    transmit_forecast(unrelated, ([], [], [OUTSIDE]))
     for delivery in (marked, waiting):
         transmit_forecast(delivery, expected)
     if previous_revocation is not None:
         transmit_forecast(previous_revocation, ([], [], [OUTSIDE]))
     fresh = "Team@example.com" if local_holder else MAILBOX
-    transmit_forecast(queue_forecast_slot(schedule, 4), ([], [], [OUTSIDE, fresh]))
+    transmit_forecast(queue_forecast_slot(schedule, 5), ([], [], [OUTSIDE, fresh]))
 
 
 @pytest.mark.parametrize("via", DEPARTURES)
