@@ -47,8 +47,7 @@ def _refuse_administrator(membership: Membership | None) -> None:
 
 
 def _absent_under_workspace_lock(access: WorkspaceAccess, tenant_id: int, user_id: int) -> bool:
-    # Rolling back the savepoint releases the workspace lock, so a member who joined while it was
-    # awaited is removed with the account locked first, as everywhere.
+    # Rolling back to the savepoint releases the tenant lock taken after it (PostgreSQL).
     savepoint = transaction.savepoint_create()
     authorize_change(access, tenant_id, role=WorkspaceRole.ADMIN)
     if not _membership(tenant_id, user_id).exists():
@@ -60,8 +59,7 @@ def _absent_under_workspace_lock(access: WorkspaceAccess, tenant_id: int, user_i
 
 @transaction.atomic
 def remove_workspace_member(access: WorkspaceAccess, tenant_id: int, user_id: int) -> bool:
-    # A refused caller locks nothing and an account that is no member here no account; a member's
-    # account is locked before the workspace, as everywhere, and read again under both locks.
+    # Account before tenant; a refused caller or a non-member locks no account.
     authorize(access, tenant_id, role=WorkspaceRole.ADMIN)
     target = _membership(tenant_id, user_id).first()
     _refuse_administrator(target)

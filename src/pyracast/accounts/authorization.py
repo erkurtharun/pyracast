@@ -139,8 +139,7 @@ def authorize_change(
         case Member(user):
             membership = active_membership(user.pk, tenant_id)
             if membership is not None:
-                # Writers hold the tenant row so administrator reassignment cannot interleave; the
-                # membership is read again under that lock, and outsiders never queue for it.
+                # Tenant lock: no reassignment interleaves; outsiders never queue for it.
                 Tenant.objects.select_for_update().get(pk=tenant_id)
                 membership = active_membership(user.pk, tenant_id)
             authority = _member_authority(user, tenant_id, membership)
