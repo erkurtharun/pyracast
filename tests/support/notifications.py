@@ -37,7 +37,7 @@ from pyracast.notifications.models import (
     ReminderRecipientTie,
     ReminderSchedule,
 )
-from pyracast.notifications.operations import configure_reminders
+from pyracast.notifications.operations import AddressChoice, MemberChoice, configure_reminders
 from pyracast.notifications.overview import reminder_overview
 from pyracast.notifications.recipients import member_set_digest, recipient_key, workspace
 from pyracast.notifications.scheduler import enqueue_due
@@ -100,6 +100,17 @@ def candidates(delivery: NotificationDelivery) -> list[str]:
         DeliveryRecipient.objects.filter(delivery=delivery)
         .order_by("pk")
         .values_list("address", flat=True)
+    )
+
+
+def delivery_envelope(delivery: NotificationDelivery) -> list[tuple[int, str, str, bool]]:
+    return list(delivery.recipient_rows.values_list("pk", "address", "role", "revoked"))
+
+
+def queue_forecast_slot(schedule: ReminderSchedule, day: int) -> NotificationDelivery:
+    scheduled_for = SLOT + timedelta(days=day)
+    return NotificationDelivery.objects.get(
+        pk__in=enqueue_due(scheduled_for), schedule=schedule, scheduled_for=scheduled_for
     )
 
 
@@ -261,6 +272,32 @@ def confirmed_save(
     digest = disclosed(actor, tenant_id, region_id, **settings)
     return configure_reminders(
         Member(actor), tenant_id, region_id, disclosure=digest, **_member_bound(tenant_id, settings)
+    )
+
+
+def save_forecast_schedule(
+    system: System,
+    addresses: list[str],
+    *,
+    include: bool = False,
+    hidden: bool = True,
+    enabled: bool = True,
+    address_roles: tuple[AddressChoice, ...] = (),
+    member_roles: tuple[MemberChoice, ...] = (),
+) -> ReminderSchedule:
+    return confirmed_save(
+        system.member,
+        system.tenant.pk,
+        system.region.pk,
+        enabled=enabled,
+        recipients=addresses,
+        include_workspace_members=include,
+        hide_recipients=hidden,
+        times=["10:00"],
+        language="en",
+        now=NOW,
+        address_roles=address_roles,
+        member_roles=member_roles,
     )
 
 

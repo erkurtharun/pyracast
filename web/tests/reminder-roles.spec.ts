@@ -6,6 +6,8 @@ import { readsApplied, trackReads } from "./support/session";
 import english from "../messages/en/workspace.json";
 import turkish from "../messages/tr/workspace.json";
 import {
+    accountWith,
+    adminUser,
     mockApi,
     openReminders,
     paged,
@@ -348,6 +350,279 @@ const SENT_TO_TEAM = {
     ],
     recipient_count: 3,
 };
+
+const sharedAddressHint = {
+    en: "If a member changes their sign-in email, it changes here too. If it was a shared mailbox, add it again if you still want forecasts sent there.",
+    tr: "Bir üye giriş e-postasını değiştirirse buradaki adresi de değişir. Eski adres ortak bir posta kutusuysa ve tahminlerin oraya da gönderilmesini istiyorsanız adresi yeniden ekleyin.",
+};
+
+const sharedMailbox = "operations@example.test";
+const personalAddress = "personal@example.test";
+const reminderSettings = `/app/w/1/plants/${region.id}/settings/?view=reminders`;
+
+for (const [language, copy, changed, saved, twoHiddenRecipients] of [
+    ["en", english.Reminders, CHANGED, SAVED_LINE, "Bcc: 2 recipients"],
+    [
+        "tr",
+        turkish.Reminders,
+        "Kaydedilemedi. Bu arada tahmin e-postası ayarları veya çalışma alanı üyeleri değişti.",
+        "Kaydedildi.",
+        "Gizli: 2 alıcı",
+    ],
+] as const)
+    for (const width of [320, 1280])
+        for (const hidden of [true, false])
+            test(`the ${language} ${hidden ? "hidden" : "visible"} editor explains and restores a shared mailbox after a stale draft at ${width}px`, async ({
+                page,
+            }) => {
+                await page.setViewportSize({ width, height: 900 });
+                const { account, persons } = await reminderApi(page, {
+                    enabled: true,
+                    hidden,
+                    includeMembers: !hidden,
+                    members: [ADMIN, sharedMailbox],
+                    recipients: [sharedMailbox, OUTSIDE],
+                    deliveries: [
+                        {
+                            status: "sent",
+                            recipients: [sharedMailbox],
+                            recipient_roles: [
+                                { address: sharedMailbox, role: "bcc" },
+                            ],
+                            recipient_count: 1,
+                        },
+                    ],
+                });
+                await page.route("**/api/session/", (route) =>
+                    route.fulfill({
+                        json: { ...sessionIdentity(account.current), language },
+                    }),
+                );
+                await page.goto(reminderSettings);
+                const editor = page.getByRole("region", {
+                    name: copy.emailReminders,
+                    exact: true,
+                });
+                const row = (index: number) =>
+                    editor.getByRole("textbox", {
+                        name: copy.emailAddress.replace(
+                            "{index, number}",
+                            String(index),
+                        ),
+                        exact: true,
+                    });
+                const save = editor.getByRole("button", {
+                    name: copy.saveReminders,
+                    exact: true,
+                });
+                const reviewDialog = page.getByRole("dialog", {
+                    name: copy.reviewTitle,
+                    exact: true,
+                });
+                const confirm = reviewDialog.getByRole("button", {
+                    name: copy.confirmSave,
+                    exact: true,
+                });
+                const draftTime = editor.getByLabel(
+                    copy.deliveryTime.replace("{index, number}", "1"),
+                    { exact: true },
+                );
+
+                await expect(row(1)).toHaveValue(sharedMailbox);
+                await expect
+                    .soft(row(1))
+                    .toHaveAccessibleDescription(sharedAddressHint[language]);
+                expect(await fits(page)).toBe(true);
+                await draftTime.fill("07:30");
+                if (!hidden) {
+                    await save.click();
+                    await expect(reviewDialog).toHaveAccessibleDescription(
+                        copy.reviewSentence,
+                    );
+                    await expect(listed(reviewDialog)).toHaveText([
+                        copy.roles.to,
+                        ADMIN,
+                        copy.roles.cc,
+                        sharedMailbox,
+                    ]);
+                }
+
+                persons[1]!.primary = personalAddress;
+                await saveElsewhere(page, {
+                    enabled: true,
+                    include_workspace_members: !hidden,
+                    language: "en",
+                    recipients: [personalAddress, OUTSIDE],
+                    times: ["08:00"],
+                    hide_recipients: hidden,
+                });
+
+                const staleWrite = nextRequest(page, isWrite);
+                await (hidden ? save : confirm).click();
+                const stale = await staleWrite;
+                expect((await stale.response())?.status()).toBe(409);
+                expect(stale.postDataJSON()).toMatchObject({
+                    recipients: [sharedMailbox, OUTSIDE],
+                    times: ["07:30"],
+                    expected_revision: 0,
+                });
+                await expect(line(editor, changed)).toBeFocused();
+                await expect(reviewDialog).toHaveCount(0);
+                await expect(row(1)).toHaveValue(personalAddress);
+                await expect(draftTime).toHaveValue("08:00");
+                await expect(row(2)).toHaveValue(OUTSIDE);
+                await page
+                    .locator("summary")
+                    .filter({ hasText: copy.recentDeliveries })
+                    .click();
+                const history = page.getByRole("table", {
+                    name: copy.recentForecastEmailDeliveries,
+                    exact: true,
+                });
+                const recorded = history.getByRole("cell", {
+                    name: `${sharedMailbox} ${copy.roles.bcc}`,
+                    exact: true,
+                });
+                await expect(recorded).toBeVisible();
+                await expect(
+                    history.getByText(personalAddress, { exact: true }),
+                ).toHaveCount(0);
+
+                await editor
+                    .getByRole("button", { name: copy.addAddress, exact: true })
+                    .click();
+                await row(3).fill(sharedMailbox);
+                if (hidden)
+                    await editor
+                        .getByRole("button", {
+                            name: copy.removeEmailAddress.replace(
+                                "{index, number}",
+                                "1",
+                            ),
+                            exact: true,
+                        })
+                        .click();
+                const recovered = hidden
+                    ? [OUTSIDE, sharedMailbox]
+                    : [personalAddress, OUTSIDE, sharedMailbox];
+                const preview = hidden ? null : nextRequest(page, isPreview);
+                const write = nextRequest(page, isWrite);
+                await save.click();
+                if (preview) {
+                    const reviewed = await preview;
+                    expect(reviewed.postDataJSON()).toMatchObject({
+                        recipients: recovered,
+                        expected_revision: 1,
+                    });
+                    const answer = await (await reviewed.response())!.json();
+                    expect(answer.addresses.added).toEqual([
+                        expect.objectContaining({
+                            address: personalAddress,
+                            placement: "cc",
+                        }),
+                        expect.objectContaining({
+                            address: OUTSIDE,
+                            placement: "bcc",
+                        }),
+                        expect.objectContaining({
+                            address: sharedMailbox,
+                            placement: "bcc",
+                        }),
+                    ]);
+                    await expect(listed(reviewDialog)).toHaveText([
+                        copy.roles.to,
+                        ADMIN,
+                        copy.roles.cc,
+                        personalAddress,
+                    ]);
+                    await expect(
+                        line(reviewDialog, twoHiddenRecipients),
+                    ).toBeVisible();
+                    await confirm.click();
+                }
+                const commit = await write;
+                expect(commit.postDataJSON()).toMatchObject({
+                    recipients: recovered,
+                    times: ["08:00"],
+                    expected_revision: 1,
+                });
+                expect((await commit.response())?.status()).toBe(200);
+                await expect(line(editor, saved)).toBeFocused();
+                await expect(row(recovered.length)).toHaveValue(sharedMailbox);
+                await page.reload();
+                for (const [index, mailbox] of recovered.entries())
+                    await expect(row(index + 1)).toHaveValue(mailbox);
+                await expect(row(recovered.length + 1)).toHaveCount(0);
+                if (!hidden) {
+                    const summary = editor
+                        .getByRole("heading", {
+                            name: copy.whoSeesWhat,
+                            exact: true,
+                        })
+                        .locator("xpath=..");
+                    await expect(listed(summary)).toHaveText([
+                        copy.roles.to,
+                        ADMIN,
+                        copy.roles.cc,
+                        personalAddress,
+                    ]);
+                }
+            });
+
+test("a platform support visit reads the saved and sent shared mailboxes without the editing help", async ({
+    page,
+}) => {
+    const { account } = await reminderApi(page, {
+        hidden: false,
+        enabled: true,
+        recipients: [personalAddress],
+        typed: { [personalAddress]: "bcc" },
+        deliveries: [
+            {
+                status: "sent",
+                recipients: [sharedMailbox],
+                recipient_roles: [{ address: sharedMailbox, role: "bcc" }],
+                recipient_count: 1,
+            },
+        ],
+    });
+    account.current = accountWith(adminUser);
+    const endsAt = await page.evaluate(() =>
+        new Date(Date.now() + 30 * 60_000).toISOString(),
+    );
+    await page.route("**/api/session/", (route) =>
+        route.fulfill({
+            json: {
+                ...sessionIdentity(account.current),
+                language: "en",
+                support: {
+                    visit_id: 7,
+                    tenant_id: 1,
+                    workspace: "Sunfield Energy",
+                    ends_at: endsAt,
+                },
+            },
+        }),
+    );
+    await page.goto(reminderSettings);
+    await expect(
+        page.getByRole("region", { name: "Support visit" }),
+    ).toBeVisible();
+    const personal = panel(page)
+        .getByRole("listitem")
+        .filter({ hasText: personalAddress });
+    await expect(line(personal, personalAddress)).toBeVisible();
+    await expect(line(personal, "Bcc")).toBeVisible();
+    await page
+        .locator("summary", { hasText: "Forecast email history" })
+        .click();
+    await expect(
+        page.getByRole("cell", { name: `${sharedMailbox} Bcc`, exact: true }),
+    ).toBeVisible();
+    await expect(line(panel(page), sharedAddressHint.en)).toHaveCount(0);
+    await expect(typedFields(page)).toHaveCount(0);
+    await expect(saveButton(page)).toHaveCount(0);
+});
 
 test("address data stays hidden after administration moves, through two language switches with held reads, until an administrator read arrives", async ({
     page,

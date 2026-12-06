@@ -3,7 +3,7 @@ from datetime import timedelta
 
 import pytest
 from django.apps.registry import Apps
-from django.db import connection, models
+from django.db import IntegrityError, connection, models, transaction
 from django.db.migrations.executor import MigrationExecutor
 
 from pyracast.accounts.models import Membership
@@ -78,6 +78,32 @@ def functions(name: str) -> int:
         row = cursor.fetchone()
     assert row is not None
     return int(row[0])
+
+
+def test_existing_recipient_roles_keep_their_scope_when_mailbox_only_bcc_is_introduced() -> None:
+    system = make_system()
+    before = ("notifications", "0018_delivery_today_issue")
+    migrate(before)
+    try:
+        apps = MigrationExecutor(connection).loader.project_state([before]).apps
+        schedule = manager(apps, "ReminderSchedule").create(
+            region_id=system.region.pk, effective_from=NOW
+        )
+        recipient = manager(apps, "ReminderRecipient")
+        for role, address in (("bcc", "hidden@example.com"), ("", "default@example.com")):
+            recipient.create(schedule_id=schedule.pk, address=address, key=address, role=role)
+    finally:
+        forward()
+
+    rows = ReminderRecipient.objects.filter(schedule_id=schedule.pk)
+    assert list(rows.order_by("pk").values_list("role", "address_only_bcc")) == [
+        ("bcc", False),
+        ("", False),
+    ]
+    assert rows.filter(role="bcc").update(address_only_bcc=True) == 1
+    for role in ("", "to", "cc"):
+        with pytest.raises(IntegrityError), transaction.atomic():
+            rows.filter(address_only_bcc=True).update(role=role)
 
 
 def test_existing_schedules_stay_hidden_and_their_rows_carry_no_visible_role(

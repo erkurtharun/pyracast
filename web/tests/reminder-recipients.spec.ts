@@ -197,12 +197,22 @@ test("automatic-only recipients persist without capturing the saving administrat
 
 test("viewers read the recipient count but no address", async ({ page }) => {
     await page.setViewportSize({ width: 320, height: 900 });
+    const personal = "member@example.test";
+    const sharedMailbox = "operations@example.test";
     await reminderApi(page, {
-        recipients: [],
+        recipients: [personal],
         enabled: true,
-        members: ["member@example.test"],
+        members: [personal],
         includeMembers: true,
         viewer: () => true,
+        deliveries: [
+            {
+                status: "sent",
+                recipients: [sharedMailbox],
+                recipient_roles: [{ address: sharedMailbox, role: "bcc" }],
+                recipient_count: 1,
+            },
+        ],
     });
     await page.route("**/api/tenants/", (route) =>
         route.fulfill({
@@ -217,13 +227,24 @@ test("viewers read the recipient count but no address", async ({ page }) => {
             .getByRole("region", { name: "Forecast email", exact: true })
             .getByText("1 recipient", { exact: true }),
     ).toBeVisible();
-    await expect(page.getByText("member@example.test")).toHaveCount(0);
+    await expect(page.getByText(personal)).toHaveCount(0);
     await page
         .locator("summary", { hasText: "Forecast email history" })
         .click();
     await expect(
         page.getByRole("cell", { name: "1 recipient", exact: true }),
     ).toBeVisible();
+    await expect(page.getByText(personal)).toHaveCount(0);
+    await expect(page.getByText(sharedMailbox)).toHaveCount(0);
+    await expect(
+        page.getByLabel("Email address 1", { exact: true }),
+    ).toHaveCount(0);
+    await expect(
+        page.getByRole("button", { name: "Add address", exact: true }),
+    ).toHaveCount(0);
+    await expect(
+        page.getByText("Other addresses", { exact: true }),
+    ).toHaveCount(0);
     await expect(
         page.getByRole("button", { name: "Save", exact: true }),
     ).toHaveCount(0);

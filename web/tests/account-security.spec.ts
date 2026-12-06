@@ -1,6 +1,15 @@
 import { expect, test, type Page } from "./support/test";
 import { allauthErrorBody } from "./support/errors";
-import { mockApi, signedInSession, user } from "./support/workspace";
+import english from "../messages/en/core.json";
+import turkish from "../messages/tr/core.json";
+import {
+    mockApi,
+    paged,
+    sessionIdentity,
+    signedInSession,
+    tenantRow,
+    user,
+} from "./support/workspace";
 
 const askPassword = {
     status: 401,
@@ -262,6 +271,148 @@ test("a pending address change resumes after a reload and can be replaced by ano
     await expect(change.getByLabel("New email address")).toBeVisible();
     expect(removed).toEqual([{ email: "pending@example.test" }]);
 });
+
+for (const [language, copy, forecastHint] of [
+    [
+        "en",
+        english.Dashboard,
+        "If your current address is on a forecast email list in one of your workspaces, confirming changes it to your new address on that list.",
+    ],
+    [
+        "tr",
+        turkish.Dashboard,
+        "Mevcut adresiniz çalışma alanlarınızdan birinin tahmin e-postası listesindeyse onayladığınızda listedeki adresiniz yeni adresinizle değişir.",
+    ],
+] as const)
+    for (const width of [320, 1280])
+        for (const [role, platform] of [
+            ["workspace administrator", false],
+            ["viewer", false],
+            ["platform administrator", true],
+        ] as const)
+            test(`the ${language} forecast email explanation at new and resumed code steps for a ${role} at ${width}px`, async ({
+                page,
+            }) => {
+                await page.setViewportSize({ width, height: 900 });
+                const account = await mockApi(page, { admin: platform });
+                let supportVisit = false;
+                await page.route("**/api/session/", (route) =>
+                    route.fulfill({
+                        json: {
+                            ...sessionIdentity(account.current),
+                            language,
+                            support: supportVisit
+                                ? {
+                                      visit_id: 7,
+                                      tenant_id: 1,
+                                      workspace: "Sunfield Energy",
+                                      ends_at: "2026-11-10T12:30:00Z",
+                                  }
+                                : null,
+                        },
+                    }),
+                );
+                if (role === "viewer")
+                    await page.route("**/api/tenants/", (route) =>
+                        route.fulfill({
+                            json: paged([
+                                tenantRow({
+                                    id: 1,
+                                    name: "Sunfield Energy",
+                                    role,
+                                }),
+                            ]),
+                        }),
+                    );
+                const next = "personal@example.test";
+                const key = "ABCD-EFGH";
+                await page.route(
+                    "**/api/auth/browser/v1/account/email",
+                    (route) => {
+                        if (route.request().method() !== "POST")
+                            return route.fallback();
+                        expect(route.request().postDataJSON()).toEqual({
+                            email: next,
+                        });
+                        return route.fulfill({ json: { status: 200 } });
+                    },
+                );
+                await page.route(
+                    "**/api/auth/browser/v1/auth/email/verify",
+                    (route) => {
+                        expect(route.request().postDataJSON()).toEqual({ key });
+                        return route.fulfill({
+                            json: {
+                                status: 200,
+                                meta: { is_authenticated: true },
+                            },
+                        });
+                    },
+                );
+
+                await page.goto("/app/account/");
+                const change = page.getByText(copy.changeEmail, {
+                    exact: true,
+                });
+                const code = page.getByRole("textbox", {
+                    name: copy.emailCode,
+                    exact: true,
+                });
+                const hint = page.getByText(forecastHint, { exact: true });
+                const verify = page.getByRole("button", {
+                    name: copy.verifyEmail,
+                    exact: true,
+                });
+                const newAddress = page.getByRole("textbox", {
+                    name: copy.newEmail,
+                    exact: true,
+                });
+                async function expectCodeStep() {
+                    await expect(code).toBeVisible();
+                    if (platform) {
+                        await expect(hint).toHaveCount(0);
+                    } else {
+                        await expect
+                            .soft(code)
+                            .toHaveAccessibleDescription(forecastHint);
+                    }
+                    await expect(verify).toBeEnabled();
+                }
+
+                await change.click();
+                await expect(newAddress).toBeVisible();
+                await expect(hint).toHaveCount(0);
+                await newAddress.fill(next);
+                await page
+                    .getByRole("button", {
+                        name: copy.sendVerification,
+                        exact: true,
+                    })
+                    .click();
+                await expectCodeStep();
+
+                await code.fill(key);
+                await pendingAddress(page, next);
+                supportVisit = platform;
+                await page.reload();
+                await change.click();
+                await expectCodeStep();
+                await expect(code).toHaveValue("");
+                await expect(
+                    page.getByText(
+                        copy.emailCodeSentTo.replace("{email}", next),
+                        { exact: true },
+                    ),
+                ).toBeVisible();
+                await code.fill(key);
+                await verify.click();
+                await expect(
+                    page.getByText(copy.emailChanged.replace("{email}", next), {
+                        exact: true,
+                    }),
+                ).toBeVisible();
+                await expect(hint).toHaveCount(0);
+            });
 
 test("a password change asks for the factor the server names and resumes the same change", async ({
     page,

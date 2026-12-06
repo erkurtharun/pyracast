@@ -7,6 +7,10 @@ from django.core.mail.backends.base import BaseEmailBackend
 from django.db import connection
 from django.test import override_settings
 
+from pyracast.notifications.jobs import process_notification
+from pyracast.notifications.models import NotificationDelivery
+from pyracast.notifications.recipients import Headers, carries_exactly
+
 BACKEND = "tests.support.notification_transmission.OpeningBackend"
 
 
@@ -44,3 +48,16 @@ def replying(reply: Callable[[EmailMessage], None]) -> Iterator[list[EmailMessag
             yield OpeningBackend.sent
     finally:
         OpeningBackend.reply = None
+
+
+def assert_wire(message: EmailMessage, expected: Headers) -> None:
+    assert (message.to, message.cc, message.bcc) == expected
+    assert carries_exactly(message, expected)
+
+
+def transmit_forecast(delivery: NotificationDelivery, expected: Headers) -> None:
+    delivery.refresh_from_db()
+    with replying(lambda _: None) as sent:
+        assert process_notification(delivery.pk, delivery.available_at)
+    (message,) = sent
+    assert_wire(message, expected)
