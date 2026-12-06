@@ -21,6 +21,7 @@ from rest_framework.test import APIRequestFactory
 from rest_framework.views import APIView
 
 from pyracast.accounts import authorization
+from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import Membership, SupportVisit, Tenant, WorkspaceRole
 from pyracast.api.permissions import ROUTE_POLICIES, Access, Policy, RoutePolicy
 from pyracast.api.session import SessionView
@@ -269,7 +270,7 @@ def concrete(route: str, ids: dict[str, int]) -> str:
 def test_each_role_meets_the_route_policy(route: str, method: str) -> None:
     system = make_system()
     plant = create_plant(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         system.region.pk,
         PlantParameters(name="Plant", dc_capacity_mw=10),
@@ -466,7 +467,7 @@ def test_a_visit_reads_every_tenant_route_as_the_administrator_and_changes_nothi
 ) -> None:
     system = make_system()
     plant = create_plant(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         system.region.pk,
         PlantParameters(name="Plant", dc_capacity_mw=10),

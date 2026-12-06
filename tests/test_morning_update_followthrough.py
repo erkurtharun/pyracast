@@ -10,6 +10,7 @@ from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
 
+from pyracast.accounts.authorization import Member as WorkspaceMember
 from pyracast.accounts.models import UserLanguagePreference
 from pyracast.forecast_method.contract import Member
 from pyracast.forecasts.models import CollectionJob, DispatcherPhase
@@ -414,7 +415,7 @@ def test_the_console_explains_the_consequences_of_a_move_to_an_unqualified_zone(
 ) -> None:
     system, _ = neutral_plant(monkeypatch)
     request_location_change(
-        system.member,
+        WorkspaceMember(system.member),
         system.region.pk,
         system.tenant.pk,
         expected_revision=system.region.revision,

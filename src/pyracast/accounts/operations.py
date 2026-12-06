@@ -8,7 +8,12 @@ from django.db.models.functions import Lower
 from django.utils import timezone
 
 from pyracast.accounts.audit import SecurityEvent, record_security_event
-from pyracast.accounts.authorization import authorize_workspace_admin, require_platform_admin
+from pyracast.accounts.authorization import (
+    WorkspaceAccess,
+    authorize,
+    authorize_change,
+    require_platform_admin,
+)
 from pyracast.accounts.event_mail import enqueue_role_mail
 from pyracast.accounts.models import (
     InvitationRevocation,
@@ -42,17 +47,17 @@ def _refuse_administrator(membership: Membership | None) -> None:
 
 
 @transaction.atomic
-def remove_workspace_member(
-    actor: User, tenant_id: int, user_id: int, *, platform: bool = False
-) -> bool:
-    # A refused caller or target locks nothing. Then the member's account rows before the
-    # workspace, the order of every transaction that locks a person and a workspace: an
-    # acceptance or an address verified meanwhile is among what is read below, and the target is
-    # checked again under those locks.
-    authorize_workspace_admin(actor, tenant_id, platform=platform, lock=False)
-    _refuse_administrator(_membership(tenant_id, user_id).first())
+def remove_workspace_member(access: WorkspaceAccess, tenant_id: int, user_id: int) -> bool:
+    # A refused caller locks nothing and an account that is no member here no account; a member's
+    # account is locked before the workspace, as everywhere, and read again under both locks.
+    authorize(access, tenant_id, role=WorkspaceRole.ADMIN)
+    target = _membership(tenant_id, user_id).first()
+    _refuse_administrator(target)
+    if target is None:
+        authorize_change(access, tenant_id, role=WorkspaceRole.ADMIN)
+        return False
     lock_account(user_id)
-    authorize_workspace_admin(actor, tenant_id, platform=platform)
+    actor = authorize_change(access, tenant_id, role=WorkspaceRole.ADMIN).user
     membership = _membership(tenant_id, user_id).select_related("user").first()
     if membership is None:
         return False

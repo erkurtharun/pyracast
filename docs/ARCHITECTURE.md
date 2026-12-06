@@ -93,7 +93,7 @@ Authorization is checked at three places, so that no single omission opens data:
 3. Operations check the role again through `accounts/authorization.py`. A writer locks the tenant
    row first and rereads its membership under that lock, so a reassignment or removal cannot
    interleave with a write; reads take no tenant lock. Console operations and calibration commands pass
-   `platform=True` to check the platform role before taking the tenant lock.
+   `Platform(user)` to check the platform role before taking the tenant lock.
 
 Lock order: a transaction that locks a person's account (`auth_user`, `FOR NO KEY UPDATE`)
 locks it before any workspace row. Workspace rows follow as tenant, region, plant, then request

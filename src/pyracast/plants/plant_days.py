@@ -3,10 +3,9 @@ from datetime import UTC, date, datetime, timedelta
 from typing import Any, Literal, cast
 from zoneinfo import ZoneInfo
 
-from django.contrib.auth.models import User
 from django.utils import timezone
 
-from pyracast.accounts.authorization import tenant_membership
+from pyracast.accounts.authorization import WorkspaceAccess, authorize
 from pyracast.db import read_snapshot
 from pyracast.errors import DomainError, ErrorCode
 from pyracast.forecasts.faults import DamagedStoredDataError, log_fault, stored_data
@@ -97,9 +96,9 @@ class PlantDays:
     production: tuple[ProductionDay, ...]
 
 
-def plant_days(actor: User, tenant_id: int, region_id: int, plant_id: int) -> PlantDays:
+def plant_days(access: WorkspaceAccess, tenant_id: int, region_id: int, plant_id: int) -> PlantDays:
     with read_snapshot():
-        tenant_membership(actor, tenant_id)
+        authorize(access, tenant_id)
         region = Region.objects.active().get(pk=region_id, tenant_id=tenant_id)
         plant = Plant.objects.get(pk=plant_id, region=region)
         plant.region = region

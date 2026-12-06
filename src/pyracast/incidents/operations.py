@@ -9,7 +9,7 @@ from django.db.models import Q
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 
-from pyracast.accounts.authorization import tenant_membership
+from pyracast.accounts.authorization import WorkspaceAccess, authorize_change
 from pyracast.accounts.models import WorkspaceRole
 from pyracast.errors import UNEXPECTED, ConflictError, DomainError, ErrorCode
 from pyracast.incidents.models import (
@@ -210,7 +210,7 @@ def prepare_incident(
 
 
 def save_incident(
-    actor: User,
+    access: WorkspaceAccess,
     tenant_id: int,
     region_id: int,
     plant_id: int,
@@ -220,7 +220,7 @@ def save_incident(
     **values: Any,
 ) -> PlantIncident:
     with transaction.atomic():
-        tenant_membership(actor, tenant_id, role=WorkspaceRole.ADMIN, lock=True)
+        actor = authorize_change(access, tenant_id, role=WorkspaceRole.ADMIN).user
         plant = lock_incident_plant(tenant_id, region_id, plant_id)
         row = prepare_incident(
             actor,
@@ -233,7 +233,7 @@ def save_incident(
 
 
 def create_incident(
-    actor: User,
+    access: WorkspaceAccess,
     tenant_id: int,
     region_id: int,
     plant_id: int,
@@ -242,7 +242,7 @@ def create_incident(
     **values: Any,
 ) -> PlantIncident:
     with transaction.atomic():
-        tenant_membership(actor, tenant_id, role=WorkspaceRole.ADMIN, lock=True)
+        actor = authorize_change(access, tenant_id, role=WorkspaceRole.ADMIN).user
         plant = lock_incident_plant(tenant_id, region_id, plant_id)
         previous = _replay(actor, plant, idempotency_key, values)
         if previous is not None:
@@ -286,7 +286,7 @@ def prepare_incident_finish(
 
 
 def finish_incident(
-    actor: User,
+    access: WorkspaceAccess,
     tenant_id: int,
     region_id: int,
     plant_id: int,
@@ -297,7 +297,7 @@ def finish_incident(
     cancel: bool = False,
 ) -> PlantIncident:
     with transaction.atomic():
-        tenant_membership(actor, tenant_id, role=WorkspaceRole.ADMIN, lock=True)
+        actor = authorize_change(access, tenant_id, role=WorkspaceRole.ADMIN).user
         plant = lock_incident_plant(tenant_id, region_id, plant_id)
         row = prepare_incident_finish(
             actor,

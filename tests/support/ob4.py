@@ -9,6 +9,7 @@ from django.test import Client
 from django.urls import reverse
 from django.utils import timezone
 
+from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import Membership, Tenant, WorkspaceRole
 from pyracast.plants.approval import declaration_fingerprint
 from pyracast.plants.models import MountingType, Plant
@@ -42,7 +43,7 @@ def site_free(monkeypatch: pytest.MonkeyPatch) -> SiteFree:
     tenant = Tenant.objects.create(name="Solar workspace")
     Membership.objects.create(tenant=tenant, user=member, role=WorkspaceRole.ADMIN)
     region = submit_site(
-        member,
+        Member(member),
         tenant.pk,
         PlantParameters(
             name="Solar plant",

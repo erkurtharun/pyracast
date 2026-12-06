@@ -8,6 +8,7 @@ from django.utils import timezone
 from dramatiq import Message
 from dramatiq.brokers.stub import StubBroker
 
+from pyracast.accounts.authorization import Member
 from pyracast.forecasts.models import CollectionJob, CollectionJobStatus
 from pyracast.method_forecasts.models import MethodSlotJob, SlotStatus
 from pyracast.notifications import runtime
@@ -45,7 +46,7 @@ def test_catch_up_cycle_schedules_method_update_before_publishing_reminder(
     schedule.times = ["09:00", "10:00"]
     schedule.save(update_fields=("times",))
     plant = create_plant(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         system.region.pk,
         PlantParameters(name="Electrical plant", dc_capacity_mw=130, export_limit_mw=100),

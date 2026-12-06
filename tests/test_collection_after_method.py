@@ -10,6 +10,7 @@ from django.utils import timezone
 from dramatiq import Message
 from dramatiq.brokers.stub import StubBroker
 
+from pyracast.accounts.authorization import Member
 from pyracast.forecasts.jobs.ready import pending_job_ids
 from pyracast.forecasts.models import CollectionJob
 from pyracast.forecasts.scheduler import enqueue_due
@@ -222,7 +223,7 @@ def test_only_an_eligible_method_job_of_the_same_region_and_morning_holds_collec
     elif guard == "unqualified":
         type(system.region).objects.filter(pk=system.region.pk).update(timezone="Europe/Berlin")
     elif guard == "trashed":
-        trash_region(system.member, system.tenant.pk, system.region.pk)
+        trash_region(Member(system.member), system.tenant.pk, system.region.pk)
     held = set(
         CollectionJob.objects.filter(
             awaiting_method_issue(AFTER_MORNING), pk__in=provider_jobs

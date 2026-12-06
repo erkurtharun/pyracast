@@ -5,6 +5,7 @@ from django.core.management import call_command
 from django.core.management.base import CommandError
 from django.db import OperationalError
 
+from pyracast.accounts.authorization import Member, Platform
 from pyracast.background.retry_policy import CALIBRATION
 from pyracast.plants import training
 from pyracast.plants.automation import set_calibration_automation
@@ -88,8 +89,8 @@ def test_a_configuration_revision_completes_open_runs_as_superseded(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     system, plant = make_plant(monkeypatch)
-    scope = (system.member, system.tenant.pk, system.region.pk, plant.pk)
-    enabled = set_calibration_automation(system.admin, *scope[1:], enabled=True)
+    scope = (Member(system.member), system.tenant.pk, system.region.pk, plant.pk)
+    enabled = set_calibration_automation(Platform(system.admin), *scope[1:], enabled=True)
     run = request_run(system, plant)
 
     revise_plant(*scope, PlantParameters(name="Changed", dc_capacity_mw=140))
@@ -258,7 +259,7 @@ def test_requested_and_prepared_runs_pin_the_same_inputs_for_one_window(
     assert plant.current_configuration_id is not None
 
     requested = request_calibration(
-        system.admin,
+        Platform(system.admin),
         system.tenant.pk,
         system.region.pk,
         plant.pk,

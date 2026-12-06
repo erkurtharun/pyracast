@@ -6,6 +6,7 @@ from django.test import Client
 from django.urls import reverse
 from django.utils import timezone
 
+from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import UserLanguagePreference
 from pyracast.connections.models import ProviderAccount, SiteBinding
 from pyracast.forecasts.models import CollectionJob, RequestAttempt
@@ -44,7 +45,7 @@ def records_of_one_plant(monkeypatch: pytest.MonkeyPatch) -> dict[type[Model], M
         cutoff_at=NOW,
     )
     configure_reminders(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         system.region.pk,
         language="en",
@@ -141,68 +142,19 @@ def test_support_visits_show_their_workspace_and_accessed_data_read_only() -> No
     assert b"Add support visit" not in page.content
     detail = client.get(f"{records}{visit.pk}/change/")
     assert detail.status_code == 200
-    assert b"Data accessed" in detail.content
-    assert b"Plants and settings" in detail.content
+    assert b"Data viewed" in detail.content
+    assert "<p>sites · ".encode() in detail.content
     assert b'name="_save"' not in detail.content
     assert client.post(f"{records}{visit.pk}/change/", {}).status_code == 403
     assert client.get(f"{records}{visit.pk}/delete/").status_code == 404
     assert client.get(f"{records}add/").status_code == 404
 
 
-@pytest.mark.parametrize(
-    ("language", "labels"),
-    [
-        (
-            "en",
-            (
-                "Production",
-                "Outages",
-                "Location change requests",
-                "Forecast email",
-                "Inbox",
-                "Members",
-                "Recycle bin",
-            ),
-        ),
-        (
-            "tr",
-            (
-                "Üretim",
-                "Kesintiler",
-                "Konum değişikliği talepleri",
-                "Tahmin e-postas\u0131",
-                "Gelen kutusu",
-                "Üyeler",
-                "Geri dönüşüm kutusu",
-            ),
-        ),
-    ],
-)
-def test_the_console_names_the_screens_read_during_a_visit(
-    language: str, labels: tuple[str, ...], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    screens = workspace_screens(monkeypatch)
-    client, visit = operator_in_visit(screens.tenant)
-    UserLanguagePreference.objects.update_or_create(
-        user=visit.user, defaults={"language": language}
-    )
-    headers = support_headers(client, visit)
-    paths = screens.paths()
-    for name in ("production", "outages", "location", "email", "pending", "members", "trash"):
-        assert client.get(paths[name], headers=headers).status_code == 200, name
-    detail = client.get(f"/admin/accounts/supportvisit/{visit.pk}/change/")
-    assert detail.status_code == 200
-    html = detail.content.decode()
-    assert f'<html lang="{language}"' in html
-    for label in labels:
-        assert f"{label} · " in html
-
-
 def test_support_visit_filters_and_times_use_the_console_record(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from pyracast.accounts import support
-    from pyracast.accounts.models import SupportClosing, SupportRead, SupportScreen, Tenant
+    from pyracast.accounts.models import SupportClosing, SupportRead, Tenant
     from tests.support.domain import make_system
     from tests.support.support_visits import open_path, operator_in_visit, visits
 
@@ -216,7 +168,7 @@ def test_support_visit_filters_and_times_use_the_console_record(
     plant = Plant.objects.create(region=system.region, name="Removed plant")
     read = SupportRead.objects.create(
         visit=closed,
-        screen=SupportScreen.FORECAST,
+        resource="regions/plants/forecast",
         site_id=system.region.pk,
         read_at=closed.started_at,
     )
@@ -240,7 +192,10 @@ def test_support_visit_filters_and_times_use_the_console_record(
     assert f"{formatted(expired.ends_at)} · Expired".encode() in all_rows.content
     detail = client.get(f"{records}{closed.pk}/change/")
     assert formatted(closed.started_at).encode() in detail.content
-    assert f"Forecast · {system.region.pk} · {formatted(read.read_at)}".encode() in detail.content
+    assert (
+        f"regions/plants/forecast · {system.region.pk} · {formatted(read.read_at)}".encode()
+        in detail.content
+    )
     assert b"Removed plant" not in detail.content
     assert str(closed.started_at).encode() not in detail.content
 

@@ -5,6 +5,7 @@ from allauth.account.models import EmailAddress
 from django.contrib.auth.models import User
 from django.core import mail
 
+from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import Membership
 from pyracast.accounts.operations import remove_workspace_member
 from pyracast.notifications.jobs import process_notification
@@ -28,7 +29,7 @@ def test_removing_a_verified_alias_preserves_other_members_and_external_addresse
     Membership.objects.create(tenant=system.tenant, user=blank)
     EmailAddress.objects.create(user=removed, email="alias@example.com", verified=True)
     schedule = configure_reminders(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         system.region.pk,
         enabled=True,
@@ -42,7 +43,7 @@ def test_removing_a_verified_alias_preserves_other_members_and_external_addresse
         "alias@example.com": [removed_membership.pk],
         retained.email: [retained_membership.pk],
     }
-    remove_workspace_member(system.member, system.tenant.pk, removed.pk)
+    remove_workspace_member(Member(system.member), system.tenant.pk, removed.pk)
     schedule.refresh_from_db()
     assert schedule_addresses(schedule) == [retained.email, "external@example.com"]
     assert ties(schedule) == {retained.email: [retained_membership.pk]}
@@ -57,7 +58,7 @@ def test_retention_purge_between_delivery_lookup_and_region_lock_cancels_transmi
     schedule = delivery.schedule
     actor = schedule.configured_by
     assert actor is not None
-    trash_region(actor, schedule.region.tenant_id, schedule.region_id)
+    trash_region(Member(actor), schedule.region.tenant_id, schedule.region_id)
     schedule.region.refresh_from_db()
     deleted_at = schedule.region.deleted_at
     assert deleted_at is not None

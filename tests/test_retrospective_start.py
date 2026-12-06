@@ -6,6 +6,7 @@ import pytest
 from django.contrib.auth.models import User
 from django.db import IntegrityError, OperationalError, connection, transaction
 
+from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import Membership, Tenant, WorkspaceRole
 from pyracast.db import read_snapshot, violated_constraint
 from pyracast.errors import (
@@ -127,7 +128,7 @@ def test_the_period_requires_an_approved_tracking_plant_with_eligible_days(
         elif missing == "days":
             pending_slot(plant, datetime(2026, 4, 3, 5, 40, tzinfo=UTC))
         elif missing == "active":
-            trash_region(system.member, system.tenant.pk, system.region.pk)
+            trash_region(Member(system.member), system.tenant.pk, system.region.pk)
     plant.refresh_from_db()
     assert computable_period(plant, NOW) is None
 
@@ -212,7 +213,7 @@ def test_invalid_calculations_store_neither_a_request_nor_units(
         now = datetime.combine(last + timedelta(days=2), NOW.timetz())
         pending_slot(plant, now)
     elif case == "trashed":
-        trash_region(system.member, system.tenant.pk, system.region.pk)
+        trash_region(Member(system.member), system.tenant.pk, system.region.pk)
     with pytest.raises(DomainError) as error:
         retrospective.start_retrospective(
             system.admin,
@@ -524,7 +525,7 @@ def test_start_rechecks_an_active_plant_after_resolving_its_identity(
     def lock(
         tenant_id: int, region_id: int, plant_id: int, *, nowait: bool = False
     ) -> Plant | None:
-        committed_elsewhere(lambda: trash_region(system.member, tenant_id, region_id))
+        committed_elsewhere(lambda: trash_region(Member(system.member), tenant_id, region_id))
         return lock_plant(tenant_id, region_id, plant_id, nowait=nowait)
 
     monkeypatch.setattr(retrospective, "lock_plant", lock)

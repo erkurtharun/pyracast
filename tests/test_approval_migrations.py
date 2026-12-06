@@ -6,6 +6,7 @@ from django.db import connection, models
 from django.db.migrations.executor import MigrationExecutor
 from django.utils import timezone
 
+from pyracast.accounts.authorization import Member, Platform
 from pyracast.connections.models import BindingHealth, ProviderAccount, SiteBinding
 from pyracast.errors import ConflictError, ErrorCode
 from pyracast.forecasts.models import CollectionEndpoint, CollectionJob
@@ -60,14 +61,17 @@ def test_upgrade_keeps_the_live_approval_slot_and_each_historical_location(
     Region.objects.filter(pk=region_id).update(timezone="Europe/Berlin")
     SiteBinding.objects.filter(pk=system.binding.pk).update(timezone="Europe/Berlin")
     plant = create_plant(
-        system.member, system.tenant.pk, region_id, PlantParameters(name="Plant", dc_capacity_mw=13)
+        Member(system.member),
+        system.tenant.pk,
+        region_id,
+        PlantParameters(name="Plant", dc_capacity_mw=13),
     )
     old_approval = NOW - timedelta(days=2)
     validate_binding(system.admin, system.binding.pk, FakeAdapter(), old_approval)
     approve_region(system.admin, region_id, system.binding.pk, old_approval)
 
     correct_location(
-        system.admin,
+        Platform(system.admin),
         region_id,
         expected_revision=1,
         latitude=39,

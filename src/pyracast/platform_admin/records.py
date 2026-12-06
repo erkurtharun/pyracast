@@ -385,7 +385,7 @@ class SupportVisitAdmin(ReadOnlyAdmin):
     list_filter = (SupportWorkspaceFilter,)
     list_select_related = ("user",)
     ordering = ("-started_at", "-pk")
-    fields = (*list_display, "accessed_data")
+    fields = (*list_display, "viewed_data")
     readonly_fields = fields
 
     @admin.display(description=gettext_lazy("Start"), ordering="started_at")
@@ -412,8 +412,8 @@ class SupportVisitAdmin(ReadOnlyAdmin):
         closing = SupportClosing(visit.closing or SupportClosing.EXPIRED)
         return f"{moment} · {closing.label}"
 
-    @admin.display(description=gettext_lazy("Data accessed"))
-    def accessed_data(self, visit: SupportVisit) -> SafeString:
+    @admin.display(description=gettext_lazy("Data viewed"))
+    def viewed_data(self, visit: SupportVisit) -> SafeString:
         reads = list(visit.reads.order_by("read_at", "pk"))
         names = dict(
             Plant.objects.filter(
@@ -428,7 +428,7 @@ class SupportVisitAdmin(ReadOnlyAdmin):
             "<p>{}{} · {}</p>",
             (
                 (
-                    read.get_screen_display(),
+                    read.resource,
                     "" if read.site_id is None else f" · {names.get(read.site_id, read.site_id)}",
                     _console_time(read.read_at),
                 )

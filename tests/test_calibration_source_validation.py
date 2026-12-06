@@ -4,6 +4,7 @@ from typing import Any
 
 import pytest
 
+from pyracast.accounts.authorization import Member, Platform
 from pyracast.forecasts.models import HistoricalReferenceImport
 from pyracast.irradiance import local_day_bounds
 from pyracast.plants.automation import set_calibration_automation
@@ -138,7 +139,7 @@ def test_real_fit_distinguishes_imported_product_from_current_hobby_validation(
     assert plant.current_configuration_id is not None
     PlantConfiguration.objects.filter(pk=plant.current_configuration_id).update(created_at=NOW)
     set_calibration_automation(
-        system.admin, system.tenant.pk, system.region.pk, plant.pk, enabled=True
+        Platform(system.admin), system.tenant.pk, system.region.pk, plant.pk, enabled=True
     )
     imported = HistoricalReferenceImport.objects.create(
         binding=system.binding,
@@ -165,7 +166,7 @@ def test_real_fit_distinguishes_imported_product_from_current_hobby_validation(
             observations.append(ObservationInput(start, start + timedelta(hours=1), 26))
             start += timedelta(hours=1)
     import_observations(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         system.region.pk,
         plant.pk,

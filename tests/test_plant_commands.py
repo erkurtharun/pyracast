@@ -8,6 +8,7 @@ from django.core.management import call_command
 from django.core.management.base import CommandError
 from django.utils import timezone
 
+from pyracast.accounts.authorization import Platform
 from pyracast.accounts.models import Membership, WorkspaceRole
 from pyracast.plants.automation import set_calibration_automation
 from pyracast.plants.models import (
@@ -130,7 +131,7 @@ def test_calibrate_plant_run_reports_the_result_when_automation_promotes_it(
 ) -> None:
     system, plant = make_plant(monkeypatch)
     set_calibration_automation(
-        system.admin, system.tenant.pk, system.region.pk, plant.pk, enabled=True
+        Platform(system.admin), system.tenant.pk, system.region.pk, plant.pk, enabled=True
     )
     import_fit_history(system, plant)
     run = CalibrationRun.objects.get(plant=plant)

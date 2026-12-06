@@ -14,6 +14,7 @@ from django.utils import dateformat, timezone, translation
 from django.utils.html import escape
 from psycopg import sql
 
+from pyracast.accounts.authorization import Member
 from pyracast.accounts.invitations import invite_workspace_member
 from pyracast.accounts.models import (
     Membership,
@@ -97,7 +98,7 @@ def another_workspace(name: str, address: str, language: str | None = None) -> R
     administrator = addressed(User.objects.create_user(username=address), address, language)
     Membership.objects.create(tenant=tenant, user=administrator, role=WorkspaceRole.ADMIN)
     return submit_region(
-        administrator, tenant.pk, name=name, latitude=41, longitude=30, timezone="UTC"
+        Member(administrator), tenant.pk, name=name, latitude=41, longitude=30, timezone="UTC"
     )
 
 
@@ -149,7 +150,7 @@ def test_an_invitation_writes_one_intent_naming_only_its_invitation() -> None:
     administrator = User.objects.create_user(username="workspace-admin", email="admin@example.com")
     Membership.objects.create(tenant=tenant, user=administrator, role=WorkspaceRole.ADMIN)
 
-    invitation = invite_workspace_member(administrator, tenant.pk, "guest@example.com")
+    invitation = invite_workspace_member(Member(administrator), tenant.pk, "guest@example.com")
 
     mail = OutboundMail.objects.get()
     assert (mail.kind, mail.recipient, mail.context, mail.invitation_id) == (
@@ -342,7 +343,7 @@ def test_a_decision_mail_for_a_plant_in_the_trash_is_not_sent(recorder: type[Rec
 
     system = plant_system()
     decide(system, ReviewDecision.REJECT)
-    trash_region(system.member, system.tenant.pk, system.region.pk)
+    trash_region(Member(system.member), system.tenant.pk, system.region.pk)
 
     assert deliver_mail() == 0
     assert OutboundMail.objects.values_list("status", "last_error").get() == (
@@ -414,7 +415,9 @@ def test_each_plant_reaches_only_its_own_workspace() -> None:
     other_tenant = Tenant.objects.create(name="Other")
     other_admin = addressed(User.objects.create_user(username="other"), "other@example.com")
     Membership.objects.create(tenant=other_tenant, user=other_admin, role=WorkspaceRole.ADMIN)
-    submit_region(other_admin, other_tenant.pk, name="O", latitude=41, longitude=30, timezone="UTC")
+    submit_region(
+        Member(other_admin), other_tenant.pk, name="O", latitude=41, longitude=30, timezone="UTC"
+    )
 
     decide(first, ReviewDecision.REJECT)
 

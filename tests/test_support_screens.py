@@ -9,6 +9,7 @@ from django.db.models import Model
 from django.test import Client
 from openpyxl import load_workbook
 
+from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import Membership, OutboundMail, Tenant, WorkspaceInvitation
 from pyracast.api.permissions import ROUTE_POLICIES, TENANT
 from pyracast.change_requests.models import ChangeRequest
@@ -198,8 +199,8 @@ def test_opening_change_requests_during_a_visit_does_not_mark_outcomes_seen(
         answer(member, path) for member in (viewer, admin) for path in customer_paths
     ] == before_answers
     assert customer_rows() == before_rows
-    assert list(reads().objects.filter(visit=visit).values_list("screen", "site_id")) == [
-        ("inbox", None),
+    assert list(reads().objects.filter(visit=visit).values_list("resource", "site_id")) == [
+        ("change-requests", None),
     ]
 
 
@@ -210,7 +211,7 @@ def test_a_visit_cannot_read_another_workspaces_objects(screens: WorkspaceScreen
     other = User.objects.create_user(username="foreign-workspace-admin")
     membership = Membership.objects.create(tenant=foreign, user=other, role="admin")
     region = submit_region(
-        other,
+        Member(other),
         foreign.pk,
         name="Foreign site",
         latitude=40,
@@ -226,7 +227,10 @@ def test_a_visit_cannot_read_another_workspaces_objects(screens: WorkspaceScreen
     validate_binding(visit.user, binding.pk, FakeAdapter(), NOW)
     approve_region(visit.user, region.pk, binding.pk, NOW)
     plant = create_plant(
-        other, foreign.pk, region.pk, PlantParameters(name="Foreign plant", dc_capacity_mw=10)
+        Member(other),
+        foreign.pk,
+        region.pk,
+        PlantParameters(name="Foreign plant", dc_capacity_mw=10),
     )
     assert plant.current_configuration_id is not None
     proposal = ChangeRequest.objects.create(
@@ -246,7 +250,7 @@ def test_a_visit_cannot_read_another_workspaces_objects(screens: WorkspaceScreen
         expires_at=screens.invitation.expires_at,
     )
     trash = submit_region(
-        other,
+        Member(other),
         foreign.pk,
         name="Foreign bin site",
         latitude=41,

@@ -8,6 +8,7 @@ from django.conf import LazySettings
 from django.db import IntegrityError, connection, connections, transaction
 from django.utils import timezone
 
+from pyracast.accounts.authorization import Member
 from tests.support.method_issues import (
     LIVE_SLOT as SLOT,
 )
@@ -143,7 +144,7 @@ def test_a_delivery_without_eligible_work_claims_no_attempt(
         system.region.timezone = "Europe/Berlin"
         system.region.save(update_fields=("timezone",))
     if cause == "trashed":
-        trash_region(system.member, system.tenant.pk, system.region.pk)
+        trash_region(Member(system.member), system.tenant.pk, system.region.pk)
     if cause == "empty_registry":
         monkeypatch.setattr(issue, "VERSIONS", {})
     deliver_method_issue(job.pk + 1 if cause == "missing" else job.pk)

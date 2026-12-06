@@ -5,6 +5,7 @@ from django.db import connection
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 
+from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import Membership, Tenant, WorkspaceRole
 from pyracast.notifications.models import (
     NotificationSettings,
@@ -29,7 +30,7 @@ def reminded_plant() -> None:
     system = make_system(approved=True)
     Plant.objects.create(region=system.region, name="Crowded park")
     configure_reminders(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         system.region.pk,
         language="en",

@@ -12,6 +12,7 @@ from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
 from pyracast import erasure, trash
+from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import Membership
 from pyracast.accounts.operations import remove_workspace_member
 from pyracast.erasure import erase_account
@@ -105,7 +106,7 @@ def events(system: System) -> int:
 
 
 def remove(system: System, user: User) -> bool:
-    return remove_workspace_member(system.member, system.tenant.pk, user.pk)
+    return remove_workspace_member(Member(system.member), system.tenant.pk, user.pk)
 
 
 def erase(_: System, user: User) -> bool:
@@ -407,7 +408,7 @@ def a_trashed_region_whose_visible_schedule_holds_only_a_choice_of(
     save(system)
     chosen(schedule_of(system), alice, RecipientRole.BCC)
     schedule_id = schedule_of(system).pk
-    trash_region(system.member, system.tenant.pk, system.region.pk)
+    trash_region(Member(system.member), system.tenant.pk, system.region.pk)
     deleting = trash._delete
 
     def delete(rows: Any, budget: Any) -> None:
@@ -492,7 +493,7 @@ def saving(system: System) -> Callable[[], str]:
 
     def run() -> str:
         configure_reminders(
-            system.member, system.tenant.pk, system.region.pk, disclosure=digest, **settings
+            Member(system.member), system.tenant.pk, system.region.pk, disclosure=digest, **settings
         )
         return "saved"
 

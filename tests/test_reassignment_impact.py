@@ -5,6 +5,7 @@ from django.contrib.auth.models import User
 from django.urls import reverse
 from django.utils import timezone
 
+from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import (
     InvitationRevocation,
     Membership,
@@ -28,7 +29,12 @@ def member(tenant: Tenant, address: str, role: str, *, active: bool = True) -> U
 
 def plant(tenant: Tenant, actor: User, name: str, *, automated: bool) -> Plant:
     region = submit_region(
-        actor, tenant.pk, name=name, latitude=40 + len(name) / 100, longitude=29, timezone="UTC"
+        Member(actor),
+        tenant.pk,
+        name=name,
+        latitude=40 + len(name) / 100,
+        longitude=29,
+        timezone="UTC",
     )
     created = Plant.objects.create(region=region, name=name)
     if automated:

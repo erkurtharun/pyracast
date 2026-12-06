@@ -3916,26 +3916,8 @@ msgstr "Yetki kalktı"
 msgid "Platform administrator accounts cannot join a workspace."
 msgstr "Platform yöneticisi hesapları bir çalışma alanına katılamaz."
 
-msgid "Data accessed"
-msgstr "Erişilen veriler"
-
-msgid "Plants and settings"
-msgstr "Santraller ve ayarlar"
-
-msgid "Production"
-msgstr "Üretim"
-
-msgid "Outages"
-msgstr "Kesintiler"
-
-msgid "Inbox"
-msgstr "Gelen kutusu"
-
-msgid "Recycle bin"
-msgstr "Geri dönüşüm kutusu"
-
-msgid "Comparison"
-msgstr "Karşılaştırma"
+msgid "Data viewed"
+msgstr "Görüntülenen veriler"
 
 msgid "Support visit ended."
 msgstr "Destek ziyareti sona erdi."

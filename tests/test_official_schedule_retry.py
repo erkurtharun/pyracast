@@ -7,6 +7,7 @@ from django.contrib.auth.models import User
 from django.utils import timezone
 from dramatiq.brokers.stub import StubBroker
 
+from pyracast.accounts.authorization import Member
 from pyracast.background.clock import Clock
 from pyracast.epias import AUTH_URL, TIMEZONE, EpiasClient, EpiasError
 from pyracast.metering import official_schedule_runtime, official_schedules
@@ -231,7 +232,7 @@ def test_resuming_rate_limited_collection_keeps_the_jobs_delay_and_attempts(
                 plant=plant, starts_on=YESTERDAY, ends_before=YESTERDAY + DAY
             )
         else:
-            trash_region(system.member, system.tenant.pk, system.region.pk)
+            trash_region(Member(system.member), system.tenant.pk, system.region.pk)
         raise error
 
     monkeypatch.setattr(official_schedule_runtime, "collect_official_schedule", throttled)
@@ -247,7 +248,7 @@ def test_resuming_rate_limited_collection_keeps_the_jobs_delay_and_attempts(
             clock.setattr(timezone, "now", lambda: resume)
             assert official_schedules.revoke_official_schedule(selected.pk, actor=system.admin)
     else:
-        restore_region(system.member, system.tenant.pk, system.region.pk)
+        restore_region(Member(system.member), system.tenant.pk, system.region.pk)
         enqueue_official_schedule_jobs(resume)
 
     monkeypatch.setattr(
@@ -273,14 +274,14 @@ def test_resuming_rate_limited_discovery_keeps_the_jobs_delay_and_attempts(
     error = _http_error(429, 5)
 
     def throttled(*_args: object, **_kwargs: object) -> None:
-        trash_region(system.member, system.tenant.pk, system.region.pk)
+        trash_region(Member(system.member), system.tenant.pk, system.region.pk)
         raise error
 
     monkeypatch.setattr(official_schedules, "discover_official_schedule_mapping", throttled)
     assert not run_official_schedule_discovery(job.pk, now=NOW)
     job.refresh_from_db()
     assert job.status == EpiasJobStatus.SUPERSEDED
-    restore_region(system.member, system.tenant.pk, system.region.pk)
+    restore_region(Member(system.member), system.tenant.pk, system.region.pk)
     resume = NOW + timedelta(seconds=5)
     actor = OFFICIAL_SCHEDULE_DISCOVERY.make_actor(StubBroker())
     assert dispatch_official_schedule_discovery(actor, now=resume) == 0

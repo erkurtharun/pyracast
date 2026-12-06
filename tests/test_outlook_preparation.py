@@ -8,6 +8,7 @@ from django.db import connection
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
+from pyracast.accounts.authorization import Member
 from pyracast.forecasts.intraday import native_actual_snapshots
 from pyracast.forecasts.models import CollectionJob
 from pyracast.incidents.operations import save_incident
@@ -94,7 +95,7 @@ def test_ended_incident_still_produces_completed_day_scenario(
     snapshot = publish_snapshot(snapshot_for(system, day, power_kw=0.2))
     start, _ = local_day_bounds(day, system.binding.timezone)
     save_incident(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         system.region.pk,
         plant.pk,

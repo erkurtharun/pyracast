@@ -3,6 +3,7 @@ from datetime import timedelta
 import pytest
 from django.utils import timezone
 
+from pyracast.accounts.authorization import Member
 from pyracast.incidents.operations import save_incident
 from pyracast.irradiance import local_day_bounds
 from pyracast.plants.incident_forecasts import MethodDayPower, incident_scenario
@@ -38,7 +39,7 @@ def test_outage_scenario_uses_the_method_steps_and_slot_vintage(
     recorded_at = SLOT + timedelta(minutes=-1 if recorded_before else 1)
     monkeypatch.setattr(timezone, "now", lambda: recorded_at)
     save_incident(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         system.region.pk,
         plant.pk,

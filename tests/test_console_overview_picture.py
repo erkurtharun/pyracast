@@ -7,6 +7,7 @@ from django.test import Client
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 
+from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import Membership, WorkspaceRole
 from pyracast.connections.models import BindingHealth, SiteBinding
 from pyracast.epias import EpiasError
@@ -53,11 +54,16 @@ def test_the_overview_counts_suspended_plants_and_plants_needing_attention() -> 
 def test_the_plant_list_filters_plants_with_a_pending_location_change() -> None:
     system = make_system()
     other = submit_region(
-        system.member, system.tenant.pk, name="Other", latitude=41, longitude=30, timezone="UTC"
+        Member(system.member),
+        system.tenant.pk,
+        name="Other",
+        latitude=41,
+        longitude=30,
+        timezone="UTC",
     )
     decide_review(system.admin, other.pk, ReviewDecision.REJECT, reason="Wrong coordinates.")
     request_location_change(
-        system.member,
+        Member(system.member),
         other.pk,
         system.tenant.pk,
         expected_revision=other.revision,

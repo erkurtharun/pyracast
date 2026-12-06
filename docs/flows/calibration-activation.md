@@ -15,7 +15,7 @@ sequenceDiagram
     participant DB as PostgreSQL
     A->>C: Select a run or restore the baseline
     C->>DB: operator_scope resolves user and active plant
-    C->>C: authorize_workspace_admin(..., platform=True)
+    C->>C: authorize_change(Platform(user), ...)
     alt Platform role refused
         C-->>A: platform_admin_required before any row lock
     else Authorized

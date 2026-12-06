@@ -5,6 +5,7 @@ import pytest
 from django.db import transaction
 from django.utils import timezone
 
+from pyracast.accounts.authorization import Member, Platform
 from pyracast.forecasts.history import HISTORY_SELECTION_POLICY
 from pyracast.forecasts.models import CollectionJob, ForecastResult, ForecastSnapshot
 from pyracast.irradiance import local_day_bounds
@@ -27,7 +28,7 @@ def make_plant(monkeypatch: pytest.MonkeyPatch) -> tuple[System, Plant]:
     monkeypatch.setattr(timezone, "now", lambda: NOW)
     system = make_system(approved=True)
     plant = create_plant(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         system.region.pk,
         PlantParameters(name="Plant", dc_capacity_mw=130, export_limit_mw=100),
@@ -140,7 +141,7 @@ def publish_snapshot(
 def request_run(system: System, plant: Plant) -> CalibrationRun:
     assert plant.current_configuration_id is not None
     return request_calibration(
-        system.admin,
+        Platform(system.admin),
         system.tenant.pk,
         system.region.pk,
         plant.pk,

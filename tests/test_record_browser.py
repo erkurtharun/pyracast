@@ -4,6 +4,7 @@ from django.db import connection
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 
+from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import WorkspaceAdminChange, WorkspaceMemberRemoval
 from pyracast.regions.audit import record_audit
 from pyracast.regions.models import AuditAction, AuditEvent, Region
@@ -41,7 +42,12 @@ def test_each_record_list_opens_for_the_operator(name: str) -> None:
 def test_the_plant_page_links_to_its_records_filtered_to_the_plant() -> None:
     system = make_system()
     other = submit_region(
-        system.member, system.tenant.pk, name="Other", latitude=41, longitude=30, timezone="UTC"
+        Member(system.member),
+        system.tenant.pk,
+        name="Other",
+        latitude=41,
+        longitude=30,
+        timezone="UTC",
     )
     renamed(system, system.region)
     renamed(system, other)

@@ -9,6 +9,7 @@ from django.core import mail
 from django.db import close_old_connections, connection, connections, transaction
 from django.test import override_settings
 
+from pyracast.accounts.authorization import Member
 from pyracast.accounts.operations import remove_workspace_member
 from pyracast.notifications.jobs import process_notification
 from pyracast.notifications.operations import configure_reminders
@@ -24,7 +25,7 @@ pytestmark = pytest.mark.django_db(transaction=True)
 
 def explicit(system: System, addresses: list[str], *, members: bool = False) -> None:
     configure_reminders(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         system.region.pk,
         enabled=True,
@@ -43,7 +44,7 @@ def test_the_history_of_a_waiting_delivery_leaves_out_an_address_removed_with_it
     schedule = group(system)
     enqueue_due(SLOT)
 
-    remove_workspace_member(system.member, system.tenant.pk, leaving.pk)
+    remove_workspace_member(Member(system.member), system.tenant.pk, leaving.pk)
 
     administrator, viewer = (
         reminder_schedule_payload(schedule, SLOT, administrator=flag)["deliveries"][0]
@@ -71,7 +72,7 @@ def test_an_address_written_in_capitals_leaves_with_the_member_holding_it_in_low
     holder = member(system, "ops@strasse.de")
     schedule = group(system, ["OPS@Strasse.de", "kept@example.com"])
 
-    remove_workspace_member(system.member, system.tenant.pk, holder.pk)
+    remove_workspace_member(Member(system.member), system.tenant.pk, holder.pk)
 
     schedule.refresh_from_db()
     assert reminder_schedule_payload(schedule, SLOT)["addresses"]["recipients"] == [
@@ -85,7 +86,7 @@ def test_removing_a_member_leaves_the_same_address_in_another_workspace() -> Non
     explicit(system, ["shared@example.com"])
     other = second_workspace(system)
     configure_reminders(
-        other.member,
+        Member(other.member),
         other.tenant.pk,
         other.region.pk,
         enabled=True,
@@ -96,7 +97,7 @@ def test_removing_a_member_leaves_the_same_address_in_another_workspace() -> Non
     )
     delivery_ids = enqueue_due(SLOT)
 
-    remove_workspace_member(system.member, system.tenant.pk, holder.pk)
+    remove_workspace_member(Member(system.member), system.tenant.pk, holder.pk)
 
     assert [process_notification(key, SLOT) for key in delivery_ids] == [False, True]
     assert [message.bcc for message in mail.outbox] == [["shared@example.com"]]
@@ -110,7 +111,7 @@ def test_an_address_whose_removal_commits_while_the_claim_waits_is_not_mailed() 
     (delivery_id,) = enqueue_due(SLOT)
 
     _, delivered = behind_open_transaction(
-        lambda: remove_workspace_member(system.member, system.tenant.pk, leaving.pk),
+        lambda: remove_workspace_member(Member(system.member), system.tenant.pk, leaving.pk),
         lambda: process_notification(delivery_id, SLOT),
     )
 
@@ -119,7 +120,7 @@ def test_an_address_whose_removal_commits_while_the_claim_waits_is_not_mailed() 
 
 
 def remove(system: System, user: User) -> Callable[[], object]:
-    return lambda: remove_workspace_member(system.member, system.tenant.pk, user.pk)
+    return lambda: remove_workspace_member(Member(system.member), system.tenant.pk, user.pk)
 
 
 def drop_external(system: System) -> Callable[[], None]:

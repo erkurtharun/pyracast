@@ -12,12 +12,12 @@ from django.utils import timezone
 from psycopg.errors import CheckViolation
 from rest_framework import serializers
 
+from pyracast.accounts.authorization import Member
 from pyracast.accounts.invitations import invite_workspace_member
 from pyracast.accounts.language import save_user_language
 from pyracast.accounts.models import (
     Membership,
     OutboundMail,
-    SupportRead,
     SupportVisit,
     Tenant,
     UserLanguagePreference,
@@ -209,12 +209,6 @@ def _support_visit(_monkeypatch: pytest.MonkeyPatch) -> SupportVisit:
     )
 
 
-def _support_read(monkeypatch: pytest.MonkeyPatch) -> SupportRead:
-    return SupportRead.objects.create(
-        visit=_support_visit(monkeypatch), screen="portfolio", read_at=NOW
-    )
-
-
 def assert_serializer_rejects(case: InputVocabulary, value: str) -> None:
     assert case.serializer is not None
     accepted = case.serializer(data=case.data)
@@ -340,7 +334,7 @@ def _epias_job(monkeypatch: pytest.MonkeyPatch) -> models.Model:
 def _plant_submission(monkeypatch: pytest.MonkeyPatch) -> models.Model:
     system = make_system()
     plant = create_plant(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         system.region.pk,
         PlantParameters(name="Plant", dc_capacity_mw=1),
@@ -487,7 +481,7 @@ def _delivery_recipient(monkeypatch: pytest.MonkeyPatch) -> models.Model:
 
 def _outbound_mail(monkeypatch: pytest.MonkeyPatch) -> models.Model:
     system = make_system()
-    invite_workspace_member(system.member, system.tenant.pk, "guest@example.com")
+    invite_workspace_member(Member(system.member), system.tenant.pk, "guest@example.com")
     return OutboundMail.objects.get()
 
 
@@ -549,7 +543,6 @@ def _outage_reference_decision(monkeypatch: pytest.MonkeyPatch) -> models.Model:
 
 STORED_VOCABULARIES = (
     StoredVocabulary(SupportVisit, "closing", _support_visit, published=False),
-    StoredVocabulary(SupportRead, "screen", _support_read, published=False),
     StoredVocabulary(Membership, "role", _membership),
     StoredVocabulary(WorkspaceInvitation, "role", _invitation),
     StoredVocabulary(WorkspaceInvitation, "delivery_status", _invitation, retired=("accepted",)),
@@ -739,7 +732,7 @@ def _submit_incident_kind(monkeypatch: pytest.MonkeyPatch) -> Callable[[str], ob
 def _create_plant(monkeypatch: pytest.MonkeyPatch) -> Callable[..., object]:
     system = make_system()
     return lambda **values: create_plant(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         system.region.pk,
         PlantParameters(name="Plant", dc_capacity_mw=1, **values),
@@ -763,7 +756,7 @@ def _import_observation(monkeypatch: pytest.MonkeyPatch) -> Callable[[str], obje
     end = NOW - timedelta(days=1)
     saved_actuals(system, end.date())
     return lambda quality: import_observations(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         system.region.pk,
         plant.pk,
@@ -776,7 +769,7 @@ def _import_observation(monkeypatch: pytest.MonkeyPatch) -> Callable[[str], obje
 def _save_incident(monkeypatch: pytest.MonkeyPatch) -> Callable[[str], object]:
     system, plant = make_plant(monkeypatch)
     return lambda kind: save_incident(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         system.region.pk,
         plant.pk,
@@ -787,7 +780,7 @@ def _save_incident(monkeypatch: pytest.MonkeyPatch) -> Callable[[str], object]:
 def _configure_reminders(monkeypatch: pytest.MonkeyPatch) -> Callable[[str], object]:
     system = make_system(approved=True)
     return lambda language: configure_reminders(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         system.region.pk,
         enabled=True,

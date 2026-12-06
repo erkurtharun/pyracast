@@ -170,9 +170,10 @@ def test_the_console_acts_as_the_administrator_only_as_an_active_staff_superuser
     name: str, flags: dict[str, bool], allowed: bool
 ) -> None:
     tenant = Tenant.objects.create(name="Workspace")
-    operator = User.objects.create_user(
-        username="operator", is_staff=True, is_superuser=True, **flags
-    )
+    operator = User.objects.create_user(username="operator", is_staff=True, is_superuser=True)
+    for flag, value in flags.items():
+        setattr(operator, flag, value)
+    operator.save()
     access = authorization.Platform(operator)
     if allowed:
         assert _authority(name, access, tenant.pk) == authorization.Authority(
@@ -248,3 +249,13 @@ def test_workspace_lists_answer_without_waiting_for_the_tenant_lock(
     assert isinstance(response, HttpResponseBase)
     assert response.status_code == status
     assert elapsed < 2
+
+
+def test_only_an_authority_with_its_own_membership_acts_for_a_person() -> None:
+    person = User(username="person")
+    membership = Membership(user=person, role=WorkspaceRole.VIEWER)
+    own = authorization.Authority(7, person, False, membership)
+    assert authorization.own_membership(own) is membership
+    with pytest.raises(ForbiddenError) as refused:
+        authorization.own_membership(authorization.Authority(7, person, True, None))
+    assert refused.value.code == ErrorCode.MEMBERSHIP_REQUIRED

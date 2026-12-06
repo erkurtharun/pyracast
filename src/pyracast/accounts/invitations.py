@@ -20,7 +20,12 @@ from django.views.decorators.debug import sensitive_variables
 from pyracast.accounts.account_mail import ACCOUNT_ZONE, mail_time
 from pyracast.accounts.addresses import plain_address
 from pyracast.accounts.audit import SecurityEvent, record_security_event, refusal_throttle
-from pyracast.accounts.authorization import authorize_workspace_admin, platform_accounts
+from pyracast.accounts.authorization import (
+    Platform,
+    WorkspaceAccess,
+    authorize_change,
+    platform_accounts,
+)
 from pyracast.accounts.language import user_language
 from pyracast.accounts.mail_intents import enqueue_mail
 from pyracast.accounts.models import (
@@ -199,18 +204,17 @@ def has_workspace_admin(tenant_id: int) -> bool:
 
 @transaction.atomic
 def invite_workspace_member(
-    actor: User,
+    access: WorkspaceAccess,
     tenant_id: int,
     email: str,
     *,
     role: str = WorkspaceRole.VIEWER,
     language: str | None = None,
-    platform: bool = False,
 ) -> WorkspaceInvitation:
     admin_role = role == WorkspaceRole.ADMIN
-    if admin_role and not platform:
+    if admin_role and not isinstance(access, Platform):
         raise ForbiddenError(ErrorCode.PLATFORM_ADMIN_REQUIRED)
-    authorize_workspace_admin(actor, tenant_id, platform=platform)
+    actor = authorize_change(access, tenant_id, role=WorkspaceRole.ADMIN).user
     if admin_role and has_workspace_admin(tenant_id):
         raise ConflictError(ErrorCode.WORKSPACE_ADMIN_CHANGED)
     email = plain_address(email.strip().lower())
@@ -392,10 +396,10 @@ def _closed_for_administrator(invitation: WorkspaceInvitation | None) -> DomainE
 
 @transaction.atomic
 def revoke_workspace_invitation(
-    actor: User, tenant_id: int, invitation_id: int, *, platform: bool = False
+    access: WorkspaceAccess, tenant_id: int, invitation_id: int
 ) -> bool:
     """False when the invitation was already closed."""
-    authorize_workspace_admin(actor, tenant_id, platform=platform)
+    actor = authorize_change(access, tenant_id, role=WorkspaceRole.ADMIN).user
     invitation = (
         WorkspaceInvitation.objects.select_for_update()
         .filter(tenant_id=tenant_id, pk=invitation_id)
@@ -419,14 +423,13 @@ def revoke_workspace_invitation(
 
 @transaction.atomic
 def reissue_workspace_invitation(
-    actor: User,
+    access: WorkspaceAccess,
     tenant_id: int,
     invitation_id: int,
     *,
-    platform: bool = False,
     language: str | None = None,
 ) -> WorkspaceInvitation:
-    authorize_workspace_admin(actor, tenant_id, platform=platform)
+    authorize_change(access, tenant_id, role=WorkspaceRole.ADMIN)
     invitation = WorkspaceInvitation.objects.filter(tenant_id=tenant_id, pk=invitation_id).first()
     if (
         invitation is None
@@ -435,10 +438,9 @@ def reissue_workspace_invitation(
     ):
         raise _closed_for_administrator(invitation)
     return invite_workspace_member(
-        actor,
+        access,
         tenant_id,
         invitation.email,
         role=invitation.role,
         language=language,
-        platform=platform,
     )

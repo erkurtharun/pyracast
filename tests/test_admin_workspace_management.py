@@ -12,6 +12,7 @@ from django.test import Client
 from django.utils import timezone
 
 from pyracast.accounts.audit import logger as security_logger
+from pyracast.accounts.authorization import Member, Platform
 from pyracast.accounts.invitations import invite_workspace_member
 from pyracast.accounts.models import (
     Membership,
@@ -47,7 +48,7 @@ def workspace() -> tuple[Tenant, User, User]:
 
 def site(owner: User, tenant: Tenant, name: str = "Console site") -> Region:
     return submit_site(
-        owner,
+        Member(owner),
         tenant.pk,
         PlantParameters(name=name, dc_capacity_mw=1.5),
         latitude=41,
@@ -98,7 +99,7 @@ def test_workspace_console_routes_require_a_verified_platform_administrator(
     identity: str,
 ) -> None:
     tenant, owner, viewer = workspace()
-    invitation = invite_workspace_member(owner, tenant.pk, "guest@example.com")
+    invitation = invite_workspace_member(Member(owner), tenant.pk, "guest@example.com")
     region = site(owner, tenant)
     deliver_mail()
     sent = len(mail.outbox)
@@ -125,7 +126,7 @@ def test_workspace_console_routes_require_a_verified_platform_administrator(
 
 def test_workspace_console_routes_guard_methods_csrf_and_unknown_records() -> None:
     tenant, owner, viewer = workspace()
-    invitation = invite_workspace_member(owner, tenant.pk, "guest@example.com")
+    invitation = invite_workspace_member(Member(owner), tenant.pk, "guest@example.com")
     region = site(owner, tenant)
     client, _ = verified_admin(enforce_csrf_checks=True)
     paths = workspace_paths(tenant, viewer, invitation, region)
@@ -168,7 +169,7 @@ def test_workspace_list_offers_creation_and_shows_each_administrator_state() -> 
     site(owner, tenant)
     invited = Tenant.objects.create(name="Invited workspace")
     invite_workspace_member(
-        operator, invited.pk, "boss@example.com", role=WorkspaceRole.ADMIN, platform=True
+        Platform(operator), invited.pk, "boss@example.com", role=WorkspaceRole.ADMIN
     )
     Tenant.objects.create(name="Unassigned workspace")
     html = client.get("/admin/workspaces/").content.decode()
@@ -351,7 +352,7 @@ def test_invitation_form_defaults_to_the_administrator_role_until_one_is_invited
     assert "Invite the workspace administrator first." in page
 
     invite_workspace_member(
-        operator, tenant.pk, "boss@example.com", role=WorkspaceRole.ADMIN, platform=True
+        Platform(operator), tenant.pk, "boss@example.com", role=WorkspaceRole.ADMIN
     )
     pending = client.get(url).content.decode()
     assert 'value="viewer" id="id_role_0" checked' in pending
@@ -431,7 +432,7 @@ def test_an_undelivered_invitation_is_reported_with_its_delivery_state(
 def test_pending_invitations_are_reissued_and_revoked_from_the_workspace_page() -> None:
     tenant, _, _ = workspace()
     client, operator = verified_admin()
-    invitation = invite_workspace_member(operator, tenant.pk, "guest@example.com", platform=True)
+    invitation = invite_workspace_member(Platform(operator), tenant.pk, "guest@example.com")
     deliver_mail()
     base = f"/admin/workspaces/{tenant.pk}/"
     page = client.get(base).content.decode()
@@ -473,7 +474,7 @@ def test_pending_invitations_are_reissued_and_revoked_from_the_workspace_page() 
 def test_a_resend_waiting_for_an_administrator_change_does_not_revive_the_invitation() -> None:
     tenant, owner, viewer = workspace()
     client, operator = verified_admin()
-    invitation = invite_workspace_member(operator, tenant.pk, "guest@example.com", platform=True)
+    invitation = invite_workspace_member(Platform(operator), tenant.pk, "guest@example.com")
     WorkspaceInvitation.objects.update(created_at=timezone.now() - timedelta(minutes=2))
     deliver_mail()
     sent = len(mail.outbox)
@@ -554,7 +555,7 @@ def test_a_double_submitted_cancellation_reports_it_once(
 ) -> None:
     tenant, _, _ = workspace()
     client, operator = verified_admin()
-    invitation = invite_workspace_member(operator, tenant.pk, "guest@example.com", platform=True)
+    invitation = invite_workspace_member(Platform(operator), tenant.pk, "guest@example.com")
     url = f"/admin/workspaces/{tenant.pk}/invitations/{invitation.pk}/revocation/"
     monkeypatch.setattr(security_logger, "handlers", [caplog.handler])
     monkeypatch.setattr(security_logger, "propagate", False)
@@ -615,7 +616,7 @@ def test_only_a_console_administrator_change_that_changes_something_closes_invit
 ) -> None:
     tenant, owner, viewer = workspace()
     client, operator = verified_admin()
-    invitation = invite_workspace_member(operator, tenant.pk, "guest@example.com", platform=True)
+    invitation = invite_workspace_member(Platform(operator), tenant.pk, "guest@example.com")
     url = f"/admin/workspaces/{tenant.pk}/administrator/"
     monkeypatch.setattr(security_logger, "handlers", [caplog.handler])
     monkeypatch.setattr(security_logger, "propagate", False)
@@ -673,7 +674,7 @@ def test_workspace_page_orders_its_sections_and_points_to_the_next_step() -> Non
     )
 
     invite_workspace_member(
-        operator, fresh.pk, "boss@example.com", role=WorkspaceRole.ADMIN, platform=True
+        Platform(operator), fresh.pk, "boss@example.com", role=WorkspaceRole.ADMIN
     )
     invited = client.get(base).content.decode()
     assert "boss@example.com" in settings_section(invited)
@@ -712,7 +713,7 @@ def test_workspace_console_pages_render_in_turkish_without_mail_or_provider_call
     tenant, owner, viewer = workspace()
     region = site(owner, tenant)
     client, operator = verified_admin()
-    invite_workspace_member(operator, tenant.pk, "guest@example.com", platform=True)
+    invite_workspace_member(Platform(operator), tenant.pk, "guest@example.com")
 
     def unexpected(*args: object, **kwargs: object) -> None:
         pytest.fail("A console page sent mail or called a provider on GET")
@@ -769,7 +770,7 @@ def test_workspace_tables_leave_keyboard_focus_to_their_interactive_controls() -
     tenant, owner, _ = workspace()
     region = site(owner, tenant)
     client, operator = verified_admin()
-    invite_workspace_member(operator, tenant.pk, "guest@example.com", platform=True)
+    invite_workspace_member(Platform(operator), tenant.pk, "guest@example.com")
     html = client.get(f"/admin/workspaces/{tenant.pk}/").content.decode()
     for section in ("plants", "members", "invitations"):
         assert f'<div class="table-wrap" role="region" aria-labelledby="{section}-title">' in html

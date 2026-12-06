@@ -9,7 +9,7 @@ from django.db import transaction
 from django.utils import timezone
 from django.utils.translation import gettext
 
-from pyracast.accounts.authorization import tenant_membership
+from pyracast.accounts.authorization import WorkspaceAccess, authorize_change
 from pyracast.accounts.models import WorkspaceRole
 from pyracast.errors import ConflictError, DomainError, ErrorCode
 from pyracast.irradiance import local_day_bounds
@@ -50,11 +50,15 @@ HOUR = timedelta(hours=1)
 
 
 def import_production_plans(
-    actor: User, tenant_id: int, region_id: int, plant_id: int, plans: Sequence[PlanInput]
+    access: WorkspaceAccess,
+    tenant_id: int,
+    region_id: int,
+    plant_id: int,
+    plans: Sequence[PlanInput],
 ) -> PlanImportResult:
     counts: PlanImportResult = {"plans_recorded": 0, "plans_enriched": 0, "plans_unchanged": 0}
     with transaction.atomic():
-        tenant_membership(actor, tenant_id, role=WorkspaceRole.ADMIN, lock=True)
+        actor = authorize_change(access, tenant_id, role=WorkspaceRole.ADMIN).user
         region = Region.objects.active().select_for_update().get(pk=region_id, tenant_id=tenant_id)
         plant = Plant.objects.select_for_update().get(pk=plant_id, region=region)
         now = timezone.now()

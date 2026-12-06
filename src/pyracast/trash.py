@@ -4,13 +4,12 @@ from functools import partial
 from itertools import takewhile
 from typing import Any, cast
 
-from django.contrib.auth.models import User
 from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.db.models import BooleanField, Exists, ExpressionWrapper, F, OuterRef, Q, QuerySet
 from django.utils import timezone
 
-from pyracast.accounts.authorization import tenant_membership
+from pyracast.accounts.authorization import WorkspaceAccess, authorize_change
 from pyracast.accounts.models import WorkspaceRole
 from pyracast.background.failures import BACK_OFF, Deferrals, isolate
 from pyracast.connections.models import ProviderAccount, SiteBinding
@@ -134,9 +133,9 @@ def _cancel_calibrations(plants: list[int], now: datetime) -> None:
     supersede_open_runs(plants, SupersedeReason.TRASHED, now)
 
 
-def trash_region(actor: User, tenant_id: int, region_id: int) -> Region:
+def trash_region(access: WorkspaceAccess, tenant_id: int, region_id: int) -> Region:
     with transaction.atomic():
-        tenant_membership(actor, tenant_id, role=WorkspaceRole.ADMIN, lock=True)
+        actor = authorize_change(access, tenant_id, role=WorkspaceRole.ADMIN).user
         region: Region = Region.objects.select_for_update().get(pk=region_id, tenant_id=tenant_id)
         if region.deleted_at is not None:
             return region
@@ -183,9 +182,9 @@ def trash_region(actor: User, tenant_id: int, region_id: int) -> Region:
         return region
 
 
-def restore_region(actor: User, tenant_id: int, region_id: int) -> Region:
+def restore_region(access: WorkspaceAccess, tenant_id: int, region_id: int) -> Region:
     with transaction.atomic():
-        tenant_membership(actor, tenant_id, role=WorkspaceRole.ADMIN, lock=True)
+        actor = authorize_change(access, tenant_id, role=WorkspaceRole.ADMIN).user
         region = (
             with_restore_facts(Region.objects.filter(tenant_id=tenant_id))
             .select_for_update(of=("self",))

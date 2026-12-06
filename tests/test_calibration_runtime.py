@@ -8,6 +8,7 @@ import pytest
 from dramatiq import Worker
 from dramatiq.brokers.stub import StubBroker
 
+from pyracast.accounts.authorization import Member, Platform
 from pyracast.background.broker import make_broker
 from pyracast.forecasts.models import RequestAttempt
 from pyracast.orchestration.kinds import CALIBRATION
@@ -21,14 +22,14 @@ from tests.support.domain import NOW, make_system
 def calibration_request() -> CalibrationRun:
     system = make_system(approved=True)
     plant = create_plant(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         system.region.pk,
         PlantParameters(name="Plant", dc_capacity_mw=130, export_limit_mw=100),
     )
     assert plant.current_configuration_id is not None
     return request_calibration(
-        system.admin,
+        Platform(system.admin),
         system.tenant.pk,
         system.region.pk,
         plant.pk,

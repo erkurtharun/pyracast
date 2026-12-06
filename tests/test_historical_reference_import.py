@@ -21,6 +21,7 @@ from django.db import (
 )
 from psycopg.errors import LockNotAvailable
 
+from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import Tenant
 from pyracast.connections.models import SiteBinding
 from pyracast.forecasts.coverage import history_day_complete
@@ -402,7 +403,7 @@ def test_calibration_is_prepared_once_after_whole_archive_commits(
     system = system_for_import(monkeypatch)
     system.binding.refresh_from_db()
     plant = create_plant(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         system.region.pk,
         PlantParameters(name="Plant", dc_capacity_mw=1),

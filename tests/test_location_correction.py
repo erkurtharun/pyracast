@@ -3,6 +3,7 @@ from typing import Any
 import pytest
 from django.core.exceptions import PermissionDenied
 
+from pyracast.accounts.authorization import Member, Platform
 from pyracast.errors import DomainError
 from pyracast.regions.models import (
     AuditAction,
@@ -21,7 +22,7 @@ pytestmark = pytest.mark.django_db(transaction=True)
 def test_location_correction_requests_and_approves_in_one_step() -> None:
     system = make_system(approved=True)
     correction = correct_location(
-        system.admin,
+        Platform(system.admin),
         system.region.pk,
         expected_revision=system.region.revision,
         latitude=40.1234567,
@@ -55,7 +56,7 @@ def test_location_correction_refusals_change_nothing() -> None:
     revision = system.region.revision
     with pytest.raises(PermissionDenied):
         correct_location(
-            system.member,
+            Platform(system.member),
             system.region.pk,
             expected_revision=revision,
             latitude=41,
@@ -74,11 +75,13 @@ def test_location_correction_refusals_change_nothing() -> None:
     for code, values in refusals.items():
         with pytest.raises(DomainError) as refusal:
             correct_location(
-                system.admin, system.region.pk, **{"expected_revision": revision, **values}
+                Platform(system.admin),
+                system.region.pk,
+                **{"expected_revision": revision, **values},
             )
         assert refusal.value.code == code
     request_location_change(
-        system.member,
+        Member(system.member),
         system.region.pk,
         system.tenant.pk,
         expected_revision=revision,
@@ -88,7 +91,7 @@ def test_location_correction_refusals_change_nothing() -> None:
     )
     with pytest.raises(DomainError) as refusal:
         correct_location(
-            system.admin,
+            Platform(system.admin),
             system.region.pk,
             expected_revision=revision,
             latitude=41,

@@ -4,6 +4,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from django.utils import timezone
 
+from pyracast.accounts.authorization import Member
 from pyracast.forecast_method.contract import MeterHour, PlantFacts, Site
 from pyracast.incidents.operations import save_incident
 from pyracast.irradiance import local_day_bounds
@@ -108,7 +109,7 @@ def test_retrospective_meter_uses_the_request_vintage_and_stops_before_the_slot_
     )
     monkeypatch.setattr(timezone, "now", lambda: RUN_SLOT + 2 * hour)
     save_incident(
-        member,
+        Member(member),
         plant.region.tenant_id,
         plant.region_id,
         plant.pk,
@@ -176,7 +177,7 @@ def test_live_and_past_day_training_keep_meter_under_an_outage_of_unknown_capaci
 
     monkeypatch.setattr(timezone, "now", lambda: RUN_SLOT - hour)
     save_incident(
-        member,
+        Member(member),
         plant.region.tenant_id,
         plant.region_id,
         plant.pk,

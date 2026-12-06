@@ -10,6 +10,7 @@ from django.db import connection, models
 from django.db.models import QuerySet
 
 from pyracast import trash
+from pyracast.accounts.authorization import Member
 from pyracast.method_forecasts.models import MethodCheck, MethodSlotJob, RetrospectiveRequest
 from pyracast.notifications.models import RecipientRole
 from pyracast.notifications.scheduler import enqueue_due
@@ -273,7 +274,7 @@ def test_every_purge_statement_keeps_the_stated_references_consistent(
     schedule = group(system, ["holder@example.com", "external@example.com"])
     chosen(schedule, holder, RecipientRole.BCC)
     assert enqueue_due(SLOT)
-    trash_region(system.member, system.tenant.pk, system.region.pk)
+    trash_region(Member(system.member), system.tenant.pk, system.region.pk)
     events: list[tuple[str, str, frozenset[str]]] = []
     for name, kind in (
         ("_delete", "delete"),

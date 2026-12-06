@@ -10,6 +10,7 @@ from django.test import Client
 from django.utils import timezone
 from rest_framework.serializers import ListSerializer
 
+from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import Membership, Tenant, WorkspaceRole
 from pyracast.forecasts.models import CollectionJob
 from pyracast.forecasts.validation import validate_binding
@@ -51,12 +52,12 @@ def site_values(**updates: Any) -> dict[str, Any]:
 def submitted(actor: User, tenant_id: int, **updates: Any) -> Region:
     values = site_values(**updates)
     location = {name: values.pop(name) for name in ("latitude", "longitude", "timezone")}
-    return submit_site(actor, tenant_id, PlantParameters(**values), **location)
+    return submit_site(Member(actor), tenant_id, PlantParameters(**values), **location)
 
 
 def pending_plant(system: System) -> Plant:
     return create_plant(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         system.region.pk,
         PlantParameters(name="Pending", dc_capacity_mw=120),
@@ -133,7 +134,7 @@ def test_approval_materializes_submission_once_and_preserves_customer_declaratio
     plant = pending_plant(system)
     submission = PlantSubmission.objects.get(plant=plant)
     revise_plant(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         system.region.pk,
         plant.pk,
@@ -154,7 +155,7 @@ def test_approval_materializes_submission_once_and_preserves_customer_declaratio
     submission.refresh_from_db()
     assert submission.dc_capacity_mw == 140
     revise_plant(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         system.region.pk,
         plant.pk,
@@ -182,7 +183,7 @@ def test_reapproval_rebinds_current_technical_parameters_without_rewriting_histo
     validate_binding(system.admin, system.binding.pk, FakeAdapter(), NOW)
     approve_region(system.admin, system.region.pk, system.binding.pk, NOW)
     plant = revise_plant(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         system.region.pk,
         plant.pk,
@@ -249,14 +250,14 @@ def test_duplicate_locations_use_six_decimal_tenant_scoped_identity() -> None:
 def test_one_plant_per_location_and_restore_rejects_a_replacement_location() -> None:
     system = make_system()
     plant = pending_plant(system)
-    parent = (system.member, system.tenant.pk, system.region.pk)
+    parent = (Member(system.member), system.tenant.pk, system.region.pk)
     with raises_code("location_already_has_plant"):
         pending_plant(system)
     with pytest.raises(IntegrityError), transaction.atomic():
         Plant.objects.create(region=system.region, name="Direct")
     trash_region(*parent)
     replacement_region = submit_region(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         name="Replacement",
         latitude=40,
@@ -265,7 +266,7 @@ def test_one_plant_per_location_and_restore_rejects_a_replacement_location() -> 
     )
     with raises_code("location_already_exists"):
         restore_region(*parent)
-    trash_region(system.member, system.tenant.pk, replacement_region.pk)
+    trash_region(Member(system.member), system.tenant.pk, replacement_region.pk)
     assert restore_region(*parent).deleted_at is None
     assert PlantSubmission.objects.filter(plant=plant).exists()
 
@@ -275,7 +276,7 @@ def test_a_location_request_onto_another_plant_is_refused_without_changing_appro
     submitted(system.member, system.tenant.pk)
     with raises_code("location_already_exists"):
         request_location_change(
-            system.member,
+            Member(system.member),
             system.region.pk,
             system.tenant.pk,
             expected_revision=1,
@@ -302,7 +303,7 @@ def test_concurrent_site_and_plant_submission_preserve_uniqueness(kind: str) -> 
                 submitted(actor, system.tenant.pk)
             else:
                 create_plant(
-                    actor,
+                    Member(actor),
                     system.tenant.pk,
                     system.region.pk,
                     PlantParameters(name="PV", dc_capacity_mw=1),
@@ -322,7 +323,7 @@ def test_concurrent_site_and_plant_submission_preserve_uniqueness(kind: str) -> 
 def test_pending_submission_is_purged_with_its_plant() -> None:
     system = make_system()
     plant = pending_plant(system)
-    trash_region(system.member, system.tenant.pk, system.region.pk)
+    trash_region(Member(system.member), system.tenant.pk, system.region.pk)
     from pyracast.trash import RETENTION
 
     assert purge_expired(timezone.now() + RETENTION) == {"regions": 1, "plants": 1}

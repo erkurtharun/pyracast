@@ -11,6 +11,7 @@ from django.utils import dateformat, timezone, translation
 from django.utils.html import escape
 
 from pyracast.accounts.adapters import AccountAdapter
+from pyracast.accounts.authorization import Member
 from pyracast.accounts.invitations import invite_workspace_member
 from pyracast.accounts.models import (
     Membership,
@@ -89,7 +90,7 @@ def test_invitation_mail_has_private_action_and_escaped_workspace(language: str)
     Membership.objects.create(tenant=tenant, user=actor, role=WorkspaceRole.ADMIN)
     UserLanguagePreference.objects.create(user=actor, language=language)
 
-    invitation = invite_workspace_member(actor, tenant.pk, "guest@example.com")
+    invitation = invite_workspace_member(Member(actor), tenant.pk, "guest@example.com")
 
     deliver_mail()
     message = mail.outbox[-1]
@@ -140,7 +141,9 @@ def test_invitation_mail_names_the_role_and_the_stored_deadline_in_both_parts(
     tenant = Tenant.objects.create(name="Solar")
     actor = User.objects.create_user(username="administrator", email="admin@example.com")
     Membership.objects.create(tenant=tenant, user=actor, role=WorkspaceRole.ADMIN)
-    invitation = invite_workspace_member(actor, tenant.pk, "guest@example.com", language=language)
+    invitation = invite_workspace_member(
+        Member(actor), tenant.pk, "guest@example.com", language=language
+    )
     deadline = (timezone.now() + timedelta(days=3)).replace(second=0, microsecond=0)
     WorkspaceInvitation.objects.filter(pk=invitation.pk).update(expires_at=deadline)
 

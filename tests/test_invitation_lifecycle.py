@@ -9,6 +9,7 @@ from django.core.exceptions import ValidationError
 from django.test import Client
 from django.utils import timezone
 
+from pyracast.accounts.authorization import Member, Platform
 from pyracast.accounts.invitations import (
     accept_workspace_invitation,
     invite_workspace_member,
@@ -135,7 +136,7 @@ def test_cancelling_keeps_the_deadline_and_stores_when_and_why(
     workspace: tuple[Tenant, User],
 ) -> None:
     tenant, administrator = workspace
-    invitation = invite_workspace_member(administrator, tenant.pk, GUEST)
+    invitation = invite_workspace_member(Member(administrator), tenant.pk, GUEST)
     before = timezone.now()
 
     response = signed_in(administrator).delete(invitation_url(tenant, invitation.pk))
@@ -153,7 +154,7 @@ def test_a_second_cancellation_answers_alike_and_keeps_the_first_record(
     workspace: tuple[Tenant, User],
 ) -> None:
     tenant, administrator = workspace
-    invitation = invite_workspace_member(administrator, tenant.pk, GUEST)
+    invitation = invite_workspace_member(Member(administrator), tenant.pk, GUEST)
     client = signed_in(administrator)
     assert client.delete(invitation_url(tenant, invitation.pk)).status_code == 204
     first = WorkspaceInvitation.objects.values_list(
@@ -172,7 +173,7 @@ def test_cancelling_an_accepted_invitation_is_refused_and_changes_nothing(
     workspace: tuple[Tenant, User],
 ) -> None:
     tenant, administrator = workspace
-    invite_workspace_member(administrator, tenant.pk, GUEST)
+    invite_workspace_member(Member(administrator), tenant.pk, GUEST)
     guest = verified_account("guest", GUEST)
     accept_workspace_invitation(guest, invitation_token())
     accepted = WorkspaceInvitation.objects.get()
@@ -191,10 +192,10 @@ def test_a_newer_link_supersedes_the_open_invitation_and_keeps_its_deadline(
     workspace: tuple[Tenant, User],
 ) -> None:
     tenant, administrator = workspace
-    first = invite_workspace_member(administrator, tenant.pk, GUEST)
+    first = invite_workspace_member(Member(administrator), tenant.pk, GUEST)
     aged(first)
 
-    second = invite_workspace_member(administrator, tenant.pk, GUEST)
+    second = invite_workspace_member(Member(administrator), tenant.pk, GUEST)
 
     now = timezone.now()
     replaced = WorkspaceInvitation.objects.get(pk=first.pk)
@@ -212,10 +213,10 @@ def test_removal_and_an_administrator_change_close_open_invitations_with_their_r
     viewer = User.objects.create_user(username="viewer", email="viewer@example.com")
     Membership.objects.create(tenant=tenant, user=viewer)
     EmailAddress.objects.create(user=viewer, email="alias@example.com", verified=True)
-    invitation = invite_workspace_member(administrator, tenant.pk, "alias@example.com")
+    invitation = invite_workspace_member(Member(administrator), tenant.pk, "alias@example.com")
 
     if change == "member_removed":
-        remove_workspace_member(administrator, tenant.pk, viewer.pk)
+        remove_workspace_member(Member(administrator), tenant.pk, viewer.pk)
     else:
         platform = User.objects.create_superuser(username="platform")
         reassign_workspace_admin(platform, tenant.pk, viewer.pk, expected_admin_id=administrator.pk)
@@ -232,7 +233,7 @@ def test_an_administrator_change_also_closes_an_expired_administrator_invitation
     Membership.objects.create(tenant=tenant, user=member)
     platform = User.objects.create_superuser(username="platform", email="platform@example.com")
     invitation = invite_workspace_member(
-        platform, tenant.pk, "chief@example.com", role=WorkspaceRole.ADMIN, platform=True
+        Platform(platform), tenant.pk, "chief@example.com", role=WorkspaceRole.ADMIN
     )
     WorkspaceInvitation.objects.filter(pk=invitation.pk).update(
         expires_at=timezone.now() - timedelta(minutes=1)
@@ -248,7 +249,7 @@ def test_an_administrator_change_also_closes_an_expired_administrator_invitation
     resent = signed_in(member).post(f"{invitation_url(tenant, invitation.pk)}resend/")
     assert (resent.status_code, resent.json()) == (400, UNAVAILABLE)
     with pytest.raises(ValidationError) as refused:
-        reissue_workspace_invitation(platform, tenant.pk, invitation.pk, platform=True)
+        reissue_workspace_invitation(Platform(platform), tenant.pk, invitation.pk)
     assert refused.value.code == "invitation_unavailable"
     assert not WorkspaceInvitation.objects.filter(tenant=tenant).open().exists()
 
@@ -257,7 +258,7 @@ def test_a_cancelled_invitation_stays_unusable_everywhere_while_its_deadline_lie
     workspace: tuple[Tenant, User],
 ) -> None:
     tenant, administrator = workspace
-    invitation = invite_workspace_member(administrator, tenant.pk, GUEST)
+    invitation = invite_workspace_member(Member(administrator), tenant.pk, GUEST)
     token = invitation_token()
     administration = signed_in(administrator)
     assert administration.delete(invitation_url(tenant, invitation.pk)).status_code == 204
@@ -285,20 +286,20 @@ def test_administrators_list_the_open_invitations_with_their_state(
     workspace: tuple[Tenant, User],
 ) -> None:
     tenant, administrator = workspace
-    pending = invite_workspace_member(administrator, tenant.pk, GUEST)
-    expired = invite_workspace_member(administrator, tenant.pk, "late@example.com")
+    pending = invite_workspace_member(Member(administrator), tenant.pk, GUEST)
+    expired = invite_workspace_member(Member(administrator), tenant.pk, "late@example.com")
     WorkspaceInvitation.objects.filter(pk=expired.pk).update(
         expires_at=timezone.now() - timedelta(hours=1)
     )
-    invite_workspace_member(administrator, tenant.pk, "joined@example.com")
+    invite_workspace_member(Member(administrator), tenant.pk, "joined@example.com")
     accept_workspace_invitation(
         verified_account("joined", "joined@example.com"), invitation_token()
     )
-    cancelled = invite_workspace_member(administrator, tenant.pk, "cancelled@example.com")
+    cancelled = invite_workspace_member(Member(administrator), tenant.pk, "cancelled@example.com")
     signed_in(administrator).delete(invitation_url(tenant, cancelled.pk))
-    replaced = invite_workspace_member(administrator, tenant.pk, "again@example.com")
+    replaced = invite_workspace_member(Member(administrator), tenant.pk, "again@example.com")
     aged(replaced)
-    newest = invite_workspace_member(administrator, tenant.pk, "again@example.com")
+    newest = invite_workspace_member(Member(administrator), tenant.pk, "again@example.com")
     deliver_mail()
 
     response = signed_in(administrator).get(invitations_url(tenant))
@@ -318,7 +319,7 @@ def test_send_again_replaces_the_link_and_keeps_the_address_and_role(
     workspace: tuple[Tenant, User],
 ) -> None:
     tenant, administrator = workspace
-    invitation = invite_workspace_member(administrator, tenant.pk, GUEST)
+    invitation = invite_workspace_member(Member(administrator), tenant.pk, GUEST)
     old_token = invitation_token()
     aged(invitation)
     client = signed_in(administrator)
@@ -344,7 +345,7 @@ def test_send_again_replaces_the_link_and_keeps_the_address_and_role(
 
 def test_an_expired_invitation_can_be_sent_again(workspace: tuple[Tenant, User]) -> None:
     tenant, administrator = workspace
-    invitation = invite_workspace_member(administrator, tenant.pk, GUEST)
+    invitation = invite_workspace_member(Member(administrator), tenant.pk, GUEST)
     WorkspaceInvitation.objects.filter(pk=invitation.pk).update(
         created_at=timezone.now() - timedelta(days=8), expires_at=timezone.now()
     )
@@ -361,7 +362,7 @@ def test_send_again_refuses_closed_and_foreign_invitations_and_honours_the_limit
 ) -> None:
     tenant, administrator = workspace
     client = signed_in(administrator)
-    invite_workspace_member(administrator, tenant.pk, "joined@example.com")
+    invite_workspace_member(Member(administrator), tenant.pk, "joined@example.com")
     accept_workspace_invitation(
         verified_account("joined", "joined@example.com"), invitation_token()
     )
@@ -369,10 +370,10 @@ def test_send_again_refuses_closed_and_foreign_invitations_and_honours_the_limit
     other = Tenant.objects.create(name="Other workspace")
     owner = User.objects.create_user(username="owner", email="owner@example.com")
     Membership.objects.create(tenant=other, user=owner, role=WorkspaceRole.ADMIN)
-    foreign = invite_workspace_member(owner, other.pk, "foreign@example.com")
-    cancelled = invite_workspace_member(administrator, tenant.pk, "cancelled@example.com")
+    foreign = invite_workspace_member(Member(owner), other.pk, "foreign@example.com")
+    cancelled = invite_workspace_member(Member(administrator), tenant.pk, "cancelled@example.com")
     client.delete(invitation_url(tenant, cancelled.pk))
-    fresh = invite_workspace_member(administrator, tenant.pk, GUEST)
+    fresh = invite_workspace_member(Member(administrator), tenant.pk, GUEST)
 
     answers = {
         "accepted": client.post(f"{invitation_url(tenant, accepted.pk)}resend/"),
@@ -401,7 +402,7 @@ def test_send_again_refuses_closed_and_foreign_invitations_and_honours_the_limit
 
 def test_the_console_refuses_to_cancel_an_accepted_invitation() -> None:
     tenant, administrator = administered_workspace()
-    invite_workspace_member(administrator, tenant.pk, GUEST)
+    invite_workspace_member(Member(administrator), tenant.pk, GUEST)
     accept_workspace_invitation(verified_account("guest", GUEST), invitation_token())
     accepted = WorkspaceInvitation.objects.get()
     client, _ = verified_admin()

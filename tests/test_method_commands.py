@@ -14,6 +14,7 @@ from django.core.management.base import CommandError
 from django.db import OperationalError, connections, transaction
 from django.utils import timezone
 
+from pyracast.accounts.authorization import Member
 from tests.support.method_issues import (
     HISTORY_FROM,
     enroll,
@@ -454,7 +455,7 @@ def test_enrolment_refuses_invalid_facts_and_a_plant_trashed_after_lookup(
             store_facts(system.admin, plant, altitude, HISTORY_FROM, facts, reason)
     with pytest.raises(CommandError, match="date order"):
         capacity_facts([], HISTORY_FROM)
-    trash_region(system.member, system.tenant.pk, system.region.pk)
+    trash_region(Member(system.member), system.tenant.pk, system.region.pk)
     with pytest.raises(CommandError, match="no longer active"):
         store_facts(system.admin, plant, 1000, HISTORY_FROM, facts, "Dated capacity")
 

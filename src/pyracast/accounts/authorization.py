@@ -12,7 +12,6 @@ from pyracast.accounts import support
 from pyracast.accounts.models import (
     Membership,
     SupportClosing,
-    SupportScreen,
     SupportVisit,
     Tenant,
     WorkspaceRole,
@@ -29,7 +28,7 @@ def active_membership(user_id: int, tenant_id: int) -> Membership | None:
 
 @dataclass(frozen=True)
 class Member:
-    membership: Membership
+    user: User
 
 
 @dataclass(frozen=True)
@@ -37,18 +36,20 @@ class Support:
     visit: SupportVisit
 
 
-type WorkspaceAccess = Member | Support
+@dataclass(frozen=True)
+class Platform:
+    user: User
+
+
+type WorkspaceAccess = Member | Support | Platform
 
 
 @dataclass(frozen=True)
-class Reader:
+class Authority:
     tenant_id: int
+    user: User
     administrator: bool
     membership: Membership | None
-
-    @classmethod
-    def for_member(cls, membership: Membership) -> Reader:
-        return cls(membership.tenant_id, membership.role == WorkspaceRole.ADMIN, membership)
 
 
 class WorkspaceRequest(HttpRequest):
@@ -59,14 +60,16 @@ def access_of(request: HttpRequest) -> WorkspaceAccess:
     return cast(WorkspaceRequest, request).workspace_access
 
 
-def workspace_access(
-    request: HttpRequest, tenant_id: int, *, screen: SupportScreen | None
-) -> WorkspaceAccess:
+def member_of(request: HttpRequest) -> Member:
+    access = access_of(request)
+    if not isinstance(access, Member):
+        raise ForbiddenError(ErrorCode.PERMISSION_DENIED)
+    return access
+
+
+def workspace_access(request: HttpRequest, tenant_id: int) -> Member | Support:
     if support.VISIT_HEADER not in request.headers:
-        membership = active_membership(cast(User, request.user).pk, tenant_id)
-        if membership is None:
-            raise ForbiddenError(ErrorCode.MEMBERSHIP_REQUIRED)
-        return Member(membership)
+        return Member(cast(User, request.user))
     visit = support.named_visit(request, tenant_id)
     if visit is None:
         raise ForbiddenError(ErrorCode.SUPPORT_ENDED)
@@ -76,40 +79,77 @@ def workspace_access(
     if not has_platform_admin_session(request):
         support.close(visit, SupportClosing.REVOKED, request=request)
         raise ForbiddenError(ErrorCode.SUPPORT_ENDED)
-    if screen is None:
-        raise ForbiddenError(ErrorCode.PERMISSION_DENIED)
     return Support(visit)
 
 
-def confirm_access(access: WorkspaceAccess, tenant_id: int) -> Reader:
-    if isinstance(access, Member):
-        membership = active_membership(access.membership.user_id, tenant_id)
-        if membership is None:
-            raise ForbiddenError(ErrorCode.MEMBERSHIP_REQUIRED)
-        return Reader.for_member(membership)
-    if not SupportVisit.objects.filter(
-        pk=access.visit.pk, tenant_id=tenant_id, closed_at__isnull=True, ends_at__gt=timezone.now()
-    ).exists():
-        raise ForbiddenError(ErrorCode.SUPPORT_ENDED)
-    return Reader(tenant_id, True, None)
+def own_membership(authority: Authority) -> Membership:
+    # Personal state and personal acts belong to the person's membership; nobody acts for them.
+    if authority.membership is None:
+        raise ForbiddenError(ErrorCode.MEMBERSHIP_REQUIRED)
+    return authority.membership
 
 
-def tenant_membership(
-    actor: User, tenant_id: int, *, role: str | None = None, lock: bool = False
-) -> Membership:
-    membership = active_membership(actor.pk, tenant_id)
-    if membership is not None and lock:
-        # Writers hold the tenant row so administrator reassignment cannot interleave; the
-        # membership is read again under that lock, and outsiders never queue for it.
-        Tenant.objects.select_for_update().get(pk=tenant_id)
-        membership = active_membership(actor.pk, tenant_id)
+def _member_authority(user: User, tenant_id: int, membership: Membership | None) -> Authority:
     if membership is None:
         raise ForbiddenError(ErrorCode.MEMBERSHIP_REQUIRED)
-    if role == WorkspaceRole.ADMIN and membership.role != role:
+    return Authority(tenant_id, user, membership.role == WorkspaceRole.ADMIN, membership)
+
+
+def _visit_authority(visit: SupportVisit, tenant_id: int) -> Authority:
+    open_visit = (
+        SupportVisit.objects.select_related("user")
+        .filter(
+            pk=visit.pk, tenant_id=tenant_id, closed_at__isnull=True, ends_at__gt=timezone.now()
+        )
+        .first()
+    )
+    if open_visit is None:
+        raise ForbiddenError(ErrorCode.SUPPORT_ENDED)
+    return Authority(tenant_id, open_visit.user, True, None)
+
+
+def _platform_authority(user: User, tenant_id: int) -> Authority:
+    require_platform_admin(user)
+    return Authority(tenant_id, user, True, None)
+
+
+def _with_role(authority: Authority, role: str | None) -> Authority:
+    if role == WorkspaceRole.ADMIN and not authority.administrator:
         raise ForbiddenError(ErrorCode.WORKSPACE_ADMIN_REQUIRED)
-    if role == WorkspaceRole.VIEWER and membership.role != role:
+    if role == WorkspaceRole.VIEWER and authority.administrator:
         raise ForbiddenError(ErrorCode.ADMIN_EDITS_DIRECTLY)
-    return membership
+    return authority
+
+
+def authorize(access: WorkspaceAccess, tenant_id: int, *, role: str | None = None) -> Authority:
+    match access:
+        case Member(user):
+            authority = _member_authority(user, tenant_id, active_membership(user.pk, tenant_id))
+        case Support(visit):
+            authority = _visit_authority(visit, tenant_id)
+        case Platform(user):
+            authority = _platform_authority(user, tenant_id)
+    return _with_role(authority, role)
+
+
+def authorize_change(
+    access: WorkspaceAccess, tenant_id: int, *, role: str | None = None
+) -> Authority:
+    match access:
+        case Member(user):
+            membership = active_membership(user.pk, tenant_id)
+            if membership is not None:
+                # Writers hold the tenant row so administrator reassignment cannot interleave; the
+                # membership is read again under that lock, and outsiders never queue for it.
+                Tenant.objects.select_for_update().get(pk=tenant_id)
+                membership = active_membership(user.pk, tenant_id)
+            authority = _member_authority(user, tenant_id, membership)
+        case Platform(user):
+            authority = _platform_authority(user, tenant_id)
+            Tenant.objects.select_for_update().get(pk=tenant_id)
+        case Support():
+            raise ForbiddenError(ErrorCode.PERMISSION_DENIED)
+    return _with_role(authority, role)
 
 
 def is_platform_admin(user: User | AnonymousUser) -> bool:
@@ -131,15 +171,3 @@ def has_platform_admin_session(request: HttpRequest) -> bool:
 def require_platform_admin(actor: User) -> None:
     if not is_platform_admin(actor):
         raise ForbiddenError(ErrorCode.PLATFORM_ADMIN_REQUIRED)
-
-
-def authorize_workspace_admin(
-    actor: User, tenant_id: int, *, platform: bool = False, lock: bool = True
-) -> None:
-    # Console and operator commands pass `platform`; tenant API writers use membership.
-    if not platform:
-        tenant_membership(actor, tenant_id, role=WorkspaceRole.ADMIN, lock=lock)
-        return
-    require_platform_admin(actor)
-    if lock:
-        Tenant.objects.select_for_update().get(pk=tenant_id)

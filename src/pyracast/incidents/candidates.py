@@ -4,14 +4,13 @@ from datetime import UTC, datetime
 from itertools import chain
 from typing import TYPE_CHECKING, Any, Literal, cast
 
-from django.contrib.auth.models import User
 from django.db import transaction
 from django.db.models import CharField, OuterRef, Q, QuerySet, Subquery, Value
 from django.db.models.fields.json import KeyTextTransform
 from django.db.models.functions import Cast, Coalesce
 from django.utils import timezone
 
-from pyracast.accounts.authorization import tenant_membership
+from pyracast.accounts.authorization import WorkspaceAccess, authorize_change
 from pyracast.accounts.models import WorkspaceRole
 from pyracast.errors import ConflictError, DomainError, ErrorCode
 from pyracast.incidents.models import (
@@ -372,7 +371,7 @@ def _require_related(
 
 @transaction.atomic
 def review_candidate(
-    actor: User,
+    access: WorkspaceAccess,
     tenant_id: int,
     region_id: int,
     plant_id: int,
@@ -381,13 +380,13 @@ def review_candidate(
     expected_revision: int,
     decision: ConfirmCandidate | LinkCandidate | RejectCandidate,
 ) -> OutageCandidate:
-    tenant_membership(actor, tenant_id, role=WorkspaceRole.ADMIN, lock=True)
+    actor = authorize_change(access, tenant_id, role=WorkspaceRole.ADMIN).user
     plant = lock_incident_plant(tenant_id, region_id, plant_id)
     row = OutageCandidate.objects.select_for_update().get(pk=candidate_id, plant=plant)
     if row.revision != expected_revision or row.review_status != OutageReviewStatus.PENDING:
         raise StaleCandidateError(row)
     if isinstance(decision, ConfirmCandidate):
-        incident = create_incident(actor, tenant_id, region_id, plant_id, **decision.values)
+        incident = create_incident(access, tenant_id, region_id, plant_id, **decision.values)
         _require_related(row, incident.starts_at, incident.ends_at, "starts_at")
         row.incident = incident
         row.review_status = OutageReviewStatus.CONFIRMED

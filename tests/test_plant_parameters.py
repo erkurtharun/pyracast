@@ -13,6 +13,7 @@ from django.core.management.base import CommandError
 from django.db import DataError, IntegrityError, close_old_connections, connection, transaction
 from django.test import Client
 
+from pyracast.accounts.authorization import Member
 from pyracast.errors import DomainError, ErrorCode
 from pyracast.forecasts.validation import validate_binding
 from pyracast.plants.approval import (
@@ -49,7 +50,7 @@ INF, NAN = float("inf"), float("nan")
 def declared_plant(*, approved: bool) -> tuple[System, Plant]:
     system = make_system(approved=approved)
     plant = create_plant(
-        system.member, system.tenant.pk, system.region.pk, PlantParameters(**VALUES)
+        Member(system.member), system.tenant.pk, system.region.pk, PlantParameters(**VALUES)
     )
     assert (plant.current_configuration_id is not None) is approved
     return system, plant
@@ -190,7 +191,7 @@ def test_a_plant_rejected_after_returning_to_review_keeps_an_edit_for_its_next_a
     decide_review(system.admin, system.region.pk, "reject", reason="Check the export limit.")
 
     revise_plant(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         system.region.pk,
         plant.pk,
@@ -202,7 +203,9 @@ def test_a_plant_rejected_after_returning_to_review_keeps_an_edit_for_its_next_a
     assert edited["parameters"]["export_limit_mw"] == 90
     assert edited["current_configuration"]["export_limit_mw"] == 100
     region = Region.objects.get(pk=system.region.pk)
-    resubmit_region(system.member, system.tenant.pk, region.pk, expected_revision=region.revision)
+    resubmit_region(
+        Member(system.member), system.tenant.pk, region.pk, expected_revision=region.revision
+    )
     validate_binding(system.admin, replacement.pk, FakeAdapter(), NOW)
     approve_region(system.admin, region.pk, replacement.pk, NOW)
     plant.refresh_from_db()
@@ -234,7 +237,7 @@ def test_a_refused_plant_value_names_its_field(arguments: dict[str, Any], field:
     system = make_system()
     with pytest.raises(DomainError) as error:
         create_plant(
-            system.member,
+            Member(system.member),
             system.tenant.pk,
             system.region.pk,
             PlantParameters(**{**VALUES, **arguments}),
@@ -281,7 +284,7 @@ def revise_by_command(system: System, plant: Plant, **options: Any) -> str:
 def test_the_plant_command_refuses_a_revision_other_than_the_expected_one() -> None:
     system, plant = declared_plant(approved=True)
     revise_plant(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         system.region.pk,
         plant.pk,
@@ -339,7 +342,7 @@ def test_the_plant_command_prints_the_revision_it_started_from_under_the_plant_l
 
     def save_meanwhile() -> None:
         revise_plant(
-            system.member,
+            Member(system.member),
             system.tenant.pk,
             system.region.pk,
             plant.pk,
@@ -370,7 +373,7 @@ def test_the_plant_command_refuses_an_unusable_expected_revision_before_writing(
     plant_id = None
     if options.pop("with_plant", False):
         plant_id = create_plant(
-            system.member,
+            Member(system.member),
             system.tenant.pk,
             system.region.pk,
             PlantParameters(name="Plant", dc_capacity_mw=140, export_limit_mw=100),
@@ -498,7 +501,7 @@ def _accepted_by_the_operation(system: System, plant: Plant, values: dict[str, A
     try:
         with transaction.atomic():
             revise_plant(
-                system.member,
+                Member(system.member),
                 system.tenant.pk,
                 system.region.pk,
                 plant.pk,
@@ -587,7 +590,7 @@ def test_a_zone_outside_the_available_zones_is_refused_naming_the_field(zone: st
     assert response.json()["fields"] == {"timezone": "Bir saat dilimi seçin."}
     with pytest.raises(DomainError) as error:
         request_location_change(
-            system.member,
+            Member(system.member),
             system.region.pk,
             system.tenant.pk,
             expected_revision=system.region.revision,
@@ -625,7 +628,7 @@ def test_a_site_submission_failing_after_its_location_records_no_creation_event(
     monkeypatch.setattr("pyracast.plants.sites.create_plant", refuse)
     with pytest.raises(DomainError):
         submit_site(
-            system.member,
+            Member(system.member),
             system.tenant.pk,
             PlantParameters(**VALUES),
             latitude=41.5,

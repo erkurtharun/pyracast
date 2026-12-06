@@ -12,6 +12,7 @@ from django.test import Client
 from django.utils import timezone
 
 from pyracast import erasure
+from pyracast.accounts.authorization import Member
 from pyracast.accounts.invitations import accept_workspace_invitation, invitation_digest
 from pyracast.accounts.models import Membership, Tenant, WorkspaceInvitation, WorkspaceRole
 from pyracast.accounts.operations import reassign_workspace_admin, remove_workspace_member
@@ -350,7 +351,7 @@ def test_a_member_entry_that_no_longer_matches_refuses_the_whole_save(case: str)
     elif case == "unverified primary":
         EmailAddress.objects.filter(user=bob).update(verified=False)
     elif case == "removed member":
-        remove_workspace_member(system.member, system.tenant.pk, bob.pk)
+        remove_workspace_member(Member(system.member), system.tenant.pk, bob.pk)
     else:
         entry = {
             "memberships": [other_workspace_membership()],
@@ -502,7 +503,11 @@ def save_naming(system: System, user: User) -> Callable[[], str]:
     def run() -> str:
         try:
             configure_reminders(
-                system.member, system.tenant.pk, system.region.pk, disclosure=digest, **settings
+                Member(system.member),
+                system.tenant.pk,
+                system.region.pk,
+                disclosure=digest,
+                **settings,
             )
         except ConflictError as error:
             return error.code
@@ -512,7 +517,11 @@ def save_naming(system: System, user: User) -> Callable[[], str]:
 
 
 def remove(system: System, user: User) -> str:
-    return "removed" if remove_workspace_member(system.member, system.tenant.pk, user.pk) else ""
+    return (
+        "removed"
+        if remove_workspace_member(Member(system.member), system.tenant.pk, user.pk)
+        else ""
+    )
 
 
 def erase(_: System, user: User) -> str:
@@ -537,7 +546,7 @@ def test_a_save_racing_a_member_deletion_ends_without_the_members_choice(
     system, alice, bob = workspace()
     chosen(
         configure_reminders(
-            system.member,
+            Member(system.member),
             system.tenant.pk,
             system.region.pk,
             enabled=True,
@@ -592,7 +601,7 @@ def test_an_address_confirmed_after_a_saves_read_of_people_leaves_the_save_one_p
 
     with after_statement(hook):
         schedule = configure_reminders(
-            system.member, system.tenant.pk, system.region.pk, disclosure=digest, **settings
+            Member(system.member), system.tenant.pk, system.region.pk, disclosure=digest, **settings
         )
 
     assert hook.fired
@@ -619,7 +628,7 @@ def test_a_get_answers_the_state_its_membership_check_read() -> None:
         )
         committed_elsewhere(
             lambda: configure_reminders(
-                alice,
+                Member(alice),
                 system.tenant.pk,
                 system.region.pk,
                 enabled=True,

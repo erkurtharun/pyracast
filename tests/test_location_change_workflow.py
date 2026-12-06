@@ -15,6 +15,7 @@ from django.test import Client
 from django.urls import reverse
 from django.utils import translation
 
+from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import Membership, Tenant, WorkspaceRole
 from pyracast.errors import DomainError
 from pyracast.plants.parameters import PlantParameters
@@ -73,7 +74,7 @@ def submit(
 
 def second_region(system: System, **location: float) -> Region:
     return submit_region(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         name="Second",
         latitude=location.get("latitude", 38.0),
@@ -151,7 +152,7 @@ def test_concurrent_submissions_to_one_target_accept_exactly_one() -> None:
         try:
             barrier.wait(timeout=10)
             request_location_change(
-                system.member,
+                Member(system.member),
                 region.pk,
                 system.tenant.pk,
                 expected_revision=region.revision,
@@ -227,7 +228,7 @@ def test_a_customer_requests_withdraws_and_sees_the_operator_approval_and_its_re
 def test_a_withdraw_is_refused_for_a_decided_request_a_viewer_and_another_workspace() -> None:
     system = make_system(approved=True)
     change = request_location_change(
-        system.member, system.region.pk, system.tenant.pk, expected_revision=1, **TARGET
+        Member(system.member), system.region.pk, system.tenant.pk, expected_revision=1, **TARGET
     )
     operations.reject_location_change(
         system.admin, change.pk, expected_revision=1, reason="Coordinates point at a lake"
@@ -257,10 +258,10 @@ def test_a_withdraw_is_refused_for_a_decided_request_a_viewer_and_another_worksp
 def test_a_withdrawn_request_cannot_be_approved_and_a_rejected_one_cannot_be_withdrawn() -> None:
     system = make_system(approved=True)
     change = request_location_change(
-        system.member, system.region.pk, system.tenant.pk, expected_revision=1, **TARGET
+        Member(system.member), system.region.pk, system.tenant.pk, expected_revision=1, **TARGET
     )
     operations.withdraw_location_change(
-        system.member, system.tenant.pk, system.region.pk, change.pk
+        Member(system.member), system.tenant.pk, system.region.pk, change.pk
     )
 
     with raises_code("location_change_already_reviewed"):
@@ -272,7 +273,7 @@ def test_a_withdrawn_request_cannot_be_approved_and_a_rejected_one_cannot_be_wit
 def test_an_operator_decision_on_a_page_opened_before_the_last_revision_is_refused() -> None:
     system = make_system(approved=True)
     change = request_location_change(
-        system.member, system.region.pk, system.tenant.pk, expected_revision=1, **TARGET
+        Member(system.member), system.region.pk, system.tenant.pk, expected_revision=1, **TARGET
     )
 
     with raises_code("region_revision_changed"):
@@ -286,7 +287,7 @@ def test_an_operator_decision_on_a_page_opened_before_the_last_revision_is_refus
 def test_a_target_taken_after_submission_is_still_refused_at_approval() -> None:
     system = make_system(approved=True)
     change = request_location_change(
-        system.member, system.region.pk, system.tenant.pk, expected_revision=1, **TARGET
+        Member(system.member), system.region.pk, system.tenant.pk, expected_revision=1, **TARGET
     )
     Region.objects.filter(pk=second_region(system).pk).update(**TARGET)
 
@@ -299,7 +300,7 @@ def test_a_target_taken_after_submission_is_still_refused_at_approval() -> None:
 def test_the_administrator_corrects_a_never_approved_plant_without_a_review() -> None:
     system = make_system()
     region = submit_site(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         PlantParameters(name="Typo", dc_capacity_mw=1.0),
         latitude=37.0,
@@ -331,7 +332,7 @@ def test_a_plant_that_is_or_was_in_review_still_needs_an_operator_decision(state
     system = make_system(approved=state == "approved_before")
     if state == "approved_before":
         change = request_location_change(
-            system.member, system.region.pk, system.tenant.pk, expected_revision=1, **TARGET
+            Member(system.member), system.region.pk, system.tenant.pk, expected_revision=1, **TARGET
         )
         operations.approve_location_change(system.admin, change.pk, expected_revision=1)
     if state == "rejected":
@@ -345,7 +346,7 @@ def test_a_plant_that_is_or_was_in_review_still_needs_an_operator_decision(state
 def test_a_concurrent_withdraw_and_approval_settle_the_request_once() -> None:
     system = make_system(approved=True)
     change = request_location_change(
-        system.member, system.region.pk, system.tenant.pk, expected_revision=1, **TARGET
+        Member(system.member), system.region.pk, system.tenant.pk, expected_revision=1, **TARGET
     )
     barrier = Barrier(2)
 
@@ -365,7 +366,7 @@ def test_a_concurrent_withdraw_and_approval_settle_the_request_once() -> None:
             pool.submit(
                 settle,
                 lambda: operations.withdraw_location_change(
-                    system.member, system.tenant.pk, system.region.pk, change.pk
+                    Member(system.member), system.tenant.pk, system.region.pk, change.pk
                 ),
             ),
             pool.submit(
@@ -394,7 +395,7 @@ def test_a_concurrent_withdraw_and_approval_settle_the_request_once() -> None:
 def test_the_console_names_why_a_location_decision_was_refused() -> None:
     system = make_system(approved=True)
     change = request_location_change(
-        system.member, system.region.pk, system.tenant.pk, expected_revision=1, **TARGET
+        Member(system.member), system.region.pk, system.tenant.pk, expected_revision=1, **TARGET
     )
     operator, _ = verified_admin()
 
@@ -417,7 +418,7 @@ def test_the_console_names_why_a_location_decision_was_refused() -> None:
 def test_a_decision_after_a_binding_change_names_a_setup_change_not_a_location_change() -> None:
     system = make_system()
     change = request_location_change(
-        system.member, system.region.pk, system.tenant.pk, expected_revision=1, **TARGET
+        Member(system.member), system.region.pk, system.tenant.pk, expected_revision=1, **TARGET
     )
     operations.configure_binding(
         system.admin,
@@ -465,13 +466,13 @@ REFUSAL_ORDER = (
 def test_a_location_approval_names_the_first_failing_check_in_a_fixed_order(step: int) -> None:
     system = make_system(approved=True)
     change = request_location_change(
-        system.member, system.region.pk, system.tenant.pk, expected_revision=1, **TARGET
+        Member(system.member), system.region.pk, system.tenant.pk, expected_revision=1, **TARGET
     )
     failing = {check for check, _ in REFUSAL_ORDER[step:]}
     Region.objects.filter(pk=second_region(system).pk).update(**TARGET)
     if "settled" in failing:
         operations.withdraw_location_change(
-            system.member, system.tenant.pk, system.region.pk, change.pk
+            Member(system.member), system.tenant.pk, system.region.pk, change.pk
         )
     if "revision" in failing:
         Region.objects.filter(pk=system.region.pk).update(revision=2)
@@ -488,7 +489,7 @@ def test_a_location_approval_names_the_first_failing_check_in_a_fixed_order(step
 def test_a_decision_note_longer_than_500_characters_is_refused() -> None:
     system = make_system(approved=True)
     change = request_location_change(
-        system.member, system.region.pk, system.tenant.pk, expected_revision=1, **TARGET
+        Member(system.member), system.region.pk, system.tenant.pk, expected_revision=1, **TARGET
     )
 
     with raises_code("invalid_request"):

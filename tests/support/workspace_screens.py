@@ -6,6 +6,7 @@ from allauth.account.models import EmailAddress
 from django.contrib.auth.models import User
 from django.test import Client
 
+from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import Membership, Tenant, WorkspaceInvitation
 from pyracast.api.permissions import PLANT, REGION, TENANT
 from pyracast.change_requests.models import ChangeRequest
@@ -121,7 +122,12 @@ def client_for(user: User) -> Client:
 
 def _region(tenant: Tenant, admin: User, name: str, latitude: float) -> Region:
     return submit_region(
-        admin, tenant.pk, name=name, latitude=latitude, longitude=29, timezone="Europe/Istanbul"
+        Member(admin),
+        tenant.pk,
+        name=name,
+        latitude=latitude,
+        longitude=29,
+        timezone="Europe/Istanbul",
     )
 
 
@@ -174,14 +180,14 @@ def workspace_screens(monkeypatch: pytest.MonkeyPatch) -> WorkspaceScreens:
     viewer = Membership.objects.get(tenant=system.tenant, user=case.proposer)
     second_region = _region(system.tenant, system.member, "Second site", 41)
     second = create_plant(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         second_region.pk,
         PlantParameters(name="Second plant", dc_capacity_mw=10),
     )
     proposal = production_request(case)
     decided = reject_request(
-        system.member, system.tenant.pk, incident_request(case).pk, reason="Scheduled work"
+        Member(system.member), system.tenant.pk, incident_request(case).pk, reason="Scheduled work"
     )
     start = NOW - timedelta(hours=4)
     finish = NOW - timedelta(hours=3)

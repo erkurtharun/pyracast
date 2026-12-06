@@ -8,6 +8,7 @@ from django.contrib.auth.models import User
 from django.utils import timezone
 
 from pyracast.accounts.audit import logger
+from pyracast.accounts.authorization import Member
 from pyracast.accounts.invitations import invite_workspace_member
 from pyracast.accounts.models import (
     Membership,
@@ -66,7 +67,7 @@ def test_an_acceptance_retried_after_a_lost_response_answers_as_the_first(
     workspace: tuple[Tenant, User], security_log: pytest.LogCaptureFixture
 ) -> None:
     tenant, administrator = workspace
-    invite_workspace_member(administrator, tenant.pk, GUEST)
+    invite_workspace_member(Member(administrator), tenant.pk, GUEST)
     token = invitation_token()
     client = signed_in(verified_account("guest", GUEST))
 
@@ -87,14 +88,14 @@ def test_an_accepted_invitation_is_unusable_for_every_other_account_and_a_remove
     workspace: tuple[Tenant, User],
 ) -> None:
     tenant, administrator = workspace
-    invite_workspace_member(administrator, tenant.pk, GUEST)
+    invite_workspace_member(Member(administrator), tenant.pk, GUEST)
     token = invitation_token()
     guest = verified_account("guest", GUEST)
     assert post(signed_in(guest), ACCEPT, {"token": token}).status_code == 200
     other = verified_account("other", "other@example.com")
 
     by_other = post(signed_in(other), ACCEPT, {"token": token})
-    remove_workspace_member(administrator, tenant.pk, guest.pk)
+    remove_workspace_member(Member(administrator), tenant.pk, guest.pk)
     after_removal = post(signed_in(guest), ACCEPT, {"token": token})
 
     assert answer(by_other) == (400, UNAVAILABLE)
@@ -114,7 +115,7 @@ def test_an_existing_member_accepting_keeps_the_membership_and_its_role(
         Membership.objects.create(tenant=tenant, user=member)
     EmailAddress.objects.create(user=member, email="alias@example.com", verified=True)
     membership = Membership.objects.get(tenant=tenant, user=member)
-    invite_workspace_member(administrator, tenant.pk, "alias@example.com")
+    invite_workspace_member(Member(administrator), tenant.pk, "alias@example.com")
 
     accepted = post(signed_in(member), ACCEPT, {"token": invitation_token()})
 
@@ -130,7 +131,7 @@ def test_two_clients_accepting_one_invitation_at_once_both_get_the_first_answer(
     workspace: tuple[Tenant, User], security_log: pytest.LogCaptureFixture
 ) -> None:
     tenant, administrator = workspace
-    invite_workspace_member(administrator, tenant.pk, GUEST)
+    invite_workspace_member(Member(administrator), tenant.pk, GUEST)
     token = invitation_token()
     guest = verified_account("guest", GUEST)
     first, second = signed_in(guest), signed_in(guest)
@@ -151,7 +152,7 @@ def test_an_acceptance_decides_on_the_addresses_a_concurrent_account_change_leav
     workspace: tuple[Tenant, User],
 ) -> None:
     tenant, administrator = workspace
-    invite_workspace_member(administrator, tenant.pk, GUEST)
+    invite_workspace_member(Member(administrator), tenant.pk, GUEST)
     token = invitation_token()
     guest = verified_account("guest", GUEST)
     client = signed_in(guest)

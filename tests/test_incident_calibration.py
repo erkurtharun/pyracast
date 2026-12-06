@@ -2,10 +2,10 @@ from datetime import date, datetime, timedelta
 from typing import Any, cast
 
 import pytest
-from django.contrib.auth.models import User
 from django.db import transaction
 from django.utils import timezone
 
+from pyracast.accounts.authorization import Member, Platform
 from pyracast.errors import DomainError
 from pyracast.incidents.models import IncidentRevision, PlantIncident
 from pyracast.incidents.operations import finish_incident, save_incident
@@ -45,8 +45,8 @@ from tests.support.plant_training import history
 pytestmark = pytest.mark.django_db(transaction=True)
 
 
-def _scope(system: System, plant: Plant) -> tuple[User, int, int, int]:
-    return system.member, system.tenant.pk, system.region.pk, plant.pk
+def _scope(system: System, plant: Plant) -> tuple[Member, int, int, int]:
+    return Member(system.member), system.tenant.pk, system.region.pk, plant.pk
 
 
 def _edit(system: System, plant: Plant, outage: PlantIncident, **changes: object) -> PlantIncident:
@@ -60,9 +60,9 @@ def _edit(system: System, plant: Plant, outage: PlantIncident, **changes: object
         "available_inverter_mw": outage.available_inverter_mw,
         "available_export_mw": outage.available_export_mw,
     }
-    actor, tenant_id, region_id, plant_id = _scope(system, plant)
+    access, tenant_id, region_id, plant_id = _scope(system, plant)
     return save_incident(
-        actor,
+        access,
         tenant_id,
         region_id,
         plant_id,
@@ -111,7 +111,7 @@ def _settled_calibration(
         else:
             assert plant.current_configuration_id is not None
             run = request_calibration(
-                system.admin,
+                Platform(system.admin),
                 *_scope(system, plant)[1:],
                 configuration_id=plant.current_configuration_id,
                 start_date=start_date,
@@ -124,7 +124,7 @@ def _settled_calibration(
     completed_at = run.completed_at
     assert completed_at is not None
     monkeypatch.setattr(timezone, "now", lambda: completed_at)
-    activate_calibration(system.admin, *_scope(system, plant)[1:], run.pk)
+    activate_calibration(Platform(system.admin), *_scope(system, plant)[1:], run.pk)
     return run
 
 
@@ -187,12 +187,12 @@ def test_changed_outage_evidence_blocks_a_candidate_and_automatic_promotion(
 ) -> None:
     system, plant = make_plant(monkeypatch)
     scope = _scope(system, plant)
-    set_calibration_automation(system.admin, *scope[1:], enabled=True)
+    set_calibration_automation(Platform(system.admin), *scope[1:], enabled=True)
     run = evaluated_run(system, plant)
     start = _training_night(system)
     incident(system, plant, start, start + timedelta(hours=1))
     with pytest.raises(DomainError) as refusal:
-        activate_calibration(system.admin, *scope[1:], run.pk)
+        activate_calibration(Platform(system.admin), *scope[1:], run.pk)
 
     assert (refusal.value.code, refusal.value.messages) == (
         "outage_history_changed",
@@ -249,7 +249,7 @@ def test_late_outage_supersedes_fit_preserves_meter_readings_and_cancel_restores
     assert all(row.quality == "valid" for row in old_rows)
     assert exclusions_changed(pending, timezone.now())
     finish_incident(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         system.region.pk,
         plant.pk,
@@ -321,7 +321,7 @@ def test_preparing_an_issuance_keeps_the_calibration_when_outage_evidence_change
     with transaction.atomic():
         history(system, plant)
         ready = ready_run(system, plant)
-        activate_calibration(system.admin, *scope[1:], ready.pk)
+        activate_calibration(Platform(system.admin), *scope[1:], ready.pk)
     assert not CalibrationRun.objects.filter(plant=plant, status="pending").exists()
     monkeypatch.setattr(timezone, "now", lambda: NOW + timedelta(days=1))
     target = date(2026, 11, 11)
@@ -349,7 +349,7 @@ def test_replacing_the_calibration_clears_the_changed_evidence_flag(
 ) -> None:
     system, plant = make_plant(monkeypatch)
     scope = _scope(system, plant)
-    activate_calibration(system.admin, *scope[1:], ready_run(system, plant).pk)
+    activate_calibration(Platform(system.admin), *scope[1:], ready_run(system, plant).pk)
     target = date(2026, 11, 10)
     source = publish_snapshot(snapshot_for(system, target, collected_at=NOW))
     start = _training_night(system)
@@ -360,7 +360,7 @@ def test_replacing_the_calibration_clears_the_changed_evidence_flag(
     )
 
     successor = ready_run(system, plant)
-    activate_calibration(system.admin, *scope[1:], successor.pk)
+    activate_calibration(Platform(system.admin), *scope[1:], successor.pk)
 
     outlook = prepare_forecast_issuances(source)[0]
     assert outlook.calibration_id == successor.pk
@@ -375,10 +375,10 @@ def test_the_calibration_in_use_can_be_chosen_again_after_its_evidence_changes(
     system, plant = make_plant(monkeypatch)
     scope = _scope(system, plant)
     run = ready_run(system, plant)
-    activation = activate_calibration(system.admin, *scope[1:], run.pk)
+    activation = activate_calibration(Platform(system.admin), *scope[1:], run.pk)
     start = _training_night(system)
     incident(system, plant, start, start + timedelta(hours=1))
-    assert activate_calibration(system.admin, *scope[1:], run.pk).pk == activation.pk
+    assert activate_calibration(Platform(system.admin), *scope[1:], run.pk).pk == activation.pk
 
 
 def test_a_successor_compares_against_the_factor_still_in_use(
@@ -388,7 +388,7 @@ def test_a_successor_compares_against_the_factor_still_in_use(
     with transaction.atomic():
         history(system, plant)
         run = ready_run(system, plant)
-        activate_calibration(system.admin, *_scope(system, plant)[1:], run.pk)
+        activate_calibration(Platform(system.admin), *_scope(system, plant)[1:], run.pk)
     start = _training_night(system)
     incident(system, plant, start, start + timedelta(hours=1))
     successor = CalibrationRun.objects.get(plant=plant, status="pending")
@@ -402,7 +402,7 @@ def test_an_issuance_keeps_its_payload_and_scenario_after_later_outage_edits(
     system, plant = make_plant(monkeypatch)
     ready = ready_run(system, plant)
     scope = _scope(system, plant)
-    activate_calibration(system.admin, *scope[1:], ready.pk)
+    activate_calibration(Platform(system.admin), *scope[1:], ready.pk)
     target = date(2026, 11, 10)
     outage = incident(system, plant, NOW - timedelta(hours=1), None)
     source = publish_snapshot(snapshot_for(system, target, collected_at=NOW))
@@ -513,7 +513,9 @@ def test_an_outage_title_edit_leaves_a_ready_candidate_activatable(
     _edit(system, plant, outage, title="Updated title")
 
     assert (
-        activate_calibration(system.admin, *_scope(system, plant)[1:], run.pk).calibration_id
+        activate_calibration(
+            Platform(system.admin), *_scope(system, plant)[1:], run.pk
+        ).calibration_id
         == run.pk
     )
 

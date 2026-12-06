@@ -16,7 +16,7 @@ from django.utils.translation import gettext_lazy
 from django.views.decorators.http import require_http_methods
 from rest_framework import serializers
 
-from pyracast.accounts.authorization import require_platform_admin
+from pyracast.accounts.authorization import Platform, require_platform_admin
 from pyracast.accounts.models import Tenant
 from pyracast.errors import ConflictError, ErrorCode
 from pyracast.plants.models import (
@@ -211,17 +211,16 @@ def save_plant_details(actor: User, region_id: int, form: PlantDetailsForm) -> t
         ) != (region.latitude, region.longitude, region.timezone)
         if parameters_changed:
             revise_plant(
-                actor,
+                Platform(actor),
                 tenant_id,
                 region.pk,
                 plant.pk,
                 parameters,
                 expected_revision=plant.parameters_revision,
-                platform=True,
             )
         if location_changed:
             correct_location(
-                actor,
+                Platform(actor),
                 region.pk,
                 expected_revision=region.revision,
                 reason=form.cleaned_data["reason"],
@@ -244,10 +243,9 @@ def new_plant(request: HttpRequest, tenant_id: int, *, site: PlatformAdminSite) 
 
     def create() -> HttpResponse:
         region = submit_site(
-            cast(User, request.user),
+            Platform(cast(User, request.user)),
             tenant.pk,
             form.site.parameters(),
-            platform=True,
             **form.site.location(),
         )
         messages.success(

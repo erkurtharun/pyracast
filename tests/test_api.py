@@ -13,6 +13,7 @@ from django.test import Client, RequestFactory
 from django.utils import timezone
 from rest_framework.exceptions import ValidationError as APIValidationError
 
+from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import Membership, Tenant, WorkspaceRole
 from pyracast.api.errors import exception_handler
 from pyracast.api.serializers import RegionInput
@@ -71,7 +72,7 @@ def setup_binding(operator: User, region_id: int) -> SiteBinding:
 @pytest.mark.django_db(transaction=True)
 def test_tenant_isolation_and_read_only_ownership(customer: tuple[Client, User, Tenant]) -> None:
     client, user, tenant = customer
-    region = submit_region(user, tenant.pk, **region_input())
+    region = submit_region(Member(user), tenant.pk, **region_input())
     own = f"/api/tenants/{tenant.pk}/regions/{region.pk}/"
     reminders = "reminders/"
     assert client.get(f"{own}location-change-requests/").json()["count"] == 0
@@ -104,10 +105,10 @@ def test_tenant_isolation_and_read_only_ownership(customer: tuple[Client, User, 
 @pytest.mark.django_db(transaction=True)
 def test_fixture_workflow_and_freshness(customer: tuple[Client, User, Tenant]) -> None:
     client, user, tenant = customer
-    region = submit_region(user, tenant.pk, **region_input())
+    region = submit_region(Member(user), tenant.pk, **region_input())
     admin_client, operator = verified_admin()
     plant = create_plant(
-        user, tenant.pk, region.pk, PlantParameters(name="Plant", dc_capacity_mw=130)
+        Member(user), tenant.pk, region.pk, PlantParameters(name="Plant", dc_capacity_mw=130)
     )
     binding = setup_binding(operator, region.pk)
     with pytest.raises(ValidationError):
@@ -236,7 +237,7 @@ def test_binding_records_megawatt_reference_metadata(
     customer: tuple[Client, User, Tenant],
 ) -> None:
     _, user, tenant = customer
-    region = submit_region(user, tenant.pk, **region_input())
+    region = submit_region(Member(user), tenant.pk, **region_input())
     _, operator = verified_admin()
     previous = setup_binding(operator, region.pk)
     reference = configure_binding(

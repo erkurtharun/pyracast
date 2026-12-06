@@ -4,6 +4,7 @@ import pytest
 from django.contrib.auth.models import User
 from django.test import Client
 
+from pyracast.accounts.authorization import Member
 from pyracast.accounts.operations import remove_workspace_member
 from pyracast.errors import DomainError
 from pyracast.notifications.models import RecipientRole
@@ -64,7 +65,7 @@ def test_a_form_read_before_a_member_removal_cannot_add_the_address_back() -> No
     put(system, 0, recipients=["leaving@example.com", "ops@example.com"])
     stale = read(system)
 
-    remove_workspace_member(system.member, system.tenant.pk, leaving.pk)
+    remove_workspace_member(Member(system.member), system.tenant.pk, leaving.pk)
     response = put(system, stale["revision"], recipients=["leaving@example.com", "ops@example.com"])
 
     assert (response.status_code, response.json()["code"]) == (409, "reminder_schedule_changed")
@@ -90,8 +91,8 @@ def test_a_restore_from_trash_advances_the_revision() -> None:
     system = make_system(approved=True)
     put(system, 0)
 
-    trash_region(system.member, system.tenant.pk, system.region.pk)
-    restore_region(system.member, system.tenant.pk, system.region.pk)
+    trash_region(Member(system.member), system.tenant.pk, system.region.pk)
+    restore_region(Member(system.member), system.tenant.pk, system.region.pk)
 
     assert read(system)["revision"] == 2
     assert put(system, 1, times=["12:00"]).status_code == 409

@@ -65,7 +65,7 @@ sequenceDiagram
 | `regions_regionlocationchangerequest` | R/W | Insert with `base_revision`, canonical coordinates, `reason`; a binding replacement moves `base_revision` of the pending row; a decision or withdrawal sets `status`, `reviewed_at`, `decision_reason` and, for approve or reject, `reviewed_by` |
 | `regions_region` | R/W | Locked. Approval rewrites location, timezone, `revision`, `status` and the three approval fields. The location revision guards the change. Other active regions of the tenant are read for the occupancy check |
 | `regions_auditevent` | R/W | `location_change_requested`, `_approved`, `_rejected`, `_withdrawn`, each naming the request in `details.request_id`, and `_rebased` (binding replacement); each carries the region revision as it stands after the step. A `region_approved` row marks a plant as once approved |
-| `accounts_tenant`, `accounts_membership` | R | Tenant row locked by every request, withdrawal and decision; administrator membership read by the route policy and `authorize_workspace_admin` |
+| `accounts_tenant`, `accounts_membership` | R | Tenant row locked by every request, withdrawal and decision; administrator membership read by the route policy and `authorize_change` |
 | `connections_sitebinding` | R | Read for the first-setup check only; old bindings and configurations keep their recorded location |
 
 ## Authorization
@@ -73,7 +73,7 @@ sequenceDiagram
 A [support visit](support-visit.md) shows the current location and the latest request or outcome directly, with no change form.
 
 - View: `RoutePolicy` (`src/pyracast/api/permissions.py`) lists the request route as `GET` member and `POST` admin, the withdraw route as `POST` admin; session CSRF applies. `tenant_region` needs a live region of that tenant.
-- Operation: `authorize_workspace_admin` (tenant row lock, active administrator membership) opens request and withdrawal; `require_platform_admin` (active staff superuser) opens approve, reject and `correct_location`. The console adds its gate (`admin-console-access`): MFA evidence, a proof by the authenticator within the last hour for every request and a recent confirmation for every unsafe one.
+- Operation: `authorize_change` (tenant row lock, active administrator membership) opens request and withdrawal; `require_platform_admin` (active staff superuser) opens approve, reject and `correct_location`. The console adds its gate (`admin-console-access`): MFA evidence, a proof by the authenticator within the last hour for every request and a recent confirmation for every unsafe one.
 - Database: unique `regionlocationchangerequest_region_uniq` (one pending request per region), check `regionlocationchangerequest_review_chk`, and `region_tenant_location_uniq` (6-decimal rounding, active regions) as backstop.
 
 ## Failure paths

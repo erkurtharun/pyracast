@@ -11,6 +11,7 @@ from django.contrib.auth.models import User
 from django.db import IntegrityError, transaction
 from django.db.models import F
 
+from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import Membership
 from pyracast.calculation import calculate
 from pyracast.connections.contracts import ProviderData
@@ -390,7 +391,7 @@ def _observation_import(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Call
         assert plant.current_configuration_id is not None
         moment = start + timedelta(hours=hour)
         return import_observations(
-            system.member,
+            Member(system.member),
             system.tenant.pk,
             system.region.pk,
             plant.pk,

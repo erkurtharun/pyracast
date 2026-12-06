@@ -1,10 +1,10 @@
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-from django.contrib.auth.models import User
 from django.db import models, transaction
 from django.db.models import QuerySet
 
+from pyracast.accounts.authorization import WorkspaceAccess
 from pyracast.plants.models import Plant
 from pyracast.plants.operations import PlantEditBlock, create_plant, plant_edit_block
 from pyracast.plants.parameters import PlantParameters
@@ -55,24 +55,22 @@ def sites(regions: Sequence[Region]) -> list[Site]:
 
 
 def submit_site(
-    actor: User,
+    access: WorkspaceAccess,
     tenant_id: int,
     parameters: PlantParameters,
     *,
     latitude: float,
     longitude: float,
     timezone: str,
-    platform: bool = False,
 ) -> Region:
     with transaction.atomic():
         region = submit_region(
-            actor,
+            access,
             tenant_id,
             name=parameters.name,
             latitude=latitude,
             longitude=longitude,
             timezone=timezone,
-            platform=platform,
         )
-        create_plant(actor, tenant_id, region.pk, parameters, platform=platform)
+        create_plant(access, tenant_id, region.pk, parameters)
         return site_queryset(tenant_id).get(pk=region.pk)

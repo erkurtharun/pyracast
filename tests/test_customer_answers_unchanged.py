@@ -87,10 +87,10 @@ def writes(client: Client, screens: WorkspaceScreens) -> dict[str, Any]:
 
 def rendered(message: EmailMultiAlternatives | object) -> dict[str, Any]:
     assert isinstance(message, EmailMultiAlternatives)
-    html = str(message.alternatives[0].content)
+    html = str(message.alternatives[0][0])
     return {
         "subject": message.subject,
-        "text": INVITATION_TOKEN.sub("#token=<token>", message.body),
+        "text": INVITATION_TOKEN.sub("#token=<token>", str(message.body)),
         "html": INVITATION_TOKEN.sub("#token=<token>", html),
     }
 
@@ -126,7 +126,8 @@ def customer_answers(screens: WorkspaceScreens) -> dict[str, Any]:
         "invitation": invitation_mail(clients["administrator"], screens),
         "writes": {role: writes(clients[role], screens) for role in ("viewer", "administrator")},
     }
-    return json.loads(json.dumps(answers, default=str))
+    stored: dict[str, Any] = json.loads(json.dumps(answers, default=str))
+    return stored
 
 
 def test_members_and_administrators_get_the_same_answers_and_emails(

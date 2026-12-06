@@ -14,6 +14,7 @@ from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
 from pyracast.accounts import support
+from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import (
     Membership,
     OutboundMail,
@@ -178,9 +179,6 @@ def test_a_visit_refuses_writes_and_closed_reads_without_changing_customer_data(
         ("POST", tenant_url + f"regions/{screens.trash.pk}/restore/", {}),
         ("POST", region_url + "resubmit/", {"expected_revision": plant.region.revision}),
         ("POST", tenant_url + "sites/", {**location, "dc_capacity_mw": 10}),
-        ("GET", plant_url + "performance/export/", {}),
-        ("GET", plant_url + "days/", {}),
-        ("GET", region_url + "plants/", {}),
     )
     before = state()
     for method, url, data in actions:
@@ -214,7 +212,7 @@ def test_looking_records_each_screen_and_plant_once_without_customer_side_effect
     foreign_admin = User.objects.create(username="foreign-admin")
     Membership.objects.create(tenant=other, user=foreign_admin, role="admin")
     foreign = submit_region(
-        foreign_admin,
+        Member(foreign_admin),
         other.pk,
         name="Foreign plant",
         latitude=40,
@@ -252,11 +250,11 @@ def test_looking_records_each_screen_and_plant_once_without_customer_side_effect
         assert client.get(forecast, headers=headers).status_code == 200
         assert client.get(comparison, headers=headers).status_code == 200
     expected = {
-        ("portfolio", None),
-        ("forecast", plant.region_id),
-        ("comparison", plant.region_id),
+        ("sites", None),
+        ("regions/plants/forecast", plant.region_id),
+        ("regions/plants/performance", plant.region_id),
     }
-    assert set(reads().objects.filter(visit=visit).values_list("screen", "site_id")) == expected
+    assert set(reads().objects.filter(visit=visit).values_list("resource", "site_id")) == expected
     assert reads().objects.count() == 3
     lines = [
         json.loads(record.message)

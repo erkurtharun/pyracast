@@ -6,7 +6,12 @@ from django.contrib.auth.models import User
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import IntegrityError, transaction
 
-from pyracast.accounts.authorization import require_platform_admin, tenant_membership
+from pyracast.accounts.authorization import (
+    Member,
+    Platform,
+    authorize,
+    require_platform_admin,
+)
 from pyracast.accounts.models import Membership, Tenant
 from pyracast.connections.contracts import ProviderError
 from pyracast.connections.models import ProviderAccount, SiteBinding
@@ -35,7 +40,7 @@ pytestmark = pytest.mark.django_db(transaction=True)
 def test_validation_of_a_superseded_binding_does_not_reserve_a_request() -> None:
     system = make_system(approved=True)
     correct_location(
-        system.admin,
+        Platform(system.admin),
         system.region.pk,
         expected_revision=1,
         latitude=39,
@@ -57,7 +62,7 @@ def test_tenant_and_platform_authorization() -> None:
     system = make_system()
     other = Tenant.objects.create(name="Other")
     with pytest.raises(PermissionDenied):
-        tenant_membership(system.member, other.pk)
+        authorize(Member(system.member), other.pk)
     with pytest.raises(PermissionDenied):
         require_platform_admin(system.member)
     system.admin.is_active = False
@@ -65,7 +70,7 @@ def test_tenant_and_platform_authorization() -> None:
         require_platform_admin(system.admin)
     User.objects.filter(pk=system.member.pk).update(is_active=False)
     with pytest.raises(PermissionDenied):
-        tenant_membership(system.member, system.tenant.pk)
+        authorize(Member(system.member), system.tenant.pk)
 
 
 @pytest.mark.parametrize(
@@ -89,14 +94,19 @@ def test_region_names_are_bounded(name: str) -> None:
     system = make_system()
     with pytest.raises(ValidationError):
         submit_region(
-            system.member, system.tenant.pk, name=name, latitude=0, longitude=0, timezone="UTC"
+            Member(system.member),
+            system.tenant.pk,
+            name=name,
+            latitude=0,
+            longitude=0,
+            timezone="UTC",
         )
 
 
 def test_revision_invalidates_approval_and_preserves_previous_configuration() -> None:
     system = make_system(approved=True)
     change = request_location_change(
-        system.member,
+        Member(system.member),
         system.region.pk,
         system.tenant.pk,
         expected_revision=1,

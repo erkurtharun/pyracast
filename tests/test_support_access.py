@@ -16,6 +16,7 @@ from django.test import Client
 from django.utils import timezone
 
 from pyracast.accounts import support
+from pyracast.accounts.authorization import Member
 from pyracast.accounts.invitations import (
     accept_workspace_invitation,
     invitation_digest,
@@ -112,7 +113,7 @@ def test_the_session_read_carries_only_its_own_current_visit() -> None:
 def test_support_reads_require_both_headers_and_the_session_and_workspace_of_entry() -> None:
     system = make_system()
     plant = create_plant(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         system.region.pk,
         PlantParameters(name="Plant", dc_capacity_mw=10),
@@ -149,7 +150,7 @@ def test_support_reads_require_both_headers_and_the_session_and_workspace_of_ent
         assert outcome(client.get(url, headers=headers)) == (200, None)
     assert outcome(client.get(base + "members/", headers=headers)) == (200, None)
     assert outcome(client.get(sites, headers=headers)) == (200, None)
-    assert reads().objects.filter(visit=visit, screen="portfolio").count() == 1
+    assert reads().objects.filter(visit=visit, resource="sites").count() == 1
 
 
 @pytest.mark.parametrize(
@@ -162,7 +163,7 @@ def test_forecast_checks_access_again_inside_its_snapshot(
 ) -> None:
     system = make_system()
     plant = create_plant(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         system.region.pk,
         PlantParameters(name="Plant", dc_capacity_mw=10),
@@ -274,7 +275,7 @@ def test_a_former_operator_joins_as_a_viewer_and_the_old_visit_is_revoked(
     User.objects.filter(pk=visit.user_id).update(is_staff=False, is_superuser=False)
     address = "operator@example.test"
     EmailAddress.objects.create(user=visit.user, email=address, verified=True)
-    invitation = invite_workspace_member(system.member, system.tenant.pk, address)
+    invitation = invite_workspace_member(Member(system.member), system.tenant.pk, address)
     invitation.token_hash = invitation_digest("test-acceptance")
     invitation.save(update_fields=["token_hash"])
     assert accept_workspace_invitation(visit.user, "test-acceptance").role == WorkspaceRole.VIEWER
@@ -424,7 +425,7 @@ def visited_workspace() -> tuple[Tenant, User]:
     administrator = User.objects.create_user(username="visited-admin")
     Membership.objects.create(tenant=tenant, user=administrator, role=WorkspaceRole.ADMIN)
     region = submit_region(
-        administrator,
+        Member(administrator),
         tenant.pk,
         name="Visited site",
         latitude=39,
@@ -432,7 +433,7 @@ def visited_workspace() -> tuple[Tenant, User]:
         timezone="Europe/Istanbul",
     )
     create_plant(
-        administrator,
+        Member(administrator),
         tenant.pk,
         region.pk,
         PlantParameters(name="Visited plant", dc_capacity_mw=10),

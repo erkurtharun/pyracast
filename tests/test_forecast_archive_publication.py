@@ -6,6 +6,7 @@ import pytest
 from django.db import OperationalError, close_old_connections, connection, connections
 from django.utils import timezone
 
+from pyracast.accounts.authorization import Member
 from pyracast.calculation import calculate
 from pyracast.forecasts.jobs.claim import Lease, claim
 from pyracast.forecasts.models import (
@@ -152,7 +153,7 @@ def test_configuration_changed_during_preparation_cannot_receive_the_old_output(
     prepared = forecast_archive.prepare_forecast_issuances(snapshot)
     assert prepared
     revise_plant(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         system.region.pk,
         plant.pk,

@@ -4,13 +4,13 @@ from datetime import timedelta
 from threading import Barrier
 
 import pytest
-from django.db import IntegrityError, connection, connections, transaction
+from django.db import DataError, IntegrityError, connection, connections, transaction
 from django.test import Client
 from django.utils import timezone
 from rest_framework.pagination import PageNumberPagination
 
 from pyracast.accounts import support
-from pyracast.accounts.models import SupportClosing, SupportScreen, Tenant
+from pyracast.accounts.models import SupportClosing, Tenant
 from pyracast.api import permissions
 from pyracast.api.permissions import PLANT, ROUTE_POLICIES, TENANT
 from tests.support.api import verified_admin
@@ -67,17 +67,21 @@ def test_each_accessed_screen_is_recorded_once_without_customer_values(
     next_page = first.json()["next"]
     assert next_page is not None
     assert client.get(next_page, headers=headers).status_code == 200
+    site = screens.plant.region_id
     expected = {
-        ("production", screens.plant.region_id),
-        ("outages", screens.plant.region_id),
-        ("location", screens.plant.region_id),
-        ("email", screens.plant.region_id),
-        ("inbox", None),
+        ("regions/plants/production", site),
+        ("regions/plants/production-source", site),
+        ("regions/plants/outages", site),
+        ("regions/plants/outage-candidates", site),
+        ("regions/location-change-requests", site),
+        ("regions/reminders", site),
+        ("change-requests", None),
         ("members", None),
-        ("trash", None),
-        ("portfolio", None),
+        ("invitations", None),
+        ("trash/regions", None),
+        ("sites", None),
     }
-    actual = list(reads().objects.filter(visit=visit).values_list("screen", "site_id"))
+    actual = list(reads().objects.filter(visit=visit).values_list("resource", "site_id"))
     assert len(actual) == len(expected)
     assert set(actual) == expected
     logs = [
@@ -91,12 +95,14 @@ def test_each_accessed_screen_is_recorded_once_without_customer_values(
     assert {(line["view"], line.get("site_id")) for line in payloads} == expected
 
 
-def test_a_visit_record_accepts_forecast_email_and_refuses_account_reads() -> None:
+def test_a_visit_record_names_a_resource_of_at_most_100_characters() -> None:
     _, visit = operator_in_visit(make_system().tenant)
-    row = reads().objects.create(visit=visit, screen="email", read_at=visit.started_at)
-    assert row.screen == "email"
-    with pytest.raises(IntegrityError, match="supportread_screen_chk"), transaction.atomic():
-        reads().objects.create(visit=visit, screen="account", read_at=visit.started_at)
+    row = reads().objects.create(
+        visit=visit, resource="regions/reminders", read_at=visit.started_at
+    )
+    assert row.resource == "regions/reminders"
+    with pytest.raises(DataError), transaction.atomic():
+        reads().objects.create(visit=visit, resource="r" * 101, read_at=visit.started_at)
 
 
 def test_a_visit_can_only_be_updated_to_close_it_once() -> None:
@@ -144,12 +150,9 @@ def test_the_console_filters_visits_and_shows_their_end_and_reads(
 ) -> None:
     system = make_system()
     client, visit = operator_in_visit(system.tenant)
-    for screen, site_id in (
-        (SupportScreen.PORTFOLIO, None),
-        (SupportScreen.FORECAST, system.region.pk),
-    ):
+    for resource, site_id in (("sites", None), ("regions/plants/forecast", system.region.pk)):
         reads().objects.create(
-            visit=visit, screen=screen, site_id=site_id, read_at=visit.started_at
+            visit=visit, resource=resource, site_id=site_id, read_at=visit.started_at
         )
     path = "/admin/accounts/supportvisit/"
     active = client.get(path)
@@ -177,8 +180,8 @@ def test_the_console_filters_visits_and_shows_their_end_and_reads(
 
     detail = client.get(f"{path}{visit.pk}/change/")
     assert detail.status_code == 200
-    assert "Plants and settings · ".encode() in detail.content
-    assert f"Forecast · {system.region.pk} · ".encode() in detail.content
+    assert "sites · ".encode() in detail.content
+    assert f"regions/plants/forecast · {system.region.pk} · ".encode() in detail.content
 
 
 @pytest.mark.parametrize(("age", "removable"), [(364, False), (366, True)])
@@ -195,7 +198,7 @@ def test_a_visit_and_its_reads_are_retained_for_365_days(age: int, removable: bo
         started_at=started,
         ends_at=started + timedelta(minutes=30),
     )
-    read = reads().objects.create(visit=visit, screen="portfolio", read_at=started)
+    read = reads().objects.create(visit=visit, resource="sites", read_at=started)
     with pytest.raises(IntegrityError), transaction.atomic():
         reads().objects.filter(pk=read.pk).update(read_at=timezone.now())
     if removable:

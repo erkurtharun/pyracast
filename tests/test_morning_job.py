@@ -8,6 +8,8 @@ import pytest
 from django.core.management import call_command
 from django.db.models import QuerySet
 
+from pyracast.accounts.authorization import Member as WorkspaceMember
+from pyracast.accounts.authorization import Platform
 from pyracast.background.deadlines import LEASE
 from pyracast.forecast_method.contract import Member
 from pyracast.forecasts.models import CollectionJob
@@ -55,7 +57,7 @@ def late_icon(request: httpx.Request) -> httpx.Response:
 
 def move_location(morning: Morning) -> None:
     correct_location(
-        morning.system.admin,
+        Platform(morning.system.admin),
         morning.system.region.pk,
         expected_revision=morning.system.region.revision,
         latitude=39.1,
@@ -163,7 +165,7 @@ def test_the_morning_meter_check_counts_hours_under_an_outage_of_unknown_capacit
     assert daylight.sunrise is not None
     assert daylight.sunset is not None
     save_incident(
-        system.member,
+        WorkspaceMember(system.member),
         system.tenant.pk,
         region.pk,
         morning.plant.pk,

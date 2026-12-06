@@ -3,6 +3,7 @@ from typing import Any, cast
 
 import pytest
 
+from pyracast.accounts.authorization import Platform
 from pyracast.connections.models import SiteBinding
 from pyracast.forecasts.models import ForecastSnapshot
 from pyracast.irradiance import local_day_bounds
@@ -56,7 +57,9 @@ def _calibration(system: System, plant: Plant, model: str) -> CalibrationRun:
 
 
 def _activate(system: System, plant: Plant, run: CalibrationRun) -> None:
-    activate_calibration(system.admin, system.tenant.pk, system.region.pk, plant.pk, run.pk)
+    activate_calibration(
+        Platform(system.admin), system.tenant.pk, system.region.pk, plant.pk, run.pk
+    )
 
 
 def _new_payload(

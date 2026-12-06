@@ -7,6 +7,7 @@ from threading import Event
 import pytest
 from django.db import close_old_connections, connection, connections
 
+from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import Tenant
 from pyracast.notifications import jobs
 from pyracast.notifications.jobs import process_notification
@@ -63,7 +64,7 @@ def test_a_delivery_in_preparation_holds_back_no_other_workspace(
             assert preparing.wait(10)
             with short_lock_wait():
                 configure_reminders(
-                    other.member,
+                    Member(other.member),
                     other.tenant.pk,
                     other.region.pk,
                     enabled=True,
@@ -108,7 +109,7 @@ def test_a_schedule_disabled_before_its_slot_is_locked_creates_no_delivery(
 
     def disable_schedule() -> None:
         configure_reminders(
-            system.member,
+            Member(system.member),
             system.tenant.pk,
             system.region.pk,
             enabled=False,

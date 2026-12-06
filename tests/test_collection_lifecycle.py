@@ -4,6 +4,7 @@ from unittest.mock import patch
 import pytest
 from django.utils import timezone
 
+from pyracast.accounts.authorization import Member
 from pyracast.background.retry_policy import PROVIDER_JOB
 from pyracast.connections.contracts import ProviderData
 from pyracast.connections.models import ProviderAccount, SiteBinding
@@ -302,7 +303,7 @@ def test_an_interrupted_history_job_is_collected_at_its_retry_time() -> None:
 def trashed_and_restored(system: System, trashed_at: datetime, restored_at: datetime) -> None:
     for operation, moment in ((trash_region, trashed_at), (restore_region, restored_at)):
         with patch.object(timezone, "now", lambda moment=moment: moment):
-            operation(system.member, system.tenant.pk, system.region.pk)
+            operation(Member(system.member), system.tenant.pk, system.region.pk)
 
 
 def used_requests(system: System, moment: datetime, count: int) -> None:

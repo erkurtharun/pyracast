@@ -12,6 +12,7 @@ from django.db.migrations.executor import MigrationExecutor
 from django.db.models import F
 from psycopg import sql
 
+from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import (
     Membership,
     Tenant,
@@ -195,7 +196,7 @@ def test_migrations_close_superseded_invitations_and_keep_every_valid_row(
     case = make_request_case(monkeypatch)
     member = case.system.member
     rejected = production_request(case)
-    reject_request(member, case.system.tenant.pk, rejected.pk, reason="Meter replaced")
+    reject_request(Member(member), case.system.tenant.pk, rejected.pk, reason="Meter replaced")
     incident_request(case)
     WorkspaceAdminChange.objects.create(
         tenant=case.system.tenant,
@@ -427,7 +428,7 @@ def test_migrations_refuse_rows_no_writer_stores_and_change_nothing(
     case = make_request_case(monkeypatch)
     # The current models write change requests only under the current column names.
     rejected = production_request(case)
-    reject_request(case.system.member, case.system.tenant.pk, rejected.pk, reason="Wrong")
+    reject_request(Member(case.system.member), case.system.tenant.pk, rejected.pk, reason="Wrong")
     incident_request(case)
     migrate(*PREVIOUS.values())
     rows = write(case)
