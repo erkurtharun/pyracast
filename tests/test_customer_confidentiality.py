@@ -339,7 +339,6 @@ CUSTOMER_FIELDS = {
     "quality",
     "quality_flags",
     "reason",
-    "recheck_requested_at",
     "recipient_count",
     "recipient_limit",
     "recipient_limit_exceeded",

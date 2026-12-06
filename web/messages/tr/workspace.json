@@ -272,7 +272,6 @@
             "recovered": "Üretim toparlandı",
             "stale": "Veriler güncel değil"
         },
-        "recheckRequired": "Geçmiş veriler yeniden incelenmeli",
         "provisional": "Geçici üretim verisi",
         "start": "Tahmini başlangıç",
         "end": "Tahmini bitiş",
@@ -292,7 +291,7 @@
             "realtime_generation": "Gerçek zamanlı üretim"
         },
         "dataStatus": {
-            "pending": "Otomatik kesinti tespiti için ilk değerlendirme bekleniyor.",
+            "pending": "Geçmiş günler olası kesintiler için kontrol ediliyor.",
             "reference_unverified": "Pyracast bu santralin beklenen enerjisini kontrol edene kadar otomatik kesinti tespiti beklemede.",
             "missing_reference": "Son saatlerin bazıları için beklenen enerji hesaplanamadı.",
             "missing_production": "Otomatik kesinti tespiti için yakın tarihli üretim ölçümü gerekiyor.",
@@ -320,7 +319,7 @@
         "updatedEvidence": "İnceleme sırasında veriler değişti. Göndermeden önce güncel verileri kontrol edin. Girdikleriniz korundu.",
         "acceptEvidence": "Güncel verilerle devam et",
         "permissionChanged": "Bu adayı çalışma alanı yöneticisi inceleyebilir.",
-        "candidateUnavailable": "Bu adaya şu anda erişilemiyor.",
+        "candidateUnavailable": "Bu olası kesinti artık listede yok.",
         "noMatchingOutages": "Gözlem aralığıyla çakışan kesinti kaydı bulunamadı.",
         "outagesUnavailable": "Kesinti kayıtlarına şu anda erişilemiyor.",
         "confirmHelp": "Başlangıç ve bitiş saatlerini kontrol edin. Kesinti sürüyorsa bitişi boş bırakın.",

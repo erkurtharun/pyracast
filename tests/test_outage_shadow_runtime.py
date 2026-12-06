@@ -17,7 +17,6 @@ from pyracast.background.failures import BACK_OFF
 from pyracast.db import read_snapshot
 from pyracast.incidents.candidates import sync_signals
 from pyracast.incidents.models import OutageCandidate
-from pyracast.incidents.rescan import flag_signals_for_rescan
 from pyracast.method_forecasts import outage_shadow_runtime as runtime
 from pyracast.method_forecasts.models import OutageShadowSample
 from pyracast.orchestration import dispatcher
@@ -144,30 +143,28 @@ def test_admission_excludes_an_earlier_decision_but_keeps_later_decisions(
     assert runtime.dispatch_outage_shadow(actor, now=NOW) == 1
 
 
-def test_shadow_admission_uses_latest_recheck_state_at_the_reference(
-    monkeypatch: pytest.MonkeyPatch,
+@pytest.mark.parametrize(("retired_at", "admitted"), [(-HOUR / 2, 0), (timedelta(0), 1), (HOUR, 1)])
+def test_shadow_admission_counts_a_retired_candidate_only_until_its_retirement(
+    monkeypatch: pytest.MonkeyPatch, retired_at: timedelta, admitted: int
 ) -> None:
+    from pyracast.incidents.rescan import retire_scan_results
+
     system, plant = make_plant(monkeypatch)
     facts = enroll(system, plant, monkeypatch)
     issue(plant, facts, TARGET, LIVE_SLOT)
     candidate(plant, LIVE_SLOT - HOUR, monkeypatch, kind="short_stop")
     configuration_id = plant.current_configuration_id
     assert configuration_id is not None
-    flagged_at = LIVE_SLOT - HOUR / 2
-    monkeypatch.setattr(timezone, "now", lambda: flagged_at)
     with transaction.atomic():
-        assert (
-            flag_signals_for_rescan(
-                plant.pk,
-                configuration_id=configuration_id,
-                from_at=LIVE_SLOT - 4 * DAY,
-                requested_at=flagged_at,
-            )
-            == 1
+        retire_scan_results(
+            plant.pk,
+            configuration_id=configuration_id,
+            meter_identity_id=None,
+            retired_at=LIVE_SLOT + retired_at,
         )
     actor = OUTAGE_SHADOW.make_actor(StubBroker())
-    assert runtime.dispatch_outage_shadow(actor, now=NOW) == 0
-    assert not OutageShadowSample.objects.filter(plant=plant).exists()
+    assert runtime.dispatch_outage_shadow(actor, now=NOW) == admitted
+    assert OutageShadowSample.objects.filter(plant=plant).count() == admitted
 
 
 def test_shadow_yields_to_the_live_window_from_dispatch_through_delivery(

@@ -75,12 +75,6 @@ function CandidateCard({
                         >
                             {t(`states.${candidate.status}`)}
                         </Tag>
-                        {candidate.review_status === "pending" &&
-                            candidate.recheck_requested_at && (
-                                <Tag tone="warning" phrase>
-                                    {t("recheckRequired")}
-                                </Tag>
-                            )}
                         {provisional && (
                             <Tag tone="neutral" phrase>
                                 {t("provisional")}
@@ -168,6 +162,7 @@ export function OutageCandidates({
     reviewId,
     onReview,
     onChanged,
+    onOutagesReload,
 }: {
     scope: PlantScope;
     timezone: string;
@@ -179,6 +174,7 @@ export function OutageCandidates({
     reviewId: number | null;
     onReview: (id: number | null) => void;
     onChanged: () => Promise<unknown>;
+    onOutagesReload: () => Promise<unknown>;
 }) {
     const t = useTranslations("OutageCandidates");
     const outagesText = useTranslations("Outages");
@@ -229,6 +225,18 @@ export function OutageCandidates({
         });
     }
 
+    async function reloadAfterRefusal() {
+        const [next] = await Promise.all([
+            resource.reload(),
+            onOutagesReload(),
+        ]);
+        if (
+            next.data_status === "pending" &&
+            next.results.some((row) => row.id === reviewId)
+        )
+            onReview(null);
+    }
+
     async function saved(candidate: Candidate) {
         replace(candidate);
         try {
@@ -254,7 +262,7 @@ export function OutageCandidates({
             {reviewId !== null &&
                 !visible?.some((candidate) => candidate.id === reviewId) && (
                     <>
-                        <Notice>{t("candidateUnavailable")}</Notice>
+                        <Notice focus>{t("candidateUnavailable")}</Notice>
                         <button
                             className="button secondary"
                             type="button"
@@ -293,6 +301,7 @@ export function OutageCandidates({
                                 timezone={timezone}
                                 action={
                                     direct &&
+                                    list.data_status !== "pending" &&
                                     candidate.review_status === "pending" &&
                                     reviewId !== candidate.id && (
                                         <button
@@ -324,7 +333,7 @@ export function OutageCandidates({
                                             }
                                             onClose={() => onReview(null)}
                                             onCurrent={replace}
-                                            onReload={resource.reload}
+                                            onReload={reloadAfterRefusal}
                                             onSaved={saved}
                                         />
                                     )

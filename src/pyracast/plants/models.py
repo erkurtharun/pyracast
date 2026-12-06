@@ -86,6 +86,7 @@ class PlantEventAction(models.TextChoices):
         "calibration_automatic_skipped",
         "Automatic calibration skipped",
     )
+    OUTAGE_HISTORY_RECHECKED = "outage_history_rechecked", "Outage history rechecked"
 
 
 CONFIGURATION_PARAMETERS = (

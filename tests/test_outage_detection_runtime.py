@@ -5,7 +5,7 @@ from django.conf import LazySettings
 from django.utils import timezone
 from dramatiq.brokers.stub import StubBroker
 
-from pyracast.accounts.authorization import Member
+from pyracast.accounts.authorization import Member, Platform
 from pyracast.connections.models import ProviderAccount, SiteBinding
 from pyracast.connections.secrets import encrypt_secret
 from pyracast.incidents.detection_state import (
@@ -416,7 +416,12 @@ def test_operator_rescan_retracts_old_shadow_support_and_invalidates_inflight_de
         review_candidate,
         sync_signals,
     )
-    from pyracast.method_forecasts.outage_runtime import _claim, _publish, evaluate_claim
+    from pyracast.method_forecasts.outage_runtime import (
+        _claim,
+        _historical_limit,
+        _publish,
+        evaluate_claim,
+    )
     from pyracast.plants.outage_signals import OutageSignal
 
     system, plant = make_plant(monkeypatch)
@@ -474,30 +479,26 @@ def test_operator_rescan_retracts_old_shadow_support_and_invalidates_inflight_de
     evaluation = evaluate_claim(original, NOW)
     request_time = NOW
     monkeypatch.setattr(timezone, "now", lambda: request_time)
+    reason = "Corrected meter readings"
     with pytest.raises(CommandError, match="platform administrator"):
         call_command(
-            "rescan_outages", username=system.member.username, plant_id=plant.pk, from_day=first
-        )
-    with pytest.raises(CommandError, match="completed local day"):
-        call_command(
-            "rescan_outages",
-            username=system.admin.username,
-            plant_id=plant.pk,
-            from_day=TARGET_DAY - 450 * DAY,
+            "rescan_outages", username=system.member.username, plant_id=plant.pk, reason=reason
         )
     with pytest.raises(CommandError, match="No active approved plant"):
         call_command(
             "rescan_outages",
             username=system.admin.username,
             plant_id=plant.pk + 170000,
-            from_day=first,
+            reason=reason,
         )
-    call_command(
-        "rescan_outages", username=system.admin.username, plant_id=plant.pk, from_day=first
-    )
+    call_command("rescan_outages", username=system.admin.username, plant_id=plant.pk, reason=reason)
+    configuration = plant.current_configuration
+    assert configuration is not None
+    limit = _historical_limit(configuration, request_time.date())
+    assert limit <= first
     rescan = _claim(scan.pk, request_time)
     assert rescan is not None
-    assert rescan.start_day == first
+    assert rescan.start_day == limit
     assert rescan.lease_end == original.lease_end
     assert rescan.generation != original.generation
     _publish(original, evaluation, request_time)
@@ -505,11 +506,11 @@ def test_operator_rescan_retracts_old_shadow_support_and_invalidates_inflight_de
     scan.refresh_from_db()
     pending.refresh_from_db()
     reviewed.refresh_from_db()
-    assert scan.processed_through == first - DAY
+    assert scan.processed_through == limit - DAY
     assert scan.data_status == "pending"
-    assert pending.status == "stale"
-    assert pending.evidence["recheck_requested_at"] == request_time.isoformat()
-    assert pending.evidence["recheck_from_at"] <= left.isoformat()
+    assert pending.retired_at == request_time
+    assert (pending.status, pending.revision) == ("ongoing", 1)
+    assert "recheck_requested_at" not in pending.evidence
     assert pending.review_status == "pending"
     assert reviewed.revision == reviewed_revision
     assert reviewed.review_status == "rejected"
@@ -531,9 +532,9 @@ def test_operator_rescan_retracts_old_shadow_support_and_invalidates_inflight_de
     rescanned = evaluate_claim(rescan, request_time)
     _publish(rescan, rescanned, request_time)
     scan.refresh_from_db()
-    assert scan.checkpoint["recheck_until"] == TARGET_DAY.isoformat()
+    assert "recheck_until" not in scan.checkpoint
     assert scan.processed_through is not None
-    assert scan.processed_through >= first
+    assert scan.processed_through >= limit
 
 
 @pytest.mark.django_db(transaction=True)
@@ -728,13 +729,18 @@ def test_rescan_reproduces_a_shorter_stop_from_corrected_readings(
 
     monkeypatch.setattr("pyracast.method_forecasts.outage_runtime.fetch_satellite", response)
     monkeypatch.setattr(timezone, "now", lambda: NOW)
+    SiteBinding.objects.filter(pk=system.binding.pk).update(installation_date=TARGET_DAY)
     verified_scan(plant)
-    rewind = request_outage_rescan(system.admin, plant.pk, from_day=TARGET_DAY, now=NOW)
+    rewind = request_outage_rescan(
+        Platform(system.admin), plant.pk, reason="Corrected meter readings", now=NOW
+    )
     assert rewind == TARGET_DAY
     scan = OutageDetectionScan.objects.get(plant=plant)
     deliver_outage_detection(scan.pk)
 
-    report = OutageCandidate.objects.get(plant=plant)
+    retired = OutageCandidate.objects.get(plant=plant, retired_at__isnull=False)
+    assert (retired.retired_at, retired.observed_through) == (NOW, old_end)
+    report = OutageCandidate.objects.get(plant=plant, retired_at__isnull=True)
     corrected_end = left + 2 * HOUR
     assert report.observed_through == corrected_end
     assert report.ends_at == corrected_end
@@ -826,30 +832,24 @@ def test_worker_keeps_frozen_reference_and_does_not_infer_recovery_from_a_meter_
     assert report.evidence["baseline_factor"] == 1
     assert scan.data_status == "missing_production"
 
-    from pyracast.method_forecasts.outage_runtime import request_outage_rescan
+    from pyracast.method_forecasts.outage_runtime import _historical_limit, request_outage_rescan
 
-    active_checkpoint = scan.checkpoint
+    later = NOW + 9 * DAY
     rewind = request_outage_rescan(
-        system.admin,
-        plant.pk,
-        from_day=TARGET_DAY,
-        now=NOW + 9 * DAY,
+        Platform(system.admin), plant.pk, reason="Corrected meter readings", now=later
     )
-    assert rewind == first
+    configuration = plant.current_configuration
+    assert configuration is not None
+    assert rewind == _historical_limit(configuration, later.date())
+    assert rewind < seed_day
     scan.refresh_from_db()
-    assert scan.checkpoint["detector"]["baseline"]["factor"] == 1
-    assert scan.checkpoint["detector"]["reference_source"] == "dwd_mtg_open_meteo"
-    OutageDetectionScan.objects.filter(pk=scan.pk).update(checkpoint=active_checkpoint)
-    rewind = request_outage_rescan(
-        system.admin,
-        plant.pk,
-        from_day=seed_day,
-        now=NOW + 9 * DAY,
-    )
-    assert rewind == seed_day
-    scan.refresh_from_db()
-    assert scan.checkpoint["detector"]["baseline"] is None
-    assert scan.checkpoint["detector"]["reference_source"] == "dwd_mtg_open_meteo"
+    report.refresh_from_db()
+    assert scan.processed_through == rewind - DAY
+    assert scan.checkpoint["detector"] == {
+        **initial_checkpoint(),
+        "reference_source": "dwd_mtg_open_meteo",
+    }
+    assert report.retired_at == later
 
 
 @pytest.mark.django_db(transaction=True)
@@ -899,11 +899,14 @@ def test_new_technical_revision_supersedes_a_scan_before_publication(
     assert new.previous is None
     assert new.last_usable_at is None
 
-    requested = TARGET_DAY - 5 * DAY
-    assert request_outage_rescan(system.admin, plant.pk, from_day=requested, now=NOW) == requested
+    limit = TARGET_DAY - 10 * DAY
+    assert (
+        request_outage_rescan(Platform(system.admin), plant.pk, reason="Meter fixed", now=NOW)
+        == limit
+    )
     scan.refresh_from_db()
     assert scan.configuration_id == replacement.pk
-    assert scan.processed_through == requested - DAY
+    assert scan.processed_through == limit - DAY
     assert scan.claimed_until is None
 
 
@@ -1055,7 +1058,6 @@ def test_unsupported_satellite_archive_bounds_do_not_consume_a_request() -> None
         lease_end=NOW + HOUR,
         generation=None,
         requested_by_id=None,
-        recheck_until=None,
         start_day=start.date(),
         end_day=start.date(),
         today=NOW.date(),

@@ -35,7 +35,6 @@ const recovered: Candidate = {
     evidence_start: "2026-11-09T07:00:00Z",
     evidence_end: "2026-11-09T11:00:00Z",
     evaluated_at: "2026-11-10T11:00:00Z",
-    recheck_requested_at: null,
     meter_sources: ["settlement_injection"],
     compared_hours: 2,
     incident_id: null,
@@ -170,10 +169,7 @@ test("an administrator checks evidence and records an edited, open outage", asyn
     await page.clock.setFixedTime(now);
     const outages: Schemas["IncidentListOutput"][] = [];
     await serveOutages(page, outages);
-    let rows = [
-        { ...sustained, recheck_requested_at: now.toISOString() },
-        recovered,
-    ];
+    let rows = [sustained, recovered];
     await serveCandidates(page, () => candidatePage(rows));
     await page.route(
         "**/plants/21/outage-candidates/2/confirm/",
@@ -221,9 +217,6 @@ test("an administrator checks evidence and records an edited, open outage", asyn
     await expect(candidate.getByText("End undetermined")).toBeVisible();
     await expect(candidate.getByText("High priority")).toBeVisible();
     await expect(candidate.getByText("Provisional production")).toBeVisible();
-    await expect(
-        candidate.getByText("Historical evidence needs rechecking"),
-    ).toBeVisible();
     await expect(candidate.getByText("22.57 MWh")).toBeVisible();
     await expect(candidate.getByText("38.18 MWh")).toBeVisible();
     const energyWindow = candidate.getByText(/28 compared hours/);
@@ -775,6 +768,199 @@ test("a stale decision requires reviewing the current candidate before resubmitt
     await form.getByRole("button", { name: "Use updated evidence" }).click();
     await form.getByRole("button", { name: "Reject candidate" }).click();
     await expect(page.getByText("Candidate rejected.")).toBeFocused();
+});
+
+const vanished = {
+    en: {
+        tab: "Outages",
+        panel: "Possible outages",
+        candidate: "Possible short stop",
+        review: "Review",
+        reject: "Reject candidate",
+        reason: "Reason (optional)",
+        gone: "This possible outage is no longer listed.",
+        checking: "Past days are being checked for possible outages.",
+    },
+    tr: {
+        tab: "Kesintiler",
+        panel: "Olası kesintiler",
+        candidate: "Olası kısa süreli duruş",
+        review: "İncele",
+        reject: "Adayı reddet",
+        reason: "Gerekçe (isteğe bağlı)",
+        gone: "Bu olası kesinti artık listede yok.",
+        checking: "Geçmiş günler olası kesintiler için kontrol ediliyor.",
+    },
+} as const;
+
+for (const language of ["en", "tr"] as const) {
+    const copy = vanished[language];
+    for (const last of [false, true]) {
+        test(`a decision on a possible outage that is no longer listed ends in a notice in ${language}${last ? " when it was the last one" : ""}`, async ({
+            page,
+        }) => {
+            await signIn(page, { language });
+            await page.clock.setFixedTime(now);
+            await serveOutages(page, []);
+            let rows = last ? [recovered] : [recovered, sustained];
+            await serveCandidates(page, () => candidatePage(rows));
+            let decisions = 0;
+            await page.route(
+                "**/plants/21/outage-candidates/1/reject/",
+                async (route) => {
+                    decisions++;
+                    rows = rows.filter((row) => row.id !== recovered.id);
+                    await route.fulfill({
+                        status: 404,
+                        json: errorBody("not_found", "Not found."),
+                    });
+                },
+            );
+            await openPlant(page, copy.tab);
+            const candidate = article(page, copy.candidate);
+            await candidate
+                .getByRole("button", { name: copy.review, exact: true })
+                .click();
+            await candidate.getByRole("button", { name: copy.reject }).click();
+            const form = candidate.getByRole("region", { name: copy.reject });
+            await form.getByLabel(copy.reason).fill("Checked meter logs");
+            await form.getByRole("button", { name: copy.reject }).click();
+            await expect(page.getByText(copy.gone)).toBeFocused();
+            await expect(candidate).toHaveCount(0);
+            await expect(
+                page.getByRole("region", { name: copy.reject }),
+            ).toHaveCount(0);
+            await expect(
+                page.getByRole("region", { name: copy.panel }),
+            ).toBeVisible();
+            expect(decisions).toBe(1);
+        });
+    }
+
+    test(`while past days are checked the cards stay listed without review in ${language}`, async ({
+        page,
+    }) => {
+        await signIn(page, { language });
+        await page.clock.setFixedTime(now);
+        await serveOutages(page, []);
+        await serveCandidates(page, () =>
+            candidatePage([recovered], "pending"),
+        );
+        await openPlant(page, copy.tab);
+        const panel = page.getByRole("region", { name: copy.panel });
+        await expect(panel.getByText(copy.checking)).toBeVisible();
+        await expect(article(page, copy.candidate)).toBeVisible();
+        await expect(
+            panel.getByRole("button", { name: copy.review, exact: true }),
+        ).toHaveCount(0);
+    });
+
+    test(`a review open when past days start being checked closes in ${language}`, async ({
+        page,
+    }) => {
+        await signIn(page, { language });
+        await page.clock.setFixedTime(now);
+        await serveOutages(page, []);
+        let status: Schemas["OutageCandidatePage"]["data_status"] = "available";
+        await serveCandidates(page, () => candidatePage([recovered], status));
+        let decisions = 0;
+        await page.route(
+            "**/plants/21/outage-candidates/1/reject/",
+            async (route) => {
+                decisions++;
+                status = "pending";
+                await route.fulfill({
+                    status: 409,
+                    json: answer("OutageCandidateConflict", {
+                        ...errorBody(
+                            "outage_candidate_changed",
+                            "This candidate changed.",
+                        ),
+                        current: recovered,
+                    }),
+                });
+            },
+        );
+        await openPlant(page, copy.tab);
+        const candidate = article(page, copy.candidate);
+        await candidate
+            .getByRole("button", { name: copy.review, exact: true })
+            .click();
+        await candidate.getByRole("button", { name: copy.reject }).click();
+        const form = candidate.getByRole("region", { name: copy.reject });
+        await form.getByLabel(copy.reason).fill("Checked meter logs");
+        await form.getByRole("button", { name: copy.reject }).click();
+        const panel = page.getByRole("region", { name: copy.panel });
+        await expect(
+            panel.getByRole("heading", { name: copy.panel }),
+        ).toBeFocused();
+        await expect(form).toHaveCount(0);
+        await expect(panel.getByText(copy.checking)).toBeVisible();
+        await expect(candidate).toBeVisible();
+        await expect(
+            panel.getByRole("button", { name: copy.review, exact: true }),
+        ).toHaveCount(0);
+        expect(decisions).toBe(1);
+    });
+}
+
+test("a link refused for a cancelled outage keeps the form and refreshes the choices", async ({
+    page,
+}) => {
+    await signIn(page);
+    await page.clock.setFixedTime(now);
+    const second = { ...activeOutage, id: 53, title: "Second outage" };
+    const outages = [activeOutage, second];
+    await serveOutages(page, outages);
+    await serveCandidates(page, () => candidatePage([recovered]));
+    let outageReads = 0;
+    page.on("request", (request) => {
+        if (
+            request.method() === "GET" &&
+            new URL(request.url()).pathname.endsWith("/plants/21/outages/")
+        )
+            outageReads++;
+    });
+    await page.route(
+        "**/plants/21/outage-candidates/1/link/",
+        async (route) => {
+            outages[0] = { ...activeOutage, status: "cancelled" };
+            await route.fulfill({
+                status: 404,
+                json: errorBody("not_found", "Not found."),
+            });
+        },
+    );
+    await openPlant(page, "Outages");
+    const candidate = article(page);
+    await candidate
+        .getByRole("button", { name: "Review", exact: true })
+        .click();
+    await candidate
+        .getByRole("button", { name: "Link to recorded outage" })
+        .click();
+    const form = candidate.getByRole("region", {
+        name: "Link to recorded outage",
+    });
+    const picker = form.getByLabel("Recorded outage", { exact: true });
+    await picker.selectOption("51");
+    const readsBefore = outageReads;
+    await form
+        .getByRole("button", { name: "Link outage", exact: true })
+        .click();
+    await expect.poll(() => outageReads).toBeGreaterThan(readsBefore);
+    await expect(
+        picker.getByRole("option", { name: /Inverter disconnected/ }),
+    ).toHaveCount(0);
+    await expect(
+        picker.getByRole("option", { name: /Second outage/ }),
+    ).toHaveCount(1);
+    await expect(
+        form.getByRole("button", { name: "Link outage", exact: true }),
+    ).toBeVisible();
+    await expect(
+        page.getByText("This possible outage is no longer listed."),
+    ).toHaveCount(0);
 });
 
 test("a viewer reads Turkish candidate evidence on a narrow screen without decision controls", async ({

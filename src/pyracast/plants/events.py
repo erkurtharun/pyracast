@@ -87,6 +87,7 @@ PLANT_EVENT_DETAILS: Mapping[str, DetailShape] = {
         "origin": TEXT,
         "enabled_by_id": OPTIONAL_INTEGER,
     },
+    PlantEventAction.OUTAGE_HISTORY_RECHECKED: {"first_day": TEXT, "reason": TEXT},
 }
 
 CONSOLE_PLANT_EVENT_DETAILS: Mapping[str, frozenset[str]] = {
@@ -121,6 +122,7 @@ CONSOLE_PLANT_EVENT_DETAILS: Mapping[str, frozenset[str]] = {
     PlantEventAction.CALIBRATION_AUTOMATIC_SKIPPED: frozenset(
         {"calibration_id", "configuration_id", "reason", "origin", "enabled_by_id"}
     ),
+    PlantEventAction.OUTAGE_HISTORY_RECHECKED: frozenset({"first_day", "reason"}),
 }
 
 

@@ -18,7 +18,6 @@ from pyracast.incidents.candidates import Interval, pending_intervals_as_of, syn
 from pyracast.incidents.detection_state import OutageDetectionScan
 from pyracast.incidents.evidence import select_incidents
 from pyracast.incidents.models import IncidentRevision, OutageCandidate, OutageCandidateEvidence
-from pyracast.incidents.rescan import flag_signals_for_rescan
 from pyracast.metering.models import EpiasConnectionRevision
 from pyracast.plants.capacity import Values
 from pyracast.plants.incident_policy import excluded_periods
@@ -599,85 +598,61 @@ def test_recovery_survives_replay_and_evidence_from_incompatible_meter_scope() -
     )
 
 
-def test_rescan_retracts_only_rechecked_support_and_ignores_older_replays(
+def test_a_retired_candidate_is_never_matched_again_and_keeps_its_history(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    from pyracast.incidents.rescan import retire_scan_results
+
     system, plant = make_plant(monkeypatch)
     configuration_id = plant.current_configuration_id
     assert configuration_id is not None
-    span = START, START + HOUR
-    prior_span = START, START + 4 * HOUR
+    first_span = START, START + 4 * HOUR
     later_span = START + DAY, START + DAY + 2 * HOUR
-    detected_at, flagged_at, rechecked_at = NOW, NOW + HOUR, NOW + 2 * HOUR
-    original = signal(prior_span, later_span, status="recovered", recovered_at=later_span[1])
-    scoped = replace(original, evidence={**original.evidence, "configuration_id": configuration_id})
+    reproduced_span = START, START + HOUR
+    detected_at, retired_at, reproduced_at = NOW, NOW + HOUR, NOW + 2 * HOUR
+    scope = {"configuration_id": configuration_id, "meter_sources": ["manual"]}
+    original = signal(first_span, later_span, status="recovered", recovered_at=later_span[1])
     monkeypatch.setattr(timezone, "now", lambda: detected_at)
-    record(plant, scoped, evaluated_at=detected_at)
-    monkeypatch.setattr(timezone, "now", lambda: flagged_at)
+    record(plant, replace(original, evidence=original.evidence | scope), evaluated_at=detected_at)
+    retired = OutageCandidate.objects.get(plant=plant)
+    kept = (retired.revision, retired.status, retired.evidence, retired.tracked_support)
     with transaction.atomic():
-        assert (
-            flag_signals_for_rescan(
-                plant.pk, configuration_id=configuration_id, from_at=START, requested_at=flagged_at
-            )
-            == 1
+        retire_scan_results(
+            plant.pk,
+            configuration_id=configuration_id,
+            meter_identity_id=None,
+            retired_at=retired_at,
         )
-    assert pending_intervals_as_of(plant.pk, known_by=detected_at, first=START, last=NOW) == (
-        prior_span,
-        later_span,
+    reproduced = signal(reproduced_span)
+    monkeypatch.setattr(timezone, "now", lambda: reproduced_at)
+    record(
+        plant,
+        replace(reproduced, evidence=reproduced.evidence | scope),
+        evaluated_at=reproduced_at,
     )
-    assert pending_intervals_as_of(plant.pk, known_by=flagged_at, first=START, last=NOW) == ()
-    record(plant, scoped, evaluated_at=detected_at)
-    candidate = OutageCandidate.objects.get(plant=plant)
-    carried = replace(original, status="stale", evidence=candidate.evidence)
-    assert "recheck_requested_at" in candidate.evidence
 
-    newer = signal(span)
-    corrected = replace(
-        newer,
-        evidence={
-            **newer.evidence,
-            "configuration_id": configuration_id,
-            "authoritative_intervals": [[edge.isoformat() for edge in prior_span]],
-        },
-    )
-    monkeypatch.setattr(timezone, "now", lambda: rechecked_at)
-    record(plant, corrected, evaluated_at=rechecked_at, end=START + 4 * HOUR)
-    record(plant, scoped, evaluated_at=flagged_at + HOUR / 2)
-    record(plant, carried, evaluated_at=rechecked_at)
-    candidate.refresh_from_db()
-    assert "recheck_requested_at" not in candidate.evidence
-    assert candidate.evaluated_at == rechecked_at
-    assert pending_intervals_as_of(plant.pk, known_by=flagged_at, first=START, last=NOW) == ()
-    assert pending_intervals_as_of(plant.pk, known_by=rechecked_at, first=START, last=NOW) == (
-        span,
+    retired.refresh_from_db()
+    assert retired.retired_at == retired_at
+    assert (retired.revision, retired.status, retired.evidence, retired.tracked_support) == kept
+    assert OutageCandidateEvidence.objects.filter(candidate=retired).count() == 1
+    current = OutageCandidate.objects.get(plant=plant, retired_at__isnull=True)
+    assert (current.starts_at, current.tracked_from, current.revision) == (START, START, 1)
+    assert pending_intervals_as_of(plant.pk, known_by=detected_at, first=START, last=NOW) == (
+        first_span,
         later_span,
     )
-    recorded = incident(system, plant, START + HOUR, START + 2 * HOUR, available_dc_mw=1)
+    assert pending_intervals_as_of(plant.pk, known_by=retired_at, first=START, last=NOW) == ()
+    assert pending_intervals_as_of(plant.pk, known_by=reproduced_at, first=START, last=NOW) == (
+        reproduced_span,
+    )
+    recorded = incident(system, plant, START, START + HOUR, available_dc_mw=1)
     refusal = client_for(system.member).post(
-        f"{scoped_path(plant)}outage-candidates/{candidate.pk}/link/",
-        {"expected_revision": candidate.revision, "incident_id": recorded.pk},
+        f"{scoped_path(plant)}outage-candidates/{retired.pk}/link/",
+        {"expected_revision": retired.revision, "incident_id": recorded.pk},
         content_type="application/json",
     )
-    assert refusal.status_code == 400
-    assert refusal.json()["code"] == "outage_candidate_unrelated"
-
-    next_batch_at = rechecked_at + HOUR
-    narrowed = later_span[0], later_span[0] + HOUR
-    later = signal(narrowed, starts_at=START)
-    next_batch = replace(
-        later,
-        evidence={
-            **later.evidence,
-            "configuration_id": configuration_id,
-            "authoritative_intervals": [[edge.isoformat() for edge in later_span]],
-        },
-    )
-    monkeypatch.setattr(timezone, "now", lambda: next_batch_at)
-    record(plant, next_batch, evaluated_at=next_batch_at)
-    assert pending_intervals_as_of(plant.pk, known_by=next_batch_at, first=START, last=NOW) == (
-        span,
-        narrowed,
-    )
+    assert refusal.status_code == 404
+    assert refusal.json()["code"] == "not_found"
 
 
 def test_an_earlier_replay_can_extend_only_the_supported_prefix() -> None:

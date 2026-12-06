@@ -1,12 +1,14 @@
 from typing import TYPE_CHECKING
 
 from django.db import models
+from django.db.models.fields.json import KeyTextTransform
+from django.db.models.functions import Cast, Coalesce
 
 from pyracast.db import choices_check
 from pyracast.metering.models import EpiasConnectionRevision
 
 if TYPE_CHECKING:
-    from pyracast.plants.models import PlantConfiguration
+    from pyracast.plants.models import Plant, PlantConfiguration
 
 
 def current_outage_meter_revisions(
@@ -47,6 +49,28 @@ class OutageDetectionScan(models.Model):
 
     class Meta:
         constraints = (choices_check("data_status", DetectionDataStatus),)
+
+
+def current_scan(plant: Plant) -> models.QuerySet[OutageDetectionScan]:
+    active_meter = current_outage_meter_revisions(plant.current_configuration).values("pk")[:1]
+    return (
+        OutageDetectionScan.objects.filter(
+            plant=plant, configuration_id=plant.current_configuration_id
+        )
+        .alias(
+            scan_meter=Coalesce(
+                KeyTextTransform("meter_identity", "checkpoint"),
+                models.Value(""),
+                output_field=models.CharField(),
+            )
+        )
+        .filter(
+            configuration_id=models.F("plant__current_configuration_id"),
+            scan_meter=Coalesce(
+                Cast(models.Subquery(active_meter), models.CharField()), models.Value("")
+            ),
+        )
+    )
 
 
 class OutageReferenceSource(models.TextChoices):

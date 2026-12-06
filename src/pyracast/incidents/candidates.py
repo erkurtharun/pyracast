@@ -5,7 +5,7 @@ from itertools import chain
 from typing import TYPE_CHECKING, Any, Literal, cast
 
 from django.db import transaction
-from django.db.models import CharField, OuterRef, Q, QuerySet, Subquery, Value
+from django.db.models import CharField, OuterRef, Q, QuerySet, Value
 from django.db.models.fields.json import KeyTextTransform
 from django.db.models.functions import Cast, Coalesce
 from django.utils import timezone
@@ -13,6 +13,7 @@ from django.utils import timezone
 from pyracast.accounts.authorization import WorkspaceAccess, authorize_change
 from pyracast.accounts.models import WorkspaceRole
 from pyracast.errors import ConflictError, DomainError, ErrorCode
+from pyracast.incidents.detection_state import DetectionDataStatus, current_scan
 from pyracast.incidents.models import (
     OutageCandidate,
     OutageCandidateEvidence,
@@ -98,20 +99,12 @@ def _overlaps(first: Iterable[Interval], second: tuple[Interval, ...]) -> bool:
     return any(start < upper and end > lower for start, end in first for lower, upper in second)
 
 
-def _without_covered(
-    previous: tuple[Interval, ...], authoritative: tuple[Interval, ...]
-) -> tuple[Interval, ...]:
-    for first, last in authoritative:
-        before = ((start, min(end, first)) for start, end in previous if start < first)
-        after = ((max(start, last), end) for start, end in previous if end > last)
-        previous = tuple((*before, *after))
-    return previous
-
-
 def _same_event(
     plant_id: int, signal: OutageSignal, packet: tuple[Interval, ...]
 ) -> OutageCandidate | None:
-    rows = OutageCandidate.objects.filter(plant_id=plant_id, kind=signal.kind).order_by("pk")
+    rows = OutageCandidate.objects.filter(
+        plant_id=plant_id, kind=signal.kind, retired_at__isnull=True
+    ).order_by("pk")
     scope = _scope(signal.evidence)
     reference = _reference_scope(signal.evidence)
     same_start = Q(tracked_from=signal.starts_at) | Q(starts_at=signal.starts_at)
@@ -185,36 +178,13 @@ def _record_signal(
         support = packet
     else:
         previous = _current_support(row)
-        recheck = row.evidence.get("recheck_requested_at")
-        fresh = recheck is None or evaluated_at >= datetime.fromisoformat(recheck)
-        authority = _intervals(
-            cast(list[list[str]], signal.evidence.get("authoritative_intervals", []))
-        )
-        carried = signal.evidence.get("recheck_requested_at")
-        if carried is not None and carried != recheck:
-            return
-        correction = fresh and carried is None and _overlaps(packet, authority)
         newer = (
             evaluated_at >= row.evaluated_at
-            and fresh
-            and (
-                correction
-                or (
-                    (recheck is None or carried is not None)
-                    and evidence_end >= row.evidence_end
-                    and signal.observed_through >= row.observed_through
-                )
-            )
+            and evidence_end >= row.evidence_end
+            and signal.observed_through >= row.observed_through
         )
         if newer:
-            # A capacity restart replays the whole history: no earlier support may join its events.
-            if correction and row.evidence.get("recheck_replaces_support"):
-                retained: tuple[Interval, ...] = ()
-            else:
-                retained = _without_covered(previous, authority) if correction else previous
-            support = _merge((*retained, *packet))
-            if correction:
-                values["starts_at"] = min(signal.starts_at, support[0][0])
+            support = _merge((*previous, *packet))
         else:
             # An older replay can supply the previously unobserved prefix of the same event.
             prefix = (
@@ -225,7 +195,6 @@ def _record_signal(
             support = _merge((*previous, *prefix))
         preserves_recovery = (
             row.ends_at is None
-            or correction
             or signal.status == "recovered"
             or signal.observed_through > row.ends_at
         )
@@ -257,10 +226,7 @@ def _record_signal(
         row.revision += 1
         row.save(update_fields=(*changed, "revision"))
     OutageCandidateEvidence.objects.create(
-        candidate=row,
-        revision=row.revision,
-        support=_encode(support),
-        shadow_eligible="recheck_requested_at" not in row.evidence,
+        candidate=row, revision=row.revision, support=_encode(support)
     )
 
 
@@ -328,6 +294,7 @@ def pending_intervals_as_of(
             recorded_at__lte=known_by,
         )
         .filter(Q(candidate__reviewed_at__isnull=True) | Q(candidate__reviewed_at__gt=known_by))
+        .filter(Q(candidate__retired_at__isnull=True) | Q(candidate__retired_at__gt=known_by))
         .order_by("candidate_id", "-revision")
         .distinct("candidate_id")
     )
@@ -337,9 +304,7 @@ def pending_intervals_as_of(
         versions = with_evidence_meter(versions, meter_identity_revision_id)
     if reference_source is not None:
         versions = versions.filter(candidate__evidence__reference_source=reference_source)
-    supports = OutageCandidateEvidence.objects.filter(
-        pk__in=Subquery(versions.values("pk")), shadow_eligible=True
-    ).values_list("support", flat=True)
+    supports = versions.values_list("support", flat=True)
     return _merge(
         (max(start, first), min(end, last))
         for support in supports
@@ -386,8 +351,14 @@ def review_candidate(
 ) -> OutageCandidate:
     actor = authorize_change(access, tenant_id, role=WorkspaceRole.ADMIN).user
     plant = lock_incident_plant(tenant_id, region_id, plant_id)
-    row = OutageCandidate.objects.select_for_update().get(pk=candidate_id, plant=plant)
-    if row.revision != expected_revision or row.review_status != OutageReviewStatus.PENDING:
+    row = OutageCandidate.objects.select_for_update().get(
+        pk=candidate_id, plant=plant, retired_at__isnull=True
+    )
+    if (
+        row.revision != expected_revision
+        or row.review_status != OutageReviewStatus.PENDING
+        or current_scan(plant).filter(data_status=DetectionDataStatus.PENDING).exists()
+    ):
         raise StaleCandidateError(row)
     if isinstance(decision, ConfirmCandidate):
         incident = create_incident(access, tenant_id, region_id, plant_id, **decision.values)
