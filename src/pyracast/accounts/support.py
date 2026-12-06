@@ -1,37 +1,35 @@
-from dataclasses import dataclass
-from datetime import timedelta
+from collections.abc import Iterable
+from datetime import datetime, timedelta
+from enum import Enum
 from hashlib import sha256
 from typing import cast
 
 from django.contrib.auth.models import User
 from django.core.exceptions import PermissionDenied
 from django.db import transaction
+from django.db.models import Max
 from django.http import Http404, HttpRequest
 from django.utils import timezone
 
 from pyracast.accounts import authorization, session_tag
 from pyracast.accounts.audit import SecurityEvent, record_security_event
 from pyracast.accounts.models import (
+    SupportChange,
     SupportClosing,
+    SupportEditing,
     SupportRead,
     SupportVisit,
     Tenant,
 )
-from pyracast.accounts.security import has_mfa_evidence
+from pyracast.accounts.security import (
+    CONFIRMATION,
+    has_mfa_evidence,
+    has_passkey_evidence,
+    holds_passkey,
+)
 
 VISIT_LENGTH = timedelta(minutes=30)
 VISIT_HEADER = "X-Support-Visit"
-
-
-@dataclass(frozen=True)
-class ReadTarget:
-    visit: SupportVisit
-    resource: str
-    site_id: int | None
-
-
-class VisitRequest(HttpRequest):
-    support_read: ReadTarget
 
 
 def _tag_digest(tag: str) -> str:
@@ -98,6 +96,12 @@ def close(
         )
 
 
+def close_if_expired(visit: SupportVisit, *, request: HttpRequest) -> None:
+    # Called after the request's transactions, so a write refused at the deadline still closes it.
+    if timezone.now() >= visit.ends_at:
+        close(visit, SupportClosing.EXPIRED, request=request)
+
+
 @transaction.atomic
 def open_visit(request: HttpRequest, tenant_id: int, reason: str) -> SupportVisit:
     actor = User.objects.select_for_update().filter(pk=cast(User, request.user).pk).first()
@@ -139,29 +143,36 @@ def open_visit(request: HttpRequest, tenant_id: int, reason: str) -> SupportVisi
     return visit
 
 
-@transaction.atomic
-def record_read(request: HttpRequest) -> bool:
-    target = cast(VisitRequest, request).support_read
-    visit = target.visit
+def _locked_open_visit(request: HttpRequest, visit: SupportVisit) -> SupportVisit | None:
+    # Account before visit, as every transaction that touches a visit; an expired or revoked
+    # visit is closed here and its caller commits the closing.
     actor = User.objects.select_for_update().get(pk=visit.user_id)
     revoked = not authorization.is_platform_admin(actor) or not has_mfa_evidence(request)
-    open_visit = (
+    current = (
         SupportVisit.objects.select_for_update().filter(pk=visit.pk, closed_at__isnull=True).first()
     )
-    if open_visit is None:
-        return False
-    now = timezone.now()
-    if open_visit.ends_at <= now:
-        close(open_visit, SupportClosing.EXPIRED, request=request)
-        return False
+    if current is None:
+        return None
+    if current.ends_at <= timezone.now():
+        close(current, SupportClosing.EXPIRED, request=request)
+        return None
     if revoked:
-        close(open_visit, SupportClosing.REVOKED, request=request)
+        close(current, SupportClosing.REVOKED, request=request)
+        return None
+    return current
+
+
+@transaction.atomic
+def record_read(request: HttpRequest) -> bool:
+    access = cast(authorization.Support, authorization.access_of(request))
+    visit, act = access.visit, access.act
+    if _locked_open_visit(request, visit) is None:
         return False
     _, created = SupportRead.objects.get_or_create(
         visit=visit,
-        resource=target.resource,
-        site_id=target.site_id,
-        defaults={"read_at": now},
+        resource=act.resource,
+        site_id=act.site_id,
+        defaults={"read_at": timezone.now()},
     )
     if created:
         record_security_event(
@@ -170,7 +181,87 @@ def record_read(request: HttpRequest) -> bool:
             user_id=visit.user_id,
             tenant_id=visit.tenant_id,
             target_id=visit.pk,
-            view=target.resource,
-            site_id=target.site_id,
+            view=act.resource,
+            site_id=act.site_id,
         )
     return True
+
+
+def visiting(request: HttpRequest) -> SupportVisit | None:
+    """The session's open visit, when the request names it."""
+    visit = named_visit(request)
+    return visit if visit is not None and visit == current_visit(request) else None
+
+
+def changed_at(tenant_ids: Iterable[int]) -> dict[int, datetime]:
+    """Per workspace, when a support visit last changed something in it."""
+    return dict(
+        SupportChange.objects.filter(visit__tenant_id__in=tenant_ids)
+        .values("visit__tenant_id")
+        .annotate(newest=Max("at"))
+        .values_list("visit__tenant_id", "newest")
+    )
+
+
+def is_editing(visit: SupportVisit) -> bool:
+    # Written under the visit's lock, so the key orders the rows even when the clock steps back.
+    newest = (
+        SupportEditing.objects.filter(visit=visit)
+        .order_by("-pk")
+        .values_list("editing", flat=True)
+        .first()
+    )
+    return bool(newest)
+
+
+class Switch(Enum):
+    DONE = "done"
+    ENDED = "ended"
+    NO_PASSKEY = "no_passkey"
+    STALE_PROOF = "stale_proof"
+
+
+@transaction.atomic
+def switch_editing(request: HttpRequest, visit: SupportVisit, editing: bool) -> Switch:
+    current = _locked_open_visit(request, visit)
+    if current is None:
+        return Switch.ENDED
+    if editing and not holds_passkey(request.user):
+        return Switch.NO_PASSKEY
+    if editing and not has_passkey_evidence(request, within=CONFIRMATION):
+        return Switch.STALE_PROOF
+    if is_editing(current) != editing:
+        SupportEditing.objects.create(visit=current, at=timezone.now(), editing=editing)
+        record_security_event(
+            SecurityEvent.SUPPORT_EDITING,
+            request=request,
+            user_id=current.user_id,
+            tenant_id=current.tenant_id,
+            target_id=current.pk,
+            reason="on" if editing else "off",
+        )
+    return Switch.DONE
+
+
+def record_change(visit: SupportVisit, act: authorization.VisitAct) -> None:
+    _, created = SupportChange.objects.get_or_create(
+        visit=visit,
+        mark=act.mark,
+        defaults={
+            "at": timezone.now(),
+            "method": act.method,
+            "resource": act.resource,
+            "site_id": act.site_id,
+        },
+    )
+    if created:
+        record_security_event(
+            SecurityEvent.SUPPORT_CHANGED,
+            user_id=visit.user_id,
+            client_ip=act.client_ip,
+            tenant_id=visit.tenant_id,
+            target_id=visit.pk,
+            view=act.resource,
+            method=act.method,
+            site_id=act.site_id,
+        )

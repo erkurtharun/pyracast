@@ -356,6 +356,21 @@ def _console_time(moment: datetime) -> str:
     return formats.date_format(timezone.localtime(moment), "j M Y, H:i T")
 
 
+def _site_names(visit: SupportVisit, site_ids: list[int | None]) -> dict[int, str]:
+    return dict(
+        Plant.objects.filter(
+            region__tenant_id=visit.tenant_id,
+            region_id__in=[site_id for site_id in site_ids if site_id is not None],
+        )
+        .order_by("region_id", "-pk")
+        .values_list("region_id", "name")
+    )
+
+
+def _site(names: dict[int, str], site_id: int | None) -> str:
+    return "" if site_id is None else f" · {names.get(site_id, site_id)}"
+
+
 class SupportWorkspaceFilter(admin.SimpleListFilter):
     title = gettext_lazy("Workspace")
     parameter_name = "tenant_id"
@@ -385,7 +400,7 @@ class SupportVisitAdmin(ReadOnlyAdmin):
     list_filter = (SupportWorkspaceFilter,)
     list_select_related = ("user",)
     ordering = ("-started_at", "-pk")
-    fields = (*list_display, "viewed_data")
+    fields = (*list_display, "viewed_data", "changes_made")
     readonly_fields = fields
 
     @admin.display(description=gettext_lazy("Start"), ordering="started_at")
@@ -415,26 +430,39 @@ class SupportVisitAdmin(ReadOnlyAdmin):
     @admin.display(description=gettext_lazy("Data viewed"))
     def viewed_data(self, visit: SupportVisit) -> SafeString:
         reads = list(visit.reads.order_by("read_at", "pk"))
-        names = dict(
-            Plant.objects.filter(
-                region__tenant_id=visit.tenant_id,
-                region_id__in=[read.site_id for read in reads if read.site_id is not None],
-            )
-            .order_by("region_id", "-pk")
-            .values_list("region_id", "name")
-        )
+        names = _site_names(visit, [read.site_id for read in reads])
         return format_html_join(
             "",
             "<p>{}{} · {}</p>",
             (
-                (
-                    read.resource,
-                    "" if read.site_id is None else f" · {names.get(read.site_id, read.site_id)}",
-                    _console_time(read.read_at),
-                )
+                (read.resource, _site(names, read.site_id), _console_time(read.read_at))
                 for read in reads
             ),
         )
+
+    @admin.display(description=gettext_lazy("Changes"))
+    def changes_made(self, visit: SupportVisit) -> SafeString:
+        changes = list(visit.changes.order_by("at", "pk"))
+        names = _site_names(visit, [change.site_id for change in changes])
+        rows = [
+            (
+                editing.at,
+                _("Editing on") if editing.editing else _("Editing off"),
+            )
+            for editing in visit.editings.all()
+        ]
+        rows += [
+            (change.at, f"{change.method} {change.resource}{_site(names, change.site_id)}")
+            for change in changes
+        ]
+        listed = format_html_join(
+            "",
+            "<p>{} · {}</p>",
+            ((text, _console_time(at)) for at, text in sorted(rows, key=lambda row: row[0])),
+        )
+        if changes:
+            return listed
+        return format_html("{}<p>{}</p>", listed, _("No changes"))
 
 
 ADMINS: dict[type[Model], type[ReadOnlyAdmin]] = {

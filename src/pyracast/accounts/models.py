@@ -165,6 +165,28 @@ class SupportRead(models.Model):
         )
 
 
+class SupportEditing(models.Model):
+    # The last row inserted sets the state, including when the clock has moved backwards.
+    visit = models.ForeignKey(SupportVisit, on_delete=models.PROTECT, related_name="editings")
+    at = models.DateTimeField()
+    editing = models.BooleanField()
+
+
+class SupportChange(models.Model):
+    visit = models.ForeignKey(SupportVisit, on_delete=models.PROTECT, related_name="changes")
+    at = models.DateTimeField()
+    method = models.CharField(max_length=6)
+    resource = models.CharField(max_length=100)
+    site_id = models.PositiveBigIntegerField(null=True)
+    # One per request: an operation that runs others in the same request records once.
+    mark = models.UUIDField()
+
+    class Meta:
+        constraints = (
+            models.UniqueConstraint(fields=("visit", "mark"), name="supportchange_once_uniq"),
+        )
+
+
 class WorkspaceInvitationQuerySet[M: WorkspaceInvitation = WorkspaceInvitation, Row = M](
     models.QuerySet[M, Row]
 ):

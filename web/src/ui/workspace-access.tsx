@@ -6,28 +6,24 @@ type Capabilities = {
     propose: boolean;
     keep: boolean;
     download: boolean;
-    adminView: boolean;
 };
 
-export function memberCapabilities(manage: boolean): Capabilities {
+// A support visit gets the administrator's controls; the server decides whether a save passes.
+export function capabilities(
+    role: "admin" | "viewer" | undefined,
+    visit: boolean,
+): Capabilities {
     return {
-        manage,
-        propose: !manage,
-        keep: true,
+        manage: role === "admin",
+        propose: role === "viewer",
+        keep: !visit,
         download: true,
-        adminView: manage,
     };
 }
 
-export const visitCapabilities: Capabilities = {
-    manage: false,
-    propose: false,
-    keep: false,
-    download: true,
-    adminView: true,
-};
-
-export const WorkspaceCapabilities = createContext(memberCapabilities(false));
+export const WorkspaceCapabilities = createContext(
+    capabilities(undefined, false),
+);
 export function useWorkspaceCapabilities() {
     return useContext(WorkspaceCapabilities);
 }

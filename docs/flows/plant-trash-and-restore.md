@@ -54,7 +54,7 @@ sequenceDiagram
 
 ## Authorization
 
-The recycle bin list is available to workspace administrators and [support visits](support-visit.md). Restore requires an administrator membership.
+The recycle bin is available to workspace administrators and to a [support visit](support-visit.md), which deletes and restores while its editing is on.
 
 - View: `RoutePolicy` (`src/pyracast/api/permissions.py`) requires an active administrator membership of the URL tenant for `DELETE` on the region and `POST` on restore. `SessionAuthentication` enforces CSRF (`X-CSRFToken`).
 - Operation: every `trash.py` mutation calls `authorize_change(role=admin)`, which locks the tenant row and rechecks the role, so an administrator transfer cannot interleave.

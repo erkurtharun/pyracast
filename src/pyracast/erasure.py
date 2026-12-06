@@ -105,15 +105,14 @@ class Erasure:
 
 
 def anonymized(account_id: int) -> dict[str, Any]:
-    """The account fields erasure leaves; with an unusable password they mark it as erased."""
+    """The account fields erasure leaves; with an unusable password they mark it as erased.
+    Platform flags stay, so the account's past acts stay shown as Pyracast support."""
     return {
         "username": f"erased-{account_id}",
         "email": "",
         "first_name": "",
         "last_name": "",
         "is_active": False,
-        "is_staff": False,
-        "is_superuser": False,
         "last_login": None,
     }
 

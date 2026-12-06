@@ -1,5 +1,5 @@
 import { expect, test } from "./support/test";
-import { mockApi, paged, plant, region, user } from "./support/workspace";
+import { mockApi, paged, plant, region } from "./support/workspace";
 import { nativeProductionHistory } from "./support/native-production";
 import type { components } from "../src/lib/schema";
 
@@ -86,7 +86,6 @@ for (const role of ["admin", "viewer"] as const) {
                 energy_mwh: change.energy,
                 quality: "valid",
                 source: "meter",
-                recorded_by_id: user.id,
                 created_at: "2026-11-10T12:00:00Z",
                 supersedes_id: null,
                 is_reverted: false,

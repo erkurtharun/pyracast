@@ -5,19 +5,24 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import TYPE_CHECKING, cast
 
+from django.contrib.auth.models import User
 from django.urls import ResolverMatch
 from rest_framework.exceptions import MethodNotAllowed
 from rest_framework.permissions import BasePermission
 from rest_framework.request import Request
 
+from pyracast.accounts import support
+from pyracast.accounts.audit import request_client_ip
 from pyracast.accounts.authorization import (
+    Member,
     Support,
+    VisitAct,
+    WorkspaceAccess,
     WorkspaceRequest,
     authorize,
-    workspace_access,
+    visit_in_progress,
 )
 from pyracast.accounts.models import WorkspaceRole
-from pyracast.accounts.support import ReadTarget, VisitRequest
 from pyracast.errors import ErrorCode, ForbiddenError
 
 if TYPE_CHECKING:
@@ -63,6 +68,7 @@ ROUTE_POLICIES: Mapping[str, Mapping[str, Policy]] = {
     "api/session/": {"GET": PUBLIC},
     "api/session/language/": {"POST": PUBLIC},
     "api/session/support/end/": {"POST": ACCOUNT},
+    "api/session/support/editing/": {"POST": ACCOUNT},
     "api/tenants/": {"GET": ACCOUNT},
     "api/invitations/accept/": {"POST": Policy(Access.ACCOUNT, Throttle.SUBMISSION)},
     "api/invitations/preview/": {"POST": Policy(Access.PUBLIC, Throttle.INVITATION)},
@@ -153,14 +159,40 @@ def resource_of(route: str) -> str:
     return "/".join(part for part in relative.split("/") if part and not part.startswith("<"))
 
 
-def _admit_visit(request: Request, policy: Policy, access: Support, region_id: int | None) -> None:
-    # A visit reads as the workspace's administrator; it changes nothing and acts for no one.
-    if policy.access == Access.PERSONAL or request.method not in READ_METHODS:
-        raise ForbiddenError(ErrorCode.PERMISSION_DENIED)
+def visit_act(request: Request, region_id: int | None = None) -> VisitAct:
     route = cast(ResolverMatch, request.resolver_match).route
-    cast(VisitRequest, request._request).support_read = ReadTarget(
-        access.visit, resource_of(route), region_id
+    return VisitAct(
+        cast(str, request.method),
+        resource_of(route),
+        region_id,
+        request_client_ip(request._request),
     )
+
+
+def _visit(request: Request, tenant_id: int, region_id: int | None) -> Support:
+    return Support(visit_in_progress(request._request, tenant_id), visit_act(request, region_id))
+
+
+def _admit_visit(request: Request, policy: Policy, access: Support) -> None:
+    # A visit acts as the workspace's administrator, for no one in person, and changes only while
+    # its editing is on; the change itself checks the switch again under the visit's lock.
+    if policy.access == Access.PERSONAL:
+        raise ForbiddenError(ErrorCode.PERMISSION_DENIED)
+    if request.method not in READ_METHODS and not support.is_editing(access.visit):
+        raise ForbiddenError(ErrorCode.SUPPORT_READ_ONLY)
+
+
+def _workspace_access(request: Request, policy: Policy, view: APIView) -> WorkspaceAccess:
+    tenant_id = view.kwargs["tenant_id"]
+    if support.VISIT_HEADER in request.headers:
+        visit = _visit(request, tenant_id, view.kwargs.get("region_id"))
+        _admit_visit(request, policy, visit)
+        return visit
+    member = Member(cast(User, request.user))
+    authorize(
+        member, tenant_id, role=WorkspaceRole.ADMIN if policy.access == Access.ADMIN else None
+    )
+    return member
 
 
 class RoutePolicy(BasePermission):
@@ -170,13 +202,7 @@ class RoutePolicy(BasePermission):
             return False
         if policy.access in {Access.PUBLIC, Access.ACCOUNT}:
             return True
-        http = cast(WorkspaceRequest, request._request)
-        tenant_id = view.kwargs["tenant_id"]
-        access = workspace_access(http, tenant_id)
-        if isinstance(access, Support):
-            _admit_visit(request, policy, access, view.kwargs.get("region_id"))
-        else:
-            role = WorkspaceRole.ADMIN if policy.access == Access.ADMIN else None
-            authorize(access, tenant_id, role=role)
-        http.workspace_access = access
+        cast(WorkspaceRequest, request._request).workspace_access = _workspace_access(
+            request, policy, view
+        )
         return True

@@ -39,6 +39,11 @@ export class ApiError extends DisplayError {
 // Status 0 like a lost connection, but this tab refused the request before it left.
 export class NotSentError extends ApiError {}
 
+// A refusal the person lifts without leaving the screen, so the same save can follow and its input stays.
+export function liftedInPlace(error: unknown) {
+    return error instanceof ApiError && error.code === "support_read_only";
+}
+
 export class UnconfirmedError extends ApiError {}
 
 export function answerLost(error: unknown): boolean {
@@ -66,6 +71,8 @@ const ERROR_CODES: Record<ErrorCode, true> = {
     session_ended: true,
     session_changed: true,
     support_ended: true,
+    support_read_only: true,
+    passkey_required: true,
     not_authenticated: true,
     csrf_failed: true,
     permission_denied: true,

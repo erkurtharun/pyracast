@@ -7,6 +7,7 @@ from django.core.exceptions import ObjectDoesNotExist, ValidationError
 from django.db import transaction
 from django.db.models import Count, Max, Min, OuterRef, QuerySet, Subquery
 
+from pyracast.accounts.attribution import shown_actor
 from pyracast.accounts.authorization import Authority, WorkspaceAccess, authorize
 from pyracast.change_requests.models import (
     INCIDENT_EDITS,
@@ -107,12 +108,8 @@ def _triage(row: Any) -> dict[str, Any]:
     }
 
 
-def _user(user: User | None) -> dict[str, Any] | None:
-    return (
-        {"id": user.pk, "name": user.get_full_name() or user.email or user.username}
-        if user
-        else None
-    )
+def _actor(user: User | None) -> dict[str, str] | None:
+    return {"name": shown_actor(user)} if user else None
 
 
 def _summary(row: Any, authority: Authority, *, former: bool) -> dict[str, Any]:
@@ -124,10 +121,10 @@ def _summary(row: Any, authority: Authority, *, former: bool) -> dict[str, Any]:
         "region_id": row.plant.region_id,
         "plant_name": row.plant.name,
         "configuration_id": row.configuration_id,
-        "proposed_by": _user(row.proposed_by),
+        "proposed_by": _actor(row.proposed_by),
         "reason": row.reason,
         "created_at": row.created_at,
-        "reviewed_by": _user(row.reviewed_by),
+        "reviewed_by": _actor(row.reviewed_by),
         "closed_at": row.closed_at,
         "decision_reason": row.decision_reason,
         "former_member": former,

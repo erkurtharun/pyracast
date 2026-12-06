@@ -455,6 +455,7 @@
         "withdraw": "Değişiklik talebini geri çek",
         "markSeen": "Okundu olarak işaretle",
         "decisionReason": "Karar: {reason}",
+        "decidedBy": "Karar veren: {name}",
         "conflict": "Bu değişiklik talebi şu anda uygulanamaz.",
         "contextChanged": "Güncel değerler değişti. Onaylamadan önce ayrıntıları yenileyip kontrol edin.",
         "openImpact": "Devam eden bu kesintiyi onaylarsanız tahminler ve tahmin e-postası hemen değişir.",
@@ -541,9 +542,11 @@
     },
     "Support": {
         "label": "Destek ziyareti",
-        "viewOnly": "Salt okunur",
+        "editing": "Düzenleme",
         "ends": "Bitiş {time}",
         "leave": "Ayrıl",
+        "leaveQuestion": "Kaydetmeden ayrılınsın mı?",
+        "stay": "Kal",
         "ended": "Destek ziyareti sona erdi.",
         "console": "Konsola dön"
     }

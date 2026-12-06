@@ -1,12 +1,17 @@
-# Open a read-only support visit
+# Support visit
 
-The platform administrator can look at one workspace for 30 minutes and reads it as its workspace
-administrator. The operator's console records the reason, the data viewed and how the visit ended.
+The platform administrator can open one workspace for 30 minutes and use it as its workspace
+administrator does. Looking is recorded silently. Changing needs the editing switch, which a
+passkey turns on; every change is recorded and the workspace shows that Pyracast support made it.
 
 ## Entry points
 
 - The workspace console opens a visit with `POST /admin/workspaces/<id>/open/`.
-- `GET /api/session/` projects the current visit and `POST /api/session/support/end/` leaves it.
+- `GET /api/session/` projects the current visit and its `editing` state;
+  `POST /api/session/support/editing/` with `{"editing": true|false}` switches editing and
+  `POST /api/session/support/end/` leaves.
+- `GET /api/tenants/` with the visit header answers the visited workspace's row only, recorded
+  as a read of `tenants`.
 - The console's Support visits record can be filtered by workspace.
 
 ## Sequence
@@ -26,6 +31,15 @@ sequenceDiagram
     A->>W: Read with session tag and visit ID
     W->>D: Check access and record first successful read
     W-->>A: Workspace administrator data
+    A->>W: Turn editing on
+    W->>D: Lock account and visit; check the visit, then the passkey proof
+    opt no passkey proof within 5 minutes
+        W-->>A: 401 step-up; confirm with the passkey and repeat
+    end
+    W->>D: Record the switch
+    A->>W: Save a change
+    W->>D: Lock account, visit and workspace; check editing; record the change with it
+    W-->>A: The administrator's answer
     A->>W: Leave
     W->>D: Close the matching visit once
     W-->>A: 204
@@ -37,22 +51,19 @@ sequenceDiagram
   digest, start, deadline and closing. `accounts_supportread` records the first successful GET
   for each resource and site. The resource is the route without its workspace prefix, its IDs and
   its final slash (`regions/plants/forecast`, `change-requests`, `trash/regions`); the site is the
-  route's region. Rows stored before resources keep their screen word. The console lists them as
-  Data viewed, oldest first, with the site's plant name.
-- Forecast email includes settings, recipient addresses and placements, and recorded delivery
-  history. When recipients are visible, each row shows the effective placement and prefixes the
-  stored choice when it is Default or differs. History shows the recorded placements and wraps long
-  addresses in the recipients column.
-- Disabled checkboxes and radio buttons in read-only forms have high-contrast outlines and distinct
-  checked marks.
-- Member actions, personal pending-request markers, unread markers and review fingerprints are
-  suppressed. The personal inbox filter is absent and its API answer is empty.
-- PostgreSQL permits one open visit per account and one closing per visit. Both records are retained
-  for at least 365 days. Workspace and site IDs survive deletion of those objects.
-- Security lines `support_entered`, `support_read` and `support_closed` carry IDs. A closing triggered
-  by a request carries its client address. Entry alerts the operator after the transaction commits.
-- Comparison includes modeled costs and savings when the plan supports them. Its JSON answer
-  omits the submitted plan version label.
+  route's region.
+- `accounts_supportediting` holds each switch of editing; the last row written is the state and
+  none means off. `accounts_supportchange` holds one row per changing request (method, resource, site,
+  request mark), never values, names or addresses; the change itself stays in the product's own
+  records with the operator as actor. The console lists Data viewed and Changes (switches and
+  changes), oldest first, with the site's plant name, and "No changes" while nothing was changed.
+- Personal fields and actions (unread markers, own pending requests, withdrawal, seen marks,
+  proposals) are absent; the personal inbox filter answers empty.
+- PostgreSQL permits one open visit per account, one closing per visit and one change row per
+  request mark. Visits, reads, switches and changes are retained for at least 365 days.
+- Security lines `support_entered`, `support_read`, `support_editing` (`reason` on or off),
+  `support_changed` (resource, method, site) and `support_closed` carry IDs. Entry alerts the
+  operator after the transaction commits.
 
 ## Authorization
 
@@ -63,12 +74,32 @@ The entry rechecks the live passkey confirmation under the account locks. During
 bridge, the form sends the reason and authenticator code together and checks the code under the
 account locks. The visit opens in its own transaction. Reopening the same visit returns to its
 original deadline.
+
 A visit requires both headers, the original session, current platform authority and a matching
-workspace. Then one rule decides every tenant route: a GET or HEAD answers as for the workspace
-administrator, and every other method, and every route a member uses for themself (`personal`: seen
-marks, withdrawal and proposals), answers `permission_denied` before the view runs. A route added
-later needs only its ordinary policy to be readable and recorded in a visit. Read-like POSTs
-(previews) stay refused. Without the visit header, tenant access requires an active membership.
+workspace. One rule decides every tenant route by method: a GET or HEAD answers as for the
+workspace administrator; any other method passes only while editing is on, else
+`support_read_only` before the view runs; a route a member uses for themself (`personal`) answers
+`permission_denied` whatever the switch. A route added later needs only its ordinary policy.
+Every change then passes `authorize_change`, which locks the operator's account, the visit and the
+workspace and only then requires the account active, staff and superuser, the visit open, before
+its deadline and of this workspace, and editing on, and records the change in the same transaction. A refused
+or failed change records nothing; a request that reaches several operations records once.
+The switch accepts a JSON boolean. It checks the account and visit under their locks and closes an
+expired visit with `support_ended`. Turning editing on requires an enrolled passkey and a passkey
+confirmation within five minutes. A missing key returns `passkey_required`. A stale confirmation
+returns the step-up 401 and records an `authorization_denied` line through the refusal throttle.
+Turning editing off needs no fresh proof. Editing lasts until switched off or the visit ends.
+Without the visit header, tenant access requires an active membership.
+
+The app shows the administrator's own shell and screens with a strip above them: Support visit,
+the deadline, the Editing switch and Leave. It keeps no workspace data on the device and offers no
+Account, install or console link. A save refused because editing is off shows its message where it
+was made and beside the switch, moves focus to the switch and keeps the typed values. The strip
+turns amber while editing is on. A switch whose answer is lost, also the one sent after the passkey,
+reads the session to show the state the visit holds. Leave with unsaved input asks "Leave without
+saving?" first; Stay keeps the input and the visit; Leave ends the visit and opens the console only
+once the end is answered, and a failed end shows its message with Leave still available.
+
 The bound document opens every address under the visited workspace; an address the app does not
 know shows the usual not-found page. Account and foreign workspace paths return to Plants before
 their screens mount. Production CSV, plant CSV and the Comparison workbook download as for the
@@ -80,34 +111,30 @@ A new document outside the visited workspace opens without the visit, and reopen
 - Entry without the console proof answers 403 with the confirmation page and returns to the
   console workspace after confirmation. Invalid entry fields answer 400 on the workspace page.
 - A passkey entry without fresh confirmation answers 400 with the reason kept and no visit opened.
-- Writes and personal routes answer `permission_denied`. Expired or mismatched visits answer
-  `support_ended`.
-  Before returning a read, the API locks the account and visit and checks the live authority.
+- A change waiting for the visit's locks decides on what it finds once it holds them: a switch off
+  answers `support_read_only`; Leave, the deadline or lost rights answer `support_ended`. A visit
+  request answered at or after the deadline closes the visit as expired once its own transactions
+  are over.
 - A GET whose read record cannot be saved answers 500. Refused requests and HEAD write no read row.
 - Leave is idempotent. Replacement, sign-out, loss of authority and expiry end access. An expired
-  visit records its deadline as the closing time. A former operator who later joins can use their
-  member role without the visit header. The old visit header returns `support_ended` and closes a
-  still-live visit as `revoked`.
+  visit records its deadline as the closing time. The old visit header returns `support_ended`.
 
 ## Rules and invariants
 
-Opening and reading send no customer messages, create no membership and mark no outcomes seen.
-The visit document stops its visit in the session store, which outlives the screens: on
-Leave before its post, at the deadline, on a `support_ended` answer and on a session read without
-its visit. Stopping clears the query cache through the client's owner, unmounts the screens and is
-final for the document; a later session read naming the visit changes nothing. From then on, and
-from the deadline even before its timer runs, the document sends no workspace request, a pending
-next page or retry included; such a request settles as a `support_ended` refusal. After Leave the
-strip stays until the console loads; a failed post shows its error by Leave, which can be sent
-again. Every other end replaces the strip with the ended notice. Browser history clears the figures before it restores the page. The
-document keeps no workspace data in device storage.
+A visit sends exactly what the administrator's same act sends; no email names who acted and no
+email reports a visit. Opening, reading and switching send nothing, create no membership and mark
+no outcomes seen. Customers see a platform account's acts as Pyracast support. The visit document
+stops its visit in the session store on Leave, at the deadline, on a `support_ended` answer and
+on a session read without its visit; stopping clears the query cache, unmounts the screens and is
+final for the document.
 
 ## Tests
 
 `tests/test_support_entry.py`, `tests/test_support_access.py`, `tests/test_support_refusals.py`,
+`tests/test_support_editing.py`, `tests/test_support_changes.py`,
 `tests/test_support_figures.py`, `tests/test_support_records.py`, `tests/test_support_screens.py`,
 `tests/test_workspace_answers_unchanged.py`, `tests/test_customer_answers_unchanged.py`,
-`tests/test_support_read_resource_migration.py` and the visit cases in `tests/test_route_policy.py`
-cover entry, access, audit, figures and PostgreSQL constraints.
+`tests/test_support_read_resource_migration.py`, `tests/test_lock_order.py` and the visit cases
+in `tests/test_route_policy.py` cover entry, access, editing, records and PostgreSQL constraints.
 `web/tests/support-visit.spec.ts`, `web/production-tests/saved-pages.spec.ts` and
 `web/integration/support-visit.spec.ts` cover the app, device and console workflow.

@@ -115,6 +115,8 @@ WRITTEN = frozenset(
         "support_entered",
         "support_read",
         "support_closed",
+        "support_editing",
+        "support_changed",
     }
 )
 CHANGES = frozenset(
@@ -122,6 +124,8 @@ CHANGES = frozenset(
         "support_entered",
         "support_read",
         "support_closed",
+        "support_editing",
+        "support_changed",
         "login_succeeded",
         "logout",
         "sessions_revoked",
@@ -603,12 +607,13 @@ def test_the_operator_channel_alerts_on_a_support_entry() -> None:
     )
 
 
-def test_support_lines_name_the_visit_and_its_read_or_end() -> None:
+def test_support_lines_name_the_visit_and_its_read_switch_change_or_end() -> None:
     details = {event.value: fields for event, fields in SECURITY_EVENT_DETAILS.items()}
-    assert {
-        event: details.get(event) for event in ("support_entered", "support_read", "support_closed")
-    } == {
+    events = ("support_entered", "support_read", "support_editing", "support_changed")
+    assert {event: details.get(event) for event in (*events, "support_closed")} == {
         "support_entered": frozenset({"tenant_id", "target_id"}),
         "support_read": frozenset({"tenant_id", "target_id", "view", "site_id"}),
+        "support_editing": frozenset({"tenant_id", "target_id", "reason"}),
+        "support_changed": frozenset({"tenant_id", "target_id", "view", "method", "site_id"}),
         "support_closed": frozenset({"tenant_id", "target_id", "reason"}),
     }

@@ -32,6 +32,8 @@ class SecurityEvent(StrEnum):
     SUPPORT_ENTERED = "support_entered"
     SUPPORT_READ = "support_read"
     SUPPORT_CLOSED = "support_closed"
+    SUPPORT_EDITING = "support_editing"
+    SUPPORT_CHANGED = "support_changed"
     LOGIN_SUCCEEDED = "login_succeeded"
     LOGOUT = "logout"
     LOGIN_FAILED = "login_failed"
@@ -119,6 +121,8 @@ CHANGE_EVENTS = frozenset(
         SecurityEvent.SUPPORT_ENTERED,
         SecurityEvent.SUPPORT_READ,
         SecurityEvent.SUPPORT_CLOSED,
+        SecurityEvent.SUPPORT_EDITING,
+        SecurityEvent.SUPPORT_CHANGED,
     }
 )
 
@@ -203,6 +207,8 @@ SECURITY_EVENT_DETAILS: Mapping[SecurityEvent, frozenset[str]] = {
     SecurityEvent.SUPPORT_ENTERED: WORKSPACE_DETAILS,
     SecurityEvent.SUPPORT_READ: WORKSPACE_DETAILS | {"view", "site_id"},
     SecurityEvent.SUPPORT_CLOSED: WORKSPACE_DETAILS | {"reason"},
+    SecurityEvent.SUPPORT_EDITING: WORKSPACE_DETAILS | {"reason"},
+    SecurityEvent.SUPPORT_CHANGED: WORKSPACE_DETAILS | {"view", "method", "site_id"},
 }
 
 
@@ -210,6 +216,10 @@ def redacted_key(address: str) -> str:
     return salted_hmac(
         "pyracast.security.subject", address.strip().lower(), algorithm="sha256"
     ).hexdigest()[:16]
+
+
+def request_client_ip(request: HttpRequest) -> str | None:
+    return _client_ip(request, None)
 
 
 def _client_ip(request: HttpRequest | None, client_ip: str | None) -> str | None:

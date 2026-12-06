@@ -55,7 +55,7 @@ def test_correction_survives_imports_and_revert_uses_latest_provider(
     assert row["effective"]["source_kind"] == "manual"
     assert row["provider_originals"][0]["energy_mwh"] == 30
     assert row["provider_originals"][0]["snapshot_id"] == newer.pk
-    assert row["observation"]["recorded_by_id"] == system.member.pk
+    assert ProductionObservation.objects.get(pk=first).recorded_by_id == system.member.pk
     assert row["can_edit"]
     assert row["can_revert"]
     assert result["days"][0]["total_mwh"] == 23 * 30 + 3.5

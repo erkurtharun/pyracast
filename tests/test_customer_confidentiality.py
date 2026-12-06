@@ -9,17 +9,22 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from allauth.mfa.models import Authenticator
 from django.contrib.auth.models import User
 from django.core import mail
 from django.core.mail import EmailMultiAlternatives
 from django.core.management import call_command
+from django.db import transaction
 from django.test import Client
 from django.urls import URLPattern, URLResolver, get_resolver
 from django.utils import timezone
 from openpyxl import load_workbook
 
 from pyracast.accounts.authorization import Member as WorkspaceMember
-from pyracast.accounts.models import Membership
+from pyracast.accounts.invitations import compose_invitation, invitation_digest
+from pyracast.accounts.models import Membership, SupportVisit, WorkspaceInvitation
+from pyracast.change_requests.models import ChangeRequest
+from pyracast.change_requests.operations import reject_request
 from pyracast.connections.models import ProviderAccount, SiteBinding
 from pyracast.connections.secrets import encrypt_secret
 from pyracast.forecast_method.contract import Member
@@ -42,13 +47,16 @@ from pyracast.plants.models import (
     MeasurementBasis,
     Plant,
     PlantMethodFacts,
+    ProductionObservation,
 )
 from pyracast.plants.outage_signals import DERATING_ALGORITHM, STOP_ALGORITHM, OutageSignal
 from pyracast.plants.production_changes import ProductionChange, change_production
 from tests.support.change_request_boundaries import (
     RequestCase,
+    incident_request,
     make_request_case,
     production_request,
+    review_fingerprint,
 )
 from tests.support.domain import NOW, System, make_system
 from tests.support.method_email import TODAY, TOMORROW, issue
@@ -66,10 +74,14 @@ from tests.support.series_reads import (
     retrospective_plan_issue,
 )
 from tests.support.series_reads import series_reads_fixture as series_reads_fixture
+from tests.support.step_up import with_proof
+from tests.support.support_visits import editing_on, support_headers
 
 CUSTOMER_FIELDS = {
     "support",
     "visit_id",
+    "editing",
+    "support_changed_at",
     "actual_energy_mwh",
     "actual_mwh",
     "action",
@@ -344,7 +356,6 @@ CUSTOMER_FIELDS = {
     "recipient_limit_exceeded",
     "recipient_roles",
     "recipients",
-    "recorded_by_id",
     "recorded_count",
     "region_id",
     "reminder",
@@ -984,3 +995,164 @@ def test_reminder_settings_ignore_the_request_ledger(
 
     assert before.status_code == after.status_code == 200
     assert before.content == after.content
+
+
+OPERATOR_NAME, OPERATOR_HANDLE = "Zerrin Quorum", "zq-support-handle"
+OPERATOR_ADDRESS = "zq-support-operator@example.test"
+SUPPORT_INVITEE = "invited-by-support@example.test"
+DECIDER_ADDRESS = "former-decider@example.test"
+
+
+def _operator_in_visit(tenant_id: int) -> tuple[Client, SupportVisit]:
+    first, last = OPERATOR_NAME.split()
+    operator = User.objects.create_user(
+        username=OPERATOR_HANDLE,
+        email=OPERATOR_ADDRESS,
+        first_name=first,
+        last_name=last,
+        is_staff=True,
+        is_superuser=True,
+    )
+    factor = Authenticator.objects.create(user=operator, type=Authenticator.Type.TOTP, data={})
+    client = Client()
+    client.force_login(operator)
+    with_proof(client, operator, "mfa", age=0, reauthenticated=True, type=factor.type, id=factor.pk)
+    opened = client.post(f"/admin/workspaces/{tenant_id}/open/", {"reason": "Ticket 12"})
+    assert opened.status_code == 303
+    visit = SupportVisit.objects.get(user=operator)
+    editing_on(client, visit)
+    return client, visit
+
+
+def _actor_shapes(node: Any) -> Iterator[tuple[str, Any]]:
+    if isinstance(node, dict):
+        for key, value in node.get("properties", {}).items():
+            if key.endswith(("_by", "_by_id")) or key == "inviter":
+                yield key, value
+        for value in node.values():
+            yield from _actor_shapes(value)
+    elif isinstance(node, list):
+        for value in node:
+            yield from _actor_shapes(value)
+
+
+def test_the_customer_schema_names_an_actor_only_by_the_name_shown_to_customers() -> None:
+    output = StringIO()
+    call_command("spectacular", format="openapi-json", stdout=output)
+    schema = json.loads(output.getvalue())
+    shapes = dict(_actor_shapes(schema["components"]))
+    assert sorted(shapes) == ["inviter", "proposed_by", "reviewed_by"]
+    assert schema["components"]["schemas"]["UserOutput"] == {
+        "type": "object",
+        "properties": {"name": {"type": "string"}},
+        "required": ["name"],
+    }
+    assert shapes["inviter"] == {"type": "string", "nullable": True}
+
+
+def _shown(answer: Any) -> str:
+    return json.dumps(answer, ensure_ascii=False, default=str)
+
+
+def _former_member_decides(case: RequestCase, request_id: int) -> None:
+    # An ordinary account decides as the administrator, leaves, and later becomes a platform one.
+    tenant = case.system.tenant
+    decider = User.objects.create_user(username="former-decider", email=DECIDER_ADDRESS)
+    Membership.objects.filter(tenant=tenant, user=case.system.member).update(role="viewer")
+    Membership.objects.create(user=decider, tenant=tenant, role="admin")
+    reject_request(WorkspaceMember(decider), tenant.pk, request_id, reason="Checked")
+    Membership.objects.filter(user=decider).delete()
+    Membership.objects.filter(tenant=tenant, user=case.system.member).update(role="admin")
+    User.objects.filter(pk=decider.pk).update(is_staff=True, is_superuser=True)
+
+
+@pytest.mark.django_db(transaction=True)
+def test_what_support_did_in_a_visit_is_shown_as_pyracast_support_without_the_operator(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    case = make_request_case(monkeypatch)
+    tenant = case.system.tenant
+    proposal = production_request(case)
+    member_decided = incident_request(case)
+    _former_member_decides(case, member_decided.pk)
+    client, visit = _operator_in_visit(tenant.pk)
+    headers = support_headers(client, visit)
+    base = f"/api/tenants/{tenant.pk}/"
+
+    def write(path: str, body: dict[str, Any]) -> Any:
+        return client.post(base + path, body, content_type="application/json", headers=headers)
+
+    writes = [
+        write(
+            f"change-requests/{proposal.pk}/approve/",
+            {"review_fingerprint": review_fingerprint(case, proposal)},
+        ),
+        write("invitations/", {"email": SUPPORT_INVITEE}),
+        write("invitations/", {"email": "not-an-address"}),
+    ]
+    assert [response.status_code for response in writes] == [200, 201, 400]
+
+    administrator, viewer = Client(), Client()
+    administrator.force_login(case.system.member)
+    viewer.force_login(case.proposer)
+    plant = f"{base}regions/{case.system.region.pk}/plants/{case.plant.pk}/"
+    production = plant + f"production/?start_date={NOW.date()}&end_date={NOW.date()}"
+    paths = [
+        "/api/tenants/",
+        base + "change-requests/?scope=history",
+        base + "change-requests/?scope=mine",
+        base + f"change-requests/{proposal.pk}/",
+        base + f"change-requests/{member_decided.pk}/",
+        production,
+    ]
+    reads = [reader.get(path) for reader in (administrator, viewer) for path in paths]
+    reads += [administrator.get(base + "invitations/"), administrator.get(base + "members/")]
+    assert {response.status_code for response in reads} == {200}
+    export = administrator.get(plant + "performance/export/")
+    assert export.status_code == 200
+    workbook = [
+        [list(row) for row in sheet.iter_rows(values_only=True)]
+        for sheet in load_workbook(BytesIO(export.content)).worksheets
+    ]
+    invitation = WorkspaceInvitation.objects.get(email=SUPPORT_INVITEE)
+    rendered = []
+    with transaction.atomic():
+        for language in ("en", "tr"):
+            message = compose_invitation(invitation.pk, language, NOW)
+            assert isinstance(message, EmailMultiAlternatives)
+            rendered.append([message.subject, message.body, str(message.alternatives[0][0])])
+    invited_with = "support-preview-link"
+    WorkspaceInvitation.objects.filter(pk=invitation.pk).update(
+        token_hash=invitation_digest(invited_with)
+    )
+    previews = [
+        Client(headers={"Accept-Language": language}).post(
+            "/api/invitations/preview/", {"token": invited_with}, content_type="application/json"
+        )
+        for language in ("en", "tr")
+    ]
+    assert [preview.json()["inviter"] for preview in previews] == [
+        "Pyracast support",
+        "Pyracast destek ekibi",
+    ]
+    shown = _shown(
+        [
+            [response.json() for response in reads],
+            [response.json() for response in writes],
+            workbook,
+            rendered,
+            [preview.json() for preview in previews],
+        ]
+    )
+    for hidden in (OPERATOR_NAME, OPERATOR_HANDLE, OPERATOR_ADDRESS, DECIDER_ADDRESS):
+        assert hidden not in shown
+    assert "recorded_by_id" not in shown
+    detail = administrator.get(base + f"change-requests/{proposal.pk}/").json()
+    assert (detail["reviewed_by"], detail["proposed_by"]) == (
+        {"name": "Pyracast support"},
+        {"name": case.proposer.username},
+    )
+    decided = viewer.get(base + f"change-requests/{member_decided.pk}/").json()
+    assert decided["reviewed_by"] == {"name": "Pyracast support"}
+    assert ChangeRequest.objects.get(pk=proposal.pk).reviewed_by_id == visit.user_id
+    assert ProductionObservation.objects.filter(recorded_by_id=visit.user_id).exists()

@@ -193,7 +193,7 @@ sequenceDiagram
 
 ## Authorization
 
-A [support visit](support-visit.md) reads outages and the administrator's candidate evidence, with viewing controls only.
+A [support visit](support-visit.md) sees outages and candidate evidence as the administrator does and records, edits and reviews them while its editing is on.
 
 - Route policy: `RoutePolicy` (`pyracast.api.permissions`) runs before validation: writes admit only active administrators of `tenant_id`, so a viewer gets 403 `workspace_admin_required` even for an invalid body; reads admit any member (`membership_required` otherwise). `SessionAuthentication` enforces CSRF on writes (403 `csrf_failed`). Region and plant must belong to the tenant and the region must not be trashed (`ScopedView.plant_queryset`).
 - Operation: `authorize_change(role=admin)` re-checks under `FOR UPDATE` on the tenant (serializes with administrator reassignment). The incident is fetched with `plant=plant`, so an id from another plant or tenant is a 404.

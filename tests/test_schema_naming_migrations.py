@@ -573,6 +573,8 @@ def test_upgrade_keeps_every_row_and_builds_the_fresh_catalog(
     assert all(row.pop("idempotency_key") is None for row in after["incidents_plantincident"])
     assert after.pop("accounts_supportvisit") == []
     assert after.pop("accounts_supportread") == []
+    assert after.pop("accounts_supportediting") == []
+    assert after.pop("accounts_supportchange") == []
     assert after.pop("notifications_outboundmail") == []
     assert after.pop("notifications_remindermemberrole") == []
     [facts] = after.pop("plants_plantmethodfacts")

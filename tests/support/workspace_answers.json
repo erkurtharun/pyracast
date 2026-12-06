@@ -139,14 +139,12 @@
       "plant_name": "Plant",
       "production_items": [],
       "proposed_by": {
-        "id": 3,
         "name": "support-parity-viewer@example.test"
       },
       "reason": "Observed equipment outage",
       "region_id": 1,
       "review_fingerprint": null,
       "reviewed_by": {
-        "id": 1,
         "name": "member"
       },
       "status": "rejected",
@@ -310,13 +308,11 @@
           "plant_id": 1,
           "plant_name": "Plant",
           "proposed_by": {
-            "id": 3,
             "name": "support-parity-viewer@example.test"
           },
           "reason": "Observed equipment outage",
           "region_id": 1,
           "reviewed_by": {
-            "id": 1,
             "name": "member"
           },
           "status": "rejected",
@@ -427,7 +423,6 @@
           "plant_id": 1,
           "plant_name": "Plant",
           "proposed_by": {
-            "id": 3,
             "name": "support-parity-viewer@example.test"
           },
           "reason": "Verified meter reading",
@@ -680,7 +675,6 @@
             "id": 1,
             "is_reverted": false,
             "quality": "valid",
-            "recorded_by_id": 1,
             "source": "Manual",
             "starts_at": "2026-11-09T09:00:00Z",
             "supersedes_id": null
@@ -923,7 +917,6 @@
         }
       ],
       "proposed_by": {
-        "id": 3,
         "name": "support-parity-viewer@example.test"
       },
       "reason": "Verified meter reading",
@@ -1209,14 +1202,12 @@
       "plant_name": "Plant",
       "production_items": [],
       "proposed_by": {
-        "id": 3,
         "name": "support-parity-viewer@example.test"
       },
       "reason": "Observed equipment outage",
       "region_id": 1,
       "review_fingerprint": null,
       "reviewed_by": {
-        "id": 1,
         "name": "member"
       },
       "status": "rejected",
@@ -1319,13 +1310,11 @@
           "plant_id": 1,
           "plant_name": "Plant",
           "proposed_by": {
-            "id": 3,
             "name": "support-parity-viewer@example.test"
           },
           "reason": "Observed equipment outage",
           "region_id": 1,
           "reviewed_by": {
-            "id": 1,
             "name": "member"
           },
           "status": "rejected",
@@ -1384,13 +1373,11 @@
           "plant_id": 1,
           "plant_name": "Plant",
           "proposed_by": {
-            "id": 3,
             "name": "support-parity-viewer@example.test"
           },
           "reason": "Observed equipment outage",
           "region_id": 1,
           "reviewed_by": {
-            "id": 1,
             "name": "member"
           },
           "status": "rejected",
@@ -1415,7 +1402,6 @@
           "plant_id": 1,
           "plant_name": "Plant",
           "proposed_by": {
-            "id": 3,
             "name": "support-parity-viewer@example.test"
           },
           "reason": "Verified meter reading",
@@ -1476,7 +1462,6 @@
           "plant_id": 1,
           "plant_name": "Plant",
           "proposed_by": {
-            "id": 3,
             "name": "support-parity-viewer@example.test"
           },
           "reason": "Verified meter reading",
@@ -1729,7 +1714,6 @@
             "id": 1,
             "is_reverted": false,
             "quality": "valid",
-            "recorded_by_id": 1,
             "source": "Manual",
             "starts_at": "2026-11-09T09:00:00Z",
             "supersedes_id": null
@@ -1972,7 +1956,6 @@
         }
       ],
       "proposed_by": {
-        "id": 3,
         "name": "support-parity-viewer@example.test"
       },
       "reason": "Verified meter reading",

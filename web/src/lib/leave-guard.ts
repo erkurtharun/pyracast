@@ -19,6 +19,11 @@ function keep(event: BeforeUnloadEvent) {
     asked = true;
 }
 
+// Input not yet saved or a write still on its way, which leaving the document would lose.
+export function unsavedWork() {
+    return holding() || writesUnanswered();
+}
+
 export function reloadGuardedTraversal(event: PopStateEvent) {
     if (!holding() && !asked) return;
     event.stopImmediatePropagation();

@@ -455,6 +455,7 @@
         "withdraw": "Withdraw change request",
         "markSeen": "Mark as read",
         "decisionReason": "Decision: {reason}",
+        "decidedBy": "Decided by {name}",
         "conflict": "This change request cannot be applied now.",
         "contextChanged": "The current values changed. Refresh the details and check them before you approve.",
         "openImpact": "Approving this ongoing outage changes the forecasts and the forecast email at once.",
@@ -541,9 +542,11 @@
     },
     "Support": {
         "label": "Support visit",
-        "viewOnly": "View only",
+        "editing": "Editing",
         "ends": "Ends {time}",
         "leave": "Leave",
+        "leaveQuestion": "Leave without saving?",
+        "stay": "Stay",
         "ended": "Support visit ended.",
         "console": "Back to console"
     }

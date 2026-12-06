@@ -2,25 +2,129 @@
 
 import { useQueryClient } from "@tanstack/react-query";
 import { useTranslations } from "next-intl";
-import { usePathname } from "next/navigation";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
-import { displayMessage, readFailure } from "@/lib/api/errors";
+import { ApiError, displayMessage, readFailure } from "@/lib/api/errors";
 import { send } from "@/lib/api/lane";
 import { deviceZone } from "@/lib/format/time";
 import { useFormat } from "@/lib/format/use-format";
-import { useNavigate } from "@/lib/leave-guard";
-import { routes, screenOf } from "@/lib/routes";
+import { unsavedWork } from "@/lib/leave-guard";
 import {
+    adoptSession,
+    forgetSupportRefusal,
     leaveSupportVisit,
+    loadSession,
     useSessionState,
+    type Session,
     type SupportVisit,
 } from "@/lib/session-client";
+import { ConfirmAction } from "@/ui/action";
 import { Notice } from "@/ui/ui";
+import {
+    StepUpPrompt,
+    useStepUp,
+    type StepUp,
+} from "@/features/account/step-up";
 
 type Phase =
-    | { status: "looking" | "leaving" | "hidden" }
+    | { status: "looking" | "asking" | "leaving" | "hidden" }
     | { status: "leaveFailed"; message: string };
+
+const EDITING = "/api/session/support/editing/";
+const END = "/api/session/support/end/";
+
+// The switch answers allauth's step-up refusal when no passkey confirmed the operator lately.
+function asksForPasskey(error: unknown) {
+    return (
+        error instanceof ApiError &&
+        error.status === 401 &&
+        typeof error.body === "object" &&
+        error.body !== null &&
+        "flows" in ((error.body as { data?: object }).data ?? {})
+    );
+}
+
+async function switchEditing(editing: boolean) {
+    const sentAt = Date.now();
+    try {
+        const session = await send<Session>({
+            method: "POST",
+            url: EDITING,
+            body: { editing },
+        });
+        if ((await adoptSession(session, sentAt)) === "superseded")
+            await loadSession();
+    } catch (error) {
+        if (asksForPasskey(error)) throw error;
+        // An answer can be lost after the switch was made; the session tells which holds.
+        const read = await loadSession().catch(() => undefined);
+        if (read?.support?.editing !== editing) throw error;
+    }
+    forgetSupportRefusal();
+}
+
+function endVisit() {
+    return send({ method: "POST", url: END, body: {} });
+}
+
+function EditingSwitch({
+    editing,
+    stepUp,
+    setMessage,
+}: {
+    editing: boolean;
+    stepUp: StepUp;
+    setMessage: (message: string | undefined) => void;
+}) {
+    const t = useTranslations("Support");
+    const errors = useTranslations("Errors");
+    const { supportRefusal } = useSessionState();
+    const [busy, setBusy] = useState(false);
+    const toggle = useRef<HTMLButtonElement>(null);
+    const asked = useRef(false);
+
+    useEffect(() => {
+        if (supportRefusal) toggle.current?.focus();
+    }, [supportRefusal]);
+
+    useEffect(() => {
+        if (stepUp.pending) asked.current = true;
+        else if (asked.current) {
+            asked.current = false;
+            toggle.current?.focus();
+        }
+    }, [stepUp.pending]);
+
+    async function flip() {
+        const next = !editing;
+        setBusy(true);
+        setMessage(undefined);
+        try {
+            await switchEditing(next);
+        } catch (error) {
+            // Only a passkey turns editing on, so the prompt offers the passkey alone.
+            if (next && asksForPasskey(error))
+                stepUp.ask("passkey", () => switchEditing(next));
+            else setMessage(displayMessage(error, errors("network")));
+        } finally {
+            setBusy(false);
+        }
+    }
+
+    return (
+        <button
+            ref={toggle}
+            type="button"
+            role="switch"
+            className="support-switch"
+            aria-checked={editing}
+            disabled={busy}
+            onClick={() => void flip()}
+        >
+            {t("editing")}
+        </button>
+    );
+}
 
 export function SupportWorkspace({
     visit,
@@ -30,28 +134,19 @@ export function SupportWorkspace({
     children: ReactNode;
 }) {
     const t = useTranslations("Support");
-    const dashboard = useTranslations("Dashboard");
     const errors = useTranslations("Errors");
     const format = useFormat();
     const client = useQueryClient();
+    const stepUp = useStepUp();
+    const [message, setMessage] = useState<string>();
     const [phase, setPhase] = useState<Phase>({ status: "looking" });
-    const screen = screenOf(usePathname());
-    const navigate = useNavigate();
-    const entries = [
-        [
-            dashboard("overview"),
-            routes.portfolio(visit.tenant_id),
-            screen !== "members" && screen !== "inbox",
-        ],
-        [
-            dashboard("members"),
-            routes.members(visit.tenant_id),
-            screen === "members",
-        ],
-        [dashboard("inbox"), routes.inbox(visit.tenant_id), screen === "inbox"],
-    ] as const;
+    const leaveButton = useRef<HTMLButtonElement>(null);
     const consoleUrl = `/admin/workspaces/${visit.tenant_id}/`;
-    const end = useSessionState().supportEnd;
+    const { session, supportEnd: end, supportRefusal } = useSessionState();
+    const editing =
+        session?.support?.visit_id === visit.visit_id &&
+        session.support.editing;
+    const shown = editing ? message : (message ?? supportRefusal?.message);
     const ended = end === "ended";
     const hidden = phase.status === "hidden";
 
@@ -64,17 +159,18 @@ export function SupportWorkspace({
         return () => window.removeEventListener("pagehide", hide);
     }, [client]);
 
+    function stay() {
+        flushSync(() => setPhase({ status: "looking" }));
+        leaveButton.current?.focus();
+    }
+
     async function leave() {
         flushSync(() => {
             setPhase({ status: "leaving" });
             leaveSupportVisit();
         });
         try {
-            await send({
-                method: "POST",
-                url: "/api/session/support/end/",
-                body: {},
-            });
+            await endVisit();
             window.location.assign(consoleUrl);
         } catch (error) {
             setPhase((previous) =>
@@ -93,62 +189,81 @@ export function SupportWorkspace({
 
     return (
         <div className="support-shell">
-            <a className="skip-link" href="#main">
-                {dashboard("skipContent")}
-            </a>
             {!ended && !hidden && (
-                <>
-                    <section className="support-strip" aria-label={t("label")}>
-                        <span>{t("viewOnly")}</span>
-                        <span aria-hidden="true">·</span>
-                        <span>
-                            {t("ends", {
-                                time: format.clock(visit.ends_at, deviceZone()),
-                            })}
-                        </span>
-                        <span aria-hidden="true">·</span>
-                        <button
-                            type="button"
-                            disabled={phase.status === "leaving"}
-                            onClick={() => void leave()}
-                        >
-                            {t("leave")}
-                        </button>
-                    </section>
-                    <header className="topbar">
-                        <span className="topbar-label">{visit.workspace}</span>
-                    </header>
-                    <nav
-                        className="support-navigation"
-                        aria-label={dashboard("navigation")}
+                <section
+                    className="support-strip"
+                    data-editing={editing}
+                    aria-label={t("label")}
+                >
+                    <span>{t("label")}</span>
+                    <span>
+                        {t("ends", {
+                            time: format.clock(visit.ends_at, deviceZone()),
+                        })}
+                    </span>
+                    <EditingSwitch
+                        editing={editing}
+                        stepUp={stepUp}
+                        setMessage={setMessage}
+                    />
+                    <button
+                        ref={leaveButton}
+                        type="button"
+                        disabled={phase.status === "leaving"}
+                        onClick={() =>
+                            unsavedWork()
+                                ? setPhase({ status: "asking" })
+                                : void leave()
+                        }
                     >
-                        {entries.map(([label, href, active]) => (
-                            <button
-                                key={href}
-                                type="button"
-                                aria-current={active ? "page" : undefined}
-                                onClick={() => navigate(href)}
-                            >
-                                {label}
-                            </button>
-                        ))}
-                    </nav>
-                </>
+                        {t("leave")}
+                    </button>
+                    {shown && (
+                        <p className="support-strip-message" role="alert">
+                            {shown}
+                        </p>
+                    )}
+                </section>
             )}
-            <main id="main" tabIndex={-1}>
-                {hidden ? null : ended ? (
-                    <>
-                        <Notice>{t("ended")}</Notice>
-                        <a className="text-button" href={consoleUrl}>
-                            {t("console")}
-                        </a>
-                    </>
-                ) : phase.status === "leaveFailed" ? (
+            {!ended && phase.status === "asking" && (
+                <div className="support-confirmation">
+                    <ConfirmAction
+                        label={t("leaveQuestion")}
+                        cancel={t("stay")}
+                        confirm={t("leave")}
+                        confirming={t("leave")}
+                        pending={false}
+                        onCancel={stay}
+                        onConfirm={() => void leave()}
+                    >
+                        <p>{t("leaveQuestion")}</p>
+                    </ConfirmAction>
+                </div>
+            )}
+            {!ended && !hidden && stepUp.pending && (
+                <section className="support-confirmation">
+                    <StepUpPrompt
+                        stepUp={stepUp}
+                        email={session?.user?.email ?? ""}
+                        onError={setMessage}
+                    />
+                </section>
+            )}
+            {hidden ? null : ended ? (
+                <main id="main" tabIndex={-1}>
+                    <Notice>{t("ended")}</Notice>
+                    <a className="text-button" href={consoleUrl}>
+                        {t("console")}
+                    </a>
+                </main>
+            ) : phase.status === "leaveFailed" ? (
+                <main id="main" tabIndex={-1}>
                     <Notice error>{phase.message}</Notice>
-                ) : end === undefined && phase.status === "looking" ? (
-                    children
-                ) : null}
-            </main>
+                </main>
+            ) : end === undefined &&
+              (phase.status === "looking" || phase.status === "asking") ? (
+                children
+            ) : null}
         </div>
     );
 }

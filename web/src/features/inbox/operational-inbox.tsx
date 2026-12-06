@@ -85,9 +85,9 @@ export function OperationalInbox({
     }>({ revision: 0, outcome: null, reuse: false });
     const feedback = useRef<HTMLDivElement>(null);
     const [page, setPage] = useState(1);
-    const { adminView } = useWorkspaceCapabilities();
+    const { manage } = useWorkspaceCapabilities();
     const member = useWorkspaceMembership();
-    const effectiveScope = adminView ? scope : "mine";
+    const effectiveScope = manage ? scope : "mine";
     const changed = (outcome: Decision | null = null) => {
         const reset =
             outcome !== null &&
@@ -168,7 +168,7 @@ export function OperationalInbox({
                     />
                 </section>
             )}
-            {adminView && (
+            {manage && (
                 <div
                     className="button-group inbox-filters"
                     role="group"
@@ -549,6 +549,15 @@ function RequestDetail({
                             })}
                         </p>
                     )}
+                    {(item.status === "approved" ||
+                        item.status === "rejected") &&
+                        item.reviewed_by && (
+                            <p>
+                                {t("decidedBy", {
+                                    name: item.reviewed_by.name,
+                                })}
+                            </p>
+                        )}
                     {rejectable && (
                         <div className="inbox-decisions">
                             <button

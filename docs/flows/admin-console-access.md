@@ -2,9 +2,10 @@
 
 The [support visit](support-visit.md) entry checks the same recent proof on the workspace page.
 A passkey prompt confirms the operator's submission. During the code bridge the form submits the
-reason and code together.
-A visit's console record lists "Data viewed" ("Görüntülenen veriler"): each recorded resource, the
-site's plant name and the time.
+reason and code together. A visit's console record lists "Data viewed" ("Görüntülenen veriler"):
+each recorded resource, the site's plant name and the time; and "Changes" ("Değişiklikler"):
+"Editing on", "Editing off" and each change as method, resource, plant name and time, oldest
+first, and "No changes" while nothing was changed.
 
 A platform administrator reaches `/admin/` through the SPA hand-off (`can_admin` in the session
 projection) or a console URL. Django admits active staff superusers whose sessions have evidence

@@ -385,7 +385,6 @@ class ProductionPreviewOutput(serializers.Serializer[dict[str, Any]]):
 
 class ObservationOutput(serializers.ModelSerializer[ProductionObservation]):
     configuration_id = serializers.IntegerField()
-    recorded_by_id = serializers.IntegerField()
     supersedes_id = serializers.IntegerField(allow_null=True)
 
     class Meta:
@@ -398,7 +397,6 @@ class ObservationOutput(serializers.ModelSerializer[ProductionObservation]):
             "energy_mwh",
             "quality",
             "source",
-            "recorded_by_id",
             "created_at",
             "supersedes_id",
             "is_reverted",

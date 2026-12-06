@@ -53,6 +53,8 @@ from tests.support.api import verified_admin
 from tests.support.domain import make_system, plant_today
 from tests.support.step_up import with_proof
 from tests.support.support_visits import (
+    changes,
+    editing_on,
     open_path,
     operator_in_visit,
     operator_session,
@@ -105,7 +107,8 @@ def test_the_session_read_carries_only_its_own_current_visit() -> None:
     answer = session_support(client)
     assert answer["tenant_id"] == tenant.pk
     assert answer["workspace"] == tenant.name
-    assert set(answer) == {"visit_id", "tenant_id", "workspace", "ends_at"}
+    assert set(answer) == {"visit_id", "tenant_id", "workspace", "ends_at", "editing"}
+    assert answer["editing"] is False
     assert session_support(operator_session(operator)) is None
     User.objects.filter(pk=operator.pk).update(is_superuser=False)
     assert session_support(client) is None
@@ -512,7 +515,15 @@ FOREIGN_WRITES: dict[tuple[str, str], tuple[int, str | None]] = {
 }
 
 
-def test_a_visit_reads_another_workspaces_ids_as_the_administrator_and_changes_nothing(
+PERSONAL_WRITES = {
+    (route, method)
+    for route, methods in ROUTE_POLICIES.items()
+    for method, policy in methods.items()
+    if policy.access == "personal"
+}
+
+
+def test_a_visit_editing_with_another_workspaces_ids_gets_the_administrators_answers(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     foreign = workspace_screens(monkeypatch)
@@ -520,6 +531,7 @@ def test_a_visit_reads_another_workspaces_ids_as_the_administrator_and_changes_n
     ids = {"tenant_id": tenant.pk, **foreign_ids(foreign)}
     admin = client_for(administrator)
     client, visit = operator_in_visit(tenant)
+    editing_on(client, visit)
     headers = support_headers(client, visit)
     before = customer_state()
     for route, method in tenant_methods():
@@ -532,7 +544,12 @@ def test_a_visit_reads_another_workspaces_ids_as_the_administrator_and_changes_n
         response = client.generic(
             method, url, b"{}", content_type="application/json", headers=headers
         )
-        assert outcome(response) == (403, "permission_denied"), (route, method)
+        answer: tuple[int, str | None] = (
+            (403, "permission_denied")
+            if (route, method) in PERSONAL_WRITES
+            else FOREIGN_WRITES[(route, method)]
+        )
+        assert outcome(response) == answer, (route, method)
     assert customer_state() == before
     reads_before = reads().objects.count()
     answers = {
@@ -545,6 +562,33 @@ def test_a_visit_reads_another_workspaces_ids_as_the_administrator_and_changes_n
     assert answers == FOREIGN_WRITES
     assert customer_state() == before
     assert reads().objects.count() == reads_before
+
+
+@pytest.mark.parametrize("ending", ["leave", "expiry", "replacement"])
+def test_a_write_with_the_headers_of_an_ended_visit_changes_and_records_nothing(
+    ending: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tenant, _administrator = visited_workspace()
+    client, visit = operator_in_visit(tenant)
+    editing_on(client, visit)
+    headers = support_headers(client, visit)
+    if ending == "leave":
+        assert end(client, headers).status_code == 204
+    if ending == "expiry":
+        monkeypatch.setattr(timezone, "now", lambda: visit.ends_at)
+    if ending == "replacement":
+        other = Tenant.objects.create(name="Another workspace")
+        assert client.post(open_path(other), {"reason": "Ticket 13"}).status_code == 303
+    before = customer_state()
+    response = client.post(
+        f"/api/tenants/{tenant.pk}/invitations/",
+        {"email": "late-invitee@example.test"},
+        content_type="application/json",
+        headers=headers,
+    )
+    assert outcome(response) == (403, "support_ended")
+    assert customer_state() == before
+    assert not changes().objects.exists()
 
 
 def test_removing_an_account_of_another_workspace_does_not_wait_for_its_lock(

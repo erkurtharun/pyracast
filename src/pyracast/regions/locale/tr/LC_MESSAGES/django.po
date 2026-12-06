@@ -3928,6 +3928,27 @@ msgstr "Görüntülenen veriler"
 msgid "Support visit ended."
 msgstr "Destek ziyareti sona erdi."
 
+msgid "Editing is off. Turn it on, then try again."
+msgstr "Düzenleme kapalı. Açıp yeniden deneyin."
+
+msgid "Add a passkey in the console to make changes."
+msgstr "Değişiklik yapmak için konsolda bir geçiş anahtarı ekleyin."
+
+msgid "Pyracast support"
+msgstr "Pyracast destek ekibi"
+
+msgid "Changes"
+msgstr "Değişiklikler"
+
+msgid "Editing on"
+msgstr "Düzenleme açıldı"
+
+msgid "Editing off"
+msgstr "Düzenleme kapandı"
+
+msgid "No changes"
+msgstr "Değişiklik yok"
+
 msgctxt "support entry"
 msgid "Reason"
 msgstr "Neden"

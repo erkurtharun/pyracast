@@ -33,6 +33,7 @@ def test_tenant_list_includes_only_authenticated_users_memberships() -> None:
                 "role": "admin",
                 "pending_review_count": 0,
                 "unread_outcome_count": 0,
+                "support_changed_at": None,
             },
             {
                 "id": second.pk,
@@ -40,6 +41,7 @@ def test_tenant_list_includes_only_authenticated_users_memberships() -> None:
                 "role": "viewer",
                 "pending_review_count": None,
                 "unread_outcome_count": 0,
+                "support_changed_at": None,
             },
         ],
     }

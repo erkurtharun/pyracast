@@ -56,7 +56,7 @@ sequenceDiagram
 
 ## Authorization
 
-A [support visit](support-visit.md) reads actual production and its source details. Changes, proposals and downloads require membership.
+A [support visit](support-visit.md) sees production as the administrator does, downloads it and changes it while its editing is on; proposals belong to members. Production rows carry no recorder id.
 
 - Authentication: `SessionAuthentication` with CSRF; the route policy (`pyracast.api.permissions.ROUTE_POLICIES`) makes the read a member route and `production/changes/` an administrator route throttled under `production_import` (120 per hour per user).
 - Read: the policy requires an active membership, then `ScopedView.plant_queryset` loads the active region and plant inside that tenant (404 otherwise).

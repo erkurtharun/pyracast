@@ -21,6 +21,8 @@ class ErrorCode(models.TextChoices):
     INVALID_PROXY_HEADERS = "invalid_proxy_headers"
     MEMBERSHIP_REQUIRED = "membership_required"
     SUPPORT_ENDED = "support_ended"
+    SUPPORT_READ_ONLY = "support_read_only"
+    PASSKEY_REQUIRED = "passkey_required"
     WORKSPACE_ADMIN_REQUIRED = "workspace_admin_required"
     ADMIN_EDITS_DIRECTLY = "admin_edits_directly"
     PLATFORM_ADMIN_REQUIRED = "platform_admin_required"
@@ -131,6 +133,8 @@ MESSAGES: Mapping[ErrorCode, StrPromise] = {
     ErrorCode.INVALID_PROXY_HEADERS: UNEXPECTED,
     ErrorCode.MEMBERSHIP_REQUIRED: _("You are not a member of this workspace."),
     ErrorCode.SUPPORT_ENDED: _("Support visit ended."),
+    ErrorCode.SUPPORT_READ_ONLY: _("Editing is off. Turn it on, then try again."),
+    ErrorCode.PASSKEY_REQUIRED: _("Add a passkey in the console to make changes."),
     ErrorCode.WORKSPACE_ADMIN_REQUIRED: _("Only the workspace administrator can do this."),
     ErrorCode.ADMIN_EDITS_DIRECTLY: _("As the workspace administrator, make this change directly."),
     ErrorCode.PLATFORM_ADMIN_REQUIRED: _("Only Pyracast can do this."),

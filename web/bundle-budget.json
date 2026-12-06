@@ -2,8 +2,8 @@
     "tolerancePercent": 1,
     "firstLoad": {
         "/app": 665846,
-        "/app/w/[tenantId]": 698380,
-        "/app/w/[tenantId]/plants/[siteId]/[section]": 787907
+        "/app/w/[tenantId]": 706490,
+        "/app/w/[tenantId]/plants/[siteId]/[section]": 796579
     },
     "onDemand": {
         "Outages": 17233,

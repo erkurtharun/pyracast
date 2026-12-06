@@ -7,6 +7,7 @@ from allauth.headless.internal.restkit.response import APIResponse
 from django.contrib.auth.models import User
 from django.http import HttpRequest, HttpResponseBase
 from django.utils.translation import gettext_lazy
+from rest_framework.response import Response
 
 from pyracast.accounts.security import CONFIRMATION, Factor, has_mfa_evidence, strongest_factor
 
@@ -31,7 +32,8 @@ REFUSALS = {
 }
 
 
-def step_up_required(request: HttpRequest, factor: Factor | None = None) -> APIResponse:
+def step_up_refusal(request: HttpRequest, factor: Factor | None = None) -> dict[str, Any]:
+    """allauth's answer asking a signed-in account to confirm with `factor` or its strongest."""
     # The account is read again: a credential change during the request may have changed which
     # factor a new proof needs.
     signed_in = cast(User, request.user)
@@ -39,13 +41,28 @@ def step_up_required(request: HttpRequest, factor: Factor | None = None) -> APIR
     factor = factor or strongest_factor(user)
     code, message = REFUSALS[factor]
     flows = [flow for flow in get_reauthentication_flows(user) if flow["id"] == FLOWS[factor]]
+    return {
+        "status": 401,
+        "data": {"flows": flows},
+        "meta": {"is_authenticated": True},
+        "errors": [{"code": code, "message": str(message)}],
+    }
+
+
+def step_up_required(request: HttpRequest, factor: Factor | None = None) -> APIResponse:
+    refusal = step_up_refusal(request, factor)
     return APIResponse(
         request,
         status=401,
-        data={"flows": flows},
-        meta={"is_authenticated": True},
-        errors=[{"code": code, "message": str(message)}],
+        data=refusal["data"],
+        meta=refusal["meta"],
+        errors=refusal["errors"],
     )
+
+
+def step_up_answer(request: HttpRequest, factor: Factor | None = None) -> Response:
+    # For views outside allauth's flows, which lack the context allauth's own response needs.
+    return Response(step_up_refusal(request, factor), status=401)
 
 
 def require_recent_mfa(request: HttpRequest) -> APIResponse | None:

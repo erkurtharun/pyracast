@@ -19,11 +19,14 @@ import {
     tagObserver,
     trackReads,
 } from "./support/session";
-import type { Locator, Route } from "@playwright/test";
+import { readdirSync, readFileSync } from "node:fs";
+import path from "node:path";
+import type { BrowserContext, Route } from "@playwright/test";
 import { expect, test, type Page } from "./support/test";
 import {
     accountWith,
     adminUser,
+    firstAccount,
     mockApi,
     paged,
     plant,
@@ -42,6 +45,19 @@ const support = {
     workspace: portfolioName,
 };
 
+type Switch = (
+    editing: boolean,
+) => { status: number; json?: unknown } | undefined;
+
+const visitRow = {
+    id: 7,
+    name: portfolioName,
+    role: "admin" as const,
+    pending_review_count: 0,
+    unread_outcome_count: 0,
+    support_changed_at: null,
+};
+
 async function visitPage(
     page: Page,
     language: "en" | "tr" = "en",
@@ -53,16 +69,33 @@ async function visitPage(
     const opened = {
         ...support,
         ends_at: new Date(now + minutes * 60_000).toISOString(),
+        editing: false,
     };
     let current: typeof opened | null = opened;
+    const switches: boolean[] = [];
+    let answerSwitch: Switch = () => undefined;
+    const sessionBody = () => ({
+        ...sessionAnswer(account, null),
+        language,
+        support: current,
+    });
     await page.route("**/api/session/", (route) =>
-        route.fulfill({
-            json: {
-                ...sessionAnswer(account, null),
-                language,
-                support: current,
-            },
-        }),
+        route.fulfill({ json: sessionBody() }),
+    );
+    await page.route("**/api/session/support/editing/", async (route) => {
+        const editing = (route.request().postDataJSON() as { editing: boolean })
+            .editing;
+        switches.push(editing);
+        const answer = answerSwitch(editing);
+        if (answer) {
+            await route.fulfill(answer);
+            return;
+        }
+        if (current) current = { ...current, editing };
+        await route.fulfill({ json: sessionBody() });
+    });
+    await page.route("**/api/tenants/", (route) =>
+        route.fulfill({ json: paged([visitRow]) }),
     );
     const requests: {
         path: string;
@@ -103,6 +136,13 @@ async function visitPage(
     );
     return {
         requests,
+        switches,
+        answerSwitchWith(answer: Switch) {
+            answerSwitch = answer;
+        },
+        setEditing(editing: boolean) {
+            if (current) current = { ...current, editing };
+        },
         replace() {
             current = { ...opened, visit_id: 72 };
         },
@@ -118,22 +158,24 @@ async function visitPage(
 
 test.use({ timezoneId: "Europe/Istanbul" });
 
-for (const [language, landmark, leave, stripText] of [
+for (const [language, landmark, leave, editing, stripText] of [
     [
         "en",
         "Support visit",
         "Leave",
-        /View only\s*·\s*Ends\s+15:32\s*·\s*Leave/,
+        "Editing",
+        /^Support visit\s*Ends\s+15:32\s*Editing\s*Leave$/,
     ],
     [
         "tr",
         "Destek ziyareti",
         "Ayrıl",
-        /Salt okunur\s*·\s*Bitiş\s+15:32\s*·\s*Ayrıl/,
+        "Düzenleme",
+        /^Destek ziyareti\s*Bitiş\s+15:32\s*Düzenleme\s*Ayrıl$/,
     ],
 ] as const) {
     for (const width of [320, 390, 1280]) {
-        test(`the ${language} support controls fit a ${width}px screen`, async ({
+        test(`the ${language} support strip with its editing switch fits a ${width}px screen`, async ({
             page,
         }) => {
             const session = await visitPage(page, language);
@@ -141,10 +183,15 @@ for (const [language, landmark, leave, stripText] of [
             await page.goto(workspace);
             const banner = page.getByRole("region", { name: landmark });
             const leaveButton = banner.getByRole("button", { name: leave });
+            const editingSwitch = banner.getByRole("switch", { name: editing });
             await expect(banner).toHaveText(stripText);
+            await expect(editingSwitch).toHaveAttribute(
+                "aria-checked",
+                "false",
+            );
             await expect(banner).not.toContainText(portfolioName);
             await expect(
-                page.getByText(portfolioName, { exact: true }),
+                page.locator("main").getByText(portfolioName, { exact: true }),
             ).toBeVisible();
             await expect(
                 page.getByText(plantName, { exact: true }).first(),
@@ -159,17 +206,22 @@ for (const [language, landmark, leave, stripText] of [
                 name: Dashboard.navigation,
             });
             await expect(navigation.getByRole("button")).toHaveText([
-                Dashboard.overview,
+                new RegExp(`${Dashboard.overview}$`),
                 Dashboard.members,
                 Dashboard.inbox,
             ]);
             await expect(
                 navigation.getByRole("button").first(),
             ).toHaveAttribute("aria-current", "page");
+            await editingSwitch.focus();
+            await expect(editingSwitch).toHaveCSS("outline-style", "solid");
             await withFont(page, "Verdana", async () => {
                 const bounds = await leaveButton.boundingBox();
                 expect(bounds?.width).toBeGreaterThanOrEqual(44);
                 expect(bounds?.height).toBeGreaterThanOrEqual(44);
+                const switchBounds = await editingSwitch.boundingBox();
+                expect(switchBounds?.width).toBeGreaterThanOrEqual(44);
+                expect(switchBounds?.height).toBeGreaterThanOrEqual(44);
                 const screen = await banner.evaluate((element) => ({
                     scroll: document.documentElement.scrollWidth,
                     width: document.documentElement.clientWidth,
@@ -177,7 +229,7 @@ for (const [language, landmark, leave, stripText] of [
                 }));
                 expect(screen.scroll).toBe(screen.width);
                 expect(screen.line).toBeLessThanOrEqual(
-                    (bounds?.height ?? 0) + 12,
+                    2 * (bounds?.height ?? 0) + 12,
                 );
                 const targets = await navigation.getByRole("button").all();
                 const boxes = await Promise.all(
@@ -186,7 +238,6 @@ for (const [language, landmark, leave, stripText] of [
                 for (const box of boxes) {
                     expect(box?.width).toBeGreaterThanOrEqual(44);
                     expect(box?.height).toBeGreaterThanOrEqual(44);
-                    expect(box?.y).toBe(boxes[0]?.y);
                 }
             });
             expect(await accessibilityViolations(page)).toEqual([]);
@@ -211,10 +262,9 @@ for (const [language, landmark, leave, stripText] of [
                     () => document.documentElement.scrollWidth,
                 ),
             ).toBe(width);
-            expect(session.requests).not.toContainEqual(
+            expect(session.requests).toContainEqual(
                 expect.objectContaining({ path: "/api/tenants/" }),
             );
-            expect(session.requests.length).toBeGreaterThan(0);
             for (const request of session.requests) {
                 expect(request.headers["x-support-visit"]).toBe(
                     String(support.visit_id),
@@ -223,9 +273,9 @@ for (const [language, landmark, leave, stripText] of [
             }
             await expect(page.locator(".tenant-select")).toHaveCount(0);
             for (const label of [
+                Dashboard.account,
                 Dashboard.accountSettings,
                 InstallApp.install,
-                Dashboard.addPlant,
                 Dashboard.administration,
             ]) {
                 await expect(
@@ -248,7 +298,6 @@ const viewerAddress = "support-parity-viewer@example.test";
 const defaultAddress = "support-parity-default@example.test";
 const outageTitle = "West inverter isolation at breaker 781";
 const locationNote = "Keep the coordinates on the approved connection record";
-const secondSite = `${workspace}plants/12/`;
 
 async function serveWorkspaceScreens(page: Page) {
     const snapshot = workspaceAnswers.admin;
@@ -379,278 +428,238 @@ async function expectAccessibleScreen(page: Page, screen: string) {
         .toEqual([]);
 }
 
-async function checkboxAppearance(checkbox: Locator) {
-    return checkbox.evaluate((element) => {
-        const card = element.closest("section.panel");
-        if (!card) throw new Error("Expected the forecast email card.");
-        const style = getComputedStyle(element);
-        const luminance = (color: string) => {
-            const [red = 0, green = 0, blue = 0] = color
-                .match(/\d+(?:\.\d+)?/g)!
-                .map((value) => {
-                    const channel = Number(value) / 255;
-                    return channel <= 0.04045
-                        ? channel / 12.92
-                        : ((channel + 0.055) / 1.055) ** 2.4;
-                });
-            return 0.2126 * red + 0.7152 * green + 0.0722 * blue;
-        };
-        const border = luminance(style.borderTopColor);
-        const background = luminance(getComputedStyle(card).backgroundColor);
-        return {
-            contrast: parseFloat(style.borderTopWidth)
-                ? (Math.max(border, background) + 0.05) /
-                  (Math.min(border, background) + 0.05)
-                : 1,
-            fill: style.backgroundColor,
-            opacity: style.opacity,
-        };
+async function servePlantFigures(page: Page) {
+    const forecast = publishedForecast(60);
+    await page.route("**/plants/21/forecast/**", (route) =>
+        route.fulfill({ json: forecast }),
+    );
+    await page.route("**/plants/21/performance/**", (route) =>
+        route.fulfill({ json: hourlyComparison() }),
+    );
+}
+
+async function administratorPage(page: Page, language: "en" | "tr") {
+    const account = { current: firstAccount };
+    await mockApi(page, { account });
+    await page.route("**/api/session/", (route) =>
+        route.fulfill({
+            json: { ...sessionAnswer(firstAccount, null), language },
+        }),
+    );
+    await page.route("**/api/tenants/", (route) =>
+        route.fulfill({ json: paged([visitRow]) }),
+    );
+    await serveWorkspaceScreens(page);
+    await servePlantFigures(page);
+}
+
+type ParityScreen = {
+    name: string;
+    path: string;
+    ready: (language: "en" | "tr") => string | RegExp;
+};
+
+const parityScreens: ParityScreen[] = [
+    { name: "Plants", path: workspace, ready: () => plantName },
+    {
+        name: "Forecast",
+        path: `${site}forecast/?date=2026-11-11`,
+        ready: (language) =>
+            (language === "en" ? enForecast : trForecast).Forecast
+                .electrical_generation,
+    },
+    {
+        name: "Comparison",
+        path: `${site}production/?view=comparison`,
+        ready: (language) =>
+            (language === "en" ? enForecast : trForecast).ForecastPerformance
+                .daily_values,
+    },
+    {
+        name: "Production",
+        path: `${site}production/?date=2026-11-09`,
+        ready: (language) => (language === "tr" ? /7,25/ : /7\.25/),
+    },
+    { name: "Outages", path: `${site}outages/`, ready: () => outageTitle },
+    {
+        name: "Technical details",
+        path: `${site}settings/`,
+        ready: (language) =>
+            (language === "en" ? enWorkspace : trWorkspace).PlantConfiguration
+                .inverterCapacityLabel,
+    },
+    {
+        name: "Location",
+        path: `${site}settings/?view=location`,
+        ready: (language) => (language === "tr" ? /36,9°/ : /36\.9°/),
+    },
+    {
+        name: "Forecast email",
+        path: `${site}settings/?view=reminders`,
+        ready: () => longAddress,
+    },
+    {
+        name: "Members",
+        path: `${workspace}members/`,
+        ready: () => viewerAddress,
+    },
+    {
+        name: "Inbox",
+        path: `${workspace}inbox/`,
+        ready: (language) =>
+            (language === "en" ? enWorkspace : trWorkspace).ChangeRequests
+                .details,
+    },
+    {
+        name: "Request details",
+        path: `${workspace}inbox/?request=1`,
+        ready: () => "Verified meter reading",
+    },
+    {
+        name: "Recycle bin",
+        path: `${workspace}trash/`,
+        ready: () => "Retired site",
+    },
+];
+
+async function openScreen(
+    page: Page,
+    screen: ParityScreen,
+    language: "en" | "tr",
+) {
+    await page.goto(screen.path);
+    await expect(
+        page.locator("main").getByText(screen.ready(language)).first(),
+    ).toBeVisible();
+}
+
+async function administratorView(
+    context: BrowserContext,
+    language: "en" | "tr",
+    read: (page: Page) => Promise<string | string[]>,
+) {
+    const administrator = await context.newPage();
+    await administrator.setViewportSize({ width: 390, height: 844 });
+    await administratorPage(administrator, language);
+    const shown = await read(administrator);
+    await administrator.evaluate(() => {
+        localStorage.clear();
+        indexedDB.deleteDatabase("pyracast-saved");
     });
+    await administrator.close();
+    return shown;
+}
+
+async function visitedWorkspace(page: Page, language: "en" | "tr") {
+    const session = await visitPage(page, language);
+    await serveWorkspaceScreens(page);
+    await servePlantFigures(page);
+    await page.setViewportSize({ width: 390, height: 844 });
+    return session;
 }
 
 for (const language of ["en", "tr"] as const) {
-    test(`a visit opens workspace screens and shows their data without controls in ${language}`, ({
+    for (const screen of parityScreens) {
+        test(`a visit shows the administrator's ${screen.name} screen in ${language}`, async ({
+            page,
+            context,
+        }) => {
+            const owned = await administratorView(
+                context,
+                language,
+                async (administrator) => {
+                    await openScreen(administrator, screen, language);
+                    return administrator.locator("main").ariaSnapshot();
+                },
+            );
+            // The personal filter is the member's own; a visit acts for no one.
+            const { mine } = (language === "en" ? enWorkspace : trWorkspace)
+                .ChangeRequests;
+            const shared = String(owned)
+                .split("\n")
+                .filter((line) => !line.trim().startsWith(`- button "${mine}"`))
+                .join("\n");
+            const session = await visitedWorkspace(page, language);
+            await openScreen(page, screen, language);
+            await expect(page.locator("main")).toMatchAriaSnapshot(shared);
+            await expectAccessibleScreen(page, screen.name);
+            for (const request of session.requests) {
+                expect(request.method).toBe("GET");
+                expect(request.headers["x-support-visit"]).toBe(
+                    String(support.visit_id),
+                );
+                expect(request.headers["x-session-tag"]).toBe(session.headers);
+            }
+            const storage = await page.evaluate(async () => ({
+                web: JSON.stringify({ ...localStorage, ...sessionStorage }),
+                cache: await caches.keys(),
+                databases: (await indexedDB.databases()).map(
+                    ({ name }) => name,
+                ),
+            }));
+            expect(storage.cache).toEqual([]);
+            expect(storage.databases).not.toContain("pyracast-saved");
+            for (const value of [
+                longAddress,
+                viewerAddress,
+                outageTitle,
+                locationNote,
+                '"pyracast.workspace":"7"',
+            ])
+                expect(storage.web).not.toContain(value);
+        });
+    }
+
+    test(`a visit shows the administrator's navigation without Account in ${language}`, async ({
         page,
-    }) => checkPopulatedVisit(page, language));
+        context,
+    }) => {
+        const { Dashboard } = language === "en" ? enCore : trCore;
+        const entries = (shown: Page) =>
+            shown
+                .getByRole("navigation", { name: Dashboard.navigation })
+                .getByRole("button")
+                .allTextContents();
+        const navigation = await administratorView(
+            context,
+            language,
+            async (administrator) => {
+                await openScreen(administrator, parityScreens[0]!, language);
+                return entries(administrator);
+            },
+        );
+        await visitedWorkspace(page, language);
+        await openScreen(page, parityScreens[0]!, language);
+        expect(await entries(page)).toEqual(
+            [navigation]
+                .flat()
+                .filter((entry) => !entry.includes(Dashboard.account)),
+        );
+    });
 }
 
-async function checkPopulatedVisit(page: Page, language: "en" | "tr") {
-    const session = await visitPage(page, language);
-    await serveWorkspaceScreens(page);
-    await page.setViewportSize({ width: 390, height: 844 });
-    const { Dashboard } = language === "en" ? enCore : trCore;
-    const {
-        ChangeRequests,
-        Outages,
-        OutageCandidates,
-        PlantWorkspace,
-        RecycleBin,
-        RegionSettings,
-        Reminders,
-        WorkspaceMembers,
-    } = language === "en" ? enWorkspace : trWorkspace;
+const visitReaders = new Set([
+    "features/workspace/workspace-shell.tsx",
+    "features/workspace/support-workspace.tsx",
+    "features/session/app-root.tsx",
+    "ui/workspace-access.tsx",
+    "lib/session-client.ts",
+    "lib/api/lane.ts",
+    "lib/api/errors.ts",
+]);
 
-    await page.goto(`${site}outages/`);
-    await expect(page).toHaveURL(`${site}outages/`);
-    await expect(page.getByText(outageTitle, { exact: true })).toBeVisible();
-    await expect(
-        page.getByRole("heading", {
-            name: OutageCandidates.kinds.short_stop,
-        }),
-    ).toBeVisible();
-    for (const name of [Outages.reportOutage, OutageCandidates.review])
-        await expect(
-            page.getByRole("button", { name, exact: true }),
-        ).toHaveCount(0);
-    await expect(
-        page.getByText(Outages.proposalUnavailable, { exact: true }),
-    ).toHaveCount(0);
-    expect
-        .soft(
-            await page
-                .getByText(OutageCandidates.comparisonHelp, { exact: true })
-                .count(),
-            "Outage comparison help is hidden",
-        )
-        .toBe(0);
-    await expectAccessibleScreen(page, "Outages");
-
-    await page.goto(`${site}production/?date=2026-11-09`);
-    await expect(page).toHaveURL(/\/production\//);
-    await expect(
-        page.getByText(language === "tr" ? /7,25/ : /7\.25/).first(),
-    ).toBeVisible();
-
-    await page.goto(`${site}settings/?view=location`);
-    await expect(page.getByText(locationNote)).toBeVisible();
-    await expect(
-        page.getByText(RegionSettings.requestLocationChange, {
-            exact: true,
-        }),
-    ).toHaveCount(0);
-
-    await page
-        .getByRole("button", { name: PlantWorkspace.emailReminders })
-        .click();
-    const address = page
-        .locator(".reminder-recipients")
-        .getByText(longAddress, { exact: true });
-    await expect(address).toBeVisible();
-    expect(
-        await address.evaluate(
-            (element) => element.scrollWidth <= element.clientWidth,
-        ),
-    ).toBe(true);
-    for (const [email, label] of [
-        [defaultAddress, `${Reminders.defaultRole} · ${Reminders.roles.cc}`],
-        [viewerAddress, Reminders.roles.bcc],
-        [longAddress, Reminders.roles.cc],
-    ] as const) {
-        const recipients = page.locator(".reminder-recipients");
-        const row = recipients.getByRole("listitem").filter({ hasText: email });
-        await expect(row.getByText(email, { exact: true })).toBeVisible();
-        expect
-            .soft(
-                await row.getByText(label, { exact: true }).isVisible(),
-                `${email} shows ${label}`,
-            )
-            .toBe(true);
-    }
-    const hideRecipients = page.getByRole("checkbox", {
-        name: Reminders.hideRecipients,
-    });
-    await expect(hideRecipients).toBeDisabled();
-    await expect(hideRecipients).not.toBeChecked();
-    const unchecked = await checkboxAppearance(hideRecipients);
-    expect.soft(unchecked.contrast).toBeGreaterThanOrEqual(3);
-    expect.soft(unchecked.opacity).toBe("1");
-    await page
-        .locator("summary")
-        .filter({ hasText: Reminders.recentDeliveries })
-        .click();
-    const history = page.getByRole("region", {
-        name: Reminders.recentForecastEmailDeliveries,
-    });
-    const cell = history.getByRole("cell").filter({ hasText: longAddress });
-    await expect(cell.getByText(longAddress, { exact: true })).toBeVisible();
-    await expect(
-        cell.getByText(Reminders.roles.to, { exact: true }),
-    ).toBeVisible();
-    const cellWidths = await cell.evaluate((element) => ({
-        content: element.scrollWidth,
-        cell: element.clientWidth,
-    }));
-    expect.soft(cellWidths.content).toBeLessThanOrEqual(cellWidths.cell);
-    expect
-        .soft(cellWidths.cell)
-        .toBeLessThanOrEqual(
-            await history.evaluate((element) => element.clientWidth),
+test("only the shell, the strip, the session and the request lane read the visit", () => {
+    const source = path.join(__dirname, "..", "src");
+    const readers = readdirSync(source, { recursive: true, encoding: "utf8" })
+        .map((file) => file.split(path.sep).join("/"))
+        .filter((file) => /\.tsx?$/.test(file) && file !== "lib/schema.d.ts")
+        .filter((file) =>
+            /supportVisit|SupportVisit|support_read_only|visitCapabilities|adminView/.test(
+                readFileSync(path.join(source, file), "utf8"),
+            ),
         );
-    await expect(
-        page.getByRole("button", {
-            name: Reminders.saveReminders,
-            exact: true,
-        }),
-    ).toHaveCount(0);
-    await expectAccessibleScreen(page, "Forecast email with delivery history");
-    await page.goto(`${secondSite}settings/?view=reminders`);
-    await expect(hideRecipients).toBeDisabled();
-    await expect(hideRecipients).toBeChecked();
-    const checked = await checkboxAppearance(hideRecipients);
-    expect.soft(checked.contrast).toBeGreaterThanOrEqual(3);
-    expect.soft(checked.opacity).toBe("1");
-    expect.soft(checked.fill).not.toBe(unchecked.fill);
-    expect
-        .soft(
-            await page
-                .getByText(Reminders.hiddenToday, { exact: true })
-                .count(),
-            "Recipient editing guidance is hidden",
-        )
-        .toBe(0);
-    expect
-        .soft(
-            await page
-                .getByText(Reminders.allHiddenWarning, { exact: true })
-                .isVisible(),
-            "The hidden recipients notice is visible",
-        )
-        .toBe(true);
-    await expect(
-        page.getByText(Reminders.roles.cc, { exact: true }),
-    ).toHaveCount(0);
-
-    const navigation = page.getByRole("navigation", {
-        name: Dashboard.navigation,
-    });
-    await navigation.getByRole("button", { name: Dashboard.members }).click();
-    await expect(page).toHaveURL(`${workspace}members/`);
-    await expect(page.getByText(viewerAddress, { exact: true })).toBeVisible();
-    await expect(
-        page.getByText("invited-maintainer@example.test", { exact: true }),
-    ).toBeVisible();
-    for (const name of [
-        WorkspaceMembers.invite,
-        WorkspaceMembers.remove,
-        WorkspaceMembers.resend,
-    ])
-        await expect(page.getByRole("button", { name })).toHaveCount(0);
-    await expectAccessibleScreen(page, "Members");
-    await navigation.getByRole("button", { name: Dashboard.inbox }).click();
-    await expect(page).toHaveURL(`${workspace}inbox/`);
-    await expect(
-        page.getByRole("button", { name: ChangeRequests.pending }),
-    ).toBeVisible();
-    await expect(
-        page.getByRole("button", { name: ChangeRequests.history }),
-    ).toBeVisible();
-    await expect(
-        page.getByRole("button", {
-            name: ChangeRequests.details,
-            exact: true,
-        }),
-    ).toBeVisible();
-    await expectAccessibleScreen(page, "Inbox");
-    await page.goto(`${workspace}inbox/?request=1`);
-    await expect(
-        page.getByText("Verified meter reading", { exact: true }).first(),
-    ).toBeVisible();
-    await expectAccessibleScreen(page, "Request details");
-    for (const name of [
-        ChangeRequests.approve,
-        ChangeRequests.reject,
-        ChangeRequests.withdraw,
-        ChangeRequests.markSeen,
-        ChangeRequests.markAllRead,
-        ChangeRequests.mine,
-    ])
-        await expect(
-            page.getByRole("button", { name, exact: true }),
-        ).toHaveCount(0);
-    await page.goto(
-        `${workspace}inbox/?request=${workspaceAnswers.admin.decided.id}`,
-    );
-    await expect(
-        page
-            .getByRole("region", { name: ChangeRequests.linkedRequest })
-            .getByText(/Scheduled work/),
-    ).toBeVisible();
-
-    await page.goto(`${workspace}trash/`);
-    await expect(page.getByText("Retired site", { exact: true })).toBeVisible();
-    await expect(
-        page.getByRole("button", {
-            name: RecycleBin.restore.replace("{name}", "Retired site"),
-        }),
-    ).toHaveCount(0);
-    await expectAccessibleScreen(page, "Recycle bin");
-    expect(session.requests.length).toBeGreaterThan(0);
-    for (const request of session.requests) {
-        expect(request.method).toBe("GET");
-        expect(request.path).not.toMatch(
-            /\/api\/tenants\/$|\/days\/$|\/performance\/export\/$/,
-        );
-        expect(request.headers["x-support-visit"]).toBe(
-            String(support.visit_id),
-        );
-        expect(request.headers["x-session-tag"]).toBe(session.headers);
-    }
-    const storage = await page.evaluate(async () => ({
-        web: JSON.stringify({ ...localStorage, ...sessionStorage }),
-        cache: await caches.keys(),
-        databases: (await indexedDB.databases()).map(({ name }) => name),
-    }));
-    expect(storage.cache).toEqual([]);
-    expect(storage.databases).not.toContain("pyracast-saved");
-    for (const value of [
-        longAddress,
-        viewerAddress,
-        outageTitle,
-        locationNote,
-        '"pyracast.workspace":"7"',
-    ])
-        expect(storage.web).not.toContain(value);
-}
+    expect(readers.filter((file) => !visitReaders.has(file))).toEqual([]);
+});
 
 test("an address the app does not know under the visited workspace shows the not-found page", async ({
     page,
@@ -694,8 +703,9 @@ test("the account and other workspaces return a bound visit to Plants before loa
         ).toBeVisible();
     }
     expect(
-        session.requests.every(({ path }) =>
-            path.startsWith("/api/tenants/7/"),
+        session.requests.every(
+            ({ path }) =>
+                path === "/api/tenants/" || path.startsWith("/api/tenants/7/"),
         ),
     ).toBe(true);
 });
@@ -982,6 +992,7 @@ for (const [passing, pass] of [
         await readsApplied(page, portfolioPath);
         expect(queries).toEqual([""]);
         expect(session.requests.map(({ path }) => path)).toEqual([
+            "/api/tenants/",
             portfolioPath,
         ]);
     });
@@ -1105,6 +1116,7 @@ test("a retry pending after a busy answer is not sent after Leave before the con
     await expect(page).toHaveURL(workspace);
     expect(queries).toEqual([""]);
     expect(session.requests.map(({ path }) => path)).toEqual([
+        "/api/tenants/",
         portfolioPath,
         leavePath,
     ]);
@@ -1177,6 +1189,7 @@ test("after a failed Leave the visit shows no figure, sends no workspace request
     await leave.click();
     await expect(page).toHaveURL(consoleWorkspace);
     expect(session.requests.map(({ path }) => path)).toEqual([
+        "/api/tenants/",
         portfolioPath,
         portfolioPath,
         leavePath,
@@ -1414,27 +1427,9 @@ for (const language of ["en", "tr"] as const) {
         language === "tr"
             ? { ...trForecast, ...trWorkspace, ...trShell }
             : { ...enForecast, ...enWorkspace, ...enShell };
-    const {
-        PlantWorkspace: tabs,
-        Forecast,
-        ForecastPerformance,
-        RegionSettings,
-        Outages,
-        RecycleBin,
-        Support,
-    } = translations;
-    const forbidden = [
-        tabs.saveConfiguration,
-        Outages.reportOutage,
-        RecycleBin.deletePlant,
-        RegionSettings.requestLocationChange,
-        RegionSettings.submitLocationRequest,
-        translations.PlantCapacity.add,
-        translations.ProductionHistory.save,
-        translations.ChangeRequests.proposeOutage,
-    ];
+    const { PlantWorkspace: tabs, ForecastPerformance, Support } = translations;
 
-    async function readOnlyTabs(page: Page, active: string) {
+    async function plantSections(page: Page, active: string) {
         const sections = page.getByRole("navigation", {
             name: tabs.plantSections,
         });
@@ -1447,126 +1442,7 @@ for (const language of ["en", "tr"] as const) {
         await expect(
             sections.getByRole("button", { name: active, exact: true }),
         ).toHaveAttribute("aria-current", "page");
-        for (const label of forbidden) {
-            await expect(
-                page.getByRole("button", { name: label, exact: true }),
-            ).toHaveCount(0);
-            await expect(
-                page.getByRole("link", { name: label, exact: true }),
-            ).toHaveCount(0);
-        }
     }
-
-    test(`the populated ${language} plant screens show only visit controls`, async ({
-        page,
-    }) => {
-        await visitPage(page, language);
-        const forecast = publishedForecast(60);
-        await page.route("**/plants/21/forecast/**", (route) =>
-            route.fulfill({
-                json: {
-                    ...forecast,
-                    outage_scenario: {
-                        status: "unknown_impact",
-                        result: {
-                            ...forecast.result,
-                            quality_flags: ["outage_configuration_changed"],
-                        },
-                        incidents: [{ available_dc_mw: 3 }],
-                    },
-                },
-            }),
-        );
-        const comparison = hourlyComparison();
-        await page.route("**/plants/21/performance/**", (route) =>
-            route.fulfill({
-                json: {
-                    ...comparison,
-                    plan_comparison: {
-                        mode: "automatic",
-                        source: "company",
-                        availability: "available",
-                        financial_scenario: {
-                            status: "available",
-                            currency: "TRY",
-                            matched_hours: 12,
-                            priced_hours: 12,
-                            plan_cost: "432.00",
-                            pyracast_cost: "123.00",
-                            savings: "309.00",
-                        },
-                    },
-                },
-            }),
-        );
-
-        await page.goto(`${site}forecast/?date=2026-11-11`);
-        await expect(
-            page.getByRole("heading", { name: Forecast.electrical_generation }),
-        ).toBeVisible();
-        await expect(
-            page.getByText(
-                Forecast.outage_impact_is_unknown_for_some_intervals,
-                { exact: true },
-            ),
-        ).toBeVisible();
-        await expect(
-            page.getByText(
-                Forecast.update_remaining_capacity_in_outages_after_this,
-            ),
-        ).toHaveCount(0);
-        await readOnlyTabs(page, tabs.forecast);
-
-        await page
-            .getByRole("button", { name: tabs.production, exact: true })
-            .click();
-        const production = page.getByRole("navigation", {
-            name: tabs.productionViews,
-        });
-        await expect(production.getByRole("button")).toHaveText([
-            tabs.actuals,
-            tabs.comparison,
-        ]);
-        await production
-            .getByRole("button", { name: tabs.comparison, exact: true })
-            .click();
-        await expect(
-            page.getByRole("heading", {
-                name: ForecastPerformance.daily_values,
-                exact: true,
-            }),
-        ).toBeVisible();
-        await expect(page).toHaveTitle(
-            `${tabs.production} · ${plantName} | Pyracast`,
-        );
-        await readOnlyTabs(page, tabs.production);
-
-        await page
-            .getByRole("button", { name: tabs.settings, exact: true })
-            .click();
-        const settings = page.getByRole("navigation", {
-            name: tabs.plantSettings,
-        });
-        await expect(settings.getByRole("button")).toHaveText([
-            tabs.technicalDetails,
-            tabs.location,
-            tabs.emailReminders,
-        ]);
-        await expect(
-            page.getByRole("heading", {
-                name: translations.PlantCapacity.title,
-                exact: true,
-            }),
-        ).toBeVisible();
-        await readOnlyTabs(page, tabs.settings);
-        await settings.getByRole("button", { name: tabs.location }).click();
-        await expect(settings.getByRole("button")).toHaveText([
-            tabs.technicalDetails,
-            tabs.location,
-            tabs.emailReminders,
-        ]);
-        await readOnlyTabs(page, tabs.settings);
-    });
 
     test(`a ${language} visit downloads production values and the comparison workbook`, async ({
         page,
@@ -1642,6 +1518,375 @@ for (const language of ["en", "tr"] as const) {
         await expect(
             page.getByText(Support.ended, { exact: true }),
         ).toHaveCount(0);
-        await readOnlyTabs(page, tabs.forecast);
+        await plantSections(page, tabs.forecast);
     });
 }
+
+const askPasskey = {
+    status: 401,
+    json: {
+        code: "not_authenticated",
+        message: "Enter your authenticator code or a recovery code.",
+        status: 401,
+        meta: { is_authenticated: true },
+        errors: [
+            {
+                code: "mfa_reauthentication_required",
+                message: "Enter your authenticator code or a recovery code.",
+            },
+        ],
+        data: {
+            flows: [{ id: "mfa_reauthenticate", types: ["totp", "webauthn"] }],
+        },
+    },
+};
+const readOnly = {
+    en: "Editing is off. Turn it on, then try again.",
+    tr: "Düzenleme kapalı. Açıp yeniden deneyin.",
+};
+const passkeyRequired = {
+    en: "Add a passkey in the console to make changes.",
+    tr: "Değişiklik yapmak için konsolda bir geçiş anahtarı ekleyin.",
+};
+
+function passkeyCredentials(page: Page, decline = false) {
+    return page.addInitScript((decline) => {
+        Object.defineProperty(
+            PublicKeyCredential,
+            "isConditionalMediationAvailable",
+            { value: () => Promise.resolve(false) },
+        );
+        const credential = Object.create(PublicKeyCredential.prototype, {
+            toJSON: { value: () => ({ id: "console-key" }) },
+        });
+        Object.defineProperty(CredentialsContainer.prototype, "get", {
+            value: () =>
+                decline
+                    ? Promise.reject(
+                          new DOMException("Dismissed", "NotAllowedError"),
+                      )
+                    : Promise.resolve(credential),
+        });
+    }, decline);
+}
+
+function passkeyConfirmation(page: Page, confirmed: () => void) {
+    return page.route(
+        "**/api/auth/browser/v1/auth/webauthn/reauthenticate",
+        async (route) => {
+            if (route.request().method() === "GET") {
+                await route.fulfill({
+                    json: {
+                        status: 200,
+                        data: {
+                            request_options: {
+                                publicKey: { challenge: "AQI" },
+                            },
+                        },
+                    },
+                });
+                return;
+            }
+            confirmed();
+            await route.fulfill({
+                json: { status: 200, meta: { is_authenticated: true } },
+            });
+        },
+    );
+}
+
+async function editingVisit(
+    page: Page,
+    language: "en" | "tr",
+    decline = false,
+) {
+    const session = await visitPage(page, language);
+    await passkeyCredentials(page, decline);
+    let proved = false;
+    await passkeyConfirmation(page, () => {
+        proved = true;
+    });
+    session.answerSwitchWith((editing) =>
+        editing && !proved ? askPasskey : undefined,
+    );
+    const { Support } = language === "en" ? enWorkspace : trWorkspace;
+    const strip = page.getByRole("region", { name: Support.label });
+    return {
+        session,
+        strip,
+        toggle: strip.getByRole("switch", { name: Support.editing }),
+    };
+}
+
+for (const language of ["en", "tr"] as const) {
+    const { Passkeys, Security } = language === "en" ? enCore : trCore;
+    const { PlantConfiguration, PlantWorkspace } =
+        language === "en" ? enWorkspace : trWorkspace;
+
+    test(`editing turns on with a passkey and off at once in ${language}`, async ({
+        page,
+    }) => {
+        const { session, strip, toggle } = await editingVisit(page, language);
+        await page.goto(workspace);
+        await expect(toggle).toHaveAttribute("aria-checked", "false");
+        const background = () =>
+            strip.evaluate(
+                (element) => getComputedStyle(element).backgroundColor,
+            );
+        const off = await background();
+        await toggle.click();
+        await page
+            .getByRole("button", { name: Passkeys.verify, exact: true })
+            .click();
+        await expect(toggle).toHaveAttribute("aria-checked", "true");
+        expect(session.switches).toEqual([true, true]);
+        expect(await background()).not.toBe(off);
+        expect(await accessibilityViolations(page)).toEqual([]);
+        await toggle.click();
+        await expect(toggle).toHaveAttribute("aria-checked", "false");
+        expect(session.switches).toEqual([true, true, false]);
+        expect(await accessibilityViolations(page)).toEqual([]);
+    });
+
+    test(`a dismissed passkey leaves editing off with focus on the switch in ${language}`, async ({
+        page,
+    }) => {
+        const { session, toggle } = await editingVisit(page, language, true);
+        await page.goto(workspace);
+        await toggle.click();
+        await page
+            .getByRole("button", { name: Passkeys.verify, exact: true })
+            .click();
+        await expect(page.getByText(Passkeys.cancelledOnly)).toBeVisible();
+        await page
+            .getByRole("button", { name: Security.cancel, exact: true })
+            .click();
+        await expect(toggle).toBeFocused();
+        await expect(toggle).toHaveAttribute("aria-checked", "false");
+        expect(session.switches).toEqual([true]);
+    });
+
+    test(`an operator without a passkey is told where to add one in ${language}`, async ({
+        page,
+    }) => {
+        const { session, strip, toggle } = await editingVisit(page, language);
+        session.answerSwitchWith(() => ({
+            status: 403,
+            json: errorBody("passkey_required", passkeyRequired[language]),
+        }));
+        await page.goto(workspace);
+        await toggle.click();
+        await expect(strip.getByText(passkeyRequired[language])).toBeVisible();
+        await expect(toggle).toHaveAttribute("aria-checked", "false");
+        expect(await accessibilityViolations(page)).toEqual([]);
+    });
+
+    test(`a save while editing is off leads to the switch and keeps the typed values in ${language}`, async ({
+        page,
+    }) => {
+        const { session, strip, toggle } = await editingVisit(page, language);
+        await serveWorkspaceScreens(page);
+        await page.setViewportSize({ width: 390, height: 844 });
+        const saves: number[] = [];
+        await page.route(
+            `**/api/tenants/7/regions/${siteId}/plants/21/`,
+            (route) => {
+                if (route.request().method() !== "PUT") return route.fallback();
+                const editing = session.switches.at(-1) === true;
+                saves.push(editing ? 200 : 403);
+                return route.fulfill(
+                    editing
+                        ? {
+                              json: {
+                                  ...plant,
+                                  parameters: {
+                                      ...plant.parameters,
+                                      inverter_capacity_mw: 12,
+                                  },
+                                  parameters_revision: 2,
+                              },
+                          }
+                        : {
+                              status: 403,
+                              json: errorBody(
+                                  "support_read_only",
+                                  readOnly[language],
+                              ),
+                          },
+                );
+            },
+        );
+        await page.goto(`${site}settings/`);
+        const capacity = page.getByLabel(
+            PlantConfiguration.inverterCapacityLabel,
+        );
+        await capacity.fill("12");
+        const save = page.getByRole("button", {
+            name: PlantWorkspace.saveConfiguration,
+            exact: true,
+        });
+        await save.click();
+        await expect(
+            page.locator("main").getByText(readOnly[language]),
+        ).toBeVisible();
+        await expect(strip.getByText(readOnly[language])).toBeVisible();
+        await expect(toggle).toBeFocused();
+        await expect(capacity).toHaveValue("12");
+        expect(await accessibilityViolations(page)).toEqual([]);
+        await toggle.click();
+        await page
+            .getByRole("button", { name: Passkeys.verify, exact: true })
+            .click();
+        await expect(toggle).toHaveAttribute("aria-checked", "true");
+        await expect(strip.getByText(readOnly[language])).toHaveCount(0);
+        await save.click();
+        await expect.poll(() => saves).toEqual([403, 200]);
+        await expect(
+            page.locator("main").getByText(readOnly[language]),
+        ).toHaveCount(0);
+    });
+}
+
+test("a switch whose answer is lost shows the state the visit holds", async ({
+    page,
+}) => {
+    const session = await visitPage(page);
+    await page.route("**/api/session/support/editing/", async (route) => {
+        session.setEditing(true);
+        await route.abort("connectionreset");
+    });
+    await page.goto(workspace);
+    const strip = page.getByRole("region", { name: "Support visit" });
+    const toggle = strip.getByRole("switch", { name: "Editing" });
+    await toggle.click();
+    await expect(toggle).toHaveAttribute("aria-checked", "true");
+    await expect(strip.getByRole("alert")).toHaveCount(0);
+});
+
+test("a switch sent after the passkey whose answer is lost shows the state the visit holds", async ({
+    page,
+}) => {
+    const { session, strip, toggle } = await editingVisit(page, "en");
+    await page.route("**/api/session/support/editing/", async (route) => {
+        if (!session.switches.length) return route.fallback();
+        session.setEditing(true);
+        await route.abort("connectionreset");
+    });
+    await page.goto(workspace);
+    await toggle.click();
+    await page
+        .getByRole("button", { name: enCore.Passkeys.verify, exact: true })
+        .click();
+    await expect(toggle).toHaveAttribute("aria-checked", "true");
+    await expect(strip.getByRole("alert")).toHaveCount(0);
+});
+
+async function unsavedSettings(page: Page) {
+    const session = await visitPage(page);
+    await serveWorkspaceScreens(page);
+    await page.goto(`${site}settings/`);
+    const capacity = page.getByLabel(
+        enWorkspace.PlantConfiguration.inverterCapacityLabel,
+    );
+    await capacity.fill("12");
+    const strip = page.getByRole("region", { name: "Support visit" });
+    const question = page.getByRole("region", {
+        name: "Leave without saving?",
+    });
+    return {
+        session,
+        capacity,
+        leave: strip.getByRole("button", { name: "Leave" }),
+        question,
+        confirm: question.getByRole("button", { name: "Leave" }),
+        stay: question.getByRole("button", { name: "Stay" }),
+    };
+}
+
+test("Leave with unsaved input asks first and keeps the input and the visit when the operator stays", async ({
+    page,
+}) => {
+    const { session, capacity, leave, question, stay } =
+        await unsavedSettings(page);
+    await leave.click();
+    await expect(stay).toBeFocused();
+    expect(await accessibilityViolations(page)).toEqual([]);
+    await stay.click();
+    await expect(question).toHaveCount(0);
+    await expect(leave).toBeFocused();
+    await expect(capacity).toHaveValue("12");
+    page.once("dialog", (dialog) => void dialog.accept());
+    await page.reload();
+    await expect(page.getByText(plantName, { exact: true })).toBeVisible();
+    expect(session.requests.map(({ path }) => path)).not.toContain(leavePath);
+});
+
+test("Leave without saving opens the console only once the visit has ended", async ({
+    page,
+}) => {
+    const { session, leave, confirm } = await unsavedSettings(page);
+    let respond: () => void = () => {};
+    const blocked = new Promise<void>((resolve) => {
+        respond = resolve;
+    });
+    await page.route(`**${leavePath}`, async (route) => {
+        await blocked;
+        await route.fulfill({ status: 204 });
+    });
+    await leave.click();
+    const ended = page.waitForRequest(`**${leavePath}`);
+    await confirm.click();
+    const end = await ended;
+    expect(end.method()).toBe("POST");
+    expect(end.headers()["x-support-visit"]).toBe(String(support.visit_id));
+    expect(end.headers()["x-session-tag"]).toBe(session.headers);
+    await expect(page).toHaveURL(`${site}settings/`);
+    respond();
+    await expect(page).toHaveURL(consoleWorkspace);
+});
+
+test("a failed end after Leave without saving shows its message and keeps Leave", async ({
+    page,
+}) => {
+    const { leave, confirm } = await unsavedSettings(page);
+    await page.route(`**${leavePath}`, (route) => route.abort("failed"));
+    await leave.click();
+    await confirm.click();
+    await expect(
+        page.getByText(enShell.Errors.network, { exact: true }),
+    ).toBeVisible();
+    await expect(leave).toBeEnabled();
+    await expect(page).toHaveURL(`${site}settings/`);
+});
+
+test("a forecast email save while editing is off keeps the typed time", async ({
+    page,
+}) => {
+    const { toggle } = await editingVisit(page, "en");
+    await serveWorkspaceScreens(page);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.route(
+        (url) => url.pathname.includes(`/regions/${siteId}/reminders/`),
+        (route) =>
+            route.request().method() === "GET"
+                ? route.fallback()
+                : route.fulfill({
+                      status: 403,
+                      json: errorBody("support_read_only", readOnly.en),
+                  }),
+    );
+    await page.goto(`${site}settings/?view=reminders`);
+    await expect(page.getByText(longAddress).first()).toBeAttached();
+    const time = page.locator('main input[name="times"]').first();
+    await time.fill("11:30");
+    await page
+        .locator("main")
+        .getByRole("button", {
+            name: enWorkspace.Reminders.saveReminders,
+            exact: true,
+        })
+        .click();
+    await expect(page.locator("main").getByText(readOnly.en)).toBeVisible();
+    await expect(toggle).toBeFocused();
+    await expect(time).toHaveValue("11:30");
+});

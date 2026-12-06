@@ -102,7 +102,6 @@ test("removing an entry names the EPİAŞ value only when that reading covers it
         energy_mwh: 1,
         quality: "valid" as const,
         source: "meter",
-        recorded_by_id: 2,
         created_at: "2026-11-09T12:00:00Z",
         supersedes_id: null,
         is_reverted: false,

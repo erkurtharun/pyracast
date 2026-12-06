@@ -14,7 +14,6 @@ import {
     paged,
     region,
     sessionIdentity,
-    user,
     tenantRow,
 } from "./support/workspace";
 
@@ -177,7 +176,6 @@ async function setup(page: Page) {
                                   energy_mwh: 1.2,
                                   quality: "valid",
                                   source: "meter",
-                                  recorded_by_id: user.id,
                                   created_at: "2026-01-08T05:00:00Z",
                                   supersedes_id: null,
                                   is_reverted: false,

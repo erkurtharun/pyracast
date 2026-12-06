@@ -59,7 +59,7 @@ sequenceDiagram
 
 ## Authorization
 
-A [support visit](support-visit.md) reads workspace members, their roles and pending invitations. Invitation and removal controls require administrator membership.
+A [support visit](support-visit.md) sees members, roles and pending invitations as the administrator does and invites, resends, cancels and removes while its editing is on; the mail is the administrator's, and the invitation preview names the inviter as Pyracast support.
 
 - Authentication and CSRF: `SessionAuthentication` plus `RoutePolicy` (`REST_FRAMEWORK` in `settings.py`); CSRF is enforced on an authenticated `POST` and `DELETE`, and the SPA sends `X-CSRFToken` from the session payload.
 - Route: every invitation route is `ADMIN` in `ROUTE_POLICIES` (`pyracast.api.permissions`): an active administrator membership of `tenant_id`, without a lock.

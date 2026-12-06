@@ -184,7 +184,6 @@ const interval = (
                   energy_mwh,
                   quality: "valid",
                   source,
-                  recorded_by_id: 1,
                   created_at: ends_at,
                   supersedes_id: null,
                   is_reverted: false,

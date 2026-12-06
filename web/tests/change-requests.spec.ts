@@ -35,7 +35,7 @@ function proposal(id = 1) {
         period_end: "2026-11-09T08:30:00+03:00",
         incident_action: null,
         incident_title: null,
-        proposed_by: { id: 2, name: "Member" },
+        proposed_by: { name: "Member" },
         created_at: "2026-11-09T12:00:00Z",
         reason: "Verified meter reading",
         reviewed_by: null,
@@ -205,7 +205,6 @@ test("member submits a native production correction, sent again after a refusal 
                               energy_mwh: 1,
                               quality: "valid",
                               source: "meter",
-                              recorded_by_id: 2,
                               created_at: `${date}T09:00:00Z`,
                               supersedes_id: null,
                               is_reverted: false,
@@ -340,7 +339,6 @@ test("a member's staged revert names the EPİAŞ value only where one covers the
                 energy_mwh: 1,
                 quality: "valid",
                 source: "meter",
-                recorded_by_id: 2,
                 created_at: `${date}T12:00:00Z`,
                 supersedes_id: null,
                 is_reverted: false,
@@ -806,7 +804,7 @@ test("Turkish member can withdraw and an opened outcome is marked read at 320px"
     await page.setViewportSize({ width: 320, height: 844 });
     let item = {
         ...proposal(),
-        proposed_by: { id: 1, name: "solar.user" },
+        proposed_by: { name: "solar.user" },
         can_review: false,
         can_withdraw: true,
         unread: false,
@@ -815,7 +813,7 @@ test("Turkish member can withdraw and an opened outcome is marked read at 320px"
     let unread = 1;
     let outcome = {
         ...proposal(2),
-        proposed_by: { id: 1, name: "solar.user" },
+        proposed_by: { name: "solar.user" },
         status: "approved",
         can_review: false,
         can_withdraw: false,
@@ -919,7 +917,7 @@ test("Turkish member can withdraw and an opened outcome is marked read at 320px"
 function decidedOwnRequest() {
     return {
         ...proposal(2),
-        proposed_by: { id: 1, name: "solar.user" },
+        proposed_by: { name: "solar.user" },
         status: "rejected",
         decision_reason: "Meter reading differs",
         can_review: false,
@@ -1582,7 +1580,6 @@ test("a member stages several intervals of one day and sends them as one request
                         energy_mwh: 1,
                         quality: "valid",
                         source: "meter",
-                        recorded_by_id: 2,
                         created_at: `${date}T10:00:00Z`,
                         supersedes_id: null,
                         is_reverted: false,

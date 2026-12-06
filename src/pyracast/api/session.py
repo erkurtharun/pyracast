@@ -14,16 +14,20 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from pyracast.accounts import support
+from pyracast.accounts.audit import SecurityEvent, record_refusal
 from pyracast.accounts.authorization import has_platform_admin_session, requires_admin_mfa
 from pyracast.accounts.language import (
     save_user_language,
     set_language_cookie,
     user_language,
 )
-from pyracast.accounts.models import Language, SupportClosing
+from pyracast.accounts.models import Language, SupportClosing, SupportVisit
+from pyracast.accounts.security import Factor
 from pyracast.accounts.session_tag import session_tag
 from pyracast.accounts.sessions import absolute_end, idle_seconds
+from pyracast.accounts.step_up import REFUSALS, step_up_answer
 from pyracast.api.serializers import InputSerializer
+from pyracast.errors import ErrorCode, ForbiddenError
 
 
 class SessionUserOutput(serializers.Serializer[Any]):
@@ -57,6 +61,11 @@ class SessionSupportOutput(serializers.Serializer[Any]):
     tenant_id = serializers.IntegerField()
     workspace = serializers.CharField()
     ends_at = serializers.DateTimeField()
+    editing = serializers.SerializerMethodField()
+
+    @staticmethod
+    def get_editing(visit: SupportVisit) -> bool:
+        return support.is_editing(visit)
 
 
 class SessionOutput(serializers.Serializer[Any]):
@@ -124,6 +133,47 @@ class SessionSupportEndView(APIView):
         if visit := support.named_visit(django_request):
             support.close(visit, SupportClosing.LEFT, request=django_request)
         return Response(status=204)
+
+
+class JsonBoolean(serializers.BooleanField):
+    def to_internal_value(self, data: Any) -> bool:
+        if not isinstance(data, bool):
+            self.fail("invalid", input=data)
+        return data
+
+
+class SupportEditingInput(InputSerializer):
+    editing = JsonBoolean()
+
+
+@method_decorator(never_cache, name="dispatch")
+class SessionSupportEditingView(APIView):
+    @extend_schema(request=SupportEditingInput, responses=SessionOutput)
+    def post(self, request: Request) -> Response:
+        payload = SupportEditingInput(data=request.data)
+        payload.is_valid(raise_exception=True)
+        editing = payload.validated_data["editing"]
+        django_request = http_request(request)
+        visit = support.named_visit(django_request)
+        if visit is None:
+            raise ForbiddenError(ErrorCode.SUPPORT_ENDED)
+        match support.switch_editing(django_request, visit, editing):
+            case support.Switch.DONE:
+                return Response(session_output(request))
+            case support.Switch.ENDED:
+                raise ForbiddenError(ErrorCode.SUPPORT_ENDED)
+            case support.Switch.NO_PASSKEY:
+                raise ForbiddenError(ErrorCode.PASSKEY_REQUIRED)
+            case _:
+                record_refusal(
+                    SecurityEvent.AUTHORIZATION_DENIED,
+                    request=django_request,
+                    user_id=visit.user_id,
+                    view=type(self).__name__,
+                    reason=REFUSALS[Factor.MFA][0],
+                    tenant_id=visit.tenant_id,
+                )
+                return step_up_answer(django_request, Factor.MFA)
 
 
 @extend_schema(auth=[])

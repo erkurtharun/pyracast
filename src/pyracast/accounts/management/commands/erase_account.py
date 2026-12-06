@@ -34,11 +34,13 @@ class Command(BaseCommand):
         )
         if erasure.platform_administrator:
             self.stdout.write(
-                f"Account {account_id} is a platform administrator; erasure removes that access."
+                f"Account {account_id} is a platform administrator; erasure ends that access. "
+                "Its past acts stay shown as Pyracast support."
             )
         elif erasure.staff:
             self.stdout.write(
-                f"Account {account_id} has staff or superuser access; erasure removes it."
+                f"Account {account_id} has staff or superuser access; erasure ends that access. "
+                "Its past acts stay shown as Pyracast support."
             )
         for label, count in erasure.changes.items():
             self.stdout.write(f"  {label}: {count}")

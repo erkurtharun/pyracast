@@ -1,4 +1,10 @@
-import { adminUser, paged, plant, region } from "../tests/support/workspace";
+import {
+    adminUser,
+    paged,
+    plant,
+    region,
+    tenantRow,
+} from "../tests/support/workspace";
 import { accessibilityViolations } from "../tests/support/accessibility";
 import { workerClock } from "../tests/support/saved-copy";
 import { sessionAnswer } from "../tests/support/session";
@@ -479,7 +485,17 @@ if (workerState === "figures")
         });
         await page.route("**/api/tenants/", (route) =>
             route.fulfill({
-                json: paged([]),
+                json: paged(
+                    route.request().headers()["x-support-visit"] === "47"
+                        ? [
+                              tenantRow({
+                                  id: 7,
+                                  name: visitedName,
+                                  role: "admin",
+                              }),
+                          ]
+                        : [],
+                ),
             }),
         );
         await page.route("**/api/tenants/7/sites/", (route) =>

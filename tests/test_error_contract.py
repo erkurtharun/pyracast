@@ -328,6 +328,18 @@ CASES: dict[str, Case] = {
         "Destek ziyareti sona erdi.",
         ended_support_visit,
     ),
+    "support_read_only": Case(
+        403,
+        "Editing is off. Turn it on, then try again.",
+        "Düzenleme kapal\u0131. Aç\u0131p yeniden deneyin.",
+        domain("ForbiddenError", "support_read_only"),
+    ),
+    "passkey_required": Case(
+        403,
+        "Add a passkey in the console to make changes.",
+        "Değişiklik yapmak için konsolda bir geçiş anahtar\u0131 ekleyin.",
+        domain("ForbiddenError", "passkey_required"),
+    ),
     "workspace_admin_required": Case(
         403,
         "Only the workspace administrator can do this.",

@@ -295,10 +295,8 @@ def production_history(
     earlier = _earlier_configuration_heads(heads, configuration)
     providers, effective = selected.selection.providers, selected.selection.effective
     current = configuration is not None and configuration_is_current(configuration)
-    may_edit = authority is None or (authority.membership is not None and authority.administrator)
-    may_propose = (
-        authority is not None and authority.membership is not None and not authority.administrator
-    )
+    may_edit = authority is None or authority.administrator
+    may_propose = authority is not None and not authority.administrator
     days, intervals = [], []
     day = start_date
     while day <= end_date:
