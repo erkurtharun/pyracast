@@ -9,7 +9,11 @@ from django.db import IntegrityError, transaction
 from django.urls import reverse
 
 from pyracast.forecasts.faults import DamagedStoredDataError
-from pyracast.incidents.detection_state import OutageDetectionScan, OutageReferenceSource
+from pyracast.incidents.detection_state import (
+    OutageDetectionScan,
+    OutageReferenceDecision,
+    OutageReferenceSource,
+)
 from pyracast.incidents.evidence import select_incidents
 from pyracast.incidents.models import OutageCandidate, OutageCandidateEvidence, PlantIncident
 from pyracast.incidents.operations import save_incident
@@ -247,7 +251,7 @@ def processed_scan(site: CapacitySite, **changes: Any) -> OutageDetectionScan:
     return scan
 
 
-def test_capacity_recheck_rewinds_to_the_start_of_an_active_stop(
+def test_a_capacity_recheck_restarts_the_scan_at_the_history_limit_without_its_derating(
     capacity_site: CapacitySite,
 ) -> None:
     stop = datetime(2026, 3, 6, 9, tzinfo=UTC)
@@ -262,7 +266,8 @@ def test_capacity_recheck_rewinds_to_the_start_of_an_active_stop(
     response = capacity_site.save("correct", entry=2, **(SECOND | {"dc_capacity_mw": 131}))
     assert response.status_code == 200, response.content
     scan.refresh_from_db()
-    assert scan.processed_through == date(2026, 3, 5)
+    assert scan.processed_through == TODAY - timedelta(days=401)
+    assert scan.checkpoint["detector"] == initial_checkpoint()
     assert scan.checkpoint["recheck_until"] == (TODAY - DAY).isoformat()
 
 
@@ -359,7 +364,7 @@ def test_scan_uses_each_days_grid_limit_in_its_outage_evidence(
     assert [signal.expected_mwh for signal in result.signals] == pytest.approx([186.02, 200])
 
 
-def test_capacity_history_corrections_rewind_the_scan_to_the_first_changed_day(
+def test_capacity_history_corrections_restart_the_scan_and_keep_decided_candidates(
     capacity_site: CapacitySite,
 ) -> None:
     site = capacity_site
@@ -368,7 +373,7 @@ def test_capacity_history_corrections_rewind_the_scan_to_the_first_changed_day(
     response = site.save("correct", entry=2, **(SECOND | {"first_day": "2026-03-06"}))
     assert response.status_code == 200, response.content
     scan.refresh_from_db()
-    assert scan.processed_through == date(2026, 3, 5)
+    assert scan.processed_through == TODAY - timedelta(days=401)
     assert scan.checkpoint["recheck_until"] == (TODAY - DAY).isoformat()
     assert (
         list(OutageCandidate.objects.filter(plant=site.plant).order_by("pk").values()) == candidates
@@ -748,6 +753,134 @@ def test_a_later_first_capacity_day_drops_the_scan_reference_and_rechecks_earlie
         candidate.evidence["recheck_from_at"]
         == local_day_bounds(EARLIEST, site.plant.region.timezone)[0].isoformat()
     )
+
+
+HEALTHY = [(60.0, 60.0)] * 5
+STOP_AT_END = [(60.0, 60.0), (60.0, 60.0), (60.0, 0.0), (60.0, 0.0), (20.0, 20.0)]
+STOP_AT_START = [(60.0, 0.0), (60.0, 0.0), (60.0, 60.0), (60.0, 60.0)]
+STOP_THEN_RECOVERY = [(60.0, 0.0), (60.0, 0.0), (60.0, 60.0)]
+
+
+def scan_days(monkeypatch: pytest.MonkeyPatch, days: dict[date, list[tuple[float, float]]]) -> None:
+    """Serve each day's hours from 09:00 UTC as (reference MW, measured MWh) pairs."""
+
+    def comparable_day(
+        configuration: object, day: date, *args: object, **kwargs: object
+    ) -> tuple[DetectionHour, ...]:
+        start = datetime.combine(day, time(9), UTC)
+        return tuple(
+            DetectionHour(
+                start + index * HOUR,
+                start + (index + 1) * HOUR,
+                (ReferencePiece(1, power, None),),
+                measured,
+            )
+            for index, (power, measured) in enumerate(days.get(day, ()))
+        )
+
+    monkeypatch.setattr(outage_runtime, "comparable_day", comparable_day)
+
+
+def solcast_scan(site: CapacitySite) -> OutageDetectionScan:
+    configuration_id = site.plant.current_configuration_id
+    OutageReferenceDecision.objects.get_or_create(
+        configuration_id=configuration_id,
+        meter_identity_id=None,
+        source=OutageReferenceSource.SOLCAST,
+        defaults={"evidence": {}},
+    )
+    OutageDetectionScan.objects.filter(plant=site.plant).delete()
+    return OutageDetectionScan.objects.create(
+        plant=site.plant,
+        configuration_id=configuration_id,
+        next_scan_at=MORNING,
+        checkpoint={
+            "detector": initial_checkpoint() | {"reference_source": OutageReferenceSource.SOLCAST},
+            "meter_identity": None,
+        },
+    )
+
+
+def scan_through(scan: OutageDetectionScan, last: date) -> None:
+    for _ in range(60):
+        scan.refresh_from_db()
+        if scan.processed_through is not None and scan.processed_through >= last:
+            return
+        OutageDetectionScan.objects.filter(pk=scan.pk).update(next_scan_at=MORNING)
+        claim = _claim(scan.pk, MORNING)
+        assert claim is not None
+        claim = replace(claim, end_day=min(claim.end_day, last))
+        _publish(claim, evaluate_claim(claim, MORNING), MORNING)
+    raise AssertionError(f"the scan did not reach {last}")
+
+
+def published(site: CapacitySite) -> list[tuple[str, datetime, float, float]]:
+    return list(
+        OutageCandidate.objects.filter(plant=site.plant)
+        .exclude(evidence__has_key="recheck_requested_at")
+        .order_by("starts_at", "kind")
+        .values_list("kind", "starts_at", "expected_mwh", "actual_mwh")
+    )
+
+
+def fresh_scan_through(site: CapacitySite, last: date) -> list[tuple[str, datetime, float, float]]:
+    OutageCandidateEvidence.objects.filter(candidate__plant=site.plant).delete()
+    OutageCandidate.objects.filter(plant=site.plant).delete()
+    scan_through(solcast_scan(site), last)
+    return published(site)
+
+
+def test_a_later_first_capacity_day_rebuilds_the_seed_like_a_fresh_scan(
+    capacity_site: CapacitySite, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    site = capacity_site
+    moved = date(2025, 12, 1)
+    seeded = {moved - offset * DAY: HEALTHY for offset in range(1, 14)}
+    scan_days(monkeypatch, seeded | {moved: HEALTHY, moved + DAY: STOP_THEN_RECOVERY})
+    scan = solcast_scan(site)
+    scan_through(scan, moved - DAY)
+    assert len(scan.checkpoint["detector"]["seed"]) == 13
+    response = site.save("correct", entry=1, **(FIRST | {"first_day": moved.isoformat()}))
+    assert response.status_code == 200, response.content
+    scan_through(scan, moved + DAY)
+    after_change = published(site)
+    stop = datetime.combine(moved + DAY, time(9), UTC)
+    assert after_change == [("short_stop", stop, pytest.approx(90), 0)]
+    assert after_change == fresh_scan_through(site, moved + DAY)
+
+
+def test_a_later_first_capacity_day_does_not_continue_a_stop_from_before_it(
+    capacity_site: CapacitySite, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    site = capacity_site
+    moved = date(2025, 12, 1)
+    days = {moved - DAY: STOP_AT_END}
+    scan_days(monkeypatch, days)
+    scan = solcast_scan(site)
+    scan_through(scan, moved)
+    days[moved] = STOP_AT_START
+    response = site.save("correct", entry=1, **(FIRST | {"first_day": moved.isoformat()}))
+    assert response.status_code == 200, response.content
+    scan_through(scan, moved)
+    after_change = published(site)
+    stop = datetime.combine(moved, time(9), UTC)
+    assert after_change == [("short_stop", stop, pytest.approx(90), 0)]
+    assert after_change == fresh_scan_through(site, moved)
+
+
+def test_a_stop_continues_across_two_covered_days_scanned_in_separate_batches(
+    capacity_site: CapacitySite, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    site = capacity_site
+    day = date(2025, 12, 1)
+    scan_days(monkeypatch, {day - DAY: STOP_AT_END, day: STOP_AT_START})
+    scan = solcast_scan(site)
+    scan_through(scan, day - DAY)
+    scan_through(scan, day)
+    continued = published(site)
+    start = datetime.combine(day - DAY, time(11), UTC)
+    assert continued == [("short_stop", start, pytest.approx(180), 0)]
+    assert continued == fresh_scan_through(site, day)
 
 
 def test_stored_outage_evidence_needs_a_positive_declared_panel_capacity(

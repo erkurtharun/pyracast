@@ -283,6 +283,19 @@ def test_a_location_form_left_open_cannot_request_or_withdraw_after_suspension()
     assert list(AuditEvent.objects.order_by("pk").values_list("pk", flat=True)) == audit
 
 
+def test_a_suspended_plant_with_no_pending_request_refuses_a_new_location_request() -> None:
+    system = make_system(approved=True)
+    system.region.refresh_from_db()
+    set_review_status(system.region, RegionStatus.SUSPENDED)
+    audit = list(AuditEvent.objects.order_by("pk").values_list("pk", flat=True))
+
+    status, body = submit(system)
+
+    assert (status, body.get("code")) == (400, "plant_edit_blocked")
+    assert not RegionLocationChangeRequest.objects.exists()
+    assert list(AuditEvent.objects.order_by("pk").values_list("pk", flat=True)) == audit
+
+
 def test_a_withdrawn_request_cannot_be_approved_and_a_rejected_one_cannot_be_withdrawn() -> None:
     system = make_system(approved=True)
     change = request_location_change(
