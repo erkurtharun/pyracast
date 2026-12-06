@@ -582,21 +582,21 @@ def _held_keys(account_id: int, keys: Collection[str]) -> set[str]:
 @dataclass
 class Departure:
     exclusive_keys: set[str]
-    rows: set[int] = field(default_factory=set)
+    recipient_ids_to_delete: set[int] = field(default_factory=set)
     ties: set[int] = field(default_factory=set)
     schedules: set[int] = field(default_factory=set)
-    affected_rows: set[int] = field(default_factory=set)
+    recipient_ids_to_lock: set[int] = field(default_factory=set)
     tied_keys: dict[int, set[str]] = field(default_factory=lambda: defaultdict(set))
 
     def apply(self) -> Counter[str]:
-        recipients = ReminderRecipient.objects.filter(pk__in=self.affected_rows)
+        recipients = ReminderRecipient.objects.filter(pk__in=self.recipient_ids_to_lock)
         ties = ReminderRecipientTie.objects.filter(
-            Q(pk__in=self.ties) | Q(recipient_id__in=self.rows)
+            Q(pk__in=self.ties) | Q(recipient_id__in=self.recipient_ids_to_delete)
         )
         list(recipients.select_for_update(of=("self",)).order_by("pk").values_list("pk", flat=True))
         list(ties.select_for_update(of=("self",)).order_by("pk").values_list("pk", flat=True))
         changes: Counter[str] = Counter()
-        changes.update(recipients.filter(pk__in=self.rows).delete()[1])
+        changes.update(recipients.filter(pk__in=self.recipient_ids_to_delete).delete()[1])
         changes.update(ties.filter(pk__in=self.ties).delete()[1])
         changes[ReminderSchedule._meta.label] += ReminderSchedule.objects.filter(
             pk__in=self.schedules
@@ -624,11 +624,11 @@ def plan_departure(
         if leaving_ties:
             departure.tied_keys[row.schedule_id].add(row.key)
         if row.key in departure.exclusive_keys or (ties and len(leaving_ties) == len(ties)):
-            departure.rows.add(row.pk)
+            departure.recipient_ids_to_delete.add(row.pk)
         else:
             departure.ties.update(leaving_ties)
         departure.schedules.add(row.schedule_id)
-        departure.affected_rows.add(row.pk)
+        departure.recipient_ids_to_lock.add(row.pk)
     return departure
 
 
