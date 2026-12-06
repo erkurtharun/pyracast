@@ -621,7 +621,6 @@ test("duplicate recipient addresses are refused by the server and kept on screen
 
 const CHANGED =
     "Could not be saved. The forecast email settings or the workspace members changed meanwhile.";
-const CONFLICT = `${CHANGED} Your edits are kept; check them and save again.`;
 
 async function changeElsewhere(page: Page, recipients: string[]) {
     await expect(
@@ -652,7 +651,7 @@ async function changeElsewhere(page: Page, recipients: string[]) {
 const isRead = (request: Request) =>
     request.method() === "GET" && request.url().endsWith("/reminders/");
 
-test("a save refused after another change keeps the draft, reads again and the next save is accepted", async ({
+test("a save refused after another change shows the stored list, and a save from it is accepted", async ({
     page,
 }) => {
     await reminderApi(page);
@@ -662,17 +661,18 @@ test("a save refused after another change keeps the draft, reads again and the n
     await address.fill("mine@example.test");
     const read = page.waitForRequest(isRead);
     await page.getByRole("button", { name: "Save" }).click();
-    const conflict = page.getByText(CONFLICT, { exact: true });
+    const conflict = page.getByText(CHANGED, { exact: true });
     await expect(conflict).toBeFocused();
     await (await read).response();
-    await expect(address).toHaveValue("mine@example.test");
+    await expect(address).toHaveValue("current@example.test");
+    await address.fill("mine@example.test");
     const outgoing = page.waitForRequest(
         (request) =>
             request.method() === "PUT" && request.url().endsWith("/reminders/"),
     );
     await page.getByRole("button", { name: "Save" }).click();
     expect((await outgoing).postDataJSON()).toMatchObject({
-        recipients: ["mine@example.test", "current@example.test"],
+        recipients: ["mine@example.test"],
         expected_revision: 1,
     });
     await expect(conflict).toHaveCount(0);

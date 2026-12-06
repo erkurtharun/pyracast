@@ -107,8 +107,7 @@ def test_an_address_tied_elsewhere_to_a_removed_member_still_reaches_the_member_
 
     remove_workspace_member(system.member, system.tenant.pk, former.pk)
 
-    assert schedule_addresses(evidence) == [current.email]
-    assert ties(evidence) == {current.email: [current_membership.pk]}
+    assert schedule_addresses(evidence) == []
     assert ties(schedule) == (
         {} if include_workspace_members else {current.email: [current_membership.pk]}
     )

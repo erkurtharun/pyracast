@@ -655,7 +655,14 @@ function disclosureOf(store: ReminderStore, found: People) {
     const listed = (role: Role) =>
         sent.filter((_, index) => placed[index] === role).map(identity);
     return createHash("sha256")
-        .update(JSON.stringify([store.hide, listed("to"), listed("cc")]))
+        .update(
+            JSON.stringify([
+                store.hide,
+                listed("to"),
+                listed("cc"),
+                sorted(found.active),
+            ]),
+        )
         .digest("hex");
 }
 
@@ -1288,16 +1295,12 @@ export async function reminderApi(page: Page, options: ReminderOptions = {}) {
                 if (row.ties.includes(membership))
                     keys.add(identity(row.address));
             const held = new Set(persons.flatMap(verifiedOf).map(identity));
-            const remaining = read(persons);
             const rows = store.rows.flatMap((row) => {
                 const key = identity(row.address);
                 if (keys.has(key) && !held.has(key)) return [];
                 if (!row.ties.includes(membership)) return [row];
                 const ties = row.ties.filter((id) => id !== membership);
-                if (ties.length) return [{ ...row, ties }];
-                return held.has(key)
-                    ? [{ ...row, ties: remaining.holders(row.address) }]
-                    : [];
+                return ties.length ? [{ ...row, ties }] : [];
             });
             store.choices.delete(membership);
             if (
