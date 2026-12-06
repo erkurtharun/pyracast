@@ -204,9 +204,6 @@ msgstr "Güncel sınır"
 msgid "Current location:"
 msgstr "Güncel konum:"
 
-msgid "Pyracast app"
-msgstr "Pyracast uygulaması"
-
 msgid "Panel capacity (MWp)"
 msgstr "Panel kurulu gücü (MWp)"
 
@@ -2164,8 +2161,8 @@ msgid_plural "%(counter)s members"
 msgstr[0] "%(counter)s üye"
 msgstr[1] "%(counter)s üye"
 
-msgid "You cannot remove your own membership from this console."
-msgstr "Bu konsoldan kendi üyeliğinizi kaldıramazsınız."
+msgid "Enter the email of the person you are inviting."
+msgstr "Davet ettiğiniz kişinin e-posta adresini girin."
 
 msgid "Confirm with your authenticator"
 msgstr "Doğrulama uygulamanızla onaylayın"
@@ -3889,9 +3886,6 @@ msgstr "Destek ziyaretleri"
 msgid "Start support visit"
 msgstr "Destek ziyareti başlat"
 
-msgid "Open workspace"
-msgstr "Çalışma alanını aç"
-
 msgid "Return to visit"
 msgstr "Ziyarete dön"
 
@@ -3919,8 +3913,8 @@ msgstr "Oturum kapatıldı"
 msgid "Rights lost"
 msgstr "Yetki kalktı"
 
-msgid "Became a member"
-msgstr "Üye oldu"
+msgid "Platform administrator accounts cannot join a workspace."
+msgstr "Platform yöneticisi hesapları bir çalışma alanına katılamaz."
 
 msgid "Data accessed"
 msgstr "Erişilen veriler"

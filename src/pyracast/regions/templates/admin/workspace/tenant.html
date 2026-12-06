@@ -21,9 +21,7 @@
     </dd></div>
   </dl>
   <div class="support-workspace-entry">
-    {% if support_member %}
-      <a href="{{ support_workspace_url }}">{% translate "Open workspace" %}</a>
-    {% elif support_return %}
+    {% if support_return %}
       <a href="{{ support_workspace_url }}">{% translate "Return to visit" %}</a>
     {% else %}
       <form method="post" action="{% url 'admin:workspace_support_open' tenant.pk %}">

@@ -43,7 +43,7 @@ from pyracast import maintenance
 from pyracast.accounts.audit import SecurityEvent, record_security_event
 from pyracast.accounts.audit import logger as security_logger
 from pyracast.accounts.authentication import login_identity
-from pyracast.accounts.models import Membership, WorkspaceRole
+from pyracast.accounts.models import Membership, Tenant
 from pyracast.forecasts.historical_upload import MAX_UPLOAD_BYTES
 from pyracast.mail import gmail
 from pyracast.orchestration.kinds import register_actors
@@ -239,9 +239,8 @@ def test_smoke_sign_in_uses_a_verified_email_identity(tmp_path: Path) -> None:
     assert EmailAddress.objects.filter(
         user=actor, email=actor.email, primary=True, verified=True
     ).exists()
-    membership = Membership.objects.get(user=actor)
-    assert membership.role == WorkspaceRole.ADMIN
-    assert membership.tenant.name == "Container smoke"
+    assert not Membership.objects.filter(user=actor).exists()
+    assert Tenant.objects.filter(name="Container smoke").exists()
 
 
 @pytest.mark.django_db

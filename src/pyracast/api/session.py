@@ -33,6 +33,7 @@ class SessionUserOutput(serializers.Serializer[Any]):
     has_usable_password = serializers.BooleanField(read_only=True)
     can_admin = serializers.SerializerMethodField()
     mfa_required = serializers.SerializerMethodField()
+    is_platform_account = serializers.SerializerMethodField()
     language_preference = serializers.SerializerMethodField()
 
     @staticmethod
@@ -41,6 +42,10 @@ class SessionUserOutput(serializers.Serializer[Any]):
 
     @staticmethod
     def get_mfa_required(user: User) -> bool:
+        return requires_admin_mfa(user)
+
+    @staticmethod
+    def get_is_platform_account(user: User) -> bool:
         return requires_admin_mfa(user)
 
     def get_can_admin(self, user: User) -> bool:

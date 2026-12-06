@@ -50,10 +50,9 @@ def plan_query(request: pytest.FixtureRequest) -> dict[str, str]:
     }
 
 
-@pytest.fixture(params=["viewer", "platform-viewer"])
-def viewer_client(request: pytest.FixtureRequest, priced_plan: SeriesReads) -> Client:
-    platform = request.param == "platform-viewer"
-    user = User.objects.create_user(request.param, is_staff=platform, is_superuser=platform)
+@pytest.fixture
+def viewer_client(priced_plan: SeriesReads) -> Client:
+    user = User.objects.create_user("viewer")
     Membership.objects.create(
         user=user, tenant=priced_plan.system.tenant, role=WorkspaceRole.VIEWER
     )

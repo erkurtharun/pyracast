@@ -1,8 +1,7 @@
 # Create and manage workspaces from the console
 
-The workspace page links to the workspace for an active member. A platform administrator without
-membership can start or return to a [support visit](support-visit.md) and open the workspace's
-filtered visit record from the Support visits fact.
+The workspace page lets a platform administrator start or return to a [support visit](support-visit.md)
+and open the workspace's filtered record from Support visits.
 
 A platform administrator creates a workspace for a customer, optionally inviting its first administrator, then finds it by name or member address, renames it, invites members, resends or revokes invitations and removes viewers. Plants are added from the workspace page (`site-onboarding`) and the administrator is changed on its own route (`workspace-admin-reassignment`). The console creates no user: people join by accepting an invitation (`invitation-acceptance`).
 
@@ -74,7 +73,8 @@ sequenceDiagram
 | Rename from a stale page | 400 with a reload hint; renaming to the current name (also a double submit) reports "is already the workspace name" |
 | Invitation refused (address already a member, rate limit, administrator already present) | 400 form error with the refusal text, values kept |
 | Resend or revoke of an invitation that was accepted | Redirect to Invitations with an error notice; revoking one already closed reports "already closed" |
-| Remove the administrator, or the signed-in account's own membership | 400 on the removal page with the reason |
+| Invite the signed-in operator's account email or verified address from Invite member or New workspace | 400 with an error on the email field. Nothing is created |
+| Remove the administrator | 400 on the removal page with the reason |
 | Remove a user who is no longer a member | 404, or an info notice when this workspace removed that account (a double submit) |
 | Row lock contention or timeout on a write | Redirect back with a retry notice (`failures.contained`); nothing saved |
 

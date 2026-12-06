@@ -25,6 +25,7 @@ export type Owner = { user: number; session: string };
 // `off`: the owner's person turned keeping off on this device.
 export type CopyView = { state: CopyState; plants: number; off: boolean };
 type Observation = Owner & {
+    platform: boolean;
     language: Holder["language"];
     adoptedAt: number;
     present: () => boolean;
@@ -358,7 +359,11 @@ export async function adopt(
                     read.handoff = "superseded";
                     return;
                 }
-                if (!isHolder(holder) || holder.user !== observation.user) {
+                if (
+                    observation.platform ||
+                    !isHolder(holder) ||
+                    holder.user !== observation.user
+                ) {
                     dropHolder(transaction, store);
                     return;
                 }

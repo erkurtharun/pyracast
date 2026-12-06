@@ -54,7 +54,6 @@
         {% if user.is_authenticated %}<p class="rail-user">{% translate "Signed in as" %} <strong>{{ user.get_username }}</strong></p>{% endif %}
         <ul>
           <li><a href="/app/account/">{% translate "Account security" %}</a></li>
-          <li><a href="/app/w/">{% translate "Pyracast app" %}</a></li>
         </ul>
 
         <form method="post" action="{% url 'admin:logout' %}">
@@ -80,7 +79,6 @@
             {% if user.is_authenticated %}<p class="rail-user">{% translate "Signed in as" %} <strong>{{ user.get_username }}</strong></p>{% endif %}
             <ul>
               <li><a href="/app/account/">{% translate "Account security" %}</a></li>
-              <li><a href="/app/w/">{% translate "Pyracast app" %}</a></li>
             </ul>
 
             <form method="post" action="{% url 'admin:logout' %}">

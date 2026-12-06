@@ -650,6 +650,49 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
             """,
         ("accounts", "0010_support_visits"),
     ),
+    RowTrigger(
+        "membership_platform_account_guard",
+        "accounts_membership",
+        "BEFORE INSERT OR UPDATE OF user_id",
+        "guard_membership_platform_account",
+        """
+            DECLARE
+                platform_account boolean;
+            BEGIN
+                SELECT is_staff OR is_superuser INTO platform_account
+                FROM auth_user WHERE id = NEW.user_id FOR SHARE;
+                IF NOT FOUND THEN
+                    RAISE EXCEPTION 'Workspace memberships require an existing account'
+                        USING ERRCODE = '23503';
+                END IF;
+                IF platform_account THEN
+                    RAISE EXCEPTION
+                        'Platform administrator accounts cannot hold a workspace membership'
+                        USING ERRCODE = '23514';
+                END IF;
+                RETURN NEW;
+            END;
+            """,
+        ("accounts", "0012_platform_accounts_hold_no_membership"),
+    ),
+    RowTrigger(
+        "user_platform_flags_guard",
+        "auth_user",
+        "BEFORE INSERT OR UPDATE OF id, is_staff, is_superuser",
+        "guard_user_platform_flags",
+        """
+            BEGIN
+                IF (NEW.is_staff OR NEW.is_superuser)
+                    AND EXISTS (SELECT 1 FROM accounts_membership WHERE user_id = NEW.id) THEN
+                    RAISE EXCEPTION
+                        'Platform administrator accounts cannot hold a workspace membership'
+                        USING ERRCODE = '23514';
+                END IF;
+                RETURN NEW;
+            END;
+            """,
+        ("accounts", "0012_platform_accounts_hold_no_membership"),
+    ),
     CompositeForeignKey(
         "plantsubmission_base_configuration_plant_fk",
         "plants_plantsubmission",
