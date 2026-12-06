@@ -24,7 +24,7 @@
     {% if support_return %}
       <a href="{{ support_workspace_url }}">{% translate "Return to visit" %}</a>
     {% else %}
-      <form method="post" action="{% url 'admin:workspace_support_open' tenant.pk %}"{% if support_passkey %} data-passkey-action="support" data-passkey-confirm="{{ passkey_confirm_url }}" data-passkey-fresh-for="{{ support_passkey_milliseconds|unlocalize }}"{% endif %}>
+      <form method="post" action="{% url 'admin:workspace_support_open' tenant.pk %}"{% if support_passkey %} data-passkey-action="support" data-passkey-confirm="{{ passkey_confirm_url }}" data-passkey-fresh-for="{{ support_passkey_milliseconds|unlocalize }}" data-passkey-return="{{ confirmation_next }}"{% endif %}>
         {% csrf_token %}
         {{ support_proof.non_field_errors }}
         {% if support_passkey_refused %}<p class="notice notice--warning" role="alert">{% translate "Confirm with your passkey, then start the visit again." %}</p>{% endif %}

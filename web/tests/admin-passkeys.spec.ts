@@ -44,7 +44,9 @@ function document(body: string) {
 
 async function serveConsole() {
     const script = await readFile(
-        path.resolve("../src/pyracast/regions/static/pyracast/admin-passkeys.js"),
+        path.resolve(
+            "../src/pyracast/regions/static/pyracast/admin-passkeys.js",
+        ),
     );
     const requests: string[] = [];
     const server = createServer((request, response) => {
@@ -107,11 +109,9 @@ test("a browser without passkeys is told so before any press", async ({
             Reflect.deleteProperty(window, "PublicKeyCredential");
         });
         await page.goto(`${origin}/admin/passkeys/new/`);
-        await expect(
-            page.getByText(
-                "This browser cannot use passkeys. Use another supported browser.",
-            ),
-        ).toBeVisible();
+        await expect(page.getByRole("alert")).toHaveText(
+            "This browser cannot use passkeys. Use another supported browser.",
+        );
     } finally {
         await close(server);
     }
@@ -133,11 +133,9 @@ test("a device that already holds a passkey for the account is named as the reas
         await page.goto(`${origin}/admin/passkeys/new/`);
         const create = page.getByRole("button", { name: "Create passkey" });
         await create.click();
-        await expect(
-            page.getByText(
-                "This device already has a passkey for this account. Add it on another device.",
-            ),
-        ).toBeVisible();
+        await expect(page.getByRole("alert")).toHaveText(
+            "This device already has a passkey for this account. Add it on another device.",
+        );
         await expect(create).toBeFocused();
         expect(requests).toEqual(["GET /admin/passkeys/new/"]);
     } finally {

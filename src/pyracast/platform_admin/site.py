@@ -125,11 +125,6 @@ class PlatformAdminSite(admin.AdminSite):
             ("settings/", partial(pages.settings, site=self), "workspace_settings"),
             ("language/", access.language, "workspace_language"),
             ("passkeys/", partial(passkeys.index, site=self), "workspace_passkeys"),
-            (
-                "passkeys/<int:authenticator_id>/removal/",
-                partial(passkeys.removal, site=self),
-                "workspace_passkey_removal",
-            ),
             (PLANT, partial(plant_review.plant, site=self), "workspace_plant"),
             (f"{PLANT}decision/", plant_review.decision, "workspace_decision"),
             (f"{PLANT}details/", partial(plant_details_page, site=self), "workspace_plant_details"),
@@ -244,6 +239,11 @@ class PlatformAdminSite(admin.AdminSite):
                 self.admin_view(partial(passkeys.verify, site=self), needs_confirmation=False),
                 name="workspace_passkey_verify",
             ),
+            path(
+                "passkeys/<int:authenticator_id>/removal/",
+                self.admin_view(partial(passkeys.removal, site=self), needs_confirmation=False),
+                name="workspace_passkey_removal",
+            ),
             *[path(route, self.admin_view(view), name=name) for route, view, name in console],
             *[
                 url
@@ -295,7 +295,6 @@ class PlatformAdminSite(admin.AdminSite):
         *,
         status: int,
         refused: bool = False,
-        instruction: str | None = None,
     ) -> TemplateResponse:
         opens = has_mfa_evidence(request, within=CONSOLE_PROOF)
         return self.workspace_response(
@@ -309,7 +308,6 @@ class PlatformAdminSite(admin.AdminSite):
                 "next": destination,
                 "cancel": destination if opens else APPLICATION,
                 "refused": refused,
-                "instruction": instruction,
             },
             status=status,
         )

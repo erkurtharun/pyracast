@@ -4,6 +4,7 @@ from allauth.account.internal.flows.password_reset_by_code import PasswordResetV
 from allauth.account.internal.flows.reauthentication import raise_if_reauthentication_required
 from allauth.account.internal.stagekit import LOGIN_SESSION_KEY
 from allauth.account.models import EmailAddress
+from allauth.core.exceptions import ImmediateHttpResponse
 from allauth.headless.base.response import ConflictResponse, ForbiddenResponse
 from allauth.headless.base.views import APIView
 from allauth.headless.internal.restkit.inputs import Input
@@ -46,7 +47,7 @@ def active_customer(user: User) -> bool:
     ).exists()
 
 
-def validate_passkey_origin(credential: Any) -> None:
+def _client_data(credential: Any) -> CollectedClientData:
     # fido2 verifies the RP ID, signature, challenge and UV. Pyracast accepts credentials only
     # from its configured app origin, including its port, and only in a first-party context.
     try:
@@ -61,6 +62,16 @@ def validate_passkey_origin(credential: Any) -> None:
             auth.parse_authentication_response(credential)
     except (AttributeError, KeyError, TypeError, ValueError) as error:
         raise invalid_passkey() from error
+    return data
+
+
+def validate_passkey_origin(credential: Any) -> None:
+    _client_data(credential)
+
+
+def validate_passkey_assertion(credential: Any) -> None:
+    if _client_data(credential).type != CollectedClientData.TYPE.GET:
+        raise invalid_passkey()
 
 
 def replaced_assertion(credential: Any, state: dict[str, Any]) -> bool:
@@ -78,6 +89,10 @@ def replaced_assertion(credential: Any, state: dict[str, Any]) -> bool:
 
 class PasskeyInput(forms.Form):
     credential = forms.JSONField(validators=[validate_passkey_origin])
+
+
+class PasskeyAssertionInput(forms.Form):
+    credential = forms.JSONField(validators=[validate_passkey_assertion])
 
 
 class EnrollPasskeyInput(PasskeyInput, inputs.AddWebAuthnInput):
@@ -147,6 +162,13 @@ class PasskeyCeremony(APIView):
 
     def replaced_answer(self, request: HttpRequest, state: dict[str, Any]) -> bool:
         return False
+
+    def _parse_json(self, request: HttpRequest) -> Any:
+        try:
+            return super()._parse_json(request)
+        except ImmediateHttpResponse:
+            self.audit_failure(request)
+            raise
 
     def audit_failure(self, request: HttpRequest) -> None:
         if self.failure_event is not None:

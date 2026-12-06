@@ -4041,6 +4041,9 @@ msgstr "Geçiş anahtarı kullanılmadı. Tekrar deneyin."
 msgid "The passkey could not be confirmed. Try again."
 msgstr "Geçiş anahtarı doğrulanamadı. Tekrar deneyin."
 
+msgid "This device already has a passkey for this account. Add it on another device."
+msgstr "Bu cihazda bu hesabın geçiş anahtarı zaten var. Başka bir cihazda ekleyin."
+
 msgid "This browser cannot use passkeys. Use another supported browser."
 msgstr "Bu tarayıcı geçiş anahtarlarını desteklemiyor. Destekleyen başka bir tarayıcı kullanın."
 

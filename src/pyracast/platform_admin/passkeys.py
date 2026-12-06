@@ -24,11 +24,16 @@ from pyracast.accounts.operator_passkeys import (
 from pyracast.accounts.passkey_ceremony import consume_ceremony
 from pyracast.accounts.passkey_views import (
     EnrollPasskeyInput,
-    PasskeyInput,
+    PasskeyAssertionInput,
     record_passkey_failure,
     replaced_assertion,
 )
-from pyracast.accounts.security import CONFIRMATION, CONSOLE_PROOF, has_mfa_evidence
+from pyracast.accounts.security import (
+    CONFIRMATION,
+    CONSOLE_PROOF,
+    has_mfa_evidence,
+    latest_passkey_confirmation,
+)
 
 if TYPE_CHECKING:
     from pyracast.platform_admin.site import PlatformAdminSite
@@ -38,6 +43,9 @@ class OperatorPasskeyInput(EnrollPasskeyInput):
     def clean_name(self) -> str:
         name: str = self.cleaned_data["name"]
         return name
+
+
+_REMOVAL_STATUS: dict[Removal | None, int] = {Removal.LAST_KEY: 400, Removal.NEEDS_KEPT_KEY: 403}
 
 
 def _body(request: HttpRequest) -> dict[str, Any]:
@@ -112,7 +120,7 @@ def verify(request: HttpRequest, *, site: PlatformAdminSite) -> HttpResponse:
             return _refused_verification(request, _enrollment_confirmation(request, site))
         if state is None:
             return _refused_verification(request, HttpResponse(status=409))
-        form = PasskeyInput(_body(request))
+        form = PasskeyAssertionInput(_body(request))
         if not form.is_valid():
             return _refused_verification(request, HttpResponse(status=400))
         if replaced_assertion(form.cleaned_data["credential"], state):
@@ -131,6 +139,10 @@ def verify(request: HttpRequest, *, site: PlatformAdminSite) -> HttpResponse:
 def removal(
     request: HttpRequest, authenticator_id: int, *, site: PlatformAdminSite
 ) -> HttpResponse:
+    if not has_mfa_evidence(request, within=CONSOLE_PROOF):
+        return site.confirmation(
+            request, None, request.path, status=403, refused=request.method == "POST"
+        )
     keys = operator_passkeys(cast(User, request.user))
     try:
         key = keys.get(pk=authenticator_id)
@@ -143,20 +155,18 @@ def removal(
     if result is Removal.REMOVED:
         messages.success(request, _("Passkey removed."))
         return redirect("admin:workspace_passkeys")
-    if result is Removal.NEEDS_KEPT_KEY:
-        return site.confirmation(
-            request,
-            None,
-            request.path,
-            status=403,
-            instruction=_("Confirm with a passkey you're keeping."),
-        )
-    last_key = result is Removal.LAST_KEY or keys.count() == 1
+    proof = latest_passkey_confirmation(request)
     return site.workspace_response(
         request,
         "passkeys",
         _("Remove “%(name)s”?") % {"name": key.data["name"]},
-        {"last_key": last_key},
-        status=400 if result is Removal.LAST_KEY else 200,
+        {
+            "last_key": result is Removal.LAST_KEY or keys.count() == 1,
+            "kept_key_needed": result is Removal.NEEDS_KEPT_KEY,
+            "fresh_for": 0
+            if proof is None or proof.authenticator_id == authenticator_id
+            else proof.milliseconds_left,
+        },
+        status=_REMOVAL_STATUS.get(result, 200),
         template="passkey_removal",
     )

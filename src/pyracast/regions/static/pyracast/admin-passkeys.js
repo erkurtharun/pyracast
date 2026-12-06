@@ -20,14 +20,16 @@
             options.headers = {
                 Accept: "application/json",
                 "Content-Type": "application/json",
-                "X-CSRFToken": form.elements.namedItem("csrfmiddlewaretoken").value,
+                "X-CSRFToken": form.elements.namedItem("csrfmiddlewaretoken")
+                    .value,
             };
             options.body = JSON.stringify(body);
         }
         try {
             return await window.fetch(url, options);
         } catch (error) {
-            window.location.reload();
+            // A reload could send the refused POST again; read the page instead.
+            window.location.assign(form.dataset.passkeyReturn);
             throw error;
         }
     }
@@ -61,15 +63,20 @@
         feedback.hidden = false;
     }
 
+    const failures = new Map([
+        ["NotAllowedError", "dismissed"],
+        ["InvalidStateError", "existing"],
+    ]);
+
     for (const form of document.querySelectorAll("form[data-passkey-action]")) {
         const feedback = form.querySelector("[data-passkey-feedback]");
         const enrolling = form.dataset.passkeyAction === "enroll";
         let busy = false;
         let spent = false;
         let verification;
+        if (!supported()) show(form, feedback, "unsupported");
         form.addEventListener("submit", async (event) => {
             if (
-                form.dataset.passkeyAction === "support" &&
                 window.performance.now() < Number(form.dataset.passkeyFreshFor)
             ) {
                 return;
@@ -84,7 +91,7 @@
                 return;
             }
             if (spent) {
-                window.location.reload();
+                window.location.assign(form.dataset.passkeyReturn);
                 return;
             }
             busy = button.disabled = true;
@@ -109,7 +116,9 @@
                         PublicKeyCredential.parseCreationOptionsFromJSON(
                             options.publicKey,
                         );
-                    const key = await navigator.credentials.create({ publicKey });
+                    const key = await navigator.credentials.create({
+                        publicKey,
+                    });
                     const name = form.elements.namedItem("name").value;
                     spent = true;
                     const staged = await data(
@@ -130,11 +139,7 @@
                     focus.hidden = false;
                 }
             } catch (error) {
-                show(
-                    form,
-                    feedback,
-                    error.name === "NotAllowedError" ? "dismissed" : "refused",
-                );
+                show(form, feedback, failures.get(error.name) ?? "refused");
             } finally {
                 busy = button.disabled = false;
                 focus.focus();

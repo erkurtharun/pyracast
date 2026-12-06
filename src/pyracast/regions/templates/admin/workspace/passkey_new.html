@@ -8,7 +8,8 @@
     <form method="post" action="{% url 'admin:workspace_passkey_new' %}" class="form"
           data-passkey-action="enroll" data-passkey-options="{{ options }}"
           data-passkey-verify="{% url 'admin:workspace_passkey_verify' %}"
-          data-passkey-done="{% url 'admin:workspace_passkeys' %}">
+          data-passkey-done="{% url 'admin:workspace_passkeys' %}"
+          data-passkey-return="{% url 'admin:workspace_passkey_new' %}">
       {% csrf_token %}
       {% include "admin/workspace/passkey_feedback.html" %}
       <div class="field" data-passkey-name>

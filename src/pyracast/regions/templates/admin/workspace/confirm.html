@@ -3,12 +3,12 @@
 {% block title %}{{ title }}{% endblock %}
 {% block heading %}{{ title }}{% endblock %}
 {% block lead %}
-  <p class="lead">{% if instruction %}{{ instruction }}{% elif passkey %}{% if refused %}{% translate "Nothing was saved. Confirm with your passkey, then submit the change again." %}{% else %}{% translate "Changes in the console need a recent confirmation with your passkey." %}{% endif %}{% elif refused %}{% translate "Nothing was saved. Confirm with your authenticator, then submit the change again." %}{% else %}{% translate "Changes in the console need a recent confirmation with your authenticator." %}{% endif %}</p>
+  <p class="lead">{% if passkey %}{% if refused %}{% translate "Nothing was saved. Confirm with your passkey, then submit the change again." %}{% else %}{% translate "Changes in the console need a recent confirmation with your passkey." %}{% endif %}{% elif refused %}{% translate "Nothing was saved. Confirm with your authenticator, then submit the change again." %}{% else %}{% translate "Changes in the console need a recent confirmation with your authenticator." %}{% endif %}</p>
 {% endblock %}
 {% block content %}
   {% if passkey %}
     <section class="panel panel--narrow">
-      <form method="post" action="{% url 'admin:workspace_confirm' %}" class="form" data-passkey-action="confirm" data-passkey-confirm="{{ passkey_confirm_url }}">
+      <form method="post" action="{% url 'admin:workspace_confirm' %}" class="form" data-passkey-action="confirm" data-passkey-confirm="{{ passkey_confirm_url }}" data-passkey-return="{{ next }}">
         {% csrf_token %}
         <input type="hidden" name="next" value="{{ next }}">
         <input type="hidden" name="passkey" value="1">

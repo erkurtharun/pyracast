@@ -83,7 +83,8 @@ sequenceDiagram
 - Unsafe requests, including the language switch, use `CONFIRMATION` (300 seconds from
   reauthentication). A refused write leads with **Nothing was saved** and returns to the console
   page from its Referer. A credential change ends earlier confirmations. Sign-out and
-  confirmation itself are exempt. [Support entry](support-visit.md) applies its own proof checks.
+  confirmation itself are exempt. [Support entry](support-visit.md) and the
+  [passkey](operator-passkeys.md) add, verify and removal routes apply their own proof checks.
 - Other console writes of business data take no account locks: one that passed its check before a credential change committed completes, and the next request is refused.
 - Password and provider sign-in refuse staff or superusers without a provisioned TOTP factor or
   passkey. Customer accounts never satisfy the role gate.

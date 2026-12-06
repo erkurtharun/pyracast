@@ -40,8 +40,9 @@ from tests.support.step_up import call, with_proof
 
 pytestmark = pytest.mark.django_db
 CONFIRMATION = "admin/workspace/confirm.html"
-# Sign-out, confirm/, and the support entry, which checks its own code, are exempt.
-UNGUARDED = {"logout", "workspace_confirm", "workspace_support_open"}
+# Sign-out, confirm/, the support entry and passkey removal, which check their own proof, are
+# exempt (test_operator_passkeys.py pins the removal's own refusal).
+UNGUARDED = {"logout", "workspace_confirm", "workspace_support_open", "workspace_passkey_removal"}
 REDIRECTS = {"login"}
 SAMPLES = {"app_label": "regions", "url": "unknown/"}
 SESSION_TABLES = ('"django_session"', '"usersessions_usersession"')

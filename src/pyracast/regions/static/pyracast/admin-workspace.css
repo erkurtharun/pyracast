@@ -423,6 +423,11 @@ progress {
     padding-left: 20px;
     list-style: disc;
 }
+.card-list {
+    display: grid;
+    gap: 12px;
+    margin-bottom: 16px;
+}
 
 .stats {
     display: grid;
