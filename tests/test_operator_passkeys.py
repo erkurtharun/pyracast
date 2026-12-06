@@ -1,7 +1,8 @@
 import json
 import re
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from html import unescape
 from types import SimpleNamespace
 from typing import Any
@@ -19,7 +20,7 @@ from django.urls import reverse
 from fido2.utils import websafe_encode
 from fido2.webauthn import AuthenticatorData
 
-from pyracast.accounts import passkey_ceremony, security
+from pyracast.accounts import operator_passkeys, passkey_ceremony, passkey_views, security, support
 from pyracast.accounts.adapters import AccountAdapter
 from pyracast.accounts.models import (
     Membership,
@@ -29,19 +30,21 @@ from pyracast.accounts.models import (
     Tenant,
     WorkspaceRole,
 )
+from pyracast.accounts.processes import credential_write, lock_account
 from pyracast.notifications.models import NotificationSettings
 from tests.support.account_sessions import (
     account,
     alongside,
     browser,
     capture_security_events,
+    elsewhere,
     session_user,
     totp_clock,
     with_totp,
 )
 from tests.support.auth_lifecycle import AUTH, PASSWORD, submit, totp_code
 from tests.support.passkeys import CONFIRM, LOGIN, MANAGE, SECOND, PasskeyDevice
-from tests.support.step_up import proofs, with_proof
+from tests.support.step_up import forget_authority, proofs, with_proof
 
 pytestmark = pytest.mark.django_db(transaction=True, databases=["default", "auth_cache"])
 LIST = "/admin/passkeys/"
@@ -108,7 +111,7 @@ def factors(user: User) -> list[str]:
 
 
 def console_post(
-    client: Client, path: str, data: dict[str, Any], *, json_answer: bool = False
+    client: Client, path: str, data: dict[str, Any] | str, *, json_answer: bool = False
 ) -> Any:
     token = client.get("/api/session/").json()["csrf_token"]
     if json_answer:
@@ -175,6 +178,26 @@ def test_a_refused_passkey_sign_in_records_one_failure(
     assert session_user(client) is None
     assert proofs(client) == []
     assert settings_change(client).status_code == 302
+    assert len(failures(events, "mfa_failed")) == 1
+
+
+def test_sign_in_refuses_a_passkey_removed_while_waiting_for_the_account_lock(
+    monkeypatch: pytest.MonkeyPatch, events: Callable[[], list[dict[str, Any]]]
+) -> None:
+    _, user, factor, device = passkey_operator()
+    client = browser()
+    options = requested(client, LOGIN)
+
+    def lock_after_removal(user_id: int) -> None:
+        elsewhere(lambda: Authenticator.objects.filter(pk=factor.pk).delete())
+        lock_account(user_id)
+
+    monkeypatch.setattr(passkey_views, "lock_account", lock_after_removal)
+    refused = submit(client, LOGIN, {"credential": device.assertion(options)})
+    assert refused.status_code == 400
+    assert [error["code"] for error in refused.json()["errors"]] == ["incorrect_code"]
+    assert session_user(client) is None
+    assert factors(user) == []
     assert len(failures(events, "mfa_failed")) == 1
 
 
@@ -306,6 +329,25 @@ def test_passkey_confirmation_and_console_access_expire_at_their_boundaries(
     assert confirmed_page(client.get("/admin/"))
 
 
+def test_console_confirmation_returns_to_the_requested_page_after_passkey_use() -> None:
+    client, _, _, device = passkey_operator()
+    path = reverse("admin:workspace_confirm")
+    destination = reverse("admin:workspace_passkeys")
+    page = client.get(path, {"next": destination})
+    assert page.status_code == 200
+    assert b'data-passkey-action="confirm"' in page.content
+    assert f'name="next" value="{destination}"'.encode() in page.content
+
+    answer = {"next": destination, "passkey": "1"}
+    assert console_post(client, path, answer).status_code == 400
+    assert proofs(client) == []
+    assert device.verify(client, CONFIRM).status_code == 200
+    assert console_post(client, path, {"next": destination}).status_code == 400
+    confirmed = console_post(client, path, answer)
+    assert (confirmed.status_code, confirmed["Location"]) == (302, destination)
+    assert b"Confirmed with your passkey." in client.get(destination).content
+
+
 def test_passkey_evidence_obeys_the_requested_window_and_live_factor(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -429,7 +471,10 @@ def test_opening_enrolment_requires_a_recent_confirmation() -> None:
     assert f'value="{NEW}"'.encode() in response.content
 
 
-@pytest.mark.parametrize("refusal", ["no-user-verification", "expired", "foreign"])
+@pytest.mark.parametrize(
+    "refusal",
+    ["no-user-verification", "expired", "foreign", "no-credential-data", "malformed-json"],
+)
 def test_refused_passkey_registration_keeps_the_bridge(
     refusal: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -443,8 +488,15 @@ def test_refused_passkey_registration_keeps_the_bridge(
         clock.time = lambda: now + 300
     if refusal == "foreign":
         options_in(client.get(NEW))
-    credential = PasskeyDevice().registration(options, flags=flags)
-    result = console_post(client, NEW, {"credential": credential}, json_answer=True)
+    credential = PasskeyDevice().registration(
+        options, flags=flags, include_credential_data=refusal != "no-credential-data"
+    )
+    result = console_post(
+        client,
+        NEW,
+        "{" if refusal == "malformed-json" else {"credential": credential},
+        json_answer=True,
+    )
     assert result.status_code == (409 if refusal == "expired" else 400)
     assert factors(user) == ["totp"]
     assert finish(client, {}).status_code == 409
@@ -491,6 +543,19 @@ def test_a_malformed_passkey_answer_is_refused_once(
     assert submit(client, path, {"credential": device.assertion(options)}).status_code == 409
 
 
+def test_an_incomplete_passkey_confirmation_returns_a_field_error_and_spends_the_challenge(
+    events: Callable[[], list[dict[str, Any]]],
+) -> None:
+    client, user, _, device = passkey_operator()
+    options = requested(client, CONFIRM)
+    response = submit(client, CONFIRM, {"credential": {"id": "incomplete"}})
+    assert response.status_code == 400
+    assert [error["code"] for error in response.json()["errors"]] == ["incorrect_code"]
+    assert proofs(client) == []
+    assert [line["user_id"] for line in failures(events, "reauthentication_failed")] == [user.pk]
+    assert submit(client, CONFIRM, {"credential": device.assertion(options)}).status_code == 409
+
+
 @pytest.mark.parametrize(
     "refusal",
     ["another-key", "no-user-verification", "expired", "replaced", "confirmation-expired"],
@@ -524,6 +589,42 @@ def test_refused_verifying_use_keeps_the_bridge(
     assert len(failures(events, "mfa_failed")) == 1
     if refusal == "confirmation-expired":
         assert finish(client, answer).status_code == 409
+
+
+def test_activation_refuses_when_confirmation_expires_during_the_account_lock_wait(
+    monkeypatch: pytest.MonkeyPatch, events: Callable[[], list[dict[str, Any]]]
+) -> None:
+    client, user, _, _ = bridge(codes=True)
+    device = PasskeyDevice()
+    answer = device.assertion(staged_options(client, device))
+    [proof] = proofs(client)
+    clock = SimpleNamespace(time=lambda: proof["at"] + 299)
+    monkeypatch.setattr(security, "time", clock)
+
+    @contextmanager
+    def after_wait(request: HttpRequest) -> Iterator[str]:
+        with credential_write(request) as authority:
+            clock.time = lambda: proof["at"] + 300
+            yield authority
+
+    monkeypatch.setattr(operator_passkeys, "credential_write", after_wait)
+    assert confirmed_page(finish(client, answer))
+    assert factors(user) == ["recovery_codes", "totp"]
+    assert not OutboundMail.objects.filter(recipient=user.email).exists()
+    assert [line["user_id"] for line in failures(events, "mfa_failed")] == [user.pk]
+
+
+def test_activation_keeps_the_existing_passkey_when_the_device_returns_it_again(
+    events: Callable[[], list[dict[str, Any]]],
+) -> None:
+    client, user, first, device = passkey_operator()
+    assert device.verify(client, CONFIRM).status_code == 200
+    options = staged_options(client, device, "Duplicate")
+    assert finish(client, device.assertion(options)).status_code == 400
+    assert Authenticator.objects.get(user=user).pk == first.pk
+    assert b"Computer" in client.get(LIST).content
+    assert not OutboundMail.objects.filter(recipient=user.email).exists()
+    assert [line["user_id"] for line in failures(events, "mfa_failed")] == [user.pk]
 
 
 @pytest.mark.parametrize("codes", [False, True])
@@ -659,6 +760,23 @@ def test_a_passkey_from_another_account_cannot_be_removed() -> None:
     assert Authenticator.objects.filter(pk=foreign.pk).exists()
 
 
+def test_removal_from_a_session_without_current_authority_requires_a_kept_key() -> None:
+    client, user, first, _ = passkey_operator()
+    phone = PasskeyDevice()
+    kept = phone.seed(user, "Phone")
+    assert phone.verify(client, CONFIRM).status_code == 200
+    forget_authority(client)
+
+    refused = console_post(client, removal(first), {})
+    assert kept_key_asked(refused)
+    assert fresh_for(refused) == 0
+    assert set(Authenticator.objects.filter(user=user).values_list("pk", flat=True)) == {
+        first.pk,
+        kept.pk,
+    }
+    assert not OutboundMail.objects.filter(recipient=user.email).exists()
+
+
 def test_parallel_removal_leaves_one_working_passkey() -> None:
     first_client, user, first, first_device = passkey_operator()
     second_device = PasskeyDevice()
@@ -710,6 +828,32 @@ def test_support_entry_requires_a_recent_passkey_confirmation() -> None:
     assert b'value="Ticket 12"' in denied.content
     assert not SupportVisit.objects.exists()
     assert device.verify(client, CONFIRM).status_code == 200
+    missing_reason = console_post(client, entry, {"reason": ""})
+    assert missing_reason.status_code == 400
+    assert b"This field is required." in missing_reason.content
+    assert not SupportVisit.objects.exists()
     opened = console_post(client, entry, {"reason": "Ticket 12"})
     assert (opened.status_code, opened["Location"]) == (303, f"/app/w/{tenant.pk}/")
     assert SupportVisit.objects.get(user=user, tenant_id=tenant.pk).reason == "Ticket 12"
+
+
+def test_support_page_asks_for_a_passkey_if_the_confirming_key_is_removed_during_the_read(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client, user, _, _ = passkey_operator()
+    phone = PasskeyDevice()
+    confirmed = phone.seed(user, "Phone")
+    assert phone.verify(client, CONFIRM).status_code == 200
+    tenant = Tenant.objects.create(name="Customer workspace")
+    current_visit = support.current_visit
+
+    def visit_after_removal(request: HttpRequest) -> SupportVisit | None:
+        elsewhere(lambda: Authenticator.objects.filter(pk=confirmed.pk).delete())
+        return current_visit(request)
+
+    monkeypatch.setattr(support, "current_visit", visit_after_removal)
+    response = client.get(reverse("admin:workspace_tenant", args=[tenant.pk]))
+    assert response.status_code == 200
+    assert b'data-passkey-action="support"' in response.content
+    assert fresh_for(response) == 0
+    assert factors(user) == ["webauthn"]

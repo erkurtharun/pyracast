@@ -95,6 +95,15 @@ def test_passkeys_require_fresh_proof_and_verified_customer_and_never_open_conso
     assert not Authenticator.objects.filter(user=unverified).exists()
 
 
+def test_customer_registration_without_an_open_challenge_leaves_authenticators_unchanged() -> None:
+    user = account("customer")
+    client = signed_in(user, reauthenticated=True)
+    refused = submit(client, MANAGE, {})
+    assert refused.status_code == 409
+    assert not Authenticator.objects.filter(user=user).exists()
+    assert PasskeyDevice().enroll(client).status_code == 200
+
+
 def test_autofill_and_explicit_login_challenges_are_independent_and_single_use() -> None:
     user = account("autofill")
     device = PasskeyDevice()

@@ -50,13 +50,17 @@ class PasskeyDevice:
         options: dict[str, Any],
         *,
         flags: AuthenticatorData.FLAG = AuthenticatorData.FLAG.UP | AuthenticatorData.FLAG.UV,
+        include_credential_data: bool = True,
     ) -> dict[str, Any]:
         self.user_handle = websafe_decode(options["user"]["id"])
-        public_key = CoseKey.for_name("ES256").from_cryptography_key(self.key.public_key())
-        attested = AttestedCredentialData.create(Aaguid.NONE, self.identifier, public_key)
+        attested = b""
+        if include_credential_data:
+            public_key = CoseKey.for_name("ES256").from_cryptography_key(self.key.public_key())
+            flags |= AuthenticatorData.FLAG.AT
+            attested = AttestedCredentialData.create(Aaguid.NONE, self.identifier, public_key)
         data = AuthenticatorData.create(
             sha256(options["rp"]["id"].encode()),
-            flags | AuthenticatorData.FLAG.AT,
+            flags,
             0,
             attested,
         )
