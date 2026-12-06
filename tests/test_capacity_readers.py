@@ -851,6 +851,13 @@ def test_a_later_first_capacity_day_rebuilds_the_seed_like_a_fresh_scan(
     assert after_change == fresh_scan_through(site, moved + DAY)
 
 
+def candidates(site: CapacitySite) -> list[tuple[datetime, datetime | None, float, bool]]:
+    return [
+        (row.starts_at, row.ends_at, row.expected_mwh, "recheck_requested_at" in row.evidence)
+        for row in OutageCandidate.objects.filter(plant=site.plant).order_by("starts_at", "pk")
+    ]
+
+
 def test_a_later_first_capacity_day_does_not_continue_a_stop_from_before_it(
     capacity_site: CapacitySite, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -867,6 +874,11 @@ def test_a_later_first_capacity_day_does_not_continue_a_stop_from_before_it(
     after_change = published(site)
     stop = datetime.combine(moved, time(9), UTC)
     assert after_change == [("short_stop", stop, 90.0, 0.0)]
+    # The stop on the no longer covered day stays listed for review with its recheck notice.
+    assert candidates(site) == [
+        (datetime.combine(moved - DAY, time(11), UTC), None, 90.0, True),
+        (stop, datetime.combine(moved, time(11), UTC), 90.0, False),
+    ]
     assert after_change == fresh_scan_through(site, moved)
 
 
@@ -883,13 +895,6 @@ def test_a_stop_continues_across_two_covered_days_scanned_in_separate_batches(
     start = datetime.combine(day - DAY, time(11), UTC)
     assert continued == [("short_stop", start, 180.0, 0.0)]
     assert continued == fresh_scan_through(site, day)
-
-
-def candidates(site: CapacitySite) -> list[tuple[datetime, datetime | None, float, bool]]:
-    return [
-        (row.starts_at, row.ends_at, row.expected_mwh, "recheck_requested_at" in row.evidence)
-        for row in OutageCandidate.objects.filter(plant=site.plant).order_by("starts_at", "pk")
-    ]
 
 
 def test_a_lower_limit_on_the_second_day_splits_a_joined_stop_like_a_fresh_scan(
