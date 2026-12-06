@@ -8,7 +8,7 @@ from allauth.account.internal.flows.login import (
 from allauth.account.internal.flows.reauthentication import raise_if_reauthentication_required
 from allauth.account.internal.stagekit import LOGIN_SESSION_KEY, clear_login
 from allauth.core.exceptions import ReauthenticationRequired
-from allauth.headless.base.response import UnauthorizedResponse
+from allauth.headless.base.response import ForbiddenResponse, UnauthorizedResponse
 from allauth.headless.base.views import APIView
 from allauth.headless.internal.restkit.inputs import Input
 from allauth.headless.mfa import views
@@ -138,6 +138,8 @@ class ReauthenticateView(StrongestFactor, views.ReauthenticateView):
 
 class ManageRecoveryCodesView(StepUpAnswers, AllauthRecoveryCodesView):
     def handle(self, request: HttpRequest, *args: Any, **kwargs: Any) -> HttpResponseBase:
+        if request.user.is_authenticated and requires_admin_mfa(request.user):
+            return ForbiddenResponse(request)
         if request.method not in {"GET", "HEAD", "POST"} or not request.user.is_authenticated:
             return super().handle(request, *args, **kwargs)
         with credential_write(request) as authorized:

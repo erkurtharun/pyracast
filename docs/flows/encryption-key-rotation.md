@@ -74,7 +74,7 @@ sequenceDiagram
 | Empty `PYRACAST_SECRET_KEY` | Django `ImproperlyConfigured` at the first row inside the transaction: raw traceback and rollback |
 | No rows to rewrite | Exit 0 with "Re-encrypted 0 provider credentials and 0 MFA authenticators." |
 | `check_secrets` with neither secret table, or a release's `check_secrets` fails | Exit 0 "No stored secrets: the tables do not exist yet."; with one table only, exit 1. A failing release stops before maintenance; the serving release and its secrets are unchanged |
-| Fallback removed before a successful run | Provider calls raise `ProviderError("invalid_provider_secret")`; TOTP and recovery verification raises `PermissionDenied`, so staff and superusers, who must have TOTP, cannot sign in |
+| Fallback removed before a successful run | Provider calls raise `ProviderError("invalid_provider_secret")`. Verification of affected TOTP or recovery-code factors raises `PermissionDenied`, including for platform accounts on the code bridge. |
 
 ## Rules and invariants
 

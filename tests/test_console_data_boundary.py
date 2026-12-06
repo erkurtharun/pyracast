@@ -73,6 +73,8 @@ from tests.support.console_records import (
 from tests.support.console_records import console_records as console_records
 from tests.support.domain import NOW, seed_binding
 from tests.support.notifications import freeze
+from tests.support.passkeys import PasskeyDevice
+from tests.support.step_up import with_proof
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -136,6 +138,9 @@ PAGES = (
     ("workspace_provider_account", ("account_id",), 200),
     ("jsi18n", (), 200),
     ("workspace_confirm", (), 200),
+    ("workspace_passkeys", (), 200),
+    ("workspace_passkey_new", (), 200),
+    ("workspace_passkey_removal", ("passkey_id",), 200),
     ("login", (), 302),
     ("password_change", (), 302),
 )
@@ -144,6 +149,7 @@ POST_ONLY = {
     "logout",
     "workspace_decision",
     "workspace_support_open",
+    "workspace_passkey_verify",
     "workspace_invitation_reissue",
     "workspace_invitation_revocation",
     "workspace_provider_account_key",
@@ -168,11 +174,14 @@ def record_url(model: type[Model], view: str, *args: int | str) -> str:
     return reverse(f"admin:{model._meta.label_lower.replace('.', '_')}_{view}", args=args)
 
 
-def console_pages(records: ConsoleRecords, pending_region_id: int) -> list[tuple[str, int]]:
+def console_pages(
+    records: ConsoleRecords, pending_region_id: int, passkey_id: int
+) -> list[tuple[str, int]]:
     system = records.system
     arguments = {
         "region_id": system.region.pk,
         "pending_region_id": pending_region_id,
+        "passkey_id": passkey_id,
         "tenant_id": system.tenant.pk,
         "user_id": system.member.pk,
         "account_id": system.account.pk,
@@ -232,10 +241,12 @@ def test_the_console_keeps_customer_values_out_of_pages_and_records(
         longitude=32.8,
     )
     submitted_plant(replace(system, region=pending))
-    client, _ = verified_admin()
+    client, admin = verified_admin()
+    passkey = PasskeyDevice().seed(admin, "Computer")
+    with_proof(client, admin, "mfa", age=0, reauthenticated=True, type=passkey.type, id=passkey.pk)
     client.defaults["HTTP_ACCEPT_LANGUAGE"] = language
     leaks = []
-    for url, status in console_pages(console_records, pending.pk) + record_pages():
+    for url, status in console_pages(console_records, pending.pk, passkey.pk) + record_pages():
         response = client.get(url)
         assert response.status_code == status, url
         assert response.headers["Content-Language"] == language, url

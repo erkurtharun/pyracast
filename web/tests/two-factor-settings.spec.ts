@@ -502,23 +502,27 @@ test("removing an optional authenticator requires confirmation and cancellation 
     expect(state.removals).toBe(1);
 });
 
-test("a platform administrator sees required MFA without customer enrollment or removal controls", async ({
+test("a platform administrator manages factors in the console, not with customer two-step controls", async ({
     page,
 }) => {
     const state = await mockTwoFactor(page, { enabled: true, admin: true });
     await page.goto("/app/account/");
     await expect(
-        page.getByText("Two-step verification is required for this account."),
-    ).toBeVisible();
+        page.getByRole("link", { name: "Manage passkeys" }),
+    ).toHaveAttribute("href", "/admin/passkeys/");
     await expect(
-        page.getByRole("button", { name: "Remove authenticator app" }),
-    ).not.toBeVisible();
-    await expect(
-        page.getByRole("button", { name: "Set up authenticator" }),
-    ).not.toBeVisible();
-    await expect(
-        page.getByRole("button", { name: "Replace recovery codes" }),
-    ).toBeVisible();
+        page.getByRole("heading", {
+            name: "Two-step verification",
+            exact: true,
+        }),
+    ).toHaveCount(0);
+    for (const name of [
+        "Remove authenticator app",
+        "Set up authenticator",
+        "Replace recovery codes",
+    ]) {
+        await expect(page.getByRole("button", { name })).toHaveCount(0);
+    }
     expect(state.removals).toBe(0);
 });
 

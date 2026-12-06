@@ -25,8 +25,15 @@ from pyracast.accounts.models import (
     WorkspaceRole,
 )
 from pyracast.accounts.operations import remove_workspace_member
-from pyracast.accounts.processes import confirmation
-from pyracast.accounts.security import CONFIRMATION, CONSOLE_PROOF, has_mfa_evidence
+from pyracast.accounts.processes import confirmation, end_stale_reauthentication
+from pyracast.accounts.security import (
+    CONFIRMATION,
+    CONSOLE_PROOF,
+    has_mfa_evidence,
+    has_passkey_evidence,
+    holds_passkey,
+    latest_passkey_confirmation,
+)
 from pyracast.platform_admin.forms import (
     ConfirmationForm,
     SupportEntryForm,
@@ -90,7 +97,7 @@ def workspace(request: HttpRequest, tenant_id: int, *, site: PlatformAdminSite) 
     tenant = get_object_or_404(Tenant, pk=tenant_id)
     proof = (
         None
-        if has_mfa_evidence(request, within=CONFIRMATION)
+        if holds_passkey(request.user) or has_mfa_evidence(request, within=CONFIRMATION)
         else ConfirmationForm(user=request.user)
     )
     return _workspace_page(request, site, tenant, SupportEntryForm(), proof)
@@ -104,13 +111,21 @@ def _workspace_page(
     proof: ConfirmationForm | None,
     *,
     status: int = 200,
+    passkey_refused: bool = False,
 ) -> HttpResponse:
     visit = support.current_visit(request)
+    passkey = holds_passkey(request.user)
+    passkey_proof = latest_passkey_confirmation(request) if passkey else None
     context = workspace_context(tenant) | {
         "confirmation_next": reverse("admin:workspace_tenant", args=(tenant.pk,)),
         "support_return": visit is not None and visit.tenant_id == tenant.pk,
         "support_entry": entry,
         "support_proof": proof,
+        "support_passkey": passkey,
+        "support_passkey_milliseconds": 0
+        if passkey_proof is None
+        else passkey_proof.milliseconds_left,
+        "support_passkey_refused": passkey_refused,
         "support_count": SupportVisit.objects.filter(tenant_id=tenant.pk).count(),
         "support_workspace_url": f"/app/w/{tenant.pk}/",
     }
@@ -128,6 +143,15 @@ def workspace_support_open(
         )
     tenant = get_object_or_404(Tenant, pk=tenant_id)
     entry = SupportEntryForm(request.POST)
+    if holds_passkey(request.user):
+        if not entry.is_valid():
+            return _workspace_page(request, site, tenant, entry, None, status=400)
+        with confirmation(request):
+            end_stale_reauthentication(request)
+            if has_passkey_evidence(request, within=CONFIRMATION):
+                support.open_visit(request, tenant_id, entry.cleaned_data["reason"])
+                return _visited_workspace(tenant_id)
+        return _workspace_page(request, site, tenant, entry, None, status=400, passkey_refused=True)
     proof = (
         None
         if has_mfa_evidence(request, within=CONFIRMATION)
@@ -144,6 +168,10 @@ def workspace_support_open(
         if not valid:
             return _workspace_page(request, site, tenant, entry, proof, status=400)
     support.open_visit(request, tenant_id, entry.cleaned_data["reason"])
+    return _visited_workspace(tenant_id)
+
+
+def _visited_workspace(tenant_id: int) -> HttpResponse:
     return HttpResponse(status=303, headers={"Location": f"/app/w/{tenant_id}/"})
 
 

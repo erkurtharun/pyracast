@@ -35,13 +35,17 @@ from tests.support.account_sessions import (
     session_key,
 )
 from tests.support.api import verified_admin
-from tests.support.auth_lifecycle import totp_code
+from tests.support.auth_lifecycle import PASSWORD, totp_code
+from tests.support.passkeys import PasskeyDevice
 from tests.support.step_up import call, with_proof
 
 pytestmark = pytest.mark.django_db
 CONFIRMATION = "admin/workspace/confirm.html"
-# Sign-out, confirm/, and the support entry, which checks its own code, are exempt.
+# Sign-out, confirm/ and the support entry check their own proof; passkey removal answers with
+# its own page (test_operator_passkeys.py pins which passkey it then asks for).
 UNGUARDED = {"logout", "workspace_confirm", "workspace_support_open"}
+REMOVAL = "workspace_passkey_removal"
+REMOVAL_PAGE = "admin/workspace/passkey_removal.html"
 REDIRECTS = {"login"}
 SAMPLES = {"app_label": "regions", "url": "unknown/"}
 SESSION_TABLES = ('"django_session"', '"usersessions_usersession"')
@@ -84,7 +88,7 @@ def writes(queries: CaptureQueriesContext) -> list[str]:
 
 
 def test_the_routes_that_need_no_confirmation_are_console_routes() -> None:
-    assert {name for _route, name in ROUTES} >= UNGUARDED | REDIRECTS
+    assert {name for _route, name in ROUTES} >= UNGUARDED | REDIRECTS | {REMOVAL}
 
 
 def stale_admin(evidence: str) -> tuple[Client, User]:
@@ -99,13 +103,22 @@ def stale_admin(evidence: str) -> tuple[Client, User]:
 def test_a_console_write_without_recent_mfa_evidence_is_refused_and_stores_nothing(
     route: str, name: str, evidence: str
 ) -> None:
-    client, _ = stale_admin(evidence)
+    client, user = stale_admin(evidence)
+    address = concrete(route)
+    if name == REMOVAL:
+        keys = [PasskeyDevice().seed(user, label) for label in ("Computer", "Phone")]
+        address = reverse(f"admin:{REMOVAL}", args=[keys[0].pk])
     client.get("/admin/")
 
     with CaptureQueriesContext(connection) as queries:
-        response = client.post(concrete(route), {"action": "approve", "language": "tr"})
+        response = client.post(address, {"action": "approve", "language": "tr"})
 
-    if name in REDIRECTS:
+    if name == REMOVAL:
+        assert response.status_code == 403
+        assert REMOVAL_PAGE in {template.name for template in response.templates}
+        assert writes(queries) == []
+        assert Authenticator.objects.filter(pk__in=[key.pk for key in keys]).count() == 2
+    elif name in REDIRECTS:
         assert response.status_code == 302
         assert writes(queries) == []
     elif name in UNGUARDED:
@@ -155,41 +168,62 @@ EVIDENCE: dict[str, tuple[str, float, bool, bool]] = {
 }
 
 
+@pytest.mark.django_db(databases=["default", "auth_cache"], transaction=True)
 @pytest.mark.parametrize("evidence", EVIDENCE)
 def test_the_console_and_the_api_agree_on_recent_mfa_evidence(evidence: str) -> None:
     method, age, reauthenticated, recent = EVIDENCE[evidence]
     NotificationSettings.objects.update_or_create(pk=1, defaults={"max_recipients": 5})
     client, user = verified_admin(confirmed=False)
+    user.set_password(PASSWORD)
+    user.save(update_fields=["password"])
+    client.force_login(user)
+    with_proof(client, user, "mfa", age=0, reauthenticated=False, **factor_of(user))
     extra = factor_of(user) if method == "mfa" else {}
-    RecoveryCodes.activate(user)
     if evidence != "sign-in only":
         with_proof(client, user, method, age=age, reauthenticated=reauthenticated, **extra)
 
-    api = client.get("/api/auth/browser/v1/account/authenticators/recovery-codes")
     console = client.post(
         reverse("admin:workspace_settings"), {"max_recipients": 8, "expected_max_recipients": 5}
     )
+    api = call(
+        client,
+        "post",
+        "account/password/change",
+        {"current_password": PASSWORD, "new_password": PASSWORD + "-new"},
+    )
 
+    assert api.status_code == 401
+    user.refresh_from_db()
     if recent:
-        assert api.status_code == 200
+        assert api.json()["meta"]["password_changed"] is True
+        assert user.check_password(PASSWORD + "-new")
         assert console.status_code == 302
         assert NotificationSettings.objects.get().max_recipients == 8
     else:
-        assert api.status_code == 401
         assert [error["code"] for error in api.json()["errors"]] == [
             "mfa_reauthentication_required"
         ]
+        assert user.check_password(PASSWORD)
         assert refused(console)
         assert NotificationSettings.objects.get().max_recipients == 5
 
 
 def test_evidence_of_a_removed_authenticator_is_not_recent() -> None:
     client, user = verified_admin(confirmed=False)
+    user.set_password(PASSWORD)
+    user.save(update_fields=["password"])
+    client.force_login(user)
+    with_proof(client, user, "mfa", age=0, reauthenticated=False, **factor_of(user))
     codes = Authenticator.objects.create(user=user, type="recovery_codes", data={})
     with_proof(client, user, "mfa", age=0, reauthenticated=True, type=codes.type, id=codes.pk)
     codes.delete()
 
-    api = client.get("/api/auth/browser/v1/account/authenticators/recovery-codes")
+    api = call(
+        client,
+        "post",
+        "account/password/change",
+        {"current_password": PASSWORD, "new_password": PASSWORD + "-new"},
+    )
     console = client.post(reverse("admin:workspace_settings"), {})
 
     assert api.status_code == 401
@@ -361,14 +395,21 @@ def test_a_console_confirmation_holds_only_while_the_credential_state_it_was_giv
     assert client.get(reverse("admin:index")).status_code == 200
 
 
-# Credential changes another session commits while a console write runs; regenerating the
-# recovery codes also ends the account's other sessions.
-CHANGES_ELSEWHERE: dict[str, Callable[[Client], Any]] = {
-    "recovery-codes-regenerated": lambda other: call(
-        other, "post", "account/authenticators/recovery-codes"
+# Credential changes another session commits while a console write runs, with that session's
+# answer; a password change also ends every session of the account.
+CHANGES_ELSEWHERE: dict[str, tuple[Callable[[Client], Any], int]] = {
+    "password-changed": (
+        lambda other: call(
+            other,
+            "post",
+            "account/password/change",
+            {"current_password": PASSWORD, "new_password": PASSWORD + "-new"},
+        ),
+        401,
     ),
-    "address-removed": lambda other: call(
-        other, "delete", "account/email", {"email": "second@example.com"}
+    "address-removed": (
+        lambda other: call(other, "delete", "account/email", {"email": "second@example.com"}),
+        200,
     ),
 }
 
@@ -382,6 +423,10 @@ def test_a_console_write_that_passed_its_check_completes_and_the_next_one_is_ref
     # credential change committed later ends the confirmation for the next request.
     client, secret, now = operator
     user = User.objects.get(username="operator")
+    user.set_password(PASSWORD)
+    user.save(update_fields=["password"])
+    client.force_login(user)
+    with_proof(client, user, "mfa", age=60, reauthenticated=False, **factor_of(user))
     RecoveryCodes.activate(user)
     EmailAddress.objects.create(
         user=user, email="operator@example.com", verified=True, primary=True
@@ -398,21 +443,24 @@ def test_a_console_write_that_passed_its_check_completes_and_the_next_one_is_ref
     with_proof(other, user, "mfa", age=0, reauthenticated=True, **factor_of(user))
     checked = processes.end_stale_reauthentication
     answers: list[int] = []
+    commit, answer = CHANGES_ELSEWHERE[change]
 
     def changed_after_the_check(request: Any) -> None:
         checked(request)
         if request.path == settings_path and not answers:
-            elsewhere(lambda: answers.append(CHANGES_ELSEWHERE[change](other).status_code))
+            elsewhere(lambda: answers.append(commit(other).status_code))
 
     monkeypatch.setattr(processes, "end_stale_reauthentication", changed_after_the_check)
 
     response = client.post(settings_path, {"max_recipients": 8, "expected_max_recipients": 5})
     following = client.post(settings_path, {"max_recipients": 9, "expected_max_recipients": 8})
 
-    assert answers == [200]
+    assert answers == [answer]
     assert response.status_code == 302
     assert NotificationSettings.objects.get().max_recipients == 8
-    if change == "recovery-codes-regenerated":
+    if change == "password-changed":
+        user.refresh_from_db()
+        assert user.check_password(PASSWORD + "-new")
         assert following.status_code == 302
         assert following["Location"].startswith(reverse("admin:login"))
         assert client.get("/api/session/").json()["user"] is None

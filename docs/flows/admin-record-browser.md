@@ -56,7 +56,8 @@ sequenceDiagram
 
 ## Authorization
 
-- Site gate (every route except `login/`, including `catch_all_view`, `app_index` and `r/`): `PlatformAdminSite.has_permission` = `has_platform_admin_session` (active staff superuser, session MFA record of type `totp` or `recovery_codes` bound to a live authenticator of that user). A failure redirects to the login hand-off. Every request also needs a proof by the authenticator within the last hour and an unsafe one a recent confirmation, else the 403 confirmation page (`admin-console-access`).
+- All record routes use the [console gate](admin-console-access.md). It checks the platform
+  role, live MFA evidence and the applicable proof window.
 - Model gate: `ReadOnlyAdmin` returns False for add, change and delete; the routes for add, delete and the `{id}/` redirect do not exist (404), and a POST to `change/` raises `PermissionDenied`. No registration offers an action (`get_actions` is empty) or an editable column. View permission stays stock, which a superuser always has.
 - Rows: `get_queryset` applies `LIVE_ROWS`, so every model tied to a plant location leaves out the rows of a trashed location in its list, count, change and history views; rows whose link is empty, such as an account-level request attempt or audit event, stay. A platform administrator can browse permitted rows across all workspaces. Provider accounts, forecast results and production observations have no record-browser registration.
 

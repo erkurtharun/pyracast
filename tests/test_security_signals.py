@@ -91,6 +91,8 @@ WRITTEN = frozenset(
         "password_reset_requested",
         "social_login_refused",
         "reauthentication_failed",
+        # The bridge retirement writes it directly; allauth's signal would also end sessions.
+        "mfa_removed",
         "mfa_secret_unreadable",
         "login_locked",
         "password_change_failed",

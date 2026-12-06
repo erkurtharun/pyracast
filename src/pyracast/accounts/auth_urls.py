@@ -47,6 +47,7 @@ urlpatterns = [
         require_http_methods(["GET", "POST"])(
             passkey_views.ReauthenticateView.as_api_view(client=Client.BROWSER)
         ),
+        name="passkey_reauthenticate",
     ),
     path(
         "auth/signup", CompanySignupView.as_api_view(client=Client.BROWSER), name="password_signup"

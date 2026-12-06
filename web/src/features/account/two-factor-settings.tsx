@@ -14,7 +14,6 @@ import {
     type AuthenticatorRecord,
     type AuthResult,
 } from "@/lib/auth-api";
-import { contactEmail } from "@/lib/public-metadata";
 import { refreshExpiredSession } from "./security-reauthentication";
 import { StepUpPrompt, stepUpMode, useStepUp } from "./step-up";
 import { AuthenticatorSetup } from "./authenticator-setup";
@@ -44,11 +43,9 @@ function refused(failure: unknown) {
 }
 
 export function TwoFactorSettings({
-    mfaRequired,
     email,
     onTotpChange,
 }: {
-    mfaRequired: boolean;
     email: string;
     onTotpChange: () => void;
 }) {
@@ -311,7 +308,7 @@ export function TwoFactorSettings({
                 <h2 ref={titleRef} tabIndex={-1}>
                     {t("twoFactor")}
                 </h2>
-                <TwoFactorStatusTag view={view} mfaRequired={mfaRequired} />
+                <TwoFactorStatusTag view={view} />
             </div>
             {notice && (
                 <div className="notice" role="status">
@@ -359,24 +356,16 @@ export function TwoFactorSettings({
             )}
             {!stepUp.pending && view.kind === "disabled" && (
                 <div className="mfa-actions">
-                    {mfaRequired ? (
-                        <div className="notice" role="status">
-                            {t("policySetupUnavailable", {
-                                contact: contactEmail,
-                            })}
-                        </div>
-                    ) : (
-                        <button
-                            className="button"
-                            type="button"
-                            disabled={busy}
-                            onClick={() => void startSetup()}
-                        >
-                            {running === "setup"
-                                ? t("working")
-                                : t("setupAuthenticator")}
-                        </button>
-                    )}
+                    <button
+                        className="button"
+                        type="button"
+                        disabled={busy}
+                        onClick={() => void startSetup()}
+                    >
+                        {running === "setup"
+                            ? t("working")
+                            : t("setupAuthenticator")}
+                    </button>
                 </div>
             )}
             {!stepUp.pending && view.kind === "enrolling" && (
@@ -409,7 +398,6 @@ export function TwoFactorSettings({
             {!stepUp.pending && view.kind === "enabled" && (
                 <EnabledPanel
                     facts={view.facts}
-                    mfaRequired={mfaRequired}
                     busy={busy}
                     onReplace={() => show({ kind: "confirmReplace", facts })}
                     onRemove={() => show({ kind: "confirmRemove", facts })}
@@ -442,18 +430,16 @@ export function TwoFactorSettings({
                     onCancel={() => show({ kind: "enabled", facts })}
                 />
             )}
-            {!stepUp.pending &&
-                view.kind === "confirmRemove" &&
-                !mfaRequired && (
-                    <ConfirmStep
-                        headingRef={stepHeadingRef}
-                        action="remove"
-                        busy={busy}
-                        working={running === "remove"}
-                        onConfirm={() => void remove()}
-                        onCancel={() => show({ kind: "enabled", facts })}
-                    />
-                )}
+            {!stepUp.pending && view.kind === "confirmRemove" && (
+                <ConfirmStep
+                    headingRef={stepHeadingRef}
+                    action="remove"
+                    busy={busy}
+                    working={running === "remove"}
+                    onConfirm={() => void remove()}
+                    onCancel={() => show({ kind: "enabled", facts })}
+                />
+            )}
         </section>
     );
 }
