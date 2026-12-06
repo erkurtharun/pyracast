@@ -78,6 +78,7 @@ ROUTE_POLICIES: Mapping[str, Mapping[str, Policy]] = {
         "GET": Policy(Access.MEMBER, support=SupportScreen.PORTFOLIO),
         "POST": Policy(Access.ADMIN, Throttle.SUBMISSION),
     },
+    TENANT + "sites/location-check/": {"POST": Policy(Access.ADMIN, Throttle.SUBMISSION)},
     TENANT + "trash/regions/": {"GET": Policy(Access.ADMIN, support=SupportScreen.TRASH)},
     REGION: {"DELETE": ADMIN},
     REGION + "location-change-requests/": {
@@ -94,6 +95,7 @@ ROUTE_POLICIES: Mapping[str, Mapping[str, Policy]] = {
     REGION + "restore/": {"POST": Policy(Access.ADMIN, Throttle.SUBMISSION)},
     REGION + "resubmit/": {"POST": Policy(Access.ADMIN, Throttle.SUBMISSION)},
     PLANT: {"PUT": ADMIN},
+    PLANT + "capacity/": {"POST": ADMIN},
     PLANT + "change-requests/incidents/": {"POST": Policy(Access.MEMBER, Throttle.SUBMISSION)},
     PLANT + "change-requests/production/": {
         "POST": Policy(Access.MEMBER, Throttle.PRODUCTION_IMPORT)

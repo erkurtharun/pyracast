@@ -159,7 +159,7 @@ def test_extensions_equal_the_declared_schema_objects() -> None:
     assert installed == {item.name for item in SCHEMA_OBJECTS if isinstance(item, Extension)}
 
 
-def test_shadow_issues_reference_facts_and_configuration_of_the_same_plant() -> None:
+def test_forecasts_reference_facts_capacity_and_configuration_of_the_same_plant() -> None:
     keys = {
         (tuple(columns), parent, tuple(targets))
         for _, child, columns, parent, targets, *_ in foreign_keys()
@@ -168,4 +168,5 @@ def test_shadow_issues_reference_facts_and_configuration_of_the_same_plant() -> 
     assert keys == {
         (("configuration_id", "plant_id"), "plants_plantconfiguration", ("id", "plant_id")),
         (("facts_id", "plant_id"), "plants_plantmethodfacts", ("id", "plant_id")),
+        (("capacity_id", "plant_id"), "plants_plantcapacity", ("id", "plant_id")),
     }

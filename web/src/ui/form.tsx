@@ -145,13 +145,19 @@ function useControl(name: string | undefined, hint?: string) {
     };
 }
 
+export function useFieldError(name: string) {
+    return useContext(FormErrors)[name];
+}
+
 function Messages({
     id,
     hint,
+    warningHint,
     error,
 }: {
     id: string;
     hint?: string;
+    warningHint?: boolean;
     error?: string;
 }) {
     return (
@@ -162,7 +168,12 @@ function Messages({
                 </span>
             )}
             {hint && (
-                <span className="field-hint" id={`${id}-hint`}>
+                <span
+                    className={
+                        warningHint ? "field-hint field-warning" : "field-hint"
+                    }
+                    id={`${id}-hint`}
+                >
                     {hint}
                 </span>
             )}
@@ -176,6 +187,7 @@ export function Field({
     type = "text",
     required = false,
     hint,
+    warningHint,
     onChange,
     ...input
 }: {
@@ -185,14 +197,18 @@ export function Field({
     defaultValue?: string | number;
     value?: string;
     required?: boolean;
-    min?: number;
-    max?: number;
+    min?: number | string;
+    max?: number | string;
     step?: string;
     pattern?: string;
     title?: string;
     placeholder?: string;
     autoComplete?: string;
+    autoCapitalize?: string;
+    spellCheck?: boolean;
+    inputMode?: "decimal";
     hint?: string;
+    warningHint?: boolean;
     maxLength?: number;
     minLength?: number;
     onChange?: ChangeEventHandler<HTMLInputElement>;
@@ -209,7 +225,12 @@ export function Field({
                 required={required}
                 onChange={onChange}
             />
-            <Messages id={control.id} hint={hint} error={control.error} />
+            <Messages
+                id={control.id}
+                hint={hint}
+                warningHint={warningHint}
+                error={control.error}
+            />
         </div>
     );
 }
@@ -448,6 +469,8 @@ export function ActionForm({
     variant = "primary",
     onEdit,
     attempt,
+    repeatSubmit,
+    actions,
     guard = true,
     unsaved = false,
 }: {
@@ -463,6 +486,8 @@ export function ActionForm({
     variant?: Variant;
     // The owner's write whose answer was lost, while it keeps it: whether a submission of `data` sends it again.
     attempt?: { repeats: (data: FormData) => boolean } | null;
+    repeatSubmit?: string;
+    actions?: ReactNode;
     guard?: boolean;
     unsaved?: boolean;
 }) {
@@ -596,8 +621,11 @@ export function ActionForm({
                                 className={buttonClass(variant)}
                                 type="submit"
                             >
-                                {busy ? t("saving") : submit}
+                                {busy
+                                    ? t("saving")
+                                    : (repeats && repeatSubmit) || submit}
                             </button>
+                            {actions}
                             <span className="form-status" aria-live="polite">
                                 {state.status === "success" && success !== null
                                     ? (success ?? t("saved"))

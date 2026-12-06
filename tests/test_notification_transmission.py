@@ -145,8 +145,8 @@ def test_open_connection_does_not_authorize_a_changed_delivery(
         assert (delivery.status, delivery.last_error) == ("skipped", code)
 
 
-@pytest.mark.parametrize("zone", ["Europe/Istanbul", "Europe/Berlin"])
-def test_prepared_delivery_stops_after_a_location_move(zone: str) -> None:
+@pytest.mark.parametrize("latitude", [40.5, 41.0])
+def test_prepared_delivery_stops_after_a_location_move(latitude: float) -> None:
     delivery = ready()
     _, operator = verified_admin()
     region_id = delivery.schedule.region_id
@@ -158,9 +158,8 @@ def test_prepared_delivery_stops_after_a_location_move(zone: str) -> None:
             operator,
             region_id,
             expected_revision=1,
-            latitude=41,
+            latitude=latitude,
             longitude=29,
-            timezone=zone,
             reason="Correct the plant location.",
         )
 

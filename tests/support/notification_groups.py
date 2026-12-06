@@ -41,7 +41,11 @@ def second_workspace(system: System, name: str = "Second") -> System:
     tenant = Tenant.objects.create(name=name)
     Membership.objects.create(user=administrator, tenant=tenant, role=WorkspaceRole.ADMIN)
     region = submit_region(
-        administrator, tenant.pk, name=name, latitude=41, longitude=30, timezone="Europe/Istanbul"
+        administrator,
+        tenant.pk,
+        name=name,
+        latitude=41,
+        longitude=30,
     )
     binding = seed_binding(
         system.admin,

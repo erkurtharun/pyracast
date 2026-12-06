@@ -74,11 +74,13 @@ export function Outages({
     timezone,
     onChanged,
     configuration,
+    capacity,
 }: {
     scope: PlantScope;
     timezone: string;
     onChanged: () => Promise<unknown>;
     configuration?: Configuration | null;
+    capacity: Plant["capacity"];
 }) {
     const t = useTranslations("Outages");
     const csvFile = useTranslations("CsvFile");
@@ -193,11 +195,15 @@ export function Outages({
         ((change: OutageChange) =>
             lost.payload === attemptPayload(change, direct, configured));
     const ceilings = (outage?: Outage): Ceilings | undefined =>
-        configuration &&
-        (!outage ||
-            !outage.ends_at ||
-            outage.declared_configuration_id === configuration.id)
-            ? configuration
+        configuration
+            ? {
+                  rows: capacity.rows,
+                  ...((!outage?.ends_at ||
+                      outage.declared_configuration_id ===
+                          configuration.id) && {
+                      inverter_capacity_mw: configuration.inverter_capacity_mw,
+                  }),
+              }
             : undefined;
     const holdText = (hold: Hold) =>
         hold === "held"
@@ -313,7 +319,7 @@ export function Outages({
                 propose={propose}
                 locked={!!workflow || !!lost}
                 outages={resource.data?.results}
-                ceilings={configuration ?? undefined}
+                ceilings={ceilings()}
                 reviewId={reviewId}
                 onReview={setReviewId}
                 onChanged={onChanged}

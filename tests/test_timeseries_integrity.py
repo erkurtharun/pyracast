@@ -12,13 +12,16 @@ from pyracast.metering.models import EpiasCollectionJob, EpiasConnection, EpiasS
 from pyracast.plants.models import (
     CalibrationActivation,
     CalibrationRun,
+    CapacityOrigin,
     Plant,
+    PlantCapacity,
+    PlantCapacityRow,
     PlantConfiguration,
     PlantSubmission,
     ProductionObservation,
 )
 from pyracast.regions.models import Region
-from tests.support.domain import NOW, System, make_system, seed_binding
+from tests.support.domain import NOW, System, make_system, plant_today, seed_binding
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -41,6 +44,8 @@ def owners() -> tuple[System, PlantConfiguration, PlantConfiguration]:
         capacity_semantics_verified=True,
     )
     first = PlantConfiguration.objects.create(
+        production_start=plant_today(),
+        mounting_type="fixed",
         region_id=plant.region_id,
         plant=plant,
         binding=system.binding,
@@ -49,10 +54,11 @@ def owners() -> tuple[System, PlantConfiguration, PlantConfiguration]:
         longitude=system.binding.longitude,
         timezone=system.binding.timezone,
         revision=1,
-        dc_capacity_mw=1,
         created_by=system.member,
     )
     second = PlantConfiguration.objects.create(
+        production_start=plant_today(),
+        mounting_type="fixed",
         region_id=other.region_id,
         plant=other,
         binding=other_binding,
@@ -61,7 +67,6 @@ def owners() -> tuple[System, PlantConfiguration, PlantConfiguration]:
         longitude=other_binding.longitude,
         timezone=other_binding.timezone,
         revision=1,
-        dc_capacity_mw=1,
         created_by=system.member,
     )
     return system, first, second
@@ -108,7 +113,8 @@ def test_configuration_creation_requires_one_region_owner(
         "longitude": first.longitude,
         "timezone": first.timezone,
         "revision": 2,
-        "dc_capacity_mw": 1,
+        "production_start": first.production_start,
+        "mounting_type": first.mounting_type,
         "created_by": system.member,
     }
     values[field] = getattr(second, field)
@@ -129,7 +135,11 @@ def test_configuration_owner_keys_protect_parent_updates(
     ):
         if parent == "plant":
             empty = Region.objects.create(
-                tenant=second.region.tenant, name="Empty", latitude=42, longitude=31, timezone="UTC"
+                tenant=second.region.tenant,
+                name="Empty",
+                latitude=39.9,
+                longitude=31,
+                timezone="Europe/Istanbul",
             )
             Plant.objects.filter(pk=first.plant_id).update(region=empty)
         else:
@@ -214,6 +224,7 @@ def test_database_rejects_configuration_from_another_tenant(
                 PlantIncident.objects.create(
                     plant=first.plant,
                     declared_configuration=second,
+                    declared_dc_mw=1,
                     kind="grid",
                     title="Unavailable",
                     starts_at=NOW,
@@ -263,24 +274,44 @@ def test_database_rechecks_parent_configuration_ownership(
 @pytest.mark.parametrize(
     "values",
     [
-        {"dc_capacity_mw": 0},
-        {"dc_capacity_mw": float("nan")},
         {"inverter_capacity_mw": float("inf")},
-        {"export_limit_mw": -1},
         {"measurement_basis": "unknown"},
         {"mounting_type": "dual_axis"},
-        {"mounting_type": "fixed", "surface_tilt_degrees": float("nan")},
-        {"mounting_type": "fixed", "surface_azimuth_degrees": 360},
-        {"mounting_type": "tracking", "surface_tilt_degrees": 30},
+        {"mounting_type": "unknown"},
     ],
 )
 def test_database_rejects_invalid_customer_declaration(
     owners: tuple[System, PlantConfiguration, PlantConfiguration], values: dict[str, Any]
 ) -> None:
     system, first, _ = owners
-    fields = {"plant": first.plant, "submitted_by": system.member, "dc_capacity_mw": 1} | values
+    fields = {
+        "plant": first.plant,
+        "submitted_by": system.member,
+        "mounting_type": "fixed",
+        "production_start": first.production_start,
+    } | values
     with pytest.raises(IntegrityError), transaction.atomic():
         PlantSubmission.objects.create(**fields)
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [("dc_capacity_mw", 0), ("dc_capacity_mw", float("nan")), ("export_limit_mw", -1)],
+)
+def test_database_rejects_invalid_dated_capacity(
+    owners: tuple[System, PlantConfiguration, PlantConfiguration], field: str, value: float
+) -> None:
+    system, first, _ = owners
+    capacity = PlantCapacity.objects.create(
+        plant=first.plant,
+        revision=1,
+        recorded_at=NOW,
+        actor=system.member,
+        origin=CapacityOrigin.WORKSPACE,
+    )
+    values = {"dc_capacity_mw": 1.0, "export_limit_mw": 1.0} | {field: value}
+    with pytest.raises(IntegrityError, match=f"plantcapacityrow_{field}_chk"), transaction.atomic():
+        PlantCapacityRow.objects.create(capacity=capacity, entry=1, first_day=NOW.date(), **values)
 
 
 def test_epias_archive_keeps_job_configuration_and_connection_lineage(

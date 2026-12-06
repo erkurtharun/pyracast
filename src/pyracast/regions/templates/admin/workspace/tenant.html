@@ -1,5 +1,5 @@
 {% extends "admin/workspace/base.html" %}
-{% load i18n %}
+{% load i18n capacity_format %}
 {% block title %}{{ tenant.name }}{% endblock %}
 {% block heading %}{{ tenant.name }}{% endblock %}
 {% block backlink %}<a href="{% url 'admin:workspace_tenants' %}" class="back-link">{% translate "Workspaces" %}</a>{% endblock %}
@@ -57,7 +57,7 @@
               <span class="row-meta">{{ summary.latitude }}°, {{ summary.longitude }}° · {{ summary.timezone }}</span>
             </span></th>
             <td data-label="{% translate "Review" context "review status" %}"><span class="badge badge--{{ summary.status|slugify }}">{{ summary.status_label }}</span></td>
-            <td data-label="{% translate "Panel capacity (MWp)" %}">{% if plant.capacity_mw is not None %}{{ plant.capacity_mw }}{% else %}<span class="muted">{% translate "Not set" %}</span>{% endif %}</td>
+            <td data-label="{% translate "Panel capacity (MWp)" %}">{% if plant.capacity_mw is not None %}{{ plant.capacity_mw|capacity_number }}{% else %}<span class="muted">{% translate "Not set" %}</span>{% endif %}</td>
             {% if summary.connection %}<td data-label="{% translate "Connection" %}"><span class="badge badge--{{ summary.connection|slugify }}">{% translate summary.connection %}</span></td>{% else %}<td class="cell-empty"></td>{% endif %}
           </tr>{% endwith %}{% endfor %}</tbody>
         </table>

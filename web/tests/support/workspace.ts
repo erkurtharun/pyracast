@@ -68,19 +68,30 @@ export const plant = {
         id: 31,
         revision: 1,
         created_at: "2026-01-01T00:00:00Z",
-        dc_capacity_mw: 5,
         inverter_capacity_mw: 4,
-        export_limit_mw: null,
         measurement_basis: "net_export",
+        mounting_type: "tracking",
+        production_start: "2026-01-01",
+        eic: "",
     },
     parameters: {
-        dc_capacity_mw: 5,
         inverter_capacity_mw: 4,
-        export_limit_mw: null,
         measurement_basis: "net_export",
-        mounting_type: "unknown",
-        surface_tilt_degrees: null,
-        surface_azimuth_degrees: null,
+        mounting_type: "tracking",
+        production_start: "2026-01-01",
+        eic: "",
+    },
+    capacity: {
+        revision: 1,
+        rows: [
+            {
+                entry: 1,
+                first_day: "2026-01-01",
+                state: "current",
+                dc_capacity_mw: 5,
+                export_limit_mw: 4,
+            },
+        ],
     },
     parameters_revision: 1,
 } satisfies Mock<Schemas["PlantOutput"]>;
@@ -242,6 +253,9 @@ export async function mockApi(
             );
         else if (/\/api\/tenants\/\d+\/change-requests\/$/.test(path)) {
             data = answer("PaginatedChangeRequestSummaryOutputList", paged([]));
+        } else if (path === "/api/tenants/1/sites/location-check/") {
+            await route.fulfill({ status: 204 });
+            return;
         } else if (
             path === "/api/tenants/1/regions/" ||
             path === "/api/tenants/1/sites/"
@@ -257,21 +271,46 @@ export async function mockApi(
                 return;
             }
             if (method === "POST") {
+                const body = route
+                    .request()
+                    .postDataJSON() as Schemas["SiteInput"];
+                const { name, latitude, longitude } = body;
                 const created = {
                     ...region,
-                    ...route.request().postDataJSON(),
+                    name,
+                    latitude,
+                    longitude,
                     status: "pending",
                     reminder: null,
                     plant: {
                         ...plant,
-                        ...route.request().postDataJSON(),
+                        name,
                         current_configuration: null,
                         parameters: {
-                            ...plant.parameters,
-                            ...route.request().postDataJSON(),
+                            inverter_capacity_mw:
+                                body.inverter_capacity_mw ?? null,
+                            measurement_basis:
+                                body.measurement_basis ?? "net_export",
+                            mounting_type: body.mounting_type,
+                            production_start: body.production_start,
+                            eic: body.eic ?? "",
+                        },
+                        capacity: {
+                            revision: 1,
+                            rows: [
+                                {
+                                    entry: 1,
+                                    state: "current",
+                                    first_day:
+                                        body.capacities_from ??
+                                        body.production_start,
+                                    dc_capacity_mw: body.dc_capacity_mw,
+                                    export_limit_mw: body.export_limit_mw,
+                                },
+                            ],
                         },
                     },
-                };
+                } satisfies Mock<Schemas["SiteOutput"]>;
                 submittedSite = created;
                 submittedPlant = created.plant;
                 data = answer("SiteOutput", created);

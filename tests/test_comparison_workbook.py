@@ -1,3 +1,4 @@
+from dataclasses import replace
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
 from io import BytesIO
@@ -23,6 +24,7 @@ from pyracast.plants.comparison_workbook import comparison_workbook
 from pyracast.plants.models import MeasurementBasis, ProductionObservation
 from pyracast.regions.models import Region
 from tests.support.domain import NOW
+from tests.support.method_issues import FACTS, enrol_capacity
 from tests.support.series_reads import SeriesReads, local_day, retrospective_plan_issue
 from tests.support.series_reads import series_reads_fixture as series_reads_fixture
 
@@ -473,6 +475,8 @@ def test_viewer_can_export_the_full_past_year_and_other_tenants_cannot(
 @pytest.mark.django_db(transaction=True)
 def test_workbook_keeps_dates_earlier_than_excels_epoch_readable(series_reads: SeriesReads) -> None:
     first_excel_day = date(1900, 1, 1)
+    earliest = replace(FACTS[0], first_day=first_excel_day - timedelta(days=1))
+    enrol_capacity(series_reads.plant, series_reads.system.admin, NOW, (earliest, *FACTS[1:]))
     offset = (first_excel_day - local_day(0)).days
     series_reads.retrospective(offset, time(8, 50), power_mw=5)
     series_reads.meter(offset, 2)

@@ -21,11 +21,12 @@ from pyracast.accounts.models import (
 )
 from pyracast.accounts.session_tag import TAG
 from pyracast.notifications.models import NotificationDelivery
+from pyracast.plants.capacity import Values
 from pyracast.plants.operations import create_plant
 from pyracast.plants.parameters import PlantParameters
 from tests.support.api import verified_admin
 from tests.support.auth_lifecycle import totp_code
-from tests.support.domain import make_system
+from tests.support.domain import make_system, plant_today
 from tests.support.step_up import with_proof
 from tests.support.support_visits import open_path, operator_session, visits
 
@@ -196,7 +197,10 @@ def test_entry_with_stale_console_proof_hides_workspace_details(reason: str, unk
         system.member,
         system.tenant.pk,
         system.region.pk,
-        PlantParameters(name="Confidential array", dc_capacity_mw=10),
+        PlantParameters(
+            name="Confidential array", production_start=plant_today(), mounting_type="fixed"
+        ),
+        Values(10, 10),
     )
     client, operator = verified_admin(confirmed=False)
     Authenticator.objects.filter(user=operator).delete()

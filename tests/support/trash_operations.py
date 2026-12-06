@@ -6,6 +6,7 @@ from django.db.models import Q
 from pyracast.connections.models import SiteBinding
 from pyracast.forecasts.models import RequestAttempt
 from pyracast.irradiance import local_day_bounds
+from pyracast.plants.capacity import Values
 from pyracast.plants.models import CalibrationRun, Plant, PlantConfiguration, ProductionObservation
 from pyracast.plants.operations import create_plant
 from pyracast.plants.parameters import PlantParameters
@@ -58,6 +59,8 @@ PURGED = frozenset(
         "plants.ForecastIssuance",
         "plants.MethodIssue",
         "plants.Plant",
+        "plants.PlantCapacity",
+        "plants.PlantCapacityRow",
         "plants.PlantConfiguration",
         "plants.PlantEvent",
         "plants.PlantMethodFacts",
@@ -79,7 +82,7 @@ def sibling(system: System) -> tuple[Region, SiteBinding]:
     region = Region.objects.create(
         tenant=system.tenant,
         name="Other region",
-        latitude=41 + Region.objects.filter(tenant=system.tenant).count(),
+        latitude=39.7 + Region.objects.filter(tenant=system.tenant).count() / 1000,
         longitude=29,
         timezone=system.region.timezone,
     )
@@ -105,7 +108,12 @@ def sibling_plant(system: System) -> Plant:
         system.member,
         system.tenant.pk,
         region.pk,
-        PlantParameters(name="Second plant", dc_capacity_mw=2),
+        PlantParameters(
+            production_start=(NOW - timedelta(days=100)).date(),
+            mounting_type="fixed",
+            name="Second plant",
+        ),
+        Values(2, 2, (NOW - timedelta(days=100)).date()),
     )
     assert plant.current_configuration_id is not None
     PlantConfiguration.objects.filter(pk=plant.current_configuration_id).update(

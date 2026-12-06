@@ -53,6 +53,7 @@ from pyracast.notifications.preparation import compose
 from pyracast.notifications.scheduler import enqueue_due
 from pyracast.orchestration.kinds import METHOD_ISSUE, OUTAGE_DETECTION
 from pyracast.plants.approval import approve_region
+from pyracast.plants.capacity import capacity_rows
 from pyracast.plants.issue_choice import chosen_days
 from pyracast.plants.method_outlook import method_outlook
 from pyracast.plants.models import MethodIssue, MethodIssueStatus, Plant, PlantMethodFacts
@@ -67,8 +68,9 @@ from tests.support.api import verified_admin
 from tests.support.domain import FakeAdapter
 from tests.support.method_email import issue
 from tests.support.method_issues import (
-    FACTS,
     HISTORY_FROM,
+    capacity_of,
+    enrol_capacity,
     fake_version,
     recorded_access,
     weather_transport,
@@ -99,12 +101,14 @@ def _approve_ob4_plant(site_free: SiteFree, monkeypatch: pytest.MonkeyPatch) -> 
 
 
 def _forecast_facts(plant: Plant, operator: User) -> PlantMethodFacts:
+    enrol_capacity(plant, operator, APPROVED_AT.replace(hour=12))
     return PlantMethodFacts.objects.create(
+        latitude=plant.region.latitude,
+        longitude=plant.region.longitude,
         plant=plant,
         revision=1,
         altitude_m=1000,
         history_from=HISTORY_FROM,
-        facts=FACTS,
         recorded_at=APPROVED_AT.replace(hour=12),
         actor=operator,
         reason="Use the dated capacity declaration",
@@ -139,7 +143,6 @@ def test_a_morning_job_cannot_claim_the_previous_location_configuration(
         expected_revision=1,
         latitude=40,
         longitude=36,
-        timezone="Europe/Istanbul",
         reason="Correct the plant location.",
     )
     approve_region(site_free.operator, site_free.region.pk, None, approval_time)
@@ -165,7 +168,7 @@ def test_a_morning_job_cannot_claim_the_previous_location_configuration(
     assert not MethodIssue.objects.filter(plant=site_free.plant).exists()
 
 
-def test_dispatch_closes_a_waiting_morning_job_after_a_move_outside_update_zones(
+def test_dispatch_closes_a_waiting_morning_job_after_location_approval_changes(
     site_free: SiteFree, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _approve_ob4_plant(site_free, monkeypatch)
@@ -177,9 +180,8 @@ def test_dispatch_closes_a_waiting_morning_job_after_a_move_outside_update_zones
         site_free.operator,
         site_free.region.pk,
         expected_revision=1,
-        latitude=52,
-        longitude=13,
-        timezone="Europe/Berlin",
+        latitude=40,
+        longitude=36,
         reason="Correct the plant location.",
     )
     site_free.region.refresh_from_db()
@@ -324,7 +326,6 @@ def test_move_excludes_the_old_location_from_upcoming_forecasts(
         expected_revision=1,
         latitude=39.0,
         longitude=35.0,
-        timezone="Europe/Istanbul",
     )
     approve_location_change(system.admin, move.pk, expected_revision=1)
     binding = configure_binding(
@@ -554,7 +555,17 @@ def test_site_free_outage_scan_uses_its_approved_configuration_location(
         {},
         ReferenceHours({}, None),
         source=OutageReferenceSource.SATELLITE,
+        dc_capacity_mw=130.0,
     )
     assert len(hours) == 24
     assert (hours[0].starts_at, hours[-1].ends_at) == (local_start, local_end)
-    assert solcast_hours(configuration, local_start, local_end, OUTAGE_TICK) == {}
+    assert (
+        solcast_hours(
+            configuration,
+            local_start,
+            local_end,
+            OUTAGE_TICK,
+            capacity_rows(capacity_of(configuration.plant)),
+        )
+        == {}
+    )

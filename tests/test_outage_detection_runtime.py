@@ -27,9 +27,11 @@ from pyracast.openmeteo.satellite import (
     SatelliteRequest,
     SatelliteSeries,
 )
+from pyracast.plants.capacity import capacity_rows
 from pyracast.plants.models import Plant, ProductionObservation
 from pyracast.plants.outage_signals import DetectionCheckpoint, initial_checkpoint
-from tests.support.domain import NOW, System
+from tests.support.domain import NOW, System, plant_today
+from tests.support.method_issues import capacity_of
 from tests.support.plant_operations import make_plant, snapshot_for
 
 HOUR = timedelta(hours=1)
@@ -203,7 +205,12 @@ def test_solcast_requires_current_authorization_and_uses_native_capacity_normali
     actual.job.endpoint = "estimated_actuals"
     actual.job.status = "succeeded"
     actual.job.save(update_fields=("endpoint", "status"))
-    assert solcast_hours(configuration, start, end, NOW) == {}
+    assert (
+        solcast_hours(
+            configuration, start, end, NOW, capacity_rows(capacity_of(configuration.plant))
+        )
+        == {}
+    )
 
     ProviderAccount.objects.filter(pk=system.account.pk).update(
         provider="solcast",
@@ -216,13 +223,20 @@ def test_solcast_requires_current_authorization_and_uses_native_capacity_normali
         settings_verification_reference="Fixture horizontal AC",
     )
     configuration.refresh_from_db()
-    result = solcast_hours(configuration, start, end, NOW)
+    result = solcast_hours(
+        configuration, start, end, NOW, capacity_rows(capacity_of(configuration.plant))
+    )
     [first, second] = result[start]
     assert first.snapshot_id == second.snapshot_id == actual.pk
     assert first.duration_hours + second.duration_hours == 1
     assert first.power_mw == second.power_mw == pytest.approx(52)
     assert not first.clipped
-    assert solcast_hours(configuration, start, end, NOW - HOUR) == {}
+    assert (
+        solcast_hours(
+            configuration, start, end, NOW - HOUR, capacity_rows(capacity_of(configuration.plant))
+        )
+        == {}
+    )
 
 
 @pytest.mark.django_db(transaction=True)
@@ -369,7 +383,7 @@ def test_unsupported_cap_does_not_run_a_scan(monkeypatch: pytest.MonkeyPatch) ->
     _, plant = make_plant(monkeypatch)
     configuration_id = plant.current_configuration_id
     assert configuration_id is not None
-    PlantConfiguration.objects.filter(pk=configuration_id).update(export_limit_mw=None)
+    PlantConfiguration.objects.filter(pk=configuration_id).update(measurement_basis="ac_generation")
     scan = verified_scan(plant)
     deliver_outage_detection(scan.pk)
     scan.refresh_from_db()
@@ -855,6 +869,8 @@ def test_new_technical_revision_supersedes_a_scan_before_publication(
     assert claim is not None
     result = evaluate_claim(claim, NOW)
     replacement = PlantConfiguration.objects.create(
+        production_start=plant_today(),
+        mounting_type="fixed",
         plant=plant,
         region_id=plant.region_id,
         binding=system.binding,
@@ -863,7 +879,6 @@ def test_new_technical_revision_supersedes_a_scan_before_publication(
         longitude=system.binding.longitude,
         timezone=system.binding.timezone,
         revision=2,
-        dc_capacity_mw=120,
         inverter_capacity_mw=100,
         measurement_basis="ac_generation",
         created_by=system.admin,
@@ -1034,6 +1049,8 @@ def test_unsupported_satellite_archive_bounds_do_not_consume_a_request() -> None
     claim = ScanClaim(
         scan_id=1,
         configuration=configuration,
+        capacity_id=1,
+        capacity_rows=(),
         lease_end=NOW + HOUR,
         generation=None,
         requested_by_id=None,

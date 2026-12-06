@@ -16,7 +16,8 @@ from pyracast.connections.secrets import decrypt_api_key, encrypt_secret
 from pyracast.connections.setup import SetupOutcome, save_provider_setup
 from pyracast.errors import ConflictError, ErrorCode
 from pyracast.forecasts.models import CollectionJob, RequestAttempt
-from pyracast.plants.models import Plant, PlantConfiguration
+from pyracast.plants.capacity import Values
+from pyracast.plants.models import Plant, PlantCapacityRow, PlantConfiguration
 from pyracast.plants.parameters import PlantParameters
 from pyracast.platform_admin.forms import BindingActionForm, ProviderSetupForm
 from pyracast.provider_retry import retryable_status
@@ -28,13 +29,14 @@ from tests.support.admin_setup import (
     VALIDATION_FAILURES,
     admin_system,
     form_fields,
+    plant_without_declaration,
     review_fields,
     setup_input,
     setup_url,
     submitted_plant,
 )
 from tests.support.api import verified_admin
-from tests.support.domain import NOW, FakeAdapter, System, make_system
+from tests.support.domain import NOW, FakeAdapter, System, make_system, plant_today
 from tests.support.providers import replace_key
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -128,7 +130,7 @@ def test_admin_can_review_configure_validate_and_approve_without_exposing_key(
     plant.refresh_from_db()
     assert system.region.status == "approved"
     assert plant.current_configuration is not None
-    assert plant.current_configuration.dc_capacity_mw == 4.2
+    assert PlantCapacityRow.objects.get(capacity__plant=plant).dc_capacity_mw == 4.2
     assert CollectionJob.objects.filter(binding=system.binding, endpoint="forecasts").count() == 1
     assert AuditEvent.objects.filter(region=system.region, action="region_approved").count() == 1
 
@@ -167,7 +169,7 @@ def test_setup_csrf_deleted_regions_and_missing_binding_states() -> None:
     )
     assert b'value="approve"' not in response.content
     assert b'id="provider-title"' not in response.content
-    Plant.objects.create(region=region, name="Legacy plant")
+    plant_without_declaration(system, region, "Legacy plant")
     response = client.get(reverse("admin:workspace_plant", args=(region.pk,)))
     assert b"No saved technical details or customer submission" in response.content
     system.region.deleted_at = timezone.now()
@@ -537,7 +539,6 @@ def test_duplicate_setup_post_does_not_replace_the_binding_at_the_new_location()
         expected_revision=region.revision,
         latitude=41,
         longitude=30,
-        timezone="Europe/Istanbul",
     )
     region.refresh_from_db()
     path = setup_url(system)
@@ -567,7 +568,8 @@ def approved_admin_system() -> tuple[System, list[int]]:
         system.member,
         system.tenant.pk,
         system.region.pk,
-        PlantParameters(name="Plant", dc_capacity_mw=1),
+        PlantParameters(production_start=plant_today(), mounting_type="fixed", name="Plant"),
+        Values(1, 1),
     )
     Plant.objects.update(
         automatic_calibration_enabled=True,

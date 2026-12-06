@@ -50,23 +50,6 @@ export function coordinatePair(text: string): [string, string] | null {
         : null;
 }
 
-// Browsers leave UTC out of their list; the server accepts every IANA zone.
-export function zoneChoices(supported: readonly string[], current: string) {
-    return [
-        ...new Set([...supported, "UTC", ...(current ? [current] : [])]),
-    ].sort((a, b) => a.localeCompare(b));
-}
-
-type ZoneSource = { supportedValuesOf?: (key: "timeZone") => string[] };
-
-export function supportedZones(
-    source: ZoneSource = Intl,
-): readonly string[] | null {
-    return typeof source.supportedValuesOf === "function"
-        ? source.supportedValuesOf("timeZone")
-        : null;
-}
-
 // The server's canonical_coordinate: the shortest decimal text of the number, rounded half away
 // from zero at six decimals.
 export function canonicalCoordinate(value: number): number {

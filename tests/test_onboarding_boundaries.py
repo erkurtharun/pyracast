@@ -28,7 +28,13 @@ def test_suspension_blocks_edits_and_provider_key_rotation_keeps_the_plant_edita
     client.force_login(system.member)
     response = client.put(
         f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}/plants/{plant.pk}/",
-        {"name": "Changed", "dc_capacity_mw": 150, "expected_revision": 1},
+        {
+            "name": "Changed",
+            "inverter_capacity_mw": 150,
+            "expected_revision": 1,
+            "mounting_type": "fixed",
+            "production_start": "2025-10-23",
+        },
         content_type="application/json",
     )
 

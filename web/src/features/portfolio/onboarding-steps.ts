@@ -1,34 +1,24 @@
-export type OnboardingStep = "location" | "technical" | "review";
+export type OnboardingStep = "location" | "plant";
 
-const technicalFields = [
-    "dc_capacity_mw",
-    "inverter_capacity_mw",
-    "export_limit_mw",
-    "measurement_basis",
+const declarationFields = [
     "mounting_type",
-    "surface_tilt_degrees",
-    "surface_azimuth_degrees",
+    "dc_capacity_mw",
+    "export_limit_mw",
+    "production_start",
+    "capacities_from",
+    "eic",
 ];
 
-// Completing the setup of a stored location keeps its location, so it has no location step.
 export function onboardingSteps(existing: boolean): OnboardingStep[] {
-    return existing
-        ? ["technical", "review"]
-        : ["location", "technical", "review"];
+    return existing ? ["plant"] : ["location", "plant"];
 }
 
-// The fields each step shows, in form order; the name moves with the step that asks for it.
 function stepFields(existing: boolean): Record<OnboardingStep, string[]> {
     return existing
-        ? {
-              location: [],
-              technical: ["name", ...technicalFields],
-              review: [],
-          }
+        ? { location: [], plant: ["name", ...declarationFields] }
         : {
-              location: ["name", "timezone", "latitude", "longitude"],
-              technical: technicalFields,
-              review: [],
+              location: ["name", "latitude", "longitude"],
+              plant: declarationFields,
           };
 }
 
@@ -46,8 +36,6 @@ export function refusalTarget(
     return null;
 }
 
-// Refused fields no step shows, with their messages, for the general message; a message that
-// repeats the general one is left out.
 export function unplacedFields(
     refused: Readonly<Record<string, string>>,
     existing: boolean,

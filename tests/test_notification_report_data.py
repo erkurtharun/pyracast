@@ -30,7 +30,7 @@ def test_report_uses_the_pinned_issue_and_outage_without_external_work(
     system, plant, delivery, facts = method_email
     selected = issue(facts, TOMORROW, SLOT - timedelta(hours=1), 50)
     monkeypatch.setattr(timezone, "now", lambda: SLOT - timedelta(minutes=1))
-    outage = incident(system, plant, SLOT - timedelta(hours=2), None)
+    outage = incident(system, plant, SLOT - timedelta(hours=2), None, available_dc_mw=46)
     sources = (RequestAttempt, CollectionJob, ForecastSnapshot)
     counts = [model.objects.count() for model in sources]
 
@@ -108,7 +108,9 @@ def test_frozen_report_survives_later_input_changes_and_retry(
     original = delivery.prepared_message["report_context"]
     Plant.objects.filter(pk=plant.pk).update(name="Later name")
     assert plant.current_configuration_id is not None
-    PlantConfiguration.objects.filter(pk=plant.current_configuration_id).update(dc_capacity_mw=260)
+    PlantConfiguration.objects.filter(pk=plant.current_configuration_id).update(
+        inverter_capacity_mw=260
+    )
     issue(facts, TOMORROW, SLOT, 75)
     prepared = delivery.prepared_message
     assert prepare_delivery(delivery, SLOT + timedelta(minutes=3))

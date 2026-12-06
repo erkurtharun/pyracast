@@ -36,6 +36,18 @@ function decimalsOf(value: number): number {
     );
 }
 
+export function formatEditableDecimal(
+    locale: string,
+    value: number | null | undefined,
+): string {
+    return value == null
+        ? ""
+        : new Intl.NumberFormat(locale, {
+              useGrouping: false,
+              maximumSignificantDigits: 21,
+          }).format(value);
+}
+
 export function formatRecorded(locale: string, value: unknown): string {
     const digits =
         typeof value === "number" && Number.isFinite(value)

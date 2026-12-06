@@ -222,8 +222,7 @@ forecast equivalence.
 The factor is 1 until a calibration is active. The transfer is flagged
 `unvalidated_reference_transfer`; it is not a PVWatts model and does not claim reference AC
 capacity equals plant DC capacity. Plant temperature and individual losses are not inferred from
-the reference site. Mounting (unknown, fixed or tracking) with optional fixed-array tilt and
-azimuth clockwise from true north is declared metadata; only tracking is consumed (below).
+the reference site. Mounting is declared as fixed or single-axis tracking. Fixed panels use horizontal geometry in the satellite outage reference.
 Results without tracking geometry are flagged `geometry_not_modeled`. Plant geometry is never
 inferred from a weather filename, and a grid export limit is not an inverter rating.
 
@@ -360,15 +359,14 @@ and Comparison display issued generation forecasts. Today and later forecast vie
 reported outage limits to the issued steps when applicable.
 
 The outage scenario (`reported-operating-limits-v2`) splits native intervals at reported
-boundaries, scales the uncapped transfer by remaining DC over nameplate DC (at most 1), applies the
-factor, then the smaller of the normal limit, the reported inverter cap and, for `net_export`
-only, the reported export cap. Disconnected modules belong in remaining DC; lowering only the
-inverter cap does not model their lost collection area. A limit reporting no capacity, or a
-configuration whose DC, inverter, export capacity or measurement basis differs from the one the
-outage was declared under, makes the affected power missing (`unknown_outage_impact`,
-`outage_configuration_changed`). Zero availability gives zero power even when reference power is
-missing. This is a conditional availability approximation, not a component-level simulation. See
-[outage-management](flows/outage-management.md).
+boundaries. It scales reported panel availability by the target day's panel capacity divided by
+the outage's `declared_dc_mw`, then scales uncapped transfer by the resulting available share.
+The grid export cap follows the target day's row. Reported inverter caps and, for `net_export`,
+reported export caps further limit the result. In a background issuance, only a change to the
+inverter capacity or meter point invalidates the declaration and sets `unknown_outage_impact` and
+`outage_configuration_changed`. A report with no availability figure also sets
+`unknown_outage_impact`. Zero availability gives zero power even when reference power is missing.
+See [outage-management](flows/outage-management.md).
 
 ## Production calibration
 

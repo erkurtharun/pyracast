@@ -10,29 +10,46 @@ from typing import Any
 
 import pytest
 from django.apps import apps
+from django.apps.registry import Apps
 from django.core.management import call_command
 from django.db import connection, connections, transaction
 from django.db.migrations.loader import MigrationLoader
+from django.utils import timezone
 from psycopg import sql
 
+from pyracast.change_requests.models import IncidentChange, ProductionChangeItem
 from pyracast.connections.secrets import api_key_fingerprints, decrypt_api_key
 from pyracast.db import RenameInPlace
-from pyracast.forecasts.models import HistoricalReferenceImport
-from pyracast.metering.models import EpiasCollectionJob, EpiasSnapshot
-from pyracast.plants.models import MountingType
-from pyracast.plants.operations import create_plant
-from pyracast.plants.parameters import PlantParameters
-from pyracast.regions.operations import submit_region
-from tests.support.change_request_boundaries import (
-    approve,
-    incident_request,
-    make_request_case,
-    production_request,
+from pyracast.forecasts.models import (
+    CollectionJob,
+    ForecastSnapshot,
+    HistoricalReferenceImport,
+    RequestAttempt,
 )
-from tests.support.domain import NOW
-from tests.support.metering import FixtureClient, connect
-from tests.support.migrations import constraints, forward, migrate
-from tests.support.plant_operations import request_run, snapshot_for
+from pyracast.incidents.models import IncidentRevision, PlantIncident
+from pyracast.metering.models import EpiasSnapshot
+from pyracast.plants.models import (
+    CalibrationRun,
+    Plant,
+    PlantEvent,
+    PlantSubmission,
+    ProductionObservation,
+)
+from pyracast.regions.models import AuditEvent, Region
+from tests.support.domain import NOW, System
+from tests.support.migrations import (
+    constraints,
+    forward,
+    historical_create,
+    historical_rows,
+    legacy_configuration,
+    legacy_epias_job,
+    legacy_proposal,
+    legacy_system,
+    migrate,
+    migrate_schema,
+    record_cutover_facts,
+)
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -78,6 +95,10 @@ COLUMNS = {
         "surface_azimuth": "surface_azimuth_degrees",
     },
     "plants_productionobservation": {"recorded_at": "created_at"},
+}
+DROPPED_DECLARATION_COLUMNS = {
+    table: {"surface_tilt_degrees", "surface_azimuth_degrees"}
+    for table in ("plants_plantconfiguration", "plants_plantsubmission")
 }
 ADDED = {"forecasts_requestattempt": {"http_status": None}}
 # notifications.0007 moves the address lists into recipient rows.
@@ -291,58 +312,198 @@ def renamed(rows: dict[str, list[dict[str, Any]]]) -> dict[str, list[dict[str, A
     }
 
 
-def populate(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr("pyracast.metering.scheduler.get_epias_client", lambda: FixtureClient())
-    case = make_request_case(monkeypatch)
-    system = case.system
-    approve(case, production_request(case))
-    approve(case, incident_request(case))
-    snapshot_for(system, NOW.date())
-    request_run(system, case.plant)
-    connection_row = connect(case.plant, system.admin)
-    job = EpiasCollectionJob.objects.filter(connection=connection_row).first()
-    assert job is not None
-    EpiasSnapshot.objects.create(
-        job=job,
+def populate(schema: Apps) -> tuple[System, int]:
+    system = legacy_system(schema)
+    plant_id, configuration_id = legacy_configuration(schema, system)
+    historical_rows(schema, Region).filter(pk=system.region.pk).update(
+        status="approved",
+        approved_binding_id=system.binding.pk,
+    )
+    historical_create(
+        schema,
+        AuditEvent,
+        region_id=system.region.pk,
+        action="region_approved",
+        revision=1,
+        actor_id=system.admin.pk,
+        details={"binding_id": system.binding.pk},
+    )
+    historical_create(
+        schema,
+        PlantEvent,
+        plant_id=plant_id,
+        action="configuration_created",
+        actor_id=system.member.pk,
+        details={"configuration_id": configuration_id},
+    )
+    reviewed = {"status": "approved", "reviewed_by_id": system.member.pk, "closed_at": NOW}
+    production = legacy_proposal(
+        schema,
+        system,
+        plant_id,
+        configuration_id,
+        proposer_id=system.member.pk,
+        kind="production",
+        **reviewed,
+    )
+    start = NOW - timedelta(hours=1)
+    observation = historical_create(
+        schema,
+        ProductionObservation,
+        plant_id=plant_id,
+        configuration_id=configuration_id,
+        starts_at=start,
+        ends_at=NOW,
+        energy_mwh=1,
+        source="manual",
+        recorded_by_id=system.member.pk,
+    )
+    historical_create(
+        schema,
+        ProductionChangeItem,
+        request_id=production.pk,
+        starts_at=start,
+        ends_at=NOW,
+        action="set",
+        energy_mwh=1,
+        source="manual",
+        quality="valid",
+        applied_observation_id=observation.pk,
+    )
+    proposed = legacy_proposal(
+        schema,
+        system,
+        plant_id,
+        configuration_id,
+        proposer_id=system.member.pk,
+        kind="incident",
+        **reviewed,
+    )
+    incident = historical_create(
+        schema,
+        PlantIncident,
+        plant_id=plant_id,
+        declared_configuration_id=configuration_id,
+        kind="inverter",
+        title="Outage",
+        starts_at=start,
+        available_dc_mw=60,
+        created_by_id=system.member.pk,
+        updated_by_id=system.member.pk,
+    )
+    revision = historical_create(
+        schema,
+        IncidentRevision,
+        incident_id=incident.pk,
+        revision=1,
+        actor_id=system.member.pk,
+        snapshot={"declared_configuration_id": configuration_id},
+    )
+    historical_create(
+        schema,
+        IncidentChange,
+        request_id=proposed.pk,
+        action="create",
+        kind="inverter",
+        title="Outage",
+        starts_at=start,
+        available_dc_mw=60,
+        applied_revision_id=revision.pk,
+    )
+    job = historical_create(
+        schema,
+        CollectionJob,
+        binding_id=system.binding.pk,
+        scheduled_slot=NOW,
+        available_at=NOW,
+        target_date=NOW.date(),
+    )
+    historical_create(
+        schema,
+        RequestAttempt,
+        provider_account_id=system.account.pk,
+        binding_id=system.binding.pk,
+        utc_day=NOW.date(),
+        created_at=NOW,
+        purpose="validation",
+    )
+    historical_create(
+        schema,
+        ForecastSnapshot,
+        job_id=job.pk,
+        binding_id=system.binding.pk,
+        raw_payload={},
+        normalized_intervals=[],
+        source_kind="forecast",
+        collected_at=NOW,
+    )
+    historical_create(
+        schema,
+        CalibrationRun,
+        plant_id=plant_id,
+        configuration_id=configuration_id,
+        binding_id=system.binding.pk,
+        requested_by_id=system.member.pk,
+        cutoff_at=NOW,
+        window_start=NOW.date() - timedelta(days=7),
+        window_end=NOW.date() - timedelta(days=1),
+    )
+    meter_job = legacy_epias_job(schema, system, plant_id, configuration_id)
+    historical_create(
+        schema,
+        PlantEvent,
+        plant_id=plant_id,
+        action="epias_connected",
+        actor_id=system.admin.pk,
+        details={"provider_plant_id": 2, "eic": "EIC", "revision": 1},
+    )
+    historical_create(
+        schema,
+        EpiasSnapshot,
+        job_id=meter_job.pk,
         attempt=1,
-        connection=connection_row,
-        configuration_id=job.configuration_id,
-        target_date=job.target_date,
+        connection_id=meter_job.connection_id,
+        configuration_id=configuration_id,
+        target_day=NOW.date(),
         collected_at=NOW,
         available_at=NOW,
         raw_payload={},
         readings=[],
         content_sha256="0" * 64,
     )
-    HistoricalReferenceImport.objects.create(
-        binding=system.binding,
-        content_sha256="1" * 64,
+    historical_create(
+        schema,
+        HistoricalReferenceImport,
+        binding_id=system.binding.pk,
+        sha256="1" * 64,
         source_name="export.json",
         source_settings={},
-        imported_by=system.admin,
-        created_at=NOW - timedelta(days=1),
+        imported_by_id=system.admin.pk,
+        imported_at=NOW - timedelta(days=1),
         interval_count=0,
     )
-    pending = submit_region(
-        system.member,
-        system.tenant.pk,
+    pending = historical_create(
+        schema,
+        Region,
+        tenant_id=system.tenant.pk,
         name="Second site",
         latitude=41,
         longitude=30,
         timezone="Europe/Istanbul",
     )
-    create_plant(
-        system.member,
-        system.tenant.pk,
-        pending.pk,
-        PlantParameters(
-            name="Second site",
-            dc_capacity_mw=10,
-            mounting_type=MountingType.FIXED,
-            surface_tilt_degrees=25,
-            surface_azimuth_degrees=180,
-        ),
+    plant = historical_create(schema, Plant, region_id=pending.pk, name=pending.name)
+    historical_create(
+        schema,
+        PlantSubmission,
+        plant_id=plant.pk,
+        submitted_by_id=system.member.pk,
+        mounting_type="fixed",
+        surface_tilt=25,
+        surface_azimuth=180,
+        dc_capacity_mw=10,
+        export_limit_mw=10,
     )
+    return system, plant_id
 
 
 @pytest.mark.usefixtures("leaf")
@@ -350,10 +511,13 @@ def test_upgrade_keeps_every_row_and_builds_the_fresh_catalog(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     fresh = catalog()
-    assert all(set(renames.values()) <= columns(table) for table, renames in COLUMNS.items())
-    populate(monkeypatch)
-
-    migrate(*PREVIOUS)
+    assert all(
+        set(renames.values()) - DROPPED_DECLARATION_COLUMNS.get(table, set()) <= columns(table)
+        for table, renames in COLUMNS.items()
+    )
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    schema = migrate_schema(*PREVIOUS)
+    system, plant_id = populate(schema)
     assert all(set(renames) <= columns(table) for table, renames in COLUMNS.items())
     assert catalog() != fresh
     assert all(lists <= columns(table) for table, lists in RECIPIENT_LISTS.items())
@@ -362,6 +526,7 @@ def test_upgrade_keeps_every_row_and_builds_the_fresh_catalog(
     assert all(before[table] for table in COLUMNS)
     assert not set(RECIPIENT_TABLES) & before.keys()
 
+    record_cutover_facts(plant_id, system.admin.pk, NOW)
     forward()
 
     assert catalog() == fresh
@@ -410,7 +575,25 @@ def test_upgrade_keeps_every_row_and_builds_the_fresh_catalog(
     assert after.pop("accounts_supportread") == []
     assert after.pop("notifications_outboundmail") == []
     assert after.pop("notifications_remindermemberrole") == []
-    assert after.pop("plants_plantmethodfacts") == []
+    [facts] = after.pop("plants_plantmethodfacts")
+    assert (facts["plant_id"], facts["revision"], facts["actor_id"]) == (
+        plant_id,
+        1,
+        system.admin.pk,
+    )
+    capacities = {row["id"]: row for row in after.pop("plants_plantcapacity")}
+    pairs = {
+        capacities[row["capacity_id"]]["plant_id"]: (
+            row["first_day"],
+            row["export_limit_mw"],
+            row["dc_capacity_mw"],
+        )
+        for row in after.pop("plants_plantcapacityrow")
+    }
+    assert pairs == {
+        plant_id: ("2025-11-01", 100, 130),
+        before["plants_plantsubmission"][0]["plant_id"]: (NOW.date().isoformat(), 10, 10),
+    }
     assert after.pop("plants_methodissue") == []
     assert after.pop("method_forecasts_methodslotjob") == []
     assert after.pop("method_forecasts_methodcheck") == []
@@ -442,7 +625,22 @@ def test_upgrade_keeps_every_row_and_builds_the_fresh_catalog(
     ]
     for row in before["forecasts_forecastsnapshot"]:
         del row["weather_payload"], row["weather_error"]
+    for row in after["incidents_plantincident"]:
+        assert row.pop("declared_dc_mw") == 130
+    for row in after["incidents_incidentrevision"]:
+        assert row["snapshot"].pop("declared_dc_mw") == 130
+    for row in after["plants_calibrationrun"]:
+        assert row.pop("capacity_id") is None
     expected = renamed(before)
+    for table, dropped_columns in DROPPED_DECLARATION_COLUMNS.items():
+        for row in expected[table]:
+            assert (row.pop("export_limit_mw"), row.pop("dc_capacity_mw")) == pairs[
+                row["plant_id"]
+            ][1:]
+            for column in dropped_columns:
+                del row[column]
+            row["production_start"] = pairs[row["plant_id"]][0]
+            row["eic"] = ""
     bindings = {row["id"]: row for row in expected["connections_sitebinding"]}
     first_forecasts: dict[int, str] = {}
     for row in sorted(

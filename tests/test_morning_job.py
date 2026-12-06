@@ -22,7 +22,7 @@ from pyracast.orchestration.kinds import COLLECTION
 from pyracast.plants.models import MethodIssue, ProductionObservation
 from pyracast.regions.operations import correct_location
 from pyracast.solar import daylight_window
-from tests.support.method_issues import pending_slot
+from tests.support.method_issues import capacity_of, pending_slot
 from tests.support.morning import (
     AFTER,
     CATCH_UP,
@@ -60,7 +60,6 @@ def move_location(morning: Morning) -> None:
         expected_revision=morning.system.region.revision,
         latitude=39.1,
         longitude=35.0,
-        timezone="Europe/Istanbul",
         reason="Correct the plant location",
     )
 
@@ -555,7 +554,11 @@ def test_a_single_window_check_keeps_the_reference_and_uses_held_weather(
         from pyracast.method_forecasts.issue import compute_rows
 
         site = WeatherSite(
-            plant_facts(morning.system.region, morning.facts), morning.facts, WINDOW[2], Mode.PAID
+            plant_facts(morning.system.region, morning.facts, capacity_of(morning.facts.plant)),
+            morning.facts,
+            capacity_of(morning.facts.plant),
+            WINDOW[2],
+            Mode.PAID,
         )
         configuration = morning.plant.current_configuration
         assert configuration is not None
@@ -573,7 +576,11 @@ def test_a_single_window_check_keeps_the_reference_and_uses_held_weather(
 
 def test_each_day_reads_the_newest_run_version_that_covers_it(morning: Morning) -> None:
     site = WeatherSite(
-        plant_facts(morning.system.region, morning.facts), morning.facts, REFERENCE, Mode.PAID
+        plant_facts(morning.system.region, morning.facts, capacity_of(morning.facts.plant)),
+        morning.facts,
+        capacity_of(morning.facts.plant),
+        REFERENCE,
+        Mode.PAID,
     )
     first = hold_run(ICON, GATE_ICON, REFERENCE, missing=9)
     second = hold_run(ICON, GATE_ICON, WINDOW[1], version=2, missing=33)

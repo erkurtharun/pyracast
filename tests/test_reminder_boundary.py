@@ -236,7 +236,6 @@ def test_turning_reminders_on_needs_an_approved_plant() -> None:
         name="Second site",
         latitude=41,
         longitude=29,
-        timezone="Europe/Istanbul",
     )
     pending_url = f"/api/tenants/{system.tenant.pk}/regions/{pending.pk}/reminders/"
     ProviderAccount.objects.filter(pk=system.account.pk).update(enabled=False)

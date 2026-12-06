@@ -3,10 +3,10 @@
     "firstLoad": {
         "/app": 665846,
         "/app/w/[tenantId]": 698380,
-        "/app/w/[tenantId]/plants/[siteId]/[section]": 776226
+        "/app/w/[tenantId]/plants/[siteId]/[section]": 787907
     },
     "onDemand": {
-        "Outages": 16965,
+        "Outages": 17233,
         "OutageCard": 5074,
         "OutageCandidates": 9912,
         "ProductionSection": 35151,

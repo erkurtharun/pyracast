@@ -1,4 +1,5 @@
 from copy import deepcopy
+from dataclasses import replace
 from datetime import date, timedelta
 from typing import Any, cast
 
@@ -10,7 +11,9 @@ from pyracast.accounts.models import Tenant
 from pyracast.incidents.models import IncidentRevision, PlantIncident
 from pyracast.incidents.operations import save_incident
 from pyracast.irradiance import local_day_bounds
+from pyracast.method_forecasts.capacity_save import save_capacity
 from pyracast.plants.activation import activate_calibration
+from pyracast.plants.capacity import Correct, capacity_rows
 from pyracast.plants.forecast_archive import prepare_forecast_issuances
 from pyracast.plants.forecasting import forecast_payload
 from pyracast.plants.incident_forecasts import incident_scenario, with_calibration_evidence
@@ -20,8 +23,9 @@ from pyracast.plants.parameters import PlantParameters
 from pyracast.plants.transfer import transfer_model
 from pyracast.regions.models import Region
 from tests.support.concurrency import row_locked_elsewhere, short_lock_timeout
-from tests.support.domain import NOW, System
+from tests.support.domain import NOW, System, declared_start
 from tests.support.incident_calibration import incident
+from tests.support.method_issues import capacity_of, rows_at
 from tests.support.plant_operations import make_plant, publish_snapshot, ready_run, snapshot_for
 from tests.support.trash_operations import sibling_plant
 
@@ -48,7 +52,7 @@ def _prepared_outage(system: System, day: date) -> dict[str, Any]:
     return scenario
 
 
-def test_outage_keeps_zero_power_after_rename_and_tilt_edit(
+def test_outage_keeps_zero_power_after_rename_and_eic_edit(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     system, plant = make_plant(monkeypatch)
@@ -61,12 +65,10 @@ def test_outage_keeps_zero_power_after_rename_and_tilt_edit(
     edited = revise_plant(
         *scope,
         PlantParameters(
+            production_start=declared_start(plant),
             name="Renamed",
-            dc_capacity_mw=130,
-            export_limit_mw=100,
             mounting_type="fixed",
-            surface_tilt_degrees=25,
-            surface_azimuth_degrees=180,
+            eic="40X0000000000002",
         ),
     )
     assert edited.current_configuration_id != declared
@@ -97,7 +99,12 @@ def test_unknown_or_changed_configuration_never_invents_affected_power(
             system.tenant.pk,
             system.region.pk,
             plant.pk,
-            PlantParameters(name="Rebuilt", dc_capacity_mw=100, export_limit_mw=80),
+            PlantParameters(
+                production_start=declared_start(plant),
+                mounting_type="fixed",
+                name="Rebuilt",
+                inverter_capacity_mw=100,
+            ),
         )
 
     scenario = _prepared_outage(system, date(2026, 11, 10))
@@ -120,10 +127,10 @@ def test_export_constraint_does_not_reduce_ac_generation(
         system.region.pk,
         plant.pk,
         PlantParameters(
+            production_start=declared_start(plant),
+            mounting_type="fixed",
             name=plant.name,
-            dc_capacity_mw=130,
             inverter_capacity_mw=90,
-            export_limit_mw=100,
             measurement_basis="ac_generation",
         ),
     )
@@ -152,7 +159,20 @@ def test_reopening_a_resolved_outage_declares_and_validates_the_current_configur
     outage = incident(system, plant, start, start + timedelta(hours=1), available_dc_mw=100)
     resolved_under = outage.declared_configuration_id
     rebuilt = revise_plant(
-        *scope, PlantParameters(name="Plant", dc_capacity_mw=80, export_limit_mw=70)
+        *scope,
+        PlantParameters(
+            production_start=declared_start(plant),
+            mounting_type="fixed",
+            name="Plant",
+            inverter_capacity_mw=80,
+        ),
+    )
+    listed = capacity_of(plant)
+    (row,) = capacity_rows(listed)
+    save_capacity(
+        *scope,
+        listed.revision,
+        Correct(replace(row, export_limit_mw=70, dc_capacity_mw=80)),
     )
     client = admin(system)
     detail = f"{outages_url(system, plant)}{outage.pk}/"
@@ -272,6 +292,7 @@ def test_an_outage_scenario_retains_the_calibration_of_its_forecast(
         target,
         60,
         model_version=transfer_model(ready.configuration, ready),
+        rows=rows_at(plant.pk, snapshot.collected_at),
     )
     outlook = {
         "plant_id": plant.pk,
@@ -311,6 +332,7 @@ def test_scenario_of_a_calibrated_outlook_keeps_its_factor_and_flags_changed_evi
         target,
         60,
         model_version=transfer_model(ready.configuration, ready),
+        rows=rows_at(plant.pk, snapshot.collected_at),
     )
     outlook = {
         "plant_id": plant.pk,

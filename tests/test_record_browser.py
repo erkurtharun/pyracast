@@ -41,7 +41,11 @@ def test_each_record_list_opens_for_the_operator(name: str) -> None:
 def test_the_plant_page_links_to_its_records_filtered_to_the_plant() -> None:
     system = make_system()
     other = submit_region(
-        system.member, system.tenant.pk, name="Other", latitude=41, longitude=30, timezone="UTC"
+        system.member,
+        system.tenant.pk,
+        name="Other",
+        latitude=41,
+        longitude=30,
     )
     renamed(system, system.region)
     renamed(system, other)

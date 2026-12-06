@@ -28,6 +28,7 @@ CREATE_KEY_FIELDS = ("plant", "created_by", "idempotency_key")
 
 
 class PlantIncident(models.Model):
+    declared_dc_mw = models.FloatField()
     plant = models.ForeignKey("plants.Plant", on_delete=models.PROTECT)
     declared_configuration = models.ForeignKey(
         "plants.PlantConfiguration", on_delete=models.PROTECT
@@ -71,6 +72,10 @@ class PlantIncident(models.Model):
                 name="%(class)s_ends_at_chk",
             ),
             choices_check("kind", IncidentKind),
+            models.CheckConstraint(
+                condition=Q(declared_dc_mw__gt=0, declared_dc_mw__lt=float("inf")),
+                name="%(class)s_declared_dc_mw_chk",
+            ),
             models.CheckConstraint(
                 condition=Q(available_dc_mw__isnull=True)
                 | Q(available_dc_mw__gte=0, available_dc_mw__lt=float("inf")),
