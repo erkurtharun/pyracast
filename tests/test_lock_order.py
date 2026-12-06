@@ -261,12 +261,15 @@ def support_write(
     monkeypatch: pytest.MonkeyPatch, system: System, plant: Plant
 ) -> Callable[[], object]:
     access = _support(system, "regions/plants")
+    configuration = plant.current_configuration
+    assert configuration is not None
+    parameters = PlantParameters.of("Renamed in a visit", configuration)
     return lambda: revise_plant(
         access,
         system.tenant.pk,
         system.region.pk,
         plant.pk,
-        PlantParameters(name="Renamed in a visit", dc_capacity_mw=11),
+        parameters,
     )
 
 

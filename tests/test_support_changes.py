@@ -286,6 +286,17 @@ def _fingerprint(
     return fingerprint
 
 
+def _technical_details(screens: WorkspaceScreens, name: str, revision: int) -> dict[str, Any]:
+    configuration = screens.plant.current_configuration
+    assert configuration is not None
+    return {
+        "name": name,
+        "mounting_type": configuration.mounting_type,
+        "production_start": configuration.production_start.isoformat(),
+        "expected_revision": revision,
+    }
+
+
 def test_each_change_in_a_visit_is_recorded_once_without_customer_values(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -303,17 +314,46 @@ def test_each_change_in_a_visit_is_recorded_once_without_customer_values(
             method, url, json.dumps(body), content_type="application/json", headers=headers
         )
 
+    schedule = client.get(region + "reminders/", headers=headers).json()
     reminders = {
         "enabled": False,
         "include_workspace_members": False,
         "language": "en",
         "recipients": [],
         "times": [],
-        "expected_revision": 1,
+        "expected_revision": schedule["revision"],
+        "expected_member_set": schedule["member_set"],
     }
     approval = screens.base + f"change-requests/{screens.proposal.pk}/approve/"
+    start = NOW - timedelta(days=1)
     written = [
         send("POST", plant + "outages/", outage()),
+        send(
+            "POST",
+            plant + "capacity/",
+            {
+                "operation": "add",
+                "revision": 1,
+                "first_day": start.date().isoformat(),
+                "dc_capacity_mw": 131,
+                "export_limit_mw": 100,
+            },
+        ),
+        send(
+            "POST",
+            plant + "production-plan/",
+            {
+                "plans": [
+                    {
+                        "target_date": start.date().isoformat(),
+                        "decision_at": (start - timedelta(days=1)).isoformat(),
+                        "measurement_basis": "net_export",
+                        "source_version": "Support plan",
+                        "hours": [{"starts_at": start.isoformat(), "energy_mwh": 1}],
+                    }
+                ]
+            },
+        ),
         send("PUT", region + "reminders/", reminders),
         send("POST", screens.base + "invitations/", {"email": INVITEE}),
         send(
@@ -325,22 +365,33 @@ def test_each_change_in_a_visit_is_recorded_once_without_customer_values(
         send(
             "PUT",
             plant,
-            {"name": CHANGED_PLANT, "dc_capacity_mw": 11, "expected_revision": revision},
+            _technical_details(screens, CHANGED_PLANT, revision),
         ),
     ]
-    assert [response.status_code for response in written] == [201, 200, 201, 200, 204, 200]
+    assert [response.status_code for response in written] == [
+        201,
+        200,
+        200,
+        200,
+        201,
+        200,
+        204,
+        200,
+    ]
     refused = [
         send("POST", plant + "outages/", {}),
         send(
             "PUT",
             plant,
-            {"name": "Stale plant", "dc_capacity_mw": 12, "expected_revision": revision},
+            _technical_details(screens, "Stale plant", revision),
         ),
     ]
     assert [response.status_code for response in refused] == [400, 409]
 
     recorded = [
         ("POST", "regions/plants/outages", site),
+        ("POST", "regions/plants/capacity", site),
+        ("POST", "regions/plants/production-plan", site),
         ("PUT", "regions/reminders", site),
         ("POST", "invitations", None),
         ("POST", "change-requests/approve", None),
@@ -503,18 +554,19 @@ def test_a_visit_sends_exactly_what_the_administrators_same_act_sends(
                 "language": "en",
                 "recipients": [],
                 "times": [],
-                "expected_revision": admin.get(region + "reminders/").json()["revision"],
+                "expected_revision": (schedule := admin.get(region + "reminders/").json())[
+                    "revision"
+                ],
+                "expected_member_set": schedule["member_set"],
             },
         ),
         lambda: ("POST", plant + "outages/", outage()),
         lambda: (
             "PUT",
             plant,
-            {
-                "name": CHANGED_PLANT,
-                "dc_capacity_mw": 11,
-                "expected_revision": Plant.objects.get(pk=screens.plant.pk).parameters_revision,
-            },
+            _technical_details(
+                screens, CHANGED_PLANT, Plant.objects.get(pk=screens.plant.pk).parameters_revision
+            ),
         ),
         lambda: (
             "POST",
