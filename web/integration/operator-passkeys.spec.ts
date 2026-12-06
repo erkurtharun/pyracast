@@ -149,8 +149,6 @@ test("the operator adds, confirms with and removes passkeys under the console po
     await addAuthenticator();
     await page.goto(passkeys);
     await addPasskey(page, "Computer");
-    await signInWithPasskey(page);
-    await page.goto(passkeys);
     const removal = await page
         .getByRole("link", { name: "Remove " + name, exact: true })
         .getAttribute("href");
@@ -196,11 +194,17 @@ test("the operator adds, confirms with and removes passkeys under the console po
         ).toBeVisible();
         await checkConsole(page, language);
     }
-    await page.getByRole("button", { name: "Geçiş anahtarını kaldır" }).click();
+    await context.addCookies([
+        { name: "pyracast_language", value: "en", url: baseURL! },
+    ]);
+    await page.setViewportSize({ width: 1280, height: 812 });
+    await signInWithPasskey(page);
+    await page.goto(removal!);
+    await page.getByRole("button", { name: "Remove passkey" }).click();
     await expect(page).toHaveURL(passkeys);
     await expect(
-        page.getByText("Geçiş anahtarı kaldırıldı.", { exact: true }),
+        page.getByText("Passkey removed.", { exact: true }),
     ).toBeVisible();
-    await expect(page.getByRole("link", { name: /Kaldır/ })).toHaveCount(0);
+    await expect(page.getByRole("link", { name: /^Remove/ })).toHaveCount(0);
     expect(violations).toEqual([]);
 });
