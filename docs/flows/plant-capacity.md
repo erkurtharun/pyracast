@@ -45,7 +45,7 @@ sequenceDiagram
         S->>DB: Insert new revision and rows, record capacity change event
         S->>DB: Supersede open calibration runs and record completion events
         opt Values changed in processed outage history
-            S->>DB: Rewind scan, flag affected signals and queue recheck
+            S->>DB: Flag affected signals, restart scan at its history limit and queue recheck
         end
         S->>DB: Commit
         S-->>API: Current plant
@@ -62,7 +62,7 @@ sequenceDiagram
 | `plants_plantcapacity`, `plants_plantcapacityrow` | R/W | Read the seen and latest lists and allocate new entry IDs. Write a full list on each changed revision. |
 | `plants_plantevent`, `plants_calibrationrun` | W, R/W | Record the capacity change and the runs it superseded. |
 | `connections_sitebinding`, `metering_epiasconnection`, `metering_epiasconnectionrevision` | R | Installation date and connected meter bound the scan's history. |
-| `incidents_outagedetectionscan`, `incidents_outagecandidate`, `incidents_outagecandidateevidence` | R/W | Queue the rewind and version the affected pending signals and their evidence. |
+| `incidents_outagedetectionscan`, `incidents_outagecandidate`, `incidents_outagecandidateevidence` | R/W | Queue the restart and version the affected pending signals and their evidence. |
 | `plants_methodissue`, `method_forecasts_retrospectiverequest` | R/W | The forecast and retrospective flows record and read capacity pins. |
 | `incidents_plantincident`, `incidents_incidentrevision` | R/W | The outage flow records and reads the declared panel capacity. |
 
@@ -137,8 +137,10 @@ sequenceDiagram
   to the earliest row. The outage records the panel value, which scenario scaling uses as its
   denominator. Production plausibility uses the capacity in force on the observed day.
 - Every changed save supersedes pending or running calibration runs. An effective change in
-  processed outage history queues a recheck within the scan's history limit. The scan can
-  rewind further to the start of an active stop or overlapping baseline within that limit.
+  processed outage history flags pending signals from the first changed day and restarts the
+  scan at its history limit with no kept state, so the next scan gives what a fresh scan over
+  the same data gives. Open stops awaiting that recheck are not continued; decided candidates
+  stay as they are.
 - Before schema changes, `src/pyracast/plants/migrations/0017_plant_capacity.py` validates the
   latest dated list wherever facts exist. A configured plant requires facts, and any submission
   awaiting approval for it must match today's row. A current configuration whose pair differs
