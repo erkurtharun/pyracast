@@ -127,8 +127,8 @@ def authorize(access: WorkspaceAccess, tenant_id: int, *, role: str | None = Non
             authority = _member_authority(user, tenant_id, active_membership(user.pk, tenant_id))
         case Support(visit):
             authority = _visit_authority(visit, tenant_id)
-        case Platform(user):
-            authority = _platform_authority(user, tenant_id)
+        case _:
+            authority = _platform_authority(access.user, tenant_id)
     return _with_role(authority, role)
 
 
@@ -146,7 +146,7 @@ def authorize_change(
         case Platform(user):
             authority = _platform_authority(user, tenant_id)
             Tenant.objects.select_for_update().get(pk=tenant_id)
-        case Support():
+        case _:
             raise ForbiddenError(ErrorCode.PERMISSION_DENIED)
     return _with_role(authority, role)
 
