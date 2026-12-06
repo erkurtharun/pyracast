@@ -996,6 +996,7 @@ FREE_TEXT = frozenset(
         ("accounts.SupportVisit", "workspace"),
         ("accounts.SupportVisit", "reason"),
         ("accounts.SupportVisit", "session_digest"),
+        ("accounts.SupportRead", "resource"),
         ("accounts.AuthenticationCacheEntry", "cache_key"),
         ("regions.Region", "name"),
         ("regions.Region", "timezone"),

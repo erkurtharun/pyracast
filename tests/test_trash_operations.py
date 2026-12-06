@@ -14,7 +14,7 @@ from django.db.models import QuerySet
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
-from pyracast.accounts.authorization import Member
+from pyracast.accounts.authorization import Member, WorkspaceAccess
 from pyracast.accounts.models import Membership, Tenant, WorkspaceRole
 from pyracast.connections.models import SiteBinding
 from pyracast.errors import DomainError
@@ -377,16 +377,16 @@ def test_purge_removes_a_calibration_that_compared_an_activation(
 
 @pytest.mark.parametrize("operation", [trash_region, restore_region])
 def test_lifecycle_requires_membership_and_exact_tenant_scope(
-    monkeypatch: pytest.MonkeyPatch, operation: Callable[[User, int, int], Region]
+    monkeypatch: pytest.MonkeyPatch, operation: Callable[[WorkspaceAccess, int, int], Region]
 ) -> None:
     system, _ = make_plant(monkeypatch)
     other = Tenant.objects.create(name="Other")
     user = User.objects.create_user(username="outsider")
     Membership.objects.create(user=user, tenant=other, role=WorkspaceRole.ADMIN)
     with pytest.raises(PermissionDenied):
-        operation(user, system.tenant.pk, system.region.pk)
+        operation(Member(user), system.tenant.pk, system.region.pk)
     with pytest.raises(Region.DoesNotExist):
-        operation(user, other.pk, system.region.pk)
+        operation(Member(user), other.pk, system.region.pk)
 
 
 def test_concurrent_trash_is_idempotent(monkeypatch: pytest.MonkeyPatch) -> None:
