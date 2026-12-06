@@ -2607,11 +2607,10 @@ test("a hidden schedule shows the ordinary summary and keeps the stored choices"
     depart(3);
     await refetch(page);
     await expect(group(page, THIRD)).toHaveCount(0);
-    if (!(await hideBox(page).isChecked())) {
-        await hideBox(page).check();
-        await saveButton(page).click();
-        await expect(line(page, SAVED_LINE)).toBeFocused();
-    }
+    await expect(hideBox(page)).not.toBeChecked();
+    await hideBox(page).check();
+    await saveButton(page).click();
+    await expect(line(page, SAVED_LINE)).toBeFocused();
     await expect(line(savedView(page), HIDDEN_TODAY)).toBeVisible();
     await expect(line(savedView(page), DEPARTURE)).toHaveCount(0);
     await expect(hideBox(page)).toBeChecked();

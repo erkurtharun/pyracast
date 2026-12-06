@@ -585,7 +585,9 @@ def test_a_resting_typed_to_stays_hidden_and_keeps_its_saved_role(
     assert after.revision == before.revision + 1
     assert schedule_snapshot(separate) == untouched
 
+    previewed = save(system, "preview/", recipients=[ACE])
     saved = save(system, recipients=[ACE])
+    assert previewed["addresses"] == saved["addresses"]
     assert [(r["address"], r["placement"]) for r in saved["addresses"]["added"]] == [(ACE, "bcc")]
     assert_send(system, ([ADMIN], copies, [ACE]), 3)
     save(
