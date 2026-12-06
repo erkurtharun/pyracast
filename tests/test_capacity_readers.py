@@ -783,6 +783,7 @@ def scan_days(monkeypatch: pytest.MonkeyPatch, days: dict[date, list[tuple[float
 
 def solcast_scan(site: CapacitySite) -> OutageDetectionScan:
     configuration_id = site.plant.current_configuration_id
+    assert configuration_id is not None
     OutageReferenceDecision.objects.get_or_create(
         configuration_id=configuration_id,
         meter_identity_id=None,
@@ -845,7 +846,7 @@ def test_a_later_first_capacity_day_rebuilds_the_seed_like_a_fresh_scan(
     scan_through(scan, moved + DAY)
     after_change = published(site)
     stop = datetime.combine(moved + DAY, time(9), UTC)
-    assert after_change == [("short_stop", stop, pytest.approx(90), 0)]
+    assert after_change == [("short_stop", stop, 90.0, 0.0)]
     assert after_change == fresh_scan_through(site, moved + DAY)
 
 
@@ -864,7 +865,7 @@ def test_a_later_first_capacity_day_does_not_continue_a_stop_from_before_it(
     scan_through(scan, moved)
     after_change = published(site)
     stop = datetime.combine(moved, time(9), UTC)
-    assert after_change == [("short_stop", stop, pytest.approx(90), 0)]
+    assert after_change == [("short_stop", stop, 90.0, 0.0)]
     assert after_change == fresh_scan_through(site, moved)
 
 
@@ -879,7 +880,7 @@ def test_a_stop_continues_across_two_covered_days_scanned_in_separate_batches(
     scan_through(scan, day)
     continued = published(site)
     start = datetime.combine(day - DAY, time(11), UTC)
-    assert continued == [("short_stop", start, pytest.approx(180), 0)]
+    assert continued == [("short_stop", start, 180.0, 0.0)]
     assert continued == fresh_scan_through(site, day)
 
 
