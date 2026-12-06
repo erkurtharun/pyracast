@@ -2,6 +2,8 @@
 
 The [support visit](support-visit.md) entry checks the same recent authenticator proof on the
 workspace page. When confirmation is due, the entry form submits the reason and code together.
+A visit's console record lists "Data viewed" ("Görüntülenen veriler"): each recorded resource, the
+site's plant name and the time.
 
 A platform administrator reaches `/admin/` either through the SPA hand-off (`can_admin` in the session projection) or by opening a console URL directly. Django admits the request only for an active staff superuser whose session holds TOTP or recovery-code evidence for a live authenticator; everyone else is bounced to the SPA. Every console request, reading included, needs a sign-in or confirmation by the authenticator within the last hour, and every write a confirmation within 300 s. The outcome is a server-rendered console page inside one shared shell, or a redirect to `/app/`.
 

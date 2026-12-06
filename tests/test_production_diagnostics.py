@@ -2,6 +2,7 @@ from datetime import date, timedelta
 
 import pytest
 
+from pyracast.accounts.authorization import Platform
 from pyracast.plants.activation import activate_calibration
 from pyracast.plants.automation import set_calibration_automation
 from pyracast.plants.models import (
@@ -51,7 +52,7 @@ def test_first_calibration_is_promoted_despite_a_suspected_derating(
     run = evaluated_run(system, plant)
     _suspect(run)
     set_calibration_automation(
-        system.admin, system.tenant.pk, system.region.pk, plant.pk, enabled=True
+        Platform(system.admin), system.tenant.pk, system.region.pk, plant.pk, enabled=True
     )
     assert CalibrationActivation.objects.get().calibration_id == run.pk
 
@@ -65,7 +66,9 @@ def test_suspected_derating_pauses_promotion_over_an_active_calibration(
     first.result["holdout_day_dates"] = [date(2026, 10, day).isoformat() for day in range(24, 31)]
     declare_native_sources(first)
     first.save()
-    activate_calibration(system.admin, system.tenant.pk, system.region.pk, plant.pk, first.pk)
+    activate_calibration(
+        Platform(system.admin), system.tenant.pk, system.region.pk, plant.pk, first.pk
+    )
     candidate = evaluated_run(system, plant)
     candidate.window_start, candidate.window_end = date(2026, 10, 1), date(2026, 11, 6)
     candidate.result["holdout_day_dates"] = [

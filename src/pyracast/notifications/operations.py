@@ -13,9 +13,9 @@ from django.utils.translation import gettext
 from pyracast.accounts.addresses import plain_address
 from pyracast.accounts.authorization import (
     WorkspaceAccess,
-    confirm_access,
+    authorize,
+    authorize_change,
     require_platform_admin,
-    tenant_membership,
 )
 from pyracast.accounts.models import Language, WorkspaceRole
 from pyracast.errors import ConflictError, DomainError, ErrorCode
@@ -207,7 +207,7 @@ DEFAULT_SEND_TIME = "09:00"
 def get_reminder_schedule(
     access: WorkspaceAccess, tenant_id: int, region_id: int, now: datetime
 ) -> tuple[ReminderSchedule, bool]:
-    reader = confirm_access(access, tenant_id)
+    authority = authorize(access, tenant_id)
     region = Region.objects.active().get(pk=region_id, tenant_id=tenant_id)
     schedule = ReminderSchedule.objects.filter(region=region).first() or ReminderSchedule(
         region=region,
@@ -217,7 +217,7 @@ def get_reminder_schedule(
         times=[DEFAULT_SEND_TIME],
     )
     schedule.region = region
-    return schedule, reader.administrator
+    return schedule, authority.administrator
 
 
 def _check_recipients(submitted: ReminderSettings) -> None:
@@ -340,7 +340,7 @@ def _audit_details(schedule: ReminderSchedule, resolved: Resolved) -> dict[str, 
 
 
 def configure_reminders(
-    actor: User,
+    access: WorkspaceAccess,
     tenant_id: int,
     region_id: int,
     *,
@@ -374,7 +374,7 @@ def configure_reminders(
         language,
     )
     with transaction.atomic():
-        tenant_membership(actor, tenant_id, role=WorkspaceRole.ADMIN, lock=True)
+        actor = authorize_change(access, tenant_id, role=WorkspaceRole.ADMIN).user
         limit = recipient_limit(lock=True)
         region = (
             Region.objects.active()

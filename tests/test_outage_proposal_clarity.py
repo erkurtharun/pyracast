@@ -6,6 +6,7 @@ import pytest
 from django.contrib.auth.models import User
 from django.test import Client
 
+from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import Membership
 from pyracast.change_requests.models import ChangeRequest, ChangeRequestStatus
 from pyracast.change_requests.operations import reject_request, submit_incident
@@ -54,13 +55,13 @@ def _wire(values: dict[str, Any]) -> dict[str, Any]:
 
 def _outage(system: System, plant: Plant) -> PlantIncident:
     return save_incident(
-        system.member, system.tenant.pk, system.region.pk, plant.pk, **incident_values()
+        Member(system.member), system.tenant.pk, system.region.pk, plant.pk, **incident_values()
     )
 
 
 def _propose_update(actor: User, system: System, plant: Plant, incident: int) -> ChangeRequest:
     return submit_incident(
-        actor,
+        Member(actor),
         system.tenant.pk,
         system.region.pk,
         plant.pk,
@@ -106,7 +107,7 @@ def _stale_edit(client: Client, case: RequestCase, incident: PlantIncident) -> A
 def _other_workspace(case: RequestCase) -> tuple[System, Plant]:
     other = second_workspace(case.system)
     plant = create_plant(
-        other.member,
+        Member(other.member),
         other.tenant.pk,
         other.region.pk,
         PlantParameters(production_start=plant_today(), mounting_type="fixed", name="Other plant"),
@@ -300,7 +301,10 @@ def test_reading_a_decided_request_never_marks_its_outcome_seen(
     case = make_request_case(monkeypatch)
     proposal = production_request(case)
     reject_request(
-        case.system.member, case.system.tenant.pk, proposal.pk, reason="Meter reading differs"
+        Member(case.system.member),
+        case.system.tenant.pk,
+        proposal.pk,
+        reason="Meter reading differs",
     )
     client = _client(case.proposer)
     inbox = f"/api/tenants/{case.system.tenant.pk}/change-requests/"

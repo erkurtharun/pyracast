@@ -6,6 +6,7 @@ from django.db import connection, models
 from django.db.migrations.executor import MigrationExecutor
 from django.utils import timezone
 
+from pyracast.accounts.authorization import Platform
 from pyracast.connections.models import BindingHealth, ProviderAccount, SiteBinding
 from pyracast.errors import ConflictError, ErrorCode
 from pyracast.forecasts.models import CollectionEndpoint, CollectionJob
@@ -70,7 +71,7 @@ def test_upgrade_keeps_the_live_approval_slot_and_each_historical_location(
     approve_region(system.admin, region_id, system.binding.pk, old_approval)
 
     correct_location(
-        system.admin,
+        Platform(system.admin),
         region_id,
         expected_revision=1,
         latitude=39,

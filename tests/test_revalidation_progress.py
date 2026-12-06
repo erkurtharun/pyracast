@@ -6,6 +6,7 @@ import pytest
 from django.core.exceptions import ValidationError
 
 from pyracast import trash
+from pyracast.accounts.authorization import Member
 from pyracast.background import clock as monotonic_clock
 from pyracast.connections.contracts import ProviderAdapter, ProviderError
 from pyracast.connections.models import ProviderAccount, SiteBinding
@@ -285,11 +286,11 @@ def test_a_job_refused_for_the_key_before_the_trash_stays_ended_after_a_new_morn
     ProviderAccount.objects.filter(pk=system.account.pk).update(daily_quota=quota)
     refused = refused_for_the_key(plant, morning(D1))
     trash_clock_at(monkeypatch, morning(D1, 60))
-    trash_region(system.member, system.tenant.pk, plant.region_id)
+    trash_region(Member(system.member), system.tenant.pk, plant.region_id)
     replace_key(system.admin, system.account.pk, provider_key("NEW"))
     now = morning(D2, 15)
     trash_clock_at(monkeypatch, now)
-    restore_region(system.member, system.tenant.pk, plant.region_id)
+    restore_region(Member(system.member), system.tenant.pk, plant.region_id)
 
     assert_the_refused_job_stays_ended_at_validation_and_claim(system, plant, refused, now, need=1)
     collect_the_slot(now)

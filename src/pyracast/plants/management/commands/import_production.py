@@ -8,6 +8,7 @@ from django.core.exceptions import ObjectDoesNotExist, PermissionDenied, Validat
 from django.core.management.base import BaseCommand, CommandError, CommandParser
 from django.utils.formats import number_format
 
+from pyracast.accounts.authorization import Member
 from pyracast.plants.models import Plant
 from pyracast.plants.production_changes import (
     ROW_TIME_INVALID,
@@ -77,7 +78,7 @@ class Command(BaseCommand):
             actor = User.objects.get(username=options["username"])
             plant = Plant.objects.select_related("region").get(pk=options["plant_id"])
             result = import_observations(
-                actor,
+                Member(actor),
                 plant.region.tenant_id,
                 plant.region_id,
                 plant.pk,

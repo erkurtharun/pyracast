@@ -4,6 +4,7 @@ from typing import Any, cast
 
 import pytest
 
+from pyracast.accounts.authorization import Member, Platform
 from pyracast.forecasts.actuals import ACTUAL_COMPOSITION_POLICY, ACTUAL_PIN_FORMAT
 from pyracast.forecasts.models import ForecastSnapshot
 from pyracast.irradiance import local_day_bounds
@@ -55,7 +56,7 @@ def import_day(
     start, _ = local_day_bounds(day, system.binding.timezone)
     assert plant.current_configuration_id is not None
     import_observations(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         system.region.pk,
         plant.pk,
@@ -199,7 +200,7 @@ def test_seven_composite_native_days_fit_without_synthetic_provider_snapshots(
         "pyracast.plants.operations.timezone.now", lambda: NOW + timedelta(minutes=2)
     )
     activation = activate_calibration(
-        system.admin, system.tenant.pk, system.region.pk, plant.pk, run.pk
+        Platform(system.admin), system.tenant.pk, system.region.pk, plant.pk, run.pk
     )
     assert activation.calibration_id == run.pk
 

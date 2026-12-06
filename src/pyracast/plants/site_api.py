@@ -1,6 +1,5 @@
 from typing import Any, TypedDict, cast
 
-from django.contrib.auth.models import User
 from django.db.models import QuerySet
 from drf_spectacular.utils import extend_schema, extend_schema_field
 from rest_framework import serializers
@@ -8,6 +7,7 @@ from rest_framework.generics import GenericAPIView
 from rest_framework.request import Request
 from rest_framework.response import Response
 
+from pyracast.accounts.authorization import access_of
 from pyracast.api.schema import LOCATION_REFUSAL
 from pyracast.api.serializers import LocationInput, RegionInput
 from pyracast.notifications.overview import reminder_summaries
@@ -90,7 +90,7 @@ class SitesView(GenericAPIView[Region]):
         data = SiteInput(data=request.data)
         data.is_valid(raise_exception=True)
         region = submit_site(
-            cast(User, request.user),
+            access_of(request._request),
             tenant_id,
             data.parameters(),
             data.capacity_values(),

@@ -13,6 +13,7 @@ from django.utils import timezone
 from dramatiq import Message
 from dramatiq.brokers.stub import StubBroker
 
+from pyracast.accounts.authorization import Member as WorkspaceMember
 from pyracast.forecast_method.contract import DayStatus, Member
 from pyracast.forecasts.models import CollectionJob
 from pyracast.hosted_weather.plan import HistoryItem
@@ -160,7 +161,7 @@ def morning(monkeypatch: pytest.MonkeyPatch, settings: LazySettings) -> Morning:
     system.member.email = "forecast@example.com"
     system.member.save(update_fields=("email",))
     configure_reminders(
-        system.member,
+        WorkspaceMember(system.member),
         system.tenant.pk,
         system.region.pk,
         expected_member_set=member_set(system.tenant.pk),

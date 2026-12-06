@@ -6,6 +6,7 @@ from threading import Barrier
 import pytest
 from django.db import close_old_connections, connections
 
+from pyracast.accounts.authorization import Member
 from pyracast.metering.models import EpiasCollectionJob, EpiasConnection
 from pyracast.metering.scheduler import enqueue_connection, enqueue_due_epias_jobs
 from pyracast.plants.models import PlantConfiguration
@@ -73,7 +74,7 @@ def test_configuration_revision_enqueues_its_own_ninety_day_history(
     system, plant, linked = connected(monkeypatch)
     prior_configuration_id = plant.current_configuration_id
     revised = revise_plant(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         system.region.pk,
         plant.pk,

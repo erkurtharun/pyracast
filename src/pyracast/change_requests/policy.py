@@ -3,7 +3,7 @@ from collections.abc import Iterable, Sequence
 from django.contrib.auth.models import User
 from django.db.models import Count, Q, QuerySet
 
-from pyracast.accounts.authorization import Reader
+from pyracast.accounts.authorization import Authority
 from pyracast.accounts.models import Membership, WorkspaceRole
 from pyracast.change_requests.models import DECIDED, ChangeRequest, ChangeRequestStatus
 from pyracast.errors import ErrorCode
@@ -13,8 +13,8 @@ PENDING = Q(status=ChangeRequestStatus.PENDING)
 PENDING_LIMIT = 20
 
 
-def authored_by(reader: Reader) -> Q:
-    membership = reader.membership
+def authored_by(authority: Authority) -> Q:
+    membership = authority.membership
     if membership is None:
         return Q(pk__in=())
     return Q(proposed_by_id=membership.user_id, proposer_membership_id=membership.pk)
@@ -29,25 +29,25 @@ def _unread(user: User, memberships: Iterable[Membership]) -> Q:
     )
 
 
-def unread_requests(reader: Reader) -> QuerySet[ChangeRequest]:
-    return visible_requests(reader).filter(
-        authored_by(reader), status__in=DECIDED, outcome_seen_at__isnull=True
+def unread_requests(authority: Authority) -> QuerySet[ChangeRequest]:
+    return visible_requests(authority).filter(
+        authored_by(authority), status__in=DECIDED, outcome_seen_at__isnull=True
     )
 
 
-def visible_requests(reader: Reader) -> QuerySet[ChangeRequest]:
+def visible_requests(authority: Authority) -> QuerySet[ChangeRequest]:
     rows = ChangeRequest.objects.filter(
-        active_plant("plant__"), plant__region__tenant_id=reader.tenant_id
+        active_plant("plant__"), plant__region__tenant_id=authority.tenant_id
     )
-    if reader.administrator:
+    if authority.administrator:
         return rows
-    return rows.filter(authored_by(reader))
+    return rows.filter(authored_by(authority))
 
 
-def inbox_requests(reader: Reader, scope: str) -> QuerySet[ChangeRequest]:
-    rows = visible_requests(reader)
+def inbox_requests(authority: Authority, scope: str) -> QuerySet[ChangeRequest]:
+    rows = visible_requests(authority)
     if scope == "mine":
-        rows = rows.filter(authored_by(reader))
+        rows = rows.filter(authored_by(authority))
     if scope == "pending":
         return rows.filter(PENDING)
     if scope == "history":
@@ -55,8 +55,8 @@ def inbox_requests(reader: Reader, scope: str) -> QuerySet[ChangeRequest]:
     return rows
 
 
-def request_for(reader: Reader, request_id: int, *, lock: bool = False) -> ChangeRequest:
-    rows = visible_requests(reader).select_related(
+def request_for(authority: Authority, request_id: int, *, lock: bool = False) -> ChangeRequest:
+    rows = visible_requests(authority).select_related(
         "plant__region", "configuration", "proposed_by", "reviewed_by"
     )
     if lock:
@@ -64,8 +64,8 @@ def request_for(reader: Reader, request_id: int, *, lock: bool = False) -> Chang
     return rows.get(pk=request_id)
 
 
-def is_author(request: ChangeRequest, reader: Reader) -> bool:
-    membership = reader.membership
+def is_author(request: ChangeRequest, authority: Authority) -> bool:
+    membership = authority.membership
     return (
         membership is not None
         and request.proposed_by_id == membership.user_id
@@ -73,40 +73,42 @@ def is_author(request: ChangeRequest, reader: Reader) -> bool:
     )
 
 
-def is_unread(request: ChangeRequest, reader: Reader) -> bool:
+def is_unread(request: ChangeRequest, authority: Authority) -> bool:
     return (
-        is_author(request, reader) and request.status in DECIDED and request.outcome_seen_at is None
+        is_author(request, authority)
+        and request.status in DECIDED
+        and request.outcome_seen_at is None
     )
 
 
-def can_review(request: ChangeRequest, reader: Reader) -> bool:
+def can_review(request: ChangeRequest, authority: Authority) -> bool:
     return (
-        reader.membership is not None
-        and reader.administrator
+        authority.membership is not None
+        and authority.administrator
         and request.status == ChangeRequestStatus.PENDING
     )
 
 
-def can_withdraw(request: ChangeRequest, reader: Reader) -> bool:
-    return is_author(request, reader) and request.status == ChangeRequestStatus.PENDING
+def can_withdraw(request: ChangeRequest, authority: Authority) -> bool:
+    return is_author(request, authority) and request.status == ChangeRequestStatus.PENDING
 
 
-def own_pending(reader: Reader, plant_id: int) -> QuerySet[ChangeRequest]:
-    return ChangeRequest.objects.filter(authored_by(reader), PENDING, plant_id=plant_id)
+def own_pending(authority: Authority, plant_id: int) -> QuerySet[ChangeRequest]:
+    return ChangeRequest.objects.filter(authored_by(authority), PENDING, plant_id=plant_id)
 
 
-def pending_limit_reached(reader: Reader, plant: Plant) -> bool:
-    return own_pending(reader, plant.pk).count() >= PENDING_LIMIT
+def pending_limit_reached(authority: Authority, plant: Plant) -> bool:
+    return own_pending(authority, plant.pk).count() >= PENDING_LIMIT
 
 
-def outage_proposal_refusal(reader: Reader, plant: Plant) -> ErrorCode | None:
+def outage_proposal_refusal(authority: Authority, plant: Plant) -> ErrorCode | None:
     """Why the membership cannot propose a new outage on the plant; submission refuses with
     this code and the outage list offers the proposal only when it is None."""
-    if reader.administrator:
+    if authority.administrator:
         return ErrorCode.ADMIN_EDITS_DIRECTLY
     if plant.current_configuration_id is None:
         return ErrorCode.CONFIGURATION_UNAVAILABLE
-    if pending_limit_reached(reader, plant):
+    if pending_limit_reached(authority, plant):
         return ErrorCode.PENDING_REQUEST_LIMIT
     return None
 

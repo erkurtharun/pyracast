@@ -11,6 +11,7 @@ from django.conf import LazySettings
 from django.db import transaction
 from openpyxl.writer import excel
 
+from pyracast.accounts.authorization import Member
 from pyracast.irradiance import local_day_bounds
 from pyracast.notifications.models import NotificationDelivery
 from pyracast.notifications.preparation import prepare_delivery
@@ -62,7 +63,7 @@ def enroll_reminder(
 ) -> PlantMethodFacts:
     monkeypatch.setattr("django.utils.timezone.now", lambda: NOW)
     plant = create_plant(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         system.region.pk,
         PlantParameters(production_start=plant_today(), mounting_type="fixed", name=name),

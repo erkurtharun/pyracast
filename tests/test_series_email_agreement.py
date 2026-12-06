@@ -7,6 +7,7 @@ import pytest
 from django.contrib.auth.models import User
 from django.utils import timezone
 
+from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import Membership, WorkspaceRole
 from pyracast.notifications.models import NotificationDelivery
 from pyracast.notifications.operations import configure_reminders
@@ -46,7 +47,7 @@ def test_both_morning_emails_and_customer_reads_agree_on_the_issued_day(
         return datetime.combine(day + timedelta(days=day_offset), time(hour, minute), zone)
 
     schedule = configure_reminders(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         system.region.pk,
         expected_member_set=member_set(system.tenant.pk),

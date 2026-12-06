@@ -8,6 +8,7 @@ import pytest
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, close_old_connections, connection, transaction
 
+from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import Tenant
 from pyracast.connections.models import SiteBinding
 from pyracast.forecasts import capacity_normalization
@@ -303,7 +304,7 @@ def test_normalization_records_do_not_block_authorized_region_purge(
     system, target = scaled_system(monkeypatch)
     actual_snapshot_for(system, date(2026, 11, 7))
     normalize(system, target)
-    trash_region(system.member, system.tenant.pk, system.region.pk)
+    trash_region(Member(system.member), system.tenant.pk, system.region.pk)
     assert purge_expired(NOW + RETENTION) == {"regions": 1, "plants": 1}
     assert not ReferenceCapacityNormalization.objects.exists()
 

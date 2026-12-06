@@ -8,6 +8,7 @@ from django.core.management.base import CommandError
 from django.db import IntegrityError, transaction
 from django.urls import reverse
 
+from pyracast.accounts.authorization import Member, Platform
 from pyracast.forecasts.faults import DamagedStoredDataError
 from pyracast.incidents.detection_state import (
     OutageDetectionScan,
@@ -105,7 +106,12 @@ def test_outages_use_the_panel_capacity_in_force_when_they_start(
     capacity_site: CapacitySite,
 ) -> None:
     site = capacity_site
-    scope = (site.system.member, site.system.tenant.pk, site.system.region.pk, site.plant.pk)
+    scope = (
+        Member(site.system.member),
+        site.system.tenant.pk,
+        site.system.region.pk,
+        site.plant.pk,
+    )
     with raises_code("incident_capacity_exceeded"):
         save_incident(*scope, **incident_values(122))
     incident = save_incident(*scope, **incident_values(60))
@@ -122,7 +128,12 @@ def test_outage_scenarios_scale_panels_and_recognize_technical_changes(
     change: str,
 ) -> None:
     site = capacity_site
-    scope = (site.system.member, site.system.tenant.pk, site.system.region.pk, site.plant.pk)
+    scope = (
+        Member(site.system.member),
+        site.system.tenant.pk,
+        site.system.region.pk,
+        site.plant.pk,
+    )
     save_incident(*scope, **incident_values(60))
     target = date(2026, 3, 9)
     if change != "capacity":
@@ -193,7 +204,7 @@ def test_resaving_an_outage_declared_under_another_panel_value_rescales_its_issu
     system = read.system
     start, _ = local_day_bounds(local_day(0), system.region.timezone)
     values = incident_values(40) | {"starts_at": start + 9 * HOUR}
-    scope = (system.member, system.tenant.pk, system.region.pk, read.plant.pk)
+    scope = (Member(system.member), system.tenant.pk, system.region.pk, read.plant.pk)
     incident = save_incident(*scope, **values)
     # As the cutover leaves an outage declared under a configuration of 115 MWp; the list has 92.
     PlantIncident.objects.filter(pk=incident.pk).update(declared_dc_mw=115)
@@ -222,7 +233,7 @@ def test_declared_panel_capacity_requires_a_positive_finite_value(
 ) -> None:
     site = capacity_site
     incident = save_incident(
-        site.system.member,
+        Member(site.system.member),
         site.system.tenant.pk,
         site.system.region.pk,
         site.plant.pk,
@@ -289,7 +300,7 @@ def test_capacity_added_before_scan_history_rewinds_to_the_history_limit(
 
 def decided_candidates(site: CapacitySite) -> list[dict[str, Any]]:
     incident = save_incident(
-        site.system.member,
+        Member(site.system.member),
         site.system.tenant.pk,
         site.system.region.pk,
         site.plant.pk,
@@ -418,7 +429,7 @@ def test_calibration_window_cannot_start_before_the_current_capacity_row(
     assert configuration_id is not None
     with pytest.raises(ValidationError, match=r"Choose a period that starts on .+ or later\."):
         request_calibration(
-            site.system.admin,
+            Platform(site.system.admin),
             site.system.tenant.pk,
             site.system.region.pk,
             site.plant.pk,
@@ -437,7 +448,11 @@ def test_a_calibration_of_an_older_capacity_list_cannot_be_activated(
     assert response.status_code == 200, response.content
     with pytest.raises(ValidationError, match="calculated for earlier technical details"):
         activate_calibration(
-            site.system.admin, site.system.tenant.pk, site.system.region.pk, site.plant.pk, old.pk
+            Platform(site.system.admin),
+            site.system.tenant.pk,
+            site.system.region.pk,
+            site.plant.pk,
+            old.pk,
         )
     run = request_run(site.system, site.plant)
     assert run.capacity is not None
@@ -448,7 +463,12 @@ def test_repeating_the_activation_of_a_fit_from_before_the_cutover_keeps_it_acti
     capacity_site: CapacitySite,
 ) -> None:
     site = capacity_site
-    scope = (site.system.admin, site.system.tenant.pk, site.system.region.pk, site.plant.pk)
+    scope = (
+        Platform(site.system.admin),
+        site.system.tenant.pk,
+        site.system.region.pk,
+        site.plant.pk,
+    )
     active_run = ready_run(site.system, site.plant)
     active = activate_calibration(*scope, active_run.pk)
     inactive_run = ready_run(site.system, site.plant)
@@ -548,7 +568,7 @@ def test_a_purge_stopped_after_a_trashed_plants_capacity_keeps_the_workspace_con
 ) -> None:
     site = make_capacity_site(monkeypatch, [period(date(2026, 1, 5), 40, 57.25)])
     trashed = sibling_plant(site.system)
-    trash_region(site.system.member, site.system.tenant.pk, trashed.region_id)
+    trash_region(Member(site.system.member), site.system.tenant.pk, trashed.region_id)
 
     def stop_after_capacity(queryset: Any, budget: Any) -> None:
         _delete(queryset, budget)
@@ -595,7 +615,7 @@ def test_a_forecast_collected_before_the_capacity_list_has_no_issue_or_scenario(
     for target, snapshot in ((day, before_list), (earlier_day, before_rows)):
         start, _ = local_day_bounds(target, configuration.timezone)
         save_incident(
-            site.system.member,
+            Member(site.system.member),
             site.system.tenant.pk,
             site.system.region.pk,
             site.plant.pk,
@@ -628,7 +648,7 @@ def test_a_list_starting_after_plant_local_today_offers_no_current_capacity(
     PlantConfiguration.objects.filter(pk=configuration_id).update(timezone=behind)
     with raises_code("configuration_unavailable"):
         request_calibration(
-            site.system.admin,
+            Platform(site.system.admin),
             site.system.tenant.pk,
             site.system.region.pk,
             site.plant.pk,
@@ -934,7 +954,7 @@ def test_stored_outage_evidence_needs_a_positive_declared_panel_capacity(
 ) -> None:
     site = capacity_site
     incident = save_incident(
-        site.system.member,
+        Member(site.system.member),
         site.system.tenant.pk,
         site.system.region.pk,
         site.plant.pk,

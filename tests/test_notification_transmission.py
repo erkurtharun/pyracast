@@ -8,6 +8,7 @@ from django.core.mail import EmailMessage, EmailMultiAlternatives
 from django.db import OperationalError
 from django.test import override_settings
 
+from pyracast.accounts.authorization import Platform
 from pyracast.mail.errors import MailFailure, NotSentError
 from pyracast.notifications import jobs
 from pyracast.notifications.jobs import LEASE_DURATION, process_notification
@@ -155,7 +156,7 @@ def test_prepared_delivery_stops_after_a_location_move(latitude: float) -> None:
         current = NotificationDelivery.objects.get(pk=delivery.pk)
         assert current.prepared_message is not None
         correct_location(
-            operator,
+            Platform(operator),
             region_id,
             expected_revision=1,
             latitude=latitude,

@@ -2,6 +2,7 @@ from typing import Any
 
 from django.core.management.base import BaseCommand, CommandError, CommandParser
 
+from pyracast.accounts.authorization import Platform
 from pyracast.plants.activation import activate_calibration, reset_calibration
 from pyracast.plants.management.operator import operator_scope, refusals
 from pyracast.plants.models import CalibrationRun
@@ -18,13 +19,17 @@ class Command(BaseCommand):
         choice.add_argument("--baseline", action="store_true")
 
     def handle(self, *args: Any, **options: Any) -> None:
-        scope = operator_scope(options["username"], options["plant_id"])
+        actor, tenant_id, region_id, plant_id = operator_scope(
+            options["username"], options["plant_id"]
+        )
         with refusals("Activation", options["username"], options["plant_id"]):
             try:
                 activation = (
-                    reset_calibration(*scope)
+                    reset_calibration(Platform(actor), tenant_id, region_id, plant_id)
                     if options["baseline"]
-                    else activate_calibration(*scope, options["calibration_id"])
+                    else activate_calibration(
+                        Platform(actor), tenant_id, region_id, plant_id, options["calibration_id"]
+                    )
                 )
             except CalibrationRun.DoesNotExist as error:
                 raise CommandError(f"Calibration {options['calibration_id']} not found.") from error

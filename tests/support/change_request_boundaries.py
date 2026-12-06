@@ -6,6 +6,7 @@ from uuid import UUID, uuid4
 import pytest
 from django.contrib.auth.models import User
 
+from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import Membership
 from pyracast.change_requests.models import ChangeRequest
 from pyracast.change_requests.operations import (
@@ -16,7 +17,7 @@ from pyracast.change_requests.operations import (
 from pyracast.change_requests.queries import request_detail
 from pyracast.plants.models import Plant
 from pyracast.plants.production_changes import ProductionChange
-from tests.support.domain import NOW, System, member_access
+from tests.support.domain import NOW, System
 from tests.support.plant_operations import make_plant
 
 
@@ -26,8 +27,8 @@ class RequestCase:
     plant: Plant
     proposer: User
 
-    def scope(self, actor: User) -> tuple[User, int, int, int]:
-        return actor, self.system.tenant.pk, self.system.region.pk, self.plant.pk
+    def scope(self, actor: User) -> tuple[Member, int, int, int]:
+        return Member(actor), self.system.tenant.pk, self.system.region.pk, self.plant.pk
 
     def detail_path(self, request: ChangeRequest) -> str:
         return f"/api/tenants/{self.system.tenant.pk}/change-requests/{request.pk}/"
@@ -81,7 +82,7 @@ def review_fingerprint(case: RequestCase, request: ChangeRequest) -> str:
     return cast(
         str,
         request_detail(
-            member_access(case.system.member, case.system.tenant.pk),
+            Member(case.system.member),
             case.system.tenant.pk,
             request.pk,
         )["review_fingerprint"],
@@ -90,7 +91,7 @@ def review_fingerprint(case: RequestCase, request: ChangeRequest) -> str:
 
 def approve(case: RequestCase, request: ChangeRequest) -> ChangeRequest:
     return approve_request(
-        case.system.member,
+        Member(case.system.member),
         case.system.tenant.pk,
         request.pk,
         review_fingerprint=review_fingerprint(case, request),

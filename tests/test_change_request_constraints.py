@@ -5,6 +5,7 @@ import pytest
 from django.db import IntegrityError, transaction
 from django.db.models import F
 
+from pyracast.accounts.authorization import Member
 from pyracast.change_requests.models import ChangeRequest, ChangeRequestStatus, IncidentChange
 from pyracast.change_requests.operations import reject_request
 from pyracast.db import violated_constraint
@@ -29,7 +30,10 @@ def test_a_rejection_keeps_its_reason_and_the_database_refuses_one_without(
     case = make_request_case(monkeypatch)
     request = production_request(case)
     reject_request(
-        case.system.member, case.system.tenant.pk, request.pk, reason="  Meter was replaced  "
+        Member(case.system.member),
+        case.system.tenant.pk,
+        request.pk,
+        reason="  Meter was replaced  ",
     )
     rows = ChangeRequest.objects.filter(pk=request.pk)
     assert rows.values_list("status", "decision_reason").get() == (

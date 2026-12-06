@@ -58,7 +58,7 @@ sequenceDiagram
 ## Authorization
 
 - View: `SessionAuthentication` and the route policy (`pyracast.api.permissions.ROUTE_POLICIES`): both routes need an active membership with the administrator role and share the `production_import` throttle (120 per hour per user). Then `ScopedView.plant_queryset` loads the active region of the tenant and the plant of the region.
-- Operation: `tenant_membership(role=ADMIN)` again; the commit takes it with the tenant row lock, so it serializes with administrator reassignment. Preview needs it too, without locks.
+- Operation: `authorize_change(role=ADMIN)` again; the commit takes it with the tenant row lock, so it serializes with administrator reassignment. Preview checks `authorize(role=ADMIN)`, without locks.
 - Browser: the section is hidden unless `useCanManageWorkspace()`; viewers have no CSV path (the inline editor sends their single edits to `change-requests/production/`, flow `change-request-submission`).
 - Command: acts as any `--username`; the operation check decides. Database constraints (`productionobservation_*`) guard shape and overlap, not roles.
 

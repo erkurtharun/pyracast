@@ -14,6 +14,7 @@ from django.db import close_old_connections, connection
 from django.test import Client
 from django.utils import timezone
 
+from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import Membership
 from pyracast.accounts.operations import reassign_workspace_admin
 from pyracast.incidents.models import IncidentRevision, PlantIncident
@@ -30,7 +31,7 @@ pytestmark = pytest.mark.django_db(transaction=True)
 
 def outage_plant(system: System) -> Plant:
     return create_plant(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         system.region.pk,
         PlantParameters(production_start=plant_today(), mounting_type="fixed", name="PV"),

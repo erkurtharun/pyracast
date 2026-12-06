@@ -7,6 +7,7 @@ from django.contrib.auth.models import User
 from django.core.exceptions import ValidationError
 from django.test import Client
 
+from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import Membership, Tenant
 from pyracast.connections.models import SiteBinding
 from pyracast.forecasts.actuals import select_archived_actual_source
@@ -152,7 +153,7 @@ def test_mixed_resolution_preserves_observations_after_revision_and_reference_lo
     assert upload(system, plant, [row])["existing"] == 1
     original_id = plant.current_configuration_id
     revise_plant(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         system.region.pk,
         plant.pk,
@@ -184,7 +185,7 @@ def test_mixed_resolution_preserves_observations_after_revision_and_reference_lo
     assert original_id is not None
     with pytest.raises(ValidationError, match="changed after these values were entered"):
         import_observations(
-            system.member,
+            Member(system.member),
             system.tenant.pk,
             system.region.pk,
             plant.pk,

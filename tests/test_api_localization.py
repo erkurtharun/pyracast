@@ -2,6 +2,7 @@ import pytest
 from django.test import Client
 from django.utils import translation
 
+from pyracast.accounts.authorization import Member
 from pyracast.notifications.models import NotificationSettings
 from pyracast.plants.capacity import Values
 from pyracast.plants.operations import create_plant
@@ -71,7 +72,7 @@ def test_location_reason_is_presented_in_turkish_without_changing_domain_contrac
         raises_code("region_revision_changed"),
     ):
         request_location_change(
-            system.member,
+            Member(system.member),
             system.region.pk,
             system.tenant.pk,
             expected_revision=2,
@@ -123,7 +124,7 @@ def test_reminder_limit_translates_parameters_without_changing_english(
 def test_turkish_forecast_date_validation_preserves_its_code() -> None:
     system = make_system(approved=True)
     plant = create_plant(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         system.region.pk,
         PlantParameters(production_start=plant_today(), mounting_type="fixed", name="PV"),

@@ -2,6 +2,7 @@ from datetime import date, timedelta
 
 import pytest
 
+from pyracast.accounts.authorization import Member
 from pyracast.epias import TIMEZONE
 from pyracast.metering.models import (
     EpiasConnectionRevision,
@@ -46,13 +47,13 @@ def test_restored_plant_resumes_the_same_automatic_collection_job(
     OfficialScheduleJob.objects.filter(pk=job.pk).update(
         attempts=2, provider_pause_until=pause_ended, dispatched_at=NOW
     )
-    trash_region(system.member, system.tenant.pk, system.region.pk)
+    trash_region(Member(system.member), system.tenant.pk, system.region.pk)
     assert claim_official_schedule(job.pk, NOW) is None
     enqueue_official_schedule_jobs(NOW)
     job.refresh_from_db()
     assert job.status == EpiasJobStatus.SUPERSEDED
 
-    restore_region(system.member, system.tenant.pk, system.region.pk)
+    restore_region(Member(system.member), system.tenant.pk, system.region.pk)
     restored_at = NOW + timedelta(minutes=1)
     enqueue_official_schedule_jobs(restored_at)
     enqueue_official_schedule_jobs(restored_at)

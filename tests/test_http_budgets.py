@@ -7,6 +7,7 @@ from django.db import connections
 from django.test import Client
 from django.urls import URLPattern, URLResolver, get_resolver
 
+from pyracast.accounts.authorization import Member
 from pyracast.incidents.candidates import sync_signals
 from pyracast.notifications.models import NotificationDelivery, ReminderSchedule
 from pyracast.plants.models import Plant
@@ -168,7 +169,7 @@ def test_site_list_reads_do_not_grow_with_the_number_of_sites(workspace: Workspa
         for _ in range(count):
             added += 1
             submit_region(
-                system.member,
+                Member(system.member),
                 system.tenant.pk,
                 name=f"Site {added}",
                 latitude=39.9 + added / 100,

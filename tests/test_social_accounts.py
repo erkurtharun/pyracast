@@ -25,6 +25,7 @@ from django.http import HttpRequest, HttpResponse, HttpResponseRedirect
 from django.test import Client, override_settings
 
 from pyracast.accounts import processes
+from pyracast.accounts.authorization import Member
 from pyracast.accounts.invitations import invite_workspace_member
 from pyracast.accounts.models import Membership, Tenant, UserLanguagePreference, WorkspaceRole
 from pyracast.accounts.social import SocialAccountAdapter
@@ -914,7 +915,7 @@ def test_social_signup_with_invitation_requires_explicit_acceptance(
     owner = member()
     tenant = Tenant.objects.create(name="Inviting workspace")
     Membership.objects.create(user=owner, tenant=tenant, role=WorkspaceRole.ADMIN)
-    invite_workspace_member(owner, tenant.pk, oauth_profile["email"])
+    invite_workspace_member(Member(owner), tenant.pk, oauth_profile["email"])
     invitation = invitation_token()
     client = Client(enforce_csrf_checks=True)
     complete(client, begin(client))

@@ -10,6 +10,7 @@ from django.test import Client, override_settings
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
+from pyracast.accounts.authorization import Member, Platform
 from pyracast.accounts.invitations import (
     accept_workspace_invitation,
     compose_invitation,
@@ -49,7 +50,7 @@ def test_the_preview_names_the_workspace_role_inviter_address_and_deadline(
     workspace: tuple[Tenant, User],
 ) -> None:
     tenant, administrator = workspace
-    invitation = invite_workspace_member(administrator, tenant.pk, GUEST)
+    invitation = invite_workspace_member(Member(administrator), tenant.pk, GUEST)
     token = invitation_token()
 
     response = preview({"token": token})
@@ -71,10 +72,10 @@ def test_the_preview_names_an_inviter_only_while_an_active_member_of_the_workspa
 ) -> None:
     tenant, administrator = workspace
     platform = User.objects.create_superuser(username="platform", email="platform@example.com")
-    invite_workspace_member(administrator, tenant.pk, GUEST)
+    invite_workspace_member(Member(administrator), tenant.pk, GUEST)
     by_administrator = invitation_token()
     invite_workspace_member(
-        platform, tenant.pk, "console@example.com", role=WorkspaceRole.VIEWER, platform=True
+        Platform(platform), tenant.pk, "console@example.com", role=WorkspaceRole.VIEWER
     )
     by_console = invitation_token()
 
@@ -91,7 +92,7 @@ def test_the_preview_does_not_tell_whether_the_address_has_an_account(
     workspace: tuple[Tenant, User],
 ) -> None:
     tenant, administrator = workspace
-    invite_workspace_member(administrator, tenant.pk, GUEST)
+    invite_workspace_member(Member(administrator), tenant.pk, GUEST)
     token = invitation_token()
 
     before = preview({"token": token}).json()
@@ -128,7 +129,7 @@ def unusable_body(kind: str, tenant: Tenant, administrator: User) -> tuple[objec
     }
     if kind in shapes:
         return shapes[kind], someone
-    invitation = invite_workspace_member(administrator, tenant.pk, GUEST)
+    invitation = invite_workspace_member(Member(administrator), tenant.pk, GUEST)
     token = invitation_token()
     closing: dict[str, Callable[[], object]] = {
         "cancelled": lambda: signed_in(administrator).delete(
@@ -139,7 +140,7 @@ def unusable_body(kind: str, tenant: Tenant, administrator: User) -> tuple[objec
         ),
         "superseded": lambda: (
             WorkspaceInvitation.objects.update(created_at=timezone.now() - timedelta(minutes=2)),
-            invite_workspace_member(administrator, tenant.pk, GUEST),
+            invite_workspace_member(Member(administrator), tenant.pk, GUEST),
         ),
         "replaced_link": lambda: _mint_again(invitation.pk),
         "accepted": lambda: accept_workspace_invitation(verified_account("guest", GUEST), token),
@@ -152,7 +153,7 @@ def unusable_body(kind: str, tenant: Tenant, administrator: User) -> tuple[objec
 def _accept_and_remove(tenant: Tenant, administrator: User, token: str) -> User:
     guest = verified_account("guest", GUEST)
     accept_workspace_invitation(guest, token)
-    remove_workspace_member(administrator, tenant.pk, guest.pk)
+    remove_workspace_member(Member(administrator), tenant.pk, guest.pk)
     return guest
 
 
@@ -194,7 +195,7 @@ def test_the_acceptor_previews_an_invitation_they_accepted_until_removed(
     workspace: tuple[Tenant, User],
 ) -> None:
     tenant, administrator = workspace
-    invite_workspace_member(administrator, tenant.pk, GUEST)
+    invite_workspace_member(Member(administrator), tenant.pk, GUEST)
     token = invitation_token()
     guest = verified_account("guest", GUEST)
     pending = preview({"token": token}, signed_in(guest)).json()
@@ -202,7 +203,7 @@ def test_the_acceptor_previews_an_invitation_they_accepted_until_removed(
 
     accepted = preview({"token": token}, signed_in(guest))
     anonymous = preview({"token": token})
-    remove_workspace_member(administrator, tenant.pk, guest.pk)
+    remove_workspace_member(Member(administrator), tenant.pk, guest.pk)
     removed = preview({"token": token}, signed_in(guest))
 
     assert (accepted.status_code, accepted.json()) == (200, pending)

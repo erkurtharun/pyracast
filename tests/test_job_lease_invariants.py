@@ -7,6 +7,7 @@ import pytest
 from django.core.mail import EmailMessage
 from django.db import IntegrityError, models, transaction
 
+from pyracast.accounts.authorization import Member
 from pyracast.accounts.invitations import invite_workspace_member
 from pyracast.accounts.models import Membership, OutboundMail
 from pyracast.epias import EpiasDay, EpiasError, EpiasPlant
@@ -76,7 +77,7 @@ def _delivery(monkeypatch: pytest.MonkeyPatch) -> models.Model:
 
 def _outbound_mail(monkeypatch: pytest.MonkeyPatch) -> models.Model:
     system = make_system()
-    invite_workspace_member(system.member, system.tenant.pk, "guest@example.com")
+    invite_workspace_member(Member(system.member), system.tenant.pk, "guest@example.com")
     return OutboundMail.objects.get()
 
 
@@ -186,7 +187,7 @@ def test_collection_lease_writers_keep_the_lease_with_the_running_status() -> No
         for days in (0, 1)
     )
     assert claim(running.pk, morning) is not None
-    trash_region(system.member, system.tenant.pk, system.region.pk)
+    trash_region(Member(system.member), system.tenant.pk, system.region.pk)
     assert set(
         CollectionJob.objects.filter(pk__in=(waiting.pk, running.pk)).values_list(
             "status", flat=True
@@ -257,7 +258,7 @@ def test_calibration_lease_writers_keep_the_lease_with_the_running_status(
 
     pending = CalibrationRun.objects.get(pk=request_run(system, plant).pk)
     assert training._claim(pending.pk, NOW) is not None
-    trash_region(system.member, system.tenant.pk, system.region.pk)
+    trash_region(Member(system.member), system.tenant.pk, system.region.pk)
     pending.refresh_from_db()
     assert pending.status == "superseded"
     assert lease_violations() == CLEAN
@@ -288,7 +289,7 @@ def test_trash_releases_the_lease_of_a_sending_delivery() -> None:
     NotificationDelivery.objects.filter(pk=delivery.pk).update(status="sending", **LEASE)
     region = delivery.schedule.region
     admin = Membership.objects.get(tenant_id=region.tenant_id).user
-    trash_region(admin, region.tenant_id, region.pk)
+    trash_region(Member(admin), region.tenant_id, region.pk)
     delivery.refresh_from_db()
     assert delivery.status == "cancelled"
     assert lease_violations() == CLEAN

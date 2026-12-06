@@ -1,5 +1,5 @@
 from collections.abc import Iterator
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any
 
 import pytest
@@ -34,14 +34,14 @@ def invitations_at(state: tuple[str, str]) -> models.Manager[Any]:
 
 
 def _invitation(
-    tenant: Tenant, sender: User, email: str, expires_in: timedelta, **fields: object
+    tenant: Tenant, sender: User, email: str, expires_at: datetime, **fields: object
 ) -> Any:
     return invitations_at(PREVIOUS).create(
         tenant_id=tenant.pk,
         email=email,
         token_hash=email.ljust(64, "0")[:64],
         created_by_id=sender.pk,
-        expires_at=timezone.now() + expires_in,
+        expires_at=expires_at,
         **fields,
     )
 
@@ -51,15 +51,17 @@ def test_the_link_migration_expires_only_the_invitations_still_open() -> None:
     tenant = Tenant.objects.create(name="Linked workspace")
     sender = User.objects.create_user(username="sender")
     now = timezone.now()
-    open_viewer = _invitation(tenant, sender, "open@example.com", timedelta(days=6))
-    open_admin = _invitation(tenant, sender, "admin@example.com", timedelta(days=1), role="admin")
+    open_viewer = _invitation(tenant, sender, "open@example.com", now + timedelta(days=6))
+    open_admin = _invitation(
+        tenant, sender, "admin@example.com", now + timedelta(days=1), role="admin"
+    )
     accepted = _invitation(
-        tenant, sender, "accepted@example.com", timedelta(days=5), accepted_at=now
+        tenant, sender, "accepted@example.com", now + timedelta(days=5), accepted_at=now
     )
     revoked = _invitation(
-        tenant, sender, "revoked@example.com", timedelta(0), revoked_at=now + timedelta(seconds=1)
+        tenant, sender, "revoked@example.com", now, revoked_at=now + timedelta(seconds=1)
     )
-    lapsed = _invitation(tenant, sender, "lapsed@example.com", timedelta(days=-2))
+    lapsed = _invitation(tenant, sender, "lapsed@example.com", now - timedelta(days=2))
     untouched = {
         row.pk: (row.expires_at, row.accepted_at, row.revoked_at)
         for row in (accepted, revoked, lapsed)
@@ -87,9 +89,9 @@ def test_the_link_expiry_runs_before_the_token_is_minted_at_send_and_keeps_every
     tenant = Tenant.objects.create(name="Linked workspace")
     sender = User.objects.create_user(username="sender")
     now = timezone.now()
-    open_row = _invitation(tenant, sender, "open@example.com", timedelta(days=6))
+    open_row = _invitation(tenant, sender, "open@example.com", now + timedelta(days=6))
     accepted = _invitation(
-        tenant, sender, "accepted@example.com", timedelta(days=5), accepted_at=now
+        tenant, sender, "accepted@example.com", now + timedelta(days=5), accepted_at=now
     )
     hashes = dict(invitations_at(PREVIOUS).values_list("pk", "token_hash"))
     plan = MigrationExecutor(connection).migration_plan([MINTED_AT_SEND])

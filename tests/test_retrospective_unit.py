@@ -7,6 +7,7 @@ from django.db import OperationalError, connection
 from django.db.models import F
 from django.utils import timezone
 
+from pyracast.accounts.authorization import Member as WorkspaceMember
 from pyracast.connections.models import SiteBinding
 from pyracast.forecast_method.contract import Member, PlantFacts, Site
 from pyracast.forecasts.models import CollectionJob
@@ -409,7 +410,7 @@ def test_closed_work_leaves_the_unit_untouched(
     system, plant, facts = retrospective_plant(monkeypatch)
     request = start(system, facts)
     if closed == "trashed":
-        trash_region(system.member, system.tenant.pk, system.region.pk)
+        trash_region(WorkspaceMember(system.member), system.tenant.pk, system.region.pk)
     elif closed == "in_review":
         type(system.region).objects.filter(pk=system.region.pk).update(
             status="pending", approved_binding=None

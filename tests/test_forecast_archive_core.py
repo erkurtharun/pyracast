@@ -7,6 +7,7 @@ import pytest
 from django.db import IntegrityError, transaction
 from django.utils import timezone
 
+from pyracast.accounts.authorization import Member
 from pyracast.connections.models import SiteBinding
 from pyracast.forecasts.models import ForecastSnapshot
 from pyracast.incidents.operations import save_incident
@@ -188,7 +189,7 @@ def test_saved_outage_keeps_timestamp_precision_and_archive_provenance(
     starts_at = (NOW - timedelta(minutes=1)).replace(microsecond=246810)
     monkeypatch.setattr(timezone, "now", lambda: recorded_at)
     save_incident(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         system.region.pk,
         plant.pk,
@@ -389,7 +390,7 @@ def test_expired_location_purge_removes_issuance_before_protected_history(
     system, plant = make_plant(monkeypatch)
     source = snapshot_for(system, DAY)
     freeze(source, plant)
-    trash_region(system.member, system.tenant.pk, system.region.pk)
+    trash_region(Member(system.member), system.tenant.pk, system.region.pk)
     assert purge_expired(NOW + RETENTION) == {"plants": 1, "regions": 1}
     assert not ForecastIssuance.objects.exists()
     assert not ForecastSnapshot.objects.filter(pk=source.pk).exists()

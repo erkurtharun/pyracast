@@ -1,6 +1,7 @@
 from datetime import datetime
 from typing import Any
 
+from pyracast.accounts.authorization import Member
 from pyracast.incidents.models import PlantIncident
 from pyracast.incidents.operations import save_incident
 from pyracast.plants.models import (
@@ -13,7 +14,7 @@ def incident(
     system: System, plant: Plant, start: datetime, end: datetime | None, **caps: Any
 ) -> PlantIncident:
     return save_incident(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         system.region.pk,
         plant.pk,

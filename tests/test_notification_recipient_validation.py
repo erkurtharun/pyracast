@@ -4,6 +4,7 @@ import pytest
 from django.core.exceptions import ValidationError
 from django.core.validators import validate_email
 
+from pyracast.accounts.authorization import Member
 from pyracast.background import failures
 from pyracast.background.failures import ItemsFailedError
 from pyracast.notifications import runtime
@@ -60,7 +61,7 @@ def test_exact_delivery_storage_limit_is_accepted_at_both_boundaries() -> None:
     assert serializer.validated_data["recipients"] == [address]
     system, _ = configured()
     schedule = configure_reminders(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         system.region.pk,
         expected_member_set=member_set(system.tenant.pk),

@@ -1,5 +1,7 @@
 import json
+import time
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from datetime import timedelta
 from typing import Any
@@ -8,23 +10,45 @@ import pytest
 from allauth.account.models import EmailAddress
 from allauth.mfa.models import Authenticator
 from django.contrib.auth.models import User
-from django.db import IntegrityError, transaction
+from django.db import IntegrityError, connections, models, transaction
 from django.http import HttpRequest
 from django.test import Client
 from django.utils import timezone
 
 from pyracast.accounts import support
+from pyracast.accounts.authorization import Member
 from pyracast.accounts.invitations import (
     accept_workspace_invitation,
     invitation_digest,
     invite_workspace_member,
 )
-from pyracast.accounts.models import Membership, SupportClosing, SupportVisit, Tenant, WorkspaceRole
+from pyracast.accounts.models import (
+    Membership,
+    OutboundMail,
+    SupportClosing,
+    SupportVisit,
+    Tenant,
+    WorkspaceInvitation,
+    WorkspaceRole,
+)
 from pyracast.accounts.session_tag import TAG
+from pyracast.api.permissions import PLANT, REGION, ROUTE_POLICIES, TENANT
+from pyracast.change_requests.models import ChangeRequest
 from pyracast.db import read_snapshot
+from pyracast.incidents.models import OutageCandidate, PlantIncident
+from pyracast.notifications.models import (
+    DeliveryRecipient,
+    NotificationDelivery,
+    ReminderMemberRole,
+    ReminderRecipient,
+    ReminderSchedule,
+)
 from pyracast.plants.capacity import Values
+from pyracast.plants.models import Plant, ProductionObservation
 from pyracast.plants.operations import create_plant
 from pyracast.plants.parameters import PlantParameters
+from pyracast.regions.models import Region, RegionLocationChangeRequest
+from pyracast.regions.operations import submit_region
 from tests.support.api import verified_admin
 from tests.support.domain import make_system, plant_today
 from tests.support.step_up import with_proof
@@ -35,6 +59,7 @@ from tests.support.support_visits import (
     reads,
     support_headers,
 )
+from tests.support.workspace_screens import WorkspaceScreens, client_for, workspace_screens
 
 pytestmark = pytest.mark.django_db(transaction=True, databases=["default", "auth_cache"])
 END = "/api/session/support/end/"
@@ -89,7 +114,7 @@ def test_the_session_read_carries_only_its_own_current_visit() -> None:
 def test_support_reads_require_both_headers_and_the_session_and_workspace_of_entry() -> None:
     system = make_system()
     plant = create_plant(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         system.region.pk,
         PlantParameters(name="Plant", production_start=plant_today(), mounting_type="fixed"),
@@ -127,7 +152,7 @@ def test_support_reads_require_both_headers_and_the_session_and_workspace_of_ent
         assert outcome(client.get(url, headers=headers)) == (200, None)
     assert outcome(client.get(base + "members/", headers=headers)) == (200, None)
     assert outcome(client.get(sites, headers=headers)) == (200, None)
-    assert reads().objects.filter(visit=visit, screen="portfolio").count() == 1
+    assert reads().objects.filter(visit=visit, resource="sites").count() == 1
 
 
 @pytest.mark.parametrize(
@@ -140,7 +165,7 @@ def test_forecast_checks_access_again_inside_its_snapshot(
 ) -> None:
     system = make_system()
     plant = create_plant(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         system.region.pk,
         PlantParameters(name="Plant", production_start=plant_today(), mounting_type="fixed"),
@@ -253,7 +278,7 @@ def test_a_former_operator_joins_as_a_viewer_and_the_old_visit_is_revoked(
     User.objects.filter(pk=visit.user_id).update(is_staff=False, is_superuser=False)
     address = "operator@example.test"
     EmailAddress.objects.create(user=visit.user, email=address, verified=True)
-    invitation = invite_workspace_member(system.member, system.tenant.pk, address)
+    invitation = invite_workspace_member(Member(system.member), system.tenant.pk, address)
     invitation.token_hash = invitation_digest("test-acceptance")
     invitation.save(update_fields=["token_hash"])
     assert accept_workspace_invitation(visit.user, "test-acceptance").role == WorkspaceRole.VIEWER
@@ -373,3 +398,202 @@ def test_sign_out_without_a_bound_session_leaves_the_visit_open(
     visit.refresh_from_db()
     assert visit.closed_at is None
     assert not any('"support_closed"' in record.message for record in pyracast_logs.records)
+
+
+def customer_state() -> dict[str, list[dict[str, Any]]]:
+    tables: tuple[type[models.Model], ...] = (
+        Membership,
+        OutboundMail,
+        WorkspaceInvitation,
+        ChangeRequest,
+        PlantIncident,
+        OutageCandidate,
+        NotificationDelivery,
+        ReminderRecipient,
+        ReminderMemberRole,
+        DeliveryRecipient,
+        ReminderSchedule,
+        Plant,
+        ProductionObservation,
+        Region,
+        RegionLocationChangeRequest,
+    )
+    return {
+        table._meta.label: list(table._default_manager.order_by("pk").values()) for table in tables
+    }
+
+
+def visited_workspace() -> tuple[Tenant, User]:
+    tenant = Tenant.objects.create(name="Visited workspace")
+    administrator = User.objects.create_user(username="visited-admin")
+    Membership.objects.create(tenant=tenant, user=administrator, role=WorkspaceRole.ADMIN)
+    region = submit_region(
+        Member(administrator),
+        tenant.pk,
+        name="Visited site",
+        latitude=39,
+        longitude=29,
+    )
+    create_plant(
+        Member(administrator),
+        tenant.pk,
+        region.pk,
+        PlantParameters(
+            production_start=plant_today(), mounting_type="fixed", name="Visited plant"
+        ),
+        Values(10, 10),
+    )
+    return tenant, administrator
+
+
+def foreign_ids(screens: WorkspaceScreens) -> dict[str, int]:
+    return {
+        "region_id": screens.plant.region_id,
+        "plant_id": screens.plant.pk,
+        "request_id": screens.proposal.pk,
+        "invitation_id": screens.invitation.pk,
+        "user_id": screens.viewer.pk,
+        "incident_id": screens.outage.pk,
+        "candidate_id": screens.candidate.pk,
+    }
+
+
+def address(route: str, ids: dict[str, int]) -> str:
+    for name, value in ids.items():
+        route = route.replace(f"<int:{name}>", str(value))
+    return "/" + route
+
+
+def tenant_methods() -> list[tuple[str, str]]:
+    return [
+        (route, method)
+        for route, methods in ROUTE_POLICIES.items()
+        if route.startswith(TENANT)
+        for method in methods
+    ]
+
+
+OK, NOT_FOUND, INVALID = (200, None), (404, "not_found"), (400, "invalid_request")
+# The administrator's answers on its own workspace's address with another workspace's ids.
+FOREIGN_WRITES: dict[tuple[str, str], tuple[int, str | None]] = {
+    (TENANT + "change-requests/<int:request_id>/approve/", "POST"): INVALID,
+    (TENANT + "change-requests/<int:request_id>/reject/", "POST"): INVALID,
+    (TENANT + "change-requests/<int:request_id>/seen/", "POST"): NOT_FOUND,
+    (TENANT + "change-requests/seen/", "POST"): OK,
+    (TENANT + "change-requests/<int:request_id>/withdraw/", "POST"): NOT_FOUND,
+    (TENANT + "invitations/", "POST"): INVALID,
+    (TENANT + "invitations/<int:invitation_id>/", "DELETE"): (400, "invitation_unavailable"),
+    (TENANT + "invitations/<int:invitation_id>/resend/", "POST"): (400, "invitation_unavailable"),
+    (TENANT + "members/<int:user_id>/", "DELETE"): (204, None),
+    (TENANT + "sites/", "POST"): INVALID,
+    (TENANT + "sites/location-check/", "POST"): INVALID,
+    (REGION, "DELETE"): NOT_FOUND,
+    (REGION + "location-change-requests/", "POST"): NOT_FOUND,
+    (REGION + "location-change-requests/<int:request_id>/withdraw/", "POST"): NOT_FOUND,
+    (REGION + "plants/", "POST"): NOT_FOUND,
+    (REGION + "reminders/", "PUT"): INVALID,
+    (REGION + "reminders/preview/", "POST"): INVALID,
+    (REGION + "restore/", "POST"): NOT_FOUND,
+    (REGION + "resubmit/", "POST"): NOT_FOUND,
+    (PLANT, "PUT"): NOT_FOUND,
+    (PLANT + "capacity/", "POST"): NOT_FOUND,
+    (PLANT + "change-requests/incidents/", "POST"): INVALID,
+    (PLANT + "change-requests/production/", "POST"): INVALID,
+    (PLANT + "outage-candidates/<int:candidate_id>/confirm/", "POST"): INVALID,
+    (PLANT + "outage-candidates/<int:candidate_id>/link/", "POST"): INVALID,
+    (PLANT + "outage-candidates/<int:candidate_id>/reject/", "POST"): INVALID,
+    (PLANT + "outages/", "POST"): NOT_FOUND,
+    (PLANT + "outages/<int:incident_id>/", "PUT"): NOT_FOUND,
+    (PLANT + "outages/<int:incident_id>/cancel/", "POST"): NOT_FOUND,
+    (PLANT + "outages/<int:incident_id>/resolve/", "POST"): NOT_FOUND,
+    (PLANT + "production-plan/", "POST"): NOT_FOUND,
+    (PLANT + "production/changes/", "POST"): NOT_FOUND,
+    (PLANT + "production/preview/", "POST"): NOT_FOUND,
+}
+
+
+def test_a_visit_reads_another_workspaces_ids_as_the_administrator_and_changes_nothing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    foreign = workspace_screens(monkeypatch)
+    tenant, administrator = visited_workspace()
+    ids = {"tenant_id": tenant.pk, **foreign_ids(foreign)}
+    admin = client_for(administrator)
+    client, visit = operator_in_visit(tenant)
+    headers = support_headers(client, visit)
+    before = customer_state()
+    for route, method in tenant_methods():
+        url = address(route, ids)
+        if method == "GET":
+            expected = NOT_FOUND if "<int:" in route.removeprefix(TENANT) else OK
+            assert outcome(admin.get(url)) == expected, route
+            assert outcome(client.get(url, headers=headers)) == expected, route
+            continue
+        response = client.generic(
+            method, url, b"{}", content_type="application/json", headers=headers
+        )
+        assert outcome(response) == (403, "permission_denied"), (route, method)
+    assert customer_state() == before
+    reads_before = reads().objects.count()
+    answers = {
+        (route, method): outcome(
+            admin.generic(method, address(route, ids), b"{}", content_type="application/json")
+        )
+        for route, method in tenant_methods()
+        if method != "GET"
+    }
+    assert answers == FOREIGN_WRITES
+    assert customer_state() == before
+    assert reads().objects.count() == reads_before
+
+
+def test_removing_an_account_of_another_workspace_does_not_wait_for_its_lock(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    foreign = workspace_screens(monkeypatch)
+    tenant, administrator = visited_workspace()
+    admin = client_for(administrator)
+    url = f"/api/tenants/{tenant.pk}/members/{foreign.viewer.pk}/"
+
+    def remove() -> tuple[tuple[int, str | None], float]:
+        started = time.monotonic()
+        try:
+            return outcome(admin.delete(url)), time.monotonic() - started
+        finally:
+            connections.close_all()
+
+    with ThreadPoolExecutor(max_workers=1) as pool, transaction.atomic():
+        User.objects.select_for_update().get(pk=foreign.viewer.pk)
+        answer, elapsed = pool.submit(remove).result(timeout=30)
+    assert answer == (204, None)
+    assert elapsed < 2
+    assert Membership.objects.filter(user=foreign.viewer).exists()
+
+
+@pytest.mark.parametrize("role", [WorkspaceRole.ADMIN, WorkspaceRole.VIEWER])
+def test_a_member_naming_a_visit_is_refused_as_an_ended_visit(role: str) -> None:
+    tenant = Tenant.objects.create(name="Customer workspace")
+    person = User.objects.create_user(username="person")
+    Membership.objects.create(tenant=tenant, user=person, role=role)
+    _, visit = operator_in_visit(tenant)
+    member = client_for(person)
+    response = member.get(
+        f"/api/tenants/{tenant.pk}/sites/",
+        headers={"X-Session-Tag": member.session.get(TAG, ""), "X-Support-Visit": str(visit.pk)},
+    )
+    assert outcome(response) == (403, "support_ended")
+    visit.refresh_from_db()
+    assert visit.closed_at is None
+
+
+def test_a_visit_sends_and_changes_nothing_for_the_customer(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    screens = workspace_screens(monkeypatch)
+    before = customer_state()
+    client, visit = operator_in_visit(screens.tenant)
+    headers = support_headers(client, visit)
+    for path in (path for paths in screens.route_reads().values() for path in paths):
+        client.get(path, headers=headers)
+    assert end(client, headers).status_code == 204
+    assert customer_state() == before

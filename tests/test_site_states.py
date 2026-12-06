@@ -5,6 +5,7 @@ from django.contrib.auth.models import User
 from django.db.models import F
 from django.test import Client
 
+from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import Membership, WorkspaceRole
 from pyracast.connections.models import SiteBinding
 from pyracast.plants.approval import decide_review
@@ -41,7 +42,7 @@ def _states(system: System | SiteFree, region: Region) -> tuple[str | None, str 
 
 def _pending_site(system: System, latitude: float) -> Region:
     return submit_site(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         PlantParameters(
             production_start=plant_today(), mounting_type="fixed", name=f"Pending {latitude}"
@@ -71,7 +72,7 @@ def test_an_approved_plant_remains_editable_with_a_disabled_account(
     system.account.enabled = False
     system.account.save(update_fields=("enabled",))
     revised = revise_plant(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         system.region.pk,
         plant.pk,
@@ -134,7 +135,7 @@ def test_a_suspended_location_without_a_plant_refuses_setup_and_writes_no_plant(
     decide_review(system.admin, system.region.pk, "suspend", reason="Paused by support.")
     with raises_code("plant_edit_blocked"):
         create_plant(
-            system.member,
+            Member(system.member),
             system.tenant.pk,
             system.region.pk,
             PlantParameters(production_start=plant_today(), mounting_type="fixed", name="Site"),
@@ -148,7 +149,7 @@ def test_a_rejected_location_without_a_plant_records_the_setup_for_its_resubmiss
     system = make_system()
     decide_review(system.admin, system.region.pk, "reject", reason="Add the plant.")
     plant = create_plant(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         system.region.pk,
         PlantParameters(production_start=plant_today(), mounting_type="fixed", name="Site"),
@@ -174,7 +175,7 @@ def test_the_site_list_reads_a_fixed_number_of_statements_at_one_and_ten_times_t
             )
             suspended, _binding = sibling(system)
             create_plant(
-                system.member,
+                Member(system.member),
                 system.tenant.pk,
                 suspended.pk,
                 PlantParameters(
@@ -186,7 +187,7 @@ def test_the_site_list_reads_a_fixed_number_of_statements_at_one_and_ten_times_t
             rejected = _pending_site(system, 39.9 + added / 100)
             decide_review(system.admin, rejected.pk, "reject", reason="Wrong.")
             submit_region(
-                system.member,
+                Member(system.member),
                 system.tenant.pk,
                 name=f"Location {added}",
                 latitude=39.8 + added / 100,
@@ -232,7 +233,7 @@ def test_a_location_already_in_the_portfolio_names_the_plant_that_holds_it() -> 
 def _region_in(system: System, state: str, *, with_plant: bool) -> Region:
     if with_plant:
         create_plant(
-            system.member,
+            Member(system.member),
             system.tenant.pk,
             system.region.pk,
             PlantParameters(production_start=plant_today(), mounting_type="fixed", name="Plant"),
@@ -277,7 +278,7 @@ def test_a_save_that_is_both_blocked_and_stale_is_refused_for_the_block(
     decide_review(system.admin, system.region.pk, "suspend", reason="Paused by support.")
     with raises_code("plant_edit_blocked"):
         revise_plant(
-            system.member,
+            Member(system.member),
             system.tenant.pk,
             system.region.pk,
             plant.pk,

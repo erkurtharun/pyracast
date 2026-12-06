@@ -58,13 +58,13 @@ sequenceDiagram
 | `pyracast_authentication_cache` | R/W | Timestamp lists per limiter key, 10 s lock rows, finished-failure markers, allauth's used TOTP-code markers, verified provider logins until taken once; `expires` is checked against `clock_timestamp()`, NULL never expires |
 | `accounts_workspaceinvitation` | R | `created_at` counts of all rows (any state) per budget; the supersede update and insert belong to `member-invitation` |
 | `notifications_outboundmail` | R/W | Daily-lock notice of an attempted address, stored through the `auth_cache` connection under an advisory lock; the anonymous-mail budget counts `transmit_started_at` of `ANONYMOUS_MAIL` rows |
-| `accounts_tenant`, `accounts_membership`, `auth_user` | R | Tenant row `FOR UPDATE` in `authorize_workspace_admin` serializes concurrent invitations; membership gives the administrator check and, joined to `auth_user.email`, the existing-member check |
+| `accounts_tenant`, `accounts_membership`, `auth_user` | R | Tenant row `FOR UPDATE` in `authorize_change` serializes concurrent invitations; membership gives the administrator check and, joined to `auth_user.email`, the existing-member check |
 
 ## Authorization
 
 - Keys: client IP (IPv6 by /64), a hash of the lowercased email (`reset_password`, `confirm_email`), of `<site domain>:<email>` (`login_failed`) or of `mfa-auth-user-<pk>`, or the user id (`change_password`, `request_email_change`, `manage_sessions`, `reauthenticate`); `login_failed_ip` is per IP only. A signed-in client posting to `auth/login` gets 409 before allauth's view runs, so it consumes no limit.
 - The client IP is written by `TrustedProxyHeaders` into `X-Pyracast-Client-IP` only from a trusted gateway's headers and read by `AccountAdapter.get_client_ip`. Headers that cannot be verified from a trusted gateway are refused earlier (403 `invalid_proxy_headers`); an unparsable address is a 403 `permission_denied`.
-- Route throttles and invitation budgets run only for callers the access policy or `authorize_workspace_admin` admitted, so only administrators consume the invitation limit.
+- Route throttles and invitation budgets run only for callers the access policy or `authorize_change` admitted, so only administrators consume the invitation limit.
 
 ## Failure paths
 

@@ -5,7 +5,7 @@ from typing import Any, cast
 import pytest
 from django.core.exceptions import PermissionDenied, ValidationError
 
-from pyracast.accounts.authorization import Member
+from pyracast.accounts.authorization import Member, Platform
 from pyracast.accounts.models import Membership
 from pyracast.forecasts.faults import CalculationOutOfRangeError, DamagedStoredDataError
 from pyracast.method_forecasts.capacity_save import save_capacity
@@ -60,7 +60,7 @@ def test_native_clipping_zero_missingness_and_immutable_issuance(
 
 def test_absent_configuration_and_source_are_explicit(monkeypatch: pytest.MonkeyPatch) -> None:
     system, plant = make_plant(monkeypatch)
-    access = Member(Membership.objects.get(user=system.member, tenant=system.tenant))
+    access = Member(system.member)
     result = plant_outlook(
         access,
         system.tenant.pk,
@@ -103,7 +103,7 @@ def test_forecast_input_bounds(monkeypatch: pytest.MonkeyPatch, arguments: dict[
     membership = Membership.objects.get(user=system.member, tenant=system.tenant)
     with pytest.raises(ValidationError):
         plant_outlook(
-            Member(membership),
+            Member(system.member),
             system.tenant.pk,
             system.region.pk,
             plant.pk,
@@ -112,7 +112,7 @@ def test_forecast_input_bounds(monkeypatch: pytest.MonkeyPatch, arguments: dict[
     membership.delete()
     with pytest.raises(PermissionDenied):
         plant_outlook(
-            Member(membership),
+            Member(system.member),
             system.tenant.pk,
             system.region.pk,
             plant.pk,
@@ -128,7 +128,7 @@ def test_active_calibration_is_available_at_issuance(
     source = snapshot_for(system, DAY)
     run = ready_run(system, plant)
     activation = activate_calibration(
-        system.admin, system.tenant.pk, system.region.pk, plant.pk, run.pk
+        Platform(system.admin), system.tenant.pk, system.region.pk, plant.pk, run.pk
     )
     eligible = source.collected_at - timedelta(hours=1)
     CalibrationRun.objects.filter(pk=run.pk).update(
@@ -156,7 +156,7 @@ def test_historical_issuance_survives_revision_at_both_resolutions(
     original = stored.payloads
     configuration_id = stored.configuration_id
     revised = revise_plant(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         system.region.pk,
         plant.pk,
@@ -230,7 +230,7 @@ def test_corrupt_source_metadata_and_changed_timezone(monkeypatch: pytest.Monkey
     system.region.timezone = "UTC"
     system.region.save()
     replay = plant_outlook(
-        Member(Membership.objects.get(user=system.member, tenant=system.tenant)),
+        Member(system.member),
         system.tenant.pk,
         system.region.pk,
         plant.pk,
@@ -254,7 +254,7 @@ def test_an_extreme_capacity_cannot_compute_a_new_reference_figure(
     listed = capacity_of(plant)
     (row,) = capacity_rows(listed)
     save_capacity(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         system.region.pk,
         plant.pk,

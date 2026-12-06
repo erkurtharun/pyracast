@@ -9,6 +9,7 @@ import pytest
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import close_old_connections, connection
 
+from pyracast.accounts.authorization import Member
 from pyracast.connections.models import SiteBinding
 from pyracast.forecasts.actuals import select_archived_actual_source
 from pyracast.forecasts.coverage import history_day_complete
@@ -443,7 +444,7 @@ def test_hourly_upload_preserves_native_bounds_and_energy_through_calibration(
 ) -> None:
     system = system_for_import(monkeypatch)
     plant = create_plant(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         system.region.pk,
         PlantParameters(
@@ -483,7 +484,7 @@ def test_hourly_upload_preserves_native_bounds_and_energy_through_calibration(
             for interval in source.intervals
         )
     import_observations(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         system.region.pk,
         plant.pk,

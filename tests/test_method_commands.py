@@ -14,6 +14,7 @@ from django.core.management.base import CommandError
 from django.db import OperationalError, connections, transaction
 from django.utils import timezone
 
+from pyracast.accounts.authorization import Member
 from pyracast.errors import DomainError, ErrorCode
 from tests.support.method_issues import (
     HISTORY_FROM,
@@ -440,7 +441,7 @@ def test_enrolment_refuses_invalid_facts_and_a_plant_trashed_after_lookup(
                 expected_revision=0,
                 region_revision=system.region.revision,
             )
-    trash_region(system.member, system.tenant.pk, system.region.pk)
+    trash_region(Member(system.member), system.tenant.pk, system.region.pk)
     with pytest.raises(DomainError, match="no longer active"):
         store_facts(
             system.admin,

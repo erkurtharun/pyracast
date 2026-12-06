@@ -11,6 +11,7 @@ from django.db import close_old_connections, connection
 from django.test import Client
 from django.test.utils import CaptureQueriesContext
 
+from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import Membership, Tenant, WorkspaceRole
 from pyracast.connections.models import SiteBinding
 from pyracast.connections.operations import create_account
@@ -80,7 +81,7 @@ def test_location_request_api_tenant_boundary_validation_and_soft_deletion() -> 
     assert client.get(own_path).status_code == 404
     assert client.post(own_path, data, content_type="application/json").status_code == 404
     client.force_login(system.member)
-    trash_region(system.member, system.tenant.pk, system.region.pk)
+    trash_region(Member(system.member), system.tenant.pk, system.region.pk)
     assert client.get(path).status_code == 404
     assert client.post(path, data, content_type="application/json").status_code == 404
     with pytest.raises(Region.DoesNotExist):
@@ -91,7 +92,7 @@ def test_location_request_api_tenant_boundary_validation_and_soft_deletion() -> 
 def test_location_review_requires_new_binding_and_follows_binding_revisions() -> None:
     system = make_system(approved=True)
     change = request_location_change(
-        system.member,
+        Member(system.member),
         system.region.pk,
         system.tenant.pk,
         expected_revision=1,
@@ -136,7 +137,7 @@ def test_location_review_requires_new_binding_and_follows_binding_revisions() ->
     assert refusal.value.message == SETUP_CHANGED
     assert AuditEvent.objects.filter(action="location_change_approved").count() == 1
     second = request_location_change(
-        system.member,
+        Member(system.member),
         system.region.pk,
         system.tenant.pk,
         expected_revision=2,
@@ -178,7 +179,7 @@ def test_location_review_requires_new_binding_and_follows_binding_revisions() ->
 def test_approved_location_requires_validated_replacement_before_collection_resumes() -> None:
     system = make_system(approved=True)
     change = request_location_change(
-        system.member,
+        Member(system.member),
         system.region.pk,
         system.tenant.pk,
         expected_revision=1,
@@ -213,7 +214,7 @@ def test_request_operation_validation_permissions_and_rejection_keep_active_regi
     system = make_system(approved=True)
     with pytest.raises(ValidationError, match="1,000"):
         request_location_change(
-            system.member,
+            Member(system.member),
             system.region.pk,
             system.tenant.pk,
             expected_revision=1,
@@ -223,7 +224,7 @@ def test_request_operation_validation_permissions_and_rejection_keep_active_regi
         )
     with raises_code("region_revision_changed"):
         request_location_change(
-            system.member,
+            Member(system.member),
             system.region.pk,
             system.tenant.pk,
             expected_revision=2,
@@ -232,7 +233,7 @@ def test_request_operation_validation_permissions_and_rejection_keep_active_regi
         )
     with raises_code("location_unchanged"):
         request_location_change(
-            system.member,
+            Member(system.member),
             system.region.pk,
             system.tenant.pk,
             expected_revision=1,
@@ -242,7 +243,7 @@ def test_request_operation_validation_permissions_and_rejection_keep_active_regi
     other = Tenant.objects.create(name="Other")
     with pytest.raises(PermissionDenied):
         request_location_change(
-            system.member,
+            Member(system.member),
             system.region.pk,
             other.pk,
             expected_revision=1,
@@ -252,7 +253,7 @@ def test_request_operation_validation_permissions_and_rejection_keep_active_regi
     Membership.objects.create(user=system.member, tenant=other, role=WorkspaceRole.ADMIN)
     with pytest.raises(Region.DoesNotExist):
         request_location_change(
-            system.member,
+            Member(system.member),
             system.region.pk,
             other.pk,
             expected_revision=1,
@@ -260,7 +261,7 @@ def test_request_operation_validation_permissions_and_rejection_keep_active_regi
             longitude=30,
         )
     change = request_location_change(
-        system.member,
+        Member(system.member),
         system.region.pk,
         system.tenant.pk,
         expected_revision=1,
@@ -287,7 +288,7 @@ def test_concurrent_requests_preserve_one_pending_request(same_values: bool) -> 
         try:
             barrier.wait(timeout=10)
             return request_location_change(
-                system.member,
+                Member(system.member),
                 system.region.pk,
                 system.tenant.pk,
                 expected_revision=1,
@@ -310,7 +311,7 @@ def test_concurrent_requests_preserve_one_pending_request(same_values: bool) -> 
 def test_concurrent_reviews_apply_location_at_most_once() -> None:
     system = make_system(approved=True)
     change = request_location_change(
-        system.member,
+        Member(system.member),
         system.region.pk,
         system.tenant.pk,
         expected_revision=1,
@@ -344,7 +345,7 @@ def test_purge_removes_location_requests_without_deleting_review_actors() -> Non
 
     system = make_system()
     change = request_location_change(
-        system.member,
+        Member(system.member),
         system.region.pk,
         system.tenant.pk,
         expected_revision=1,
@@ -352,7 +353,7 @@ def test_purge_removes_location_requests_without_deleting_review_actors() -> Non
         longitude=30,
     )
     reject_location_change(system.admin, change.pk, expected_revision=change.base_revision)
-    trash_region(system.member, system.tenant.pk, system.region.pk)
+    trash_region(Member(system.member), system.tenant.pk, system.region.pk)
     assert purge_expired(timezone.now() + timedelta(days=31))["regions"] == 1
     assert not RegionLocationChangeRequest.objects.exists()
     assert User.objects.filter(pk__in=(system.member.pk, system.admin.pk)).count() == 2
@@ -454,7 +455,7 @@ def test_a_change_of_any_binding_setup_field_replaces_the_binding(field: str) ->
 
 def _pending_location_request(system: System) -> RegionLocationChangeRequest:
     return request_location_change(
-        system.member,
+        Member(system.member),
         system.region.pk,
         system.tenant.pk,
         expected_revision=system.region.revision,
@@ -489,7 +490,7 @@ def test_binding_replacement_rebases_pending_location_request() -> None:
     assert _pending_location_request(system).pk == change.pk
     with raises_code("location_change_already_pending"):
         request_location_change(
-            system.member,
+            Member(system.member),
             system.region.pk,
             system.tenant.pk,
             expected_revision=system.region.revision,

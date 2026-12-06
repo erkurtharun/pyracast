@@ -57,7 +57,7 @@ def test_a_visit_sees_the_workspace_administrators_forecast(series_reads: Series
     read.issue(0, power_mw=15)
     read.issue(1, power_mw=12)
     save_incident(
-        read.system.member,
+        Member(read.system.member),
         read.system.tenant.pk,
         read.system.region.pk,
         read.plant.pk,
@@ -129,7 +129,7 @@ def test_a_visit_sees_administrator_comparison_costs_and_a_viewer_does_not(
     membership = Membership.objects.get(user=read.system.member, tenant=read.system.tenant)
     Membership.objects.filter(pk=membership.pk).update(role=WorkspaceRole.VIEWER)
     after_demotion = plant_production_comparison(
-        Member(membership),
+        Member(read.system.member),
         read.system.tenant.pk,
         read.system.region.pk,
         read.plant.pk,

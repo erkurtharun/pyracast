@@ -9,6 +9,7 @@ from zoneinfo import ZoneInfo
 import pytest
 from django.test import Client
 
+from pyracast.accounts.authorization import Member as WorkspaceMember
 from pyracast.forecast_method.contract import Member
 from pyracast.forecasts.models import ForecastSnapshot
 from pyracast.hosted_weather.models import HostedRun
@@ -195,7 +196,7 @@ class SeriesReads:
 
     def outage(self, export_mw: float | None = 50) -> PlantIncident:
         return save_incident(
-            self.system.member,
+            WorkspaceMember(self.system.member),
             self.system.tenant.pk,
             self.system.region.pk,
             self.plant.pk,

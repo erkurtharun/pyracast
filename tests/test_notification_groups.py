@@ -13,6 +13,7 @@ from django.db import IntegrityError, close_old_connections, connection, connect
 from django.test import override_settings
 from rest_framework.test import APIClient
 
+from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import Membership, Tenant
 from pyracast.accounts.operations import remove_workspace_member
 from pyracast.notifications.jobs import process_notification
@@ -75,7 +76,7 @@ def test_new_members_only_join_future_slots_and_removed_members_leave_pending_gr
     key = enqueue_due(SLOT)[0]
     second = member(system, "second@example.com")
     assert enqueue_due(SLOT) == [key]
-    remove_workspace_member(system.member, system.tenant.pk, first.pk)
+    remove_workspace_member(Member(system.member), system.tenant.pk, first.pk)
     assert not process_notification(key, SLOT)
     assert not mail.outbox
     next_ids = enqueue_due(SLOT + timedelta(days=1))
@@ -93,7 +94,7 @@ def test_removal_during_connection_open_shrinks_the_actual_envelope() -> None:
     key = enqueue_due(SLOT)[0]
     OpeningBackend.sent = []
     OpeningBackend.action = lambda: remove_workspace_member(
-        system.member, system.tenant.pk, removed.pk
+        Member(system.member), system.tenant.pk, removed.pk
     )
     try:
         with override_settings(
@@ -120,7 +121,7 @@ def test_email_change_resave_and_removal_keep_the_original_member_link() -> None
     EmailAddress.objects.create(user=user, email=user.email, primary=True, verified=True)
     group(system, ["OLD@example.com", "external@example.com"])
     key = enqueue_due(SLOT)[0]
-    remove_workspace_member(system.member, system.tenant.pk, user.pk)
+    remove_workspace_member(Member(system.member), system.tenant.pk, user.pk)
     schedule = ReminderSchedule.objects.get()
     assert schedule_addresses(schedule) == ["external@example.com"]
     assert process_notification(key, SLOT)
@@ -133,7 +134,7 @@ def test_removing_and_rejoining_cannot_revive_pinned_membership() -> None:
     user = member(system, "member@example.com")
     group(system)
     key = enqueue_due(SLOT)[0]
-    remove_workspace_member(system.member, system.tenant.pk, user.pk)
+    remove_workspace_member(Member(system.member), system.tenant.pk, user.pk)
     Membership.objects.create(tenant=system.tenant, user=user)
     assert not process_notification(key, SLOT)
     assert not mail.outbox
@@ -158,7 +159,7 @@ def test_member_growth_pauses_without_truncation_and_removal_resumes_next_slot()
     assert paused_slot(schedule).last_error == "recipient_limit_exceeded"
     with pytest.raises(ValidationError, match="at most 5"):
         group(system)
-    remove_workspace_member(system.member, system.tenant.pk, extra.pk)
+    remove_workspace_member(Member(system.member), system.tenant.pk, extra.pk)
     next_slot = SLOT + timedelta(days=1)
     enqueue_due(next_slot)
     assert NotificationDelivery.objects.filter(schedule=schedule).count() == 2
@@ -198,7 +199,7 @@ def test_member_removal_does_not_change_accepted_history_or_other_workspaces() -
     assert process_notification(key, SLOT)
     other = Tenant.objects.create(name="Other")
     other_membership = Membership.objects.create(tenant=other, user=user)
-    remove_workspace_member(system.member, system.tenant.pk, user.pk)
+    remove_workspace_member(Member(system.member), system.tenant.pk, user.pk)
     schedule.refresh_from_db()
     assert effective_recipients(schedule) == []
     assert candidates(NotificationDelivery.objects.get(pk=key)) == [user.email]
@@ -244,7 +245,7 @@ def test_removal_and_group_transmission_serialize_on_workspace_lock() -> None:
         close_old_connections()
         try:
             with transaction.atomic():
-                remove_workspace_member(system.member, system.tenant.pk, removed.pk)
+                remove_workspace_member(Member(system.member), system.tenant.pk, removed.pk)
                 removed_inside_transaction.set()
                 assert commit_removal.wait(10)
         finally:
@@ -313,7 +314,7 @@ def test_unverified_alias_cannot_claim_or_remove_an_external_recipient() -> None
     EmailAddress.objects.create(user=user, email="external@example.com", verified=False)
     schedule = group(system, ["external@example.com"])
     assert "external@example.com" not in ties(schedule)
-    remove_workspace_member(system.member, system.tenant.pk, user.pk)
+    remove_workspace_member(Member(system.member), system.tenant.pk, user.pk)
     schedule.refresh_from_db()
     assert effective_recipients(schedule) == ["external@example.com"]
     assert process_notification(enqueue_due(SLOT)[0], SLOT)

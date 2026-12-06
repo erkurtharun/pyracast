@@ -7,6 +7,7 @@ import pytest
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
 
+from pyracast.accounts.authorization import Member
 from pyracast.notifications.models import NotificationDelivery
 from pyracast.notifications.operations import configure_reminders
 from pyracast.notifications.scheduler import enqueue_due
@@ -52,7 +53,7 @@ def test_estimates_during_live_history_preserve_comparison_saved_days_and_both_e
     schedule_start = datetime.combine(local_day(-1), time(0), zone)
     Region.objects.filter(pk=system.region.pk).update(approved_at=schedule_start)
     schedule = configure_reminders(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         system.region.pk,
         expected_member_set=member_set(system.tenant.pk),
